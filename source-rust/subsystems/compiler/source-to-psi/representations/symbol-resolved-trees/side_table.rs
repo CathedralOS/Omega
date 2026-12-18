@@ -1349,6 +1349,8 @@ pub struct ResolvedSyntaxProgram {
 }
 
 impl ResolvedSyntaxProgram {
+    #[cold]
+    #[inline(never)]
     pub fn resolution_diagnostics(&self) -> Vec<diagnostics::Diagnostic> {
         self.side_table
             .refusals()
@@ -1357,6 +1359,8 @@ impl ResolvedSyntaxProgram {
             .collect()
     }
 
+    #[cold]
+    #[inline(never)]
     pub fn resolution_diagnostic(&self, refusal: &ResolveRefusal) -> diagnostics::Diagnostic {
         let message = refusal
             .type_lookup
@@ -1365,6 +1369,8 @@ impl ResolvedSyntaxProgram {
         diagnostics::Diagnostic::error(message).with_source_span(refusal.span)
     }
 
+    #[cold]
+    #[inline(never)]
     fn missing_type_message(&self, lookup: TypeLookup) -> Option<String> {
         use syntax_trees::item::Item;
         use syntax_trees::types::TypeReferenceNode;
@@ -1416,13 +1422,21 @@ impl ResolvedSyntaxProgram {
         if missing.is_empty() || label.is_empty() {
             return None;
         }
-        let mut message = format!(
-            "this type name has no visible declaration in its source scope, and an unknown type name is an error wherever it appears: `{missing}`"
-        );
-        if !context.is_empty() {
-            message.push_str(&format!(" while reading the {context} of `{label}`"));
-        }
-        Some(message)
+        let prefix = "this type name has no visible declaration in its source scope, and an unknown type name is an error wherever it appears: `";
+        Some(if context.is_empty() {
+            [prefix, missing, "`"].concat()
+        } else {
+            [
+                prefix,
+                missing,
+                "` while reading the ",
+                context,
+                " of `",
+                label,
+                "`",
+            ]
+            .concat()
+        })
     }
 
     /// Moves a frozen [`SyntaxTrees`] into a [`ResolvedSyntaxProgram`] without copying

@@ -350,6 +350,8 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
         SourceSpan::new(self.source_id, Span::new(end, end))
     }
 
+    #[cold]
+    #[inline(never)]
     pub(crate) fn error_here(&self, message: impl Into<String>) -> ParseError {
         let kind = if self.is_empty() {
             crate::ParseRefusalKind::UnexpectedEnd
@@ -359,6 +361,8 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
         self.error_here_with_kind(kind, message)
     }
 
+    #[cold]
+    #[inline(never)]
     pub(crate) fn error_here_with_kind(
         &self,
         kind: crate::ParseRefusalKind,
@@ -643,6 +647,8 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
         }
     }
 
+    #[cold]
+    #[inline(never)]
     pub(crate) fn expected_one_of_here(self, expected: &[&str]) -> ParseError {
         diagnostics::expected_one_of_here(self, expected)
     }

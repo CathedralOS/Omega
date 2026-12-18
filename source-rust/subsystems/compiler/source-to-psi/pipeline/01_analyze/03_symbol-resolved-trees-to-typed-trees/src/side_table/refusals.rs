@@ -14,6 +14,8 @@ pub(super) struct ReceivingContext<'a> {
 }
 
 impl ReceivingContext<'_> {
+    #[cold]
+    #[inline(never)]
     pub(super) fn describe(&self, mut reason: String) -> String {
         use std::fmt::Write;
         if let Some(name) = self.local {
@@ -183,6 +185,8 @@ impl SideTableTyper<'_> {
         })
     }
 
+    #[cold]
+    #[inline(never)]
     pub(super) fn binding_domain_message(
         &self,
         expected: Option<super::SymbolId>,
@@ -211,6 +215,8 @@ impl SideTableTyper<'_> {
 
     // A nested machine may return a type parameter of the enclosing
     // declaration. Keep the generic error and show a concrete failing use.
+    #[cold]
+    #[inline(never)]
     pub(super) fn explain_generic_mismatch(
         &mut self,
         destination: Destination,
@@ -301,6 +307,8 @@ impl SideTableTyper<'_> {
         }
     }
 
+    #[cold]
+    #[inline(never)]
     pub(super) fn refusal_message(
         &self,
         kind: TypeRefusalKind,
@@ -603,6 +611,8 @@ impl SideTableTyper<'_> {
             .map(|(_, name)| name.clone())
     }
 
+    #[cold]
+    #[inline(never)]
     pub(super) fn domain_constraint_message(
         &self,
         expected: Option<super::SymbolId>,

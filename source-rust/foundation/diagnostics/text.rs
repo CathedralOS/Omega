@@ -14,7 +14,7 @@ pub fn display_diagnostic_path(path: &Path) -> Cow<'_, str> {
     match path.to_string_lossy() {
         Cow::Borrowed(text) => {
             if let Some(unc) = text.strip_prefix(r"\\?\UNC\") {
-                Cow::Owned(format!(r"\\{unc}"))
+                Cow::Owned([r"\\", unc].concat())
             } else if let Some(stripped) = text.strip_prefix(r"\\?\") {
                 Cow::Borrowed(stripped)
             } else {
@@ -33,9 +33,34 @@ pub fn display_diagnostic_path(path: &Path) -> Cow<'_, str> {
     }
 }
 
+/// Render a frontend error with its file coordinates in one output allocation.
+#[cold]
+#[inline(never)]
+pub fn located_message(
+    path: &Path,
+    position: source_text::SourcePosition,
+    message: &str,
+) -> String {
+    use std::fmt::Write;
+    let path = display_diagnostic_path(path);
+    let digits = |value: usize| value.checked_ilog10().unwrap_or(0) as usize + 1;
+    let mut output = String::with_capacity(
+        path.len() + digits(position.line) + digits(position.column) + "::: ".len() + message.len(),
+    );
+    write!(
+        output,
+        "{path}:{}:{}: {message}",
+        position.line, position.column
+    )
+    .expect("writing to a String cannot fail");
+    output
+}
+
 pub type WriteDiagnosticList<'a> =
     dyn Fn(&mut fmt::Formatter<'_>, &[Diagnostic]) -> fmt::Result + 'a;
 
+#[cold]
+#[inline(never)]
 pub fn write_bounded_diagnostics(
     formatter: &mut fmt::Formatter<'_>,
     diagnostics: &[Diagnostic],
@@ -47,6 +72,8 @@ pub fn write_bounded_diagnostics(
 }
 
 /// Escape message bytes and cap their length before writing to a terminal or report.
+#[cold]
+#[inline(never)]
 pub fn write_one_diagnostic(
     formatter: &mut impl fmt::Write,
     diagnostic: &Diagnostic,
@@ -55,6 +82,8 @@ pub fn write_one_diagnostic(
 }
 
 /// Write every message byte when the caller requests full detail.
+#[cold]
+#[inline(never)]
 pub fn write_full_diagnostic(
     formatter: &mut impl fmt::Write,
     diagnostic: &Diagnostic,
@@ -64,6 +93,8 @@ pub fn write_full_diagnostic(
 
 // Flush maximal runs of printable unescaped ASCII in one `write_str` call and escape
 // control/non-ASCII bytes so terminal reports stay single-line and free of raw control sequences.
+#[cold]
+#[inline(never)]
 fn write_escaped_literal_bytes(formatter: &mut impl fmt::Write, bytes: &[u8]) -> fmt::Result {
     const HEX: &[u8; 16] = b"0123456789abcdef";
     let mut plain_run_start_offset = 0usize;
@@ -105,6 +136,8 @@ fn write_escaped_literal_bytes(formatter: &mut impl fmt::Write, bytes: &[u8]) ->
     Ok(())
 }
 
+#[cold]
+#[inline(never)]
 fn write_diagnostic(
     formatter: &mut impl fmt::Write,
     diagnostic: &Diagnostic,
@@ -129,6 +162,8 @@ fn write_diagnostic(
     write_location(formatter, diagnostic)
 }
 
+#[cold]
+#[inline(never)]
 pub(crate) fn write_location(writer: &mut impl fmt::Write, diagnostic: &Diagnostic) -> fmt::Result {
     if let Some(context) = diagnostic.build_context {
         if let Some(stage) = diagnostic.stage {
@@ -177,6 +212,8 @@ pub(crate) fn write_location(writer: &mut impl fmt::Write, diagnostic: &Diagnost
     }
 }
 
+#[cold]
+#[inline(never)]
 pub fn write_diagnostics(writer: &mut impl fmt::Write, diagnostics: &[Diagnostic]) -> fmt::Result {
     for (diagnostic_index, diagnostic) in diagnostics.iter().enumerate() {
         if diagnostic_index > 0 {
