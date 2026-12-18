@@ -647,73 +647,69 @@ public machine resolve_default_owner(
 ) -> DefaultOwnerResult {
     scan_owners(parents, candidate_owners, declaring_trait, demanded_mask, has_demand_filter, 0u64, false, 0u32, 0u32)
 
-    machine seen_u32_32(
-        seen: @[u32],
-        len: u64,
-        target: u32,
-        idx: u64
-    ) -> bool
-        requires len <= seen.length
-        requires idx <= len
-        terminates by len - idx
-    {
-        transition idx == len {
-            true -> false,
-            _ ->
-                match seen[idx] == target {
-                    true -> true,
-                    _ -> seen_u32_32(seen, len, target, idx + 1u64)
+    machine owner_not_found(
+    ) -> DefaultOwnerResult {
+        DefaultOwnerResult {
+            status: SPEC_OK,
+            found: false,
+            machine_symbol: 0u32,
+            requirement: 0u32
+        }
+    }
+
+    machine advance_non_default(
+        parents: @[DefaultParentEdge],
+        node: u32
+    ) -> u32 {
+        let ci: u64 = node as u64;
+        match node != 0u32 && ci < parents.length {
+            false -> 0u32,
+            true -> {
+                let edge: DefaultParentEdge = parents[ci];
+                match edge.is_trait_default {
+                    true -> 0u32,
+                    false -> edge.parent_symbol
                 }
+            }
         }
     }
 
     machine find_enclosing(
         parents: @[DefaultParentEdge],
         cur: u32,
+        hare: u32,
+        hare_active: bool,
         declaring_trait: u32,
-        seen: @mutable [u32],
-        seen_len: u64
+        remaining_steps: u64
     ) -> DefaultOwnerResult
-        requires 32u64 <= seen.length
-        requires seen_len <= 32u64
-        terminates by 32u64 - seen_len
+        terminates by remaining_steps
     {
-        transition seen_len == 32u64 || cur == 0u32 {
-            true -> DefaultOwnerResult {
-                    status: SPEC_OK,
-                    found: false,
-                    machine_symbol: 0u32,
-                    requirement: 0u32
-                },
+        let ci: u64 = cur as u64;
+        transition remaining_steps == 0u64 || cur == 0u32 || ci >= parents.length {
+            true -> owner_not_found(),
             _ -> {
-                let ci: u64 = cur as u64;
-                match ci >= parents.length || seen_u32_32(seen, seen_len, cur, 0u64) {
-                    true -> DefaultOwnerResult {
-                            status: SPEC_OK,
-                            found: false,
-                            machine_symbol: 0u32,
-                            requirement: 0u32
+                let edge: DefaultParentEdge = parents[ci];
+                match edge.is_trait_default {
+                    true ->
+                        match edge.declaring_trait == declaring_trait {
+                            true -> DefaultOwnerResult {
+                                    status: SPEC_OK,
+                                    found: true,
+                                    machine_symbol: cur,
+                                    requirement: edge.requirement
+                                },
+                            _ -> owner_not_found()
                         },
                     _ -> {
-                        seen[seen_len] = cur;
-                        let edge: DefaultParentEdge = parents[ci];
-                        match edge.is_trait_default {
-                            true ->
-                                match edge.declaring_trait == declaring_trait {
-                                    true -> DefaultOwnerResult {
-                                            status: SPEC_OK,
-                                            found: true,
-                                            machine_symbol: cur,
-                                            requirement: edge.requirement
-                                        },
-                                    _ -> DefaultOwnerResult {
-                                            status: SPEC_OK,
-                                            found: false,
-                                            machine_symbol: 0u32,
-                                            requirement: 0u32
-                                        }
-                                },
-                            _ -> find_enclosing(parents, edge.parent_symbol, declaring_trait, seen, seen_len + 1u64)
+                        let next_cur: u32 = edge.parent_symbol;
+                        let h1: u32 = match hare_active {
+                            true -> advance_non_default(parents, hare),
+                            false -> 0u32
+                        };
+                        let h2: u32 = advance_non_default(parents, h1);
+                        match h2 != 0u32 && h2 == next_cur {
+                            true -> owner_not_found(),
+                            false -> find_enclosing(parents, next_cur, h2, h2 != 0u32, declaring_trait, remaining_steps - 1u64)
                         }
                     }
                 }
@@ -737,8 +733,8 @@ public machine resolve_default_owner(
     {
         transition i < owners.length {
             true -> {
-                mutable seen: [u32; 32];
-                let enc: DefaultOwnerResult = find_enclosing(parents, owners[i], declaring_trait, @mutable seen[..], 0u64);
+                let start_owner: u32 = owners[i];
+                let enc: DefaultOwnerResult = find_enclosing(parents, start_owner, start_owner, true, declaring_trait, parents.length);
                 let is_demanded: bool = match !has_demand_filter {
                     true -> true,
                     _ ->
