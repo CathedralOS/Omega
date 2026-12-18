@@ -951,3 +951,86 @@ public machine test_wired_admission_entrypoints()
     require_true(|entrypoints|::datagram_access_for_action(|provider_execution|::REQUEST_ACTION_SEND_DATAGRAM) == |provider_execution|::DATAGRAM_ACCESS_SEND);
     require_true(|entrypoints|::datagram_access_for_action(|provider_execution|::REQUEST_ACTION_OTHER) == |provider_execution|::DATAGRAM_ACCESS_NONE);
 }
+
+machine fill_sorted_const_family(
+    family: @mutable [|checking_and_admission|::ConstDeclFamilyRow],
+    slot_index: u64
+)
+    requires family.length <= 128u64 && slot_index <= family.length
+    terminates by family.length - slot_index
+{
+    transition slot_index < family.length {
+        false -> {},
+        true -> {
+            family[slot_index] = |checking_and_admission|::ConstDeclFamilyRow {
+                path_key: 1u64,
+                span_start: slot_index * 10u64,
+                span_end: (slot_index * 10u64) + 5u64,
+                symbol_index: (slot_index + 1u64) as u32,
+                symbol_gen: 1u32
+            };
+            fill_sorted_const_family(family, slot_index + 1u64)
+        }
+    }
+}
+
+machine fill_reverse_const_reads(
+    reads: @mutable [|checking_and_admission|::ConstantReadRow],
+    slot_index: u64,
+    rotate_offset: u64
+)
+    requires reads.length <= 128u64 && rotate_offset <= 128u64 && slot_index <= reads.length
+    terminates by reads.length - slot_index
+{
+    transition slot_index < reads.length {
+        false -> {},
+        true -> {
+            let reverse_index: u64 = reads.length - 1u64 - slot_index;
+            let fam_slot: u64 = (reverse_index + rotate_offset) % 48u64;
+            reads[slot_index] = |checking_and_admission|::ConstantReadRow {
+                has_declaration: true,
+                has_value: true,
+                path_key: 1u64,
+                span_start: fam_slot * 10u64,
+                span_end: (fam_slot * 10u64) + 5u64,
+                value_hash: (fam_slot + 1u64) * 1000u64
+            };
+            fill_reverse_const_reads(reads, slot_index + 1u64, rotate_offset)
+        }
+    }
+}
+
+public machine test_compare_rejoined_constants_heapsort_large()
+    satisfies BuildEvaluationAdmissionTests::run
+    crashes? Trap
+{
+    mutable family: [|checking_and_admission|::ConstDeclFamilyRow; 48];
+    mutable orig_reads: [|checking_and_admission|::ConstantReadRow; 64];
+    mutable curr_reads: [|checking_and_admission|::ConstantReadRow; 64];
+    fill_sorted_const_family(@mutable family[..], 0u64);
+    fill_reverse_const_reads(@mutable orig_reads[..], 0u64, 0u64);
+    fill_reverse_const_reads(@mutable curr_reads[..], 0u64, 17u64);
+
+    mutable orig_buf: [|checking_and_admission|::ResolvedConstantValue; 64];
+    mutable curr_buf: [|checking_and_admission|::ResolvedConstantValue; 64];
+
+    // Both 64-read slices cover the same 48 unique constants in different reverse/rotated orders -> CHECK_OK.
+    require_true(|checking_and_admission|::compare_rejoined_constants(
+        @family[..],
+        @orig_reads[..],
+        @curr_reads[..],
+        @mutable orig_buf[..],
+        @mutable curr_buf[..]
+    ) == |checking_and_admission|::CHECK_OK);
+    require_true(orig_buf[0u64].symbol_index == 1u32 && orig_buf[47u64].symbol_index == 48u32);
+
+    // Negative twin: altering one constant's value hash fails closed with CHECK_ERR_CONSTANT_DIFFERS.
+    curr_reads[31u64].value_hash = 99999999u64;
+    require_true(|checking_and_admission|::compare_rejoined_constants(
+        @family[..],
+        @orig_reads[..],
+        @curr_reads[..],
+        @mutable orig_buf[..],
+        @mutable curr_buf[..]
+    ) == |checking_and_admission|::CHECK_ERR_CONSTANT_DIFFERS);
+}
