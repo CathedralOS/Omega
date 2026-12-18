@@ -416,8 +416,11 @@ public machine test_inline_view_elements_and_provider_arg_origin_checks()
     bad_no_query.has_query = false;
     assert_true(!|opc|::classify_provider_argument_origin_check(bad_no_query, @decls[..], @mutable scratch[..]).admitted);
 
-    // #18674 owned shared element view also admitted by inline_view_elements_admitted for SharedBorrow.
-    assert_true(|bar|::inline_view_elements_admitted(
+    // #18674 owned shared element view also admitted via scratch entrypoint facade, with fail-closed zero-scratch and non-inline twins.
+    assert_true(|entry|::boundary_access_inline_data_with_scratch(@decls[..], 2u64, @mutable scratch[..]));
+    assert_true(!|entry|::boundary_access_inline_data_with_scratch(@decls[..], 3u64, @mutable scratch[..]));
+    assert_true(!|entry|::boundary_access_inline_data_with_scratch(@decls[..], 2u64, @mutable scratch[0u64..1u64]));
+    assert_true(|entry|::boundary_access_inline_view_elements_admitted_with_scratch(
         @decls[..],
         true,
         true,
@@ -428,7 +431,22 @@ public machine test_inline_view_elements_and_provider_arg_origin_checks()
         1u64,
         true,
         true,
-        |bar|::FORMAL_ACCESS_SHARED_BORROW
+        |bar|::FORMAL_ACCESS_SHARED_BORROW,
+        @mutable scratch[..]
+    ));
+    assert_true(!|entry|::boundary_access_inline_view_elements_admitted_with_scratch(
+        @decls[..],
+        true,
+        true,
+        true,
+        |bar|::FORMAL_ACCESS_SHARED_BORROW,
+        |bar|::FORMAL_ACCESS_OWNED,
+        |bar|::MULTIPLICITY_UNRESTRICTED,
+        2u64,
+        true,
+        true,
+        |bar|::FORMAL_ACCESS_SHARED_BORROW,
+        @mutable scratch[0u64..1u64]
     ));
 
     // #18959 positive: direct unrestricted shared byte slice with query bypasses borrowed_result_leaves emptiness.

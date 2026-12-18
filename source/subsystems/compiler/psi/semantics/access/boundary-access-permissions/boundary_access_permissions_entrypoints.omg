@@ -12,6 +12,44 @@ public machine boundary_access_non_address_scalar(
     |bar|::non_address_scalar(scalar_kind)
 }
 
+public machine boundary_access_inline_data_with_scratch(
+    declarations: @[|bar|::InlineTypeDecl],
+    root: u64,
+    scheduled: @mutable [u64]
+) -> bool {
+    |bar|::inline_data_with_scratch(declarations, root, scheduled)
+}
+
+public machine boundary_access_inline_view_elements_admitted_with_scratch(
+    declarations: @[|bar|::InlineTypeDecl],
+    is_element_view: bool,
+    view_has_declared_access: bool,
+    descriptor_value_access_known: bool,
+    descriptor_value_access: u64,
+    formal_access: u64,
+    formal_multiplicity: u64,
+    element_type_id: u64,
+    element_shared_mutation_is_none: bool,
+    has_query: bool,
+    target_access: u64,
+    scheduled: @mutable [u64]
+) -> bool {
+    |bar|::inline_view_elements_admitted_with_scratch(
+        declarations,
+        is_element_view,
+        view_has_declared_access,
+        descriptor_value_access_known,
+        descriptor_value_access,
+        formal_access,
+        formal_multiplicity,
+        element_type_id,
+        element_shared_mutation_is_none,
+        has_query,
+        target_access,
+        scheduled
+    )
+}
+
 public machine boundary_access_sorted_u64_contains(
     xs: @[u64],
     target: u64
