@@ -691,6 +691,58 @@ public machine test_call_arguments_use_their_parameter_destinations()
     require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_INVALID_HANDLE);
 }
 
+public machine test_runtime_index_field_uses_the_receiver_declaration()
+    satisfies TypeSyntaxTests::run
+    crashes? Trap
+{
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    let name: u32 = |rside|::intern_name(@mutable resolved.names, "read");
+    let field: u32 = |rside|::intern_name(@mutable resolved.names, "count");
+    let record_name: u32 = |rside|::intern_name(@mutable resolved.names, "Held");
+    let other_name: u32 = |rside|::intern_name(@mutable resolved.names, "Other");
+    let holder_name: u32 = |rside|::intern_name(@mutable resolved.names, "held");
+    let callee: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, name, true, 0, 0, 4);
+    let held: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DATA, |rside|::ROOT_SYMBOL, record_name, true, 1, 0, 0);
+    let other: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DATA, |rside|::ROOT_SYMBOL, other_name, true, 2, 0, 0);
+    let wrong: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_FIELD, other, field, true, 0, 12, 17);
+    let right: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_FIELD, held, field, true, 1, 12, 17);
+    let holder: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_LOCAL, callee, holder_name, false, 0, 7, 11);
+    resolved.expr_syms[0] = callee;
+    resolved.static_syms[0] = holder;
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    tables.text.sources[0].generation = 1;
+    tables.expressions.static_arguments[0] = |exprs|::StaticMachineArgument::EvidenceProjection { term: make_ident(7, 11), member: make_ident(12, 17) };
+    tables.expressions.static_count = 1;
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Call {
+        value: |exprs|::TableCallExpression {
+            target: make_ident(0, 4),
+            machine_arguments: make_span(0, 1),
+            ..
+        }
+    };
+    tables.expressions.count = 1;
+    tables.statements.statements[0] = |flow|::StatementNode::Expression { expression: make_handle(0) };
+    tables.statements.count = 1;
+    tables.statements.handles[0] = make_handle(0);
+    tables.statements.handle_count = 1;
+
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |type_declarations|::init_typed_side_table(@resolved, @mutable typed);
+    let signature: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, 0, 0, |tside|::TYPE_U32);
+    let receiver: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, held, 0, 0);
+    |type_declarations|::set_sym_type(@mutable typed, holder, receiver);
+    |type_declarations|::set_sym_type(@mutable typed, wrong, |tside|::TYPE_U8);
+    |type_declarations|::set_sym_type(@mutable typed, right, |tside|::TYPE_U32);
+    |type_declarations|::set_sym_type(@mutable typed, callee, signature);
+    mutable parameters: |machines|::ParameterPage;
+    mutable clauses: |machines|::ClausePage = zero_value::<|machines|::ClausePage>();
+    let declaration: |machines|::Machine = |machines|::Machine { statements: make_span(0, 1), .. };
+    |typer|::type_machine_body("read::<held.count>()", @tables, @resolved, @parameters, @clauses, declaration, callee, @mutable typed);
+    require_ok(|tside|::is_ok(@typed) && right != wrong && typed.static_fields[0] == right && typed.static_types[0] == |tside|::TYPE_U32);
+}
+
 public machine test_shared_call_lending()
     satisfies TypeSyntaxTests::run
     crashes? Trap

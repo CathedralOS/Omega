@@ -2073,6 +2073,10 @@ machine resolve_static_argument(
             record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, owner, 0),
         _ ->
             match tables.expressions.static_arguments[index - 1] {
+                |exprs|::StaticMachineArgument::EvidenceProjection { term,.. } -> {
+                    let name: u32 = |declarations|::identifier_name(source, @tables.expressions.path_text, term, true, resolved);
+                    resolved.static_syms[index - 1] = |rside|::lookup_lexical(resolved, owner, name, |rside|::NS_VALUE);
+                },
                 |exprs|::StaticMachineArgument::Name { path, application } -> {
                     let first: u64 = path.start.arena_index as u64;
                     let start: u64 = match first > 0 {

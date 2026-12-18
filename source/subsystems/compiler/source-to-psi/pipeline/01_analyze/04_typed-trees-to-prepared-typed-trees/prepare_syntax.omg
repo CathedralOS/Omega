@@ -2200,13 +2200,10 @@ machine value_arguments(
 {
     let count: u64 = supplied.count as u64;
     let base: u64 = (supplied.start.arena_index as u64) -| 1;
-    let first: u64 = prepared.open_argument_count as u64;
     let spec: u32 = |pside|::find_monomorphic_spec(@prepared.specs, target);
     transition {
         supplied.count != |pside|::value_formals(prepared, target) || count == 0 ->
             |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_STATIC_ARITY_MISMATCH, start, end, target),
-        first > prepared.open_arguments.length || count > prepared.open_arguments.length - first ->
-            |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CAPACITY, start, end, target),
         spec == 0 || target == 0 || (target as u64) > resolved.type_parameters.length || supplied.start.arena_index == 0 || supplied.start.generation == 0 || supplied.start.generation != tables.text.sources[0].generation ->
             |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, start, end, target),
         _ -> {
@@ -2218,15 +2215,14 @@ machine value_arguments(
                     target,
                     formals.start.arena_index - 1,
                     base,
-                    @mutable prepared.open_arguments[first..first + count],
+                    count,
                     0
                 ) {
                 false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_BINDER_CONTRACT, start, end, target),
                 true -> {
                     prepared.calls[site].target = |pside|::CallTarget::Machine { spec: spec };
-                    prepared.calls[site].first_value = prepared.open_argument_count;
+                    prepared.calls[site].first_value = supplied.start.arena_index - 1;
                     prepared.calls[site].value_count = supplied.count;
-                    prepared.open_argument_count = (first + count) as u32;
                     prepared.metrics.call_sites_bound_count = increment_u32_saturating(prepared.metrics.call_sites_bound_count);
                 }
             }
@@ -2240,15 +2236,15 @@ machine value_arguments(
         target: u32,
         formal: u32,
         base: u64,
-        out: @mutable [|pside|::OpenArgument],
+        count: u64,
         index: u64
     ) -> bool
-        requires index <= out.length
-        terminates by out.length - index
+        requires index <= count
+        terminates by count - index
     {
         let slot: u64 = base +| index;
         transition {
-            index == out.length -> true,
+            index == count -> true,
             slot >= (tables.expressions.static_count as u64) || slot >= tables.expressions.static_arguments.length || slot >= resolved.static_syms.length || index > MAX_U32_U64 ->
                 false,
             _ -> {
@@ -2258,28 +2254,31 @@ machine value_arguments(
                     true -> typed.sym_types[(binder - 1) as u64],
                     false -> |tside|::TYPE_NONE
                 };
+                let id: u64 = (symbol as u64) -| 1;
+                let kind: u8 = match symbol != 0 && id < resolved.symbol_kind.length {
+                    true -> resolved.symbol_kind[id],
+                    false -> 0
+                };
+                let storage: bool = kind == |rside|::KIND_LOCAL || kind == |rside|::KIND_PARAMETER || kind == |rside|::KIND_PATTERN_BINDING || kind == |rside|::KIND_GENERIC_PARAM;
                 let ok: bool = match tables.expressions.static_arguments[slot] {
-                    |exprs|::StaticMachineArgument::Name { path, application } -> {
-                        let id: u64 = (symbol as u64) -| 1;
-                        match {
-                            symbol == 0 || id >= typed.sym_types.length || id >= resolved.symbol_kind.length -> false,
-                            _ -> {
-                                let kind: u8 = resolved.symbol_kind[id];
-                                out[index] = |pside|::OpenArgument::Symbol { symbol: symbol };
-                                path.count == 1 && !|exprs|::has_application(application) && typed.sym_types[id] == carrier && (kind == |rside|::KIND_LOCAL
-                                    || kind == |rside|::KIND_PARAMETER || kind == |rside|::KIND_PATTERN_BINDING || kind == |rside|::KIND_GENERIC_PARAM)
-                            }
-                        }
-                    },
+                    |exprs|::StaticMachineArgument::Name { path, application } ->
+                        match storage && id < typed.sym_types.length {
+                            true -> path.count == 1 && !|exprs|::has_application(application) && typed.sym_types[id] == carrier,
+                            false -> false
+                        },
+                    |exprs|::StaticMachineArgument::EvidenceProjection { .. } ->
+                        match storage && slot < typed.static_fields.length && slot < typed.static_types.length {
+                            true -> typed.static_fields[slot] != 0 && typed.static_types[slot] == carrier,
+                            false -> false
+                        },
                     |exprs|::StaticMachineArgument::ConstLiteral { value,.. } -> {
-                        out[index] = |pside|::OpenArgument::Constant { value: value.magnitude };
                         !value.negative && !value.is_large && |tside|::is_int_type(@typed.pool, carrier) && (!value.has_landing || fits_integer_suffix(value))
                             && admits(integer_range(typed, carrier), value)
                     },
                     _ -> false
                 };
                 transition ok && carrier != |tside|::TYPE_NONE {
-                    true -> bind(tables, resolved, typed, target, formal, base, out, index + 1),
+                    true -> bind(tables, resolved, typed, target, formal, base, count, index + 1),
                     false -> false
                 }
             }

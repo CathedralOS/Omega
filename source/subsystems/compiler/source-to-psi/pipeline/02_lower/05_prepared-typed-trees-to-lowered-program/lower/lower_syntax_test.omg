@@ -3305,15 +3305,16 @@ public machine test_const_generic_param_value_lowering_twins()
             let mono: u32 = |pside|::find_monomorphic_spec(@prepared.specs, cap_fn_sym);
             prepared.calls[2].target = |pside|::CallTarget::Machine { spec: mono };
             prepared.calls[2].value_count = 1;
-            prepared.open_arguments[0] = |pside|::OpenArgument::Symbol { symbol: cap_param_sym };
-            prepared.open_argument_count = 1;
+            tables.expressions.static_arguments[0] = |exprs|::StaticMachineArgument::Name { path: make_span(0, 1), .. };
+            tables.expressions.static_count = 1;
+            resolved.static_syms[0] = cap_param_sym;
             |lowerer|::init_lowered_program(@mutable program);
             |lowerer|::lower_machine("capacity Capacity", "", @tables, @resolved, @typed, @prepared, @params, @clauses, decl, cap_fn_sym, @mutable program);
             require_ok(|lowerer|::is_ok(@program) && program.inst_count == 3 && program.arg_count == 1);
             require_ok(program.insts[1].op == |lpir|::OP_LOAD_LOCAL && program.args[0] == 2);
             require_ok(program.insts[2].op == |lpir|::OP_CALL && program.insts[2].arg_a == mono && program.insts[2].imm_u64 == 1);
 
-            prepared.open_argument_count = 0;
+            tables.expressions.static_count = 0;
             |lowerer|::init_lowered_program(@mutable program);
             |lowerer|::lower_machine("capacity Capacity", "", @tables, @resolved, @typed, @prepared, @params, @clauses, decl, cap_fn_sym, @mutable program);
             require_ok(program.refusal.kind == |lpir|::LOWER_REFUSAL_UNRESOLVED_CALL);
