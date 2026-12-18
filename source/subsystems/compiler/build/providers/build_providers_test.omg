@@ -2501,3 +2501,121 @@ public machine test_evaluated_binding_receipt_new_into_beyond_legacy_caps(
     );
     require_true(bad_name.status == |eb|::EVAL_BIND_ERR_EMPTY_PRODUCER && bad_name.ident_count == 0u64);
 }
+
+machine fill_large_reach_services(
+    services: @mutable [|sel|::ServiceCatalogEntry],
+    dep_upper_ids: @mutable [u64],
+    res_pool: @mutable [u64],
+    count: u64,
+    index: u64
+)
+    requires count <= 128u64
+    requires count <= services.length
+    requires count <= dep_upper_ids.length
+    requires count + count <= res_pool.length
+    requires index <= count
+    terminates by count - index
+{
+    transition index < count {
+        false -> {},
+        true -> {
+            let reverse_index: u64 = (count - 1u64) - index;
+            services[index] = |sel|::ServiceCatalogEntry { service_id: 1u64 + index, identity_tag: 1000u64 + index };
+            dep_upper_ids[index] = 1u64 + reverse_index;
+            res_pool[index] = 1000u64 + index;
+            res_pool[count + index] = 1000u64 + reverse_index;
+            fill_large_reach_services(services, dep_upper_ids, res_pool, count, index + 1u64)
+        }
+    }
+}
+
+machine fill_reverse_concrete_services(
+    concrete: @mutable [u64],
+    count: u64,
+    index: u64
+)
+    requires count <= 128u64
+    requires count <= concrete.length
+    requires index <= count
+    terminates by count - index
+{
+    transition index < count {
+        false -> {},
+        true -> {
+            concrete[index] = 1u64 + ((count - 1u64) - index);
+            fill_reverse_concrete_services(concrete, count, index + 1u64)
+        }
+    }
+}
+
+machine verify_sorted_service_ids(
+    out: @[u64],
+    count: u64,
+    index: u64
+)
+    requires count <= 128u64
+    requires count <= out.length
+    requires index <= count
+    terminates by count - index
+    crashes? Trap
+{
+    transition index < count {
+        false -> {},
+        true -> {
+            require_true(out[index] == 1u64 + index);
+            verify_sorted_service_ids(out, count, index + 1u64)
+        }
+    }
+}
+
+public machine test_resolve_root_service_reach_large_reverse_heapsort(
+    bufs: @mutable BuildProvidersTestBufs
+)
+    satisfies BuildProvidersTests::run
+    crashes? Trap
+{
+    let _unused_perm_count: u64 = bufs.binding.permission_count;
+    mutable services: [|sel|::ServiceCatalogEntry; 64];
+    mutable dep_upper_ids: [u64; 64];
+    mutable res_pool: [u64; 128];
+    fill_large_reach_services(@mutable services[..], @mutable dep_upper_ids[..], @mutable res_pool[..], 64u64, 0u64);
+
+    mutable concrete: [u64; 32];
+    fill_reverse_concrete_services(@mutable concrete[..], 32u64, 0u64);
+
+    let deps: [|sel|::RootInstallationDependency; 1] = [|sel|::RootInstallationDependency { requirement_id: 901u64, upper_start: 0u64, upper_end: 64u64 }];
+    let res_rows: [|sel|::ReachResolutionRow; 1] = [|sel|::ReachResolutionRow { requirement_id: 901u64, plan_fingerprint: 77u64, upper_start: 0u64, upper_end: 64u64, resolved_start: 64u64, resolved_end: 128u64 }];
+    let no_specs: [|sel|::SpecializedRequirementRow; 0] = [];
+    let no_exts: [|sel|::ExternalRequirementRow; 0] = [];
+    mutable out: [u64; 96];
+
+    let ok_res: |sel|::RootServiceReachResult = |sel|::resolve_root_service_reach(
+        @services[..],
+        @concrete[..],
+        @deps[..],
+        @dep_upper_ids[..],
+        @res_rows[..],
+        @res_pool[..],
+        @no_specs[..],
+        @no_exts[..],
+        @mutable out[..]
+    );
+    require_true(ok_res.status == |sel|::ROOT_REACH_OK);
+    require_true(ok_res.count == 64u64);
+    verify_sorted_service_ids(@out[..], 64u64, 0u64);
+
+    // Negative twin: undersized output buffer fails closed.
+    mutable small_out: [u64; 64];
+    let cap_res: |sel|::RootServiceReachResult = |sel|::resolve_root_service_reach(
+        @services[..],
+        @concrete[..],
+        @deps[..],
+        @dep_upper_ids[..],
+        @res_rows[..],
+        @res_pool[..],
+        @no_specs[..],
+        @no_exts[..],
+        @mutable small_out[..]
+    );
+    require_true(cap_res.status == |sel|::ROOT_REACH_ERR_CAPACITY);
+}
