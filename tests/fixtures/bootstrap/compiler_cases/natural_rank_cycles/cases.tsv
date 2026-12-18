@@ -72,4 +72,6 @@ max-distance-widesymbol	exit	42
 max-distance-forward	exit	42
 max-distance-loop	refuse	2
 call-progress	exit	42
-call-stall	refuse	2
+call-stall	refuse	2	0	walk(advance(cursor))
+next-bound	exit	42
+other-argument	refuse	2	0	visit(limit, advance(limit, 0))
