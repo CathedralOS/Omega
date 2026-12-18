@@ -28339,6 +28339,124 @@ def imm_origin_sum_floor_slack_monotone_scaled_slice_and_wrapping_add_cases():
     return pos, neg
 
 
+
+
+def wildcard_let_full_subrange_extent_and_place_eq_disj_syllogism_cases():
+    """Verify multiple wildcard `let _: T = ...;` bindings in one scope,
+    full `SliceSubrange` (`bytes[..]`) SliceExtent propagation, and
+    Place==Place / Place!=Place disjunctive syllogism in active_scope_proves."""
+    def neg_case(name, src, expected_status, needle):
+        pkt, _, _, rows = encode([("app", 1)], [], [(0, src)], 0, b"main", paths=["main.omg"])
+        return (name, pkt, (expected_status, rows[0][1] + src.index(needle)))
+
+    pos_all = (
+        b"machine bump(buf: @mutable [u64]) -> u64\n"
+        b"    requires buf.length >= 1u64\n"
+        b"{\n"
+        b"    buf[0u64] = buf[0u64] +% 1u64;\n"
+        b"    buf[0u64]\n"
+        b"}\n"
+        b"machine multi_wildcard(buf: @mutable [u64]) -> u64\n"
+        b"    requires buf.length >= 1u64\n"
+        b"{\n"
+        b"    let _: u64 = bump(buf);\n"
+        b"    let _: u64 = bump(buf);\n"
+        b"    let _: u64 = bump(buf);\n"
+        b"    buf[0u64]\n"
+        b"}\n"
+        b"machine read_span(bytes: @[u8], offset: u64, width: u64) -> u64\n"
+        b"    requires offset <= bytes.length\n"
+        b"    requires width <= bytes.length - offset\n"
+        b"{\n"
+        b"    offset + width\n"
+        b"}\n"
+        b"machine call_full_subrange(bytes: @mutable [u8], offset: u64, width: u64) -> u64 {\n"
+        b"    match bytes.length < width || offset > bytes.length - width {\n"
+        b"        true -> 0u64,\n"
+        b"        false -> read_span(bytes[..], offset, width)\n"
+        b"    }\n"
+        b"}\n"
+        b"machine merge_pick(a: @[u8], ai: u64, b: @[u8], bi: u64) -> u8\n"
+        b"    requires ai <= a.length\n"
+        b"    requires bi <= b.length\n"
+        b"{\n"
+        b"    match ai == a.length && bi == b.length {\n"
+        b"        true -> 0u8,\n"
+        b"        false -> match ai == a.length {\n"
+        b"            true -> b[bi],\n"
+        b"            false -> a[ai]\n"
+        b"        }\n"
+        b"    }\n"
+        b"}\n"
+        b"machine main() -> u8 {\n"
+        b"    mutable nums: [u64; 1] = [0u64];\n"
+        b"    mutable raw: [u8; 8] = [1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8];\n"
+        b"    let a: [u8; 2] = [10u8, 20u8];\n"
+        b"    let b: [u8; 2] = [30u8, 36u8];\n"
+        b"    let r1: u64 = multi_wildcard(@mutable nums[..]);\n"
+        b"    let r2: u64 = call_full_subrange(@mutable raw[..], 3u64, 4u64);\n"
+        b"    let r3: u8 = merge_pick(@a[..], 2u64, @b[..], 1u64);\n"
+        b"    match r1 == 3u64 && r2 == 7u64 && r3 == 36u8 {\n"
+        b"        true -> 42u8,\n"
+        b"        false -> 1u8\n"
+        b"    }\n"
+        b"}\n"
+    )
+
+    neg_partial_subrange = (
+        b"machine read_span(bytes: @[u8], offset: u64, width: u64) -> u64\n"
+        b"    requires offset <= bytes.length\n"
+        b"    requires width <= bytes.length - offset\n"
+        b"{ offset + width }\n"
+        b"machine bad_partial(bytes: @mutable [u8], offset: u64, width: u64) -> u64 {\n"
+        b"    match bytes.length < 1u64 || bytes.length < width || offset > bytes.length - width {\n"
+        b"        true -> 0u64,\n"
+        b"        false -> read_span(bytes[1u64..], offset, width)\n"
+        b"    }\n"
+        b"}\n"
+        b"machine main() -> u8 { 0u8 }\n"
+    )
+
+    neg_disj_wrong_branch = (
+        b"machine bad_merge(a: @[u8], ai: u64, b: @[u8], bi: u64) -> u8\n"
+        b"    requires ai <= a.length\n"
+        b"    requires bi <= b.length\n"
+        b"{\n"
+        b"    match ai == a.length && bi == b.length {\n"
+        b"        true -> 0u8,\n"
+        b"        false -> match ai != a.length {\n"
+        b"            true -> b[bi],\n"
+        b"            false -> 0u8\n"
+        b"        }\n"
+        b"    }\n"
+        b"}\n"
+        b"machine main() -> u8 { 0u8 }\n"
+    )
+
+    neg_disj_missing_outer = (
+        b"machine bad_merge2(a: @[u8], ai: u64, b: @[u8], bi: u64) -> u8\n"
+        b"    requires ai <= a.length\n"
+        b"    requires bi <= b.length\n"
+        b"{\n"
+        b"    match ai == a.length {\n"
+        b"        true -> b[bi],\n"
+        b"        false -> 0u8\n"
+        b"    }\n"
+        b"}\n"
+        b"machine main() -> u8 { 0u8 }\n"
+    )
+
+    pos = [
+        ("wildcard-let-full-subrange-and-place-eq-disj", encode([("app", 1)], [], [(0, pos_all)], 0, b"main", paths=["main.omg"])[0], 42),
+    ]
+    neg = [
+        neg_case("partial-subrange-extent", neg_partial_subrange, 2, b"read_span(bytes[1u64..], offset, width)"),
+        neg_case("disj-wrong-branch", neg_disj_wrong_branch, 2, b"b[bi]"),
+        neg_case("disj-missing-outer", neg_disj_missing_outer, 2, b"b[bi]"),
+    ]
+    return pos, neg
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -28762,6 +28880,9 @@ if __name__ == "__main__":
     io_pr137_pos, io_pr137_neg = imm_origin_sum_floor_slack_monotone_scaled_slice_and_wrapping_add_cases()
     programs.extend(io_pr137_pos)
     refusals.extend(io_pr137_neg)
+    wl_pr138_pos, wl_pr138_neg = wildcard_let_full_subrange_extent_and_place_eq_disj_syllogism_cases()
+    programs.extend(wl_pr138_pos)
+    refusals.extend(wl_pr138_neg)
     run_cases(__doc__, programs, refusals)
 
 

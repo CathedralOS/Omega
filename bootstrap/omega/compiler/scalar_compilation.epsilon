@@ -1585,7 +1585,10 @@ machine OmegaScalarCompiler::value_cell(
     @mutable self, source: @[u8], state_index: i32, before: i32,
     start: i32, end: i32
 ) -> i32 {
-    transition true { true -> parameter(0) }
+    transition self.span_equals(source, start, end, "_") == 1 {
+        true -> -1
+        _ -> parameter(0)
+    }
     machine parameter(offset: i32) {
         let body: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(state_index)];
         transition offset < body.parameter_count {
