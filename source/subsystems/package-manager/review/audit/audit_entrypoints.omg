@@ -17,3 +17,46 @@ public machine review_audit_classify_file_content_review(
 ) -> u8 {
     |sn|::classify_file_content_review(base_pool, has_base, base_e, cand_pool, has_cand, cand_e)
 }
+
+public machine review_audit_split_lines(
+    bytes: @[u8],
+    out_lines: @mutable [|au|::SourceLine],
+    out_count: @mutable |au|::CountOut
+) -> u8 {
+    |au|::split_lines(bytes, out_lines, out_count)
+}
+
+public machine review_audit_myers_diff_into(
+    base_bytes: @[u8],
+    base_lines: @[|au|::SourceLine],
+    base_n: u64,
+    cand_bytes: @[u8],
+    cand_lines: @[|au|::SourceLine],
+    cand_n: u64,
+    budget: @mutable |au|::DiffBudget,
+    frontier: @mutable [u64],
+    trace: @mutable [u64],
+    out_edits: @mutable [|au|::Edit],
+    out_edit_count: @mutable |au|::CountOut
+) -> u8
+    requires base_n <= base_lines.length && cand_n <= cand_lines.length
+{
+    |au|::myers_diff_into(base_bytes, base_lines, base_n, cand_bytes, cand_lines, cand_n, budget, frontier, trace, out_edits, out_edit_count)
+}
+
+public machine review_audit_render_hunks_streaming(
+    out_state: @mutable |au|::BoundedOutputState,
+    out_buf: @mutable [u8],
+    base_bytes: @[u8],
+    base_lines: @[|au|::SourceLine],
+    base_n: u64,
+    cand_bytes: @[u8],
+    cand_lines: @[|au|::SourceLine],
+    cand_n: u64,
+    edits: @[|au|::Edit],
+    edit_n: u64
+) -> u8
+    requires base_n <= base_lines.length && cand_n <= cand_lines.length && edit_n <= edits.length
+{
+    |au|::render_hunks_streaming(out_state, out_buf, base_bytes, base_lines, base_n, cand_bytes, cand_lines, cand_n, edits, edit_n)
+}
