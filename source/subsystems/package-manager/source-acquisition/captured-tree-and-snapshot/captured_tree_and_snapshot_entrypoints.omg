@@ -35,3 +35,34 @@ public machine captured_tree_parse_local_snapshot_metadata_slice(
 ) -> |sm|::DecodedMeta {
     |sm|::parse_local_snapshot_metadata_slice(buf)
 }
+
+public machine captured_tree_build_sorted_slice(
+    header: @mutable |ct|::CapturedTreeHeader,
+    path_pool: @[u8],
+    entries: @mutable [|ct|::TreeSpanEntry],
+    count: u64
+) {
+    |ct|::tree_build_sorted_slice(header, path_pool, entries, count);
+}
+
+public machine captured_tree_resolve_direct_index_slice_trusted(
+    path_pool: @[u8],
+    entries: @[|ct|::TreeSpanEntry],
+    len: u64,
+    path: @[u8]
+) -> u64 {
+    |ct|::tree_resolve_direct_index_slice_trusted(path_pool, entries, len, path)
+}
+
+public machine captured_tree_read_to_string_cached_slice_trusted(
+    path_pool: @[u8],
+    entries: @[|ct|::TreeSpanEntry],
+    len: u64,
+    payload_spans: @[|ct|::FilePayloadSpan],
+    payload_bytes: @[u8],
+    cache_header: @mutable |ct|::Utf8ViewCacheHeader,
+    cache_states: @mutable [u8],
+    path: @[u8]
+) -> |ct|::CachedUtf8ReadOutcome {
+    |ct|::tree_read_to_string_cached_slice_trusted(path_pool, entries, len, payload_spans, payload_bytes, cache_header, cache_states, path)
+}

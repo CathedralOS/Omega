@@ -1310,7 +1310,7 @@ machine bsearch_span_slot_loop(
     }
 }
 
-machine tree_find_slice_trusted(
+public machine tree_find_slice_trusted(
     path_pool: @[u8],
     entries: @[TreeSpanEntry],
     len: u64,
@@ -1794,13 +1794,13 @@ public machine tree_resolve_slice(
     }
 }
 
-public machine tree_resolve_direct_index_slice(
+public machine tree_resolve_direct_index_slice_trusted(
     path_pool: @[u8],
     entries: @[TreeSpanEntry],
     len: u64,
     path: @[u8]
 ) -> u64 {
-    match len <= entries.length && validate_entry_path_slice(path) == TREE_OK && span_entries_valid_loop(path_pool, entries, len, 0u64) {
+    match len <= entries.length && validate_entry_path_slice(path) == TREE_OK {
         false -> NONE_SLICE_SLOT,
         true -> {
             let slot: u64 = tree_find_slice_trusted(path_pool, entries, len, path);
@@ -1818,7 +1818,19 @@ public machine tree_resolve_direct_index_slice(
     }
 }
 
-public machine tree_read_to_string_cached_slice(
+public machine tree_resolve_direct_index_slice(
+    path_pool: @[u8],
+    entries: @[TreeSpanEntry],
+    len: u64,
+    path: @[u8]
+) -> u64 {
+    match len <= entries.length && validate_entry_path_slice(path) == TREE_OK && span_entries_valid_loop(path_pool, entries, len, 0u64) {
+        false -> NONE_SLICE_SLOT,
+        true -> tree_resolve_direct_index_slice_trusted(path_pool, entries, len, path)
+    }
+}
+
+public machine tree_read_to_string_cached_slice_trusted(
     path_pool: @[u8],
     entries: @[TreeSpanEntry],
     len: u64,
@@ -1828,7 +1840,7 @@ public machine tree_read_to_string_cached_slice(
     cache_states: @mutable [u8],
     path: @[u8]
 ) -> CachedUtf8ReadOutcome {
-    match len <= entries.length && validate_entry_path_slice(path) == TREE_OK && span_entries_valid_loop(path_pool, entries, len, 0u64) {
+    match len <= entries.length && validate_entry_path_slice(path) == TREE_OK {
         false -> failed_utf8_read(ERR_INVALID_INPUT, NONE_SLICE_SLOT, false),
         true -> {
             let direct: u64 = tree_find_slice_trusted(path_pool, entries, len, path);
@@ -1919,6 +1931,192 @@ public machine tree_read_to_string_cached_slice(
                         }
                     }
                 }
+        }
+    }
+}
+
+public machine tree_read_to_string_cached_slice(
+    path_pool: @[u8],
+    entries: @[TreeSpanEntry],
+    len: u64,
+    payload_spans: @[FilePayloadSpan],
+    payload_bytes: @[u8],
+    cache_header: @mutable Utf8ViewCacheHeader,
+    cache_states: @mutable [u8],
+    path: @[u8]
+) -> CachedUtf8ReadOutcome {
+    match len <= entries.length && validate_entry_path_slice(path) == TREE_OK && span_entries_valid_loop(path_pool, entries, len, 0u64) {
+        false -> failed_utf8_read(ERR_INVALID_INPUT, NONE_SLICE_SLOT, false),
+        true -> tree_read_to_string_cached_slice_trusted(path_pool, entries, len, payload_spans, payload_bytes, cache_header, cache_states, path)
+    }
+}
+
+// Bulk O(N log N) in-place sorted captured-tree builder over `entries[0..count]`
+// (O(N) fast path when already strictly ascending). Validates every path and
+// node kind, sorts via 64-step heapsort, and rejects duplicate paths fail-closed.
+public machine tree_build_sorted_slice(
+    header: @mutable CapturedTreeHeader,
+    path_pool: @[u8],
+    entries: @mutable [TreeSpanEntry],
+    count: u64
+) {
+    match header.err != TREE_OK {
+        true -> {},
+        false ->
+            match count > entries.length {
+                true -> {
+                    header.err = ERR_INVALID_INPUT;
+                },
+                false ->
+                    match !entries_shapes_valid(path_pool, @entries[..], count, 0u64) {
+                        true -> {
+                            header.err = ERR_INVALID_INPUT;
+                        },
+                        false ->
+                            match count <= 1u64 || entries_strictly_ascending(path_pool, @entries[..], count, 1u64) {
+                                true -> {
+                                    header.len = count;
+                                    header.sorted_fast_pushes = count;
+                                },
+                                false -> {
+                                    heapify_entries(path_pool, entries, count / 2u64, count);
+                                    drain_entries(path_pool, entries, count);
+                                    match entries_strictly_ascending(path_pool, @entries[..], count, 1u64) {
+                                        false -> {
+                                            header.err = ERR_ALREADY_EXISTS;
+                                        },
+                                        true -> {
+                                            header.len = count;
+                                        }
+                                    }
+                                }
+                            }
+                    }
+            }
+    }
+
+    machine entries_shapes_valid(
+        pool: @[u8],
+        arr: @[TreeSpanEntry],
+        n: u64,
+        idx: u64
+    ) -> bool
+        requires n <= arr.length && idx <= n
+        terminates by n - idx
+    {
+        transition (idx < n) {
+            false -> true,
+            true -> {
+                let e: TreeSpanEntry = arr[idx];
+                match is_valid_node_kind(e.kind) && validate_span_entry_path(pool, e.path_offset, e.path_len) == TREE_OK {
+                    false -> false,
+                    true -> entries_shapes_valid(pool, arr, n, idx + 1u64)
+                }
+            }
+        }
+    }
+
+    machine entries_strictly_ascending(
+        pool: @[u8],
+        arr: @[TreeSpanEntry],
+        n: u64,
+        idx: u64
+    ) -> bool
+        requires n <= arr.length && idx >= 1u64 && idx <= n
+        terminates by n - idx
+    {
+        transition (idx < n) {
+            false -> true,
+            true ->
+                match cmp_two_tree_span_entries(pool, arr[idx - 1u64], arr[idx]) == 0u64 {
+                    true -> entries_strictly_ascending(pool, arr, n, idx + 1u64),
+                    false -> false
+                }
+        }
+    }
+
+    machine sift_down_entry(
+        pool: @[u8],
+        arr: @mutable [TreeSpanEntry],
+        root: u64,
+        end: u64,
+        steps: u64
+    )
+        requires end <= arr.length && root <= end
+        terminates by steps
+    {
+        transition (steps > 0u64 && root < end / 2u64 && root < 9223372036854775807u64) {
+            false -> {},
+            true -> {
+                let left: u64 = root * 2u64 + 1u64;
+                match left < end && root < end && left < 18446744073709551615u64 {
+                    false -> {},
+                    true -> {
+                        let right: u64 = left + 1u64;
+                        let best_left: u64 = match cmp_two_tree_span_entries(pool, arr[root], arr[left]) == 0u64 {
+                            true -> left,
+                            false -> root
+                        };
+                        let best: u64 = match right < end {
+                            true ->
+                                match cmp_two_tree_span_entries(pool, arr[best_left], arr[right]) == 0u64 {
+                                    true -> right,
+                                    false -> best_left
+                                },
+                            false -> best_left
+                        };
+                        match best != root && best < end {
+                            true -> {
+                                let tmp: TreeSpanEntry = arr[root];
+                                arr[root] = arr[best];
+                                arr[best] = tmp;
+                                sift_down_entry(pool, arr, best, end, steps - 1u64)
+                            },
+                            false -> {}
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine heapify_entries(
+        pool: @[u8],
+        arr: @mutable [TreeSpanEntry],
+        rem: u64,
+        n: u64
+    )
+        requires n <= arr.length && rem <= n
+        terminates by rem
+    {
+        transition (rem > 0u64) {
+            false -> {},
+            true -> {
+                let root: u64 = rem - 1u64;
+                sift_down_entry(pool, arr, root, n, 64u64);
+                heapify_entries(pool, arr, root, n)
+            }
+        }
+    }
+
+    machine drain_entries(
+        pool: @[u8],
+        arr: @mutable [TreeSpanEntry],
+        end: u64
+    )
+        requires end <= arr.length
+        terminates by end
+    {
+        transition (end > 1u64) {
+            false -> {},
+            true -> {
+                let last: u64 = end - 1u64;
+                let top: TreeSpanEntry = arr[0u64];
+                arr[0u64] = arr[last];
+                arr[last] = top;
+                sift_down_entry(pool, arr, 0u64, last, 64u64);
+                drain_entries(pool, arr, last)
+            }
         }
     }
 }
