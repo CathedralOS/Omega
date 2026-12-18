@@ -3,6 +3,7 @@
 
 use {psi_artifact_codec}/publication/synchronization.omg as codec_sync;
 use synchronization.omg as driver_sync;
+use saved_psi_to_native_entrypoints.omg as spnep;
 
 public trait DriverSynchronizationTests {
     machine run()
@@ -245,4 +246,53 @@ public machine test_driver_synchronization_admission_screen()
         99u8
     );
     require_true(!bad_engine.admitted && bad_engine.refusal_kind == |driver_sync|::REFUSAL_NATIVE_INPUT_ADMISSION_FAILED);
+}
+
+public machine test_saved_psi_to_native_entrypoints()
+    satisfies DriverSynchronizationTests::run
+    crashes? Trap
+{
+    let summary: |codec_sync|::SyncModuleSummary = |codec_sync|::SyncModuleSummary {
+        entry_kind: |codec_sync|::ENTRY_MACHINE,
+        entry_id: 1u64,
+        caller_owned_transfers: false,
+        direct_transfer_closed: false,
+        has_task_activation_demands: false,
+        has_suspension_tables: false,
+        has_callback_applications_or_registrar: false,
+        has_installed_interrupts: false,
+        interrupts_reviewed: true,
+        catalog_all_local: true,
+        registrations_ok: true,
+        has_calling_policy_requests: false
+    };
+    let empty_bounds: [|codec_sync|::BoundaryDeclRow; 0] = [];
+    let machines: [|codec_sync|::SyncMachineRow; 1] = [|codec_sync|::SyncMachineRow { machine_id: 1u64, block_start: 0u64, block_count: 1u64, published_may_block: false, published_may_suspend: false, declared_must_block: false, declared_must_suspend: false, is_callback_registrar_or_body: false }];
+    let blocks: [|codec_sync|::SyncBlockRow; 1] = [|codec_sync|::SyncBlockRow { op_start: 0u64, op_count: 1u64, terminator_kind: |codec_sync|::TERM_POLICY_ALLOWED, exit_boundary_id: 0u64, has_assembly_exit: false, has_cleanup_invoke: false }];
+    let ops: [|codec_sync|::SyncOperationRow; 1] = [|codec_sync|::SyncOperationRow { row: |codec_sync|::sync_row_other(|codec_sync|::TAG_ORDINARY), has_suspension_crossing: false, is_policy_allowed: true, has_direct_callee: false, direct_callee_id: 0u64 }];
+    let empty_reached: [u64; 0] = [];
+
+    // Positive: valid 1-machine sync module admitted on saved_psi_to_native facade wrapper.
+    let ok_drv: |driver_sync|::DriverSyncAdmissionResult = |spnep|::admit_driver_synchronization(
+        @summary,
+        @empty_bounds[..],
+        @machines[..],
+        @blocks[..],
+        @ops[..],
+        @empty_reached[..],
+        |driver_sync|::EXECUTION_ENGINE_NATIVE
+    );
+    require_true(ok_drv.admitted && ok_drv.refusal_kind == |driver_sync|::REFUSAL_NONE);
+
+    // Negative: unknown engine fails closed on direct synchronization wrapper.
+    let bad_sync: |driver_sync|::DriverSyncAdmissionResult = |spnep|::admit_synchronization(
+        @summary,
+        @empty_bounds[..],
+        @machines[..],
+        @blocks[..],
+        @ops[..],
+        @empty_reached[..],
+        99u8
+    );
+    require_true(!bad_sync.admitted && bad_sync.refusal_kind == |driver_sync|::REFUSAL_NATIVE_INPUT_ADMISSION_FAILED);
 }
