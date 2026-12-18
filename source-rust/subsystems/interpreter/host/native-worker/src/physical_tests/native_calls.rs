@@ -370,7 +370,8 @@ fn real_provider_retains_original_mapped_roots_and_faults_without_replay() {
             Some(match target.architecture {
                 target::Architecture::Aarch64 => 5,
                 target::Architecture::X86_64 => 4,
-                target::Architecture::Wasm32
+                target::Architecture::Riscv64
+                | target::Architecture::Wasm32
                 | target::Architecture::Wasm64
                 | target::Architecture::Alpha => {
                     unreachable!("physical native worker tests target hosted native platforms")

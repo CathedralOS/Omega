@@ -1689,12 +1689,10 @@ name = "prepared-source"
 version = "0.1.0"
 dependencies = [
  "arena",
- "diagnostics",
  "numeric-literals",
  "semantic-vocabulary",
  "source-admission",
  "source-provenance",
- "source-symbol-table",
  "symbols",
  "typed-trees",
 ]
@@ -3378,7 +3376,6 @@ dependencies = [
 name = "typed-trees"
 version = "0.1.0"
 dependencies = [
- "access-vocabulary",
  "application-identity",
  "arena",
  "bignum",
@@ -3388,9 +3385,7 @@ dependencies = [
  "numeric-literals",
  "numerics",
  "record-storage",
- "schema-reflection",
  "semantic-vocabulary",
- "source-admission",
  "source-provenance",
  "source-text",
  "symbols",
