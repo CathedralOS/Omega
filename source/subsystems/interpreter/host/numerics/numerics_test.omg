@@ -1504,3 +1504,102 @@ public machine test_wired_all_numerics_entrypoints()
     });
     require_true(wc == |srec|::WORD_CLASS_INTEGER);
 }
+
+machine build_deep_payload_chain(
+    decls: @mutable [|scnw|::NativeWordTypeDecl],
+    fields: @mutable [|scnw|::NativeWordFieldDecl],
+    dirty_marks: @mutable [u8],
+    chain_cursor: u64,
+    chain_depth: u64
+)
+    requires chain_depth == 80u64 && decls.length >= 80u64 && fields.length >= 80u64 && dirty_marks.length >= 80u64 && chain_cursor <= chain_depth
+    terminates by chain_depth - chain_cursor
+{
+    transition chain_cursor < chain_depth {
+        false -> {},
+        true -> {
+            let type_id: u64 = 1000u64 + chain_cursor;
+            let field_id: u64 = 5000u64 + chain_cursor;
+            decls[chain_cursor] = |scnw|::NativeWordTypeDecl {
+                type_id: type_id,
+                shape_kind: |scnw|::PAYLOAD_SHAPE_RECORD,
+                primitive_scalar_tag: 0u32,
+                field_start: chain_cursor,
+                field_count: 1u64
+            };
+            let is_leaf: bool = chain_cursor + 1u64 == chain_depth;
+            fields[chain_cursor] = |scnw|::NativeWordFieldDecl {
+                field_id: field_id,
+                is_erased: false,
+                has_authored_storage: false,
+                field_kind: match is_leaf {
+                    true -> |scnw|::PAYLOAD_FIELD_SCALAR,
+                    false -> |scnw|::PAYLOAD_FIELD_STRUCTURAL
+                },
+                child_type_id: match is_leaf {
+                    true -> 0u64,
+                    false -> type_id + 1u64
+                },
+                scalar_type_tag: match is_leaf {
+                    true -> 42u32,
+                    false -> 0u32
+                }
+            };
+            dirty_marks[chain_cursor] = 1u8;
+            build_deep_payload_chain(decls, fields, dirty_marks, chain_cursor + 1u64, chain_depth)
+        }
+    }
+}
+
+public machine test_resolve_scalar_payload_path_unbounded_with_scratch()
+    satisfies InterpreterHostNumericsTests::run
+    crashes? Trap
+{
+    mutable decls: [|scnw|::NativeWordTypeDecl; 80];
+    mutable fields: [|scnw|::NativeWordFieldDecl; 80];
+    mutable visited_marks: [u8; 80];
+    mutable out_path: [u64; 80];
+    build_deep_payload_chain(@mutable decls[..], @mutable fields[..], @mutable visited_marks[..], 0u64, 80u64);
+
+    // 1. 80-deep wrapper chain (> legacy 64 cap) resolves through facade even with dirty `visited_marks`.
+    let deep_ok: |scnw|::ScalarPayloadPathResult = |num_ep|::num_resolve_scalar_payload_path_with_scratch(
+        @decls[..],
+        80u64,
+        @fields[..],
+        1000u64,
+        42u32,
+        @mutable out_path[..],
+        @mutable visited_marks[..]
+    );
+    require_true(deep_ok.status == |scnw|::PAYLOAD_PATH_OK && deep_ok.path_len == 80u64 && out_path[0u64] == 5000u64 && out_path[79u64] == 5079u64);
+
+    // 2. Undersized `visited_marks` (79 bytes for 80 decls) fails closed.
+    let short_marks: |scnw|::ScalarPayloadPathResult = |num_ep|::num_resolve_scalar_payload_path_with_scratch(
+        @decls[..],
+        80u64,
+        @fields[..],
+        1000u64,
+        42u32,
+        @mutable out_path[..],
+        @mutable visited_marks[0u64..79u64]
+    );
+    require_true(short_marks.status == |scnw|::PAYLOAD_PATH_ERR_CAPACITY && short_marks.path_len == 0u64);
+
+    // 3. Legacy 64-decl wrapper still fails closed on 80 declarations.
+    let legacy_cap: |scnw|::ScalarPayloadPathResult = |scnw|::resolve_scalar_payload_path(@decls[..], 80u64, @fields[..], 1000u64, 42u32, @mutable out_path[..]);
+    require_true(legacy_cap.status == |scnw|::PAYLOAD_PATH_ERR_CAPACITY && legacy_cap.path_len == 0u64);
+
+    // 4. Deep cycle at depth 79 back to wrapper 10 is caught in O(1) as `PAYLOAD_PATH_ERR_CYCLIC`.
+    fields[79u64].field_kind = |scnw|::PAYLOAD_FIELD_STRUCTURAL;
+    fields[79u64].child_type_id = 1010u64;
+    let deep_cycle: |scnw|::ScalarPayloadPathResult = |num_ep|::num_resolve_scalar_payload_path_with_scratch(
+        @decls[..],
+        80u64,
+        @fields[..],
+        1000u64,
+        42u32,
+        @mutable out_path[..],
+        @mutable visited_marks[..]
+    );
+    require_true(deep_cycle.status == |scnw|::PAYLOAD_PATH_ERR_CYCLIC && deep_cycle.path_len == 0u64);
+}
