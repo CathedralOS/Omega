@@ -1325,73 +1325,152 @@ public machine block_index_pool_register(
         false -> BlockIndexRegisterOutcome { ok: false, next_pool_len: pool_len },
         true -> {
             let final_end: u64 = pool_len + block_count;
-            let end_pos: u64 = insert_sorted_all(entries, pool_len, pool_len, final_end, block_ids, block_count, 0u64);
-            ranges[machine_slot] = MachineBlockIndexRange { start: pool_len as u32, end: end_pos as u32 };
-            BlockIndexRegisterOutcome { ok: true, next_pool_len: end_pos }
+            let slice: @mutable [MachineBlockIndexEntry] = @mutable entries[pool_len..final_end];
+            fill_entries(slice, block_ids, block_count, 0u64);
+            match block_count > 1u64 && !is_entries_sorted(@slice[..], block_count, 1u64) {
+                true -> heapsort_entries(slice, block_count),
+                false -> {}
+            };
+            ranges[machine_slot] = MachineBlockIndexRange { start: pool_len as u32, end: final_end as u32 };
+            BlockIndexRegisterOutcome { ok: true, next_pool_len: final_end }
         }
     }
 
-    machine find_pos(
-        entries: @[MachineBlockIndexEntry],
-        lo: u64,
-        hi: u64,
-        key: u64,
-        i: u64
-    ) -> u64
-        requires lo <= i && i <= hi && hi <= entries.length
-        ensures result >= lo && result <= hi
-        terminates by hi - i
+    machine entry_less(
+        a: MachineBlockIndexEntry,
+        b: MachineBlockIndexEntry
+    ) -> bool {
+        a.block_id < b.block_id || (a.block_id == b.block_id && a.block_slot < b.block_slot)
+    }
+
+    machine fill_entries(
+        dst: @mutable [MachineBlockIndexEntry],
+        block_ids: @[u64],
+        block_count: u64,
+        slot: u64
+    )
+        requires block_count <= dst.length && block_count <= block_ids.length && block_count <= 4294967295u64 && slot <= block_count
+        terminates by block_count - slot
     {
-        transition i < hi {
-            false -> hi,
+        transition slot < block_count {
+            false -> {},
             true -> {
-                transition entries[i].block_id < key {
-                    true -> find_pos(entries, lo, hi, key, i + 1u64),
-                    false -> i
+                dst[slot] = MachineBlockIndexEntry { block_id: block_ids[slot], block_slot: slot as u32 };
+                fill_entries(dst, block_ids, block_count, slot + 1u64)
+            }
+        }
+    }
+
+    machine is_entries_sorted(
+        arr: @[MachineBlockIndexEntry],
+        count: u64,
+        idx: u64
+    ) -> bool
+        requires count <= arr.length && idx >= 1u64 && idx <= count
+        terminates by count - idx
+    {
+        transition idx < count {
+            false -> true,
+            true ->
+                match entry_less(arr[idx], arr[idx - 1u64]) {
+                    true -> false,
+                    false -> is_entries_sorted(arr, count, idx + 1u64)
+                }
+        }
+    }
+
+    machine sift_down_entries(
+        arr: @mutable [MachineBlockIndexEntry],
+        heap_len: u64,
+        root: u64,
+        fuel: u64
+    )
+        requires heap_len <= arr.length && root < heap_len
+        terminates by fuel
+    {
+        transition fuel > 0u64 {
+            false -> {},
+            true -> {
+                let rem_m1: u64 = (heap_len - root) - 1u64;
+                match root < rem_m1 {
+                    false -> {},
+                    true -> {
+                        let tail: u64 = rem_m1 - root;
+                        let left: u64 = heap_len - tail;
+                        let best: u64 = match tail > 1u64 {
+                            true -> {
+                                let right: u64 = heap_len - (tail - 1u64);
+                                match entry_less(arr[left], arr[right]) {
+                                    true -> right,
+                                    false -> left
+                                }
+                            },
+                            false -> left
+                        };
+                        match entry_less(arr[root], arr[best]) {
+                            false -> {},
+                            true -> {
+                                let tmp: MachineBlockIndexEntry = arr[root];
+                                arr[root] = arr[best];
+                                arr[best] = tmp;
+                                sift_down_entries(arr, heap_len, best, fuel - 1u64)
+                            }
+                        }
+                    }
                 }
             }
         }
     }
 
-    machine shift_up(
-        entries: @mutable [MachineBlockIndexEntry],
-        stop_pos: u64,
-        cursor: u64
+    machine heapify_entries(
+        arr: @mutable [MachineBlockIndexEntry],
+        len: u64,
+        remaining: u64
     )
-        requires stop_pos <= cursor && cursor < entries.length
-        terminates by cursor - stop_pos
+        requires len <= arr.length && remaining <= len
+        terminates by remaining
     {
-        transition cursor > stop_pos {
+        transition remaining > 0u64 {
+            false -> {},
             true -> {
-                entries[cursor] = entries[cursor - 1u64];
-                shift_up(entries, stop_pos, cursor - 1u64)
-            },
-            false -> {}
+                let root: u64 = remaining - 1u64;
+                sift_down_entries(arr, len, root, 64u64);
+                heapify_entries(arr, len, root)
+            }
         }
     }
 
-    machine insert_sorted_all(
-        entries: @mutable [MachineBlockIndexEntry],
-        base: u64,
-        cur_end: u64,
-        final_end: u64,
-        block_ids: @[u64],
-        block_count: u64,
-        slot: u64
-    ) -> u64
-        requires base <= cur_end && cur_end <= final_end && final_end <= entries.length && final_end <= 4294967295u64
-        requires block_count <= block_ids.length && slot <= block_count && block_count <= 4294967295u64
-        ensures result <= final_end && result <= entries.length
-        terminates by block_count - slot
+    machine extract_entries(
+        arr: @mutable [MachineBlockIndexEntry],
+        heap_len: u64
+    )
+        requires heap_len <= arr.length
+        terminates by heap_len
     {
-        transition slot < block_count && cur_end < final_end {
-            false -> cur_end,
+        transition heap_len > 1u64 {
+            false -> {},
             true -> {
-                let bid: u64 = block_ids[slot];
-                let pos: u64 = find_pos(entries, base, cur_end, bid, base);
-                shift_up(entries, pos, cur_end);
-                entries[pos] = MachineBlockIndexEntry { block_id: bid, block_slot: slot as u32 };
-                insert_sorted_all(entries, base, cur_end + 1u64, final_end, block_ids, block_count, slot + 1u64)
+                let last: u64 = heap_len - 1u64;
+                let tmp: MachineBlockIndexEntry = arr[0u64];
+                arr[0u64] = arr[last];
+                arr[last] = tmp;
+                sift_down_entries(arr, last, 0u64, 64u64);
+                extract_entries(arr, last)
+            }
+        }
+    }
+
+    machine heapsort_entries(
+        arr: @mutable [MachineBlockIndexEntry],
+        len: u64
+    )
+        requires len <= arr.length
+    {
+        transition len > 1u64 {
+            false -> {},
+            true -> {
+                heapify_entries(arr, len, len / 2u64);
+                extract_entries(arr, len)
             }
         }
     }
@@ -1417,7 +1496,7 @@ public machine block_index_pool_lookup(
                     let hi: u64 = r.end as u64;
                     transition lo <= hi && hi <= pool_len {
                         false -> BlockIndexLookupOutcome { registered: false, found: false, block_slot: 0u32 },
-                        true -> bsearch(entries, lo, hi, target_block_id, hi - lo)
+                        true -> bsearch(entries, lo, hi, target_block_id, 64u64)
                     }
                 }
             }
