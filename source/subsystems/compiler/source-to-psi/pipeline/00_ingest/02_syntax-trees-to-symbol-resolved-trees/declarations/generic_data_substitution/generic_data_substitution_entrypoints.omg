@@ -50,6 +50,36 @@ public machine gds_verdict_and_short_circuits(
     |gds|::verdict_and_short_circuits(left)
 }
 
+public machine gds_generic_env_get_slices(
+    rows: @[|gds|::GenericEnvEntry],
+    state: |gds|::GenericEnvSliceState,
+    slots: @[u64],
+    key_id: u64
+) -> |gds|::GenericEnvLookup {
+    |gds|::generic_env_get_slices(rows, state, slots, key_id)
+}
+
+public machine gds_generic_env_insert_slices(
+    rows: @mutable [|gds|::GenericEnvEntry],
+    state: |gds|::GenericEnvSliceState,
+    slots: @mutable [u64],
+    key_id: u64,
+    value: u64
+) -> |gds|::GenericEnvSliceInsertResult
+    ensures result.state.len <= rows.length || !result.ok
+{
+    |gds|::generic_env_insert_slices(rows, state, slots, key_id, value)
+}
+
+public machine gds_generic_env_remove_slices(
+    rows: @mutable [|gds|::GenericEnvEntry],
+    state: |gds|::GenericEnvSliceState,
+    slots: @mutable [u64],
+    key_id: u64
+) -> |gds|::GenericEnvSliceRemoveResult {
+    |gds|::generic_env_remove_slices(rows, state, slots, key_id)
+}
+
 // 4. synthesis_and_arguments.omg
 public machine gds_is_synthesizable_generic_data(
     params: @[|gdsa|::DataParamKind],

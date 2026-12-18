@@ -404,156 +404,337 @@ machine generic_env_hash(
     step_two ^ (step_two >> 31u64)
 }
 
-machine env_cyclic_distance(
-    origin_slot: u64,
-    target_slot: u64
+public data GenericEnvSliceState [copy] {
+    len: u64;
+    using_open_slots: bool;
+}
+
+public data GenericEnvSliceInsertResult [copy] {
+    ok: bool;
+    state: GenericEnvSliceState;
+}
+
+public data GenericEnvSliceRemoveResult [copy] {
+    found: bool;
+    value: u64;
+    state: GenericEnvSliceState;
+}
+
+machine env_next_slot(
+    slot_index: u64,
+    cap: u64
 ) -> u64
-    requires origin_slot < ENV_SLOT_COUNT
-    requires target_slot < ENV_SLOT_COUNT
+    requires cap > 0u64 && slot_index < cap
+    ensures result < cap
+{
+    match slot_index + 1u64 < cap {
+        true -> slot_index + 1u64,
+        false -> 0u64
+    }
+}
+
+machine env_cyclic_distance_cap(
+    origin_slot: u64,
+    target_slot: u64,
+    cap: u64
+) -> u64
+    requires cap > 0u64 && origin_slot < cap && target_slot < cap
 {
     match target_slot >= origin_slot {
         true -> target_slot - origin_slot,
-        false -> ENV_SLOT_COUNT - (origin_slot - target_slot)
+        false -> cap - (origin_slot - target_slot)
     }
 }
 
-machine env_clear_slots_step(
-    env: @mutable GenericEnvMap,
+machine env_clear_slots_slice(
+    slots: @mutable [u64],
     slot_index: u64
 )
-    requires slot_index <= ENV_SLOT_COUNT
-    terminates by ENV_SLOT_COUNT - slot_index
+    requires slot_index <= slots.length
+    terminates by slots.length - slot_index
 {
-    transition slot_index == ENV_SLOT_COUNT {
+    transition slot_index == slots.length {
         true -> {},
         false -> {
-            env.slots[slot_index] = ENV_EMPTY_SLOT;
-            env_clear_slots_step(env, slot_index + 1u64)
+            slots[slot_index] = ENV_EMPTY_SLOT;
+            env_clear_slots_slice(slots, slot_index + 1u64)
         }
     }
 }
 
-machine env_place_slot_step(
-    env: @mutable GenericEnvMap,
+machine env_place_slot_slice(
+    slots: @mutable [u64],
     probe_step: u64,
     slot_index: u64,
     row_position: u64
-)
-    requires slot_index < ENV_SLOT_COUNT
-    requires probe_step <= ENV_SLOT_COUNT
-    terminates by ENV_SLOT_COUNT - probe_step
+) -> bool
+    requires slots.length > 0u64 && slot_index < slots.length && probe_step <= slots.length
+    terminates by slots.length - probe_step
 {
-    transition probe_step == ENV_SLOT_COUNT {
-        true -> {},
+    transition probe_step == slots.length {
+        true -> false,
         false ->
-            match env.slots[slot_index] == ENV_EMPTY_SLOT {
+            match slots[slot_index] == ENV_EMPTY_SLOT {
                 true -> {
-                    env.slots[slot_index] = row_position;
+                    slots[slot_index] = row_position;
+                    true
                 },
-                false -> {
-                    let next_slot: u64 = (slot_index + 1u64) & 127u64;
-                    env_place_slot_step(env, probe_step + 1u64, next_slot, row_position)
-                }
+                false -> env_place_slot_slice(slots, probe_step + 1u64, env_next_slot(slot_index, slots.length), row_position)
             }
     }
 }
 
-machine env_rebuild_slots_step(
-    env: @mutable GenericEnvMap,
+machine env_rebuild_slots_slice_step(
+    rows: @[GenericEnvEntry],
+    slots: @mutable [u64],
     row_position: u64,
     row_count: u64
-)
-    requires row_count <= ENV_MAX_ROWS
-    requires row_position <= row_count
+) -> bool
+    requires row_count <= rows.length && row_position <= row_count && slots.length > 0u64
     terminates by row_count - row_position
 {
     transition row_position == row_count {
-        true -> {},
+        true -> true,
         false -> {
-            let start_slot: u64 = env.rows[row_position].key_hash & 127u64;
-            env_place_slot_step(env, 0u64, start_slot, row_position);
-            env_rebuild_slots_step(env, row_position + 1u64, row_count)
+            let start_slot: u64 = rows[row_position].key_hash % slots.length;
+            match env_place_slot_slice(slots, 0u64, start_slot, row_position) {
+                true -> env_rebuild_slots_slice_step(rows, slots, row_position + 1u64, row_count),
+                false -> false
+            }
         }
     }
 }
 
-machine env_rebuild_slots(
-    env: @mutable GenericEnvMap,
+machine env_rebuild_slots_slice(
+    rows: @[GenericEnvEntry],
+    slots: @mutable [u64],
     row_count: u64
-)
-    requires row_count <= ENV_MAX_ROWS
+) -> bool
+    requires row_count <= rows.length
 {
-    env_clear_slots_step(env, 0u64);
-    env_rebuild_slots_step(env, 0u64, row_count);
-    env.using_open_slots = true;
+    match slots.length == 0u64 || slots.length < row_count {
+        true -> false,
+        false -> {
+            env_clear_slots_slice(slots, 0u64);
+            env_rebuild_slots_slice_step(rows, slots, 0u64, row_count)
+        }
+    }
 }
 
-machine env_find_linear_step(
-    env: @GenericEnvMap,
+machine env_find_linear_slice(
+    rows: @[GenericEnvEntry],
     row_position: u64,
     row_count: u64,
     key_hash: u64,
     key_id: u64
 ) -> GenericEnvMatch
-    requires row_count <= ENV_MAX_ROWS
-    requires row_position <= row_count
-    ensures result.row_position <= ENV_MAX_ROWS
-    ensures result.slot_position < ENV_SLOT_COUNT
+    requires row_count <= rows.length && row_position <= row_count
+    ensures result.row_position <= row_count
     terminates by row_count - row_position
 {
     transition row_position == row_count {
-        true -> GenericEnvMatch {
-                found: false,
-                row_position: ENV_MAX_ROWS,
-                slot_position: 0u64
-            },
+        true -> GenericEnvMatch { found: false, row_position: row_count, slot_position: 0u64 },
         false ->
-            match env.rows[row_position].key_hash == key_hash && env.rows[row_position].key_id == key_id {
+            match rows[row_position].key_hash == key_hash && rows[row_position].key_id == key_id {
                 true -> GenericEnvMatch { found: true, row_position: row_position, slot_position: 0u64 },
-                false -> env_find_linear_step(env, row_position + 1u64, row_count, key_hash, key_id)
+                false -> env_find_linear_slice(rows, row_position + 1u64, row_count, key_hash, key_id)
             }
     }
 }
 
-machine env_find_open_step(
-    env: @GenericEnvMap,
+machine env_find_open_slice(
+    rows: @[GenericEnvEntry],
+    slots: @[u64],
     probe_step: u64,
     slot_index: u64,
     row_count: u64,
     key_hash: u64,
     key_id: u64
 ) -> GenericEnvMatch
-    requires row_count <= ENV_MAX_ROWS
-    requires slot_index < ENV_SLOT_COUNT
-    requires probe_step <= ENV_SLOT_COUNT
-    ensures result.row_position <= ENV_MAX_ROWS
-    ensures result.slot_position < ENV_SLOT_COUNT
-    terminates by ENV_SLOT_COUNT - probe_step
+    requires row_count <= rows.length && slots.length > 0u64
+    requires slot_index < slots.length && probe_step <= slots.length
+    ensures result.row_position <= row_count
+    ensures result.slot_position < slots.length
+    terminates by slots.length - probe_step
 {
-    transition probe_step == ENV_SLOT_COUNT {
-        true -> GenericEnvMatch {
-                found: false,
-                row_position: ENV_MAX_ROWS,
-                slot_position: 0u64
-            },
+    transition probe_step == slots.length {
+        true -> GenericEnvMatch { found: false, row_position: row_count, slot_position: 0u64 },
         false -> {
-            let candidate_row: u64 = env.slots[slot_index];
+            let candidate_row: u64 = slots[slot_index];
             match candidate_row == ENV_EMPTY_SLOT {
-                true -> GenericEnvMatch {
-                        found: false,
-                        row_position: ENV_MAX_ROWS,
-                        slot_position: 0u64
-                    },
+                true -> GenericEnvMatch { found: false, row_position: row_count, slot_position: 0u64 },
                 false ->
-                    match candidate_row < row_count && env.rows[candidate_row].key_hash == key_hash && env.rows[candidate_row].key_id == key_id {
+                    match candidate_row < row_count && rows[candidate_row].key_hash == key_hash && rows[candidate_row].key_id == key_id {
                         true -> GenericEnvMatch {
                                 found: true,
                                 row_position: candidate_row,
                                 slot_position: slot_index
                             },
-                        false -> {
-                            let next_slot: u64 = (slot_index + 1u64) & 127u64;
-                            env_find_open_step(env, probe_step + 1u64, next_slot, row_count, key_hash, key_id)
+                        false -> env_find_open_slice(rows, slots, probe_step + 1u64, env_next_slot(slot_index, slots.length), row_count, key_hash, key_id)
+                    }
+            }
+        }
+    }
+}
+
+machine env_find_match_slices(
+    rows: @[GenericEnvEntry],
+    state: GenericEnvSliceState,
+    slots: @[u64],
+    key_hash: u64,
+    key_id: u64
+) -> GenericEnvMatch
+    requires state.len <= rows.length
+    ensures result.row_position <= state.len
+    ensures !state.using_open_slots || slots.length == 0u64 || result.slot_position < slots.length
+{
+    match state.using_open_slots {
+        true ->
+            match slots.length > 0u64 {
+                true -> {
+                    let start_slot: u64 = key_hash % slots.length;
+                    env_find_open_slice(rows, slots, 0u64, start_slot, state.len, key_hash, key_id)
+                },
+                false -> GenericEnvMatch { found: false, row_position: state.len, slot_position: 0u64 }
+            },
+        false -> env_find_linear_slice(rows, 0u64, state.len, key_hash, key_id)
+    }
+}
+
+// Unbounded caller-owned lookup supporting arbitrary/prime and 100%-load open tables.
+public machine generic_env_get_slices(
+    rows: @[GenericEnvEntry],
+    state: GenericEnvSliceState,
+    slots: @[u64],
+    key_id: u64
+) -> GenericEnvLookup {
+    match state.len <= rows.length {
+        false -> GenericEnvLookup { found: false, value: 0u64 },
+        true -> {
+            let found_match: GenericEnvMatch = env_find_match_slices(rows, state, slots, generic_env_hash(key_id), key_id);
+            match found_match.found && found_match.row_position < state.len {
+                true -> GenericEnvLookup { found: true, value: rows[found_match.row_position].value },
+                false -> GenericEnvLookup { found: false, value: 0u64 }
+            }
+        }
+    }
+}
+
+// Unbounded caller-owned insert/update with automatic inline-16-to-open-addressed
+// promotion, dirty-slot clearing, and fail-closed capacity checks.
+public machine generic_env_insert_slices(
+    rows: @mutable [GenericEnvEntry],
+    state: GenericEnvSliceState,
+    slots: @mutable [u64],
+    key_id: u64,
+    value: u64
+) -> GenericEnvSliceInsertResult
+    ensures result.state.len <= rows.length || !result.ok
+{
+    match state.len <= rows.length {
+        false -> GenericEnvSliceInsertResult { ok: false, state: state },
+        true ->
+            match state.using_open_slots && slots.length == 0u64 {
+                true -> GenericEnvSliceInsertResult { ok: false, state: state },
+                false -> {
+                    let row_count: u64 = state.len;
+                    let key_hash: u64 = generic_env_hash(key_id);
+                    let found_match: GenericEnvMatch = env_find_match_slices(@rows[..], state, @slots[..], key_hash, key_id);
+                    match found_match.found && found_match.row_position < row_count {
+                        true -> {
+                            rows[found_match.row_position].value = value;
+                            GenericEnvSliceInsertResult { ok: true, state: state }
+                        },
+                        false ->
+                            match row_count < rows.length {
+                                false -> GenericEnvSliceInsertResult { ok: false, state: state },
+                                true -> {
+                                    let next_count: u64 = row_count + 1u64;
+                                    match state.using_open_slots {
+                                        true -> {
+                                            let start_slot: u64 = key_hash % slots.length;
+                                            match env_place_slot_slice(slots, 0u64, start_slot, row_count) {
+                                                true -> {
+                                                    rows[row_count] = GenericEnvEntry { key_hash: key_hash, key_id: key_id, value: value };
+                                                    GenericEnvSliceInsertResult {
+                                                        ok: true,
+                                                        state: GenericEnvSliceState { len: next_count, using_open_slots: true }
+                                                    }
+                                                },
+                                                false -> GenericEnvSliceInsertResult { ok: false, state: state }
+                                            }
+                                        },
+                                        false ->
+                                            match next_count > ENV_INLINE_LIMIT {
+                                                true ->
+                                                    match slots.length < next_count {
+                                                        true -> GenericEnvSliceInsertResult { ok: false, state: state },
+                                                        false -> {
+                                                            rows[row_count] = GenericEnvEntry { key_hash: key_hash, key_id: key_id, value: value };
+                                                            match env_rebuild_slots_slice(@rows[..], slots, next_count) {
+                                                                true ->
+                                                                    GenericEnvSliceInsertResult {
+                                                                        ok: true,
+                                                                        state: GenericEnvSliceState { len: next_count, using_open_slots: true }
+                                                                    },
+                                                                false -> GenericEnvSliceInsertResult { ok: false, state: state }
+                                                            }
+                                                        }
+                                                    },
+                                                false -> {
+                                                    rows[row_count] = GenericEnvEntry { key_hash: key_hash, key_id: key_id, value: value };
+                                                    GenericEnvSliceInsertResult {
+                                                        ok: true,
+                                                        state: GenericEnvSliceState { len: next_count, using_open_slots: false }
+                                                    }
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+// Knuth backward-shift delete safe even at 100% load: caller clears the initial
+// `hole_slot` to `ENV_EMPTY_SLOT` before scanning at most `slots.length - 1` steps,
+// and every backward move clears its vacated `scan_slot`.
+machine env_backward_shift_delete_slice(
+    rows: @[GenericEnvEntry],
+    slots: @mutable [u64],
+    steps_left: u64,
+    hole_slot: u64,
+    scan_slot: u64,
+    row_count: u64
+)
+    requires row_count <= rows.length && slots.length > 0u64
+    requires hole_slot < slots.length && scan_slot < slots.length
+    terminates by steps_left
+{
+    transition steps_left == 0u64 {
+        true -> {},
+        false -> {
+            let candidate_row: u64 = slots[scan_slot];
+            match candidate_row == ENV_EMPTY_SLOT {
+                true -> {},
+                false ->
+                    match candidate_row < row_count {
+                        false -> {},
+                        true -> {
+                            let home_slot: u64 = rows[candidate_row].key_hash % slots.length;
+                            let dist_home: u64 = env_cyclic_distance_cap(home_slot, scan_slot, slots.length);
+                            let dist_hole: u64 = env_cyclic_distance_cap(hole_slot, scan_slot, slots.length);
+                            let next_scan: u64 = env_next_slot(scan_slot, slots.length);
+                            match dist_home >= dist_hole {
+                                true -> {
+                                    slots[hole_slot] = candidate_row;
+                                    slots[scan_slot] = ENV_EMPTY_SLOT;
+                                    env_backward_shift_delete_slice(rows, slots, steps_left - 1u64, scan_slot, next_scan, row_count)
+                                },
+                                false -> env_backward_shift_delete_slice(rows, slots, steps_left - 1u64, hole_slot, next_scan, row_count)
+                            }
                         }
                     }
             }
@@ -561,22 +742,83 @@ machine env_find_open_step(
     }
 }
 
-machine env_find_match(
-    env: @GenericEnvMap,
-    row_count: u64,
-    key_hash: u64,
-    key_id: u64
-) -> GenericEnvMatch
-    requires row_count <= ENV_MAX_ROWS
-    ensures result.row_position <= ENV_MAX_ROWS
-    ensures result.slot_position < ENV_SLOT_COUNT
+machine env_relocate_slot_slice(
+    slots: @mutable [u64],
+    probe_step: u64,
+    slot_index: u64,
+    old_row_index: u64,
+    new_row_index: u64
+)
+    requires slots.length > 0u64 && slot_index < slots.length && probe_step <= slots.length
+    terminates by slots.length - probe_step
 {
-    match env.using_open_slots {
-        true -> {
-            let start_slot: u64 = key_hash & 127u64;
-            env_find_open_step(env, 0u64, start_slot, row_count, key_hash, key_id)
-        },
-        false -> env_find_linear_step(env, 0u64, row_count, key_hash, key_id)
+    transition probe_step == slots.length {
+        true -> {},
+        false -> {
+            let candidate_row: u64 = slots[slot_index];
+            match candidate_row == ENV_EMPTY_SLOT {
+                true -> {},
+                false ->
+                    match candidate_row == old_row_index {
+                        true -> {
+                            slots[slot_index] = new_row_index;
+                        },
+                        false -> env_relocate_slot_slice(slots, probe_step + 1u64, env_next_slot(slot_index, slots.length), old_row_index, new_row_index)
+                    }
+            }
+        }
+    }
+}
+
+// Unbounded caller-owned remove with Knuth backward-shift deletion and `swap_remove`
+// row relocation, supporting arbitrary/prime and 100%-load open tables.
+public machine generic_env_remove_slices(
+    rows: @mutable [GenericEnvEntry],
+    state: GenericEnvSliceState,
+    slots: @mutable [u64],
+    key_id: u64
+) -> GenericEnvSliceRemoveResult {
+    let row_count: u64 = state.len;
+    match row_count == 0u64 || row_count > rows.length || (state.using_open_slots && slots.length == 0u64) {
+        true -> GenericEnvSliceRemoveResult { found: false, value: 0u64, state: state },
+        false -> {
+            let found_match: GenericEnvMatch = env_find_match_slices(@rows[..], state, @slots[..], generic_env_hash(key_id), key_id);
+            match found_match.found && found_match.row_position < row_count {
+                false -> GenericEnvSliceRemoveResult { found: false, value: 0u64, state: state },
+                true -> {
+                    let removed_row: u64 = found_match.row_position;
+                    let removed_value: u64 = rows[removed_row].value;
+                    let last_row: u64 = row_count - 1u64;
+                    match state.using_open_slots {
+                        true -> {
+                            slots[found_match.slot_position] = ENV_EMPTY_SLOT;
+                            let first_scan: u64 = env_next_slot(found_match.slot_position, slots.length);
+                            env_backward_shift_delete_slice(@rows[..], slots, slots.length - 1u64, found_match.slot_position, first_scan, row_count);
+                        },
+                        false -> {}
+                    };
+                    match removed_row != last_row {
+                        true -> {
+                            let moved_entry: GenericEnvEntry = rows[last_row];
+                            rows[removed_row] = moved_entry;
+                            match state.using_open_slots {
+                                true -> {
+                                    let start_slot: u64 = moved_entry.key_hash % slots.length;
+                                    env_relocate_slot_slice(slots, 0u64, start_slot, last_row, removed_row);
+                                },
+                                false -> {}
+                            };
+                        },
+                        false -> {}
+                    };
+                    GenericEnvSliceRemoveResult {
+                        found: true,
+                        value: removed_value,
+                        state: GenericEnvSliceState { len: last_row, using_open_slots: state.using_open_slots }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -588,11 +830,8 @@ public machine generic_env_get(
         true -> env.len,
         false -> ENV_MAX_ROWS
     };
-    let found_match: GenericEnvMatch = env_find_match(env, row_count, generic_env_hash(key_id), key_id);
-    match found_match.found && found_match.row_position < row_count {
-        true -> GenericEnvLookup { found: true, value: env.rows[found_match.row_position].value },
-        false -> GenericEnvLookup { found: false, value: 0u64 }
-    }
+    let state: GenericEnvSliceState = GenericEnvSliceState { len: row_count, using_open_slots: env.using_open_slots };
+    generic_env_get_slices(@env.rows[..], state, @env.slots[..], key_id)
 }
 
 public machine generic_env_insert(
@@ -600,162 +839,30 @@ public machine generic_env_insert(
     key_id: u64,
     value: u64
 ) -> bool {
-    let row_count: u64 = env.len;
-    match row_count <= ENV_MAX_ROWS {
-        false -> false,
+    let state: GenericEnvSliceState = GenericEnvSliceState { len: env.len, using_open_slots: env.using_open_slots };
+    let res: GenericEnvSliceInsertResult = generic_env_insert_slices(@mutable env.rows[..], state, @mutable env.slots[..], key_id, value);
+    match res.ok {
         true -> {
-            let key_hash: u64 = generic_env_hash(key_id);
-            let found_match: GenericEnvMatch = env_find_match(env, row_count, key_hash, key_id);
-            match found_match.found && found_match.row_position < row_count {
-                true -> {
-                    env.rows[found_match.row_position].value = value;
-                    true
-                },
-                false ->
-                    match row_count < ENV_MAX_ROWS {
-                        false -> false,
-                        true -> {
-                            env.rows[row_count] = GenericEnvEntry { key_hash: key_hash, key_id: key_id, value: value };
-                            let next_count: u64 = row_count + 1u64;
-                            env.len = next_count;
-                            match env.using_open_slots {
-                                true -> {
-                                    let start_slot: u64 = key_hash & 127u64;
-                                    env_place_slot_step(env, 0u64, start_slot, row_count);
-                                },
-                                false ->
-                                    match next_count > ENV_INLINE_LIMIT {
-                                        true -> env_rebuild_slots(env, next_count),
-                                        false -> {}
-                                    }
-                            };
-                            true
-                        }
-                    }
-            }
-        }
-    }
-}
-
-machine env_backward_shift_delete_step(
-    env: @mutable GenericEnvMap,
-    probe_step: u64,
-    hole_slot: u64,
-    scan_slot: u64,
-    row_count: u64
-)
-    requires row_count <= ENV_MAX_ROWS
-    requires hole_slot < ENV_SLOT_COUNT
-    requires scan_slot < ENV_SLOT_COUNT
-    requires probe_step <= ENV_SLOT_COUNT
-    terminates by ENV_SLOT_COUNT - probe_step
-{
-    transition probe_step == ENV_SLOT_COUNT {
-        true -> {
-            env.slots[hole_slot] = ENV_EMPTY_SLOT;
+            env.len = res.state.len;
+            env.using_open_slots = res.state.using_open_slots;
         },
-        false -> {
-            let candidate_row: u64 = env.slots[scan_slot];
-            match candidate_row == ENV_EMPTY_SLOT {
-                true -> {
-                    env.slots[hole_slot] = ENV_EMPTY_SLOT;
-                },
-                false ->
-                    match candidate_row < row_count {
-                        false -> {
-                            env.slots[hole_slot] = ENV_EMPTY_SLOT;
-                        },
-                        true -> {
-                            let home_slot: u64 = env.rows[candidate_row].key_hash & 127u64;
-                            let dist_home: u64 = env_cyclic_distance(home_slot, scan_slot);
-                            let dist_hole: u64 = env_cyclic_distance(hole_slot, scan_slot);
-                            let next_scan: u64 = (scan_slot + 1u64) & 127u64;
-                            match dist_home >= dist_hole {
-                                true -> {
-                                    env.slots[hole_slot] = candidate_row;
-                                    env_backward_shift_delete_step(env, probe_step + 1u64, scan_slot, next_scan, row_count)
-                                },
-                                false -> env_backward_shift_delete_step(env, probe_step + 1u64, hole_slot, next_scan, row_count)
-                            }
-                        }
-                    }
-            }
-        }
-    }
-}
-
-machine env_relocate_slot_step(
-    env: @mutable GenericEnvMap,
-    probe_step: u64,
-    slot_index: u64,
-    old_row_index: u64,
-    new_row_index: u64
-)
-    requires slot_index < ENV_SLOT_COUNT
-    requires probe_step <= ENV_SLOT_COUNT
-    terminates by ENV_SLOT_COUNT - probe_step
-{
-    transition probe_step == ENV_SLOT_COUNT {
-        true -> {},
-        false -> {
-            let candidate_row: u64 = env.slots[slot_index];
-            match candidate_row == ENV_EMPTY_SLOT {
-                true -> {},
-                false ->
-                    match candidate_row == old_row_index {
-                        true -> {
-                            env.slots[slot_index] = new_row_index;
-                        },
-                        false -> {
-                            let next_slot: u64 = (slot_index + 1u64) & 127u64;
-                            env_relocate_slot_step(env, probe_step + 1u64, next_slot, old_row_index, new_row_index)
-                        }
-                    }
-            }
-        }
-    }
+        false -> {}
+    };
+    res.ok
 }
 
 public machine generic_env_remove(
     env: @mutable GenericEnvMap,
     key_id: u64
 ) -> GenericEnvLookup {
-    let row_count: u64 = env.len;
-    match row_count == 0u64 || row_count > ENV_MAX_ROWS {
-        true -> GenericEnvLookup { found: false, value: 0u64 },
-        false -> {
-            let found_match: GenericEnvMatch = env_find_match(env, row_count, generic_env_hash(key_id), key_id);
-            match found_match.found && found_match.row_position < row_count {
-                false -> GenericEnvLookup { found: false, value: 0u64 },
-                true -> {
-                    let removed_row: u64 = found_match.row_position;
-                    let removed_value: u64 = env.rows[removed_row].value;
-                    let last_row: u64 = row_count - 1u64;
-                    match env.using_open_slots {
-                        true -> {
-                            let first_scan: u64 = (found_match.slot_position + 1u64) & 127u64;
-                            env_backward_shift_delete_step(env, 0u64, found_match.slot_position, first_scan, row_count);
-                        },
-                        false -> {}
-                    };
-                    match removed_row != last_row {
-                        true -> {
-                            let moved_entry: GenericEnvEntry = env.rows[last_row];
-                            env.rows[removed_row] = moved_entry;
-                            match env.using_open_slots {
-                                true -> {
-                                    let start_slot: u64 = moved_entry.key_hash & 127u64;
-                                    env_relocate_slot_step(env, 0u64, start_slot, last_row, removed_row);
-                                },
-                                false -> {}
-                            };
-                        },
-                        false -> {}
-                    };
-                    env.len = last_row;
-                    GenericEnvLookup { found: true, value: removed_value }
-                }
-            }
-        }
-    }
+    let state: GenericEnvSliceState = GenericEnvSliceState { len: env.len, using_open_slots: env.using_open_slots };
+    let res: GenericEnvSliceRemoveResult = generic_env_remove_slices(@mutable env.rows[..], state, @mutable env.slots[..], key_id);
+    match res.found {
+        true -> {
+            env.len = res.state.len;
+            env.using_open_slots = res.state.using_open_slots;
+        },
+        false -> {}
+    };
+    GenericEnvLookup { found: res.found, value: res.value }
 }
