@@ -82,29 +82,114 @@ machine non_arrival_eq(
         && a.fault_exclusion_id == b.fault_exclusion_id
 }
 
-machine insert_sorted_step(
+const HEAPSORT_MAX_ROOT: u64 = 4611686018427387903u64;
+
+machine copy_rows_step(
+    input_rows: @[HandlerRow],
     out_rows: @mutable [HandlerRow],
-    insert_pos: u64,
-    item: HandlerRow
+    count: u64,
+    row_index: u64
 )
-    requires insert_pos < out_rows.length
-    terminates by insert_pos
+    requires count <= input_rows.length
+    requires count <= out_rows.length
+    requires row_index <= count
+    terminates by count - row_index
 {
-    match insert_pos == 0u64 {
+    match row_index < count {
+        false -> {},
         true -> {
-            out_rows[0u64] = item;
-        },
-        false -> {
-            let prev: HandlerRow = out_rows[insert_pos - 1u64];
-            match handler_key_lt(item, prev) {
+            out_rows[row_index] = input_rows[row_index];
+            copy_rows_step(input_rows, out_rows, count, row_index + 1u64)
+        }
+    }
+}
+
+machine sift_down_rows(
+    rows: @mutable [HandlerRow],
+    root: u64,
+    heap_len: u64,
+    fuel: u64
+)
+    requires heap_len <= rows.length && root < heap_len
+    terminates by fuel
+{
+    match fuel > 0u64 && root <= HEAPSORT_MAX_ROOT {
+        true -> {
+            let doubled: u64 = root + root;
+            let left: u64 = doubled + 1u64;
+            match left < heap_len {
                 true -> {
-                    out_rows[insert_pos] = prev;
-                    insert_sorted_step(out_rows, insert_pos - 1u64, item)
+                    let right: u64 = left + 1u64;
+                    let largest: u64 = match right < heap_len && handler_key_lt(rows[left], rows[right]) {
+                        true -> right,
+                        false -> left
+                    };
+                    match handler_key_lt(rows[root], rows[largest]) {
+                        true -> {
+                            let tmp: HandlerRow = rows[root];
+                            rows[root] = rows[largest];
+                            rows[largest] = tmp;
+                            sift_down_rows(rows, largest, heap_len, fuel - 1u64)
+                        },
+                        false -> {}
+                    }
                 },
-                false -> {
-                    out_rows[insert_pos] = item;
-                }
+                false -> {}
             }
+        },
+        false -> {}
+    }
+}
+
+machine heapify_rows(
+    rows: @mutable [HandlerRow],
+    count: u64,
+    remaining: u64
+)
+    requires count <= rows.length && remaining <= count
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> {},
+        false -> {
+            let root: u64 = remaining - 1u64;
+            sift_down_rows(rows, root, count, 64u64);
+            heapify_rows(rows, count, root)
+        }
+    }
+}
+
+machine drain_heap_rows(
+    rows: @mutable [HandlerRow],
+    heap_len: u64
+)
+    requires heap_len <= rows.length
+    terminates by heap_len
+{
+    match heap_len <= 1u64 {
+        true -> {},
+        false -> {
+            let last: u64 = heap_len - 1u64;
+            let max_elem: HandlerRow = rows[0u64];
+            rows[0u64] = rows[last];
+            rows[last] = max_elem;
+            sift_down_rows(rows, 0u64, last, 64u64);
+            drain_heap_rows(rows, last)
+        }
+    }
+}
+
+machine heapsort_rows(
+    rows: @mutable [HandlerRow],
+    count: u64
+)
+    requires count <= rows.length
+{
+    match count <= 1u64 {
+        true -> {},
+        false -> {
+            heapify_rows(rows, count, count / 2u64);
+            drain_heap_rows(rows, count)
         }
     }
 }
@@ -163,24 +248,6 @@ machine has_duplicate_keys_step(
     }
 }
 
-machine collect_and_sort_step(
-    input_rows: @[HandlerRow],
-    out_rows: @mutable [HandlerRow],
-    row_index: u64
-)
-    requires input_rows.length <= out_rows.length
-    requires row_index <= input_rows.length
-    terminates by input_rows.length - row_index
-{
-    match row_index < input_rows.length {
-        false -> {},
-        true -> {
-            insert_sorted_step(out_rows, row_index, input_rows[row_index]);
-            collect_and_sort_step(input_rows, out_rows, row_index + 1u64)
-        }
-    }
-}
-
 machine catalog_strictly_sorted_step(
     rows: @[HandlerRow],
     count: u64,
@@ -212,21 +279,65 @@ machine catalog_strictly_sorted(
     }
 }
 
+// End-to-end O(n log n) builder using caller-supplied `scratch_rows` so `out_rows` is
+// never mutated on error and duplicate keys are detected in one adjacent O(n) pass.
+public machine build_retained_handler_measurements_with_scratch(
+    input_rows: @[HandlerRow],
+    out_rows: @mutable [HandlerRow],
+    scratch_rows: @mutable [HandlerRow]
+) -> BuildCatalogResult {
+    let n: u64 = input_rows.length;
+    match n > out_rows.length || !validate_measurements_step(input_rows, 0u64) {
+        true -> BuildCatalogResult { status: ERR_INVALID_MEASUREMENT, count: 0u64 },
+        false ->
+            match catalog_strictly_sorted(input_rows, n) {
+                true -> {
+                    copy_rows_step(input_rows, out_rows, n, 0u64);
+                    BuildCatalogResult { status: BIND_OK, count: n }
+                },
+                false ->
+                    match n > scratch_rows.length {
+                        true -> BuildCatalogResult { status: ERR_INVALID_MEASUREMENT, count: 0u64 },
+                        false -> {
+                            copy_rows_step(input_rows, scratch_rows, n, 0u64);
+                            heapsort_rows(scratch_rows, n);
+                            match catalog_strictly_sorted(@scratch_rows[..], n) {
+                                false -> BuildCatalogResult { status: ERR_DUPLICATE_HANDLER, count: 0u64 },
+                                true -> {
+                                    copy_rows_step(@scratch_rows[..], out_rows, n, 0u64);
+                                    BuildCatalogResult { status: BIND_OK, count: n }
+                                }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
 // Validate finite uncomposed measurements, sort by HandlerKey, and reject duplicates
 // without partially mutating `out_rows` on error.
 public machine build_retained_handler_measurements(
     input_rows: @[HandlerRow],
     out_rows: @mutable [HandlerRow]
 ) -> BuildCatalogResult {
-    match input_rows.length > out_rows.length || !validate_measurements_step(input_rows, 0u64) {
+    let n: u64 = input_rows.length;
+    match n > out_rows.length || !validate_measurements_step(input_rows, 0u64) {
         true -> BuildCatalogResult { status: ERR_INVALID_MEASUREMENT, count: 0u64 },
         false ->
-            match has_duplicate_keys_step(input_rows, 0u64) {
-                true -> BuildCatalogResult { status: ERR_DUPLICATE_HANDLER, count: 0u64 },
-                false -> {
-                    collect_and_sort_step(input_rows, out_rows, 0u64);
-                    BuildCatalogResult { status: BIND_OK, count: input_rows.length }
-                }
+            match catalog_strictly_sorted(input_rows, n) {
+                true -> {
+                    copy_rows_step(input_rows, out_rows, n, 0u64);
+                    BuildCatalogResult { status: BIND_OK, count: n }
+                },
+                false ->
+                    match has_duplicate_keys_step(input_rows, 0u64) {
+                        true -> BuildCatalogResult { status: ERR_DUPLICATE_HANDLER, count: 0u64 },
+                        false -> {
+                            copy_rows_step(input_rows, out_rows, n, 0u64);
+                            heapsort_rows(out_rows, n);
+                            BuildCatalogResult { status: BIND_OK, count: n }
+                        }
+                    }
             }
     }
 }
