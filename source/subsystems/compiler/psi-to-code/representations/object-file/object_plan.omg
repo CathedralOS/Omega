@@ -281,56 +281,91 @@ machine copy_digests_is_sorted(
 machine sort_digests(
     buf: @mutable [[u8; 32]]
 ) {
-    match buf.length > 1u64 {
-        true -> outer(buf, 1u64),
-        _ -> {}
-    }
-
-    machine outer(
-        buf: @mutable [[u8; 32]],
-        i: u64
-    )
-        requires i <= buf.length
-        terminates by buf.length - i
-    {
-        transition i < buf.length {
-            true -> {
-                let key: [u8; 32] = buf[i];
-                match i > 0u64 && digest32_cmp(@buf[i - 1u64], @key) > 0i8 {
-                    true -> {
-                        shift(buf, key, i);
-                    },
-                    _ -> {}
-                };
-                outer(buf, i + 1u64)
-            },
-            _ -> {}
+    transition buf.length <= 1u64 {
+        true -> {},
+        false -> {
+            build_max_heap(buf, buf.length, buf.length / 2u64);
+            extract_max_heap(buf, buf.length);
         }
     }
 
-    machine shift(
-        buf: @mutable [[u8; 32]],
-        key: [u8; 32],
-        j: u64
+    machine sift_down_digest(
+        heap_digests: @mutable [[u8; 32]],
+        heap_size: u64,
+        root_index: u64,
+        remaining_depth: u64
     )
-        requires j < buf.length
-        terminates by j
+        requires heap_size <= heap_digests.length && root_index < heap_size
+        terminates by remaining_depth
     {
-        transition j > 0u64 {
+        transition remaining_depth > 0u64 {
+            false -> {},
             true -> {
-                let prev: [u8; 32] = buf[j - 1u64];
-                match digest32_cmp(@prev, @key) > 0i8 {
+                let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+                match root_index < remaining_after_root {
+                    false -> {},
                     true -> {
-                        buf[j] = prev;
-                        shift(buf, key, j - 1u64)
-                    },
-                    _ -> {
-                        buf[j] = key;
+                        let tail_count: u64 = remaining_after_root - root_index;
+                        let left_child: u64 = heap_size - tail_count;
+                        let largest_child: u64 = match tail_count > 1u64 {
+                            true -> {
+                                let right_child: u64 = heap_size - (tail_count - 1u64);
+                                match digest32_cmp(@heap_digests[left_child], @heap_digests[right_child]) < 0i8 {
+                                    true -> right_child,
+                                    false -> left_child
+                                }
+                            },
+                            false -> left_child
+                        };
+                        match digest32_cmp(@heap_digests[root_index], @heap_digests[largest_child]) < 0i8 {
+                            true -> {
+                                let saved: [u8; 32] = heap_digests[root_index];
+                                heap_digests[root_index] = heap_digests[largest_child];
+                                heap_digests[largest_child] = saved;
+                                sift_down_digest(heap_digests, heap_size, largest_child, remaining_depth - 1u64)
+                            },
+                            false -> {}
+                        }
                     }
                 }
-            },
-            _ -> {
-                buf[0u64] = key;
+            }
+        }
+    }
+
+    machine build_max_heap(
+        heap_digests: @mutable [[u8; 32]],
+        heap_size: u64,
+        remaining: u64
+    )
+        requires heap_size <= heap_digests.length && remaining <= heap_size
+        terminates by remaining
+    {
+        transition remaining == 0u64 {
+            true -> {},
+            false -> {
+                let start_index: u64 = remaining - 1u64;
+                sift_down_digest(heap_digests, heap_size, start_index, 64u64);
+                build_max_heap(heap_digests, heap_size, start_index)
+            }
+        }
+    }
+
+    machine extract_max_heap(
+        heap_digests: @mutable [[u8; 32]],
+        heap_size: u64
+    )
+        requires heap_size <= heap_digests.length
+        terminates by heap_size
+    {
+        transition heap_size <= 1u64 {
+            true -> {},
+            false -> {
+                let last_index: u64 = heap_size - 1u64;
+                let saved: [u8; 32] = heap_digests[0u64];
+                heap_digests[0u64] = heap_digests[last_index];
+                heap_digests[last_index] = saved;
+                sift_down_digest(heap_digests, last_index, 0u64, 64u64);
+                extract_max_heap(heap_digests, last_index)
             }
         }
     }
@@ -441,56 +476,91 @@ machine copy_u64s(
 machine sort_u64s(
     buf: @mutable [u64]
 ) {
-    match buf.length > 1u64 {
-        true -> outer(buf, 1u64),
-        _ -> {}
-    }
-
-    machine outer(
-        buf: @mutable [u64],
-        i: u64
-    )
-        requires i <= buf.length
-        terminates by buf.length - i
-    {
-        transition i < buf.length {
-            true -> {
-                let key: u64 = buf[i];
-                match i > 0u64 && buf[i - 1u64] > key {
-                    true -> {
-                        shift(buf, key, i);
-                    },
-                    _ -> {}
-                };
-                outer(buf, i + 1u64)
-            },
-            _ -> {}
+    transition buf.length <= 1u64 {
+        true -> {},
+        false -> {
+            build_max_heap(buf, buf.length, buf.length / 2u64);
+            extract_max_heap(buf, buf.length);
         }
     }
 
-    machine shift(
-        buf: @mutable [u64],
-        key: u64,
-        j: u64
+    machine sift_down_u64(
+        heap_values: @mutable [u64],
+        heap_size: u64,
+        root_index: u64,
+        remaining_depth: u64
     )
-        requires j < buf.length
-        terminates by j
+        requires heap_size <= heap_values.length && root_index < heap_size
+        terminates by remaining_depth
     {
-        transition j > 0u64 {
+        transition remaining_depth > 0u64 {
+            false -> {},
             true -> {
-                let prev: u64 = buf[j - 1u64];
-                match prev > key {
+                let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+                match root_index < remaining_after_root {
+                    false -> {},
                     true -> {
-                        buf[j] = prev;
-                        shift(buf, key, j - 1u64)
-                    },
-                    _ -> {
-                        buf[j] = key;
+                        let tail_count: u64 = remaining_after_root - root_index;
+                        let left_child: u64 = heap_size - tail_count;
+                        let largest_child: u64 = match tail_count > 1u64 {
+                            true -> {
+                                let right_child: u64 = heap_size - (tail_count - 1u64);
+                                match heap_values[left_child] < heap_values[right_child] {
+                                    true -> right_child,
+                                    false -> left_child
+                                }
+                            },
+                            false -> left_child
+                        };
+                        match heap_values[root_index] < heap_values[largest_child] {
+                            true -> {
+                                let saved: u64 = heap_values[root_index];
+                                heap_values[root_index] = heap_values[largest_child];
+                                heap_values[largest_child] = saved;
+                                sift_down_u64(heap_values, heap_size, largest_child, remaining_depth - 1u64)
+                            },
+                            false -> {}
+                        }
                     }
                 }
-            },
-            _ -> {
-                buf[0u64] = key;
+            }
+        }
+    }
+
+    machine build_max_heap(
+        heap_values: @mutable [u64],
+        heap_size: u64,
+        remaining: u64
+    )
+        requires heap_size <= heap_values.length && remaining <= heap_size
+        terminates by remaining
+    {
+        transition remaining == 0u64 {
+            true -> {},
+            false -> {
+                let start_index: u64 = remaining - 1u64;
+                sift_down_u64(heap_values, heap_size, start_index, 64u64);
+                build_max_heap(heap_values, heap_size, start_index)
+            }
+        }
+    }
+
+    machine extract_max_heap(
+        heap_values: @mutable [u64],
+        heap_size: u64
+    )
+        requires heap_size <= heap_values.length
+        terminates by heap_size
+    {
+        transition heap_size <= 1u64 {
+            true -> {},
+            false -> {
+                let last_index: u64 = heap_size - 1u64;
+                let saved: u64 = heap_values[0u64];
+                heap_values[0u64] = heap_values[last_index];
+                heap_values[last_index] = saved;
+                sift_down_u64(heap_values, last_index, 0u64, 64u64);
+                extract_max_heap(heap_values, last_index)
             }
         }
     }
