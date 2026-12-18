@@ -13,6 +13,7 @@ use lowering/lower_activation.omg as la;
 use lowering/lower_storage_and_scalar.omg as lss;
 use binary/memory_arena_and_validator.omg as mav;
 use lowering/memory_layout.omg as mlay;
+use lowering/ops_float_and_workers.omg as ofw;
 use lowering/reductions.omg as red;
 use lowering/rotate.omg as rot;
 use lowering/vectorize_diff.omg as vdiff;
@@ -4254,4 +4255,182 @@ public machine test_wasm_vectorize_recognize_end_to_end(
     tail_ops[2u64].imm_bits = 2u32;
     require_ok(!|entry|::wasm_recognize_counted_loop(inp2, @params[..], 3u64, @prefix_ops[..], 2u64, @tail_ops[..], 4u64, @mutable nodes[..]).found);
     bufs.bytes_buf[0u64] = 0u8;
+}
+
+public machine test_wasm_float_ops_and_worker_topo_order(
+    bufs: @mutable WasmTestBufs
+)
+    satisfies WasmTests::run
+    crashes? Trap
+{
+    // 1. Canonical encoding check for newly added float opcodes (`f32.add`, `f64.promote_f32`, `0xFC` saturating trunc).
+    let e_f32_add: |leb|::EncodeResult = |mc|::encode_wasm_op(@mutable bufs.bytes_buf[..], 0u64, |am|::wasm_op_simple(|am|::OP_F32_ADD));
+    require_ok(e_f32_add.status == |leb|::CODEC_OK && e_f32_add.next_cursor == 1u64 && bufs.bytes_buf[0u64] == 0x92u8);
+    let e_promote: |leb|::EncodeResult = |mc|::encode_wasm_op(@mutable bufs.bytes_buf[..], 0u64, |am|::wasm_op_simple(|am|::OP_F64_PROMOTE_F32));
+    require_ok(e_promote.status == |leb|::CODEC_OK && e_promote.next_cursor == 1u64 && bufs.bytes_buf[0u64] == 0xBBu8);
+
+    mutable out_ops: [|am|::WasmOp; 96] = zero_value::<[|am|::WasmOp; 96]>();
+    mutable local_types: [u8; 16] = zero_value::<[u8; 16]>();
+
+    // 2. Stack-only 0-local single-range `IsNormal` (f32) and `IsSubnormal` (f64).
+    let req_norm: |ofw|::FloatEmitRequest = |ofw|::FloatEmitRequest {
+        operation: |ofw|::FLOAT_OP_IS_NORMAL,
+        format: |ofw|::FLOAT_FMT_F32,
+        carrier: 0u8,
+        domain: 0u8,
+        cmp: 0u8,
+        arg_count: 1u8,
+        arg0_local: 0u32,
+        arg1_local: 0u32,
+        arg2_local: 0u32,
+        has_scalar_result: true,
+        result_local: 1u32,
+        has_sret: false,
+        sret_ptr_local: 0u32
+    };
+    let r_norm: |ofw|::FloatEmitResult = |entry|::wasm_emit_nearest_ieee_float_op(req_norm, 2u32, @mutable out_ops[..], 0u64, @mutable local_types[..]);
+    require_ok(r_norm.ok && r_norm.allocated_locals == 0u64 && r_norm.op_count == 9u64);
+    require_ok(out_ops[4u64].kind == |am|::OP_I32_CONST && out_ops[4u64].imm_u32 == 0x00800000u32);
+    require_ok(out_ops[5u64].kind == |am|::OP_I32_SUB && out_ops[6u64].imm_u32 == 0x7F000000u32 && out_ops[7u64].kind == |am|::OP_I32_LT_U);
+
+    let req_sub64: |ofw|::FloatEmitRequest = |ofw|::FloatEmitRequest {
+        operation: |ofw|::FLOAT_OP_IS_SUBNORMAL,
+        format: |ofw|::FLOAT_FMT_F64,
+        carrier: 0u8,
+        domain: 0u8,
+        cmp: 0u8,
+        arg_count: 1u8,
+        arg0_local: 0u32,
+        arg1_local: 0u32,
+        arg2_local: 0u32,
+        has_scalar_result: true,
+        result_local: 1u32,
+        has_sret: false,
+        sret_ptr_local: 0u32
+    };
+    let r_sub64: |ofw|::FloatEmitResult = |entry|::wasm_emit_nearest_ieee_float_op(req_sub64, 2u32, @mutable out_ops[..], 0u64, @mutable local_types[..]);
+    require_ok(r_sub64.ok && r_sub64.allocated_locals == 0u64 && r_sub64.op_count == 9u64);
+    require_ok(out_ops[4u64].kind == |am|::OP_I64_CONST && out_ops[4u64].imm_u64 == 1u64 && out_ops[7u64].kind == |am|::OP_I64_LT_U);
+
+    // 3. Single-compare unsigned range trap (`(v + 128) >_u 255`) with `LocalTee` for Trapping f64 -> i8.
+    let req_trunc_i8: |ofw|::FloatEmitRequest = |ofw|::FloatEmitRequest {
+        operation: |ofw|::FLOAT_OP_TRUNCATE_TO_INTEGER,
+        format: |ofw|::FLOAT_FMT_F64,
+        carrier: |ofw|::CARRIER_I8,
+        domain: |ofw|::DOMAIN_TRAPPING,
+        cmp: 0u8,
+        arg_count: 1u8,
+        arg0_local: 0u32,
+        arg1_local: 0u32,
+        arg2_local: 0u32,
+        has_scalar_result: true,
+        result_local: 1u32,
+        has_sret: false,
+        sret_ptr_local: 0u32
+    };
+    let r_ti8: |ofw|::FloatEmitResult = |entry|::wasm_emit_nearest_ieee_float_op(req_trunc_i8, 2u32, @mutable out_ops[..], 0u64, @mutable local_types[..]);
+    require_ok(r_ti8.ok && r_ti8.allocated_locals == 1u64 && r_ti8.op_count == 12u64);
+    require_ok(out_ops[1u64].kind == |am|::OP_I32_TRUNC_F64_S && out_ops[2u64].kind == |am|::OP_LOCAL_TEE);
+    require_ok(out_ops[3u64].imm_u32 == 128u32 && out_ops[4u64].kind == |am|::OP_I32_ADD && out_ops[5u64].imm_u32 == 255u32 && out_ops[6u64].kind == |am|::OP_I32_GT_U);
+
+    // 4. Saturating f32 -> u64 emits `0xFC` subopcode 5 (`i64.trunc_sat_f32_u`) and encodes as [0xFC, 0x05].
+    let req_sat_u64: |ofw|::FloatEmitRequest = |ofw|::FloatEmitRequest {
+        operation: |ofw|::FLOAT_OP_TRUNCATE_TO_INTEGER,
+        format: |ofw|::FLOAT_FMT_F32,
+        carrier: |ofw|::CARRIER_U64,
+        domain: |ofw|::DOMAIN_SATURATING,
+        cmp: 0u8,
+        arg_count: 1u8,
+        arg0_local: 0u32,
+        arg1_local: 0u32,
+        arg2_local: 0u32,
+        has_scalar_result: true,
+        result_local: 1u32,
+        has_sret: false,
+        sret_ptr_local: 0u32
+    };
+    let r_su64: |ofw|::FloatEmitResult = |entry|::wasm_emit_nearest_ieee_float_op(req_sat_u64, 2u32, @mutable out_ops[..], 0u64, @mutable local_types[..]);
+    require_ok(r_su64.ok && r_su64.allocated_locals == 0u64 && r_su64.op_count == 3u64);
+    let e_sat: |leb|::EncodeResult = |mc|::encode_wasm_op(@mutable bufs.bytes_buf[..], 0u64, out_ops[1u64]);
+    require_ok(e_sat.status == |leb|::CODEC_OK && e_sat.next_cursor == 2u64 && bufs.bytes_buf[0u64] == 0xFCu8 && bufs.bytes_buf[1u64] == 0x05u8);
+
+    // 5. `Classify` (f32) allocates 4 locals, uses `LocalTee(abs)`, and writes tag@0 + neg@4.
+    let req_cls: |ofw|::FloatEmitRequest = |ofw|::FloatEmitRequest {
+        operation: |ofw|::FLOAT_OP_CLASSIFY,
+        format: |ofw|::FLOAT_FMT_F32,
+        carrier: 0u8,
+        domain: 0u8,
+        cmp: 0u8,
+        arg_count: 1u8,
+        arg0_local: 0u32,
+        arg1_local: 0u32,
+        arg2_local: 0u32,
+        has_scalar_result: false,
+        result_local: 0u32,
+        has_sret: true,
+        sret_ptr_local: 1u32
+    };
+    let r_cls: |ofw|::FloatEmitResult = |entry|::wasm_emit_nearest_ieee_float_op(req_cls, 2u32, @mutable out_ops[..], 0u64, @mutable local_types[..]);
+    require_ok(r_cls.ok && r_cls.allocated_locals == 4u64 && r_cls.op_count == 45u64);
+    require_ok(out_ops[9u64].kind == |am|::OP_LOCAL_TEE && out_ops[41u64].kind == |am|::OP_I32_STORE && out_ops[44u64].kind == |am|::OP_I32_STORE8);
+
+    // Negative twins: unsupported operation & missing sret for Classify fail closed.
+    let req_bad_cls: |ofw|::FloatEmitRequest = |ofw|::FloatEmitRequest {
+        operation: |ofw|::FLOAT_OP_CLASSIFY,
+        format: |ofw|::FLOAT_FMT_F32,
+        carrier: 0u8,
+        domain: 0u8,
+        cmp: 0u8,
+        arg_count: 1u8,
+        arg0_local: 0u32,
+        arg1_local: 0u32,
+        arg2_local: 0u32,
+        has_scalar_result: false,
+        result_local: 0u32,
+        has_sret: false,
+        sret_ptr_local: 0u32
+    };
+    require_ok(!|entry|::wasm_emit_nearest_ieee_float_op(req_bad_cls, 2u32, @mutable out_ops[..], 0u64, @mutable local_types[..]).ok);
+    let req_unsup: |ofw|::FloatEmitRequest = |ofw|::FloatEmitRequest {
+        operation: |ofw|::FLOAT_OP_UNSUPPORTED,
+        format: |ofw|::FLOAT_FMT_F64,
+        carrier: 0u8,
+        domain: 0u8,
+        cmp: 0u8,
+        arg_count: 2u8,
+        arg0_local: 0u32,
+        arg1_local: 1u32,
+        arg2_local: 0u32,
+        has_scalar_result: true,
+        result_local: 2u32,
+        has_sret: false,
+        sret_ptr_local: 0u32
+    };
+    require_ok(!|entry|::wasm_emit_nearest_ieee_float_op(req_unsup, 3u32, @mutable out_ops[..], 0u64, @mutable local_types[..]).ok);
+
+    // 6. Worker topological postorder sort: single-worker fast path, DAG with duplicates, and cycle safety.
+    mutable raw_w: [u64; 8] = zero_value::<[u64; 8]>();
+    mutable edges: [|ofw|::WorkerDepEdge; 8] = zero_value::<[|ofw|::WorkerDepEdge; 8]>();
+    mutable ordered: [u64; 8] = zero_value::<[u64; 8]>();
+
+    raw_w[0u64] = 42u64;
+    let s_single: |ofw|::WorkerSortResult = |entry|::wasm_sort_worker_machines_postorder(@raw_w[..], 1u64, @edges[..], 0u64, @mutable ordered[..]);
+    require_ok(s_single.ok && s_single.count == 1u64 && ordered[0u64] == 42u64);
+
+    // DAG: 10 -> 30 -> 20, 10 -> 20, plus duplicate 30 in raw_w. Postorder must yield [20, 30, 10].
+    raw_w[0u64] = 30u64;
+    raw_w[1u64] = 10u64;
+    raw_w[2u64] = 20u64;
+    raw_w[3u64] = 30u64;
+    edges[0u64] = |ofw|::WorkerDepEdge { caller: 10u64, callee: 30u64 };
+    edges[1u64] = |ofw|::WorkerDepEdge { caller: 30u64, callee: 20u64 };
+    edges[2u64] = |ofw|::WorkerDepEdge { caller: 10u64, callee: 20u64 };
+    let s_dag: |ofw|::WorkerSortResult = |entry|::wasm_sort_worker_machines_postorder(@raw_w[..], 4u64, @edges[..], 3u64, @mutable ordered[..]);
+    require_ok(s_dag.ok && s_dag.count == 3u64 && ordered[0u64] == 20u64 && ordered[1u64] == 30u64 && ordered[2u64] == 10u64);
+
+    // Cycle safety: 10 -> 20 -> 10 terminates deterministically with [20, 10].
+    edges[0u64] = |ofw|::WorkerDepEdge { caller: 10u64, callee: 20u64 };
+    edges[1u64] = |ofw|::WorkerDepEdge { caller: 20u64, callee: 10u64 };
+    let s_cyc: |ofw|::WorkerSortResult = |entry|::wasm_sort_worker_machines_postorder(@raw_w[..], 3u64, @edges[..], 2u64, @mutable ordered[..]);
+    require_ok(s_cyc.ok && s_cyc.count == 3u64 && ordered[0u64] == 20u64 && ordered[1u64] == 10u64 && ordered[2u64] == 30u64);
 }

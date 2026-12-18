@@ -903,20 +903,18 @@ pub(super) fn emit_nearest_ieee_float_arithmetic(
                     out.push(Instruction::Select);
                 }
                 (Domain::Trapping, Carrier::I8 | Carrier::I16) => {
-                    let (min, max) = if target == Carrier::I8 {
-                        (-128i32, 127i32)
+                    // Single unsigned range check: v in [-128, 127] <=> (v + 128) <=_u 255.
+                    let (bias, span) = if target == Carrier::I8 {
+                        (128i32, 255i32)
                     } else {
-                        (-32768i32, 32767i32)
+                        (32768i32, 65535i32)
                     };
                     let v = ctx.alloc_local(ValType::I32);
-                    out.push(Instruction::LocalSet(v));
-                    out.push(Instruction::LocalGet(v));
-                    out.push(Instruction::I32Const(min));
-                    out.push(Instruction::I32LtS);
-                    out.push(Instruction::LocalGet(v));
-                    out.push(Instruction::I32Const(max));
-                    out.push(Instruction::I32GtS);
-                    out.push(Instruction::I32Or);
+                    out.push(Instruction::LocalTee(v));
+                    out.push(Instruction::I32Const(bias));
+                    out.push(Instruction::I32Add);
+                    out.push(Instruction::I32Const(span));
+                    out.push(Instruction::I32GtU);
                     out.push(Instruction::If(BlockType::Empty));
                     out.push(Instruction::Unreachable);
                     out.push(Instruction::End);
@@ -929,8 +927,7 @@ pub(super) fn emit_nearest_ieee_float_arithmetic(
                         65535i32
                     };
                     let v = ctx.alloc_local(ValType::I32);
-                    out.push(Instruction::LocalSet(v));
-                    out.push(Instruction::LocalGet(v));
+                    out.push(Instruction::LocalTee(v));
                     out.push(Instruction::I32Const(max));
                     out.push(Instruction::I32GtU);
                     out.push(Instruction::If(BlockType::Empty));
@@ -986,88 +983,70 @@ pub(super) fn emit_nearest_ieee_float_arithmetic(
             store_scalar(ctx, out);
         }
         Op::IsNan | Op::IsInfinite | Op::IsFinite | Op::IsNormal | Op::IsSubnormal => {
+            // Evaluate all five IEEE-754 bit predicates directly on the operand stack with
+            // zero scratch locals, using single-range modular unsigned subtraction for
+            // `IsNormal` (`(abs - min_norm) <_u (inf - min_norm)`) and `IsSubnormal`
+            // (`(abs - 1) <_u (min_norm - 1)`).
             ctx.push_arg_as_type(arg_at(0)?, fvt, out);
             if format == IeeeFloatFormat::Binary32 {
-                let abs_loc = ctx.alloc_local(ValType::I32);
                 out.push(Instruction::I32ReinterpretF32);
                 out.push(Instruction::I32Const(0x7FFF_FFFFu32 as i32));
                 out.push(Instruction::I32And);
-                out.push(Instruction::LocalSet(abs_loc));
                 match operation {
                     Op::IsNan => {
-                        out.push(Instruction::LocalGet(abs_loc));
                         out.push(Instruction::I32Const(0x7F80_0000u32 as i32));
                         out.push(Instruction::I32GtU);
                     }
                     Op::IsInfinite => {
-                        out.push(Instruction::LocalGet(abs_loc));
                         out.push(Instruction::I32Const(0x7F80_0000u32 as i32));
                         out.push(Instruction::I32Eq);
                     }
                     Op::IsFinite => {
-                        out.push(Instruction::LocalGet(abs_loc));
                         out.push(Instruction::I32Const(0x7F80_0000u32 as i32));
                         out.push(Instruction::I32LtU);
                     }
                     Op::IsNormal => {
-                        out.push(Instruction::LocalGet(abs_loc));
                         out.push(Instruction::I32Const(0x0080_0000u32 as i32));
-                        out.push(Instruction::I32GeU);
-                        out.push(Instruction::LocalGet(abs_loc));
-                        out.push(Instruction::I32Const(0x7F80_0000u32 as i32));
+                        out.push(Instruction::I32Sub);
+                        out.push(Instruction::I32Const(0x7F00_0000u32 as i32));
                         out.push(Instruction::I32LtU);
-                        out.push(Instruction::I32And);
                     }
                     Op::IsSubnormal => {
-                        out.push(Instruction::LocalGet(abs_loc));
-                        out.push(Instruction::I32Const(0));
-                        out.push(Instruction::I32GtU);
-                        out.push(Instruction::LocalGet(abs_loc));
-                        out.push(Instruction::I32Const(0x0080_0000u32 as i32));
+                        out.push(Instruction::I32Const(1));
+                        out.push(Instruction::I32Sub);
+                        out.push(Instruction::I32Const(0x007F_FFFFu32 as i32));
                         out.push(Instruction::I32LtU);
-                        out.push(Instruction::I32And);
                     }
                     _ => unreachable!(),
                 }
             } else {
-                let abs_loc = ctx.alloc_local(ValType::I64);
                 out.push(Instruction::I64ReinterpretF64);
                 out.push(Instruction::I64Const(0x7FFF_FFFF_FFFF_FFFFu64 as i64));
                 out.push(Instruction::I64And);
-                out.push(Instruction::LocalSet(abs_loc));
                 match operation {
                     Op::IsNan => {
-                        out.push(Instruction::LocalGet(abs_loc));
                         out.push(Instruction::I64Const(0x7FF0_0000_0000_0000u64 as i64));
                         out.push(Instruction::I64GtU);
                     }
                     Op::IsInfinite => {
-                        out.push(Instruction::LocalGet(abs_loc));
                         out.push(Instruction::I64Const(0x7FF0_0000_0000_0000u64 as i64));
                         out.push(Instruction::I64Eq);
                     }
                     Op::IsFinite => {
-                        out.push(Instruction::LocalGet(abs_loc));
                         out.push(Instruction::I64Const(0x7FF0_0000_0000_0000u64 as i64));
                         out.push(Instruction::I64LtU);
                     }
                     Op::IsNormal => {
-                        out.push(Instruction::LocalGet(abs_loc));
                         out.push(Instruction::I64Const(0x0010_0000_0000_0000u64 as i64));
-                        out.push(Instruction::I64GeU);
-                        out.push(Instruction::LocalGet(abs_loc));
-                        out.push(Instruction::I64Const(0x7FF0_0000_0000_0000u64 as i64));
+                        out.push(Instruction::I64Sub);
+                        out.push(Instruction::I64Const(0x7FE0_0000_0000_0000u64 as i64));
                         out.push(Instruction::I64LtU);
-                        out.push(Instruction::I32And);
                     }
                     Op::IsSubnormal => {
-                        out.push(Instruction::LocalGet(abs_loc));
-                        out.push(Instruction::I64Const(0));
-                        out.push(Instruction::I64GtU);
-                        out.push(Instruction::LocalGet(abs_loc));
-                        out.push(Instruction::I64Const(0x0010_0000_0000_0000u64 as i64));
+                        out.push(Instruction::I64Const(1));
+                        out.push(Instruction::I64Sub);
+                        out.push(Instruction::I64Const(0x000F_FFFF_FFFF_FFFFu64 as i64));
                         out.push(Instruction::I64LtU);
-                        out.push(Instruction::I32And);
                     }
                     _ => unreachable!(),
                 }
@@ -1099,9 +1078,7 @@ pub(super) fn emit_nearest_ieee_float_arithmetic(
                 out.push(Instruction::LocalGet(bits));
                 out.push(Instruction::I32Const(0x7FFF_FFFFu32 as i32));
                 out.push(Instruction::I32And);
-                out.push(Instruction::LocalSet(abs));
-
-                out.push(Instruction::LocalGet(abs));
+                out.push(Instruction::LocalTee(abs));
                 out.push(Instruction::I32Const(0x7F80_0000u32 as i32));
                 out.push(Instruction::I32GtU);
                 out.push(Instruction::If(BlockType::Val(ValType::I32)));
@@ -1143,9 +1120,7 @@ pub(super) fn emit_nearest_ieee_float_arithmetic(
                 out.push(Instruction::LocalGet(bits));
                 out.push(Instruction::I64Const(0x7FFF_FFFF_FFFF_FFFFu64 as i64));
                 out.push(Instruction::I64And);
-                out.push(Instruction::LocalSet(abs));
-
-                out.push(Instruction::LocalGet(abs));
+                out.push(Instruction::LocalTee(abs));
                 out.push(Instruction::I64Const(0x7FF0_0000_0000_0000u64 as i64));
                 out.push(Instruction::I64GtU);
                 out.push(Instruction::If(BlockType::Val(ValType::I32)));
@@ -1310,10 +1285,10 @@ pub(super) fn collect_sorted_worker_machines(
             }
         }
     }
-    if worker_ids.is_empty() {
-        return Vec::new();
+    if worker_ids.len() <= 1 {
+        return worker_ids;
     }
-    if worker_ids.len() > 1 && !worker_ids.is_sorted() {
+    if !worker_ids.is_sorted() {
         worker_ids.sort_unstable();
     }
 
@@ -1460,4 +1435,93 @@ pub(super) fn resolve_slice_ptr_len(
     emit_addr_load(ctx.layouts.pointer_size, ctx.is_memory64, out);
     out.push(Instruction::LocalSet(len_loc));
     (ptr_loc, len_loc)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn single_range_float_predicates_match_ieee754_boundaries() {
+        let f32_cases: &[(f32, bool, bool)] = &[
+            (0.0, false, false),
+            (-0.0, false, false),
+            (f32::from_bits(0x0000_0001), false, true),
+            (f32::from_bits(0x8000_0001), false, true),
+            (f32::from_bits(0x007F_FFFF), false, true),
+            (f32::from_bits(0x0080_0000), true, false),
+            (f32::from_bits(0x8080_0000), true, false),
+            (1.0, true, false),
+            (-f32::MAX, true, false),
+            (f32::INFINITY, false, false),
+            (f32::NEG_INFINITY, false, false),
+            (f32::NAN, false, false),
+            (f32::from_bits(0x7F80_0001), false, false),
+            (f32::from_bits(0xFFFF_FFFF), false, false),
+        ];
+        for &(v, expect_normal, expect_subnormal) in f32_cases {
+            let abs = v.to_bits() & 0x7FFF_FFFFu32;
+            let is_normal = abs.wrapping_sub(0x0080_0000) < 0x7F00_0000;
+            let is_subnormal = abs.wrapping_sub(1) < 0x007F_FFFF;
+            assert_eq!(is_normal, expect_normal, "f32 normal mismatch for {v:?}");
+            assert_eq!(
+                is_subnormal, expect_subnormal,
+                "f32 subnormal mismatch for {v:?}"
+            );
+        }
+
+        let f64_cases: &[(f64, bool, bool)] = &[
+            (0.0, false, false),
+            (-0.0, false, false),
+            (f64::from_bits(0x0000_0000_0000_0001), false, true),
+            (f64::from_bits(0x8000_0000_0000_0001), false, true),
+            (f64::from_bits(0x000F_FFFF_FFFF_FFFF), false, true),
+            (f64::from_bits(0x0010_0000_0000_0000), true, false),
+            (f64::from_bits(0x8010_0000_0000_0000), true, false),
+            (1.0, true, false),
+            (-f64::MAX, true, false),
+            (f64::INFINITY, false, false),
+            (f64::NEG_INFINITY, false, false),
+            (f64::NAN, false, false),
+            (f64::from_bits(0x7FF0_0000_0000_0001), false, false),
+            (f64::from_bits(0xFFFF_FFFF_FFFF_FFFF), false, false),
+        ];
+        for &(v, expect_normal, expect_subnormal) in f64_cases {
+            let abs = v.to_bits() & 0x7FFF_FFFF_FFFF_FFFFu64;
+            let is_normal = abs.wrapping_sub(0x0010_0000_0000_0000) < 0x7FE0_0000_0000_0000;
+            let is_subnormal = abs.wrapping_sub(1) < 0x000F_FFFF_FFFF_FFFF;
+            assert_eq!(is_normal, expect_normal, "f64 normal mismatch for {v:?}");
+            assert_eq!(
+                is_subnormal, expect_subnormal,
+                "f64 subnormal mismatch for {v:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn single_unsigned_range_check_matches_signed_subword_bounds() {
+        for v in [
+            i32::MIN,
+            -32769,
+            -32768,
+            -129,
+            -128,
+            -1,
+            0,
+            127,
+            128,
+            32767,
+            32768,
+            i32::MAX,
+        ] {
+            assert_eq!(
+                (v.wrapping_add(128) as u32) > 255,
+                !(-128..=127).contains(&v),
+                "i8 range check mismatch for {v}"
+            );
+            assert_eq!(
+                (v.wrapping_add(32768) as u32) > 65535,
+                !(-32768..=32767).contains(&v),
+                "i16 range check mismatch for {v}"
+            );
+        }
+    }
 }
