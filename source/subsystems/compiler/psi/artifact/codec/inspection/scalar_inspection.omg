@@ -506,6 +506,7 @@ machine linked(
                     @ops[row.first_operation..ops.length],
                     arguments,
                     row,
+                    row.body.origins,
                     0,
                     0
                 ) {
@@ -577,6 +578,7 @@ machine check_calls(
     caller_ops: @[|scalar|::ScalarOperation],
     arguments: @[u64],
     caller: MachineSummary,
+    origins: |inputs|::Origins,
     operation_index: u64,
     ordinal: u64
 ) -> bool
@@ -584,16 +586,17 @@ machine check_calls(
     terminates by caller.body.operation_count - operation_index
 {
     transition {
-        operation_index == caller.body.operation_count -> true,
+        operation_index == caller.body.operation_count -> |inputs|::complete(@origins),
         operation_index >= caller_ops.length -> false,
         // The native reader checks record operations against their places
         // and trapping operations against the caller's Trap route.
         // Keep every other non-leaf subject to the direct-call checks below.
         (caller_ops[operation_index].kind >= |scalar|::INTEGER_CONSTANT && caller_ops[operation_index].kind <= |scalar|::INTEGER_WIDEN) || |scalar|::native_checked_integer(caller_ops[operation_index].kind) || |scalar|::local_record_operation(caller_ops[operation_index].kind) || (caller.body.has_trapping_integer && |scalar|::is_trapping_integer(@caller_ops[operation_index])) ->
-            check_calls(bytes, graph, reach, summary, params, caller_params, caller_ops, arguments, caller, operation_index + 1, ordinal),
+            check_calls(bytes, graph, reach, summary, params, caller_params, caller_ops, arguments, caller, origins, operation_index + 1, ordinal),
         !|scalar|::direct_call(caller_ops[operation_index].kind) -> false,
         _ -> {
             let op: |scalar|::ScalarOperation = caller_ops[operation_index];
+            mutable resolved: |inputs|::Origins = origins;
             let target: u64 = |scope|::machine_index(graph, op.callee);
             let source: u64 = |scope|::machine_index(graph, caller.id);
 
@@ -618,6 +621,13 @@ machine check_calls(
                             arguments,
                             operation_index,
                             recursive
+                        ) && |inputs|::forward_origins(
+                            @mutable resolved,
+                            @summary.blocks.records,
+                            caller.body.layout.parameters.span,
+                            op.record_result,
+                            op.record_arguments,
+                            callee.body.origins
                         ) && |inputs|::link_loans(
                             @mutable reach.loans,
                             @summary.blocks.records,
@@ -627,7 +637,20 @@ machine check_calls(
                             op.record_arguments.count as u64
                         ) {
                         true ->
-                            check_calls(bytes, graph, reach, summary, params, caller_params, caller_ops, arguments, caller, operation_index + 1, ordinal +| 1),
+                            check_calls(
+                                bytes,
+                                graph,
+                                reach,
+                                summary,
+                                params,
+                                caller_params,
+                                caller_ops,
+                                arguments,
+                                caller,
+                                resolved,
+                                operation_index + 1,
+                                ordinal +| 1
+                            ),
                         _ -> false
                     }
                 }

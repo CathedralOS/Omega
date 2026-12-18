@@ -35,6 +35,20 @@ public data RecordResult [copy] {
     count: u64;
 }
 
+// Before linking, a return edge identifies either the original formal
+// or a call destination in this machine. Resolve those destinations
+// through the corresponding actual arguments as each call is checked.
+public data Origins [copy] {
+    declared: |sets|::PlaceSet;
+    sources: |sets|::PlaceSet;
+}
+
+public machine complete(
+    origins: @Origins
+) -> bool {
+    |sets|::equal(origins.declared, origins.sources)
+}
+
 public data Span [copy] {
     first: u16;
     count: u16;
@@ -160,6 +174,57 @@ public machine matches(
             table.rows[a].storage != table.rows[b].storage || table.rows[a].access != table.rows[b].access || table.rows[a].count != table.rows[b].count ->
                 false,
             _ -> check(table, a + 1, b + 1, remaining - 1)
+        }
+    }
+}
+
+public machine forward_origins(
+    origins: @mutable Origins,
+    table: @Table,
+    caller: Span,
+    result: RecordResult,
+    arguments: Span,
+    callee: Origins
+) -> bool {
+    transition {
+        result.place == 0 || !|sets|::contains (origins.sources, result.place) -> true,
+        !result.reference || result.place <= (caller.count as u64) || |sets|::empty(callee.declared) -> false,
+        _ -> {
+            origins.sources = |sets|::set(origins.sources, result.place, false);
+            substitute(origins, table, caller.count as u64, arguments.first as u64, callee.declared, arguments.count as u64)
+        }
+    }
+
+    machine substitute(
+        origins: @mutable Origins,
+        table: @Table,
+        parameters: u64,
+        start: u64,
+        remaining: |sets|::PlaceSet,
+        count: u64
+    ) -> bool
+        terminates by count
+    {
+        transition {
+            |sets|::empty(remaining) -> true,
+            count == 0 -> false,
+            !|sets|::contains (remaining, count) -> substitute(origins, table, parameters, start, remaining, count - 1),
+            _ -> {
+                let slot: u64 = start +| (count - 1);
+                transition {
+                    slot >= table.count || slot >= table.rows.length -> false,
+                    _ -> {
+                        let actual: Input = table.rows[slot];
+                        transition {
+                            actual.place == 0 || actual.place > parameters || !borrowed(actual.access) -> false,
+                            _ -> {
+                                origins.sources = |sets|::set(origins.sources, actual.place, true);
+                                substitute(origins, table, parameters, start, |sets|::set(remaining, count, false), count - 1)
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }

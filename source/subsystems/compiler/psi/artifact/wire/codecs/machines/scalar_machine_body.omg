@@ -434,6 +434,7 @@ machine result_carrier(
 }
 
 public data ScalarBodyResult [copy] {
+    origins: |inputs|::Origins;
     record_result: |inputs|::RecordResult;
     layout: FieldLayout;
     ok: bool;
@@ -1706,9 +1707,12 @@ machine read_operands(
                     let home: |local_records|::Place = |local_records|::establish(produced, op.id, locals);
                     let record: |inputs|::RecordResult = record_result(layout, place, home);
                     locals.ordered = locals.ordered || !entry;
-                    match record.reference {
+                    // A linked return substitutes the callee's declared origins
+                    // for this operation result. Keep its local ID until then.
+                    match record.reference && place > 0 && place <= locals.slots.length {
                         true -> {
                             locals.open_reference = place;
+                            locals.slots[place - 1].origin = place;
                         },
                         false -> {}
                     };
@@ -3211,34 +3215,38 @@ machine signature_parameters(
 }
 
 // The signature names the borrowed parameters that can supply the
-// result. Check both directions against the producers on the return edges.
+// result. Direct producers can be checked here. Forwarded returns also
+// need the callee signatures, which may appear later in the artifact.
 public machine result_origins(
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor,
     locals: @|local_records|::Locals,
-    reference: bool
+    reference: bool,
+    result: @mutable |inputs|::Origins
 ) -> bool {
-    let expected: |sets|::PlaceSet = locals.returned_parameters;
+    result.sources = locals.return_sources;
+    result.declared = |sets|::PlaceSet { .. };
     transition {
-        !reference -> |sets|::empty(expected) && count_is(bytes, pos, 0),
-        |sets|::empty(expected) || !count_is(bytes, pos, 1) || !count_is(bytes, pos, 0) -> false,
+        !reference -> |sets|::empty(result.sources) && count_is(bytes, pos, 0),
+        |sets|::empty(result.sources) || !count_is(bytes, pos, 1) || !count_is(bytes, pos, 0) -> false,
         _ -> {
             let count: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, pos);
-            count.ok && (count.value as u64) <= locals.count && origins_match(bytes, pos, locals, expected, count.value as u64)
+            count.ok && count.value != 0 && (count.value as u64) <= locals.count && read_origins(bytes, pos, locals, result, count.value as u64)
+                && (locals.forwards_result || |inputs|::complete(result))
         }
     }
 
-    machine origins_match(
+    machine read_origins(
         bytes: @[u8],
         pos: @mutable |cursor|::Cursor,
         locals: @|local_records|::Locals,
-        expected: |sets|::PlaceSet,
+        result: @mutable |inputs|::Origins,
         remaining: u64
     ) -> bool
         terminates by remaining
     {
         transition remaining == 0 {
-            true -> |sets|::empty(expected),
+            true -> true,
             false -> {
                 let decoded: |origins|::DecodeRefOriginResult = |origins|::decode_reference_origin_header(bytes, pos.offset);
                 let origin: |origins|::ReferenceOriginHeader = decoded.header;
@@ -3247,8 +3255,13 @@ public machine result_origins(
                 transition {
                     decoded.status != |declaration|::CALLABLE_OK || origin.kind != |origins|::REF_ORIGIN_PARAMETER || origin.extent != |origins|::REF_EXTENT_PROJECTED ->
                         false,
-                    origin.access != locals.returned_access || !|sets|::contains (expected, place) || !count_is(bytes, pos, 0) -> false,
-                    _ -> origins_match(bytes, pos, locals, |sets|::set(expected, place, false), remaining - 1)
+                    origin.access != locals.returned_access || |sets|::contains (result.declared, place) || !count_is(bytes, pos, 0) -> false,
+                    !|sets|::contains (locals.mutable_parameters, place) && (origin.access != |tags|::ACCESS_SHARED_BORROW || !|local_records|::is_shared(locals, place)) ->
+                        false,
+                    _ -> {
+                        result.declared = |sets|::set(result.declared, place, true);
+                        read_origins(bytes, pos, locals, result, remaining - 1)
+                    }
                 }
             }
         }
@@ -3296,13 +3309,8 @@ machine signature(
                                 storage.value,
                                 decl.declaration.result_type,
                                 multiplicity.value
-                            ) && empty_lists(bytes, pos, 2) && result_origins(bytes, pos, locals, body.record_result.reference) && contract_tail(
-                                bytes,
-                                pos,
-                                values,
-                                locals,
-                                body
-                            )
+                            ) && empty_lists(bytes, pos, 2) && result_origins(bytes, pos, locals, body.record_result.reference, @mutable body.origins)
+                                && contract_tail(bytes, pos, values, locals, body)
                         },
                         kind.value == |contract|::MACHINE_RESULT_UNIT -> {
                             body.result = ScalarValue { id: 0, scalar_type: unit_result_type() };

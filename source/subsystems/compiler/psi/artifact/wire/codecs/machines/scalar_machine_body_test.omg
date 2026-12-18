@@ -2374,6 +2374,43 @@ public machine test_dispatch_arrival()
     require_true(!|body|::proves_dispatch_arrival(@proof[..], @offsets[..], 1, @rows, @checked, @ops[..], @arguments[..]));
 }
 
+public machine test_forwarded_reference_origins_use_checked_argument_order()
+    satisfies ScalarMachineBodyTests::run
+    crashes? Trap
+{
+    let params: |inputs|::Span = |inputs|::Span { count: 2, .. };
+    let args: |inputs|::Span = |inputs|::Span { first: 2, count: 2, .. };
+    mutable table: |inputs|::Table;
+    table.count = 4;
+    table.rows[2] = |inputs|::Input { place: 2, access: |tags|::ACCESS_MUTABLE_BORROW, .. };
+    table.rows[3] = |inputs|::Input { place: 1, access: |tags|::ACCESS_SHARED_BORROW, .. };
+    let result: |inputs|::RecordResult = |inputs|::RecordResult { reference: true, place: 5, .. };
+    mutable callee: |inputs|::Origins;
+    callee.declared = |sets|::single(1);
+    mutable caller: |inputs|::Origins;
+    caller.declared = |sets|::single(2);
+    caller.sources = |sets|::single(5);
+    require_true(!|inputs|::complete(@caller));
+    require_true(|inputs|::forward_origins(@mutable caller, @table, params, result, args, callee));
+    require_true(|inputs|::complete(@caller));
+    caller.declared = |sets|::single(1);
+    require_true(!|inputs|::complete(@caller));
+    // Another exit returns the first parameter directly. Both origins
+    // must be present even if the call contributed only the second.
+    caller.sources = |sets|::set(|sets|::single(1), 5, true);
+    require_true(|inputs|::forward_origins(@mutable caller, @table, params, result, args, callee));
+    require_true(!|inputs|::complete(@caller));
+    caller.declared = |sets|::set(caller.declared, 2, true);
+    require_true(|inputs|::complete(@caller));
+    // Neither a local home nor a missing argument can escape.
+    caller.sources = |sets|::single(5);
+    table.rows[2].place = 4;
+    require_true(!|inputs|::forward_origins(@mutable caller, @table, params, result, args, callee));
+    caller.sources = |sets|::single(5);
+    callee.declared = |sets|::single(3);
+    require_true(!|inputs|::forward_origins(@mutable caller, @table, params, result, args, callee));
+}
+
 public machine test_returned_reference_checks_the_exact_borrow_and_ends_once()
     satisfies ScalarMachineBodyTests::run
     crashes? Trap
@@ -2383,6 +2420,8 @@ public machine test_returned_reference_checks_the_exact_borrow_and_ends_once()
     locals.count = 4;
     locals.roots = |sets|::single(4);
     locals.open_reference = 4;
+    locals.shared_parameters = |sets|::single(2);
+    mutable result: |inputs|::Origins;
     locals.slots[3] = |homes|::Place {
         referent: 1,
         access: |tags|::ACCESS_SHARED_BORROW,
@@ -2428,18 +2467,18 @@ public machine test_returned_reference_checks_the_exact_borrow_and_ends_once()
         0
     ];
     mutable pos: |cursor|::Cursor;
-    require_true(|body|::result_origins(@wire[..], @mutable pos, @locals, true) && pos.offset == wire.length);
+    require_true(|body|::result_origins(@wire[..], @mutable pos, @locals, true, @mutable result) && pos.offset == wire.length);
     pos.offset = 0;
     wire[13] = 7;
-    require_true(!|body|::result_origins(@wire[..], @mutable pos, @locals, true));
+    require_true(!|body|::result_origins(@wire[..], @mutable pos, @locals, true, @mutable result));
     pos.offset = 0;
     wire[13] = 8;
     wire[21] = |tags|::ACCESS_MUTABLE_BORROW;
-    require_true(!|body|::result_origins(@wire[..], @mutable pos, @locals, true));
+    require_true(!|body|::result_origins(@wire[..], @mutable pos, @locals, true, @mutable result));
     pos.offset = 0;
     wire[21] = |tags|::ACCESS_SHARED_BORROW;
     wire[23] = 1;
-    require_true(!|body|::result_origins(@wire[..], @mutable pos, @locals, true));
+    require_true(!|body|::result_origins(@wire[..], @mutable pos, @locals, true, @mutable result));
 }
 
 public machine test_call_compares_all_structural_result_fields_in_declaration_order()
