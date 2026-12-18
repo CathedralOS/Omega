@@ -26,6 +26,7 @@ public data Status [copy] {
 // separately to each issuer, never to the transitive package graph.
 public data Closure {
     status: Status;
+    requires_admission: bool;
     root: |graph|::PackageKeyDigest;
     count: u64;
     packages: [|graph|::PackageKeyDigest; |acquisition|::MAX_CLOSURE_PACKAGES];
@@ -39,9 +40,42 @@ public machine reset(
     result: @mutable Closure
 ) {
     result.status = Status::Pending;
+    result.requires_admission = false;
     result.count = 0;
     result.length = 0;
     result.used = 0;
+}
+
+// The child VM is reused after each return. Keep outstanding requests
+// even when a later issuer supplies only ordinary local declarations.
+// A replay already contributed its requests on the first evaluation.
+public machine retain_requests(
+    result: @mutable Closure,
+    host: @|requests|::Host,
+    application: bool
+) {
+    let committed: u64 = host.roots.committed;
+    let count: u64 = host.registrations.count;
+    result.requires_admission = result.requires_admission || (!application && committed != 0) || host.roots.issued != committed || host.roots.consumed != committed
+        || host.roots.service_count != 0 || host.roots.deferred_count != 0 || host.roots.option_count != 0 || host.roots.provider_count != 0 || host.roots.native_count != 0
+        || host.roots.group_count != 0 || host.roots.enabled_unsafe_atoms.bits != 0 || count > host.dependencies.length || !ordinary(
+        @host.dependencies[..count],
+        0
+    );
+
+    machine ordinary(
+        rows: @[|requests|::Dependency],
+        index: u64
+    ) -> bool
+        requires index <= rows.length
+        terminates by rows.length - index
+    {
+        transition {
+            index == rows.length -> true,
+            !(rows[index].source in |requests|::Source::Path) || rows[index].service_count != 0 || rows[index].deferred_count != 0 -> false,
+            _ -> ordinary(rows, index + 1)
+        }
+    }
 }
 
 machine insert(
@@ -225,6 +259,7 @@ public machine finish_application(
             Status::Invalid,
         used > plan.normalized_pool.length || start > used || size > used - start -> Status::Invalid,
         _ -> {
+            retain_requests(result, host, true);
             retain(result, @plan.normalized_pool[start..start + size], directory, host, work);
             let status: Status = validate(result, |graph|::DECL_APPLICATION);
             match status {
