@@ -475,3 +475,133 @@ machine emit_conversion(
         }
     }
 }
+
+// ---------------------------------------------------------------------------
+// Flat 2-allocation Wasm helper expression pool (`lower/arithmetic.rs::Helpers`)
+// ---------------------------------------------------------------------------
+
+public const HELPER_RANGE_NONE_U32: u32 = 4294967295u32;
+
+public data WasmHelperRange [copy] {
+    start: u32;
+    end: u32;
+}
+
+public data WasmHelperInsertOutcome [copy] {
+    ok: bool;
+    next_pool_len: u64;
+}
+
+public data WasmHelperLookupOutcome [copy] {
+    found: bool;
+    start: u32;
+    end: u32;
+}
+
+public machine wasm_helper_ranges_init(
+    ranges: @mutable [WasmHelperRange],
+    function_count: u64
+) -> bool {
+    transition function_count <= ranges.length {
+        false -> false,
+        true -> {
+            fill_none(ranges, function_count, 0u64);
+            true
+        }
+    }
+
+    machine fill_none(
+        ranges: @mutable [WasmHelperRange],
+        count: u64,
+        i: u64
+    )
+        requires count <= ranges.length && i <= count
+        terminates by count - i
+    {
+        transition i < count {
+            true -> {
+                ranges[i] = WasmHelperRange { start: HELPER_RANGE_NONE_U32, end: HELPER_RANGE_NONE_U32 };
+                fill_none(ranges, count, i + 1u64)
+            },
+            false -> {}
+        }
+    }
+}
+
+public machine wasm_helper_ranges_insert(
+    ranges: @mutable [WasmHelperRange],
+    pool: @mutable [|op|::WasmOp],
+    pool_len: u64,
+    defined_index: u64,
+    expr: @[|op|::WasmOp],
+    expr_len: u64
+) -> WasmHelperInsertOutcome
+    requires pool_len <= pool.length && expr_len <= expr.length
+    ensures result.next_pool_len <= pool.length
+{
+    transition defined_index < ranges.length && expr_len <= pool.length - pool_len && pool_len + expr_len < 4294967295u64 {
+        false -> WasmHelperInsertOutcome { ok: false, next_pool_len: pool_len },
+        true -> {
+            copy_ops(pool, pool_len, expr, expr_len, 0u64);
+            let end_pos: u64 = pool_len + expr_len;
+            ranges[defined_index] = WasmHelperRange { start: pool_len as u32, end: end_pos as u32 };
+            WasmHelperInsertOutcome { ok: true, next_pool_len: end_pos }
+        }
+    }
+
+    machine copy_ops(
+        pool: @mutable [|op|::WasmOp],
+        base: u64,
+        src: @[|op|::WasmOp],
+        count: u64,
+        i: u64
+    )
+        requires base <= pool.length && count <= pool.length - base
+        requires count <= src.length && i <= count
+        terminates by count - i
+    {
+        transition i < count {
+            true -> {
+                pool[base + i] = src[i];
+                copy_ops(pool, base, src, count, i + 1u64)
+            },
+            false -> {}
+        }
+    }
+}
+
+public machine wasm_helper_ranges_lookup(
+    ranges: @[WasmHelperRange],
+    function_count: u64,
+    imported_count: u32,
+    call_index: u32
+) -> WasmHelperLookupOutcome {
+    transition function_count <= ranges.length && call_index >= imported_count {
+        false -> WasmHelperLookupOutcome {
+                found: false,
+                start: HELPER_RANGE_NONE_U32,
+                end: HELPER_RANGE_NONE_U32
+            },
+        true -> {
+            let local_idx: u64 = (call_index - imported_count) as u64;
+            transition local_idx < function_count {
+                false -> WasmHelperLookupOutcome {
+                        found: false,
+                        start: HELPER_RANGE_NONE_U32,
+                        end: HELPER_RANGE_NONE_U32
+                    },
+                true -> {
+                    let r: WasmHelperRange = ranges[local_idx];
+                    transition r.start == HELPER_RANGE_NONE_U32 && r.end == HELPER_RANGE_NONE_U32 {
+                        true -> WasmHelperLookupOutcome {
+                                found: false,
+                                start: HELPER_RANGE_NONE_U32,
+                                end: HELPER_RANGE_NONE_U32
+                            },
+                        false -> WasmHelperLookupOutcome { found: true, start: r.start, end: r.end }
+                    }
+                }
+            }
+        }
+    }
+}

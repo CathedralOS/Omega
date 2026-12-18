@@ -19,6 +19,7 @@ use components/wit_and_wasi_p2.omg as wwp;
 use components/wit_kebab_and_render.omg as wkr;
 use wasm_envelope.omg as wenv;
 use wasm_entrypoints.omg as entry;
+use integer_arithmetic.omg as ia;
 
 public data WasmTestBufs {
     blobs: [|mav|::StaticBlobEntry; 8];
@@ -2097,4 +2098,43 @@ public machine test_wired_all_wasm_direct_entrypoints(
     require_ok(|entry|::wasm_integer_arithmetic_accepts(|ir|::ABSTRACT_OP_INTEGER_ARITHMETIC));
     let spec: |wenv|::WasmClosureSpec = |entry|::wasm_default_closure_spec();
     require_ok(spec.boundary_id_a == 1u64 && spec.include_proc_exit);
+}
+
+public machine test_wasm_arithmetic_helper_range_pool_and_fail_closed(
+    _bufs: @mutable WasmTestBufs
+)
+    satisfies WasmTests::run
+    crashes? Trap
+{
+    mutable ranges: [|ia|::WasmHelperRange; 3] = zero_value::<[|ia|::WasmHelperRange; 3]>();
+    mutable pool: [|am|::WasmOp; 3] = zero_value::<[|am|::WasmOp; 3]>();
+
+    require_ok(|ia|::wasm_helper_ranges_init(@mutable ranges[..], 3u64));
+    require_ok(!|ia|::wasm_helper_ranges_init(@mutable ranges[..], 4u64));
+
+    // Imported indices (0, 1) and unset defined indices fail closed to found=false.
+    require_ok(!|ia|::wasm_helper_ranges_lookup(@ranges[..], 3u64, 2u32, 0u32).found);
+    require_ok(!|ia|::wasm_helper_ranges_lookup(@ranges[..], 3u64, 2u32, 2u32).found);
+
+    let op_add: [|am|::WasmOp; 1] = [|am|::WasmOp { kind: |am|::OP_I64_ADD,.. }];
+    let i0: |ia|::WasmHelperInsertOutcome = |ia|::wasm_helper_ranges_insert(@mutable ranges[..], @mutable pool[..], 0u64, 0u64, @op_add[..], 1u64);
+    require_ok(i0.ok && i0.next_pool_len == 1u64);
+
+    let op_shl: [|am|::WasmOp; 2] = [
+        |am|::WasmOp { kind: |am|::OP_I64_CONST, imm_u64: 7u64, .. },
+        |am|::WasmOp { kind: |am|::OP_I64_SHL, .. }
+    ];
+    let i2: |ia|::WasmHelperInsertOutcome = |ia|::wasm_helper_ranges_insert(@mutable ranges[..], @mutable pool[..], i0.next_pool_len, 2u64, @op_shl[..], 2u64);
+    require_ok(i2.ok && i2.next_pool_len == 3u64);
+
+    let q2: |ia|::WasmHelperLookupOutcome = |ia|::wasm_helper_ranges_lookup(@ranges[..], 3u64, 2u32, 2u32);
+    require_ok(q2.found && q2.start == 0u32 && q2.end == 1u32 && pool[0].kind == |am|::OP_I64_ADD);
+    require_ok(!|ia|::wasm_helper_ranges_lookup(@ranges[..], 3u64, 2u32, 3u32).found);
+    let q4: |ia|::WasmHelperLookupOutcome = |ia|::wasm_helper_ranges_lookup(@ranges[..], 3u64, 2u32, 4u32);
+    require_ok(q4.found && q4.start == 1u32 && q4.end == 3u32 && pool[1].imm_u64 == 7u64 && pool[2].kind == |am|::OP_I64_SHL);
+
+    // Fail-closed twins: pool overflow and out-of-range call index.
+    let ovf: |ia|::WasmHelperInsertOutcome = |ia|::wasm_helper_ranges_insert(@mutable ranges[..], @mutable pool[..], i2.next_pool_len, 1u64, @op_add[..], 1u64);
+    require_ok(!ovf.ok && ovf.next_pool_len == 3u64);
+    require_ok(!|ia|::wasm_helper_ranges_lookup(@ranges[..], 3u64, 2u32, 5u32).found);
 }
