@@ -67,8 +67,6 @@ pub(crate) fn index_file_aliases(
         symbols.ensure_source_module(*source_id);
     }
 
-    let mut prelude_namespace_sources: Vec<(String, SourceId)> = Vec::new();
-
     // Seed compiler-supplied proof-kernel declarations (`Level`, `Type`, `Strict`, `Squash`,
     // `Box`, `Identity`) into any toolchain `proof/foundation.omg` module scope, and mark
     // `<build-prelude>` + `DependencyScope::Build` sources + designated `Build::*` operations.
@@ -178,7 +176,10 @@ pub(crate) fn index_file_aliases(
                     .and_then(std::path::Path::file_name)
                     .and_then(std::ffi::OsStr::to_str)
             {
-                prelude_namespace_sources.push((namespace.to_owned(), file.source_id));
+                let name = symbols.names.intern(namespace);
+                symbols
+                    .build_prelude_namespaces
+                    .push((name, file.source_id));
                 if namespace == "Build" {
                     let build_module_scope = symbols.ensure_source_module(file.source_id);
                     for &operation_name in BUILD_DESIGNATED_OPERATIONS {
@@ -296,7 +297,6 @@ pub(crate) fn index_file_aliases(
             sources,
             top_level_bindings,
             &all_source_ids,
-            &prelude_namespace_sources,
         )
     };
 
@@ -348,7 +348,6 @@ fn register_explicit_top_level_file_aliases(
     sources: Option<&SourceMap>,
     top_level_bindings: &[SourceScopedTopLevelBinding],
     all_source_ids: &[SourceId],
-    prelude_namespace_sources: &[(String, SourceId)],
 ) -> Vec<(SourceId, u32)> {
     let mut unresolved_bindings = Vec::new();
     let mut file_aliases: Vec<(SourceId, u32, SourceId)> = Vec::new();
@@ -478,25 +477,21 @@ fn register_explicit_top_level_file_aliases(
     // 3. Recover `<build-prelude>` namespace module bindings (`Build`, `TestGroup`,
     // `Optimizations`, `BuildLog`, `BuildDeclarations`, `RequiredOutput`, etc.).
     for &(importer_source, namespace, binding_target) in &prelude_bindings {
-        let target_source = prelude_namespace_sources
-            .iter()
-            .find_map(|(known_namespace, source_id)| {
-                (known_namespace == namespace).then_some(*source_id)
-            })
-            .or_else(|| {
-                // Non-standard/unit-test prelude module paths: first matching binding for
-                // `(importer_source, namespace)` whose declaration source is in `all_source_ids`.
-                let first_target = prelude_bindings
-                    .iter()
-                    .find_map(|&(imp, ns, target)| {
-                        (imp == importer_source && ns == namespace).then_some(target)
-                    })
-                    .unwrap_or(binding_target);
-                all_source_ids
-                    .binary_search_by_key(&first_target.0, |existing| existing.0)
-                    .is_ok()
-                    .then_some(first_target)
-            });
+        let alias_name = symbols.names.intern(namespace);
+        let target_source = symbols.build_namespace_source(alias_name).or_else(|| {
+            // Non-standard/unit-test prelude module paths: first matching binding for
+            // `(importer_source, namespace)` whose declaration source is in `all_source_ids`.
+            let first_target = prelude_bindings
+                .iter()
+                .find_map(|&(imp, ns, target)| {
+                    (imp == importer_source && ns == namespace).then_some(target)
+                })
+                .unwrap_or(binding_target);
+            all_source_ids
+                .binary_search_by_key(&first_target.0, |existing| existing.0)
+                .is_ok()
+                .then_some(first_target)
+        });
         if let Some(target_source) = target_source {
             // If the Build prelude module was supplied under a non-standard test path,
             // still seed compiler-owned designated `Build::*` operations into it.
@@ -521,7 +516,6 @@ fn register_explicit_top_level_file_aliases(
                     }
                 }
             }
-            let alias_name = symbols.names.intern(namespace);
             let target_scope = symbols.ensure_source_module(target_source);
             let same_instance = importer_source == target_source
                 || sources.is_some_and(|source_map| {

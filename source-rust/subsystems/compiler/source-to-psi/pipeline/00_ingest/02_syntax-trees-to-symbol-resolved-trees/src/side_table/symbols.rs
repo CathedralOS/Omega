@@ -339,6 +339,8 @@ pub(crate) struct SideTableSymbolIndex {
     toolchain_sources: Vec<SourceId>,
     /// Module scope of `<build-prelude>` when admitted in `SourceMap`.
     build_prelude_module: Option<SymbolId>,
+    /// Installed namespace name and source for each toolchain Build module.
+    pub(super) build_prelude_namespaces: Vec<(u32, SourceId)>,
     pub(crate) build_members: Vec<(SymbolId, symbol_resolved_trees::side_table::BuildCall)>,
     /// Sorted list of `SourceId`s in `DependencyScope::Build` that can see `<build-prelude>` unqualified.
     build_scope_sources: Vec<SourceId>,
@@ -451,6 +453,7 @@ impl SideTableSymbolIndex {
             source_modules: Vec::new(),
             toolchain_sources: Vec::new(),
             build_prelude_module: None,
+            build_prelude_namespaces: Vec::new(),
             build_members: Vec::new(),
             build_scope_sources: Vec::new(),
             core_nat_module: None,
@@ -1015,6 +1018,12 @@ impl SideTableSymbolIndex {
 
     pub(crate) fn build_prelude_module(&self) -> Option<SymbolId> {
         self.build_prelude_module
+    }
+
+    pub(super) fn build_namespace_source(&self, name: u32) -> Option<SourceId> {
+        self.build_prelude_namespaces
+            .iter()
+            .find_map(|&(namespace, source)| (namespace == name).then_some(source))
     }
 
     pub(crate) fn mark_build_scope_source(&mut self, source_id: SourceId) {
@@ -1633,10 +1642,8 @@ impl SideTableSymbolIndex {
                 final_namespace_mask,
             );
         }
-        // Bare `head::member` prefers a lexical owner (e.g. `data cell` with `cell::Stored`,
-        // even when `use ... as cell;` also exists â€” file aliases are addressed as `|cell|::...`).
-        // Fall back to a bare file alias (such as `<build-prelude>`'s `Build::bind`) only when
-        // no lexical owner declares `raw_head`.
+        // Source declarations own bare paths such as `cell::Stored` even
+        // when a same-named import is visible through `|cell|::Stored`.
         let lexical_head = self
             .lexical_candidate(scope, raw_head, NS_TYPE | NS_DOMAIN | NS_CONFORMANCE)
             .or_else(|| self.lexical_candidate(scope, raw_head, NS_VALUE));
@@ -1706,6 +1713,28 @@ impl SideTableSymbolIndex {
                     })
             });
             let Some(member) = resolved_member else {
+                // The Build prelude splits a data declaration and its
+                // operations across source units. Only the installed module
+                // can supply the missing member of that same prelude owner.
+                if segment_index == 0
+                    && self.build_prelude_module.is_some()
+                    && self.record(current).is_some_and(|owner| {
+                        owner.kind == SideTableSymbolKind::Data
+                            && owner.parent == self.build_prelude_module
+                    })
+                    && let Some(alias) = self.lookup_file_alias(side_table, source_id, raw_head)
+                    && let Some(installed) = self.build_namespace_source(alias.alias_name)
+                    && self
+                        .record(alias.target_scope)
+                        .is_some_and(|module| module.source_id == installed)
+                {
+                    return self.resolve_alias_qualified_path(
+                        side_table,
+                        source_id,
+                        segments,
+                        final_namespace_mask,
+                    );
+                }
                 // Callable-contract and proof predicates (`F::ensures(...)`, `F::requires(...)`,
                 // `Proof::holds(...)`) project a contract predicate from a callable/proof binder.
                 if is_last
@@ -2179,6 +2208,113 @@ mod tests {
         assert_eq!(index.select_overload_by_arity(m1, 1), Some(m1));
         assert_eq!(index.select_overload_by_arity(m1, 2), Some(m2));
         assert_eq!(index.select_overload_by_arity(m1, 3), None);
+    }
+
+    #[test]
+    fn build_operations_use_only_the_installed_companion_of_a_prelude_type() {
+        let mut index = SideTableSymbolIndex::new();
+        let mut table = ResolvedSideTable::default();
+        let build = SourceId(1);
+        let prelude = SourceId(2);
+        let operations = SourceId(3);
+        let lookalike = SourceId(4);
+        let scope = index.ensure_source_module(build);
+        let root = index.ensure_source_module(prelude);
+        let installed = index.ensure_source_module(operations);
+        let imported = index.ensure_source_module(lookalike);
+        index.mark_build_scope_source(build);
+        index.set_build_prelude_module(root);
+        let name = index.names.intern("Optimizations");
+        let enable = index.names.intern("enable");
+        let data = index.insert_symbol(
+            SideTableSymbolKind::Data,
+            Some(root),
+            name,
+            prelude,
+            true,
+            None,
+        );
+        let operation = index.insert_symbol(
+            SideTableSymbolKind::Machine,
+            Some(installed),
+            enable,
+            operations,
+            true,
+            None,
+        );
+        index.insert_symbol(
+            SideTableSymbolKind::Machine,
+            Some(imported),
+            enable,
+            lookalike,
+            true,
+            None,
+        );
+        index.build_prelude_namespaces.push((name, operations));
+        let binding = |target_scope| FileAliasEntry {
+            importer_source: build,
+            alias_name: name,
+            target_scope,
+            same_instance: false,
+        };
+        let lookup = |index: &mut SideTableSymbolIndex, table: &ResolvedSideTable, path| {
+            index.resolve_path_str(table, scope, build, path, NS_VALUE)
+        };
+        let resolved = QualifiedNameLookup::Resolved {
+            symbol: operation,
+            call_route: None,
+            public_only: true,
+        };
+        table.record_file_alias(binding(imported));
+        assert_eq!(
+            lookup(&mut index, &table, "Optimizations::enable"),
+            QualifiedNameLookup::UnknownMember { parent: data }
+        );
+        table.record_file_alias(binding(installed));
+        assert_eq!(
+            lookup(&mut index, &table, "Optimizations::enable"),
+            resolved
+        );
+        assert_eq!(
+            index.lexical_candidate(scope, "Optimizations", NS_TYPE),
+            Some(data)
+        );
+
+        // A source declaration still owns its bare members. Explicit file
+        // qualification continues to select the imported operation.
+        let local = index.insert_symbol(
+            SideTableSymbolKind::Data,
+            Some(scope),
+            name,
+            build,
+            false,
+            None,
+        );
+        let stored = index.names.intern("Stored");
+        let variant = index.insert_symbol(
+            SideTableSymbolKind::Variant,
+            Some(local),
+            stored,
+            build,
+            true,
+            None,
+        );
+        assert_eq!(
+            lookup(&mut index, &table, "Optimizations::Stored"),
+            QualifiedNameLookup::Resolved {
+                symbol: variant,
+                call_route: None,
+                public_only: false,
+            }
+        );
+        assert_eq!(
+            lookup(&mut index, &table, "Optimizations::enable"),
+            QualifiedNameLookup::UnknownMember { parent: local }
+        );
+        assert_eq!(
+            lookup(&mut index, &table, "|Optimizations|::enable"),
+            resolved
+        );
     }
 
     #[test]
