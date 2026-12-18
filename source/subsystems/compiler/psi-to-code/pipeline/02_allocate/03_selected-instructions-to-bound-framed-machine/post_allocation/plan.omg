@@ -301,42 +301,35 @@ machine sift_down_home_order(
     order_scratch: @mutable [u64],
     copy_scratch: @[VirtualRegisterHome],
     heap_len: u64,
-    root: u64,
-    steps_remaining: u64
+    root_index: u64
 )
-    requires heap_len <= order_scratch.length && root < heap_len
-    terminates by steps_remaining
+    requires heap_len <= order_scratch.length && root_index < heap_len
+    terminates by heap_len - root_index
 {
-    match steps_remaining > 0u64 && root < 4611686018427387903u64 {
+    let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
+    transition root_index < remaining_after_root {
         false -> {},
         true -> {
-            let left: u64 = root * 2u64 + 1u64;
-            match left < heap_len && left < order_scratch.length {
-                false -> {},
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = heap_len - tail_count;
+            let best_child: u64 = match tail_count > 1u64 {
                 true -> {
-                    let right: u64 = left + 1u64;
-                    let best_left: u64 = match home_order_lt(copy_scratch, order_scratch[root], order_scratch[left]) {
-                        true -> left,
-                        false -> root
-                    };
-                    let best: u64 = match right < heap_len && right < order_scratch.length {
-                        true ->
-                            match home_order_lt(copy_scratch, order_scratch[best_left], order_scratch[right]) {
-                                true -> right,
-                                false -> best_left
-                            },
-                        false -> best_left
-                    };
-                    match best == root {
-                        true -> {},
-                        false -> {
-                            let saved: u64 = order_scratch[root];
-                            order_scratch[root] = order_scratch[best];
-                            order_scratch[best] = saved;
-                            sift_down_home_order(order_scratch, copy_scratch, heap_len, best, steps_remaining - 1u64)
-                        }
+                    let right_child: u64 = heap_len - (tail_count - 1u64);
+                    match home_order_lt(copy_scratch, order_scratch[left_child], order_scratch[right_child]) {
+                        true -> right_child,
+                        false -> left_child
                     }
-                }
+                },
+                false -> left_child
+            };
+            transition heap_len - best_child < heap_len - root_index && home_order_lt(copy_scratch, order_scratch[root_index], order_scratch[best_child]) {
+                true -> {
+                    let saved: u64 = order_scratch[root_index];
+                    order_scratch[root_index] = order_scratch[best_child];
+                    order_scratch[best_child] = saved;
+                    sift_down_home_order(order_scratch, copy_scratch, heap_len, best_child)
+                },
+                false -> {}
             }
         }
     }
@@ -355,7 +348,7 @@ machine build_home_order_heap(
         true -> {},
         false -> {
             let root: u64 = next_root - 1u64;
-            sift_down_home_order(order_scratch, copy_scratch, heap_len, root, 64u64);
+            sift_down_home_order(order_scratch, copy_scratch, heap_len, root);
             build_home_order_heap(order_scratch, copy_scratch, heap_len, root)
         }
     }
@@ -376,7 +369,7 @@ machine extract_home_order_heap(
             let top: u64 = order_scratch[0u64];
             order_scratch[0u64] = order_scratch[last];
             order_scratch[last] = top;
-            sift_down_home_order(order_scratch, copy_scratch, last, 0u64, 64u64);
+            sift_down_home_order(order_scratch, copy_scratch, last, 0u64);
             extract_home_order_heap(order_scratch, copy_scratch, last)
         }
     }

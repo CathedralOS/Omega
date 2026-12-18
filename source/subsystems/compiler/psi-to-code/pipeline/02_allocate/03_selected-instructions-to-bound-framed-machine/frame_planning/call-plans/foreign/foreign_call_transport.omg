@@ -169,42 +169,35 @@ machine candidates_is_sorted_loop(
 machine candidates_sift_down(
     buf: @mutable [DurableProducerCandidate],
     heap_len: u64,
-    root: u64,
-    steps_remaining: u64
+    root_index: u64
 )
-    requires heap_len <= buf.length && root < heap_len
-    terminates by steps_remaining
+    requires heap_len <= buf.length && root_index < heap_len
+    terminates by heap_len - root_index
 {
-    match steps_remaining > 0u64 && root < 4611686018427387903u64 {
+    let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
+    transition root_index < remaining_after_root {
         false -> {},
         true -> {
-            let left: u64 = root * 2u64 + 1u64;
-            match left < heap_len && left < buf.length {
-                false -> {},
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = heap_len - tail_count;
+            let best_child: u64 = match tail_count > 1u64 {
                 true -> {
-                    let right: u64 = left + 1u64;
-                    let best_left: u64 = match buf[root].instruction_id < buf[left].instruction_id {
-                        true -> left,
-                        false -> root
-                    };
-                    let best: u64 = match right < heap_len && right < buf.length {
-                        true ->
-                            match buf[best_left].instruction_id < buf[right].instruction_id {
-                                true -> right,
-                                false -> best_left
-                            },
-                        false -> best_left
-                    };
-                    match best == root {
-                        true -> {},
-                        false -> {
-                            let saved: DurableProducerCandidate = buf[root];
-                            buf[root] = buf[best];
-                            buf[best] = saved;
-                            candidates_sift_down(buf, heap_len, best, steps_remaining - 1u64)
-                        }
+                    let right_child: u64 = heap_len - (tail_count - 1u64);
+                    match buf[left_child].instruction_id < buf[right_child].instruction_id {
+                        true -> right_child,
+                        false -> left_child
                     }
-                }
+                },
+                false -> left_child
+            };
+            transition heap_len - best_child < heap_len - root_index && buf[root_index].instruction_id < buf[best_child].instruction_id {
+                true -> {
+                    let saved: DurableProducerCandidate = buf[root_index];
+                    buf[root_index] = buf[best_child];
+                    buf[best_child] = saved;
+                    candidates_sift_down(buf, heap_len, best_child)
+                },
+                false -> {}
             }
         }
     }
@@ -222,7 +215,7 @@ machine candidates_heapify_loop(
         true -> {},
         false -> {
             let root: u64 = next_root - 1u64;
-            candidates_sift_down(buf, heap_len, root, 64u64);
+            candidates_sift_down(buf, heap_len, root);
             candidates_heapify_loop(buf, heap_len, root)
         }
     }
@@ -242,7 +235,7 @@ machine candidates_extract_loop(
             let top: DurableProducerCandidate = buf[0u64];
             buf[0u64] = buf[last];
             buf[last] = top;
-            candidates_sift_down(buf, last, 0u64, 64u64);
+            candidates_sift_down(buf, last, 0u64);
             candidates_extract_loop(buf, last)
         }
     }
