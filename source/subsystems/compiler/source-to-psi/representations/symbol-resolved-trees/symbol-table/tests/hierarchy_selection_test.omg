@@ -2,7 +2,7 @@
 
 use source_selection.omg as sel;
 use storage.omg as stg;
-use symbol_table_entrypoints.omg as ste;
+use symbol_table.omg as ste;
 
 public data HierarchySelectionBufs {
     rows: |stg|::SymbolRowsTable;

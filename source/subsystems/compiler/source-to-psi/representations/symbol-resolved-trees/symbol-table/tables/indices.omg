@@ -1,7 +1,7 @@
 // Module child CSR roster and single-pass file-import candidate selector, ported 1:1 from
 // `source-rust/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/symbol-table/source_symbols/table/{indices.rs,modules.rs}`.
 
-use owner_rows.omg as osr;
+use tables/owner_rows.omg as osr;
 
 public const MCR_MAX_MODULES: u64 = 32u64;
 public const MCR_MAX_CHILDREN: u64 = 64u64;

@@ -1,8 +1,8 @@
 use {omega}/build/dependency.omg;
-use symbol_table_test.omg as sttest;
-use hierarchy_selection_test.omg as hstest;
-use indices_modules_test.omg as imtest;
-use module_path_and_scope_index_test.omg as module_path_scope_test;
+use tests/symbol_table_test.omg as sttest;
+use tests/hierarchy_selection_test.omg as hstest;
+use tests/indices_modules_test.omg as imtest;
+use tests/module_path_and_scope_index_test.omg as module_path_scope_test;
 
 machine build(
     builder: @mutable BuildPlan

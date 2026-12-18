@@ -1,4 +1,4 @@
-use module_path_and_scope_index.omg as path_scope;
+use tables/module_path_and_scope_index.omg as path_scope;
 
 public data ModulePathScopeWorkspace [copy] {
     entries: [|path_scope|::ModulePathEntry; 16];
@@ -28,8 +28,7 @@ machine require_true(
     crashes? Trap
 {
     match condition {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
