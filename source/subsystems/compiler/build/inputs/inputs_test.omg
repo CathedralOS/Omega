@@ -1741,3 +1741,166 @@ public machine test_wired_all_build_inputs_direct_modules()
     require_true(|ie|::inputs_is_local_package_root_excluded(".git"));
     require_true(!|ie|::inputs_is_local_package_root_excluded("source"));
 }
+
+machine fill_unbounded_packages(
+    packages: @mutable [|construct|::PackageSourceRow],
+    pool: @mutable [u8],
+    idx: u64,
+    count: u64
+)
+    requires count <= packages.length && count <= 48u64 && pool.length >= 576u64 && idx <= count
+    reaches none
+    terminates by count - idx
+{
+    transition idx < count {
+        true -> {
+            let base: u64 = idx * 12u64;
+            let hi_digit: u8 = ((idx / 10u64) as u8) + 48u8;
+            let lo_digit: u8 = ((idx % 10u64) as u8) + 48u8;
+            // Name (4 bytes): "p_XY" at base..base+4
+            pool[base + 0u64] = 112u8;
+            pool[base + 1u64] = 95u8;
+            pool[base + 2u64] = hi_digit;
+            pool[base + 3u64] = lo_digit;
+            // Root (8 bytes): "/w/p_XY" (7 bytes) + padding at base+4..base+11
+            pool[base + 4u64] = 47u8;
+            pool[base + 5u64] = 119u8;
+            pool[base + 6u64] = 47u8;
+            pool[base + 7u64] = 112u8;
+            pool[base + 8u64] = 95u8;
+            pool[base + 9u64] = hi_digit;
+            pool[base + 10u64] = lo_digit;
+            pool[base + 11u64] = 0u8;
+            packages[idx] = |construct|::PackageSourceRow {
+                package_digest: make_digest((idx + 1u64) as u8),
+                name_offset: base,
+                name_length: 4u64,
+                source_root_offset: base + 4u64,
+                source_root_length: 7u64,
+                acquired_root_offset: base + 4u64,
+                acquired_root_length: 7u64,
+                has_captured_source: false,
+                has_canonical_metadata: idx == 0u64,
+                has_preparing_source: false,
+                preparing_root_offset: 0u64,
+                preparing_root_length: 0u64,
+                has_acquired_capture: false,
+                capture_entry_start: 0u64,
+                capture_entry_count: 0u64
+            };
+            fill_unbounded_packages(packages, pool, idx + 1u64, count)
+        },
+        _ -> {}
+    }
+}
+
+machine fill_unbounded_edges(
+    edges: @mutable [|dg|::PackageDependencyEdge],
+    idx: u64,
+    count: u64
+)
+    requires count <= edges.length && count <= 64u64 && idx <= count
+    reaches none
+    terminates by count - idx
+{
+    transition idx < count {
+        true -> {
+            let next_idx: u64 = idx + 1u64;
+            edges[idx] = |dg|::PackageDependencyEdge {
+                requester: make_digest((idx + 1u64) as u8),
+                target: make_digest((next_idx + 1u64) as u8),
+                purpose: |dg|::PURPOSE_PRODUCT,
+                alias_offset: next_idx * 12u64,
+                alias_len: 4u64
+            };
+            fill_unbounded_edges(edges, idx + 1u64, count)
+        },
+        _ -> {}
+    }
+}
+
+public machine test_unbounded_package_construction_graph_validation()
+    satisfies BuildInputsTests::run
+    crashes? Trap
+{
+    // Build a 48-package linear dependency chain (> MAX_CONSTRUCTION_PACKAGES = 32).
+    mutable packages: [|construct|::PackageSourceRow; 48];
+    mutable pool: [u8; 576];
+    fill_unbounded_packages(@mutable packages[..], @mutable pool[..], 0u64, 48u64);
+    mutable edges: [|dg|::PackageDependencyEdge; 48];
+    fill_unbounded_edges(@mutable edges[..], 0u64, 47u64);
+    let root_digest: |dg|::PackageKeyDigest = make_digest(1u8);
+    let empty_captures: [|construct|::CaptureEntryRow; 0] = [];
+    let empty_cap_paths: [u8; 0] = [];
+
+    // Positive: 48-package graph passes with 48-element caller scratch.
+    mutable scratch48: [bool; 48];
+    let ok_res: |construct|::ConstructionValidationResult = |ie|::inputs_validate_package_construction_with_scratch(
+        @root_digest,
+        |dg|::DECL_APPLICATION,
+        @packages[..],
+        @edges[0u64..47u64],
+        @pool[..],
+        @empty_captures[..],
+        @empty_cap_paths[..],
+        @mutable scratch48[..]
+    );
+    require_true(ok_res.status == |construct|::CONSTRUCT_OK);
+
+    // Negative twin 1: fixed-32 wrapper and undersized scratch both refuse 48 packages.
+    let cap_res: |construct|::ConstructionValidationResult = |construct|::validate_package_construction(
+        @root_digest,
+        |dg|::DECL_APPLICATION,
+        @packages[..],
+        @edges[0u64..47u64],
+        @pool[..],
+        @empty_captures[..],
+        @empty_cap_paths[..]
+    );
+    require_true(cap_res.status == |construct|::CONSTRUCT_ERR_CAPACITY_EXCEEDED);
+    mutable scratch32: [bool; 32];
+    let short_res: |construct|::ConstructionValidationResult = |ie|::inputs_validate_package_construction_with_scratch(
+        @root_digest,
+        |dg|::DECL_APPLICATION,
+        @packages[..],
+        @edges[0u64..47u64],
+        @pool[..],
+        @empty_captures[..],
+        @empty_cap_paths[..],
+        @mutable scratch32[..]
+    );
+    require_true(short_res.status == |construct|::CONSTRUCT_ERR_CAPACITY_EXCEEDED);
+
+    // Negative twin 2: dropping edge 46->47 makes package 47 unreachable.
+    let unreach_res: |construct|::ConstructionValidationResult = |ie|::inputs_validate_package_construction_with_scratch(
+        @root_digest,
+        |dg|::DECL_APPLICATION,
+        @packages[..],
+        @edges[0u64..46u64],
+        @pool[..],
+        @empty_captures[..],
+        @empty_cap_paths[..],
+        @mutable scratch48[..]
+    );
+    require_true(unreach_res.status == |construct|::CONSTRUCT_ERR_UNREACHABLE_PACKAGE && unreach_res.failing_index == 47u64);
+
+    // Negative twin 3: adding back-edge 47->40 creates a cycle in the 48-package graph.
+    edges[47u64] = |dg|::PackageDependencyEdge {
+        requester: make_digest(48u8),
+        target: make_digest(41u8),
+        purpose: |dg|::PURPOSE_PRODUCT,
+        alias_offset: 40u64 * 12u64,
+        alias_len: 4u64
+    };
+    let cycle_res: |construct|::ConstructionValidationResult = |ie|::inputs_validate_package_construction_with_scratch(
+        @root_digest,
+        |dg|::DECL_APPLICATION,
+        @packages[..],
+        @edges[..],
+        @pool[..],
+        @empty_captures[..],
+        @empty_cap_paths[..],
+        @mutable scratch48[..]
+    );
+    require_true(cycle_res.status == |construct|::CONSTRUCT_ERR_DEPENDENCY_CYCLE);
+}

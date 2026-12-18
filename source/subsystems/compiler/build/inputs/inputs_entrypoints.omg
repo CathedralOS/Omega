@@ -62,3 +62,18 @@ public machine inputs_is_local_package_root_excluded(
 {
     |pc|::is_local_package_root_excluded(component)
 }
+
+public machine inputs_validate_package_construction_with_scratch(
+    root_package: @|dg|::PackageKeyDigest,
+    root_role: u8,
+    packages: @[|pc|::PackageSourceRow],
+    dependencies: @[|dg|::PackageDependencyEdge],
+    string_pool: @[u8],
+    capture_entries: @[|pc|::CaptureEntryRow],
+    capture_paths: @[u8],
+    scratch: @mutable [bool]
+) -> |pc|::ConstructionValidationResult
+    reaches none
+{
+    |pc|::validate_package_construction_with_scratch(root_package, root_role, packages, dependencies, string_pool, capture_entries, capture_paths, scratch)
+}
