@@ -2437,3 +2437,138 @@ public machine test_wired_all_selection_constraints_and_inputs_entrypoints()
     let empty_prov: |sgb|::SgProvenance = |scie|::sci_empty_provenance();
     assert_true(empty_prov.op_count == 0u64 && empty_prov.val_count == 0u64);
 }
+
+machine fill_reverse_fwd_inputs(
+    inputs: @mutable [|fwd|::ForwardingInput],
+    range_val: |cr|::CallerRange,
+    slot_index: u64
+)
+    requires inputs.length <= 64u64 && slot_index <= inputs.length
+    terminates by inputs.length - slot_index
+{
+    transition slot_index < inputs.length {
+        false -> {},
+        true -> {
+            let reverse_op: u64 = inputs.length - slot_index;
+            inputs[slot_index] = fwd_input_lit(reverse_op, range_val);
+            fill_reverse_fwd_inputs(inputs, range_val, slot_index + 1u64)
+        }
+    }
+}
+
+machine record_reverse_params_loop(
+    word: |cr|::CallerRange,
+    byte: |cr|::CallerRange,
+    entries: @mutable [|fwd|::ForwardingEntry],
+    edges: @mutable [|fwd|::ForwardingEdge],
+    join_scratch: @mutable [|cr|::JoinSiteInput],
+    state: @mutable |fwd|::ForwardingState,
+    slot_index: u64,
+    total_count: u64
+) -> bool
+    requires total_count <= 40u64 && slot_index <= total_count
+    terminates by total_count - slot_index
+{
+    transition slot_index < total_count {
+        false -> true,
+        true -> {
+            let reverse_machine: u64 = (total_count - slot_index) + 10u64;
+            let param: |fwd|::ForwardingParameter = |fwd|::make_function_param(reverse_machine, 0u64, 1u64, 64u64);
+            let single_input: [|fwd|::ForwardingInput; 1] = [fwd_input_lit(1u64, byte)];
+            let status: u8 = |fwd|::forwarding_record(param, word, 1u64, @single_input[..], entries, edges, join_scratch, state);
+            match status == |fwd|::FWD_OK {
+                false -> false,
+                true -> record_reverse_params_loop(word, byte, entries, edges, join_scratch, state, slot_index + 1u64, total_count)
+            }
+        }
+    }
+}
+
+machine fill_reverse_block_caller_edges(
+    edges: @mutable [|fwd|::ForwardingEdge],
+    range_val: |cr|::CallerRange,
+    slot_index: u64
+)
+    requires edges.length <= 128u64 && slot_index <= edges.length
+    terminates by edges.length - slot_index
+{
+    transition slot_index < edges.length {
+        false -> {},
+        true -> {
+            let reverse_index: u64 = edges.length - 1u64 - slot_index;
+            let machine_id: u64 = (reverse_index % 32u64) + 100u64;
+            edges[slot_index] = |fwd|::ForwardingEdge {
+                parent: |fwd|::ForwardingParameter {
+                    machine_id: machine_id,
+                    def_kind: |fwd|::DEF_SITE_BLOCK_PARAM,
+                    def_block: 1u64,
+                    def_slot: 0u64,
+                    value_id: 1u64,
+                    scalar_type: 64u64
+                },
+                child: 0u64,
+                actual: range_val
+            };
+            fill_reverse_block_caller_edges(edges, range_val, slot_index + 1u64)
+        }
+    }
+}
+
+public machine test_caller_ranges_forwarding_heapsort_large_inputs()
+    satisfies SelectionConstraintsAndInputsTests::run
+    crashes? Trap
+{
+    let word: |cr|::CallerRange = u64_range(0u64, 18446744073709551615u64);
+    let byte: |cr|::CallerRange = u64_range(0u64, 255u64);
+
+    // 1. Exercise sort_join_inputs on 40 reverse-ordered call sites.
+    mutable entries: [|fwd|::ForwardingEntry; 48];
+    mutable edges: [|fwd|::ForwardingEdge; 64];
+    mutable join_scratch: [|cr|::JoinSiteInput; 48];
+    mutable rev_inputs: [|fwd|::ForwardingInput; 40];
+    fill_reverse_fwd_inputs(@mutable rev_inputs[..], byte, 0u64);
+
+    mutable st: |fwd|::ForwardingState = |fwd|::forwarding_state_empty();
+    let p_many: |fwd|::ForwardingParameter = |fwd|::make_function_param(99u64, 0u64, 1u64, 64u64);
+    assert_true(|fwd|::forwarding_record(p_many, word, 40u64, @rev_inputs[..], @mutable entries[..], @mutable edges[..], @mutable join_scratch[..], @mutable st) == |fwd|::FWD_OK);
+
+    // 2. Exercise sort_changes on 36 reverse-ordered parameters (machines 46..11 -> sorted 11..46 + 99).
+    assert_true(record_reverse_params_loop(word, byte, @mutable entries[..], @mutable edges[..], @mutable join_scratch[..], @mutable st, 0u64, 36u64));
+
+    mutable ready: [u64; 48];
+    mutable seen: [bool; 48];
+    mutable order: [u64; 48];
+    mutable dfs_stack: [|fwd|::DfsFrame; 96];
+    mutable owner: [u64; 48];
+    mutable group: [u64; 48];
+    mutable in_parent: [u64; 64];
+    mutable in_child: [u64; 64];
+    mutable changes: [|fwd|::ForwardingChange; 48];
+
+    let changed_count: u64 = |fwd|::forwarding_resolve(
+        @mutable entries[..],
+        @mutable edges[..],
+        @mutable st,
+        @mutable ready[..],
+        @mutable seen[..],
+        @mutable order[..],
+        @mutable dfs_stack[..],
+        @mutable owner[..],
+        @mutable group[..],
+        @mutable in_parent[..],
+        @mutable in_child[..],
+        @mutable changes[..]
+    );
+    assert_true(changed_count == 37u64);
+    assert_true(changes[0u64].parameter.machine_id == 11u64);
+    assert_true(changes[35u64].parameter.machine_id == 46u64);
+    assert_true(changes[36u64].parameter.machine_id == 99u64);
+
+    // 3. Exercise sort_u64 via forwarding_block_callers on 64 reverse-ordered duplicate edges (32 unique machines 100..131).
+    mutable caller_edges: [|fwd|::ForwardingEdge; 64];
+    mutable out_machines: [u64; 64];
+    fill_reverse_block_caller_edges(@mutable caller_edges[..], byte, 0u64);
+    let uniq_callers: u64 = |fwd|::forwarding_block_callers(@caller_edges[..], 64u64, @mutable out_machines[..]);
+    assert_true(uniq_callers == 32u64);
+    assert_true(out_machines[0u64] == 100u64 && out_machines[31u64] == 131u64);
+}
