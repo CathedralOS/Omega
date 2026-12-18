@@ -668,51 +668,6 @@ public machine review_package_providers(
         }
     }
 
-    machine sort_pending_descending(
-        stack: @mutable PendingPackageStack,
-        sorted_count: u64,
-        total_count: u64
-    )
-        reaches none
-        requires sorted_count <= total_count && total_count <= MAX_PENDING_PACKAGES
-        terminates by total_count - sorted_count
-    {
-        match sorted_count < total_count {
-            false -> {},
-            true -> {
-                sift_descending(stack, sorted_count);
-                sort_pending_descending(stack, sorted_count + 1u64, total_count)
-            }
-        }
-    }
-
-    machine sift_descending(
-        stack: @mutable PendingPackageStack,
-        cursor: u64
-    )
-        reaches none
-        requires cursor < MAX_PENDING_PACKAGES
-        terminates by cursor
-    {
-        match cursor > 0u64 {
-            false -> {},
-            true -> {
-                let previous_index: u64 = cursor - 1u64;
-                let previous_pkg: |consent|::Digest32 = stack.packages[previous_index];
-                let current_pkg: |consent|::Digest32 = stack.packages[cursor];
-                // Descending order so `pop` visits ascending PackageKeyIdentity order.
-                match |consent|::compare_digest32(previous_pkg, current_pkg) == |consent|::ORDERING_LESS {
-                    false -> {},
-                    true -> {
-                        stack.packages[previous_index] = current_pkg;
-                        stack.packages[cursor] = previous_pkg;
-                        sift_descending(stack, previous_index)
-                    }
-                }
-            }
-        }
-    }
-
     machine dedup_sorted_pending(
         stack: @mutable PendingPackageStack,
         read_index: u64,
@@ -759,7 +714,7 @@ public machine review_package_providers(
                 match added_any && stack.package_count > 1u64 && stack.package_count <= MAX_PENDING_PACKAGES {
                     true -> {
                         let stack_len: u64 = stack.package_count;
-                        sort_pending_descending(stack, 1u64, stack_len);
+                        sort_digests_heapsort(@mutable stack.packages[..], stack_len, true);
                         dedup_sorted_pending(stack, 1u64, 1u64, stack_len);
                     },
                     false -> {}
@@ -1276,7 +1231,7 @@ public machine review_package_providers_via_side_tables(
                             let collected_count: u64 = lowered_checked.direct_supplier_count;
                             match collected_count > 1u64 && collected_count <= MAX_DIRECT_SUPPLIERS {
                                 true -> {
-                                    sort_direct_suppliers_ascending(@mutable lowered_checked, 1u64, collected_count);
+                                    sort_digests_heapsort(@mutable lowered_checked.direct_suppliers[..], collected_count, false);
                                     dedup_direct_suppliers(@mutable lowered_checked, 1u64, 1u64, collected_count);
                                 },
                                 false -> {}
@@ -1320,50 +1275,6 @@ public machine review_package_providers_via_side_tables(
                                 }
                             }
                         }
-                }
-            }
-        }
-    }
-
-    machine sort_direct_suppliers_ascending(
-        target_checked: @mutable CheckedPackageSource,
-        sorted_count: u64,
-        total_count: u64
-    )
-        reaches none
-        requires sorted_count <= total_count && total_count <= MAX_DIRECT_SUPPLIERS
-        terminates by total_count - sorted_count
-    {
-        match sorted_count < total_count {
-            false -> {},
-            true -> {
-                sift_supplier_ascending(target_checked, sorted_count);
-                sort_direct_suppliers_ascending(target_checked, sorted_count + 1u64, total_count)
-            }
-        }
-    }
-
-    machine sift_supplier_ascending(
-        target_checked: @mutable CheckedPackageSource,
-        cursor: u64
-    )
-        reaches none
-        requires cursor < MAX_DIRECT_SUPPLIERS
-        terminates by cursor
-    {
-        match cursor > 0u64 {
-            false -> {},
-            true -> {
-                let previous_index: u64 = cursor - 1u64;
-                let previous_supplier: |consent|::Digest32 = target_checked.direct_suppliers[previous_index];
-                let current_supplier: |consent|::Digest32 = target_checked.direct_suppliers[cursor];
-                match |consent|::compare_digest32(previous_supplier, current_supplier) == |consent|::ORDERING_GREATER {
-                    false -> {},
-                    true -> {
-                        target_checked.direct_suppliers[previous_index] = current_supplier;
-                        target_checked.direct_suppliers[cursor] = previous_supplier;
-                        sift_supplier_ascending(target_checked, previous_index)
-                    }
                 }
             }
         }
@@ -3232,27 +3143,30 @@ machine sift_down_digests(
     descending: bool,
     steps_remaining: u64
 )
-    requires root < end && end <= values.length && end <= 1073741824u64
+    requires root < end && end <= values.length
     reaches none
     terminates by steps_remaining
 {
     match steps_remaining > 0u64 {
         false -> {},
         true -> {
-            let left: u64 = root + root + 1u64;
-            match left < end {
+            let remaining_after_root: u64 = (end - root) - 1u64;
+            match root < remaining_after_root {
                 false -> {},
                 true -> {
-                    let right: u64 = left + 1u64;
-                    let best_child: u64 = match right < end {
+                    let tail_count: u64 = remaining_after_root - root;
+                    let left: u64 = end - tail_count;
+                    let best_child: u64 = match tail_count > 1u64 {
                         false -> left,
-                        true ->
+                        true -> {
+                            let right: u64 = end - (tail_count - 1u64);
                             match digest_heap_less(values[left], values[right], descending) {
                                 true -> right,
                                 false -> left
                             }
+                        }
                     };
-                    match best_child < end && digest_heap_less(values[root], values[best_child], descending) {
+                    match digest_heap_less(values[root], values[best_child], descending) {
                         false -> {},
                         true -> {
                             let tmp: |consent|::Digest32 = values[root];
@@ -3272,7 +3186,7 @@ machine sort_digests_heapsort(
     count: u64,
     descending: bool
 )
-    requires count <= values.length && count <= 1073741824u64
+    requires count <= values.length
     reaches none
 {
     match count > 1u64 {
@@ -3289,7 +3203,7 @@ machine sort_digests_heapsort(
         rem: u64,
         desc: bool
     )
-        requires n <= arr.length && n <= 1073741824u64 && rem <= n
+        requires n <= arr.length && rem <= n
         reaches none
         terminates by rem
     {
@@ -3307,7 +3221,7 @@ machine sort_digests_heapsort(
         end: u64,
         desc: bool
     )
-        requires end <= arr.length && end <= 1073741824u64
+        requires end <= arr.length
         reaches none
         terminates by end
     {
