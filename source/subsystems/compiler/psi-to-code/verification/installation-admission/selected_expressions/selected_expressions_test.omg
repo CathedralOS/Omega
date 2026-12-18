@@ -142,3 +142,145 @@ public machine test_provenance_insensitive_eq_and_unique_operand()
     require_true(|se|::expr_offset(@mutable arena, 999, 16).status == |se|::ERR_INVALID_NODE);
     require_true(arena.count == before_invalid);
 }
+
+machine build_load_chain_slice(
+    nodes: @mutable [|se|::ExprNode],
+    count: @mutable u64,
+    cur_id: u64,
+    remaining: u64,
+    prov_base: u64
+) -> |se|::ExprRef
+    requires remaining <= 64u64 && prov_base <= 1000u64
+    terminates by remaining
+{
+    transition remaining == 0u64 {
+        true -> |se|::ExprRef { status: |se|::EXPR_OK, node_id: cur_id },
+        _ -> {
+            let next: |se|::ExprRef = |se|::expr_load_slice(nodes, count, cur_id, 8u64, prov_base + remaining);
+            match next.status != |se|::EXPR_OK {
+                true -> next,
+                _ -> build_load_chain_slice(nodes, count, next.node_id, remaining - 1u64, prov_base)
+            }
+        }
+    }
+}
+
+machine init_unbounded_operands(
+    ops: @mutable [|se|::InstrOperand],
+    i: u64
+)
+    requires ops.length == 20u64 && i <= 20u64
+    terminates by 20u64 - i
+{
+    transition i < 20u64 {
+        true -> {
+            ops[i] = |se|::InstrOperand { operand_index: i, virtual_register: 100u64 + i };
+            init_unbounded_operands(ops, i + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+public machine test_unbounded_selected_expressions_slices()
+    satisfies SelectedExpressionsTests::run
+    crashes? Trap
+    reaches none
+{
+    // Caller-owned 96-node arena (> MAX_NODES=32) with depth-24 load chains (> MAX_EQ_DEPTH=16).
+    mutable nodes: [|se|::ExprNode; 96];
+    mutable count: u64 = 0u64;
+
+    let r1: |se|::ExprRef = |se|::expr_root_boundary_slice(@mutable nodes[..], @mutable count, |se|::ROOT_ACTIVATION_BASE, 10u64);
+    let r2: |se|::ExprRef = |se|::expr_root_boundary_slice(@mutable nodes[..], @mutable count, |se|::ROOT_ACTIVATION_BASE, 20u64);
+    let r3: |se|::ExprRef = |se|::expr_root_boundary_slice(@mutable nodes[..], @mutable count, |se|::ROOT_RETAINED_START, 30u64);
+    require_true(r1.status == |se|::EXPR_OK && r2.status == |se|::EXPR_OK && r3.status == |se|::EXPR_OK);
+
+    let chain_a: |se|::ExprRef = build_load_chain_slice(@mutable nodes[..], @mutable count, r1.node_id, 24u64, 100u64);
+    let chain_b: |se|::ExprRef = build_load_chain_slice(@mutable nodes[..], @mutable count, r2.node_id, 24u64, 200u64);
+    let chain_c: |se|::ExprRef = build_load_chain_slice(@mutable nodes[..], @mutable count, r3.node_id, 24u64, 300u64);
+    require_true(chain_a.status == |se|::EXPR_OK && chain_b.status == |se|::EXPR_OK && chain_c.status == |se|::EXPR_OK);
+    // 3 roots + 72 loads = 75 nodes (> MAX_NODES=32).
+    require_true(count == 75u64);
+
+    mutable stack_a: [u64; 32];
+    mutable stack_b: [u64; 32];
+    mutable stack_d: [u64; 32];
+    require_true(|se|::expr_eq_slice(
+        @nodes[..],
+        count,
+        chain_a.node_id,
+        chain_b.node_id,
+        32u64,
+        64u64,
+        @mutable stack_a[..],
+        @mutable stack_b[..],
+        @mutable stack_d[..]
+    ));
+
+    // Negative twins for expr_eq_slice: leaf mismatch at depth 24, tight depth budget (23), tight step budget (20).
+    require_true(!|se|::expr_eq_slice(
+        @nodes[..],
+        count,
+        chain_a.node_id,
+        chain_c.node_id,
+        32u64,
+        64u64,
+        @mutable stack_a[..],
+        @mutable stack_b[..],
+        @mutable stack_d[..]
+    ));
+    require_true(!|se|::expr_eq_slice(
+        @nodes[..],
+        count,
+        chain_a.node_id,
+        chain_b.node_id,
+        23u64,
+        64u64,
+        @mutable stack_a[..],
+        @mutable stack_b[..],
+        @mutable stack_d[..]
+    ));
+    require_true(!|se|::expr_eq_slice(
+        @nodes[..],
+        count,
+        chain_a.node_id,
+        chain_b.node_id,
+        32u64,
+        20u64,
+        @mutable stack_a[..],
+        @mutable stack_b[..],
+        @mutable stack_d[..]
+    ));
+
+    // Associative folding and offset builders operating above node index 75 (> MAX_NODES=32).
+    let p: |se|::ExprRef = |se|::expr_parameter_slice(@mutable nodes[..], @mutable count, 7u64);
+    let o1: |se|::ExprRef = |se|::expr_offset_slice(@mutable nodes[..], @mutable count, p.node_id, 10u64);
+    let o2: |se|::ExprRef = |se|::expr_offset_slice(@mutable nodes[..], @mutable count, o1.node_id, 20u64);
+    let direct: |se|::ExprRef = |se|::expr_offset_slice(@mutable nodes[..], @mutable count, p.node_id, 30u64);
+    require_true(o2.status == |se|::EXPR_OK && direct.status == |se|::EXPR_OK);
+    require_true(|se|::expr_eq_slice(
+        @nodes[..],
+        count,
+        o2.node_id,
+        direct.node_id,
+        8u64,
+        32u64,
+        @mutable stack_a[..],
+        @mutable stack_b[..],
+        @mutable stack_d[..]
+    ));
+
+    // Atomic rollback when only 1 slot remains in caller slice.
+    mutable tight_count: u64 = 95u64;
+    let r_full: |se|::ExprRef = |se|::expr_offset_slice(@mutable nodes[..], @mutable tight_count, p.node_id, 5u64);
+    require_true(r_full.status == |se|::ERR_ARENA_FULL && tight_count == 95u64);
+
+    // Unbounded lookup_unique_operand_slice over 20 operands (> MAX_OPERANDS=8).
+    mutable ops: [|se|::InstrOperand; 20];
+    init_unbounded_operands(@mutable ops[..], 0u64);
+    let found19: |se|::OperandLookup = |se|::lookup_unique_operand_slice(@ops[..], 19u64);
+    require_true(found19.status == |se|::EXPR_OK && found19.virtual_register == 119u64);
+    require_true(|se|::lookup_unique_operand_slice(@ops[..], 25u64).status == |se|::ERR_OPERAND_NOT_UNIQUE);
+    ops[19u64].operand_index = 18u64;
+    require_true(|se|::lookup_unique_operand_slice(@ops[..], 18u64).status == |se|::ERR_OPERAND_NOT_UNIQUE);
+}
