@@ -1566,6 +1566,32 @@ machine check_unique_destinations_loop(
     }
 }
 
+public machine destinations_are_canonical_with_scratch(
+    boundaries: @[AuthenticatedBoundary],
+    dest_keys: @mutable [u64]
+) -> bool
+    requires boundaries.length <= dest_keys.length
+{
+    match boundaries.length <= 1u64 {
+        true -> true,
+        false ->
+            match is_strictly_increasing_destinations(boundaries, 1u64) {
+                true -> true,
+                false -> {
+                    let count: u64 = boundaries.length;
+                    fill_destination_keys(boundaries, dest_keys, 0u64);
+                    let half: u64 = count / 2u64;
+                    match half <= count {
+                        true -> build_u64_heap(dest_keys, count, half),
+                        false -> {}
+                    };
+                    drain_u64_heap(dest_keys, count);
+                    sorted_u64_has_no_duplicates(@dest_keys[..], count, 1u64)
+                }
+            }
+    }
+}
+
 public machine destinations_are_canonical(
     boundaries: @[AuthenticatedBoundary]
 ) -> bool {
@@ -1577,81 +1603,8 @@ public machine destinations_are_canonical(
                 false ->
                     match boundaries.length <= 64u64 {
                         true -> {
-                            mutable dest_keys: [u64; 64] = [
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64
-                            ];
-                            let count: u64 = boundaries.length;
-                            fill_destination_keys(boundaries, @mutable dest_keys[..], 0u64);
-                            let half: u64 = count / 2u64;
-                            match half <= count {
-                                true -> build_u64_heap(@mutable dest_keys[..], count, half),
-                                false -> {}
-                            };
-                            drain_u64_heap(@mutable dest_keys[..], count);
-                            sorted_u64_has_no_duplicates(@dest_keys[..], count, 1u64)
+                            mutable dest_keys: [u64; 64];
+                            destinations_are_canonical_with_scratch(boundaries, @mutable dest_keys[..])
                         },
                         false -> check_unique_destinations_loop(boundaries, 0u64)
                     }
@@ -1933,5 +1886,303 @@ public machine block_closing_home_table_upsert(
                     }
                 }
             }
+    }
+}
+
+// Unbounded caller-slice counterpart to `BlockClosingHomeTable`, lifting the
+// 64-entry / 128-slot stack array ceiling for functions with > 64 blocks.
+public data BlockClosingHomeTableState [copy] {
+    entry_count: u64;
+    use_slots: bool;
+}
+
+public machine block_closing_home_slice_empty(
+) -> BlockClosingHomeTableState
+    reaches none
+{
+    BlockClosingHomeTableState { entry_count: 0u64, use_slots: false }
+}
+
+machine closing_home_slice_clear_slots_loop(
+    slots: @mutable [u32],
+    slot_index: u64
+)
+    requires slot_index <= slots.length
+    reaches none
+    terminates by slots.length - slot_index
+{
+    transition slot_index == slots.length {
+        true -> {},
+        false -> {
+            slots[slot_index] = 0u32;
+            closing_home_slice_clear_slots_loop(slots, slot_index + 1u64)
+        }
+    }
+}
+
+public machine block_closing_home_slice_clear(
+    state: @mutable BlockClosingHomeTableState,
+    slots: @mutable [u32]
+)
+    reaches none
+{
+    state.entry_count = 0u64;
+    match state.use_slots {
+        true -> {
+            closing_home_slice_clear_slots_loop(slots, 0u64);
+        },
+        false -> {}
+    };
+}
+
+machine closing_home_slice_linear_find(
+    entries: @[ClosingHomeEntry],
+    block_id: u32,
+    entry_index: u64,
+    limit: u64
+) -> u64
+    requires limit <= entries.length
+    requires entry_index <= limit
+    reaches none
+    terminates by limit - entry_index
+{
+    transition entry_index == limit {
+        true -> CLOSING_HOME_ABSENT,
+        false ->
+            match entries[entry_index].block_id == block_id {
+                true -> entry_index,
+                false -> closing_home_slice_linear_find(entries, block_id, entry_index + 1u64, limit)
+            }
+    }
+}
+
+machine closing_home_slice_probe_find(
+    entries: @[ClosingHomeEntry],
+    entry_limit: u64,
+    slots: @[u32],
+    block_id: u32,
+    slot_position: u64,
+    probes_left: u64
+) -> u64
+    requires entry_limit <= entries.length
+    requires slots.length > 0u64
+    requires slot_position < slots.length
+    reaches none
+    terminates by probes_left
+{
+    transition probes_left == 0u64 {
+        true -> CLOSING_HOME_ABSENT,
+        false -> {
+            let encoded: u64 = slots[slot_position] as u64;
+            match encoded > 0u64 {
+                false -> CLOSING_HOME_ABSENT,
+                true -> {
+                    let entry_index: u64 = encoded - 1u64;
+                    match entry_index >= entry_limit {
+                        true -> CLOSING_HOME_ABSENT,
+                        false ->
+                            match entries[entry_index].block_id == block_id {
+                                true -> entry_index,
+                                false -> {
+                                    let next_slot: u64 = match slot_position + 1u64 == slots.length {
+                                        true -> 0u64,
+                                        false -> slot_position + 1u64
+                                    };
+                                    closing_home_slice_probe_find(entries, entry_limit, slots, block_id, next_slot, probes_left - 1u64)
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine closing_home_slice_find_entry(
+    state: @BlockClosingHomeTableState,
+    entries: @[ClosingHomeEntry],
+    slots: @[u32],
+    block_id: u32
+) -> u64
+    reaches none
+{
+    match state.entry_count > entries.length {
+        true -> CLOSING_HOME_ABSENT,
+        false ->
+            match state.use_slots {
+                false -> closing_home_slice_linear_find(entries, block_id, 0u64, state.entry_count),
+                true ->
+                    match slots.length == 0u64 {
+                        true -> CLOSING_HOME_ABSENT,
+                        false -> {
+                            let start_slot: u64 = closing_home_hash(block_id) % slots.length;
+                            closing_home_slice_probe_find(entries, state.entry_count, slots, block_id, start_slot, slots.length)
+                        }
+                    }
+            }
+    }
+}
+
+public machine block_closing_home_slice_get(
+    state: @BlockClosingHomeTableState,
+    entries: @[ClosingHomeEntry],
+    slots: @[u32],
+    block_id: u32
+) -> ClosingHomeLookup
+    reaches none
+{
+    let entry_index: u64 = closing_home_slice_find_entry(state, entries, slots, block_id);
+    match entry_index == CLOSING_HOME_ABSENT || entry_index >= state.entry_count || entry_index >= entries.length {
+        true -> ClosingHomeLookup { found: false, allocation_domain: 0u32, view_id: 0u16 },
+        false -> {
+            let entry: ClosingHomeEntry = entries[entry_index];
+            ClosingHomeLookup {
+                found: true,
+                allocation_domain: entry.allocation_domain,
+                view_id: entry.view_id
+            }
+        }
+    }
+}
+
+machine closing_home_slice_place_slot(
+    slots: @mutable [u32],
+    entry_index: u64,
+    slot_position: u64,
+    probes_left: u64
+) -> bool
+    requires entry_index < 4294967294u64
+    requires slots.length > 0u64
+    requires slot_position < slots.length
+    reaches none
+    terminates by probes_left
+{
+    transition probes_left == 0u64 {
+        true -> false,
+        false ->
+            match slots[slot_position] == 0u32 {
+                true -> {
+                    slots[slot_position] = (entry_index + 1u64) as u32;
+                    true
+                },
+                false -> {
+                    let next_slot: u64 = match slot_position + 1u64 == slots.length {
+                        true -> 0u64,
+                        false -> slot_position + 1u64
+                    };
+                    closing_home_slice_place_slot(slots, entry_index, next_slot, probes_left - 1u64)
+                }
+            }
+    }
+}
+
+machine closing_home_slice_rehash_loop(
+    entries: @[ClosingHomeEntry],
+    slots: @mutable [u32],
+    entry_index: u64,
+    limit: u64
+) -> bool
+    requires limit <= entries.length
+    requires limit <= 4294967294u64
+    requires slots.length > 0u64
+    requires entry_index <= limit
+    reaches none
+    terminates by limit - entry_index
+{
+    transition entry_index == limit {
+        true -> true,
+        false -> {
+            let start_slot: u64 = closing_home_hash(entries[entry_index].block_id) % slots.length;
+            match closing_home_slice_place_slot(slots, entry_index, start_slot, slots.length) {
+                false -> false,
+                true -> closing_home_slice_rehash_loop(entries, slots, entry_index + 1u64, limit)
+            }
+        }
+    }
+}
+
+public machine block_closing_home_slice_upsert(
+    state: @mutable BlockClosingHomeTableState,
+    entries: @mutable [ClosingHomeEntry],
+    slots: @mutable [u32],
+    block_id: u32,
+    allocation_domain: u32,
+    view_id: u16
+) -> bool
+    reaches none
+{
+    match state.entry_count > entries.length {
+        true -> false,
+        false -> {
+            let existing_index: u64 = closing_home_slice_find_entry(state, @entries[..], @slots[..], block_id);
+            match existing_index != CLOSING_HOME_ABSENT && existing_index < state.entry_count && existing_index < entries.length {
+                true -> {
+                    entries[existing_index].allocation_domain = allocation_domain;
+                    entries[existing_index].view_id = view_id;
+                    true
+                },
+                false ->
+                    match state.entry_count >= entries.length || state.entry_count >= 4294967294u64 {
+                        true -> false,
+                        false -> {
+                            let entry_index: u64 = state.entry_count;
+                            let next_count: u64 = entry_index + 1u64;
+                            match state.use_slots {
+                                true ->
+                                    match slots.length == 0u64 {
+                                        true -> false,
+                                        false -> {
+                                            let start_slot: u64 = closing_home_hash(block_id) % slots.length;
+                                            match closing_home_slice_place_slot(slots, entry_index, start_slot, slots.length) {
+                                                false -> false,
+                                                true -> {
+                                                    entries[entry_index] = ClosingHomeEntry {
+                                                        block_id: block_id,
+                                                        allocation_domain: allocation_domain,
+                                                        view_id: view_id
+                                                    };
+                                                    state.entry_count = next_count;
+                                                    true
+                                                }
+                                            }
+                                        }
+                                    },
+                                false ->
+                                    match next_count > CLOSING_HOME_INLINE_LIMIT {
+                                        true ->
+                                            match slots.length < next_count {
+                                                true -> false,
+                                                false -> {
+                                                    entries[entry_index] = ClosingHomeEntry {
+                                                        block_id: block_id,
+                                                        allocation_domain: allocation_domain,
+                                                        view_id: view_id
+                                                    };
+                                                    closing_home_slice_clear_slots_loop(slots, 0u64);
+                                                    match closing_home_slice_rehash_loop(@entries[..], slots, 0u64, next_count) {
+                                                        false -> false,
+                                                        true -> {
+                                                            state.use_slots = true;
+                                                            state.entry_count = next_count;
+                                                            true
+                                                        }
+                                                    }
+                                                }
+                                            },
+                                        false -> {
+                                            entries[entry_index] = ClosingHomeEntry {
+                                                block_id: block_id,
+                                                allocation_domain: allocation_domain,
+                                                view_id: view_id
+                                            };
+                                            state.entry_count = next_count;
+                                            true
+                                        }
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
     }
 }

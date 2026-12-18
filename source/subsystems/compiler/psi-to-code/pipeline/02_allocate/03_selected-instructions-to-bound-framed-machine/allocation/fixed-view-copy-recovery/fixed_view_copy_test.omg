@@ -691,3 +691,122 @@ public machine test_fail_closed_sorted_indices_and_closing_home_table_bounds()
     ];
     require_ok(|fvc|::derive_register_boundaries(7u32, @missing_restart[..], @mutable b_out[..]).status == |fvc|::EVIDENCE_MISMATCH);
 }
+
+public machine test_unbounded_canonical_destinations_and_closing_home_slice()
+    satisfies FixedViewCopyRecoveryTests::run
+    crashes? Trap
+{
+    // 1. 120 unsorted boundaries (> 64 legacy stack cap) checked in O(N log N) via caller scratch.
+    mutable boundaries: [|fvc|::AuthenticatedBoundary; 120];
+    init_120_unsorted_boundaries(@mutable boundaries[..], 0u64);
+    mutable dest_keys: [u64; 120];
+    require_ok(|fvc|::destinations_are_canonical_with_scratch(@boundaries[..], @mutable dest_keys[..]));
+
+    // Negative twin: duplicate (site_instruction, site_operand) at indices 17 and 103 rejected.
+    boundaries[103u64].site_instruction = boundaries[17u64].site_instruction;
+    boundaries[103u64].site_operand = boundaries[17u64].site_operand;
+    require_ok(!|fvc|::destinations_are_canonical_with_scratch(@boundaries[..], @mutable dest_keys[..]));
+
+    // 2. Unbounded slice-backed BlockClosingHomeTableState with 100 distinct blocks (> 64 legacy cap).
+    mutable state: |fvc|::BlockClosingHomeTableState = |fvc|::block_closing_home_slice_empty();
+    mutable entries: [|fvc|::ClosingHomeEntry; 100];
+    mutable tiny_slots: [u32; 16];
+    mutable slots: [u32; 256];
+    insert_16_blocks(@mutable state, @mutable entries[..], @mutable tiny_slots[..], 0u64);
+    require_ok(state.entry_count == 16u64 && !state.use_slots);
+
+    // Negative twin: spilling 17th block into undersized 16-slot buffer fails closed without mutating state.
+    require_ok(!|fvc|::block_closing_home_slice_upsert(@mutable state, @mutable entries[..], @mutable tiny_slots[..], 16u32, 116u32, 16u16));
+    require_ok(state.entry_count == 16u64 && !state.use_slots);
+
+    // Spill and insert remaining 84 blocks (16..99) using 256-slot open table.
+    insert_84_blocks(@mutable state, @mutable entries[..], @mutable slots[..], 16u64);
+    require_ok(state.entry_count == 100u64 && state.use_slots);
+
+    // Negative twin: 101st distinct block into full 100-entry buffer fails closed.
+    require_ok(!|fvc|::block_closing_home_slice_upsert(@mutable state, @mutable entries[..], @mutable slots[..], 999u32, 1u32, 1u16));
+    require_ok(state.entry_count == 100u64);
+
+    // Overwrite existing block 99 in a full table succeeds and updates allocation_domain + view_id.
+    require_ok(|fvc|::block_closing_home_slice_upsert(@mutable state, @mutable entries[..], @mutable slots[..], 99u32, 7777u32, 42u16));
+    let hit99: |fvc|::ClosingHomeLookup = |fvc|::block_closing_home_slice_get(@state, @entries[..], @slots[..], 99u32);
+    require_ok(hit99.found && hit99.allocation_domain == 7777u32 && hit99.view_id == 42u16);
+    let hit0: |fvc|::ClosingHomeLookup = |fvc|::block_closing_home_slice_get(@state, @entries[..], @slots[..], 0u32);
+    require_ok(hit0.found && hit0.allocation_domain == 100u32 && hit0.view_id == 0u16);
+    let miss: |fvc|::ClosingHomeLookup = |fvc|::block_closing_home_slice_get(@state, @entries[..], @slots[..], 999u32);
+    require_ok(!miss.found);
+
+    // Clear resets count and clears slot table.
+    |fvc|::block_closing_home_slice_clear(@mutable state, @mutable slots[..]);
+    require_ok(state.entry_count == 0u64);
+    require_ok(!|fvc|::block_closing_home_slice_get(@state, @entries[..], @slots[..], 99u32).found);
+
+    machine init_120_unsorted_boundaries(
+        out: @mutable [|fvc|::AuthenticatedBoundary],
+        idx: u64
+    )
+        requires out.length == 120u64 && idx <= 120u64
+        terminates by 120u64 - idx
+    {
+        transition idx == 120u64 {
+            true -> {},
+            false -> {
+                let rev: u32 = (119u64 - idx) as u32;
+                out[idx] = |fvc|::AuthenticatedBoundary {
+                    virtual_register: 1u32,
+                    source_segment: 0u32,
+                    source_domain: 10u32,
+                    from_view: 1u16,
+                    dest_segment: rev,
+                    dest_domain: 11u32,
+                    block_id: 1u32,
+                    to_view: 2u16,
+                    has_incoming: false,
+                    connector_source: 0u32,
+                    connector_terminator: 0u32,
+                    site_instruction: 1000u32 + rev,
+                    site_operand: (idx & 3u64) as u16
+                };
+                init_120_unsorted_boundaries(out, idx + 1u64)
+            }
+        }
+    }
+
+    machine insert_16_blocks(
+        st: @mutable |fvc|::BlockClosingHomeTableState,
+        ents: @mutable [|fvc|::ClosingHomeEntry],
+        sl: @mutable [u32],
+        idx: u64
+    )
+        requires idx <= 16u64
+        crashes? Trap
+        terminates by 16u64 - idx
+    {
+        transition idx == 16u64 {
+            true -> {},
+            false -> {
+                require_ok(|fvc|::block_closing_home_slice_upsert(st, ents, sl, idx as u32, (100u64 + idx) as u32, idx as u16));
+                insert_16_blocks(st, ents, sl, idx + 1u64)
+            }
+        }
+    }
+
+    machine insert_84_blocks(
+        st: @mutable |fvc|::BlockClosingHomeTableState,
+        ents: @mutable [|fvc|::ClosingHomeEntry],
+        sl: @mutable [u32],
+        idx: u64
+    )
+        requires idx >= 16u64 && idx <= 100u64
+        crashes? Trap
+        terminates by 100u64 - idx
+    {
+        transition idx == 100u64 {
+            true -> {},
+            false -> {
+                require_ok(|fvc|::block_closing_home_slice_upsert(st, ents, sl, idx as u32, (100u64 + idx) as u32, idx as u16));
+                insert_84_blocks(st, ents, sl, idx + 1u64)
+            }
+        }
+    }
+}
