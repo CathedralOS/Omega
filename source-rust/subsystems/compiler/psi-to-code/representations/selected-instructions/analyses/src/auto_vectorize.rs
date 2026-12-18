@@ -43,6 +43,7 @@ use semantic_vocabulary::{
 };
 use terminal_psi::StructuralAccess;
 
+mod saturating;
 mod unroll;
 
 /// Dense bitset indexed by `VirtualRegisterId`.
@@ -447,7 +448,22 @@ struct NarrowStore {
     source: BasePointerSource,
     source_displacement: u32,
     source_offset: Option<VirtualRegisterId>,
-    shift: Option<WordShift>,
+    conversion: NarrowConversion,
+}
+
+#[derive(Debug, Clone, Copy)]
+enum NarrowConversion {
+    Wrapping(Option<WordShift>),
+    Saturating(saturating::Range, Option<saturating::Scale>),
+}
+
+impl NarrowStore {
+    fn is_byte(self) -> bool {
+        matches!(
+            self.conversion,
+            NarrowConversion::Saturating(saturating::Range::UnsignedByte, _)
+        )
+    }
 }
 
 struct VectorizableLoop {
@@ -696,6 +712,52 @@ impl MemoryPlaceIndex {
         None
     }
 
+    fn narrow_destination(
+        &self,
+        function: &SelectedFunction,
+        entry: &SelectedBlock,
+        structural: &target_vocabulary::LegalizedStructuralContract,
+        base: BasePointerSource,
+    ) -> Option<PlaceId> {
+        let root = base.root_vreg();
+        if let Some((place, 0)) = self.projected_parameter(function, root) {
+            return Some(place);
+        }
+        // Descriptor cleanup can hoist the data pointer into the one
+        // preheader. Keep using that pointer. Only a view's first word
+        // identifies its data, never an arbitrary record's first field.
+        let BasePointerSource::Direct { .. } = base else {
+            return None;
+        };
+        let load = entry
+            .instructions
+            .iter()
+            .rev()
+            .find(|inst| inst.vreg_defs().any(|def| def == root))?;
+        let (SelectedInstructionKind::Load64 { byte_offset: 0 }, [descriptor, _]) =
+            (load.kind, load.operands.as_slice())
+        else {
+            return None;
+        };
+        let (place, 0) = self.projected_parameter(function, descriptor.virtual_register)? else {
+            return None;
+        };
+        let parameter = structural
+            .parameters
+            .iter()
+            .find(|parameter| parameter.semantic.place == place)?;
+        let declaration = structural.structural_type(parameter.semantic.structural_type)?;
+        matches!(
+            declaration.shape,
+            terminal_psi::StructuralTypeShape::ElementView { .. }
+                | terminal_psi::StructuralTypeShape::ByteSequence(
+                    terminal_psi::ByteSequenceCarrier::BorrowedView { .. }
+                        | terminal_psi::ByteSequenceCarrier::BoundedView { .. }
+                )
+        )
+        .then_some(place)
+    }
+
     fn access<'a>(
         &self,
         function: &'a SelectedFunction,
@@ -794,7 +856,7 @@ pub fn vectorize_scalar_loops(
     if pass == LoopPass::PromotedConversions
         && (!memory.indexed
             || !function.instructions().any(|instruction| {
-                signed_lane_width(instruction.kind).is_some() || is_halfword_store(instruction.kind)
+                signed_lane_width(instruction.kind).is_some() || is_narrow_store(instruction.kind)
             }))
     {
         return Ok(());
@@ -1034,15 +1096,10 @@ fn resolve_memory_place(
     None
 }
 
-fn is_halfword_store(kind: SelectedInstructionKind) -> bool {
-    matches!(
-        kind,
-        SelectedInstructionKind::StoreIndexed {
-            byte_offset: 0,
-            byte_size: 2,
-            scale: 2
-        }
-    )
+fn is_narrow_store(kind: SelectedInstructionKind) -> bool {
+    matches!(kind, SelectedInstructionKind::StoreIndexed {
+            byte_offset: 0, byte_size, scale
+        } if matches!(byte_size, 1 | 2) && byte_size == scale)
 }
 
 fn signed_lane_width(kind: SelectedInstructionKind) -> Option<u8> {
@@ -1191,9 +1248,10 @@ fn analyze_loop_at_header(
 
     let cfg_index = cfg_index_opt.get_or_insert_with(|| LoopCfgIndex::build(function));
 
-    // Walk a linear, branch-free chain of loop body blocks from `body_edge.block`
-    // back to `header.id` (handles both single-block loops and element-view
-    // `body1 -> EdgeTransfer -> body2 -> EdgeTransfer -> header` chains).
+    // Keep both arms of a proved invariant choice in the liveness checks.
+    // Only the symbolic walk below treats the two identical reads as one.
+    let promoted = pass == LoopPass::PromotedConversions;
+    let mut diamond = None;
     const MAX_CHAIN_BLOCKS: usize = 8;
     let mut loop_blocks = [SelectedBlockId(0); MAX_CHAIN_BLOCKS];
     let mut loop_block_count = 0usize;
@@ -1207,15 +1265,32 @@ fn analyze_loop_at_header(
         {
             return Err("chain_too_long_or_cycle");
         }
-        // Verify `cur_id` has a single predecessor (`prev_id`) in O(1).
-        if cfg_index.predecessors.get(cur_id.0 as usize).copied()
-            != Some(BlockPredecessor::Single(prev_id))
+        let at_join = diamond
+            .as_ref()
+            .is_some_and(|choice: &saturating::Diamond| choice.join == cur_id);
+        if !at_join
+            && cfg_index.predecessors.get(cur_id.0 as usize).copied()
+                != Some(BlockPredecessor::Single(prev_id))
         {
             return Err("chain_multi_pred");
         }
         let blk = cfg_index.block(function, cur_id).ok_or("missing_block")?;
         let next_id = match &blk.terminator {
             SelectedTerminator::Jump { successor, .. } => successor.block,
+            _ if promoted && loop_block_count == 0 => {
+                let choice = saturating::Diamond::recognize(function, cfg_index, blk, iv)
+                    .ok_or("unproved_choice")?;
+                if [choice.raw, choice.adjusted, choice.join].contains(&header.id)
+                    || choice.join == cur_id
+                {
+                    return Err("invalid_choice_cycle");
+                }
+                loop_blocks[..3].copy_from_slice(&[cur_id, choice.raw, choice.adjusted]);
+                loop_block_count = 3;
+                cur_id = choice.join;
+                diamond = Some(choice);
+                continue;
+            }
             _ => return Err("chain_non_jump"),
         };
         loop_blocks[loop_block_count] = cur_id;
@@ -1231,9 +1306,8 @@ fn analyze_loop_at_header(
     // Zero-allocation pre-scan across the linear loop body chain: require at
     // least one unit-stride 1/2/4-byte store and load before allocating vreg
     // tables, and detect which optional auxiliary tracking tables are needed.
-    let promoted = pass == LoopPass::PromotedConversions;
     let mut has_conversion = false;
-    let mut has_halfword_store = false;
+    let mut has_narrow_store = false;
     let mut has_unit_stride_store = false;
     let mut has_unit_stride_load = false;
     let mut has_local_slot_op = false;
@@ -1244,7 +1318,7 @@ fn analyze_loop_at_header(
         let block = cfg_index.block(function, bid).ok_or("missing_body_blk")?;
         for inst in &block.instructions {
             has_conversion |= promoted && signed_lane_width(inst.kind).is_some();
-            has_halfword_store |= promoted && is_halfword_store(inst.kind);
+            has_narrow_store |= promoted && is_narrow_store(inst.kind);
             match inst.kind {
                 SelectedInstructionKind::Store {
                     byte_offset,
@@ -1297,12 +1371,15 @@ fn analyze_loop_at_header(
             }
         }
     }
-    let can_narrow = has_halfword_store
-        && constraints.keys.packed_store64_indexed.is_some()
-        && constraints
+    let can_narrow = has_narrow_store
+        && (constraints
             .keys
             .packed_narrow_i32x4_to_i16x4_wrapping_reg
-            .is_some();
+            .is_some()
+            || constraints
+                .keys
+                .packed_narrow_i32x4_to_i16x4_saturating_reg
+                .is_some());
     if promoted && !has_conversion && !can_narrow {
         return Err("no_new_conversion");
     }
@@ -1341,7 +1418,31 @@ fn analyze_loop_at_header(
                 if limit == LoopLimit::Register(def) {
                     return Err("limit_modified");
                 }
-                if loop_defs.contains(&def) {
+                // A folded compare/select or rescale must not hide a write
+                // to the scalar induction variable. Only the explicit unit
+                // increment and its checked backedge copy may define it.
+                if promoted
+                    && def == iv
+                    && !matches!(
+                        inst.kind,
+                        SelectedInstructionKind::CopyI64
+                            | SelectedInstructionKind::ExactAddI64Immediate { .. }
+                            | SelectedInstructionKind::WrappingAddI64Immediate { .. }
+                    )
+                {
+                    return Err("unexpected_index_write");
+                }
+                // The final copies on mutually exclusive arms define one joined value.
+                if loop_defs.contains(&def)
+                    && !diamond.as_ref().is_some_and(|choice| {
+                        bid == choice.adjusted
+                            && def == choice.result
+                            && blk
+                                .instructions
+                                .last()
+                                .is_some_and(|last| last.id == inst.id)
+                    })
+                {
                     stable_inputs = false;
                 }
                 loop_defs.insert(def);
@@ -1371,6 +1472,12 @@ fn analyze_loop_at_header(
         }
         if promoted {
             for edge in terminator_successors(&block.terminator) {
+                if diamond
+                    .as_ref()
+                    .is_some_and(|choice| choice.join == edge.block)
+                {
+                    return Err("external_choice_predecessor");
+                }
                 if edge.block == header.id
                     && (entry.replace(block).is_some()
                         || !edge.bindings.is_empty()
@@ -1461,6 +1568,9 @@ fn analyze_loop_at_header(
     let mut masked_count = None;
     let mut shifted_word = None;
     let mut narrow = None;
+    let mut signed_word = None;
+    let mut clamped = None;
+    let mut scale_word = diamond.as_ref().map(|choice| choice.scale);
 
     let resolve_base = |vreg: VirtualRegisterId,
                         desc_loads: &VregTable<(BasePointerSource, Option<PlaceId>)>|
@@ -1514,9 +1624,26 @@ fn analyze_loop_at_header(
     };
 
     let body_ok: Option<()> = (|| {
+        if let Some((mode, _)) = scale_word.and_then(|scale| scale.when)
+            && (mode == iv
+                || loop_defs.contains(&mode)
+                || header
+                    .instructions
+                    .iter()
+                    .any(|inst| inst.vreg_defs().any(|id| id == mode)))
+        {
+            return None;
+        }
         for &bid in loop_blocks {
+            if diamond
+                .as_ref()
+                .is_some_and(|choice| choice.adjusted == bid)
+            {
+                continue;
+            }
             let block = cfg_index.block(function, bid)?;
-            for inst in &block.instructions {
+            let mut instructions = block.instructions.iter();
+            while let Some(inst) = instructions.next() {
                 // The packed addresses all use the iteration's entry index.
                 if iv_updated_in_place && inst.vreg_uses().any(|used| used == iv) {
                     return None;
@@ -1535,6 +1662,9 @@ fn analyze_loop_at_header(
                                 continue;
                             }
                             return None;
+                        }
+                        if signed_word == Some(src) {
+                            signed_word = Some(dst);
                         }
                         if iv_aliases.contains(&src) {
                             iv_aliases.insert(dst);
@@ -1809,6 +1939,18 @@ fn analyze_loop_at_header(
                         let base_reg = inst.operands[0].virtual_register;
                         let idx_reg = inst.operands[1].virtual_register;
                         let dst = inst.operands[2].virtual_register;
+                        if can_narrow
+                            && matches!(
+                                inst.kind,
+                                SelectedInstructionKind::LoadIndexed {
+                                    byte_size: 4,
+                                    signed: true,
+                                    ..
+                                }
+                            )
+                        {
+                            signed_word = Some(dst);
+                        }
                         if !iv_aliases.contains(&idx_reg) {
                             let (index, offset) = offset_index?;
                             if index != idx_reg || byte_size != 4 {
@@ -1916,6 +2058,36 @@ fn analyze_loop_at_header(
                         dag_of.insert(dst, node);
                     }
 
+                    SelectedInstructionKind::AddressOffset { .. }
+                        if can_narrow && scale_word.is_none() && clamped.is_none() =>
+                    {
+                        let input = signed_word?;
+                        let (scale, result) = saturating::Scale::parse(
+                            input,
+                            inst,
+                            instructions.next()?,
+                            instructions.next()?,
+                        )?;
+                        scale_word = Some(scale);
+                        signed_word = Some(result);
+                        dag_of.insert(result, *dag_of.get(&input)?);
+                    }
+                    SelectedInstructionKind::CompareI64
+                    | SelectedInstructionKind::CompareI64Immediate { .. }
+                    | SelectedInstructionKind::CompareI64Zero
+                        if can_narrow && clamped.is_none() =>
+                    {
+                        let input = signed_word?;
+                        let literal = |register| {
+                            if let Some(UniformInteger::Literal(value)) = uniform.get(&register) {
+                                return Some(*value as i64);
+                            }
+                            saturating::constant(entry?, live_in(register)?)
+                        };
+                        let (result, range) =
+                            saturating::clamp(input, inst, &mut instructions, literal)?;
+                        clamped = Some((result, range, *dag_of.get(&input)?));
+                    }
                     SelectedInstructionKind::BitwiseAndI64Mask { width: 5 } if can_narrow => {
                         let [input, result] = inst.operands.as_slice() else {
                             return None;
@@ -2124,44 +2296,79 @@ fn analyze_loop_at_header(
                             return None;
                         }
                         let (base, desc_place) = resolve_base(base_reg, &desc_loads)?;
-                        let place = desc_place.or_else(|| {
-                            resolve_memory_place(function, place_index, inst.id, base)
-                        })?;
-                        let val_node =
-                            if can_narrow && byte_size == 2 && inferred_elem_size == Some(4) {
-                                let (node, shift) = match shifted_word {
-                                    Some((result, node, shift)) if result == val_reg => {
-                                        (node, Some(shift))
-                                    }
-                                    None => (*dag_of.get(&val_reg)?, None),
-                                    _ => return None,
-                                };
-                                let [
-                                    VecDagNode::Load {
-                                        base: source,
-                                        place: source_place,
-                                        ..
-                                    },
-                                ] = dag.as_mut_slice()
-                                else {
-                                    return None;
-                                };
-                                let (origin, source_displacement) = place_index
-                                    .projected_parameter(function, source.root_vreg())?;
-                                *source_place = origin;
-                                narrow = Some(NarrowStore {
-                                    source: *source,
-                                    source_displacement,
-                                    source_offset,
-                                    shift,
-                                });
-                                node
-                            } else {
-                                if !check_elem_size(&mut inferred_elem_size, byte_size) {
+                        let narrowing = can_narrow
+                            && matches!(byte_size, 1 | 2)
+                            && inferred_elem_size == Some(4);
+                        let place = if narrowing {
+                            place_index.narrow_destination(function, entry?, structural?, base)?
+                        } else {
+                            desc_place.or_else(|| {
+                                resolve_memory_place(function, place_index, inst.id, base)
+                            })?
+                        };
+                        let val_node = if narrowing {
+                            let (node, conversion) = if let Some((result, range, node)) = clamped {
+                                if result != val_reg
+                                    || byte_size != range.bytes()
+                                    || shifted_word.is_some()
+                                    || scale_word.is_some_and(|scale| !scale.supported(constraints))
+                                {
                                     return None;
                                 }
-                                *dag_of.get(&val_reg)?
+                                constraints
+                                    .keys
+                                    .packed_narrow_i32x4_to_i16x4_saturating_reg?;
+                                if byte_size == 1 {
+                                    constraints
+                                        .keys
+                                        .packed_narrow_i16x8_to_u8x8_saturating_reg?;
+                                    constraints.keys.packed_store32_indexed?;
+                                }
+                                (node, NarrowConversion::Saturating(range, scale_word))
+                            } else {
+                                if byte_size != 2 || scale_word.is_some() {
+                                    return None;
+                                }
+                                constraints.keys.packed_narrow_i32x4_to_i16x4_wrapping_reg?;
+                                match shifted_word {
+                                    Some((result, node, shift)) if result == val_reg => {
+                                        (node, NarrowConversion::Wrapping(Some(shift)))
+                                    }
+                                    None => {
+                                        (*dag_of.get(&val_reg)?, NarrowConversion::Wrapping(None))
+                                    }
+                                    _ => return None,
+                                }
                             };
+                            if byte_size == 2 {
+                                constraints.keys.packed_store64_indexed?;
+                            }
+                            let [
+                                VecDagNode::Load {
+                                    base: source,
+                                    place: source_place,
+                                    ..
+                                },
+                            ] = dag.as_mut_slice()
+                            else {
+                                return None;
+                            };
+                            let (origin, source_displacement) =
+                                place_index.projected_parameter(function, source.root_vreg())?;
+                            *source_place = origin;
+                            narrow = Some(NarrowStore {
+                                source: *source,
+                                source_displacement,
+                                source_offset,
+                                conversion,
+                            });
+                            node
+                        } else {
+                            if !check_elem_size(&mut inferred_elem_size, byte_size) {
+                                return None;
+                            }
+                            *dag_of.get(&val_reg)?
+                        };
                         store_info = Some((base, place, val_node, byte_size, inst.id));
                     }
                     SelectedInstructionKind::Store {
@@ -2234,21 +2441,19 @@ fn analyze_loop_at_header(
     if !iv_updated_in_place {
         return Err("iv_not_updated_in_place");
     }
-    let (dst_base, mut dst_place, store_root, store_size, store_instruction) =
+    let (dst_base, dst_place, store_root, store_size, store_instruction) =
         store_info.ok_or("no_store")?;
     if narrow.is_none()
-        && (offset_index.is_some() || masked_count.is_some() || shifted_word.is_some())
+        && (offset_index.is_some()
+            || masked_count.is_some()
+            || shifted_word.is_some()
+            || clamped.is_some()
+            || scale_word.is_some())
     {
         return Err("requires_narrow_store");
     }
-    if narrow.is_some() {
-        let (destination, displacement) = place_index
-            .projected_parameter(function, dst_base.root_vreg())
-            .ok_or("unknown_destination")?;
-        if displacement != 0 || dag.len() != 1 || store_root != 0 {
-            return Err("unproved_narrow_store");
-        }
-        dst_place = destination;
+    if narrow.is_some() && (dag.len() != 1 || store_root != 0) {
+        return Err("unproved_narrow_store");
     }
     let elem_size = if narrow.is_some() { 4 } else { store_size };
     if saw_float_op && saw_int_op {
@@ -2483,6 +2688,7 @@ fn transform_loop(
     // (possibly unaligned) initial index, so one group counter indexes
     // both the 16-byte read and 8-byte write at their native scales.
     let group_index = lp.narrow.is_some();
+    let byte_output = lp.narrow.is_some_and(NarrowStore::is_byte);
     let single_vector =
         !group_index && matches!(lp.limit, LoopLimit::Constant(end) if end < 2 * vl);
     // AArch64's Q-register addressing can scale an index by 1 or 16, never
@@ -2864,7 +3070,11 @@ fn transform_loop(
     if let Some(narrow) = lp.narrow {
         for base in [lp.dst_base, narrow.source] {
             let destination = base == lp.dst_base;
-            let address_shift = if destination { 1 } else { 2 };
+            let address_shift = if destination {
+                u8::from(!byte_output)
+            } else {
+                2
+            };
             let mut address = *base_ptr_map
                 .get(&base)
                 .ok_or(VectorizationError::MalformedLoop)?;
@@ -2878,8 +3088,12 @@ fn transform_loop(
                 let adjusted = push_vreg(function, gpr_class, u64_ty, instruction, 2)?;
                 preheader_insts.push(build_inst(
                     instruction,
-                    SelectedInstructionKind::AddShiftedLeftI64 {
-                        shift: address_shift,
+                    if address_shift == 0 {
+                        SelectedInstructionKind::WrappingAddI64
+                    } else {
+                        SelectedInstructionKind::AddShiftedLeftI64 {
+                            shift: address_shift,
+                        }
                     },
                     constraints.keys.add_i64,
                     &[address, index, adjusted],
@@ -2967,6 +3181,12 @@ fn transform_loop(
                     kind,
                 )
             }
+            Some(value) if byte_output => (
+                value,
+                SelectedMemoryAccessRole::WritePlace,
+                memory.store,
+                SelectedInstructionKind::PackedStore32Indexed,
+            ),
             Some(value) if group_index => (
                 value,
                 SelectedMemoryAccessRole::WritePlace,
@@ -3019,7 +3239,7 @@ fn transform_loop(
             place,
             byte_offset,
             byte_count: if group_index && store_value.is_some() {
-                8
+                if byte_output { 4 } else { 8 }
             } else {
                 16
             },
@@ -3136,24 +3356,145 @@ fn transform_loop(
 
     let mut stored = dag_vregs[lp.store_root];
     if let Some(narrow) = lp.narrow {
+        use SelectedInstructionKind as Kind;
+        let keys = &constraints.keys;
+        let packed = |function: &mut SelectedFunction,
+                      instructions: &mut Vec<SelectedInstruction>,
+                      kind,
+                      key: Option<RegisterConstraintKey>,
+                      inputs: &[VirtualRegisterId],
+                      next_id: &mut u32| {
+            let instruction = alloc_inst(next_id);
+            let result = push_vreg(
+                function,
+                vec128_class,
+                vec128_ty,
+                instruction,
+                inputs.len() as u16,
+            )?;
+            let mut operands = [result; 4];
+            operands[..inputs.len()].copy_from_slice(inputs);
+            instructions.push(build_inst(
+                instruction,
+                kind,
+                key.ok_or(VectorizationError::MalformedLoop)?,
+                &operands[..=inputs.len()],
+                catalog,
+                op_prov.clone(),
+            )?);
+            Ok::<_, VectorizationError>(result)
+        };
+        let (kind, key) = match narrow.conversion {
+            NarrowConversion::Saturating(..) => (
+                Kind::PackedNarrowI32x4ToI16x4SaturatingReg,
+                keys.packed_narrow_i32x4_to_i16x4_saturating_reg,
+            ),
+            NarrowConversion::Wrapping(_) => (
+                Kind::PackedNarrowI32x4ToI16x4WrappingReg,
+                keys.packed_narrow_i32x4_to_i16x4_wrapping_reg,
+            ),
+        };
+        if let NarrowConversion::Saturating(_, Some(scale)) = narrow.conversion {
+            let preheader = &mut vec_preheader.instructions;
+            let broadcast = Kind::PackedBroadcastGpr {
+                lane_bytes: 4,
+                half_width: false,
+            };
+            let bias = materialize(function, preheader, u64::from(scale.bias), next_inst_id)?;
+            let bias = packed(
+                function,
+                preheader,
+                broadcast,
+                keys.packed_broadcast_gpr,
+                &[bias],
+                next_inst_id,
+            )?;
+            let sum = packed(
+                function,
+                &mut body_insts,
+                Kind::PackedAddU32x4Reg,
+                keys.packed_add_u32x4_reg,
+                &[stored, bias],
+                next_inst_id,
+            )?;
+            let adjusted = packed(
+                function,
+                &mut body_insts,
+                Kind::PackedShiftRightArithmeticI32x4Reg { count: scale.shift },
+                keys.packed_shift_right_i32x4_reg,
+                &[sum],
+                next_inst_id,
+            )?;
+            stored = if let Some((mode, when_nonzero)) = scale.when {
+                // The scalar branch tests the whole register. Form its mask
+                // once, without assuming the input is a canonical Boolean.
+                let all = materialize(function, preheader, u64::MAX, next_inst_id)?;
+                preheader.push(build_inst(
+                    alloc_inst(next_inst_id),
+                    Kind::CompareI64Zero,
+                    keys.compare_i64_zero,
+                    &[mode],
+                    catalog,
+                    op_prov.clone(),
+                )?);
+                let instruction = alloc_inst(next_inst_id);
+                let mask = push_vreg(function, gpr_class, u64_ty, instruction, 2)?;
+                let condition = if when_nonzero {
+                    selected_instructions::SelectI64Condition::NotEqual
+                } else {
+                    selected_instructions::SelectI64Condition::Equal
+                };
+                preheader.push(build_inst(
+                    instruction,
+                    Kind::SelectI64 { condition },
+                    keys.select_i64.ok_or(VectorizationError::MalformedLoop)?,
+                    &[all, initial_offset, mask],
+                    catalog,
+                    op_prov.clone(),
+                )?);
+                let mask = packed(
+                    function,
+                    preheader,
+                    broadcast,
+                    keys.packed_broadcast_gpr,
+                    &[mask],
+                    next_inst_id,
+                )?;
+                packed(
+                    function,
+                    &mut body_insts,
+                    Kind::PackedBitSelectI16x8Reg,
+                    keys.packed_bit_select_i16x8_reg,
+                    &[mask, adjusted, stored],
+                    next_inst_id,
+                )?
+            } else {
+                adjusted
+            };
+        }
+        stored = packed(
+            function,
+            &mut body_insts,
+            kind,
+            key,
+            &[stored],
+            next_inst_id,
+        )?;
+        if byte_output {
+            // Clamping to i16 first preserves the entire unsigned byte range.
+            stored = packed(
+                function,
+                &mut body_insts,
+                Kind::PackedNarrowI16x8ToU8x8SaturatingReg,
+                keys.packed_narrow_i16x8_to_u8x8_saturating_reg,
+                &[stored],
+                next_inst_id,
+            )?;
+        }
         // Low16(value << count) equals Low16(Low16(value) << count).
         // SSHL zeros a halfword for counts 16..31. Masking to four
         // bits here would incorrectly turn those into shifts 0..15.
-        let instruction = alloc_inst(next_inst_id);
-        let packed = push_vreg(function, vec128_class, vec128_ty, instruction, 1)?;
-        body_insts.push(build_inst(
-            instruction,
-            SelectedInstructionKind::PackedNarrowI32x4ToI16x4WrappingReg,
-            constraints
-                .keys
-                .packed_narrow_i32x4_to_i16x4_wrapping_reg
-                .ok_or(VectorizationError::MalformedLoop)?,
-            &[stored, packed],
-            catalog,
-            op_prov.clone(),
-        )?);
-        stored = packed;
-        if let Some(shift) = narrow.shift {
+        if let NarrowConversion::Wrapping(Some(shift)) = narrow.conversion {
             let amount = match shift {
                 WordShift::Masked(register) => register,
                 WordShift::LowFiveBits(source) => {
@@ -3170,35 +3511,25 @@ fn transform_loop(
                     masked
                 }
             };
-            let instruction = alloc_inst(next_inst_id);
-            let broadcast = push_vreg(function, vec128_class, vec128_ty, instruction, 1)?;
-            vec_preheader.instructions.push(build_inst(
-                instruction,
-                SelectedInstructionKind::PackedBroadcastGpr {
+            let broadcast = packed(
+                function,
+                &mut vec_preheader.instructions,
+                Kind::PackedBroadcastGpr {
                     lane_bytes: 2,
                     half_width: false,
                 },
-                constraints
-                    .keys
-                    .packed_broadcast_gpr
-                    .ok_or(VectorizationError::MalformedLoop)?,
-                &[amount, broadcast],
-                catalog,
-                op_prov.clone(),
-            )?);
-            let instruction = alloc_inst(next_inst_id);
-            stored = push_vreg(function, vec128_class, vec128_ty, instruction, 2)?;
-            body_insts.push(build_inst(
-                instruction,
-                SelectedInstructionKind::PackedShiftLanesI16x8Reg,
-                constraints
-                    .keys
-                    .packed_shift_lanes_i16x8_reg
-                    .ok_or(VectorizationError::MalformedLoop)?,
-                &[packed, broadcast, stored],
-                catalog,
-                op_prov.clone(),
-            )?);
+                keys.packed_broadcast_gpr,
+                &[amount],
+                next_inst_id,
+            )?;
+            stored = packed(
+                function,
+                &mut body_insts,
+                Kind::PackedShiftLanesI16x8Reg,
+                keys.packed_shift_lanes_i16x8_reg,
+                &[stored, broadcast],
+                next_inst_id,
+            )?;
         }
     }
     emit_access(
@@ -3400,6 +3731,8 @@ fn build_inst(
 
 #[cfg(test)]
 mod tests {
+    mod saturating_stores;
+
     use super::*;
     use operation_operands::values::ValueBinding;
     use selected_instructions::{
