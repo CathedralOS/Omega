@@ -332,3 +332,179 @@ public machine test_domain_projections_unbounded_200_stable_mergesort(
     let v99: |dp|::SinglePublisherVerdict = |ne|::names_dp_check_exact_single_publisher_slice(@edges[..], 200u64, d99, inv);
     require_true(v99.ok && v99.conflict_count == 0u64 && v99.first_publisher.arena_index == 1099u32);
 }
+
+machine fill_ts_name_pool_200(
+    pool: @mutable [u8],
+    idx: u64
+)
+    requires pool.length == 1000u64 && idx <= 200u64
+    terminates by 200u64 - idx
+{
+    transition idx < 200u64 {
+        true -> {
+            let base: u64 = idx * 5u64;
+            let hundreds: u8 = (idx / 100u64) as u8;
+            let tens: u8 = ((idx / 10u64) % 10u64) as u8;
+            let ones: u8 = (idx % 10u64) as u8;
+            pool[base] = 116u8;
+            pool[base + 1u64] = 48u8;
+            pool[base + 2u64] = 48u8 + hundreds;
+            pool[base + 3u64] = 48u8 + tens;
+            pool[base + 4u64] = 48u8 + ones;
+            fill_ts_name_pool_200(pool, idx + 1u64)
+        },
+        false -> {}
+    }
+}
+
+machine fill_ts_batch_240(
+    rows: @mutable [|ts|::TemplateSubjectRow],
+    idx: u64
+)
+    requires rows.length == 240u64 && idx <= 240u64
+    terminates by 240u64 - idx
+{
+    transition idx < 240u64 {
+        true -> {
+            match idx < 200u64 {
+                true -> {
+                    let name_idx: u64 = 199u64 - idx;
+                    rows[idx] = |ts|::TemplateSubjectRow {
+                        name_start: (name_idx * 5u64) as u32,
+                        name_len: 5u32,
+                        subject: |dp|::SymKey { arena_index: (1000u64 + name_idx) as u32, generation: 1u32 }
+                    };
+                },
+                false -> {
+                    // 40 trailing overwrites: name 0 -> invalid symbol, names 1..39 -> generation 2.
+                    let dup_idx: u64 = idx - 200u64;
+                    let subj: |dp|::SymKey = match dup_idx == 0u64 {
+                        true -> |dp|::sym_key_invalid(),
+                        false -> |dp|::SymKey { arena_index: (2000u64 + dup_idx) as u32, generation: 2u32 }
+                    };
+                    rows[idx] = |ts|::TemplateSubjectRow {
+                        name_start: (dup_idx * 5u64) as u32,
+                        name_len: 5u32,
+                        subject: subj
+                    };
+                }
+            };
+            fill_ts_batch_240(rows, idx + 1u64)
+        },
+        false -> {}
+    }
+}
+
+machine verify_ts_200_lookups(
+    rows: @[|ts|::TemplateSubjectRow],
+    len: u64,
+    pool: @[u8],
+    idx: u64
+) -> bool
+    requires len <= rows.length && pool.length == 1000u64 && idx <= 200u64
+    terminates by 200u64 - idx
+{
+    transition idx < 200u64 {
+        false -> true,
+        true -> {
+            let base: u64 = idx * 5u64;
+            let got: |ts|::TemplateSubjectLookup = |ne|::names_ts_get_slice(rows, len, pool, @pool[base..base + 5u64]);
+            let ok_row: bool = match idx == 0u64 {
+                true -> got.found && !|dp|::sym_key_is_valid(got.subject),
+                false ->
+                    match idx < 40u64 {
+                        true -> got.found && got.subject.arena_index == (2000u64 + idx) as u32 && got.subject.generation == 2u32,
+                        false -> got.found && got.subject.arena_index == (1000u64 + idx) as u32 && got.subject.generation == 1u32
+                    }
+            };
+            match ok_row {
+                true -> verify_ts_200_lookups(rows, len, pool, idx + 1u64),
+                false -> false
+            }
+        }
+    }
+}
+
+machine insert_ts_140_reverse(
+    rows: @mutable [|ts|::TemplateSubjectRow],
+    len: u64,
+    pool: @[u8],
+    remaining: u64
+) -> u64
+    requires len <= rows.length && remaining <= 140u64
+    ensures result <= rows.length
+    terminates by remaining
+    crashes? Trap
+{
+    transition remaining == 0u64 {
+        true -> len,
+        false -> {
+            let name_idx: u64 = remaining - 1u64;
+            let res: |ts|::TemplateSubjectInsertResult = |ne|::names_ts_insert_slice(
+                rows,
+                len,
+                pool,
+                (name_idx * 5u64) as u32,
+                5u32,
+                |dp|::SymKey { arena_index: (3000u64 + name_idx) as u32, generation: 1u32 }
+            );
+            require_true(res.ok);
+            insert_ts_140_reverse(rows, res.new_len, pool, name_idx)
+        }
+    }
+}
+
+public machine test_template_subjects_unbounded_200_slices_and_mergesort(
+    _bufs: @mutable Stage02NamesBufs
+)
+    satisfies Stage02NamesTests::run
+    crashes? Trap
+{
+    mutable pool: [u8; 1000] = zero_value::<[u8; 1000]>();
+    fill_ts_name_pool_200(@mutable pool[..], 0u64);
+
+    // 1. O(N log N) stable mergesort + last-wins dedup on 240 rows -> 200 unique (> legacy TS_MAX_ROWS = 128).
+    mutable batch: [|ts|::TemplateSubjectRow; 240] = zero_value::<[|ts|::TemplateSubjectRow; 240]>();
+    mutable scratch: [|ts|::TemplateSubjectRow; 240] = zero_value::<[|ts|::TemplateSubjectRow; 240]>();
+    fill_ts_batch_240(@mutable batch[..], 0u64);
+    let final_len: u64 = |ne|::names_ts_finalize_slices(@mutable batch[..], 240u64, @pool[..], @mutable scratch[..]);
+    require_true(final_len == 200u64);
+    require_true(verify_ts_200_lookups(@batch[..], final_len, @pool[..], 0u64));
+
+    // Re-running finalize on already strictly sorted 200 rows takes O(N) fast path and preserves length.
+    let fast_len: u64 = |ne|::names_ts_finalize_slices(@mutable batch[..], final_len, @pool[..], @mutable scratch[..]);
+    require_true(fast_len == 200u64);
+
+    let miss_q: [u8; 5] = "t9999";
+    let miss_res: |ts|::TemplateSubjectLookup = |ne|::names_ts_get_slice(@batch[..], final_len, @pool[..], @miss_q[..]);
+    require_true(!miss_res.found);
+
+    // 2. Incremental ts_insert_slice > 128 rows: 140 reverse inserts, last-wins overwrite on full slice,
+    // and fail-closed overflow on 141st distinct name.
+    mutable ins_rows: [|ts|::TemplateSubjectRow; 140] = zero_value::<[|ts|::TemplateSubjectRow; 140]>();
+    let ins_len: u64 = insert_ts_140_reverse(@mutable ins_rows[..], 0u64, @pool[..], 140u64);
+    require_true(ins_len == 140u64);
+
+    let overwrite_full: |ts|::TemplateSubjectInsertResult = |ne|::names_ts_insert_slice(
+        @mutable ins_rows[..],
+        ins_len,
+        @pool[..],
+        0u32,
+        5u32,
+        |dp|::SymKey { arena_index: 8888u32, generation: 9u32 }
+    );
+    require_true(overwrite_full.ok && overwrite_full.new_len == 140u64);
+    let check_ow: |ts|::TemplateSubjectLookup = |ne|::names_ts_get_slice(@ins_rows[..], 140u64, @pool[..], @pool[0u64..5u64]);
+    require_true(check_ow.found && check_ow.subject.arena_index == 8888u32 && check_ow.subject.generation == 9u32);
+
+    // 141st distinct name ("t0140" at byte 700..705) fails closed with ok == false and new_len == 140.
+    let overflow_res: |ts|::TemplateSubjectInsertResult = |ne|::names_ts_insert_slice(
+        @mutable ins_rows[..],
+        ins_len,
+        @pool[..],
+        700u32,
+        5u32,
+        |dp|::SymKey { arena_index: 9999u32, generation: 1u32 }
+    );
+    require_true(!overflow_res.ok && overflow_res.new_len == 140u64);
+}
