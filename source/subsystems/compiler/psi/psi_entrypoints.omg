@@ -1,0 +1,49 @@
+// Canonical package entrypoints wiring psi_core_envelope, psi_subpackages,
+// and all layouts/geometry modules through one package boundary.
+
+use psi_core_envelope.omg as env;
+use psi_subpackages.omg as sub;
+use layouts/geometry/layout_reports.omg as lrep;
+use layouts/geometry/materialization_records.omg as mrec;
+use layouts/geometry/overlay.omg as ovl;
+use layouts/geometry/packing.omg as pack;
+
+public machine psi_core_envelope_ready(
+) -> bool {
+    |env|::psi_core_envelope_ready()
+}
+
+public machine psi_callable_lane_roundtrip_ok(
+    lane_kind: u8
+) -> bool {
+    |sub|::psi_callable_lane_roundtrip_ok(lane_kind)
+}
+
+public machine psi_layout_name_span(
+    start: u64,
+    len: u64
+) -> |lrep|::NameSpan {
+    |lrep|::name_span(start, len)
+}
+
+public machine psi_materialization_key_eq(
+    left: |mrec|::FieldIdentityKey,
+    right: |mrec|::FieldIdentityKey
+) -> bool
+    reaches none
+{
+    |mrec|::mr_key_eq(left, right)
+}
+
+public machine psi_overlay_bit_pos_u64(
+    lo: u64
+) -> |ovl|::BitPos {
+    |ovl|::bit_pos_u64(lo)
+}
+
+public machine psi_packing_align_up(
+    value: u64,
+    alignment: u64
+) -> |pack|::AlignResult {
+    |pack|::align_up(value, alignment)
+}

@@ -1,4 +1,9 @@
 use psi_core_envelope.omg as env;
+use psi_entrypoints.omg as psi_ep;
+use layouts/geometry/layout_reports.omg as lrep;
+use layouts/geometry/materialization_records.omg as mrec;
+use layouts/geometry/overlay.omg as ovl;
+use layouts/geometry/packing.omg as pack;
 use {psi_access_capabilities}/capabilities.omg as caps;
 use {psi_machine_primitives}/atomic.omg as atom;
 use {psi_proof_evidence}/proof_evidence.omg as pev;
@@ -54,4 +59,29 @@ public machine test_psi_core_envelope()
     require_ok(!|env|::psi_core_ordering_valid_for_load(|atom|::ORDER_PUBLISH));
     require_ok(|env|::psi_core_proof_system_marker_valid(|pev|::PROOF_SYSTEM_MARKER_CURRENT));
     require_ok(!|env|::psi_core_proof_system_marker_valid(0u16));
+}
+
+public machine test_psi_entrypoints_wiring()
+    satisfies PsiCoreEnvelopeTests::run
+    crashes? Trap
+{
+    require_ok(|psi_ep|::psi_core_envelope_ready());
+    require_ok(|psi_ep|::psi_callable_lane_roundtrip_ok(1u8));
+    require_ok(!|psi_ep|::psi_callable_lane_roundtrip_ok(255u8));
+
+    let span: |lrep|::NameSpan = |psi_ep|::psi_layout_name_span(2u64, 5u64);
+    require_ok(span.start == 2u64 && span.len == 5u64);
+
+    let key_a: |mrec|::FieldIdentityKey = |mrec|::FieldIdentityKey { is_numbered: true, number: 1u64, name_id: 0u32 };
+    let key_b: |mrec|::FieldIdentityKey = |mrec|::FieldIdentityKey { is_numbered: true, number: 2u64, name_id: 0u32 };
+    require_ok(|psi_ep|::psi_materialization_key_eq(key_a, key_a));
+    require_ok(!|psi_ep|::psi_materialization_key_eq(key_a, key_b));
+
+    let bp: |ovl|::BitPos = |psi_ep|::psi_overlay_bit_pos_u64(12u64);
+    require_ok(bp.hi == 0u64 && bp.lo == 12u64);
+
+    let aligned: |pack|::AlignResult = |psi_ep|::psi_packing_align_up(9u64, 8u64);
+    require_ok(aligned.error == 0u8 && aligned.value == 16u64);
+    let bad_align: |pack|::AlignResult = |psi_ep|::psi_packing_align_up(9u64, 0u64);
+    require_ok(bad_align.error != 0u8);
 }
