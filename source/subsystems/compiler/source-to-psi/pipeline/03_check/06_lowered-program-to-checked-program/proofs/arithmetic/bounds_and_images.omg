@@ -203,12 +203,12 @@ data UnsignedDivRemPair [copy] {
     remainder_low: u64;
 }
 
-data MathOffsetStep [copy] {
+public data MathOffsetStep [copy] {
     is_subtract: bool;
     sibling_term: u64;
 }
 
-data MathOffsetFrame [copy] {
+public data MathOffsetFrame [copy] {
     term_id: u64;
     depth: u64;
     tried_right: bool;
@@ -2145,12 +2145,16 @@ machine term_mentions_step(
                             let current_node: ArithTermNode = nodes[current_term];
                             let has_left: bool = current_node.left_child < node_count;
                             let has_right: bool = current_node.right_child < node_count;
-                            match has_left && has_right && top_index + 1u64 < stack.length {
-                                true -> {
-                                    stack[top_index] = current_node.left_child;
-                                    stack[top_index + 1u64] = current_node.right_child;
-                                    term_mentions_step(nodes, node_count, subject_term, stack, top_index + 2u64, remaining_steps - 1u64)
-                                },
+                            match has_left && has_right {
+                                true ->
+                                    match top_index + 1u64 < stack.length {
+                                        true -> {
+                                            stack[top_index] = current_node.left_child;
+                                            stack[top_index + 1u64] = current_node.right_child;
+                                            term_mentions_step(nodes, node_count, subject_term, stack, top_index + 2u64, remaining_steps - 1u64)
+                                        },
+                                        false -> false
+                                    },
                                 false ->
                                     match has_left {
                                         true -> {
@@ -2174,6 +2178,27 @@ machine term_mentions_step(
     }
 }
 
+// Unbounded slice entry for `term_mentions_node` (dirty-scratch safe,
+// fails closed on empty/undersized stack without silently dropping branches).
+public machine term_mentions_node_slice(
+    nodes: @[ArithTermNode],
+    node_count: u64,
+    root_term: u64,
+    subject_term: u64,
+    stack: @mutable [u64],
+    max_steps: u64
+) -> bool
+    requires node_count <= nodes.length
+{
+    match stack.length == 0u64 {
+        true -> false,
+        false -> {
+            stack[0u64] = root_term;
+            term_mentions_step(nodes, node_count, subject_term, stack, 1u64, max_steps)
+        }
+    }
+}
+
 public machine term_mentions_node(
     nodes: @[ArithTermNode],
     node_count: u64,
@@ -2183,8 +2208,7 @@ public machine term_mentions_node(
     requires node_count <= nodes.length
 {
     mutable stack: [u64; 64];
-    stack[0u64] = root_term;
-    term_mentions_step(nodes, node_count, subject_term, @mutable stack[..], 1u64, MAX_WORK_STEPS)
+    term_mentions_node_slice(nodes, node_count, root_term, subject_term, @mutable stack[..], MAX_WORK_STEPS)
 }
 
 // Mirrors `bounds.rs::below_compound_can_reach`: checks whether `subject_term` is
@@ -2238,6 +2262,26 @@ machine below_compound_step(
     }
 }
 
+// Unbounded slice entry for `below_compound_can_reach` (dirty-scratch safe).
+public machine below_compound_can_reach_slice(
+    nodes: @[ArithTermNode],
+    node_count: u64,
+    root_term: u64,
+    subject_term: u64,
+    stack: @mutable [u64],
+    max_steps: u64
+) -> bool
+    requires node_count <= nodes.length
+{
+    match stack.length == 0u64 {
+        true -> false,
+        false -> {
+            stack[0u64] = root_term;
+            below_compound_step(nodes, node_count, subject_term, stack, 1u64, max_steps)
+        }
+    }
+}
+
 public machine below_compound_can_reach(
     nodes: @[ArithTermNode],
     node_count: u64,
@@ -2247,8 +2291,7 @@ public machine below_compound_can_reach(
     requires node_count <= nodes.length
 {
     mutable stack: [u64; 64];
-    stack[0u64] = root_term;
-    below_compound_step(nodes, node_count, subject_term, @mutable stack[..], 1u64, MAX_WORK_STEPS)
+    below_compound_can_reach_slice(nodes, node_count, root_term, subject_term, @mutable stack[..], MAX_WORK_STEPS)
 }
 
 // Mirrors `bounds.rs::direct_order_bound_match`: matches a direct relation between `subject_term`
@@ -2571,6 +2614,72 @@ machine closed_eval_passes_step(
     }
 }
 
+machine zero_bool_prefix(
+    buf: @mutable [bool],
+    limit: u64,
+    slot_index: u64
+)
+    requires limit <= buf.length && slot_index <= limit
+    terminates by limit - slot_index
+{
+    transition slot_index < limit {
+        true -> {
+            buf[slot_index] = false;
+            zero_bool_prefix(buf, limit, slot_index + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine precompute_closed_terms_slice(
+    nodes: @[ArithTermNode],
+    node_count: u64,
+    closed_valid: @mutable [bool],
+    closed_values: @mutable [ExactInteger],
+    max_passes: u64
+)
+    requires node_count <= nodes.length
+    requires node_count <= closed_valid.length
+    requires node_count <= closed_values.length
+{
+    zero_bool_prefix(closed_valid, node_count, 0u64);
+    closed_eval_passes_step(nodes, node_count, closed_valid, closed_values, max_passes);
+}
+
+// Unbounded slice entry for `evaluate_closed_term` (dirty-scratch safe,
+// lifts the 128-node and 32-pass ceilings).
+public machine evaluate_closed_term_slice(
+    nodes: @[ArithTermNode],
+    node_count: u64,
+    target_term: u64,
+    closed_valid: @mutable [bool],
+    closed_values: @mutable [ExactInteger],
+    max_passes: u64
+) -> ExactIntegerResult
+    requires node_count <= nodes.length
+{
+    match target_term < node_count && node_count <= closed_valid.length && node_count <= closed_values.length && max_passes > 0u64 {
+        false -> exact_fail(),
+        true -> {
+            let target_node: ArithTermNode = nodes[target_term];
+            match target_node.kind == TERM_LITERAL {
+                true -> exact_ok(target_node.literal),
+                false ->
+                    match target_node.kind == TERM_VALUE || target_node.kind == TERM_MATH_VALUE {
+                        true -> exact_fail(),
+                        false -> {
+                            precompute_closed_terms_slice(nodes, node_count, closed_valid, closed_values, max_passes);
+                            match closed_valid[target_term] {
+                                true -> exact_ok(closed_values[target_term]),
+                                false -> exact_fail()
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
 public machine evaluate_closed_term(
     nodes: @[ArithTermNode],
     node_count: u64,
@@ -2583,28 +2692,28 @@ public machine evaluate_closed_term(
         true -> {
             mutable closed_valid: [bool; 128];
             mutable closed_values: [ExactInteger; 128];
-            closed_eval_passes_step(nodes, node_count, @mutable closed_valid[..], @mutable closed_values[..], MAX_EXPR_DEPTH);
-            match closed_valid[target_term] {
-                true -> exact_ok(closed_values[target_term]),
-                false -> exact_fail()
-            }
+            evaluate_closed_term_slice(nodes, node_count, target_term, @mutable closed_valid[..], @mutable closed_values[..], MAX_EXPR_DEPTH)
         }
     }
 }
 
 // Mirrors `prove.rs::exact_constant_offset`: when `term` is built from `subject` by
 // exact fixed-carrier additions and subtractions with closed constant offsets,
-// returns `term - subject`.
+// returns `term - subject` using O(1) lookups into precomputed closed terms.
 machine exact_constant_offset_step(
     nodes: @[ArithTermNode],
     node_count: u64,
     current_term: u64,
     subject_term: u64,
     carrier: IntegerCarrierSpec,
+    closed_valid: @[bool],
+    closed_values: @[ExactInteger],
     accumulated_offset: ExactInteger,
     remaining_steps: u64
 ) -> ConstantOffsetResult
     requires node_count <= nodes.length
+    requires node_count <= closed_valid.length
+    requires node_count <= closed_values.length
     terminates by remaining_steps
 {
     match terms_structurally_equal(nodes, node_count, current_term, subject_term) {
@@ -2616,11 +2725,10 @@ machine exact_constant_offset_step(
                     let current_node: ArithTermNode = nodes[current_term];
                     match current_node.kind == TERM_EXACT_ADD && carriers_equal(current_node.carrier, carrier) && current_node.left_child < node_count
                             && current_node.right_child < node_count {
-                        true -> {
-                            let right_const: ExactIntegerResult = evaluate_closed_term(nodes, node_count, current_node.right_child);
-                            match right_const.valid && carriers_equal(nodes[current_node.right_child].carrier, carrier) {
+                        true ->
+                            match closed_valid[current_node.right_child] && carriers_equal(nodes[current_node.right_child].carrier, carrier) {
                                 true -> {
-                                    let next_offset: ExactIntegerResult = exact_add(accumulated_offset, right_const.value);
+                                    let next_offset: ExactIntegerResult = exact_add(accumulated_offset, closed_values[current_node.right_child]);
                                     match next_offset.valid {
                                         true ->
                                             exact_constant_offset_step(
@@ -2629,17 +2737,18 @@ machine exact_constant_offset_step(
                                                 current_node.left_child,
                                                 subject_term,
                                                 carrier,
+                                                closed_valid,
+                                                closed_values,
                                                 next_offset.value,
                                                 remaining_steps - 1u64
                                             ),
                                         false -> ConstantOffsetResult { found: false, offset: exact_zero() }
                                     }
                                 },
-                                false -> {
-                                    let left_const: ExactIntegerResult = evaluate_closed_term(nodes, node_count, current_node.left_child);
-                                    match left_const.valid && carriers_equal(nodes[current_node.left_child].carrier, carrier) {
+                                false ->
+                                    match closed_valid[current_node.left_child] && carriers_equal(nodes[current_node.left_child].carrier, carrier) {
                                         true -> {
-                                            let next_offset: ExactIntegerResult = exact_add(accumulated_offset, left_const.value);
+                                            let next_offset: ExactIntegerResult = exact_add(accumulated_offset, closed_values[current_node.left_child]);
                                             match next_offset.valid {
                                                 true ->
                                                     exact_constant_offset_step(
@@ -2648,6 +2757,8 @@ machine exact_constant_offset_step(
                                                         current_node.right_child,
                                                         subject_term,
                                                         carrier,
+                                                        closed_valid,
+                                                        closed_values,
                                                         next_offset.value,
                                                         remaining_steps - 1u64
                                                     ),
@@ -2656,17 +2767,14 @@ machine exact_constant_offset_step(
                                         },
                                         false -> ConstantOffsetResult { found: false, offset: exact_zero() }
                                     }
-                                }
-                            }
-                        },
+                            },
                         false ->
                             match current_node.kind == TERM_EXACT_SUB && carriers_equal(current_node.carrier, carrier) && current_node.left_child < node_count
                                     && current_node.right_child < node_count {
-                                true -> {
-                                    let right_const: ExactIntegerResult = evaluate_closed_term(nodes, node_count, current_node.right_child);
-                                    match right_const.valid && carriers_equal(nodes[current_node.right_child].carrier, carrier) {
+                                true ->
+                                    match closed_valid[current_node.right_child] && carriers_equal(nodes[current_node.right_child].carrier, carrier) {
                                         true -> {
-                                            let next_offset: ExactIntegerResult = exact_sub(accumulated_offset, right_const.value);
+                                            let next_offset: ExactIntegerResult = exact_sub(accumulated_offset, closed_values[current_node.right_child]);
                                             match next_offset.valid {
                                                 true ->
                                                     exact_constant_offset_step(
@@ -2675,6 +2783,8 @@ machine exact_constant_offset_step(
                                                         current_node.left_child,
                                                         subject_term,
                                                         carrier,
+                                                        closed_valid,
+                                                        closed_values,
                                                         next_offset.value,
                                                         remaining_steps - 1u64
                                                     ),
@@ -2682,11 +2792,47 @@ machine exact_constant_offset_step(
                                             }
                                         },
                                         false -> ConstantOffsetResult { found: false, offset: exact_zero() }
-                                    }
-                                },
+                                    },
                                 false -> ConstantOffsetResult { found: false, offset: exact_zero() }
                             }
                     }
+                }
+            }
+    }
+}
+
+// Unbounded slice entry for `exact_constant_offset` (precomputes closed terms
+// once over caller-owned scratch slices instead of re-evaluating per step).
+public machine exact_constant_offset_slice(
+    nodes: @[ArithTermNode],
+    node_count: u64,
+    term_id: u64,
+    subject_term: u64,
+    carrier: IntegerCarrierSpec,
+    closed_valid: @mutable [bool],
+    closed_values: @mutable [ExactInteger],
+    max_depth: u64
+) -> ConstantOffsetResult
+    requires node_count <= nodes.length
+{
+    match terms_structurally_equal(nodes, node_count, term_id, subject_term) {
+        true -> ConstantOffsetResult { found: true, offset: exact_zero() },
+        false ->
+            match node_count <= closed_valid.length && node_count <= closed_values.length {
+                false -> ConstantOffsetResult { found: false, offset: exact_zero() },
+                true -> {
+                    precompute_closed_terms_slice(nodes, node_count, closed_valid, closed_values, max_depth);
+                    exact_constant_offset_step(
+                        nodes,
+                        node_count,
+                        term_id,
+                        subject_term,
+                        carrier,
+                        @closed_valid[..],
+                        @closed_values[..],
+                        exact_zero(),
+                        max_depth
+                    )
                 }
             }
     }
@@ -2701,7 +2847,27 @@ public machine exact_constant_offset(
 ) -> ConstantOffsetResult
     requires node_count <= nodes.length
 {
-    exact_constant_offset_step(nodes, node_count, term_id, subject_term, carrier, exact_zero(), MAX_EXPR_DEPTH)
+    match terms_structurally_equal(nodes, node_count, term_id, subject_term) {
+        true -> ConstantOffsetResult { found: true, offset: exact_zero() },
+        false ->
+            match node_count <= 128u64 {
+                false -> ConstantOffsetResult { found: false, offset: exact_zero() },
+                true -> {
+                    mutable closed_valid: [bool; 128];
+                    mutable closed_values: [ExactInteger; 128];
+                    exact_constant_offset_slice(
+                        nodes,
+                        node_count,
+                        term_id,
+                        subject_term,
+                        carrier,
+                        @mutable closed_valid[..],
+                        @mutable closed_values[..],
+                        MAX_EXPR_DEPTH
+                    )
+                }
+            }
+    }
 }
 
 // Rebuilds collected mathematical offset steps from `mathematical_bounds.rs::offset_from`.
@@ -2963,6 +3129,33 @@ machine isolate_math_offset_step(
     }
 }
 
+// Unbounded slice entry for `mathematical_bounds.rs::offset_from` (dirty-scratch
+// safe, lifts the fixed 32-frame / 32-step ceiling).
+public machine isolate_math_offset_slice(
+    nodes: @mutable [ArithTermNode],
+    node_count: u64,
+    term_id: u64,
+    subject_term: u64,
+    stack: @mutable [MathOffsetFrame],
+    steps: @mutable [MathOffsetStep],
+    max_steps: u64
+) -> MathOffsetResult
+    requires node_count <= nodes.length
+{
+    match stack.length == 0u64 {
+        true -> MathOffsetResult {
+                found: false,
+                is_zero_offset: false,
+                offset_term: INVALID_NODE_ID,
+                next_node_count: node_count
+            },
+        false -> {
+            stack[0u64] = MathOffsetFrame { term_id: term_id, depth: 0u64, tried_right: false };
+            isolate_math_offset_step(nodes, node_count, subject_term, stack, 1u64, steps, max_steps)
+        }
+    }
+}
+
 // 1:1 port of `mathematical_bounds.rs::offset_from` including `Embed(ExactAdd/ExactSub)` unfolding.
 public machine isolate_math_offset(
     nodes: @mutable [ArithTermNode],
@@ -2974,8 +3167,7 @@ public machine isolate_math_offset(
 {
     mutable stack: [MathOffsetFrame; 32];
     mutable steps: [MathOffsetStep; 32];
-    stack[0u64] = MathOffsetFrame { term_id: term_id, depth: 0u64, tried_right: false };
-    isolate_math_offset_step(nodes, node_count, subject_term, @mutable stack[..], 1u64, @mutable steps[..], MAX_WORK_STEPS)
+    isolate_math_offset_slice(nodes, node_count, term_id, subject_term, @mutable stack[..], @mutable steps[..], MAX_WORK_STEPS)
 }
 
 // Mirrors `mathematical_bounds.rs::image_satisfies`:
@@ -3253,6 +3445,78 @@ machine eval_interval_passes_step(
     }
 }
 
+machine clear_intervals_prefix(
+    buf: @mutable [ExactInterval],
+    limit: u64,
+    slot_index: u64
+)
+    requires limit <= buf.length && slot_index <= limit
+    terminates by limit - slot_index
+{
+    transition slot_index < limit {
+        true -> {
+            buf[slot_index] = interval_empty();
+            clear_intervals_prefix(buf, limit, slot_index + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine precompute_term_intervals_slice(
+    nodes: @[ArithTermNode],
+    node_count: u64,
+    slots: @[ValueBoundSlot],
+    slot_count: u64,
+    evaluated: @mutable [ExactInterval],
+    max_passes: u64
+)
+    requires node_count <= nodes.length
+    requires slot_count <= slots.length
+    requires node_count <= evaluated.length
+{
+    clear_intervals_prefix(evaluated, node_count, 0u64);
+    eval_interval_passes_step(nodes, node_count, slots, slot_count, evaluated, max_passes);
+}
+
+// Unbounded slice entry for `evaluate_term_interval` (dirty-scratch safe,
+// lifts the 128-node and 32-pass ceilings).
+public machine evaluate_term_interval_slice(
+    nodes: @[ArithTermNode],
+    node_count: u64,
+    slots: @[ValueBoundSlot],
+    slot_count: u64,
+    target_term: u64,
+    evaluated: @mutable [ExactInterval],
+    max_passes: u64
+) -> ExactInterval
+    requires node_count <= nodes.length
+    requires slot_count <= slots.length
+{
+    match target_term < node_count && node_count <= evaluated.length && max_passes > 0u64 {
+        false -> interval_empty(),
+        true -> {
+            let target_node: ArithTermNode = nodes[target_term];
+            match target_node.kind == TERM_LITERAL {
+                true -> interval_singleton(target_node.literal),
+                false ->
+                    match target_node.kind == TERM_VALUE || target_node.kind == TERM_MATH_VALUE {
+                        true -> {
+                            let from_slot: ExactInterval = slot_interval(slots, slot_count, target_node.value_id);
+                            match from_slot.valid {
+                                true -> from_slot,
+                                false -> carrier_interval(target_node.carrier)
+                            }
+                        },
+                        false -> {
+                            precompute_term_intervals_slice(nodes, node_count, slots, slot_count, evaluated, max_passes);
+                            evaluated[target_term]
+                        }
+                    }
+            }
+        }
+    }
+}
+
 // Evaluates the tight interval of `target_term` using current value bounds (covers
 // `landed_expression_bound`, `arithmetic_image`, `shift_image`, `bitwise_bound`,
 // `direct_policy_or_divide_bound`, `cast_bound`, and `value_image`).
@@ -3270,8 +3534,43 @@ public machine evaluate_term_interval(
         false -> interval_empty(),
         true -> {
             mutable evaluated: [ExactInterval; 128];
-            eval_interval_passes_step(nodes, node_count, slots, slot_count, @mutable evaluated[..], MAX_EXPR_DEPTH);
-            evaluated[target_term]
+            evaluate_term_interval_slice(nodes, node_count, slots, slot_count, target_term, @mutable evaluated[..], MAX_EXPR_DEPTH)
+        }
+    }
+}
+
+// Unbounded slice entry for `bounds.rs::bound_from_arithmetic_image`.
+public machine bound_from_arithmetic_image_slice(
+    nodes: @[ArithTermNode],
+    node_count: u64,
+    slots: @[ValueBoundSlot],
+    slot_count: u64,
+    term_id: u64,
+    direction: u8,
+    evaluated: @mutable [ExactInterval],
+    max_passes: u64
+) -> ExactIntegerResult
+    requires node_count <= nodes.length
+    requires slot_count <= slots.length
+{
+    match term_id < node_count && node_count <= evaluated.length {
+        false -> exact_fail(),
+        true -> {
+            let image: ExactInterval = evaluate_term_interval_slice(nodes, node_count, slots, slot_count, term_id, evaluated, max_passes);
+            match image.valid {
+                false -> exact_fail(),
+                true -> {
+                    let endpoint: ExactInteger = match direction == DIRECTION_UPPER {
+                        true -> image.upper,
+                        false -> image.lower
+                    };
+                    let term_carrier: IntegerCarrierSpec = nodes[term_id].carrier;
+                    match term_carrier.carrier_kind == CARRIER_KIND_MATHEMATICAL {
+                        true -> exact_ok(endpoint),
+                        false -> carrier_bound_from_math_endpoint(endpoint, direction, term_carrier)
+                    }
+                }
+            }
         }
     }
 }
@@ -3290,24 +3589,11 @@ public machine bound_from_arithmetic_image(
     requires node_count <= nodes.length
     requires slot_count <= slots.length
 {
-    match term_id < node_count {
+    match node_count <= 128u64 && term_id < node_count {
         false -> exact_fail(),
         true -> {
-            let image: ExactInterval = evaluate_term_interval(nodes, node_count, slots, slot_count, term_id);
-            match image.valid {
-                false -> exact_fail(),
-                true -> {
-                    let endpoint: ExactInteger = match direction == DIRECTION_UPPER {
-                        true -> image.upper,
-                        false -> image.lower
-                    };
-                    let term_carrier: IntegerCarrierSpec = nodes[term_id].carrier;
-                    match term_carrier.carrier_kind == CARRIER_KIND_MATHEMATICAL {
-                        true -> exact_ok(endpoint),
-                        false -> carrier_bound_from_math_endpoint(endpoint, direction, term_carrier)
-                    }
-                }
-            }
+            mutable evaluated: [ExactInterval; 128];
+            bound_from_arithmetic_image_slice(nodes, node_count, slots, slot_count, term_id, direction, @mutable evaluated[..], MAX_EXPR_DEPTH)
         }
     }
 }
@@ -3393,16 +3679,27 @@ machine disjunction_arm_endpoint(
     arm_fact: BoundFact,
     subject_term: u64,
     carrier: IntegerCarrierSpec,
-    direction: u8
+    direction: u8,
+    evaluated: @mutable [ExactInterval],
+    max_expr_depth: u64
 ) -> ExactIntegerResult
     requires node_count <= nodes.length
     requires slot_count <= slots.length
+    requires node_count <= evaluated.length
 {
     let matched: DirectOrderMatch = direct_order_bound_match(nodes, node_count, arm_fact, subject_term, direction);
     match matched.matched && matched.other_term < node_count {
         false -> exact_fail(),
         true -> {
-            let other_interval: ExactInterval = evaluate_term_interval(nodes, node_count, slots, slot_count, matched.other_term);
+            let other_interval: ExactInterval = evaluate_term_interval_slice(
+                nodes,
+                node_count,
+                slots,
+                slot_count,
+                matched.other_term,
+                evaluated,
+                max_expr_depth
+            );
             match other_interval.valid {
                 false -> exact_fail(),
                 true -> {
@@ -3432,15 +3729,26 @@ machine apply_direct_match_bound(
     order_match: DirectOrderMatch,
     subject_value_id: u64,
     subject_carrier: IntegerCarrierSpec,
-    direction: u8
+    direction: u8,
+    evaluated: @mutable [ExactInterval],
+    max_expr_depth: u64
 ) -> bool
     requires node_count <= nodes.length
     requires slot_count <= slots.length
+    requires node_count <= evaluated.length
 {
     match order_match.matched && order_match.other_term < node_count {
         false -> false,
         true -> {
-            let other_interval: ExactInterval = evaluate_term_interval(nodes, node_count, @slots[..], slot_count, order_match.other_term);
+            let other_interval: ExactInterval = evaluate_term_interval_slice(
+                nodes,
+                node_count,
+                @slots[..],
+                slot_count,
+                order_match.other_term,
+                evaluated,
+                max_expr_depth
+            );
             match other_interval.valid {
                 false -> false,
                 true -> {
@@ -3479,12 +3787,22 @@ machine apply_fact_to_subject(
     slot_count: u64,
     subject_term: u64,
     subject_value_id: u64,
-    subject_carrier: IntegerCarrierSpec
+    subject_carrier: IntegerCarrierSpec,
+    evaluated: @mutable [ExactInterval],
+    closed_valid: @[bool],
+    closed_values: @[ExactInteger],
+    work_stack: @mutable [u64],
+    max_expr_depth: u64,
+    max_work_steps: u64
 ) -> bool
     requires node_count <= nodes.length
     requires fact_count <= facts.length
     requires fact_index < fact_count
     requires slot_count <= slots.length
+    requires node_count <= evaluated.length
+    requires node_count <= closed_valid.length
+    requires node_count <= closed_values.length
+    requires work_stack.length > 0u64
 {
     let fact: BoundFact = facts[fact_index];
     match fact.kind == FACT_DISJUNCTION_TWO_ARM {
@@ -3502,7 +3820,9 @@ machine apply_fact_to_subject(
                         arm_one,
                         subject_term,
                         subject_carrier,
-                        DIRECTION_UPPER
+                        DIRECTION_UPPER,
+                        evaluated,
+                        max_expr_depth
                     );
                     let upper_two: ExactIntegerResult = disjunction_arm_endpoint(
                         nodes,
@@ -3512,7 +3832,9 @@ machine apply_fact_to_subject(
                         arm_two,
                         subject_term,
                         subject_carrier,
-                        DIRECTION_UPPER
+                        DIRECTION_UPPER,
+                        evaluated,
+                        max_expr_depth
                     );
                     let upper_improved: bool = match upper_one.valid && upper_two.valid {
                         true -> tighten_slot_endpoint(slots, slot_count, subject_value_id, DIRECTION_UPPER, exact_max(upper_one.value, upper_two.value)),
@@ -3526,7 +3848,9 @@ machine apply_fact_to_subject(
                         arm_one,
                         subject_term,
                         subject_carrier,
-                        DIRECTION_LOWER
+                        DIRECTION_LOWER,
+                        evaluated,
+                        max_expr_depth
                     );
                     let lower_two: ExactIntegerResult = disjunction_arm_endpoint(
                         nodes,
@@ -3536,7 +3860,9 @@ machine apply_fact_to_subject(
                         arm_two,
                         subject_term,
                         subject_carrier,
-                        DIRECTION_LOWER
+                        DIRECTION_LOWER,
+                        evaluated,
+                        max_expr_depth
                     );
                     let lower_improved: bool = match lower_one.valid && lower_two.valid {
                         true -> tighten_slot_endpoint(slots, slot_count, subject_value_id, DIRECTION_LOWER, exact_min(lower_one.value, lower_two.value)),
@@ -3556,7 +3882,9 @@ machine apply_fact_to_subject(
                 upper_match,
                 subject_value_id,
                 subject_carrier,
-                DIRECTION_UPPER
+                DIRECTION_UPPER,
+                evaluated,
+                max_expr_depth
             );
             let lower_match: DirectOrderMatch = direct_order_bound_match(nodes, node_count, fact, subject_term, DIRECTION_LOWER);
             let lower_direct_changed: bool = apply_direct_match_bound(
@@ -3567,7 +3895,9 @@ machine apply_fact_to_subject(
                 lower_match,
                 subject_value_id,
                 subject_carrier,
-                DIRECTION_LOWER
+                DIRECTION_LOWER,
+                evaluated,
+                max_expr_depth
             );
 
             // 2. Compound exact-offset & projection bounds (`bounds.rs::compound_bound_from_fact`).
@@ -3590,7 +3920,13 @@ machine apply_fact_to_subject(
                         subject_term,
                         subject_value_id,
                         subject_carrier,
-                        DIRECTION_UPPER
+                        DIRECTION_UPPER,
+                        evaluated,
+                        closed_valid,
+                        closed_values,
+                        work_stack,
+                        max_expr_depth,
+                        max_work_steps
                     )
             };
             let compound_lower_changed: bool = match (is_order || is_non_axiom_eq) && fact.left_term < node_count && fact.right_term < node_count
@@ -3608,7 +3944,13 @@ machine apply_fact_to_subject(
                         subject_term,
                         subject_value_id,
                         subject_carrier,
-                        DIRECTION_LOWER
+                        DIRECTION_LOWER,
+                        evaluated,
+                        closed_valid,
+                        closed_values,
+                        work_stack,
+                        max_expr_depth,
+                        max_work_steps
                     )
             };
             let reversed_eq_upper_changed: bool = match is_non_axiom_eq && fact.left_term < node_count && fact.right_term < node_count && !terms_structurally_equal(
@@ -3630,7 +3972,13 @@ machine apply_fact_to_subject(
                         subject_term,
                         subject_value_id,
                         subject_carrier,
-                        DIRECTION_UPPER
+                        DIRECTION_UPPER,
+                        evaluated,
+                        closed_valid,
+                        closed_values,
+                        work_stack,
+                        max_expr_depth,
+                        max_work_steps
                     )
             };
             let reversed_eq_lower_changed: bool = match is_non_axiom_eq && fact.left_term < node_count && fact.right_term < node_count && !terms_structurally_equal(
@@ -3652,7 +4000,13 @@ machine apply_fact_to_subject(
                         subject_term,
                         subject_value_id,
                         subject_carrier,
-                        DIRECTION_LOWER
+                        DIRECTION_LOWER,
+                        evaluated,
+                        closed_valid,
+                        closed_values,
+                        work_stack,
+                        max_expr_depth,
+                        max_work_steps
                     )
             };
             // 3. Strict-difference positive lower bound (`bounds.rs` #17904):
@@ -3827,17 +4181,30 @@ machine apply_compound_side_bound(
     subject_term: u64,
     subject_value_id: u64,
     subject_carrier: IntegerCarrierSpec,
-    direction: u8
+    direction: u8,
+    evaluated: @mutable [ExactInterval],
+    closed_valid: @[bool],
+    closed_values: @[ExactInteger],
+    work_stack: @mutable [u64],
+    max_expr_depth: u64,
+    max_work_steps: u64
 ) -> bool
     requires node_count <= nodes.length
     requires slot_count <= slots.length
     requires open_side < node_count
     requires limit_side < node_count
+    requires node_count <= evaluated.length
+    requires node_count <= closed_valid.length
+    requires node_count <= closed_values.length
+    requires work_stack.length > 0u64
 {
-    match term_mentions_node(nodes, node_count, limit_side, subject_term) {
+    let open_kind: u8 = nodes[open_side].kind;
+    let open_is_add_sub: bool = open_kind == TERM_EXACT_ADD || open_kind == TERM_EXACT_SUB || open_kind == TERM_MATH_ADD || open_kind == TERM_MATH_SUB;
+    match !open_is_add_sub || term_mentions_node_slice(nodes, node_count, limit_side, subject_term, work_stack, max_work_steps) {
         true -> false,
         false -> {
-            let limit_interval: ExactInterval = evaluate_term_interval(nodes, node_count, @slots[..], slot_count, limit_side);
+            precompute_term_intervals_slice(nodes, node_count, @slots[..], slot_count, evaluated, max_expr_depth);
+            let limit_interval: ExactInterval = evaluated[limit_side];
             match limit_interval.valid {
                 false -> false,
                 true -> {
@@ -3851,7 +4218,17 @@ machine apply_compound_side_bound(
                         true -> {
                             // First try exact constant offset (`subject + delta <= limit` -> `subject <= limit - delta`).
                             let open_carrier: IntegerCarrierSpec = nodes[open_side].carrier;
-                            let const_offset: ConstantOffsetResult = exact_constant_offset(nodes, node_count, open_side, subject_term, open_carrier);
+                            let const_offset: ConstantOffsetResult = exact_constant_offset_step(
+                                nodes,
+                                node_count,
+                                open_side,
+                                subject_term,
+                                open_carrier,
+                                closed_valid,
+                                closed_values,
+                                exact_zero(),
+                                max_expr_depth
+                            );
                             match const_offset.found {
                                 true -> {
                                     let translated: ExactIntegerResult = exact_sub(adjusted_limit.value, const_offset.offset);
@@ -3861,11 +4238,12 @@ machine apply_compound_side_bound(
                                     }
                                 },
                                 false -> {
-                                    // Next try direct binary sum/sub open projection (`subject + sibling <= limit` or `subject - sibling <= limit`).
+                                    // Next try direct binary sum/sub open projection (`subject + sibling <= limit` or `subject - sibling <= limit`),
+                                    // reusing `evaluated` in O(1) since `slots` has not changed yet.
                                     let sibling_term: u64 = find_add_sibling_term(nodes, node_count, open_side, subject_term);
                                     match sibling_term < node_count {
                                         true -> {
-                                            let sibling_iv: ExactInterval = evaluate_term_interval(nodes, node_count, @slots[..], slot_count, sibling_term);
+                                            let sibling_iv: ExactInterval = evaluated[sibling_term];
                                             let projected: ExactIntegerResult = project_arithmetic_bound_interval(
                                                 interval_singleton(adjusted_limit.value),
                                                 sibling_iv,
@@ -3888,13 +4266,7 @@ machine apply_compound_side_bound(
                                                 ) {
                                                 true -> {
                                                     // `subject - sibling <= limit` => `subject <= limit + sibling_hi`.
-                                                    let sibling_iv: ExactInterval = evaluate_term_interval(
-                                                        nodes,
-                                                        node_count,
-                                                        @slots[..],
-                                                        slot_count,
-                                                        open_node.right_child
-                                                    );
+                                                    let sibling_iv: ExactInterval = evaluated[open_node.right_child];
                                                     let sum_iv: ExactInterval = image_exact_add(interval_singleton(adjusted_limit.value), sibling_iv);
                                                     match sum_iv.valid {
                                                         false -> false,
@@ -3954,18 +4326,42 @@ machine relax_facts_for_value_step(
     subject_value_id: u64,
     subject_carrier: IntegerCarrierSpec,
     fact_index: u64,
-    any_changed: bool
+    any_changed: bool,
+    evaluated: @mutable [ExactInterval],
+    closed_valid: @[bool],
+    closed_values: @[ExactInteger],
+    work_stack: @mutable [u64],
+    max_expr_depth: u64,
+    max_work_steps: u64
 ) -> bool
     requires node_count <= nodes.length
     requires fact_count <= facts.length
     requires fact_index <= fact_count
     requires slot_count <= slots.length
+    requires node_count <= evaluated.length
+    requires node_count <= closed_valid.length
+    requires node_count <= closed_values.length
+    requires work_stack.length > 0u64
     terminates by fact_count - fact_index
 {
     match fact_index < fact_count {
         false -> any_changed,
-        true ->
-            match facts[fact_index].is_arm_only {
+        true -> {
+            let cur_fact: BoundFact = facts[fact_index];
+            let skip_leaf_fact: bool = match !cur_fact.is_arm_only && cur_fact.kind != FACT_DISJUNCTION_TWO_ARM && cur_fact.left_term < node_count
+                    && cur_fact.right_term < node_count && cur_fact.left_term != subject_term && cur_fact.right_term != subject_term {
+                false -> false,
+                true -> {
+                    let left_n: ArithTermNode = nodes[cur_fact.left_term];
+                    let right_n: ArithTermNode = nodes[cur_fact.right_term];
+                    let left_unrelated_leaf: bool = left_n.kind == TERM_LITERAL || ((left_n.kind == TERM_VALUE || left_n.kind == TERM_MATH_VALUE)
+                        && left_n.value_id != subject_value_id);
+                    let right_unrelated_leaf: bool = right_n.kind == TERM_LITERAL || ((right_n.kind == TERM_VALUE || right_n.kind == TERM_MATH_VALUE)
+                        && right_n.value_id != subject_value_id);
+                    left_unrelated_leaf && right_unrelated_leaf
+                }
+            };
+            match cur_fact.is_arm_only || skip_leaf_fact {
                 true ->
                     relax_facts_for_value_step(
                         nodes,
@@ -3978,7 +4374,13 @@ machine relax_facts_for_value_step(
                         subject_value_id,
                         subject_carrier,
                         fact_index + 1u64,
-                        any_changed
+                        any_changed,
+                        evaluated,
+                        closed_valid,
+                        closed_values,
+                        work_stack,
+                        max_expr_depth,
+                        max_work_steps
                     ),
                 false -> {
                     let changed: bool = apply_fact_to_subject(
@@ -3991,7 +4393,13 @@ machine relax_facts_for_value_step(
                         slot_count,
                         subject_term,
                         subject_value_id,
-                        subject_carrier
+                        subject_carrier,
+                        evaluated,
+                        closed_valid,
+                        closed_values,
+                        work_stack,
+                        max_expr_depth,
+                        max_work_steps
                     );
                     relax_facts_for_value_step(
                         nodes,
@@ -4004,10 +4412,17 @@ machine relax_facts_for_value_step(
                         subject_value_id,
                         subject_carrier,
                         fact_index + 1u64,
-                        any_changed || changed
+                        any_changed || changed,
+                        evaluated,
+                        closed_valid,
+                        closed_values,
+                        work_stack,
+                        max_expr_depth,
+                        max_work_steps
                     )
                 }
             }
+        }
     }
 }
 
@@ -4019,12 +4434,22 @@ machine relax_all_values_step(
     slots: @mutable [ValueBoundSlot],
     slot_count: u64,
     value_index: u64,
-    any_changed: bool
+    any_changed: bool,
+    evaluated: @mutable [ExactInterval],
+    closed_valid: @[bool],
+    closed_values: @[ExactInteger],
+    work_stack: @mutable [u64],
+    max_expr_depth: u64,
+    max_work_steps: u64
 ) -> bool
     requires node_count <= nodes.length
     requires fact_count <= facts.length
     requires slot_count <= slots.length
     requires value_index <= slot_count
+    requires node_count <= evaluated.length
+    requires node_count <= closed_valid.length
+    requires node_count <= closed_values.length
+    requires work_stack.length > 0u64
     terminates by slot_count - value_index
 {
     match value_index < slot_count {
@@ -4032,7 +4457,23 @@ machine relax_all_values_step(
         true -> {
             let subject_term: u64 = find_value_term_step(nodes, node_count, value_index, 0u64);
             match subject_term < node_count {
-                false -> relax_all_values_step(nodes, node_count, facts, fact_count, slots, slot_count, value_index + 1u64, any_changed),
+                false ->
+                    relax_all_values_step(
+                        nodes,
+                        node_count,
+                        facts,
+                        fact_count,
+                        slots,
+                        slot_count,
+                        value_index + 1u64,
+                        any_changed,
+                        evaluated,
+                        closed_valid,
+                        closed_values,
+                        work_stack,
+                        max_expr_depth,
+                        max_work_steps
+                    ),
                 true -> {
                     let subject_carrier: IntegerCarrierSpec = slots[value_index].carrier;
                     let changed: bool = relax_facts_for_value_step(
@@ -4046,9 +4487,30 @@ machine relax_all_values_step(
                         value_index,
                         subject_carrier,
                         0u64,
-                        false
+                        false,
+                        evaluated,
+                        closed_valid,
+                        closed_values,
+                        work_stack,
+                        max_expr_depth,
+                        max_work_steps
                     );
-                    relax_all_values_step(nodes, node_count, facts, fact_count, slots, slot_count, value_index + 1u64, any_changed || changed)
+                    relax_all_values_step(
+                        nodes,
+                        node_count,
+                        facts,
+                        fact_count,
+                        slots,
+                        slot_count,
+                        value_index + 1u64,
+                        any_changed || changed,
+                        evaluated,
+                        closed_valid,
+                        closed_values,
+                        work_stack,
+                        max_expr_depth,
+                        max_work_steps
+                    )
                 }
             }
         }
@@ -4088,21 +4550,107 @@ machine settle_bounds_passes_step(
     fact_count: u64,
     slots: @mutable [ValueBoundSlot],
     slot_count: u64,
-    remaining_passes: u64
+    remaining_passes: u64,
+    evaluated: @mutable [ExactInterval],
+    closed_valid: @[bool],
+    closed_values: @[ExactInteger],
+    work_stack: @mutable [u64],
+    max_expr_depth: u64,
+    max_work_steps: u64
 )
     requires node_count <= nodes.length
     requires fact_count <= facts.length
     requires slot_count <= slots.length
+    requires node_count <= evaluated.length
+    requires node_count <= closed_valid.length
+    requires node_count <= closed_values.length
+    requires work_stack.length > 0u64
     terminates by remaining_passes
 {
     match remaining_passes == 0u64 {
         true -> {},
         false -> {
-            let changed: bool = relax_all_values_step(nodes, node_count, facts, fact_count, slots, slot_count, 0u64, false);
+            let changed: bool = relax_all_values_step(
+                nodes,
+                node_count,
+                facts,
+                fact_count,
+                slots,
+                slot_count,
+                0u64,
+                false,
+                evaluated,
+                closed_valid,
+                closed_values,
+                work_stack,
+                max_expr_depth,
+                max_work_steps
+            );
             match changed {
-                true -> settle_bounds_passes_step(nodes, node_count, facts, fact_count, slots, slot_count, remaining_passes - 1u64),
+                true ->
+                    settle_bounds_passes_step(
+                        nodes,
+                        node_count,
+                        facts,
+                        fact_count,
+                        slots,
+                        slot_count,
+                        remaining_passes - 1u64,
+                        evaluated,
+                        closed_valid,
+                        closed_values,
+                        work_stack,
+                        max_expr_depth,
+                        max_work_steps
+                    ),
                 false -> {}
             }
+        }
+    }
+}
+
+// Unbounded fixed-point bound solver over caller-owned scratch slices
+// (dirty-scratch safe, precomputes closed terms once, zero per-step stack
+// scratch allocation).
+public machine settle_value_bounds_slice(
+    nodes: @[ArithTermNode],
+    node_count: u64,
+    facts: @[BoundFact],
+    fact_count: u64,
+    slots: @mutable [ValueBoundSlot],
+    slot_count: u64,
+    evaluated: @mutable [ExactInterval],
+    closed_valid: @mutable [bool],
+    closed_values: @mutable [ExactInteger],
+    work_stack: @mutable [u64],
+    max_expr_depth: u64,
+    max_relax_passes: u64,
+    max_work_steps: u64
+)
+    requires node_count <= nodes.length
+    requires fact_count <= facts.length
+    requires slot_count <= slots.length
+{
+    match node_count <= evaluated.length && node_count <= closed_valid.length && node_count <= closed_values.length && work_stack.length > 0u64 {
+        false -> mark_slots_done_step(slots, slot_count, 0u64),
+        true -> {
+            precompute_closed_terms_slice(nodes, node_count, closed_valid, closed_values, max_expr_depth);
+            settle_bounds_passes_step(
+                nodes,
+                node_count,
+                facts,
+                fact_count,
+                slots,
+                slot_count,
+                max_relax_passes,
+                evaluated,
+                @closed_valid[..],
+                @closed_values[..],
+                work_stack,
+                max_expr_depth,
+                max_work_steps
+            );
+            mark_slots_done_step(slots, slot_count, 0u64);
         }
     }
 }
@@ -4122,8 +4670,25 @@ public machine settle_value_bounds(
     requires fact_count <= facts.length
     requires slot_count <= slots.length
 {
-    settle_bounds_passes_step(nodes, node_count, facts, fact_count, slots, slot_count, MAX_RELAX_PASSES);
-    mark_slots_done_step(slots, slot_count, 0u64);
+    mutable evaluated: [ExactInterval; 128];
+    mutable closed_valid: [bool; 128];
+    mutable closed_values: [ExactInteger; 128];
+    mutable work_stack: [u64; 64];
+    settle_value_bounds_slice(
+        nodes,
+        node_count,
+        facts,
+        fact_count,
+        slots,
+        slot_count,
+        @mutable evaluated[..],
+        @mutable closed_valid[..],
+        @mutable closed_values[..],
+        @mutable work_stack[..],
+        MAX_EXPR_DEPTH,
+        MAX_RELAX_PASSES,
+        MAX_WORK_STEPS
+    );
 }
 
 // ============================================================================
@@ -4192,11 +4757,10 @@ machine fact_proves_order_step(
     }
 }
 
-machine direct_order_holds(
+machine direct_order_holds_precomputed(
     nodes: @[ArithTermNode],
     node_count: u64,
-    slots: @[ValueBoundSlot],
-    slot_count: u64,
+    evaluated: @[ExactInterval],
     facts: @[BoundFact],
     fact_count: u64,
     left_term: u64,
@@ -4204,7 +4768,7 @@ machine direct_order_holds(
     require_strict: bool
 ) -> bool
     requires node_count <= nodes.length
-    requires slot_count <= slots.length
+    requires node_count <= evaluated.length
     requires fact_count <= facts.length
 {
     let same_term: bool = !require_strict && terms_structurally_equal(nodes, node_count, left_term, right_term);
@@ -4213,19 +4777,102 @@ machine direct_order_holds(
         false ->
             match fact_proves_order_step(nodes, node_count, facts, fact_count, left_term, right_term, require_strict, 0u64) {
                 true -> true,
-                false -> {
-                    let left_iv: ExactInterval = evaluate_term_interval(nodes, node_count, slots, slot_count, left_term);
-                    let right_iv: ExactInterval = evaluate_term_interval(nodes, node_count, slots, slot_count, right_term);
-                    match left_iv.valid && right_iv.valid {
+                false ->
+                    match left_term < node_count && right_term < node_count {
                         false -> false,
-                        true ->
-                            match require_strict {
-                                true -> exact_less_than(left_iv.upper, right_iv.lower),
-                                false -> exact_less_or_equal(left_iv.upper, right_iv.lower)
+                        true -> {
+                            let left_iv: ExactInterval = evaluated[left_term];
+                            let right_iv: ExactInterval = evaluated[right_term];
+                            match left_iv.valid && right_iv.valid {
+                                false -> false,
+                                true ->
+                                    match require_strict {
+                                        true -> exact_less_than(left_iv.upper, right_iv.lower),
+                                        false -> exact_less_or_equal(left_iv.upper, right_iv.lower)
+                                    }
                             }
+                        }
                     }
-                }
             }
+    }
+}
+
+machine prove_correlated_subtract_precomputed(
+    nodes: @[ArithTermNode],
+    node_count: u64,
+    evaluated: @[ExactInterval],
+    closed_valid: @[bool],
+    closed_values: @[ExactInteger],
+    facts: @[BoundFact],
+    fact_count: u64,
+    left_term: u64,
+    right_term: u64
+) -> ImageProofResult
+    requires node_count <= nodes.length
+    requires node_count <= evaluated.length
+    requires node_count <= closed_valid.length
+    requires node_count <= closed_values.length
+    requires fact_count <= facts.length
+{
+    match left_term < node_count && right_term < node_count {
+        false -> proof_not_found(),
+        true -> {
+            let right_node: ArithTermNode = nodes[right_term];
+            let is_sub: bool = right_node.kind == TERM_MATH_SUB || right_node.kind == TERM_EXACT_SUB;
+            match closed_valid[left_term] && exact_is_zero(closed_values[left_term]) && is_sub && right_node.left_child < node_count && right_node.right_child < node_count {
+                false -> proof_not_found(),
+                true ->
+                    match direct_order_holds_precomputed(nodes, node_count, evaluated, facts, fact_count, right_node.right_child, right_node.left_child, false) {
+                        true -> ImageProofResult {
+                                proved: true,
+                                proof_kind: PROOF_KIND_CORRELATED_SUBTRACT,
+                                endpoint_valid: true,
+                                endpoint: exact_zero()
+                            },
+                        false -> proof_not_found()
+                    }
+            }
+        }
+    }
+}
+
+// Unbounded slice entry for `arithmetic_images.rs::correlated_subtract`:
+// precomputes intervals and closed terms once over caller-owned scratch slices.
+public machine prove_correlated_subtract_slice(
+    nodes: @[ArithTermNode],
+    node_count: u64,
+    slots: @[ValueBoundSlot],
+    slot_count: u64,
+    facts: @[BoundFact],
+    fact_count: u64,
+    left_term: u64,
+    right_term: u64,
+    evaluated: @mutable [ExactInterval],
+    closed_valid: @mutable [bool],
+    closed_values: @mutable [ExactInteger],
+    max_expr_depth: u64
+) -> ImageProofResult
+    requires node_count <= nodes.length
+    requires slot_count <= slots.length
+    requires fact_count <= facts.length
+{
+    match left_term < node_count && right_term < node_count && node_count <= evaluated.length && node_count <= closed_valid.length && node_count <= closed_values.length {
+        false -> proof_not_found(),
+        true -> {
+            precompute_closed_terms_slice(nodes, node_count, closed_valid, closed_values, max_expr_depth);
+            precompute_term_intervals_slice(nodes, node_count, slots, slot_count, evaluated, max_expr_depth);
+            prove_correlated_subtract_precomputed(
+                nodes,
+                node_count,
+                @evaluated[..],
+                @closed_valid[..],
+                @closed_values[..],
+                facts,
+                fact_count,
+                left_term,
+                right_term
+            )
+        }
     }
 }
 
@@ -4246,42 +4893,39 @@ public machine prove_correlated_subtract(
     requires slot_count <= slots.length
     requires fact_count <= facts.length
 {
-    match left_term < node_count && right_term < node_count {
+    match node_count <= 128u64 {
         false -> proof_not_found(),
         true -> {
-            let left_val: ExactIntegerResult = evaluate_closed_term(nodes, node_count, left_term);
-            let right_node: ArithTermNode = nodes[right_term];
-            let is_sub: bool = right_node.kind == TERM_MATH_SUB || right_node.kind == TERM_EXACT_SUB;
-            match left_val.valid && exact_is_zero(left_val.value) && is_sub && right_node.left_child < node_count && right_node.right_child < node_count {
-                false -> proof_not_found(),
-                true ->
-                    match direct_order_holds(nodes, node_count, slots, slot_count, facts, fact_count, right_node.right_child, right_node.left_child, false) {
-                        true -> ImageProofResult {
-                                proved: true,
-                                proof_kind: PROOF_KIND_CORRELATED_SUBTRACT,
-                                endpoint_valid: true,
-                                endpoint: exact_zero()
-                            },
-                        false -> proof_not_found()
-                    }
-            }
+            mutable evaluated: [ExactInterval; 128];
+            mutable closed_valid: [bool; 128];
+            mutable closed_values: [ExactInteger; 128];
+            prove_correlated_subtract_slice(
+                nodes,
+                node_count,
+                slots,
+                slot_count,
+                facts,
+                fact_count,
+                left_term,
+                right_term,
+                @mutable evaluated[..],
+                @mutable closed_valid[..],
+                @mutable closed_values[..],
+                MAX_EXPR_DEPTH
+            )
         }
     }
 }
 
-// 1:1 port of `mathematical_bounds.rs::mathematical_offset_order`:
-// - `base <= base + offset` (or `offset + base`) when `0 <= offset`
-// - `base + offset <= base` (or `offset + base <= base`) when `offset <= 0`
-public machine prove_mathematical_offset_order(
+machine prove_mathematical_offset_order_precomputed(
     nodes: @[ArithTermNode],
     node_count: u64,
-    slots: @[ValueBoundSlot],
-    slot_count: u64,
+    evaluated: @[ExactInterval],
     left_term: u64,
     right_term: u64
 ) -> ImageProofResult
     requires node_count <= nodes.length
-    requires slot_count <= slots.length
+    requires node_count <= evaluated.length
 {
     match left_term < node_count && right_term < node_count {
         false -> proof_not_found(),
@@ -4289,7 +4933,7 @@ public machine prove_mathematical_offset_order(
             let extend_right_offset: u64 = find_add_sibling_term(nodes, node_count, right_term, left_term);
             match extend_right_offset < node_count {
                 true -> {
-                    let offset_iv: ExactInterval = evaluate_term_interval(nodes, node_count, slots, slot_count, extend_right_offset);
+                    let offset_iv: ExactInterval = evaluated[extend_right_offset];
                     match offset_iv.valid && exact_is_nonnegative(offset_iv.lower) {
                         true -> ImageProofResult {
                                 proved: true,
@@ -4305,7 +4949,7 @@ public machine prove_mathematical_offset_order(
                     match extend_left_offset < node_count {
                         false -> proof_not_found(),
                         true -> {
-                            let offset_iv: ExactInterval = evaluate_term_interval(nodes, node_count, slots, slot_count, extend_left_offset);
+                            let offset_iv: ExactInterval = evaluated[extend_left_offset];
                             match offset_iv.valid && exact_less_or_equal(offset_iv.upper, exact_zero()) {
                                 true ->
                                     ImageProofResult {
@@ -4324,13 +4968,58 @@ public machine prove_mathematical_offset_order(
     }
 }
 
+// Unbounded slice entry for `mathematical_bounds.rs::mathematical_offset_order`.
+public machine prove_mathematical_offset_order_slice(
+    nodes: @[ArithTermNode],
+    node_count: u64,
+    slots: @[ValueBoundSlot],
+    slot_count: u64,
+    left_term: u64,
+    right_term: u64,
+    evaluated: @mutable [ExactInterval],
+    max_expr_depth: u64
+) -> ImageProofResult
+    requires node_count <= nodes.length
+    requires slot_count <= slots.length
+{
+    match left_term < node_count && right_term < node_count && node_count <= evaluated.length {
+        false -> proof_not_found(),
+        true -> {
+            precompute_term_intervals_slice(nodes, node_count, slots, slot_count, evaluated, max_expr_depth);
+            prove_mathematical_offset_order_precomputed(nodes, node_count, @evaluated[..], left_term, right_term)
+        }
+    }
+}
+
+// 1:1 port of `mathematical_bounds.rs::mathematical_offset_order`:
+// - `base <= base + offset` (or `offset + base`) when `0 <= offset`
+// - `base + offset <= base` (or `offset + base <= base`) when `offset <= 0`
+public machine prove_mathematical_offset_order(
+    nodes: @[ArithTermNode],
+    node_count: u64,
+    slots: @[ValueBoundSlot],
+    slot_count: u64,
+    left_term: u64,
+    right_term: u64
+) -> ImageProofResult
+    requires node_count <= nodes.length
+    requires slot_count <= slots.length
+{
+    match node_count <= 128u64 {
+        false -> proof_not_found(),
+        true -> {
+            mutable evaluated: [ExactInterval; 128];
+            prove_mathematical_offset_order_slice(nodes, node_count, slots, slot_count, left_term, right_term, @mutable evaluated[..], MAX_EXPR_DEPTH)
+        }
+    }
+}
+
 // Searches for a gap definition `gap == end - origin` with `offset <= gap` and `end <= limit`
 // (`ranges.rs::remaining_capacity_image` + `arithmetic_images.rs` line 657).
 machine remaining_capacity_scan_step(
     nodes: @[ArithTermNode],
     node_count: u64,
-    slots: @[ValueBoundSlot],
-    slot_count: u64,
+    evaluated: @[ExactInterval],
     facts: @[BoundFact],
     fact_count: u64,
     origin_term: u64,
@@ -4339,7 +5028,7 @@ machine remaining_capacity_scan_step(
     fact_index: u64
 ) -> ImageProofResult
     requires node_count <= nodes.length
-    requires slot_count <= slots.length
+    requires node_count <= evaluated.length
     requires fact_count <= facts.length
     requires fact_index <= fact_count
     terminates by fact_count - fact_index
@@ -4350,19 +5039,7 @@ machine remaining_capacity_scan_step(
             let fact: BoundFact = facts[fact_index];
             let is_eq: bool = !fact.is_arm_only && (fact.kind == FACT_EQUAL || fact.kind == FACT_MATH_EQUAL);
             match is_eq && fact.left_term < node_count && fact.right_term < node_count {
-                false ->
-                    remaining_capacity_scan_step(
-                        nodes,
-                        node_count,
-                        slots,
-                        slot_count,
-                        facts,
-                        fact_count,
-                        origin_term,
-                        offset_term,
-                        limit_term,
-                        fact_index + 1u64
-                    ),
+                false -> remaining_capacity_scan_step(nodes, node_count, evaluated, facts, fact_count, origin_term, offset_term, limit_term, fact_index + 1u64),
                 true -> {
                     let rhs_node: ArithTermNode = nodes[fact.right_term];
                     let rhs_is_sub: bool = (rhs_node.kind == TERM_EXACT_SUB || rhs_node.kind == TERM_MATH_SUB) && rhs_node.left_child < node_count
@@ -4372,8 +5049,7 @@ machine remaining_capacity_scan_step(
                             remaining_capacity_scan_step(
                                 nodes,
                                 node_count,
-                                slots,
-                                slot_count,
+                                evaluated,
                                 facts,
                                 fact_count,
                                 origin_term,
@@ -4383,21 +5059,32 @@ machine remaining_capacity_scan_step(
                             ),
                         true -> {
                             let end_term: u64 = rhs_node.left_child;
-                            let offset_fits_gap: bool = direct_order_holds(
+                            let offset_fits_gap: bool = direct_order_holds_precomputed(
                                 nodes,
                                 node_count,
-                                slots,
-                                slot_count,
+                                evaluated,
                                 facts,
                                 fact_count,
                                 offset_term,
                                 fact.left_term,
                                 false
-                            ) || direct_order_holds(nodes, node_count, slots, slot_count, facts, fact_count, offset_term, fact.right_term, false);
-                            let end_fits_limit: bool = direct_order_holds(nodes, node_count, slots, slot_count, facts, fact_count, end_term, limit_term, false);
+                            ) || direct_order_holds_precomputed(nodes, node_count, evaluated, facts, fact_count, offset_term, fact.right_term, false);
+                            let end_fits_limit: bool = direct_order_holds_precomputed(
+                                nodes,
+                                node_count,
+                                evaluated,
+                                facts,
+                                fact_count,
+                                end_term,
+                                limit_term,
+                                false
+                            );
                             match offset_fits_gap && end_fits_limit {
                                 true -> {
-                                    let end_iv: ExactInterval = evaluate_term_interval(nodes, node_count, slots, slot_count, end_term);
+                                    let end_iv: ExactInterval = match end_term < evaluated.length {
+                                        true -> evaluated[end_term],
+                                        false -> interval_empty()
+                                    };
                                     ImageProofResult {
                                         proved: true,
                                         proof_kind: PROOF_KIND_REMAINING_CAPACITY,
@@ -4409,8 +5096,7 @@ machine remaining_capacity_scan_step(
                                     remaining_capacity_scan_step(
                                         nodes,
                                         node_count,
-                                        slots,
-                                        slot_count,
+                                        evaluated,
                                         facts,
                                         fact_count,
                                         origin_term,
@@ -4423,6 +5109,85 @@ machine remaining_capacity_scan_step(
                     }
                 }
             }
+        }
+    }
+}
+
+machine prove_remaining_capacity_image_precomputed(
+    nodes: @[ArithTermNode],
+    node_count: u64,
+    evaluated: @[ExactInterval],
+    facts: @[BoundFact],
+    fact_count: u64,
+    sum_term: u64,
+    limit_term: u64
+) -> ImageProofResult
+    requires node_count <= nodes.length
+    requires node_count <= evaluated.length
+    requires fact_count <= facts.length
+{
+    match sum_term < node_count && limit_term < node_count {
+        false -> proof_not_found(),
+        true -> {
+            let sum_node: ArithTermNode = nodes[sum_term];
+            let is_add: bool = (sum_node.kind == TERM_MATH_ADD || sum_node.kind == TERM_EXACT_ADD) && sum_node.left_child < node_count && sum_node.right_child < node_count;
+            match is_add {
+                false -> proof_not_found(),
+                true -> {
+                    let first_try: ImageProofResult = remaining_capacity_scan_step(
+                        nodes,
+                        node_count,
+                        evaluated,
+                        facts,
+                        fact_count,
+                        sum_node.left_child,
+                        sum_node.right_child,
+                        limit_term,
+                        0u64
+                    );
+                    match first_try.proved {
+                        true -> first_try,
+                        false ->
+                            remaining_capacity_scan_step(
+                                nodes,
+                                node_count,
+                                evaluated,
+                                facts,
+                                fact_count,
+                                sum_node.right_child,
+                                sum_node.left_child,
+                                limit_term,
+                                0u64
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Unbounded slice entry for `prove_remaining_capacity_image`.
+public machine prove_remaining_capacity_image_slice(
+    nodes: @[ArithTermNode],
+    node_count: u64,
+    slots: @[ValueBoundSlot],
+    slot_count: u64,
+    facts: @[BoundFact],
+    fact_count: u64,
+    sum_term: u64,
+    limit_term: u64,
+    evaluated: @mutable [ExactInterval],
+    max_expr_depth: u64
+) -> ImageProofResult
+    requires node_count <= nodes.length
+    requires slot_count <= slots.length
+    requires fact_count <= facts.length
+{
+    match sum_term < node_count && limit_term < node_count && node_count <= evaluated.length {
+        false -> proof_not_found(),
+        true -> {
+            precompute_term_intervals_slice(nodes, node_count, slots, slot_count, evaluated, max_expr_depth);
+            prove_remaining_capacity_image_precomputed(nodes, node_count, @evaluated[..], facts, fact_count, sum_term, limit_term)
         }
     }
 }
@@ -4441,44 +5206,22 @@ public machine prove_remaining_capacity_image(
     requires slot_count <= slots.length
     requires fact_count <= facts.length
 {
-    match sum_term < node_count && limit_term < node_count {
+    match node_count <= 128u64 {
         false -> proof_not_found(),
         true -> {
-            let sum_node: ArithTermNode = nodes[sum_term];
-            let is_add: bool = (sum_node.kind == TERM_MATH_ADD || sum_node.kind == TERM_EXACT_ADD) && sum_node.left_child < node_count && sum_node.right_child < node_count;
-            match is_add {
-                false -> proof_not_found(),
-                true -> {
-                    let first_try: ImageProofResult = remaining_capacity_scan_step(
-                        nodes,
-                        node_count,
-                        slots,
-                        slot_count,
-                        facts,
-                        fact_count,
-                        sum_node.left_child,
-                        sum_node.right_child,
-                        limit_term,
-                        0u64
-                    );
-                    match first_try.proved {
-                        true -> first_try,
-                        false ->
-                            remaining_capacity_scan_step(
-                                nodes,
-                                node_count,
-                                slots,
-                                slot_count,
-                                facts,
-                                fact_count,
-                                sum_node.right_child,
-                                sum_node.left_child,
-                                limit_term,
-                                0u64
-                            )
-                    }
-                }
-            }
+            mutable evaluated: [ExactInterval; 128];
+            prove_remaining_capacity_image_slice(
+                nodes,
+                node_count,
+                slots,
+                slot_count,
+                facts,
+                fact_count,
+                sum_term,
+                limit_term,
+                @mutable evaluated[..],
+                MAX_EXPR_DEPTH
+            )
         }
     }
 }
@@ -4487,8 +5230,7 @@ public machine prove_remaining_capacity_image(
 machine common_sum_order_holds(
     nodes: @[ArithTermNode],
     node_count: u64,
-    slots: @[ValueBoundSlot],
-    slot_count: u64,
+    evaluated: @[ExactInterval],
     facts: @[BoundFact],
     fact_count: u64,
     left_sum: u64,
@@ -4496,7 +5238,7 @@ machine common_sum_order_holds(
     require_strict: bool
 ) -> bool
     requires node_count <= nodes.length
-    requires slot_count <= slots.length
+    requires node_count <= evaluated.length
     requires fact_count <= facts.length
 {
     match left_sum < node_count && right_sum < node_count {
@@ -4509,44 +5251,40 @@ machine common_sum_order_holds(
             match both_adds {
                 false -> false,
                 true -> {
-                    let ll_eq_rl: bool = terms_structurally_equal(nodes, node_count, left_node.left_child, right_node.left_child) && direct_order_holds(
+                    let ll_eq_rl: bool = terms_structurally_equal(nodes, node_count, left_node.left_child, right_node.left_child) && direct_order_holds_precomputed(
                         nodes,
                         node_count,
-                        slots,
-                        slot_count,
+                        evaluated,
                         facts,
                         fact_count,
                         left_node.right_child,
                         right_node.right_child,
                         require_strict
                     );
-                    let ll_eq_rr: bool = terms_structurally_equal(nodes, node_count, left_node.left_child, right_node.right_child) && direct_order_holds(
+                    let ll_eq_rr: bool = terms_structurally_equal(nodes, node_count, left_node.left_child, right_node.right_child) && direct_order_holds_precomputed(
                         nodes,
                         node_count,
-                        slots,
-                        slot_count,
+                        evaluated,
                         facts,
                         fact_count,
                         left_node.right_child,
                         right_node.left_child,
                         require_strict
                     );
-                    let lr_eq_rl: bool = terms_structurally_equal(nodes, node_count, left_node.right_child, right_node.left_child) && direct_order_holds(
+                    let lr_eq_rl: bool = terms_structurally_equal(nodes, node_count, left_node.right_child, right_node.left_child) && direct_order_holds_precomputed(
                         nodes,
                         node_count,
-                        slots,
-                        slot_count,
+                        evaluated,
                         facts,
                         fact_count,
                         left_node.left_child,
                         right_node.right_child,
                         require_strict
                     );
-                    let lr_eq_rr: bool = terms_structurally_equal(nodes, node_count, left_node.right_child, right_node.right_child) && direct_order_holds(
+                    let lr_eq_rr: bool = terms_structurally_equal(nodes, node_count, left_node.right_child, right_node.right_child) && direct_order_holds_precomputed(
                         nodes,
                         node_count,
-                        slots,
-                        slot_count,
+                        evaluated,
                         facts,
                         fact_count,
                         left_node.left_child,
@@ -4607,8 +5345,7 @@ machine composed_numeric_limit_holds(
 machine composed_image_scan_step(
     nodes: @[ArithTermNode],
     node_count: u64,
-    slots: @[ValueBoundSlot],
-    slot_count: u64,
+    evaluated: @[ExactInterval],
     facts: @[BoundFact],
     fact_count: u64,
     sum_term: u64,
@@ -4617,7 +5354,7 @@ machine composed_image_scan_step(
     fact_index: u64
 ) -> ImageProofResult
     requires node_count <= nodes.length
-    requires slot_count <= slots.length
+    requires node_count <= evaluated.length
     requires fact_count <= facts.length
     requires fact_index <= fact_count
     terminates by fact_count - fact_index
@@ -4630,7 +5367,7 @@ machine composed_image_scan_step(
                 || fact.kind == FACT_LESS_THAN);
             let fact_is_strict: bool = fact.kind == FACT_MATH_LESS_THAN || fact.kind == FACT_LESS_THAN;
             match is_order && fact.left_term < node_count && fact.right_term < node_count {
-                false -> composed_image_scan_step(nodes, node_count, slots, slot_count, facts, fact_count, sum_term, limit_term, direction, fact_index + 1u64),
+                false -> composed_image_scan_step(nodes, node_count, evaluated, facts, fact_count, sum_term, limit_term, direction, fact_index + 1u64),
                 true -> {
                     let actual_sum: u64 = match direction == DIRECTION_UPPER {
                         true -> fact.left_term,
@@ -4641,14 +5378,13 @@ machine composed_image_scan_step(
                         false -> fact.left_term
                     };
                     let bridge_holds: bool = match direction == DIRECTION_UPPER {
-                        true -> common_sum_order_holds(nodes, node_count, slots, slot_count, facts, fact_count, sum_term, actual_sum, false),
-                        false -> common_sum_order_holds(nodes, node_count, slots, slot_count, facts, fact_count, actual_sum, sum_term, false)
+                        true -> common_sum_order_holds(nodes, node_count, evaluated, facts, fact_count, sum_term, actual_sum, false),
+                        false -> common_sum_order_holds(nodes, node_count, evaluated, facts, fact_count, actual_sum, sum_term, false)
                     };
                     let strict_bridge: bool = direction == DIRECTION_UPPER && common_sum_order_holds(
                         nodes,
                         node_count,
-                        slots,
-                        slot_count,
+                        evaluated,
                         facts,
                         fact_count,
                         sum_term,
@@ -4656,25 +5392,16 @@ machine composed_image_scan_step(
                         true
                     );
                     match bridge_holds {
-                        false ->
-                            composed_image_scan_step(
-                                nodes,
-                                node_count,
-                                slots,
-                                slot_count,
-                                facts,
-                                fact_count,
-                                sum_term,
-                                limit_term,
-                                direction,
-                                fact_index + 1u64
-                            ),
+                        false -> composed_image_scan_step(nodes, node_count, evaluated, facts, fact_count, sum_term, limit_term, direction, fact_index + 1u64),
                         true -> {
-                            let fact_limit_iv: ExactInterval = evaluate_term_interval(nodes, node_count, slots, slot_count, fact_limit);
-                            let target_limit_iv: ExactInterval = evaluate_term_interval(nodes, node_count, slots, slot_count, limit_term);
+                            let fact_limit_iv: ExactInterval = evaluated[fact_limit];
+                            let target_limit_iv: ExactInterval = match limit_term < node_count {
+                                true -> evaluated[limit_term],
+                                false -> interval_empty()
+                            };
                             let direct_limit_match: bool = match direction == DIRECTION_UPPER {
-                                true -> direct_order_holds(nodes, node_count, slots, slot_count, facts, fact_count, fact_limit, limit_term, false),
-                                false -> direct_order_holds(nodes, node_count, slots, slot_count, facts, fact_count, limit_term, fact_limit, false)
+                                true -> direct_order_holds_precomputed(nodes, node_count, evaluated, facts, fact_count, fact_limit, limit_term, false),
+                                false -> direct_order_holds_precomputed(nodes, node_count, evaluated, facts, fact_count, limit_term, fact_limit, false)
                             };
                             let numeric_limit_ok: bool = composed_numeric_limit_holds(fact_limit_iv, target_limit_iv, fact_is_strict, strict_bridge, direction);
                             match direct_limit_match || numeric_limit_ok {
@@ -4694,8 +5421,7 @@ machine composed_image_scan_step(
                                     composed_image_scan_step(
                                         nodes,
                                         node_count,
-                                        slots,
-                                        slot_count,
+                                        evaluated,
                                         facts,
                                         fact_count,
                                         sum_term,
@@ -4708,6 +5434,33 @@ machine composed_image_scan_step(
                     }
                 }
             }
+        }
+    }
+}
+
+// Unbounded slice entry for `mathematical_bounds.rs::mathematical_composed_image`.
+public machine prove_mathematical_composed_image_slice(
+    nodes: @[ArithTermNode],
+    node_count: u64,
+    slots: @[ValueBoundSlot],
+    slot_count: u64,
+    facts: @[BoundFact],
+    fact_count: u64,
+    sum_term: u64,
+    limit_term: u64,
+    direction: u8,
+    evaluated: @mutable [ExactInterval],
+    max_expr_depth: u64
+) -> ImageProofResult
+    requires node_count <= nodes.length
+    requires slot_count <= slots.length
+    requires fact_count <= facts.length
+{
+    match node_count <= evaluated.length {
+        false -> proof_not_found(),
+        true -> {
+            precompute_term_intervals_slice(nodes, node_count, slots, slot_count, evaluated, max_expr_depth);
+            composed_image_scan_step(nodes, node_count, @evaluated[..], facts, fact_count, sum_term, limit_term, direction, 0u64)
         }
     }
 }
@@ -4727,7 +5480,159 @@ public machine prove_mathematical_composed_image(
     requires slot_count <= slots.length
     requires fact_count <= facts.length
 {
-    composed_image_scan_step(nodes, node_count, slots, slot_count, facts, fact_count, sum_term, limit_term, direction, 0u64)
+    match node_count <= 128u64 {
+        false -> proof_not_found(),
+        true -> {
+            mutable evaluated: [ExactInterval; 128];
+            prove_mathematical_composed_image_slice(
+                nodes,
+                node_count,
+                slots,
+                slot_count,
+                facts,
+                fact_count,
+                sum_term,
+                limit_term,
+                direction,
+                @mutable evaluated[..],
+                MAX_EXPR_DEPTH
+            )
+        }
+    }
+}
+
+// Unbounded unified entry mirroring `arithmetic_images.rs::arithmetic_interval` +
+// `translation.rs::arithmetic`: precomputes term intervals once over caller-owned
+// scratch slices and reuses them across all five proof strategies in O(1) lookup time.
+public machine prove_arithmetic_interval_slice(
+    nodes: @[ArithTermNode],
+    node_count: u64,
+    slots: @[ValueBoundSlot],
+    slot_count: u64,
+    facts: @[BoundFact],
+    fact_count: u64,
+    left_term: u64,
+    right_term: u64,
+    evaluated: @mutable [ExactInterval],
+    closed_valid: @mutable [bool],
+    closed_values: @mutable [ExactInteger],
+    max_expr_depth: u64
+) -> ImageProofResult
+    requires node_count <= nodes.length
+    requires slot_count <= slots.length
+    requires fact_count <= facts.length
+{
+    match left_term < node_count && right_term < node_count {
+        false -> proof_not_found(),
+        true ->
+            // 1. Direct relation fact.
+            match fact_proves_order_step(nodes, node_count, facts, fact_count, left_term, right_term, false, 0u64) {
+                true -> ImageProofResult {
+                        proved: true,
+                        proof_kind: PROOF_KIND_MATH_RELATION,
+                        endpoint_valid: false,
+                        endpoint: exact_zero()
+                    },
+                false ->
+                    match node_count <= evaluated.length && node_count <= closed_valid.length && node_count <= closed_values.length {
+                        false -> proof_not_found(),
+                        true -> {
+                            precompute_term_intervals_slice(nodes, node_count, slots, slot_count, evaluated, max_expr_depth);
+                            let left_iv: ExactInterval = evaluated[left_term];
+                            let right_iv: ExactInterval = evaluated[right_term];
+                            match left_iv.valid && right_iv.valid && exact_less_or_equal(left_iv.upper, right_iv.lower) {
+                                true -> ImageProofResult {
+                                        proved: true,
+                                        proof_kind: PROOF_KIND_INTERVAL,
+                                        endpoint_valid: true,
+                                        endpoint: left_iv.upper
+                                    },
+                                false -> {
+                                    // 2. Correlated subtract (`0 <= a - b` from `b <= a`).
+                                    let right_node: ArithTermNode = nodes[right_term];
+                                    let correlated: ImageProofResult = match right_node.kind == TERM_MATH_SUB || right_node.kind == TERM_EXACT_SUB {
+                                        true -> {
+                                            precompute_closed_terms_slice(nodes, node_count, closed_valid, closed_values, max_expr_depth);
+                                            prove_correlated_subtract_precomputed(
+                                                nodes,
+                                                node_count,
+                                                @evaluated[..],
+                                                @closed_valid[..],
+                                                @closed_values[..],
+                                                facts,
+                                                fact_count,
+                                                left_term,
+                                                right_term
+                                            )
+                                        },
+                                        false -> proof_not_found()
+                                    };
+                                    match correlated.proved {
+                                        true -> correlated,
+                                        false -> {
+                                            // 3. Remaining capacity (`origin + offset <= limit` via `gap == end - origin`).
+                                            let capacity: ImageProofResult = prove_remaining_capacity_image_precomputed(
+                                                nodes,
+                                                node_count,
+                                                @evaluated[..],
+                                                facts,
+                                                fact_count,
+                                                left_term,
+                                                right_term
+                                            );
+                                            match capacity.proved {
+                                                true -> capacity,
+                                                false -> {
+                                                    // 4. Mathematical offset order (`base <= base + offset` / `base + offset <= base`).
+                                                    let offset_order: ImageProofResult = prove_mathematical_offset_order_precomputed(
+                                                        nodes,
+                                                        node_count,
+                                                        @evaluated[..],
+                                                        left_term,
+                                                        right_term
+                                                    );
+                                                    match offset_order.proved {
+                                                        true -> offset_order,
+                                                        false -> {
+                                                            // 5. Mathematical composed sum image (try upper on `left_term`, then lower on `right_term`).
+                                                            let composed_upper: ImageProofResult = composed_image_scan_step(
+                                                                nodes,
+                                                                node_count,
+                                                                @evaluated[..],
+                                                                facts,
+                                                                fact_count,
+                                                                left_term,
+                                                                right_term,
+                                                                DIRECTION_UPPER,
+                                                                0u64
+                                                            );
+                                                            match composed_upper.proved {
+                                                                true -> composed_upper,
+                                                                false ->
+                                                                    composed_image_scan_step(
+                                                                        nodes,
+                                                                        node_count,
+                                                                        @evaluated[..],
+                                                                        facts,
+                                                                        fact_count,
+                                                                        right_term,
+                                                                        left_term,
+                                                                        DIRECTION_LOWER,
+                                                                        0u64
+                                                                    )
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+    }
 }
 
 // Unified entry mirroring `arithmetic_images.rs::arithmetic_interval` + `translation.rs::arithmetic`:
@@ -4753,8 +5658,7 @@ public machine prove_arithmetic_interval(
 {
     match left_term < node_count && right_term < node_count {
         false -> proof_not_found(),
-        true -> {
-            // 1. Direct relation fact or interval image landing.
+        true ->
             match fact_proves_order_step(nodes, node_count, facts, fact_count, left_term, right_term, false, 0u64) {
                 true -> ImageProofResult {
                         proved: true,
@@ -4762,19 +5666,14 @@ public machine prove_arithmetic_interval(
                         endpoint_valid: false,
                         endpoint: exact_zero()
                     },
-                false -> {
-                    let left_iv: ExactInterval = evaluate_term_interval(nodes, node_count, slots, slot_count, left_term);
-                    let right_iv: ExactInterval = evaluate_term_interval(nodes, node_count, slots, slot_count, right_term);
-                    match left_iv.valid && right_iv.valid && exact_less_or_equal(left_iv.upper, right_iv.lower) {
-                        true -> ImageProofResult {
-                                proved: true,
-                                proof_kind: PROOF_KIND_INTERVAL,
-                                endpoint_valid: true,
-                                endpoint: left_iv.upper
-                            },
-                        false -> {
-                            // 2. Correlated subtract (`0 <= a - b` from `b <= a`).
-                            let correlated: ImageProofResult = prove_correlated_subtract(
+                false ->
+                    match node_count <= 128u64 {
+                        false -> proof_not_found(),
+                        true -> {
+                            mutable evaluated: [ExactInterval; 128];
+                            mutable closed_valid: [bool; 128];
+                            mutable closed_values: [ExactInteger; 128];
+                            prove_arithmetic_interval_slice(
                                 nodes,
                                 node_count,
                                 slots,
@@ -4782,74 +5681,14 @@ public machine prove_arithmetic_interval(
                                 facts,
                                 fact_count,
                                 left_term,
-                                right_term
-                            );
-                            match correlated.proved {
-                                true -> correlated,
-                                false -> {
-                                    // 3. Remaining capacity (`origin + offset <= limit` via `gap == end - origin`).
-                                    let capacity: ImageProofResult = prove_remaining_capacity_image(
-                                        nodes,
-                                        node_count,
-                                        slots,
-                                        slot_count,
-                                        facts,
-                                        fact_count,
-                                        left_term,
-                                        right_term
-                                    );
-                                    match capacity.proved {
-                                        true -> capacity,
-                                        false -> {
-                                            // 4. Mathematical offset order (`base <= base + offset` / `base + offset <= base`).
-                                            let offset_order: ImageProofResult = prove_mathematical_offset_order(
-                                                nodes,
-                                                node_count,
-                                                slots,
-                                                slot_count,
-                                                left_term,
-                                                right_term
-                                            );
-                                            match offset_order.proved {
-                                                true -> offset_order,
-                                                false -> {
-                                                    // 5. Mathematical composed sum image (try upper on `left_term`, then lower on `right_term`).
-                                                    let composed_upper: ImageProofResult = prove_mathematical_composed_image(
-                                                        nodes,
-                                                        node_count,
-                                                        slots,
-                                                        slot_count,
-                                                        facts,
-                                                        fact_count,
-                                                        left_term,
-                                                        right_term,
-                                                        DIRECTION_UPPER
-                                                    );
-                                                    match composed_upper.proved {
-                                                        true -> composed_upper,
-                                                        false ->
-                                                            prove_mathematical_composed_image(
-                                                                nodes,
-                                                                node_count,
-                                                                slots,
-                                                                slot_count,
-                                                                facts,
-                                                                fact_count,
-                                                                right_term,
-                                                                left_term,
-                                                                DIRECTION_LOWER
-                                                            )
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
+                                right_term,
+                                @mutable evaluated[..],
+                                @mutable closed_valid[..],
+                                @mutable closed_values[..],
+                                MAX_EXPR_DEPTH
+                            )
                         }
                     }
-                }
             }
-        }
     }
 }
