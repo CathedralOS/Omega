@@ -12,6 +12,7 @@ use semantic-records/scalars/expression_ops.omg;
 use semantic-records/storage/value_ids.omg;
 use semantic-records/scalars/value_operations.omg;
 use semantic-records/proofs/proof_terms_ops.omg;
+use semantic-records/proofs/propositions.omg as props_mod;
 
 public data PropositionsTestBufs {
     scalars_a: |scalar_terms|::FullScalarArena;
@@ -2276,4 +2277,240 @@ public machine test_proof_terms_ops_validate_visit_clone_ord_hash(
     bufs.props_b.nodes[0u64].child_len = 3u16;
     let oob_walk: |value_ids|::WalkResult = |value_ids|::prop_visit_value_ids(@bufs.props_b, @bufs.maths_a, @bufs.scalars_a, 0u16, @mutable bufs.walk_scratch);
     require_true(oob_walk.status == |value_ids|::WALK_STATUS_EXHAUSTED && !oob_walk.complete);
+}
+
+public machine test_propositions_unbounded_slices(
+    _bufs: @mutable PropositionsTestBufs
+)
+    satisfies SemanticRecordsPropositionsTests::run
+    crashes? Trap
+{
+    // 1. 40-node scalar chain (> 32 MAX_SCALAR_NODES): literal(1u64) + 39 ExactAdd steps => value 40!
+    let u64_ty: |integer_types|::IntegerType = |integer_types|::int_type_new(|integer_carrier|::SIGN_UNSIGNED, 64u16).value;
+    let u64_st: |scalars|::ScalarTypeDesc = |props_mod|::scalar_type_from_int(u64_ty);
+    mutable snodes: [|props_mod|::ScalarNode; 40] = zero_value::<[|props_mod|::ScalarNode; 40]>();
+    init_scalar_add_chain_40(@mutable snodes[..], u64_ty, u64_st, 0u64);
+
+    require_true(|props_mod|::scalar_arena_validate_slice(@snodes[..], 40u64) == |props_mod|::PROP_OK);
+
+    mutable out_ints: [|props_mod|::OptTypedInt; 40] = zero_value::<[|props_mod|::OptTypedInt; 40]>();
+    mutable out_bools: [|props_mod|::OptBool; 40] = zero_value::<[|props_mod|::OptBool; 40]>();
+    require_true(|props_mod|::scalar_arena_eval_all_into(@snodes[..], @mutable out_ints[..], @mutable out_bools[..]));
+    require_true(out_ints[39u64].some && !out_ints[39u64].value.is_signed && out_ints[39u64].value.unsigned_val == 40u64);
+
+    // Undersized eval output fails closed!
+    mutable short_ints: [|props_mod|::OptTypedInt; 16] = zero_value::<[|props_mod|::OptTypedInt; 16]>();
+    require_true(!|props_mod|::scalar_arena_eval_all_into(@snodes[..], @mutable short_ints[..], @mutable out_bools[..]));
+
+    // 2. 24-entry value & place context (> 16 MAX_CTX_VALUES / MAX_CTX_PLACES):
+    mutable ctx_vals: [|props_mod|::CtxValueEntry; 24] = zero_value::<[|props_mod|::CtxValueEntry; 24]>();
+    mutable ctx_vlen: u64 = 0u64;
+    mutable ctx_places: [|props_mod|::CtxPlaceEntry; 24] = zero_value::<[|props_mod|::CtxPlaceEntry; 24]>();
+    mutable ctx_plen: u64 = 0u64;
+    fill_ctx_24(@mutable ctx_vals[..], @mutable ctx_vlen, @mutable ctx_places[..], @mutable ctx_plen, u64_st, 0u64);
+    require_true(ctx_vlen == 24u64 && ctx_plen == 24u64);
+    // Overflow 25th entry fails closed with PROP_ERR_OUT_OF_BOUNDS; conflicting type fails with PROP_ERR_CONFLICTING_VALUE:
+    require_true(|props_mod|::prop_context_insert_value_into(@mutable ctx_vals[..], @mutable ctx_vlen, 999u64, u64_st) == |props_mod|::PROP_ERR_OUT_OF_BOUNDS);
+    require_true(|props_mod|::prop_context_insert_value_into(@mutable ctx_vals[..], @mutable ctx_vlen, 100u64, |props_mod|::scalar_type_bool()) == |props_mod|::PROP_ERR_CONFLICTING_VALUE);
+
+    mutable vnode: [|props_mod|::ScalarNode; 2] = zero_value::<[|props_mod|::ScalarNode; 2]>();
+    vnode[0u64].kind = |props_mod|::ST_VALUE;
+    vnode[0u64].value_id = 123u64;
+    vnode[0u64].scalar_type = u64_st;
+    vnode[1u64].kind = |props_mod|::ST_STRUCTURAL_READ;
+    vnode[1u64].root_place = 223u64;
+    vnode[1u64].scalar_type = u64_st;
+    require_true(|props_mod|::prop_context_check_scalar_slice(@ctx_vals[..], @ctx_places[..], @vnode[..], 0u64) == |props_mod|::PROP_OK);
+    require_true(|props_mod|::prop_context_check_scalar_slice(@ctx_vals[..], @ctx_places[..], @vnode[..], 1u64) == |props_mod|::PROP_OK);
+
+    // 3. 72-atom wide reversed Conjunction (> 32 MAX_PROP_NODES, > 32 MAX_PROP_CHILDREN, > 64 matched_right_mask!):
+    // Nodes 0..70: 70 distinct Atom propositions (atom_id = 1000..1070)
+    // Node 70: Conjunction(0, 1, ..., 69)  children[0..70]
+    // Node 71: Conjunction(69, 68, ..., 0) children[70..140]
+    // Node 72: Conjunction(69, 68, ..., 1, 1) (missing atom 0 -> NOT commutative-equal!)
+    mutable pnodes: [|props_mod|::PropNode; 73] = zero_value::<[|props_mod|::PropNode; 73]>();
+    mutable pchildren: [u16; 210] = zero_value::<[u16; 210]>();
+    init_wide_props_70(@mutable pnodes[..], @mutable pchildren[..], 0u64);
+    pnodes[70u64] = |props_mod|::PropNode {
+        kind: |props_mod|::PROP_CONJUNCTION,
+        atom_id: 0u64,
+        binder_place: 0u64,
+        left: 0u16,
+        right: 0u16,
+        child_start: 0u16,
+        child_len: 70u16
+    };
+    pnodes[71u64] = |props_mod|::PropNode {
+        kind: |props_mod|::PROP_CONJUNCTION,
+        atom_id: 0u64,
+        binder_place: 0u64,
+        left: 0u16,
+        right: 0u16,
+        child_start: 70u16,
+        child_len: 70u16
+    };
+    pnodes[72u64] = |props_mod|::PropNode {
+        kind: |props_mod|::PROP_CONJUNCTION,
+        atom_id: 0u64,
+        binder_place: 0u64,
+        left: 0u16,
+        right: 0u16,
+        child_start: 140u16,
+        child_len: 70u16
+    };
+    pchildren[209u64] = 1u16;
+
+    require_true(|props_mod|::prop_node_validate_slice(@pnodes[..], @pchildren[..], @snodes[..], 70u64) == |props_mod|::PROP_OK);
+    require_true(|props_mod|::prop_node_validate_slice(@pnodes[..], @pchildren[..], @snodes[..], 71u64) == |props_mod|::PROP_OK);
+
+    mutable frames: [|props_mod|::CommFrame; 8] = zero_value::<[|props_mod|::CommFrame; 8]>();
+    mutable lstack: [u16; 80] = zero_value::<[u16; 80]>();
+    mutable rstack: [u16; 80] = zero_value::<[u16; 80]>();
+    require_true(|props_mod|::prop_same_commutative_into(
+        @pnodes[..],
+        @pchildren[..],
+        70u64,
+        71u64,
+        @mutable frames[..],
+        @mutable lstack[..],
+        @mutable rstack[..],
+        20000u64
+    ));
+    require_true(!|props_mod|::prop_same_commutative_into(
+        @pnodes[..],
+        @pchildren[..],
+        70u64,
+        72u64,
+        @mutable frames[..],
+        @mutable lstack[..],
+        @mutable rstack[..],
+        20000u64
+    ));
+    // Structural equality over 70 children (> 64 stack cap) succeeds with 80-entry stack, fails closed with 16-entry stack:
+    require_true(|props_mod|::prop_same_structural_into(@pnodes[..], @pchildren[..], 70u64, 70u64, @mutable lstack[..], @mutable rstack[..], 2048u64));
+    require_true(!|props_mod|::prop_same_structural_into(@pnodes[..], @pchildren[..], 70u64, 71u64, @mutable lstack[..], @mutable rstack[..], 2048u64));
+    mutable tiny_l: [u16; 16] = zero_value::<[u16; 16]>();
+    mutable tiny_r: [u16; 16] = zero_value::<[u16; 16]>();
+    // Two distinct nodes with identical 70-child lists fail closed when structural stack is undersized (16 < 70):
+    mutable pnodes_dup: [|props_mod|::PropNode; 72] = zero_value::<[|props_mod|::PropNode; 72]>();
+    copy_71_props(@pnodes[..], @mutable pnodes_dup[..], 0u64);
+    pnodes_dup[71u64] = pnodes[70u64];
+    require_true(|props_mod|::prop_same_structural_into(@pnodes_dup[..], @pchildren[..], 70u64, 71u64, @mutable lstack[..], @mutable rstack[..], 2048u64));
+    require_true(!|props_mod|::prop_same_structural_into(@pnodes_dup[..], @pchildren[..], 70u64, 71u64, @mutable tiny_l[..], @mutable tiny_r[..], 2048u64));
+
+    machine init_scalar_add_chain_40(
+        out: @mutable [|props_mod|::ScalarNode],
+        ty: |integer_types|::IntegerType,
+        st: |scalars|::ScalarTypeDesc,
+        i: u64
+    )
+        requires out.length >= 40u64 && i <= 40u64
+        terminates by 40u64 - i
+    {
+        transition i < 40u64 {
+            true -> {
+                match i == 0u64 {
+                    true -> {
+                        out[0u64] = |props_mod|::ScalarNode {
+                            int_val: |integer_types|::int_val_u(1u64),
+                            int_type: ty,
+                            target_type: ty,
+                            scalar_type: st,
+                            value_id: 0u64,
+                            root_place: 0u64,
+                            left: 0u16,
+                            right: 0u16,
+                            kind: |props_mod|::ST_INTEGER,
+                            bool_val: false,
+                            has_index: false
+                        };
+                    },
+                    false -> {
+                        out[i] = |props_mod|::ScalarNode {
+                            int_val: |integer_types|::int_val_u(0u64),
+                            int_type: ty,
+                            target_type: ty,
+                            scalar_type: st,
+                            value_id: 0u64,
+                            root_place: 0u64,
+                            left: (i - 1u64) as u16,
+                            right: 0u16,
+                            kind: |props_mod|::ST_INT_EXACT_ADD,
+                            bool_val: false,
+                            has_index: false
+                        };
+                    }
+                };
+                init_scalar_add_chain_40(out, ty, st, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine fill_ctx_24(
+        vals: @mutable [|props_mod|::CtxValueEntry],
+        vlen: @mutable u64,
+        places: @mutable [|props_mod|::CtxPlaceEntry],
+        plen: @mutable u64,
+        st: |scalars|::ScalarTypeDesc,
+        i: u64
+    )
+        requires i <= 24u64
+        crashes? Trap
+        terminates by 24u64 - i
+    {
+        transition i < 24u64 {
+            true -> {
+                require_true(|props_mod|::prop_context_insert_value_into(vals, vlen, 100u64 + i, st) == |props_mod|::PROP_OK);
+                require_true(|props_mod|::prop_context_insert_place_into(places, plen, 200u64 + i, 1u8) == |props_mod|::PROP_OK);
+                fill_ctx_24(vals, vlen, places, plen, st, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine init_wide_props_70(
+        pnodes: @mutable [|props_mod|::PropNode],
+        pchildren: @mutable [u16],
+        i: u64
+    )
+        requires pnodes.length >= 70u64 && pchildren.length >= 210u64 && i <= 70u64
+        terminates by 70u64 - i
+    {
+        transition i < 70u64 {
+            true -> {
+                pnodes[i] = |props_mod|::PropNode {
+                    kind: |props_mod|::PROP_ATOM,
+                    atom_id: 1000u64 + i,
+                    binder_place: 0u64,
+                    left: 0u16,
+                    right: 0u16,
+                    child_start: 0u16,
+                    child_len: 0u16
+                };
+                pchildren[i] = i as u16;
+                pchildren[70u64 + i] = (69u64 - i) as u16;
+                pchildren[140u64 + i] = (69u64 - i) as u16;
+                init_wide_props_70(pnodes, pchildren, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine copy_71_props(
+        src: @[|props_mod|::PropNode],
+        dst: @mutable [|props_mod|::PropNode],
+        i: u64
+    )
+        requires src.length >= 71u64 && dst.length >= 71u64 && i <= 71u64
+        terminates by 71u64 - i
+    {
+        transition i < 71u64 {
+            true -> {
+                dst[i] = src[i];
+                copy_71_props(src, dst, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
 }

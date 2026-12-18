@@ -246,43 +246,46 @@ public machine scalar_node_type(
     }
 }
 
-// Validate a single scalar node assuming all operands `op < idx` are already valid.
-public machine scalar_node_validate_at(
-    arena: @ScalarArena,
+// Validate a single scalar node in an arbitrary-length slice assuming all operands `op < idx` are already valid.
+public machine scalar_node_validate_slice(
+    nodes: @[ScalarNode],
     idx: u64
-) -> u8
-    requires idx < MAX_SCALAR_NODES
-{
-    let ty: |sc|::ScalarTypeDesc = scalar_node_type(@arena.nodes[idx]);
-    match ty.kind == |sc|::SCALAR_TYPE_CALLABLE {
-        true -> PROP_ERR_OPAQUE_CALLABLE,
-        false ->
-            match |sc|::scalar_type_is_valid(ty) {
-                false -> PROP_ERR_TYPE_MISMATCH,
-                true -> check_kind(arena, idx)
+) -> u8 {
+    match idx < nodes.length {
+        false -> PROP_ERR_OUT_OF_BOUNDS,
+        true -> {
+            let ty: |sc|::ScalarTypeDesc = scalar_node_type(@nodes[idx]);
+            match ty.kind == |sc|::SCALAR_TYPE_CALLABLE {
+                true -> PROP_ERR_OPAQUE_CALLABLE,
+                false ->
+                    match |sc|::scalar_type_is_valid(ty) {
+                        false -> PROP_ERR_TYPE_MISMATCH,
+                        true -> check_kind(nodes, idx)
+                    }
             }
+        }
     }
 
     machine check_kind(
-        arena: @ScalarArena,
+        nodes: @[ScalarNode],
         idx: u64
     ) -> u8
-        requires idx < MAX_SCALAR_NODES
+        requires idx < nodes.length
     {
-        let k: u8 = arena.nodes[idx].kind;
-        let l: u64 = arena.nodes[idx].left as u64;
-        let r: u64 = arena.nodes[idx].right as u64;
+        let k: u8 = nodes[idx].kind;
+        let l: u64 = nodes[idx].left as u64;
+        let r: u64 = nodes[idx].right as u64;
         match k {
             0u8 -> PROP_OK,
             2u8 -> PROP_OK,
             15u8 ->
-                match arena.nodes[idx].scalar_type.kind == |sc|::SCALAR_TYPE_IEEE_FLOAT && (arena.nodes[idx].scalar_type.float_format == |sc|::IEEE_FMT_BINARY32
-                        || arena.nodes[idx].scalar_type.float_format == |sc|::IEEE_FMT_BINARY64) {
+                match nodes[idx].scalar_type.kind == |sc|::SCALAR_TYPE_IEEE_FLOAT && (nodes[idx].scalar_type.float_format == |sc|::IEEE_FMT_BINARY32
+                        || nodes[idx].scalar_type.float_format == |sc|::IEEE_FMT_BINARY64) {
                     true -> PROP_OK,
                     _ -> PROP_ERR_TYPE_MISMATCH
                 },
             1u8 ->
-                match |it|::int_type_admits_val(arena.nodes[idx].int_type, arena.nodes[idx].int_val) {
+                match |it|::int_type_admits_val(nodes[idx].int_type, nodes[idx].int_val) {
                     true -> PROP_OK,
                     _ -> PROP_ERR_LITERAL_OUTSIDE_TYPE
                 },
@@ -290,7 +293,7 @@ public machine scalar_node_validate_at(
                 match l < idx {
                     false -> PROP_ERR_OUT_OF_BOUNDS,
                     true ->
-                        match scalar_node_type(@arena.nodes[l]).kind == |sc|::SCALAR_TYPE_BOOLEAN {
+                        match scalar_node_type(@nodes[l]).kind == |sc|::SCALAR_TYPE_BOOLEAN {
                             true -> PROP_OK,
                             _ -> PROP_ERR_TYPE_MISMATCH
                         }
@@ -299,28 +302,28 @@ public machine scalar_node_validate_at(
                 match l < idx && r < idx {
                     false -> PROP_ERR_OUT_OF_BOUNDS,
                     true ->
-                        match scalar_node_type(@arena.nodes[l]).kind == |sc|::SCALAR_TYPE_BOOLEAN && scalar_node_type(@arena.nodes[r]).kind == |sc|::SCALAR_TYPE_BOOLEAN {
+                        match scalar_node_type(@nodes[l]).kind == |sc|::SCALAR_TYPE_BOOLEAN && scalar_node_type(@nodes[r]).kind == |sc|::SCALAR_TYPE_BOOLEAN {
                             true -> PROP_OK,
                             _ -> PROP_ERR_TYPE_MISMATCH
                         }
                 },
-            5u8 -> check_same_int(arena, arena.nodes[idx].int_type, l, r, idx),
-            6u8 -> check_same_int(arena, arena.nodes[idx].int_type, l, r, idx),
-            7u8 -> check_same_int(arena, arena.nodes[idx].int_type, l, r, idx),
-            8u8 -> check_exact_add(arena, arena.nodes[idx].int_type, l, r, idx),
-            9u8 -> check_word_pair(arena, arena.nodes[idx].int_type, l, r, idx),
-            10u8 -> check_word_pair(arena, arena.nodes[idx].int_type, l, r, idx),
-            11u8 -> check_word_not(arena, arena.nodes[idx].int_type, l, idx),
-            12u8 -> check_widen(arena, arena.nodes[idx].int_type, arena.nodes[idx].target_type, l, idx),
-            13u8 -> check_exact_cast(arena, arena.nodes[idx].int_type, arena.nodes[idx].target_type, l, idx),
-            14u8 -> check_sread(arena, idx, l),
+            5u8 -> check_same_int(nodes, nodes[idx].int_type, l, r, idx),
+            6u8 -> check_same_int(nodes, nodes[idx].int_type, l, r, idx),
+            7u8 -> check_same_int(nodes, nodes[idx].int_type, l, r, idx),
+            8u8 -> check_exact_add(nodes, nodes[idx].int_type, l, r, idx),
+            9u8 -> check_word_pair(nodes, nodes[idx].int_type, l, r, idx),
+            10u8 -> check_word_pair(nodes, nodes[idx].int_type, l, r, idx),
+            11u8 -> check_word_not(nodes, nodes[idx].int_type, l, idx),
+            12u8 -> check_widen(nodes, nodes[idx].int_type, nodes[idx].target_type, l, idx),
+            13u8 -> check_exact_cast(nodes, nodes[idx].int_type, nodes[idx].target_type, l, idx),
+            14u8 -> check_sread(nodes, idx, l),
             16u8 ->
                 match l < idx {
                     false -> PROP_ERR_OUT_OF_BOUNDS,
                     true -> {
-                        let fmt: u8 = arena.nodes[idx].scalar_type.float_format;
+                        let fmt: u8 = nodes[idx].scalar_type.float_format;
                         match (fmt == |sc|::IEEE_FMT_BINARY32 || fmt == |sc|::IEEE_FMT_BINARY64) && scalar_type_eq(
-                                scalar_node_type(@arena.nodes[l]),
+                                scalar_node_type(@nodes[l]),
                                 scalar_type_float(fmt)
                             ) {
                             true -> PROP_OK,
@@ -333,19 +336,19 @@ public machine scalar_node_validate_at(
     }
 
     machine check_same_int(
-        arena: @ScalarArena,
+        nodes: @[ScalarNode],
         it_ty: |it|::IntegerType,
         l: u64,
         r: u64,
         idx: u64
     ) -> u8
-        requires idx < MAX_SCALAR_NODES
+        requires idx < nodes.length
     {
         match l < idx && r < idx {
             false -> PROP_ERR_OUT_OF_BOUNDS,
             true -> {
                 let exp: |sc|::ScalarTypeDesc = scalar_type_from_int(it_ty);
-                match scalar_type_eq(scalar_node_type(@arena.nodes[l]), exp) && scalar_type_eq(scalar_node_type(@arena.nodes[r]), exp) {
+                match scalar_type_eq(scalar_node_type(@nodes[l]), exp) && scalar_type_eq(scalar_node_type(@nodes[r]), exp) {
                     true -> PROP_OK,
                     _ -> PROP_ERR_TYPE_MISMATCH
                 }
@@ -354,19 +357,19 @@ public machine scalar_node_validate_at(
     }
 
     machine check_exact_add(
-        arena: @ScalarArena,
+        nodes: @[ScalarNode],
         res_ty: |it|::IntegerType,
         l: u64,
         r: u64,
         idx: u64
     ) -> u8
-        requires idx < MAX_SCALAR_NODES
+        requires idx < nodes.length
     {
         match l < idx && r < idx {
             false -> PROP_ERR_OUT_OF_BOUNDS,
             true -> {
-                let lt: |sc|::ScalarTypeDesc = scalar_node_type(@arena.nodes[l]);
-                let rt: |sc|::ScalarTypeDesc = scalar_node_type(@arena.nodes[r]);
+                let lt: |sc|::ScalarTypeDesc = scalar_node_type(@nodes[l]);
+                let rt: |sc|::ScalarTypeDesc = scalar_node_type(@nodes[r]);
                 let exp: |sc|::ScalarTypeDesc = scalar_type_from_int(res_ty);
                 let cnt: |sc|::ScalarTypeDesc = scalar_type_from_int(|it|::int_type_width_binder());
                 match |it|::int_type_is_address(res_ty) {
@@ -386,27 +389,27 @@ public machine scalar_node_validate_at(
     }
 
     machine check_word_pair(
-        arena: @ScalarArena,
+        nodes: @[ScalarNode],
         it_ty: |it|::IntegerType,
         l: u64,
         r: u64,
         idx: u64
     ) -> u8
-        requires idx < MAX_SCALAR_NODES
+        requires idx < nodes.length
     {
         match |it|::int_type_is_unbounded(it_ty) || |it|::int_type_is_address(it_ty) {
             true -> PROP_ERR_WORD_REQUIRES_WIDTH,
-            false -> check_same_int(arena, it_ty, l, r, idx)
+            false -> check_same_int(nodes, it_ty, l, r, idx)
         }
     }
 
     machine check_word_not(
-        arena: @ScalarArena,
+        nodes: @[ScalarNode],
         it_ty: |it|::IntegerType,
         l: u64,
         idx: u64
     ) -> u8
-        requires idx < MAX_SCALAR_NODES
+        requires idx < nodes.length
     {
         match |it|::int_type_is_unbounded(it_ty) {
             true -> PROP_ERR_WORD_REQUIRES_WIDTH,
@@ -414,7 +417,7 @@ public machine scalar_node_validate_at(
                 match l < idx {
                     false -> PROP_ERR_OUT_OF_BOUNDS,
                     true ->
-                        match scalar_type_eq(scalar_node_type(@arena.nodes[l]), scalar_type_from_int(it_ty)) {
+                        match scalar_type_eq(scalar_node_type(@nodes[l]), scalar_type_from_int(it_ty)) {
                             true -> PROP_OK,
                             _ -> PROP_ERR_TYPE_MISMATCH
                         }
@@ -423,18 +426,18 @@ public machine scalar_node_validate_at(
     }
 
     machine check_widen(
-        arena: @ScalarArena,
+        nodes: @[ScalarNode],
         src: |it|::IntegerType,
         dst: |it|::IntegerType,
         l: u64,
         idx: u64
     ) -> u8
-        requires idx < MAX_SCALAR_NODES
+        requires idx < nodes.length
     {
         match l < idx {
             false -> PROP_ERR_OUT_OF_BOUNDS,
             true ->
-                match |it|::int_type_can_widen_to(src, dst) && scalar_type_eq(scalar_node_type(@arena.nodes[l]), scalar_type_from_int(src)) {
+                match |it|::int_type_can_widen_to(src, dst) && scalar_type_eq(scalar_node_type(@nodes[l]), scalar_type_from_int(src)) {
                     true -> PROP_OK,
                     _ -> PROP_ERR_INVALID_CAST_OR_WIDEN
                 }
@@ -442,18 +445,18 @@ public machine scalar_node_validate_at(
     }
 
     machine check_exact_cast(
-        arena: @ScalarArena,
+        nodes: @[ScalarNode],
         src: |it|::IntegerType,
         dst: |it|::IntegerType,
         l: u64,
         idx: u64
     ) -> u8
-        requires idx < MAX_SCALAR_NODES
+        requires idx < nodes.length
     {
         match l < idx {
             false -> PROP_ERR_OUT_OF_BOUNDS,
             true ->
-                match |it|::int_type_can_exact_cast_to(src, dst) && scalar_type_eq(scalar_node_type(@arena.nodes[l]), scalar_type_from_int(src)) {
+                match |it|::int_type_can_exact_cast_to(src, dst) && scalar_type_eq(scalar_node_type(@nodes[l]), scalar_type_from_int(src)) {
                     true -> PROP_OK,
                     _ -> PROP_ERR_INVALID_CAST_OR_WIDEN
                 }
@@ -461,25 +464,66 @@ public machine scalar_node_validate_at(
     }
 
     machine check_sread(
-        arena: @ScalarArena,
+        nodes: @[ScalarNode],
         idx: u64,
         l: u64
     ) -> u8
-        requires idx < MAX_SCALAR_NODES
+        requires idx < nodes.length
     {
-        match !arena.nodes[idx].has_index {
+        match !nodes[idx].has_index {
             true -> PROP_OK,
             false ->
                 match l < idx {
                     false -> PROP_ERR_OUT_OF_BOUNDS,
                     true -> {
-                        let d: |sc|::ScalarTypeDesc = scalar_node_type(@arena.nodes[l]);
+                        let d: |sc|::ScalarTypeDesc = scalar_node_type(@nodes[l]);
                         match d.kind == |sc|::SCALAR_TYPE_INTEGER && d.int_carrier != |sc|::INT_CARRIER_ADDRESS {
                             true -> PROP_OK,
                             _ -> PROP_ERR_STRUCTURAL_READ_INDEX
                         }
                     }
                 }
+        }
+    }
+}
+
+// Validate a single scalar node assuming all operands `op < idx` are already valid.
+public machine scalar_node_validate_at(
+    arena: @ScalarArena,
+    idx: u64
+) -> u8
+    requires idx < MAX_SCALAR_NODES
+{
+    scalar_node_validate_slice(@arena.nodes[..], idx)
+}
+
+// Single-pass bottom-up O(N) DAG validator over an arbitrary-length scalar node slice.
+public machine scalar_arena_validate_slice(
+    nodes: @[ScalarNode],
+    limit: u64
+) -> u8 {
+    match limit > nodes.length {
+        true -> PROP_ERR_OUT_OF_BOUNDS,
+        false -> scan(nodes, 0u64, limit)
+    }
+
+    machine scan(
+        nodes: @[ScalarNode],
+        node_index: u64,
+        limit: u64
+    ) -> u8
+        requires node_index <= limit && limit <= nodes.length
+        terminates by limit - node_index
+    {
+        transition node_index < limit {
+            false -> PROP_OK,
+            true -> {
+                let r: u8 = scalar_node_validate_slice(nodes, node_index);
+                match r != PROP_OK {
+                    true -> r,
+                    false -> scan(nodes, node_index + 1u64, limit)
+                }
+            }
         }
     }
 }
@@ -491,40 +535,24 @@ public machine scalar_arena_validate_prefix(
 ) -> u8 {
     match limit > arena.len || limit > MAX_SCALAR_NODES {
         true -> PROP_ERR_OUT_OF_BOUNDS,
-        false -> scan(arena, 0u64, limit)
-    }
-
-    machine scan(
-        arena: @ScalarArena,
-        node_index: u64,
-        limit: u64
-    ) -> u8
-        requires node_index <= limit && limit <= MAX_SCALAR_NODES
-        terminates by limit - node_index
-    {
-        transition node_index < limit {
-            false -> PROP_OK,
-            true -> {
-                let r: u8 = scalar_node_validate_at(arena, node_index);
-                match r != PROP_OK {
-                    true -> r,
-                    false -> scan(arena, node_index + 1u64, limit)
-                }
-            }
-        }
+        false -> scalar_arena_validate_slice(@arena.nodes[..], limit)
     }
 }
 
-// Single-pass bottom-up O(N) closed-term evaluator for both integer and boolean queries.
-public machine scalar_arena_eval_all(
-    arena: @ScalarArena,
-    out: @mutable ScalarEvalTable
-) {
-    let limit: u64 = match arena.len <= MAX_SCALAR_NODES {
-        true -> arena.len,
-        _ -> MAX_SCALAR_NODES
-    };
-    scan(arena, out, 0u64, limit)
+// Single-pass bottom-up O(N) closed-term evaluator over arbitrary-length caller slices.
+// Returns `false` (fail-closed) if `out_ints` or `out_bools` is shorter than `nodes`.
+public machine scalar_arena_eval_all_into(
+    nodes: @[ScalarNode],
+    out_ints: @mutable [OptTypedInt],
+    out_bools: @mutable [OptBool]
+) -> bool {
+    match out_ints.length < nodes.length || out_bools.length < nodes.length {
+        true -> false,
+        false -> {
+            scan(nodes, out_ints, out_bools, 0u64, nodes.length);
+            true
+        }
+    }
 
     machine none_int(
     ) -> OptTypedInt {
@@ -541,76 +569,77 @@ public machine scalar_arena_eval_all(
     }
 
     machine scan(
-        arena: @ScalarArena,
-        out: @mutable ScalarEvalTable,
+        nodes: @[ScalarNode],
+        out_ints: @mutable [OptTypedInt],
+        out_bools: @mutable [OptBool],
         node_index: u64,
         limit: u64
     )
-        requires node_index <= limit && limit <= MAX_SCALAR_NODES
+        requires node_index <= limit && limit <= nodes.length && limit <= out_ints.length && limit <= out_bools.length
         terminates by limit - node_index
     {
         transition node_index < limit {
-            false -> done(),
+            false -> {},
             true -> {
-                out.ints[node_index] = eval_int_at(arena, out, node_index);
-                out.bools[node_index] = eval_bool_at(arena, out, node_index);
-                scan(arena, out, node_index + 1u64, limit)
+                let iv: OptTypedInt = eval_int_at(nodes, @out_ints[..], node_index);
+                out_ints[node_index] = iv;
+                let bv: OptBool = eval_bool_at(nodes, @out_ints[..], @out_bools[..], node_index);
+                out_bools[node_index] = bv;
+                scan(nodes, out_ints, out_bools, node_index + 1u64, limit)
             }
-        }
-        machine done() {
         }
     }
 
     machine eval_int_at(
-        arena: @ScalarArena,
-        out: @mutable ScalarEvalTable,
+        nodes: @[ScalarNode],
+        out_ints: @[OptTypedInt],
         i: u64
     ) -> OptTypedInt
-        requires i < MAX_SCALAR_NODES
+        requires i < nodes.length && i <= out_ints.length
     {
-        let k: u8 = arena.nodes[i].kind;
-        let l: u64 = arena.nodes[i].left as u64;
-        let r: u64 = arena.nodes[i].right as u64;
+        let k: u8 = nodes[i].kind;
+        let l: u64 = nodes[i].left as u64;
+        let r: u64 = nodes[i].right as u64;
         match k {
             1u8 -> OptTypedInt {
                     some: true,
-                    int_type: arena.nodes[i].int_type,
-                    value: arena.nodes[i].int_val
+                    int_type: nodes[i].int_type,
+                    value: nodes[i].int_val
                 },
-            8u8 -> eval_bin_int(arena, out, i, 8u8, l, r),
-            9u8 -> eval_bin_int(arena, out, i, 9u8, l, r),
-            10u8 -> eval_bin_int(arena, out, i, 10u8, l, r),
-            11u8 -> eval_un_int(arena, out, i, 11u8, l),
-            12u8 -> eval_un_int(arena, out, i, 12u8, l),
-            13u8 -> eval_un_int(arena, out, i, 13u8, l),
+            8u8 -> eval_bin_int(nodes, out_ints, i, 8u8, l, r),
+            9u8 -> eval_bin_int(nodes, out_ints, i, 9u8, l, r),
+            10u8 -> eval_bin_int(nodes, out_ints, i, 10u8, l, r),
+            11u8 -> eval_un_int(nodes, out_ints, i, 11u8, l),
+            12u8 -> eval_un_int(nodes, out_ints, i, 12u8, l),
+            13u8 -> eval_un_int(nodes, out_ints, i, 13u8, l),
             _ -> none_int()
         }
     }
 
     machine eval_un_int(
-        arena: @ScalarArena,
-        out: @mutable ScalarEvalTable,
+        nodes: @[ScalarNode],
+        out_ints: @[OptTypedInt],
         i: u64,
         k: u8,
         l: u64
     ) -> OptTypedInt
-        requires i < MAX_SCALAR_NODES
+        requires i < nodes.length && i <= out_ints.length
     {
         match l < i {
             false -> none_int(),
             true -> {
-                let op: OptTypedInt = out.ints[l];
-                match op.some && |it|::int_type_eq(op.int_type, arena.nodes[i].int_type) {
+                let op: OptTypedInt = out_ints[l];
+                match op.some && |it|::int_type_eq(op.int_type, nodes[i].int_type) {
                     false -> none_int(),
                     true -> {
                         let res: |it|::OptIntegerVal = match k {
-                            11u8 -> |it|::int_type_bitwise_not(arena.nodes[i].int_type, op.value),
-                            12u8 -> |it|::int_type_widen_val(arena.nodes[i].int_type, arena.nodes[i].target_type, op.value),
-                            _ -> |it|::int_type_exact_cast_val(arena.nodes[i].int_type, arena.nodes[i].target_type, op.value)
+                            11u8 -> |it|::int_type_bitwise_not(nodes[i].int_type, op.value),
+                            12u8 -> |it|::int_type_widen_val(nodes[i].int_type, nodes[i].target_type, op.value),
+                            _ -> |it|::int_type_exact_cast_val(nodes[i].int_type, nodes[i].target_type, op.value)
                         };
                         let out_ty: |it|::IntegerType = match k == 11u8 {
-                            true -> arena.nodes[i].int_type,
-                            _ -> arena.nodes[i].target_type
+                            true -> nodes[i].int_type,
+                            _ -> nodes[i].target_type
                         };
                         match res.some {
                             true -> OptTypedInt { some: true, int_type: out_ty, value: res.value },
@@ -623,34 +652,30 @@ public machine scalar_arena_eval_all(
     }
 
     machine eval_bin_int(
-        arena: @ScalarArena,
-        out: @mutable ScalarEvalTable,
+        nodes: @[ScalarNode],
+        out_ints: @[OptTypedInt],
         i: u64,
         k: u8,
         l: u64,
         r: u64
     ) -> OptTypedInt
-        requires i < MAX_SCALAR_NODES
+        requires i < nodes.length && i <= out_ints.length
     {
         match l < i && r < i {
             false -> none_int(),
             true -> {
-                let lv: OptTypedInt = out.ints[l];
-                let rv: OptTypedInt = out.ints[r];
-                match lv.some && rv.some && |it|::int_type_eq(lv.int_type, arena.nodes[i].int_type) && |it|::int_type_eq(rv.int_type, arena.nodes[i].int_type) {
+                let lv: OptTypedInt = out_ints[l];
+                let rv: OptTypedInt = out_ints[r];
+                match lv.some && rv.some && |it|::int_type_eq(lv.int_type, nodes[i].int_type) && |it|::int_type_eq(rv.int_type, nodes[i].int_type) {
                     false -> none_int(),
                     true -> {
                         let res: |it|::OptIntegerVal = match k {
-                            8u8 -> |it|::int_type_exact_add(arena.nodes[i].int_type, lv.value, rv.value),
-                            9u8 -> |it|::int_type_wrapping_add(arena.nodes[i].int_type, lv.value, rv.value),
-                            _ -> |it|::int_type_wrapping_sub(arena.nodes[i].int_type, lv.value, rv.value)
+                            8u8 -> |it|::int_type_exact_add(nodes[i].int_type, lv.value, rv.value),
+                            9u8 -> |it|::int_type_wrapping_add(nodes[i].int_type, lv.value, rv.value),
+                            _ -> |it|::int_type_wrapping_sub(nodes[i].int_type, lv.value, rv.value)
                         };
                         match res.some {
-                            true -> OptTypedInt {
-                                    some: true,
-                                    int_type: arena.nodes[i].int_type,
-                                    value: res.value
-                                },
+                            true -> OptTypedInt { some: true, int_type: nodes[i].int_type, value: res.value },
                             _ -> none_int()
                         }
                     }
@@ -660,50 +685,51 @@ public machine scalar_arena_eval_all(
     }
 
     machine eval_bool_at(
-        arena: @ScalarArena,
-        out: @mutable ScalarEvalTable,
+        nodes: @[ScalarNode],
+        out_ints: @[OptTypedInt],
+        out_bools: @[OptBool],
         i: u64
     ) -> OptBool
-        requires i < MAX_SCALAR_NODES
+        requires i < nodes.length && i <= out_ints.length && i <= out_bools.length
     {
-        let k: u8 = arena.nodes[i].kind;
-        let l: u64 = arena.nodes[i].left as u64;
-        let r: u64 = arena.nodes[i].right as u64;
+        let k: u8 = nodes[i].kind;
+        let l: u64 = nodes[i].left as u64;
+        let r: u64 = nodes[i].right as u64;
         match k {
-            0u8 -> OptBool { some: true, value: arena.nodes[i].bool_val },
+            0u8 -> OptBool { some: true, value: nodes[i].bool_val },
             3u8 ->
-                match l < i && out.bools[l].some {
-                    true -> OptBool { some: true, value: !out.bools[l].value },
+                match l < i && out_bools[l].some {
+                    true -> OptBool { some: true, value: !out_bools[l].value },
                     _ -> none_bool()
                 },
             4u8 ->
-                match l < i && r < i && out.bools[l].some && out.bools[r].some {
-                    true -> OptBool { some: true, value: out.bools[l].value == out.bools[r].value },
+                match l < i && r < i && out_bools[l].some && out_bools[r].some {
+                    true -> OptBool { some: true, value: out_bools[l].value == out_bools[r].value },
                     _ -> none_bool()
                 },
-            5u8 -> eval_int_cmp(arena, out, i, 5u8, l, r),
-            6u8 -> eval_int_cmp(arena, out, i, 6u8, l, r),
-            7u8 -> eval_int_cmp(arena, out, i, 7u8, l, r),
+            5u8 -> eval_int_cmp(nodes, out_ints, i, 5u8, l, r),
+            6u8 -> eval_int_cmp(nodes, out_ints, i, 6u8, l, r),
+            7u8 -> eval_int_cmp(nodes, out_ints, i, 7u8, l, r),
             _ -> none_bool()
         }
     }
 
     machine eval_int_cmp(
-        arena: @ScalarArena,
-        out: @mutable ScalarEvalTable,
+        nodes: @[ScalarNode],
+        out_ints: @[OptTypedInt],
         i: u64,
         k: u8,
         l: u64,
         r: u64
     ) -> OptBool
-        requires i < MAX_SCALAR_NODES
+        requires i < nodes.length && i <= out_ints.length
     {
         match l < i && r < i {
             false -> none_bool(),
             true -> {
-                let lv: OptTypedInt = out.ints[l];
-                let rv: OptTypedInt = out.ints[r];
-                match lv.some && rv.some && |it|::int_type_eq(lv.int_type, arena.nodes[i].int_type) {
+                let lv: OptTypedInt = out_ints[l];
+                let rv: OptTypedInt = out_ints[r];
+                match lv.some && rv.some && |it|::int_type_eq(lv.int_type, nodes[i].int_type) {
                     false -> none_bool(),
                     true -> {
                         let cmp: u8 = |it|::int_type_compare_with(lv.int_type, lv.value, rv.int_type, rv.value);
@@ -723,65 +749,82 @@ public machine scalar_arena_eval_all(
     }
 }
 
-// Validate a single proposition node assuming all prior propositions `< idx` and scalar nodes are valid.
-public machine prop_node_validate_at(
-    props: @PropArena,
-    scalars: @ScalarArena,
+// Single-pass bottom-up O(N) closed-term evaluator for both integer and boolean queries.
+public machine scalar_arena_eval_all(
+    arena: @ScalarArena,
+    out: @mutable ScalarEvalTable
+) {
+    let limit: u64 = match arena.len <= MAX_SCALAR_NODES {
+        true -> arena.len,
+        _ -> MAX_SCALAR_NODES
+    };
+    _ = scalar_arena_eval_all_into(@arena.nodes[0u64..limit], @mutable out.ints[..], @mutable out.bools[..]);
+}
+
+// Validate a single proposition node over arbitrary-length caller slices,
+// assuming all prior propositions `< idx` and scalar nodes are valid.
+public machine prop_node_validate_slice(
+    prop_nodes: @[PropNode],
+    prop_children: @[u16],
+    scalar_nodes: @[ScalarNode],
     idx: u64
-) -> u8
-    requires idx < MAX_PROP_NODES
-{
-    let k: u8 = props.nodes[idx].kind;
-    let l: u64 = props.nodes[idx].left as u64;
-    let r: u64 = props.nodes[idx].right as u64;
-    match k {
-        0u8 -> PROP_OK,
-        1u8 -> PROP_OK,
-        2u8 -> PROP_OK,
-        3u8 -> check_equal(scalars, l, r),
-        4u8 -> check_ordered(scalars, l, r),
-        5u8 -> check_ordered(scalars, l, r),
-        6u8 -> check_children(props, props.nodes[idx].child_start as u64, props.nodes[idx].child_len as u64, idx),
-        7u8 -> check_children(props, props.nodes[idx].child_start as u64, props.nodes[idx].child_len as u64, idx),
-        8u8 ->
-            match l < idx && r < idx {
-                true -> PROP_OK,
+) -> u8 {
+    match idx < prop_nodes.length {
+        false -> PROP_ERR_OUT_OF_BOUNDS,
+        true -> {
+            let k: u8 = prop_nodes[idx].kind;
+            let l: u64 = prop_nodes[idx].left as u64;
+            let r: u64 = prop_nodes[idx].right as u64;
+            match k {
+                0u8 -> PROP_OK,
+                1u8 -> PROP_OK,
+                2u8 -> PROP_OK,
+                3u8 -> check_equal(scalar_nodes, l, r),
+                4u8 -> check_ordered(scalar_nodes, l, r),
+                5u8 -> check_ordered(scalar_nodes, l, r),
+                6u8 -> check_children(prop_children, prop_nodes[idx].child_start as u64, prop_nodes[idx].child_len as u64, idx),
+                7u8 -> check_children(prop_children, prop_nodes[idx].child_start as u64, prop_nodes[idx].child_len as u64, idx),
+                8u8 ->
+                    match l < idx && r < idx {
+                        true -> PROP_OK,
+                        _ -> PROP_ERR_OUT_OF_BOUNDS
+                    },
+                9u8 ->
+                    match l < idx {
+                        true -> PROP_OK,
+                        _ -> PROP_ERR_OUT_OF_BOUNDS
+                    },
+                10u8 ->
+                    match l < idx {
+                        true -> PROP_OK,
+                        _ -> PROP_ERR_OUT_OF_BOUNDS
+                    },
+                11u8 ->
+                    match l < idx {
+                        true -> PROP_OK,
+                        _ -> PROP_ERR_OUT_OF_BOUNDS
+                    },
+                12u8 ->
+                    match l < idx {
+                        true -> PROP_OK,
+                        _ -> PROP_ERR_OUT_OF_BOUNDS
+                    },
+                13u8 -> check_hw_pair(scalar_nodes, l, 16u16, r, 8u16),
+                14u8 -> check_hw_pair(scalar_nodes, l, 32u16, r, 64u16),
                 _ -> PROP_ERR_OUT_OF_BOUNDS
-            },
-        9u8 ->
-            match l < idx {
-                true -> PROP_OK,
-                _ -> PROP_ERR_OUT_OF_BOUNDS
-            },
-        10u8 ->
-            match l < idx {
-                true -> PROP_OK,
-                _ -> PROP_ERR_OUT_OF_BOUNDS
-            },
-        11u8 ->
-            match l < idx {
-                true -> PROP_OK,
-                _ -> PROP_ERR_OUT_OF_BOUNDS
-            },
-        12u8 ->
-            match l < idx {
-                true -> PROP_OK,
-                _ -> PROP_ERR_OUT_OF_BOUNDS
-            },
-        13u8 -> check_hw_pair(scalars, l, 16u16, r, 8u16),
-        14u8 -> check_hw_pair(scalars, l, 32u16, r, 64u16),
-        _ -> PROP_ERR_OUT_OF_BOUNDS
+            }
+        }
     }
 
     machine check_equal(
-        scalars: @ScalarArena,
+        scalars: @[ScalarNode],
         l: u64,
         r: u64
     ) -> u8 {
-        match l < scalars.len && r < scalars.len && l < MAX_SCALAR_NODES && r < MAX_SCALAR_NODES {
+        match l < scalars.length && r < scalars.length {
             false -> PROP_ERR_OUT_OF_BOUNDS,
             true ->
-                match scalar_type_eq(scalar_node_type(@scalars.nodes[l]), scalar_node_type(@scalars.nodes[r])) {
+                match scalar_type_eq(scalar_node_type(@scalars[l]), scalar_node_type(@scalars[r])) {
                     true -> PROP_OK,
                     _ -> PROP_ERR_TYPE_MISMATCH
                 }
@@ -789,15 +832,15 @@ public machine prop_node_validate_at(
     }
 
     machine check_ordered(
-        scalars: @ScalarArena,
+        scalars: @[ScalarNode],
         l: u64,
         r: u64
     ) -> u8 {
-        match l < scalars.len && r < scalars.len && l < MAX_SCALAR_NODES && r < MAX_SCALAR_NODES {
+        match l < scalars.length && r < scalars.length {
             false -> PROP_ERR_OUT_OF_BOUNDS,
             true -> {
-                let lt: |sc|::ScalarTypeDesc = scalar_node_type(@scalars.nodes[l]);
-                let rt: |sc|::ScalarTypeDesc = scalar_node_type(@scalars.nodes[r]);
+                let lt: |sc|::ScalarTypeDesc = scalar_node_type(@scalars[l]);
+                let rt: |sc|::ScalarTypeDesc = scalar_node_type(@scalars[r]);
                 match scalar_type_eq(lt, rt) {
                     false -> PROP_ERR_TYPE_MISMATCH,
                     true ->
@@ -811,7 +854,7 @@ public machine prop_node_validate_at(
     }
 
     machine check_children(
-        props: @PropArena,
+        children: @[u16],
         start: u64,
         count: u64,
         idx: u64
@@ -819,44 +862,44 @@ public machine prop_node_validate_at(
         match count < 2u64 {
             true -> PROP_ERR_ARITY,
             false ->
-                match start <= props.child_len && count <= props.child_len - start && start + count <= MAX_PROP_CHILDREN {
+                match start <= children.length && count <= children.length - start {
                     false -> PROP_ERR_OUT_OF_BOUNDS,
-                    true -> scan_kids(props, start, start + count, idx)
+                    true -> scan_kids(children, start, start + count, idx)
                 }
         }
     }
 
     machine scan_kids(
-        props: @PropArena,
+        children: @[u16],
         pos: u64,
         end: u64,
         idx: u64
     ) -> u8
-        requires pos <= end && end <= MAX_PROP_CHILDREN
+        requires pos <= end && end <= children.length
         terminates by end - pos
     {
         transition pos < end {
             false -> PROP_OK,
             true ->
-                match (props.children[pos] as u64) < idx {
-                    true -> scan_kids(props, pos + 1u64, end, idx),
+                match (children[pos] as u64) < idx {
+                    true -> scan_kids(children, pos + 1u64, end, idx),
                     false -> PROP_ERR_OUT_OF_BOUNDS
                 }
         }
     }
 
     machine check_hw_pair(
-        scalars: @ScalarArena,
+        scalars: @[ScalarNode],
         a: u64,
         a_bits: u16,
         b: u64,
         b_bits: u16
     ) -> u8 {
-        match a < scalars.len && b < scalars.len && a < MAX_SCALAR_NODES && b < MAX_SCALAR_NODES {
+        match a < scalars.length && b < scalars.length {
             false -> PROP_ERR_OUT_OF_BOUNDS,
             true -> {
-                let ta: |sc|::ScalarTypeDesc = scalar_node_type(@scalars.nodes[a]);
-                let tb: |sc|::ScalarTypeDesc = scalar_node_type(@scalars.nodes[b]);
+                let ta: |sc|::ScalarTypeDesc = scalar_node_type(@scalars[a]);
+                let tb: |sc|::ScalarTypeDesc = scalar_node_type(@scalars[b]);
                 let ok_a: bool = ta.kind == |sc|::SCALAR_TYPE_INTEGER && ta.int_carrier == |sc|::INT_CARRIER_FIXED && ta.int_sign == |ic|::SIGN_UNSIGNED
                     && ta.int_bits == a_bits;
                 let ok_b: bool = tb.kind == |sc|::SCALAR_TYPE_INTEGER && tb.int_carrier == |sc|::INT_CARRIER_FIXED && tb.int_sign == |ic|::SIGN_UNSIGNED
@@ -870,40 +913,123 @@ public machine prop_node_validate_at(
     }
 }
 
+// Validate a single proposition node assuming all prior propositions `< idx` and scalar nodes are valid.
+public machine prop_node_validate_at(
+    props: @PropArena,
+    scalars: @ScalarArena,
+    idx: u64
+) -> u8
+    requires idx < MAX_PROP_NODES
+{
+    let child_limit: u64 = match props.child_len <= MAX_PROP_CHILDREN {
+        true -> props.child_len,
+        false -> MAX_PROP_CHILDREN
+    };
+    let scalar_limit: u64 = match scalars.len <= MAX_SCALAR_NODES {
+        true -> scalars.len,
+        false -> MAX_SCALAR_NODES
+    };
+    prop_node_validate_slice(@props.nodes[..], @props.children[0u64..child_limit], @scalars.nodes[0u64..scalar_limit], idx)
+}
+
+// Mirrors `PropositionContext` value insertion with duplicate/conflict checking over caller-owned slices.
+public machine prop_context_insert_value_into(
+    values: @mutable [CtxValueEntry],
+    value_len: @mutable u64,
+    id: u64,
+    scalar_type: |sc|::ScalarTypeDesc
+) -> u8 {
+    let cur_len: u64 = $value_len;
+    match cur_len <= values.length {
+        false -> PROP_ERR_OUT_OF_BOUNDS,
+        true -> scan(values, value_len, cur_len, id, scalar_type, 0u64)
+    }
+
+    machine scan(
+        values: @mutable [CtxValueEntry],
+        value_len: @mutable u64,
+        cur_len: u64,
+        id: u64,
+        scalar_type: |sc|::ScalarTypeDesc,
+        value_index: u64
+    ) -> u8
+        requires cur_len <= values.length && value_index <= cur_len
+        terminates by cur_len - value_index
+    {
+        match value_index < cur_len {
+            true ->
+                match values[value_index].id == id {
+                    true ->
+                        match scalar_type_eq(values[value_index].scalar_type, scalar_type) {
+                            true -> PROP_OK,
+                            _ -> PROP_ERR_CONFLICTING_VALUE
+                        },
+                    false -> scan(values, value_len, cur_len, id, scalar_type, value_index + 1u64)
+                },
+            false ->
+                match cur_len < values.length {
+                    false -> PROP_ERR_OUT_OF_BOUNDS,
+                    true -> {
+                        values[cur_len] = CtxValueEntry { id: id, scalar_type: scalar_type };
+                        $value_len = cur_len + 1u64;
+                        PROP_OK
+                    }
+                }
+        }
+    }
+}
+
 // Mirrors `PropositionContext` insertion with duplicate/conflict checking.
 public machine prop_context_insert_value(
     ctx: @mutable PropContext,
     id: u64,
     scalar_type: |sc|::ScalarTypeDesc
 ) -> u8 {
-    scan(ctx, id, scalar_type, 0u64)
+    mutable vlen: u64 = ctx.value_len;
+    let status: u8 = prop_context_insert_value_into(@mutable ctx.values[..], @mutable vlen, id, scalar_type);
+    ctx.value_len = vlen;
+    status
+}
+
+public machine prop_context_insert_place_into(
+    places: @mutable [CtxPlaceEntry],
+    place_len: @mutable u64,
+    id: u64,
+    kind: u8
+) -> u8 {
+    let cur_len: u64 = $place_len;
+    match cur_len <= places.length {
+        false -> PROP_ERR_OUT_OF_BOUNDS,
+        true -> scan(places, place_len, cur_len, id, kind, 0u64)
+    }
 
     machine scan(
-        ctx: @mutable PropContext,
+        places: @mutable [CtxPlaceEntry],
+        place_len: @mutable u64,
+        cur_len: u64,
         id: u64,
-        scalar_type: |sc|::ScalarTypeDesc,
-        value_index: u64
+        kind: u8,
+        place_index: u64
     ) -> u8
-        requires value_index <= MAX_CTX_VALUES
-        terminates by MAX_CTX_VALUES - value_index
+        requires cur_len <= places.length && place_index <= cur_len
+        terminates by cur_len - place_index
     {
-        match value_index < ctx.value_len && value_index < MAX_CTX_VALUES {
+        match place_index < cur_len {
             true ->
-                match ctx.values[value_index].id == id {
+                match places[place_index].id == id {
                     true ->
-                        match scalar_type_eq(ctx.values[value_index].scalar_type, scalar_type) {
+                        match places[place_index].kind == kind {
                             true -> PROP_OK,
-                            _ -> PROP_ERR_CONFLICTING_VALUE
+                            _ -> PROP_ERR_CONFLICTING_PLACE
                         },
-                    false -> scan(ctx, id, scalar_type, value_index + 1u64)
+                    false -> scan(places, place_len, cur_len, id, kind, place_index + 1u64)
                 },
             false ->
-                match ctx.value_len < MAX_CTX_VALUES {
+                match cur_len < places.length {
                     false -> PROP_ERR_OUT_OF_BOUNDS,
                     true -> {
-                        let pos: u64 = ctx.value_len;
-                        ctx.values[pos] = CtxValueEntry { id: id, scalar_type: scalar_type };
-                        ctx.value_len = pos + 1u64;
+                        places[cur_len] = CtxPlaceEntry { id: id, kind: kind };
+                        $place_len = cur_len + 1u64;
                         PROP_OK
                     }
                 }
@@ -916,36 +1042,71 @@ public machine prop_context_insert_place(
     id: u64,
     kind: u8
 ) -> u8 {
-    scan(ctx, id, kind, 0u64)
+    mutable plen: u64 = ctx.place_len;
+    let status: u8 = prop_context_insert_place_into(@mutable ctx.places[..], @mutable plen, id, kind);
+    ctx.place_len = plen;
+    status
+}
 
-    machine scan(
-        ctx: @mutable PropContext,
+public machine prop_context_check_scalar_slice(
+    values: @[CtxValueEntry],
+    places: @[CtxPlaceEntry],
+    scalar_nodes: @[ScalarNode],
+    idx: u64
+) -> u8 {
+    match idx >= scalar_nodes.length {
+        true -> PROP_ERR_OUT_OF_BOUNDS,
+        false -> {
+            let k: u8 = scalar_nodes[idx].kind;
+            match k {
+                2u8 -> find_val(values, scalar_nodes[idx].value_id, scalar_nodes[idx].scalar_type, 0u64),
+                14u8 ->
+                    match has_place(places, scalar_nodes[idx].root_place, 0u64) {
+                        true -> PROP_OK,
+                        false -> PROP_ERR_UNKNOWN_PLACE
+                    },
+                _ -> PROP_OK
+            }
+        }
+    }
+
+    machine find_val(
+        values: @[CtxValueEntry],
         id: u64,
-        kind: u8,
-        place_index: u64
+        expected: |sc|::ScalarTypeDesc,
+        value_index: u64
     ) -> u8
-        requires place_index <= MAX_CTX_PLACES
-        terminates by MAX_CTX_PLACES - place_index
+        requires value_index <= values.length
+        terminates by values.length - value_index
     {
-        match place_index < ctx.place_len && place_index < MAX_CTX_PLACES {
+        match value_index < values.length {
+            false -> PROP_ERR_UNKNOWN_VALUE,
             true ->
-                match ctx.places[place_index].id == id {
+                match values[value_index].id == id {
                     true ->
-                        match ctx.places[place_index].kind == kind {
+                        match scalar_type_eq(values[value_index].scalar_type, expected) {
                             true -> PROP_OK,
-                            _ -> PROP_ERR_CONFLICTING_PLACE
+                            _ -> PROP_ERR_VALUE_TYPE_MISMATCH
                         },
-                    false -> scan(ctx, id, kind, place_index + 1u64)
-                },
-            false ->
-                match ctx.place_len < MAX_CTX_PLACES {
-                    false -> PROP_ERR_OUT_OF_BOUNDS,
-                    true -> {
-                        let pos: u64 = ctx.place_len;
-                        ctx.places[pos] = CtxPlaceEntry { id: id, kind: kind };
-                        ctx.place_len = pos + 1u64;
-                        PROP_OK
-                    }
+                    false -> find_val(values, id, expected, value_index + 1u64)
+                }
+        }
+    }
+
+    machine has_place(
+        places: @[CtxPlaceEntry],
+        id: u64,
+        place_index: u64
+    ) -> bool
+        requires place_index <= places.length
+        terminates by places.length - place_index
+    {
+        match place_index < places.length {
+            false -> false,
+            true ->
+                match places[place_index].id == id {
+                    true -> true,
+                    false -> has_place(places, id, place_index + 1u64)
                 }
         }
     }
@@ -956,70 +1117,19 @@ public machine prop_context_check_scalar_node(
     arena: @ScalarArena,
     idx: u64
 ) -> u8 {
-    match idx >= arena.len || idx >= MAX_SCALAR_NODES {
-        true -> PROP_ERR_OUT_OF_BOUNDS,
-        false -> check_s(ctx, arena, idx)
-    }
-
-    machine find_val(
-        ctx: @PropContext,
-        id: u64,
-        expected: |sc|::ScalarTypeDesc,
-        value_index: u64
-    ) -> u8
-        requires value_index <= MAX_CTX_VALUES
-        terminates by MAX_CTX_VALUES - value_index
-    {
-        match value_index < ctx.value_len && value_index < MAX_CTX_VALUES {
-            false -> PROP_ERR_UNKNOWN_VALUE,
-            true ->
-                match ctx.values[value_index].id == id {
-                    true ->
-                        match scalar_type_eq(ctx.values[value_index].scalar_type, expected) {
-                            true -> PROP_OK,
-                            _ -> PROP_ERR_VALUE_TYPE_MISMATCH
-                        },
-                    false -> find_val(ctx, id, expected, value_index + 1u64)
-                }
-        }
-    }
-
-    machine has_place(
-        ctx: @PropContext,
-        id: u64,
-        place_index: u64
-    ) -> bool
-        requires place_index <= MAX_CTX_PLACES
-        terminates by MAX_CTX_PLACES - place_index
-    {
-        match place_index < ctx.place_len && place_index < MAX_CTX_PLACES {
-            false -> false,
-            true ->
-                match ctx.places[place_index].id == id {
-                    true -> true,
-                    false -> has_place(ctx, id, place_index + 1u64)
-                }
-        }
-    }
-
-    machine check_s(
-        ctx: @PropContext,
-        arena: @ScalarArena,
-        idx: u64
-    ) -> u8
-        requires idx < MAX_SCALAR_NODES
-    {
-        let k: u8 = arena.nodes[idx].kind;
-        match k {
-            2u8 -> find_val(ctx, arena.nodes[idx].value_id, arena.nodes[idx].scalar_type, 0u64),
-            14u8 ->
-                match has_place(ctx, arena.nodes[idx].root_place, 0u64) {
-                    true -> PROP_OK,
-                    false -> PROP_ERR_UNKNOWN_PLACE
-                },
-            _ -> PROP_OK
-        }
-    }
+    let vlen: u64 = match ctx.value_len <= MAX_CTX_VALUES {
+        true -> ctx.value_len,
+        false -> MAX_CTX_VALUES
+    };
+    let plen: u64 = match ctx.place_len <= MAX_CTX_PLACES {
+        true -> ctx.place_len,
+        false -> MAX_CTX_PLACES
+    };
+    let slen: u64 = match arena.len <= MAX_SCALAR_NODES {
+        true -> arena.len,
+        false -> MAX_SCALAR_NODES
+    };
+    prop_context_check_scalar_slice(@ctx.values[0u64..vlen], @ctx.places[0u64..plen], @arena.nodes[0u64..slen], idx)
 }
 
 // Mirrors `is_atomic_proposition` in `propositions/value_operations.rs`.
@@ -1063,36 +1173,15 @@ public machine prop_kind_rank(
     }
 }
 
-machine valid_child_range(
-    child_len: u64,
-    start: u64,
-    count: u64
-) -> bool {
-    match start <= child_len {
-        false -> false,
-        true ->
-            match count <= child_len - start {
-                false -> false,
-                true ->
-                    match start <= MAX_PROP_CHILDREN {
-                        false -> false,
-                        true -> count <= MAX_PROP_CHILDREN - start
-                    }
-            }
-    }
-}
-
-machine prop_child_or_oob(
-    props: @PropArena,
-    idx: u64
-) -> u16 {
-    match idx < props.child_len {
-        false -> 32u16,
-        true ->
-            match idx < MAX_PROP_CHILDREN {
-                false -> 32u16,
-                true -> props.children[idx]
-            }
+machine min_u64(
+    a: u64,
+    b: u64
+) -> u64
+    ensures result <= a && result <= b
+{
+    match a < b {
+        true -> a,
+        false -> b
     }
 }
 
@@ -1115,26 +1204,30 @@ machine full_bit_mask(
     }
 }
 
-machine prop_same_structural(
-    props: @PropArena,
+public machine prop_same_structural_into(
+    prop_nodes: @[PropNode],
+    prop_children: @[u16],
     root_a: u64,
-    root_b: u64
+    root_b: u64,
+    left_stack: @mutable [u16],
+    right_stack: @mutable [u16],
+    step_budget: u64
 ) -> bool {
-    mutable left_stack: [u16; 64];
-    mutable right_stack: [u16; 64];
-    match root_a >= props.len || root_b >= props.len || root_a >= MAX_PROP_NODES || root_b >= MAX_PROP_NODES {
+    let stack_cap: u64 = min_u64(left_stack.length, right_stack.length);
+    match root_a >= prop_nodes.length || root_b >= prop_nodes.length || root_a > 65535u64 || root_b > 65535u64 || stack_cap == 0u64 {
         true -> false,
         false -> {
             left_stack[0u64] = root_a as u16;
             right_stack[0u64] = root_b as u16;
-            step(props, @mutable left_stack[..], @mutable right_stack[..], 1u64, 1024u64)
+            step(prop_nodes, prop_children, left_stack, right_stack, stack_cap, 1u64, step_budget)
         }
     }
 
     machine push_child_pairs(
-        props: @PropArena,
+        prop_children: @[u16],
         left_stack: @mutable [u16],
         right_stack: @mutable [u16],
+        stack_cap: u64,
         left_start: u64,
         right_start: u64,
         offset: u64,
@@ -1142,38 +1235,36 @@ machine prop_same_structural(
         sp: u64
     ) -> u64
         requires offset <= count
-            && count <= MAX_PROP_CHILDREN
-            && left_start <= MAX_PROP_CHILDREN
-            && right_start <= MAX_PROP_CHILDREN
-            && left_stack.length == right_stack.length
-            && sp <= left_stack.length
-        ensures result <= left_stack.length
+            && left_start <= prop_children.length
+            && count <= prop_children.length - left_start
+            && right_start <= prop_children.length
+            && count <= prop_children.length - right_start
+            && stack_cap <= left_stack.length
+            && stack_cap <= right_stack.length
+            && sp <= stack_cap
+        ensures result <= stack_cap
         terminates by count - offset
     {
-        match offset < count {
+        match offset < count && sp < stack_cap {
             false -> sp,
-            true ->
-                match sp < left_stack.length {
-                    false -> left_stack.length,
-                    true -> {
-                        let lc_idx: u64 = left_start + offset;
-                        let rc_idx: u64 = right_start + offset;
-                        left_stack[sp] = prop_child_or_oob(props, lc_idx);
-                        right_stack[sp] = prop_child_or_oob(props, rc_idx);
-                        push_child_pairs(props, left_stack, right_stack, left_start, right_start, offset + 1u64, count, sp + 1u64)
-                    }
-                }
+            true -> {
+                left_stack[sp] = prop_children[left_start + offset];
+                right_stack[sp] = prop_children[right_start + offset];
+                push_child_pairs(prop_children, left_stack, right_stack, stack_cap, left_start, right_start, offset + 1u64, count, sp + 1u64)
+            }
         }
     }
 
     machine step(
-        props: @PropArena,
+        prop_nodes: @[PropNode],
+        prop_children: @[u16],
         left_stack: @mutable [u16],
         right_stack: @mutable [u16],
+        stack_cap: u64,
         sp: u64,
         rem_steps: u64
     ) -> bool
-        requires left_stack.length == right_stack.length && sp <= left_stack.length
+        requires stack_cap <= left_stack.length && stack_cap <= right_stack.length && sp <= stack_cap
         terminates by rem_steps
     {
         match sp == 0u64 {
@@ -1185,85 +1276,129 @@ machine prop_same_structural(
                         let next_sp: u64 = sp - 1u64;
                         let a: u64 = left_stack[next_sp] as u64;
                         let b: u64 = right_stack[next_sp] as u64;
-                        match a >= props.len || b >= props.len || a >= MAX_PROP_NODES || b >= MAX_PROP_NODES {
+                        match a >= prop_nodes.length || b >= prop_nodes.length {
                             true -> false,
                             false -> {
-                                let ka: u8 = props.nodes[a].kind;
-                                let kb: u8 = props.nodes[b].kind;
+                                let ka: u8 = prop_nodes[a].kind;
+                                let kb: u8 = prop_nodes[b].kind;
                                 match ka == kb && ka <= PROP_MSR_WRITTEN {
                                     false -> false,
                                     true ->
                                         match a == b {
-                                            true -> step(props, left_stack, right_stack, next_sp, rem_steps - 1u64),
+                                            true -> step(prop_nodes, prop_children, left_stack, right_stack, stack_cap, next_sp, rem_steps - 1u64),
                                             false ->
                                                 match ka {
-                                                    0u8 -> step(props, left_stack, right_stack, next_sp, rem_steps - 1u64),
-                                                    1u8 -> step(props, left_stack, right_stack, next_sp, rem_steps - 1u64),
+                                                    0u8 -> step(prop_nodes, prop_children, left_stack, right_stack, stack_cap, next_sp, rem_steps - 1u64),
+                                                    1u8 -> step(prop_nodes, prop_children, left_stack, right_stack, stack_cap, next_sp, rem_steps - 1u64),
                                                     2u8 ->
-                                                        match props.nodes[a].atom_id == props.nodes[b].atom_id {
-                                                            true -> step(props, left_stack, right_stack, next_sp, rem_steps - 1u64),
+                                                        match prop_nodes[a].atom_id == prop_nodes[b].atom_id {
+                                                            true ->
+                                                                step(prop_nodes, prop_children, left_stack, right_stack, stack_cap, next_sp, rem_steps - 1u64),
                                                             false -> false
                                                         },
                                                     3u8 ->
-                                                        match props.nodes[a].left == props.nodes[b].left && props.nodes[a].right == props.nodes[b].right {
-                                                            true -> step(props, left_stack, right_stack, next_sp, rem_steps - 1u64),
+                                                        match prop_nodes[a].left == prop_nodes[b].left && prop_nodes[a].right == prop_nodes[b].right {
+                                                            true ->
+                                                                step(prop_nodes, prop_children, left_stack, right_stack, stack_cap, next_sp, rem_steps - 1u64),
                                                             false -> false
                                                         },
                                                     4u8 ->
-                                                        match props.nodes[a].left == props.nodes[b].left && props.nodes[a].right == props.nodes[b].right {
-                                                            true -> step(props, left_stack, right_stack, next_sp, rem_steps - 1u64),
+                                                        match prop_nodes[a].left == prop_nodes[b].left && prop_nodes[a].right == prop_nodes[b].right {
+                                                            true ->
+                                                                step(prop_nodes, prop_children, left_stack, right_stack, stack_cap, next_sp, rem_steps - 1u64),
                                                             false -> false
                                                         },
                                                     5u8 ->
-                                                        match props.nodes[a].left == props.nodes[b].left && props.nodes[a].right == props.nodes[b].right {
-                                                            true -> step(props, left_stack, right_stack, next_sp, rem_steps - 1u64),
+                                                        match prop_nodes[a].left == prop_nodes[b].left && prop_nodes[a].right == prop_nodes[b].right {
+                                                            true ->
+                                                                step(prop_nodes, prop_children, left_stack, right_stack, stack_cap, next_sp, rem_steps - 1u64),
                                                             false -> false
                                                         },
-                                                    6u8 -> step_ordered_list(props, left_stack, right_stack, a, b, next_sp, rem_steps - 1u64),
-                                                    7u8 -> step_ordered_list(props, left_stack, right_stack, a, b, next_sp, rem_steps - 1u64),
+                                                    6u8 ->
+                                                        step_ordered_list(
+                                                            prop_nodes,
+                                                            prop_children,
+                                                            left_stack,
+                                                            right_stack,
+                                                            stack_cap,
+                                                            a,
+                                                            b,
+                                                            next_sp,
+                                                            rem_steps - 1u64
+                                                        ),
+                                                    7u8 ->
+                                                        step_ordered_list(
+                                                            prop_nodes,
+                                                            prop_children,
+                                                            left_stack,
+                                                            right_stack,
+                                                            stack_cap,
+                                                            a,
+                                                            b,
+                                                            next_sp,
+                                                            rem_steps - 1u64
+                                                        ),
                                                     8u8 ->
-                                                        match left_stack.length >= 2u64 && next_sp <= left_stack.length - 2u64 {
+                                                        match stack_cap >= 2u64 && next_sp <= stack_cap - 2u64 {
                                                             false -> false,
                                                             true -> {
-                                                                left_stack[next_sp] = props.nodes[a].left;
-                                                                right_stack[next_sp] = props.nodes[b].left;
-                                                                left_stack[next_sp + 1u64] = props.nodes[a].right;
-                                                                right_stack[next_sp + 1u64] = props.nodes[b].right;
-                                                                step(props, left_stack, right_stack, next_sp + 2u64, rem_steps - 1u64)
+                                                                left_stack[next_sp] = prop_nodes[a].left;
+                                                                right_stack[next_sp] = prop_nodes[b].left;
+                                                                left_stack[next_sp + 1u64] = prop_nodes[a].right;
+                                                                right_stack[next_sp + 1u64] = prop_nodes[b].right;
+                                                                step(
+                                                                    prop_nodes,
+                                                                    prop_children,
+                                                                    left_stack,
+                                                                    right_stack,
+                                                                    stack_cap,
+                                                                    next_sp + 2u64,
+                                                                    rem_steps - 1u64
+                                                                )
                                                             }
                                                         },
                                                     9u8 -> {
-                                                        left_stack[next_sp] = props.nodes[a].left;
-                                                        right_stack[next_sp] = props.nodes[b].left;
-                                                        step(props, left_stack, right_stack, next_sp + 1u64, rem_steps - 1u64)
+                                                        left_stack[next_sp] = prop_nodes[a].left;
+                                                        right_stack[next_sp] = prop_nodes[b].left;
+                                                        step(prop_nodes, prop_children, left_stack, right_stack, stack_cap, next_sp + 1u64, rem_steps - 1u64)
                                                     },
                                                     10u8 -> {
-                                                        left_stack[next_sp] = props.nodes[a].left;
-                                                        right_stack[next_sp] = props.nodes[b].left;
-                                                        step(props, left_stack, right_stack, next_sp + 1u64, rem_steps - 1u64)
+                                                        left_stack[next_sp] = prop_nodes[a].left;
+                                                        right_stack[next_sp] = prop_nodes[b].left;
+                                                        step(prop_nodes, prop_children, left_stack, right_stack, stack_cap, next_sp + 1u64, rem_steps - 1u64)
                                                     },
                                                     11u8 -> {
-                                                        left_stack[next_sp] = props.nodes[a].left;
-                                                        right_stack[next_sp] = props.nodes[b].left;
-                                                        step(props, left_stack, right_stack, next_sp + 1u64, rem_steps - 1u64)
+                                                        left_stack[next_sp] = prop_nodes[a].left;
+                                                        right_stack[next_sp] = prop_nodes[b].left;
+                                                        step(prop_nodes, prop_children, left_stack, right_stack, stack_cap, next_sp + 1u64, rem_steps - 1u64)
                                                     },
                                                     12u8 ->
-                                                        match props.nodes[a].binder_place == props.nodes[b].binder_place && next_sp < left_stack.length {
+                                                        match prop_nodes[a].binder_place == prop_nodes[b].binder_place {
                                                             false -> false,
                                                             true -> {
-                                                                left_stack[next_sp] = props.nodes[a].left;
-                                                                right_stack[next_sp] = props.nodes[b].left;
-                                                                step(props, left_stack, right_stack, next_sp + 1u64, rem_steps - 1u64)
+                                                                left_stack[next_sp] = prop_nodes[a].left;
+                                                                right_stack[next_sp] = prop_nodes[b].left;
+                                                                step(
+                                                                    prop_nodes,
+                                                                    prop_children,
+                                                                    left_stack,
+                                                                    right_stack,
+                                                                    stack_cap,
+                                                                    next_sp + 1u64,
+                                                                    rem_steps - 1u64
+                                                                )
                                                             }
                                                         },
                                                     13u8 ->
-                                                        match props.nodes[a].left == props.nodes[b].left && props.nodes[a].right == props.nodes[b].right {
-                                                            true -> step(props, left_stack, right_stack, next_sp, rem_steps - 1u64),
+                                                        match prop_nodes[a].left == prop_nodes[b].left && prop_nodes[a].right == prop_nodes[b].right {
+                                                            true ->
+                                                                step(prop_nodes, prop_children, left_stack, right_stack, stack_cap, next_sp, rem_steps - 1u64),
                                                             false -> false
                                                         },
                                                     _ ->
-                                                        match props.nodes[a].left == props.nodes[b].left && props.nodes[a].right == props.nodes[b].right {
-                                                            true -> step(props, left_stack, right_stack, next_sp, rem_steps - 1u64),
+                                                        match prop_nodes[a].left == prop_nodes[b].left && prop_nodes[a].right == prop_nodes[b].right {
+                                                            true ->
+                                                                step(prop_nodes, prop_children, left_stack, right_stack, stack_cap, next_sp, rem_steps - 1u64),
                                                             false -> false
                                                         }
                                                 }
@@ -1277,41 +1412,40 @@ machine prop_same_structural(
     }
 
     machine step_ordered_list(
-        props: @PropArena,
+        prop_nodes: @[PropNode],
+        prop_children: @[u16],
         left_stack: @mutable [u16],
         right_stack: @mutable [u16],
+        stack_cap: u64,
         a: u64,
         b: u64,
         next_sp: u64,
         rem_steps: u64
     ) -> bool
-        requires a < MAX_PROP_NODES && b < MAX_PROP_NODES && left_stack.length == right_stack.length && next_sp <= left_stack.length
+        requires a < prop_nodes.length && b < prop_nodes.length && stack_cap <= left_stack.length && stack_cap <= right_stack.length && next_sp <= stack_cap
         terminates by rem_steps
     {
         match rem_steps == 0u64 {
             true -> false,
             false -> {
-                let ls: u64 = props.nodes[a].child_start as u64;
-                let lc: u64 = props.nodes[a].child_len as u64;
-                let rs: u64 = props.nodes[b].child_start as u64;
-                let rc: u64 = props.nodes[b].child_len as u64;
-                match lc == rc && valid_child_range(props.child_len, ls, lc) && valid_child_range(props.child_len, rs, rc) {
+                let ls: u64 = prop_nodes[a].child_start as u64;
+                let lc: u64 = prop_nodes[a].child_len as u64;
+                let rs: u64 = prop_nodes[b].child_start as u64;
+                let rc: u64 = prop_nodes[b].child_len as u64;
+                match lc == rc && ls <= prop_children.length && lc <= prop_children.length - ls && rs <= prop_children.length && lc <= prop_children.length - rs
+                        && lc <= stack_cap - next_sp {
                     false -> false,
-                    true ->
-                        match lc <= MAX_PROP_CHILDREN && ls <= MAX_PROP_CHILDREN && rs <= MAX_PROP_CHILDREN && lc <= left_stack.length - next_sp {
-                            false -> false,
-                            true -> {
-                                let pushed_sp: u64 = push_child_pairs(props, left_stack, right_stack, ls, rs, 0u64, lc, next_sp);
-                                step(props, left_stack, right_stack, pushed_sp, rem_steps - 1u64)
-                            }
-                        }
+                    true -> {
+                        let pushed_sp: u64 = push_child_pairs(prop_children, left_stack, right_stack, stack_cap, ls, rs, 0u64, lc, next_sp);
+                        step(prop_nodes, prop_children, left_stack, right_stack, stack_cap, pushed_sp, rem_steps - 1u64)
+                    }
                 }
             }
         }
     }
 }
 
-data CommFrame [copy] {
+public data CommFrame [copy] {
     phase: u8;
     left_start: u16;
     left_count: u16;
@@ -1323,40 +1457,51 @@ data CommFrame [copy] {
 }
 
 // Mirrors `Proposition::same_commutative_predicate` recursively across Equal, Conjunction, Disjunction,
-// and structural comparison for all remaining valid proposition kinds using an explicit iterative frame stack.
-public machine prop_same_commutative(
-    props: @PropArena,
+// and structural comparison over arbitrary-length caller slices and explicit frame/structural stacks.
+public machine prop_same_commutative_into(
+    prop_nodes: @[PropNode],
+    prop_children: @[u16],
     a: u64,
-    b: u64
+    b: u64,
+    frames: @mutable [CommFrame],
+    left_stack: @mutable [u16],
+    right_stack: @mutable [u16],
+    step_budget: u64
 ) -> bool {
-    mutable frames: [CommFrame; 32];
-    enter_pair(props, a, b, @mutable frames[..], 0u64, 4096u64)
+    enter_pair(prop_nodes, prop_children, a, b, frames, 0u64, left_stack, right_stack, step_budget)
 
     machine next_unmatched_right(
         mask: u64,
         pos: u64,
         count: u64
     ) -> u64
-        requires pos <= count && count <= MAX_PROP_CHILDREN
+        requires pos <= count
         ensures result <= count
         terminates by count - pos
     {
         match pos < count {
             false -> count,
             true ->
-                match ((mask >> pos) & 1u64) == 0u64 {
+                match pos >= 64u64 {
                     true -> pos,
-                    false -> next_unmatched_right(mask, pos + 1u64, count)
+                    false ->
+                        match ((mask >> pos) & 1u64) == 0u64 {
+                            true -> pos,
+                            false -> next_unmatched_right(mask, pos + 1u64, count)
+                        }
                 }
         }
     }
 
     machine enter_pair(
-        props: @PropArena,
+        prop_nodes: @[PropNode],
+        prop_children: @[u16],
         a: u64,
         b: u64,
         frames: @mutable [CommFrame],
         frame_len: u64,
+        left_stack: @mutable [u16],
+        right_stack: @mutable [u16],
         rem_steps: u64
     ) -> bool
         requires frame_len <= frames.length
@@ -1365,26 +1510,39 @@ public machine prop_same_commutative(
         match rem_steps == 0u64 {
             true -> false,
             false ->
-                match a >= props.len || b >= props.len || a >= MAX_PROP_NODES || b >= MAX_PROP_NODES {
-                    true -> resume_frame(props, false, frames, frame_len, rem_steps - 1u64),
+                match a >= prop_nodes.length || b >= prop_nodes.length {
+                    true -> resume_frame(prop_nodes, prop_children, false, frames, frame_len, left_stack, right_stack, rem_steps - 1u64),
                     false -> {
-                        let ka: u8 = props.nodes[a].kind;
-                        let kb: u8 = props.nodes[b].kind;
+                        let ka: u8 = prop_nodes[a].kind;
+                        let kb: u8 = prop_nodes[b].kind;
                         match ka == kb && ka <= PROP_MSR_WRITTEN {
-                            false -> resume_frame(props, false, frames, frame_len, rem_steps - 1u64),
+                            false -> resume_frame(prop_nodes, prop_children, false, frames, frame_len, left_stack, right_stack, rem_steps - 1u64),
                             true ->
                                 match a == b {
-                                    true -> resume_frame(props, true, frames, frame_len, rem_steps - 1u64),
+                                    true -> resume_frame(prop_nodes, prop_children, true, frames, frame_len, left_stack, right_stack, rem_steps - 1u64),
                                     false ->
                                         match ka {
                                             3u8 -> {
-                                                let eq_ok: bool = (props.nodes[a].left == props.nodes[b].left && props.nodes[a].right == props.nodes[b].right)
-                                                    || (props.nodes[a].left == props.nodes[b].right && props.nodes[a].right == props.nodes[b].left);
-                                                resume_frame(props, eq_ok, frames, frame_len, rem_steps - 1u64)
+                                                let eq_ok: bool = (prop_nodes[a].left == prop_nodes[b].left && prop_nodes[a].right == prop_nodes[b].right)
+                                                    || (prop_nodes[a].left == prop_nodes[b].right && prop_nodes[a].right == prop_nodes[b].left);
+                                                resume_frame(prop_nodes, prop_children, eq_ok, frames, frame_len, left_stack, right_stack, rem_steps - 1u64)
                                             },
-                                            6u8 -> enter_list_pair(props, a, b, frames, frame_len, rem_steps - 1u64),
-                                            7u8 -> enter_list_pair(props, a, b, frames, frame_len, rem_steps - 1u64),
-                                            _ -> resume_frame(props, prop_same_structural(props, a, b), frames, frame_len, rem_steps - 1u64)
+                                            6u8 ->
+                                                enter_list_pair(prop_nodes, prop_children, a, b, frames, frame_len, left_stack, right_stack, rem_steps - 1u64),
+                                            7u8 ->
+                                                enter_list_pair(prop_nodes, prop_children, a, b, frames, frame_len, left_stack, right_stack, rem_steps - 1u64),
+                                            _ -> {
+                                                let eq_struct: bool = prop_same_structural_into(
+                                                    prop_nodes,
+                                                    prop_children,
+                                                    a,
+                                                    b,
+                                                    left_stack,
+                                                    right_stack,
+                                                    rem_steps
+                                                );
+                                                resume_frame(prop_nodes, prop_children, eq_struct, frames, frame_len, left_stack, right_stack, rem_steps - 1u64)
+                                            }
                                         }
                                 }
                         }
@@ -1394,62 +1552,76 @@ public machine prop_same_commutative(
     }
 
     machine enter_list_pair(
-        props: @PropArena,
+        prop_nodes: @[PropNode],
+        prop_children: @[u16],
         a: u64,
         b: u64,
         frames: @mutable [CommFrame],
         frame_len: u64,
+        left_stack: @mutable [u16],
+        right_stack: @mutable [u16],
         rem_steps: u64
     ) -> bool
-        requires a < MAX_PROP_NODES && b < MAX_PROP_NODES && frame_len <= frames.length
+        requires a < prop_nodes.length && b < prop_nodes.length && frame_len <= frames.length
         terminates by rem_steps
     {
         match rem_steps == 0u64 {
             true -> false,
             false -> {
-                let ls: u64 = props.nodes[a].child_start as u64;
-                let lc: u64 = props.nodes[a].child_len as u64;
-                let rs: u64 = props.nodes[b].child_start as u64;
-                let rc: u64 = props.nodes[b].child_len as u64;
-                match valid_child_range(props.child_len, ls, lc) && valid_child_range(props.child_len, rs, rc) {
-                    false -> resume_frame(props, false, frames, frame_len, rem_steps - 1u64),
+                let ls: u64 = prop_nodes[a].child_start as u64;
+                let lc: u64 = prop_nodes[a].child_len as u64;
+                let rs: u64 = prop_nodes[b].child_start as u64;
+                let rc: u64 = prop_nodes[b].child_len as u64;
+                match ls + lc <= prop_children.length && rs + rc <= prop_children.length {
+                    false -> resume_frame(prop_nodes, prop_children, false, frames, frame_len, left_stack, right_stack, rem_steps - 1u64),
                     true ->
                         match lc == 0u64 || rc == 0u64 {
-                            true -> resume_frame(props, lc == 0u64 && rc == 0u64, frames, frame_len, rem_steps - 1u64),
+                            true ->
+                                resume_frame(prop_nodes, prop_children, lc == 0u64 && rc == 0u64, frames, frame_len, left_stack, right_stack, rem_steps - 1u64),
                             false ->
-                                match lc == 1u64 && rc == 1u64 {
+                                match ls < prop_children.length && rs < prop_children.length {
+                                    false -> false,
                                     true ->
-                                        enter_pair(
-                                            props,
-                                            prop_child_or_oob(props, ls) as u64,
-                                            prop_child_or_oob(props, rs) as u64,
-                                            frames,
-                                            frame_len,
-                                            rem_steps - 1u64
-                                        ),
-                                    false ->
-                                        match frame_len < frames.length {
-                                            false -> false,
-                                            true -> {
-                                                frames[frame_len] = CommFrame {
-                                                    phase: 0u8,
-                                                    left_start: ls as u16,
-                                                    left_count: lc as u16,
-                                                    right_start: rs as u16,
-                                                    right_count: rc as u16,
-                                                    outer_idx: 0u16,
-                                                    inner_idx: 0u16,
-                                                    matched_right_mask: 0u64
-                                                };
+                                        match lc == 1u64 && rc == 1u64 {
+                                            true ->
                                                 enter_pair(
-                                                    props,
-                                                    prop_child_or_oob(props, ls) as u64,
-                                                    prop_child_or_oob(props, rs) as u64,
+                                                    prop_nodes,
+                                                    prop_children,
+                                                    prop_children[ls] as u64,
+                                                    prop_children[rs] as u64,
                                                     frames,
-                                                    frame_len + 1u64,
+                                                    frame_len,
+                                                    left_stack,
+                                                    right_stack,
                                                     rem_steps - 1u64
-                                                )
-                                            }
+                                                ),
+                                            false ->
+                                                match frame_len < frames.length {
+                                                    false -> false,
+                                                    true -> {
+                                                        frames[frame_len] = CommFrame {
+                                                            phase: 0u8,
+                                                            left_start: ls as u16,
+                                                            left_count: lc as u16,
+                                                            right_start: rs as u16,
+                                                            right_count: rc as u16,
+                                                            outer_idx: 0u16,
+                                                            inner_idx: 0u16,
+                                                            matched_right_mask: 0u64
+                                                        };
+                                                        enter_pair(
+                                                            prop_nodes,
+                                                            prop_children,
+                                                            prop_children[ls] as u64,
+                                                            prop_children[rs] as u64,
+                                                            frames,
+                                                            frame_len + 1u64,
+                                                            left_stack,
+                                                            right_stack,
+                                                            rem_steps - 1u64
+                                                        )
+                                                    }
+                                                }
                                         }
                                 }
                         }
@@ -1459,10 +1631,13 @@ public machine prop_same_commutative(
     }
 
     machine resume_frame(
-        props: @PropArena,
+        prop_nodes: @[PropNode],
+        prop_children: @[u16],
         matched: bool,
         frames: @mutable [CommFrame],
         frame_len: u64,
+        left_stack: @mutable [u16],
+        right_stack: @mutable [u16],
         rem_steps: u64
     ) -> bool
         requires frame_len <= frames.length
@@ -1482,120 +1657,160 @@ public machine prop_same_commutative(
                         let rc: u64 = f.right_count as u64;
                         let oi: u64 = f.outer_idx as u64;
                         let ii: u64 = f.inner_idx as u64;
-                        match ls <= MAX_PROP_CHILDREN && lc <= MAX_PROP_CHILDREN && rs <= MAX_PROP_CHILDREN && rc <= MAX_PROP_CHILDREN {
+                        match ls + lc <= prop_children.length && rs + rc <= prop_children.length && lc > 0u64 && rc > 0u64 && ls < prop_children.length
+                                && rs < prop_children.length {
                             false -> false,
                             true ->
-                                match lc > 0u64 && rc > 0u64 {
-                                    false -> false,
+                                match f.phase == 0u8 {
                                     true ->
-                                        match f.phase == 0u8 {
-                                            true ->
-                                                match matched {
+                                        match matched {
+                                            true -> {
+                                                let new_mask: u64 = mask_set_bit(f.matched_right_mask, ii);
+                                                let next_oi: u64 = oi + 1u64;
+                                                let next_l_idx: u64 = ls + next_oi;
+                                                match next_oi < lc && next_l_idx < prop_children.length {
                                                     true -> {
-                                                        let new_mask: u64 = mask_set_bit(f.matched_right_mask, ii);
-                                                        let next_oi: u64 = oi + 1u64;
-                                                        match next_oi < lc {
-                                                            true -> {
-                                                                frames[top].outer_idx = next_oi as u16;
-                                                                frames[top].inner_idx = 0u16;
-                                                                frames[top].matched_right_mask = new_mask;
-                                                                enter_pair(
-                                                                    props,
-                                                                    prop_child_or_oob(props, ls + next_oi) as u64,
-                                                                    prop_child_or_oob(props, rs) as u64,
+                                                        frames[top].outer_idx = next_oi as u16;
+                                                        frames[top].inner_idx = 0u16;
+                                                        frames[top].matched_right_mask = new_mask;
+                                                        enter_pair(
+                                                            prop_nodes,
+                                                            prop_children,
+                                                            prop_children[next_l_idx] as u64,
+                                                            prop_children[rs] as u64,
+                                                            frames,
+                                                            frame_len,
+                                                            left_stack,
+                                                            right_stack,
+                                                            rem_steps - 1u64
+                                                        )
+                                                    },
+                                                    false ->
+                                                        match rc <= 64u64 && new_mask == full_bit_mask(rc) {
+                                                            true ->
+                                                                resume_frame(
+                                                                    prop_nodes,
+                                                                    prop_children,
+                                                                    true,
                                                                     frames,
-                                                                    frame_len,
+                                                                    top,
+                                                                    left_stack,
+                                                                    right_stack,
                                                                     rem_steps - 1u64
-                                                                )
-                                                            },
+                                                                ),
                                                             false -> {
-                                                                let full_mask: u64 = full_bit_mask(rc);
-                                                                match new_mask == full_mask {
-                                                                    true -> resume_frame(props, true, frames, top, rem_steps - 1u64),
-                                                                    false -> {
-                                                                        let first_unmatched: u64 = next_unmatched_right(new_mask, 0u64, rc);
-                                                                        match first_unmatched < rc {
-                                                                            false -> resume_frame(props, true, frames, top, rem_steps - 1u64),
-                                                                            true -> {
-                                                                                frames[top].phase = 1u8;
-                                                                                frames[top].outer_idx = first_unmatched as u16;
-                                                                                frames[top].inner_idx = 0u16;
-                                                                                frames[top].matched_right_mask = new_mask;
-                                                                                enter_pair(
-                                                                                    props,
-                                                                                    prop_child_or_oob(props, rs + first_unmatched) as u64,
-                                                                                    prop_child_or_oob(props, ls) as u64,
-                                                                                    frames,
-                                                                                    frame_len,
-                                                                                    rem_steps - 1u64
-                                                                                )
-                                                                            }
-                                                                        }
+                                                                let first_unmatched: u64 = next_unmatched_right(new_mask, 0u64, rc);
+                                                                let first_r_idx: u64 = rs + first_unmatched;
+                                                                match first_unmatched < rc && first_r_idx < prop_children.length {
+                                                                    false ->
+                                                                        resume_frame(
+                                                                            prop_nodes,
+                                                                            prop_children,
+                                                                            true,
+                                                                            frames,
+                                                                            top,
+                                                                            left_stack,
+                                                                            right_stack,
+                                                                            rem_steps - 1u64
+                                                                        ),
+                                                                    true -> {
+                                                                        frames[top].phase = 1u8;
+                                                                        frames[top].outer_idx = first_unmatched as u16;
+                                                                        frames[top].inner_idx = 0u16;
+                                                                        frames[top].matched_right_mask = new_mask;
+                                                                        enter_pair(
+                                                                            prop_nodes,
+                                                                            prop_children,
+                                                                            prop_children[first_r_idx] as u64,
+                                                                            prop_children[ls] as u64,
+                                                                            frames,
+                                                                            frame_len,
+                                                                            left_stack,
+                                                                            right_stack,
+                                                                            rem_steps - 1u64
+                                                                        )
                                                                     }
                                                                 }
                                                             }
                                                         }
-                                                    },
-                                                    false -> {
-                                                        let next_ii: u64 = ii + 1u64;
-                                                        match oi < lc && next_ii < rc {
-                                                            true -> {
-                                                                frames[top].inner_idx = next_ii as u16;
-                                                                enter_pair(
-                                                                    props,
-                                                                    prop_child_or_oob(props, ls + oi) as u64,
-                                                                    prop_child_or_oob(props, rs + next_ii) as u64,
-                                                                    frames,
-                                                                    frame_len,
-                                                                    rem_steps - 1u64
-                                                                )
-                                                            },
-                                                            false -> resume_frame(props, false, frames, top, rem_steps - 1u64)
-                                                        }
-                                                    }
-                                                },
-                                            false ->
-                                                match matched {
+                                                }
+                                            },
+                                            false -> {
+                                                let next_ii: u64 = ii + 1u64;
+                                                let l_idx: u64 = ls + oi;
+                                                let r_idx: u64 = rs + next_ii;
+                                                match oi < lc && next_ii < rc && l_idx < prop_children.length && r_idx < prop_children.length {
                                                     true -> {
-                                                        let next_start: u64 = match oi < rc {
-                                                            true -> oi + 1u64,
-                                                            false -> rc
-                                                        };
-                                                        let next_unmatched: u64 = next_unmatched_right(f.matched_right_mask, next_start, rc);
-                                                        match next_unmatched < rc {
-                                                            false -> resume_frame(props, true, frames, top, rem_steps - 1u64),
-                                                            true -> {
-                                                                frames[top].outer_idx = next_unmatched as u16;
-                                                                frames[top].inner_idx = 0u16;
-                                                                enter_pair(
-                                                                    props,
-                                                                    prop_child_or_oob(props, rs + next_unmatched) as u64,
-                                                                    prop_child_or_oob(props, ls) as u64,
-                                                                    frames,
-                                                                    frame_len,
-                                                                    rem_steps - 1u64
-                                                                )
-                                                            }
-                                                        }
+                                                        frames[top].inner_idx = next_ii as u16;
+                                                        enter_pair(
+                                                            prop_nodes,
+                                                            prop_children,
+                                                            prop_children[l_idx] as u64,
+                                                            prop_children[r_idx] as u64,
+                                                            frames,
+                                                            frame_len,
+                                                            left_stack,
+                                                            right_stack,
+                                                            rem_steps - 1u64
+                                                        )
                                                     },
-                                                    false -> {
-                                                        let next_ii: u64 = ii + 1u64;
-                                                        match oi < rc && next_ii < lc {
-                                                            true -> {
-                                                                frames[top].inner_idx = next_ii as u16;
-                                                                enter_pair(
-                                                                    props,
-                                                                    prop_child_or_oob(props, rs + oi) as u64,
-                                                                    prop_child_or_oob(props, ls + next_ii) as u64,
-                                                                    frames,
-                                                                    frame_len,
-                                                                    rem_steps - 1u64
-                                                                )
-                                                            },
-                                                            false -> resume_frame(props, false, frames, top, rem_steps - 1u64)
-                                                        }
+                                                    false ->
+                                                        resume_frame(prop_nodes, prop_children, false, frames, top, left_stack, right_stack, rem_steps - 1u64)
+                                                }
+                                            }
+                                        },
+                                    false ->
+                                        match matched {
+                                            true -> {
+                                                let next_start: u64 = match oi < rc {
+                                                    true -> oi + 1u64,
+                                                    false -> rc
+                                                };
+                                                let next_unmatched: u64 = next_unmatched_right(f.matched_right_mask, next_start, rc);
+                                                let next_r_idx: u64 = rs + next_unmatched;
+                                                match next_unmatched < rc && next_r_idx < prop_children.length {
+                                                    false ->
+                                                        resume_frame(prop_nodes, prop_children, true, frames, top, left_stack, right_stack, rem_steps - 1u64),
+                                                    true -> {
+                                                        frames[top].outer_idx = next_unmatched as u16;
+                                                        frames[top].inner_idx = 0u16;
+                                                        enter_pair(
+                                                            prop_nodes,
+                                                            prop_children,
+                                                            prop_children[next_r_idx] as u64,
+                                                            prop_children[ls] as u64,
+                                                            frames,
+                                                            frame_len,
+                                                            left_stack,
+                                                            right_stack,
+                                                            rem_steps - 1u64
+                                                        )
                                                     }
                                                 }
+                                            },
+                                            false -> {
+                                                let next_ii: u64 = ii + 1u64;
+                                                let r_idx: u64 = rs + oi;
+                                                let l_idx: u64 = ls + next_ii;
+                                                match oi < rc && next_ii < lc && r_idx < prop_children.length && l_idx < prop_children.length {
+                                                    true -> {
+                                                        frames[top].inner_idx = next_ii as u16;
+                                                        enter_pair(
+                                                            prop_nodes,
+                                                            prop_children,
+                                                            prop_children[r_idx] as u64,
+                                                            prop_children[l_idx] as u64,
+                                                            frames,
+                                                            frame_len,
+                                                            left_stack,
+                                                            right_stack,
+                                                            rem_steps - 1u64
+                                                        )
+                                                    },
+                                                    false ->
+                                                        resume_frame(prop_nodes, prop_children, false, frames, top, left_stack, right_stack, rem_steps - 1u64)
+                                                }
+                                            }
                                         }
                                 }
                         }
@@ -1603,4 +1818,28 @@ public machine prop_same_commutative(
                 }
         }
     }
+}
+
+// Mirrors `Proposition::same_commutative_predicate` recursively across Equal, Conjunction, Disjunction,
+// and structural comparison for all remaining valid proposition kinds using an explicit iterative frame stack.
+public machine prop_same_commutative(
+    props: @PropArena,
+    a: u64,
+    b: u64
+) -> bool {
+    let nlen: u64 = min_u64(props.len, MAX_PROP_NODES);
+    let clen: u64 = min_u64(props.child_len, MAX_PROP_CHILDREN);
+    mutable frames: [CommFrame; 32] = zero_value::<[CommFrame; 32]>();
+    mutable left_stack: [u16; 64] = zero_value::<[u16; 64]>();
+    mutable right_stack: [u16; 64] = zero_value::<[u16; 64]>();
+    prop_same_commutative_into(
+        @props.nodes[0u64..nlen],
+        @props.children[0u64..clen],
+        a,
+        b,
+        @mutable frames[..],
+        @mutable left_stack[..],
+        @mutable right_stack[..],
+        4096u64
+    )
 }
