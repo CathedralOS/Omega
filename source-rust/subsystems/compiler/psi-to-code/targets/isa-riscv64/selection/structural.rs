@@ -63,7 +63,7 @@ impl Selector<'_> {
         )
     }
 
-    fn deref_if_view_descriptor(&mut self, ty: StructuralTypeId, addr: Register) {
+    pub(super) fn deref_if_view_descriptor(&mut self, ty: StructuralTypeId, addr: Register) {
         if self.is_view_descriptor_type(ty) {
             self.unary(Operation::Load(Access::Double, 0), addr, addr);
         }
@@ -639,22 +639,26 @@ impl Selector<'_> {
         if bindings.is_empty() {
             return Ok(());
         }
-        // Stage each binding into a temporary slot first so cyclic/permuted block bindings are safe.
+        // Stage each binding into its own temporary slot first so cyclic/permuted block bindings are safe.
         let mut staged: Vec<(LocalSlot, usize, u32)> = Vec::with_capacity(bindings.len());
-        for binding in bindings {
+        for (stage_pos, binding) in bindings.iter().enumerate() {
             let dst_slot = self.local_slot(binding.semantic.parameter)?;
             let src_place = binding.semantic.argument.place;
             let src_path = &binding.semantic.argument.path;
             match dst_slot.kind {
                 PlaceKind::IndirectPointer => {
-                    let temp_slot = self.alloc_temp_structural_slot(8, 8);
+                    let temp_slot = self.ensure_parallel_structural_slot(stage_pos, 8, 8);
                     self.address_of_path(src_place, src_path, &binding.indices, SECOND)?;
                     self.emit(Operation::StoreLocal(temp_slot), NONE, NONE, SECOND);
                     staged.push((dst_slot, temp_slot, 8));
                 }
                 PlaceKind::Owned => {
                     let byte_size = dst_slot.byte_size;
-                    let temp_slot = self.alloc_temp_structural_slot(byte_size, dst_slot.alignment);
+                    let temp_slot = self.ensure_parallel_structural_slot(
+                        stage_pos,
+                        byte_size,
+                        dst_slot.alignment,
+                    );
                     self.address_of_path(src_place, src_path, &binding.indices, SECOND)?;
                     self.unary(Operation::AddressLocal(temp_slot), TEMP, NONE);
                     self.copy_bytes(TEMP, SECOND, byte_size);

@@ -4,7 +4,8 @@
 
 use super::{
     A7, Access, Alu, Bound, Condition, FloatBinaryOp, FloatCompareOp, FloatConvertOp, FloatMoveOp,
-    FloatPrecision, FramedProgram, Label, Operation, RA, RoundingMode, ZERO,
+    FloatPrecision, FramedProgram, Label, Operation, RA, RoundingMode, VectorBinaryOp,
+    VectorElementWidth, VectorTailPolicy, ZERO,
 };
 
 fn fields(opcode: u32, function: u32, destination: u8, left: u8, right: u8) -> u32 {
@@ -152,6 +153,52 @@ fn float_move(operator: FloatMoveOp, destination: u8, source: u8) -> u32 {
         FloatMoveOp::DoubleFromInt => 0x79,
     };
     fields(0x53, 0, destination, source, 0) | (funct7 << 25)
+}
+
+fn vector_op(funct6: u32, funct3: u32, destination: u8, vs2: u8, vs1: u8) -> u32 {
+    fields(0x57, funct3, destination, vs1, vs2) | (1 << 25) | (funct6 << 26)
+}
+
+fn vector_set_length(
+    width: VectorElementWidth,
+    tail: VectorTailPolicy,
+    destination: u8,
+    avl: u8,
+) -> u32 {
+    let vta = match tail {
+        VectorTailPolicy::Undisturbed => 0u32,
+        VectorTailPolicy::Agnostic => 1u32,
+    };
+    // LMUL=1 (0b000), vma=1 (mask agnostic) at bit 7, vta at bit 6, vsew at bits 5:3.
+    let vtypei = (1u32 << 7) | (vta << 6) | (width.vsew_bits() << 3);
+    fields(0x57, 7, destination, avl, 0) | (vtypei << 20)
+}
+
+fn vector_load(width: VectorElementWidth, destination: u8, base: u8) -> u32 {
+    // Unit-stride unmasked load: nf=0, mew=0, mop=00, vm=1, lumop=00000.
+    fields(0x07, width.load_store_width(), destination, base, 0) | (1 << 25)
+}
+
+fn vector_store(width: VectorElementWidth, base: u8, value: u8) -> u32 {
+    // Unit-stride unmasked store: nf=0, mew=0, mop=00, vm=1, sumop=00000.
+    fields(0x27, width.load_store_width(), value, base, 0) | (1 << 25)
+}
+
+fn vector_binary(operator: VectorBinaryOp, destination: u8, left: u8, right: u8) -> u32 {
+    match operator {
+        VectorBinaryOp::Add => vector_op(0x00, 0, destination, left, right),
+        VectorBinaryOp::Sub => vector_op(0x02, 0, destination, left, right),
+        VectorBinaryOp::And => vector_op(0x09, 0, destination, left, right),
+        VectorBinaryOp::Or => vector_op(0x0a, 0, destination, left, right),
+        VectorBinaryOp::Xor => vector_op(0x0b, 0, destination, left, right),
+        VectorBinaryOp::Mul => vector_op(0x25, 2, destination, left, right),
+        // `vmacc.vv vd, vs1, vs2` encodes vs1 in [19:15] and vs2 in [24:20].
+        VectorBinaryOp::MultiplyAccumulate => vector_op(0x2d, 2, destination, right, left),
+        VectorBinaryOp::ReduceSum => vector_op(0x00, 2, destination, left, right),
+        VectorBinaryOp::FloatAdd => vector_op(0x00, 1, destination, left, right),
+        VectorBinaryOp::FloatSub => vector_op(0x02, 1, destination, left, right),
+        VectorBinaryOp::FloatMul => vector_op(0x24, 1, destination, left, right),
+    }
 }
 
 fn branch(condition: Condition, left: u8, right: u8, offset: i64) -> Result<u32, String> {
@@ -406,6 +453,16 @@ impl Text {
                 float_convert(operator, rounding, destination, left)
             }
             Operation::FloatMove(operator) => float_move(operator, destination, left),
+            Operation::VectorSetLength(width, tail) => {
+                vector_set_length(width, tail, destination, left)
+            }
+            Operation::VectorLoad(width) => vector_load(width, destination, left),
+            Operation::VectorStore(width) => vector_store(width, left, right),
+            Operation::VectorBroadcastInt => vector_op(0x17, 4, destination, 0, left),
+            Operation::VectorBroadcastFloat => vector_op(0x17, 5, destination, 0, left),
+            Operation::VectorMoveFromScalar => vector_op(0x10, 6, destination, 0, left),
+            Operation::VectorMoveToScalar => vector_op(0x10, 2, destination, left, 0),
+            Operation::VectorBinary(operator) => vector_binary(operator, destination, left, right),
             Operation::AddressData(index) => {
                 self.reference(Label::Data(index), Relocation::DataAddress(destination));
                 return Ok(());
@@ -658,6 +715,85 @@ mod tests {
         assert_eq!(
             text.words,
             [0x0041_2507, 0xff81_3507, 0x00a1_2227, 0xfea1_3c27]
+        );
+    }
+
+    #[test]
+    fn rvv10_vector_encodings_match_the_isa() {
+        // vsetvli t0(5), a0(10), e32, m1, ta, ma  (vtypei = 0xd0)
+        assert_eq!(
+            vector_set_length(VectorElementWidth::E32, VectorTailPolicy::Agnostic, 5, A0),
+            0x0d05_72d7
+        );
+        // vsetvli t1(6), x0(0), e32, m1, tu, ma   (vtypei = 0x90)
+        assert_eq!(
+            vector_set_length(
+                VectorElementWidth::E32,
+                VectorTailPolicy::Undisturbed,
+                6,
+                ZERO
+            ),
+            0x0900_7357
+        );
+        // vsetvli t0(5), a0(10), e8, m1, ta, ma   (vtypei = 0xc0)
+        assert_eq!(
+            vector_set_length(VectorElementWidth::E8, VectorTailPolicy::Agnostic, 5, A0),
+            0x0c05_72d7
+        );
+        // vsetvli t0(5), a0(10), e16, m1, ta, ma  (vtypei = 0xc8)
+        assert_eq!(
+            vector_set_length(VectorElementWidth::E16, VectorTailPolicy::Agnostic, 5, A0),
+            0x0c85_72d7
+        );
+        // vle8.v / vle16.v / vle32.v / vse32.v on v1, (a0)
+        assert_eq!(vector_load(VectorElementWidth::E8, 1, A0), 0x0205_0087);
+        assert_eq!(vector_load(VectorElementWidth::E16, 1, A0), 0x0205_5087);
+        assert_eq!(vector_load(VectorElementWidth::E32, 1, A0), 0x0205_6087);
+        assert_eq!(vector_store(VectorElementWidth::E32, A0, 1), 0x0205_60a7);
+        // vadd.vv / vsub.vv / vmul.vv / vmacc.vv / vredsum.vs / vfadd.vv / vfsub.vv / vfmul.vv
+        assert_eq!(vector_binary(VectorBinaryOp::Add, 3, 1, 2), 0x0211_01d7);
+        assert_eq!(vector_binary(VectorBinaryOp::Sub, 3, 1, 2), 0x0a11_01d7);
+        assert_eq!(vector_binary(VectorBinaryOp::Mul, 3, 1, 2), 0x9611_21d7);
+        assert_eq!(
+            vector_binary(VectorBinaryOp::MultiplyAccumulate, 3, 1, 2),
+            0xb620_a1d7
+        );
+        assert_eq!(
+            vector_binary(VectorBinaryOp::ReduceSum, 3, 1, 2),
+            0x0211_21d7
+        );
+        assert_eq!(
+            vector_binary(VectorBinaryOp::FloatAdd, 3, 1, 2),
+            0x0211_11d7
+        );
+        assert_eq!(
+            vector_binary(VectorBinaryOp::FloatSub, 3, 1, 2),
+            0x0a11_11d7
+        );
+        assert_eq!(
+            vector_binary(VectorBinaryOp::FloatMul, 3, 1, 2),
+            0x9211_11d7
+        );
+        // vmv.v.x v1, a0 | vfmv.v.f v1, fa0 | vmv.s.x v1, a0 | vmv.x.s a0, v1
+        let mut text = Text::default();
+        for (operation, destination, left) in [
+            (Operation::VectorBroadcastInt, 1, A0),
+            (Operation::VectorBroadcastFloat, 1, FA0),
+            (Operation::VectorMoveFromScalar, 1, A0),
+            (Operation::VectorMoveToScalar, A0, 1),
+        ] {
+            text.emit(Bound {
+                operation,
+                destination,
+                left,
+                right: ZERO,
+                third: ZERO,
+            })
+            .unwrap();
+        }
+        assert_eq!(
+            text.words,
+            [0x5e05_40d7, 0x5e05_50d7, 0x4205_60d7, 0x4210_2557]
         );
     }
 

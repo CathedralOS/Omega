@@ -215,6 +215,44 @@ impl SimdProfile {
         ..Self::X86_64_SKYLAKE
     };
 
+    // SiFive Performance P600/P670 RVV 1.0 (VLEN=128, DLEN=128, LMUL=1) from
+    // LLVM `llvm/lib/Target/RISCV/RISCVSchedSiFiveP600.td`: 4-wide OoO
+    // dispatch, 2x 128-bit vector ALU pipes (VEXQ0/VEXQ1, 2-cycle integer ALU),
+    // 6-cycle vector integer multiply/MAC and FP add/mul/FMA, 32 architectural
+    // vector registers (v0..v31) leaving 4 headroom.
+    pub const RISCV64_RVV: Self = Self {
+        registers: RegisterBudget {
+            gpr: 24,
+            vector: 28,
+            gpr_spill_cycles: 5,
+            vector_spill_cycles: 8,
+        },
+        zero: OpCost::new(2, 2),
+        copy: OpCost::new(2, 2),
+        int_alu: OpCost::new(2, 2),
+        saturating_alu: OpCost::new(2, 2),
+        shift: OpCost::new(2, 2),
+        mul_i16: OpCost::new(6, 4),
+        mul_i32: OpCost::new(6, 4),
+        sse_mul_i32: None,
+        mla_i16: OpCost::new(6, 4),
+        mla_i32: OpCost::new(6, 4),
+        mla_i32_accumulator_latency: 6,
+        recurrent_pairwise_add: None,
+        f32_alu: OpCost::new(6, 2),
+        f64_alu: OpCost::new(6, 2),
+        f32_mul: OpCost::new(6, 2),
+        f64_mul: OpCost::new(6, 2),
+        fp_fma: OpCost::new(6, 2),
+        narrow: OpCost::new(4, 4),
+        widen: OpCost::new(2, 2),
+        widen_high: OpCost::new(2, 2),
+        loads: 2,
+        stores: 1,
+        transfers: 2,
+        dispatch: 4,
+    };
+
     pub const GENERIC: Self = Self {
         f32_alu: OpCost::new(2, 2),
         f32_mul: OpCost::new(3, 2),
@@ -235,6 +273,7 @@ impl SimdProfile {
                 &Self::ARM64_NEOVERSE_V2
             }
             (Architecture::X86_64, _) => &Self::X86_64_ZEN4,
+            (Architecture::Riscv64, _) => &Self::RISCV64_RVV,
             _ => &Self::GENERIC,
         }
     }
@@ -292,7 +331,7 @@ mod tests {
             (NativeTarget::wasm32_wasi(), SimdProfile::GENERIC),
             (NativeTarget::wasm64_wasi(), SimdProfile::GENERIC),
             (NativeTarget::alpha_bootstrap(), SimdProfile::GENERIC),
-            (NativeTarget::linux_riscv64(), SimdProfile::GENERIC),
+            (NativeTarget::linux_riscv64(), SimdProfile::RISCV64_RVV),
         ] {
             assert_eq!(*SimdProfile::for_target(target), expected);
         }
@@ -333,6 +372,7 @@ mod tests {
             SimdProfile::X86_64_ZEN4,
             SimdProfile::X86_64_SKYLAKE,
             SimdProfile::X86_64_ALDER_LAKE_P,
+            SimdProfile::RISCV64_RVV,
         ] {
             assert_eq!(profile.f32_alu, profile.f64_alu);
             assert_eq!(profile.f32_mul, profile.f64_mul);
@@ -376,6 +416,7 @@ mod tests {
                 (3, 4),
                 6,
             ),
+            (SimdProfile::RISCV64_RVV, (6, 4), (2, 2), (6, 2), (4, 4), 5),
         ] {
             for (operation, (latency, issue)) in [
                 (profile.mul_i32, multiply),
@@ -434,5 +475,11 @@ mod tests {
             SimdProfile::X86_64_ZEN4.loop_issue_q4(0, u32::MAX, 0),
             u32::MAX
         );
+        assert_eq!(
+            SimdProfile::RISCV64_RVV.recurrent_mla_i32(),
+            OpCost::new(6, 4)
+        );
+        assert_eq!(SimdProfile::RISCV64_RVV.loop_issue_q4(2, 0, 4), 4);
+        assert_eq!(SimdProfile::RISCV64_RVV.loop_issue_q4(2, 1, 4), 6);
     }
 }

@@ -38,7 +38,7 @@ fn check_program(case: &str, files: &[(&str, &str)], stdout: &[u8], expected_exi
             "--target",
             "linux_riscv64",
             "--psi-work-budget",
-            "100000",
+            "500000",
             "--outputs",
             "observed",
             program_source(root),
@@ -241,6 +241,19 @@ fn saturating_and_narrow_scalar_operations_match_psi() {
         &[(
             "main.omg",
             include_str!("../../fixtures/riscv64/positive/scalar_full/main.omg"),
+        )],
+        b"",
+        None,
+    );
+}
+
+#[test]
+fn rvv_simd_maps_and_reductions_match_psi() {
+    check_program(
+        "riscv64-rvv-simd",
+        &[(
+            "main.omg",
+            include_str!("../../fixtures/riscv64/positive/rvv_simd/main.omg"),
         )],
         b"",
         None,
