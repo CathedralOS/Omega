@@ -219,57 +219,37 @@ machine span_heap_sift_down(
     entries: @mutable [ServiceByteSpan],
     pool: @[u8],
     root_index: u64,
-    heap_len: u64,
-    steps_remaining: u64
+    heap_size: u64
 )
-    requires heap_len <= entries.length && root_index < heap_len
+    requires heap_size <= entries.length && root_index < heap_size
     reaches none
-    terminates by steps_remaining
+    terminates by heap_size - root_index
 {
-    match steps_remaining == 0u64 {
-        true -> {},
-        false ->
-            match root_index < 9223372036854775807u64 {
+    let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+    transition root_index < remaining_after_root {
+        false -> {},
+        true -> {
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = heap_size - tail_count;
+            let largest_child: u64 = match tail_count > 1u64 {
+                true -> {
+                    let right_child: u64 = heap_size - (tail_count - 1u64);
+                    match compare_spans(pool, entries[left_child], pool, entries[right_child]) < 0i8 {
+                        true -> right_child,
+                        false -> left_child
+                    }
+                },
+                false -> left_child
+            };
+            transition heap_size - largest_child < heap_size - root_index && compare_spans(pool, entries[root_index], pool, entries[largest_child]) < 0i8 {
                 false -> {},
                 true -> {
-                    let left_child: u64 = (root_index * 2u64) + 1u64;
-                    match left_child < heap_len {
-                        false -> {},
-                        true -> {
-                            let best_child: u64 = pick_best_child(@entries[..], pool, left_child, heap_len);
-                            match compare_spans(pool, entries[root_index], pool, entries[best_child]) < 0i8 {
-                                true -> {
-                                    let tmp: ServiceByteSpan = entries[root_index];
-                                    entries[root_index] = entries[best_child];
-                                    entries[best_child] = tmp;
-                                    span_heap_sift_down(entries, pool, best_child, heap_len, steps_remaining - 1u64)
-                                },
-                                false -> {}
-                            }
-                        }
-                    }
+                    let saved_span: ServiceByteSpan = entries[root_index];
+                    entries[root_index] = entries[largest_child];
+                    entries[largest_child] = saved_span;
+                    span_heap_sift_down(entries, pool, largest_child, heap_size)
                 }
             }
-    }
-
-    machine pick_best_child(
-        entries: @[ServiceByteSpan],
-        pool: @[u8],
-        left_child: u64,
-        heap_len: u64
-    ) -> u64
-        requires heap_len <= entries.length && left_child < heap_len
-        ensures result < heap_len
-        reaches none
-    {
-        let right_child: u64 = left_child + 1u64;
-        match right_child < heap_len {
-            true ->
-                match compare_spans(pool, entries[left_child], pool, entries[right_child]) < 0i8 {
-                    true -> right_child,
-                    false -> left_child
-                },
-            false -> left_child
         }
     }
 }
@@ -288,7 +268,7 @@ machine span_heap_build_loop(
         true -> {},
         false -> {
             let parent_index: u64 = remaining_parents - 1u64;
-            span_heap_sift_down(entries, pool, parent_index, count, count);
+            span_heap_sift_down(entries, pool, parent_index, count);
             span_heap_build_loop(entries, pool, count, parent_index)
         }
     }
@@ -297,20 +277,20 @@ machine span_heap_build_loop(
 machine span_heap_extract_loop(
     entries: @mutable [ServiceByteSpan],
     pool: @[u8],
-    heap_len: u64
+    heap_size: u64
 )
-    requires heap_len <= entries.length
+    requires heap_size <= entries.length
     reaches none
-    terminates by heap_len
+    terminates by heap_size
 {
-    match heap_len <= 1u64 {
+    match heap_size <= 1u64 {
         true -> {},
         false -> {
-            let last_index: u64 = heap_len - 1u64;
+            let last_index: u64 = heap_size - 1u64;
             let max_span: ServiceByteSpan = entries[0u64];
             entries[0u64] = entries[last_index];
             entries[last_index] = max_span;
-            span_heap_sift_down(entries, pool, 0u64, last_index, last_index);
+            span_heap_sift_down(entries, pool, 0u64, last_index);
             span_heap_extract_loop(entries, pool, last_index)
         }
     }

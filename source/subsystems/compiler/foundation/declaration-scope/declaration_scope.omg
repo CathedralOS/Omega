@@ -231,37 +231,34 @@ machine scope_packages_strictly_sorted_loop(
 machine scope_package_sift_down(
     scope: @mutable PackageDeclarationScope,
     root_index: u64,
-    heap_len: u64,
-    steps_remaining: u64
+    heap_size: u64
 )
-    requires heap_len <= 64u64 && root_index < heap_len
-    terminates by steps_remaining
+    requires heap_size <= 64u64 && root_index < heap_size
+    terminates by heap_size - root_index
 {
-    match steps_remaining == 0u64 {
-        true -> {},
-        false -> {
-            let left_child: u64 = (root_index * 2u64) + 1u64;
-            match left_child < heap_len && left_child < 64u64 {
+    let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+    transition root_index < remaining_after_root {
+        false -> {},
+        true -> {
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = heap_size - tail_count;
+            let largest_child: u64 = match tail_count > 1u64 {
+                true -> {
+                    let right_child: u64 = heap_size - (tail_count - 1u64);
+                    match |prov|::package_key_cmp(scope.packages[left_child], scope.packages[right_child]) < 0i8 {
+                        true -> right_child,
+                        false -> left_child
+                    }
+                },
+                false -> left_child
+            };
+            transition heap_size - largest_child < heap_size - root_index && |prov|::package_key_cmp(scope.packages[root_index], scope.packages[largest_child]) < 0i8 {
                 false -> {},
                 true -> {
-                    let right_child: u64 = left_child + 1u64;
-                    let best_child: u64 = match right_child < heap_len && right_child < 64u64 {
-                        true ->
-                            match |prov|::package_key_cmp(scope.packages[left_child], scope.packages[right_child]) < 0i8 {
-                                true -> right_child,
-                                false -> left_child
-                            },
-                        false -> left_child
-                    };
-                    match |prov|::package_key_cmp(scope.packages[root_index], scope.packages[best_child]) < 0i8 {
-                        true -> {
-                            let tmp: |prov|::PackageKeyIdentity = scope.packages[root_index];
-                            scope.packages[root_index] = scope.packages[best_child];
-                            scope.packages[best_child] = tmp;
-                            scope_package_sift_down(scope, best_child, heap_len, steps_remaining - 1u64)
-                        },
-                        false -> {}
-                    }
+                    let saved_package: |prov|::PackageKeyIdentity = scope.packages[root_index];
+                    scope.packages[root_index] = scope.packages[largest_child];
+                    scope.packages[largest_child] = saved_package;
+                    scope_package_sift_down(scope, largest_child, heap_size)
                 }
             }
         }
@@ -280,7 +277,7 @@ machine scope_package_heap_build(
         true -> {},
         false -> {
             let parent_index: u64 = remaining_parents - 1u64;
-            scope_package_sift_down(scope, parent_index, count, count);
+            scope_package_sift_down(scope, parent_index, count);
             scope_package_heap_build(scope, count, parent_index)
         }
     }
@@ -288,19 +285,19 @@ machine scope_package_heap_build(
 
 machine scope_package_heap_extract(
     scope: @mutable PackageDeclarationScope,
-    heap_len: u64
+    heap_size: u64
 )
-    requires heap_len <= 64u64
-    terminates by heap_len
+    requires heap_size <= 64u64
+    terminates by heap_size
 {
-    match heap_len <= 1u64 {
+    match heap_size <= 1u64 {
         true -> {},
         false -> {
-            let last_index: u64 = heap_len - 1u64;
+            let last_index: u64 = heap_size - 1u64;
             let max_pkg: |prov|::PackageKeyIdentity = scope.packages[0u64];
             scope.packages[0u64] = scope.packages[last_index];
             scope.packages[last_index] = max_pkg;
-            scope_package_sift_down(scope, 0u64, last_index, last_index);
+            scope_package_sift_down(scope, 0u64, last_index);
             scope_package_heap_extract(scope, last_index)
         }
     }
@@ -990,43 +987,34 @@ machine scope_packages_strictly_sorted_slice_loop(
 machine scope_package_sift_down_slice(
     packages: @mutable [|prov|::PackageKeyIdentity],
     root_index: u64,
-    heap_length: u64,
-    steps_remaining: u64
+    heap_size: u64
 )
-    requires heap_length <= packages.length && root_index < heap_length
-    terminates by steps_remaining
+    requires heap_size <= packages.length && root_index < heap_size
+    terminates by heap_size - root_index
 {
-    match steps_remaining == 0u64 {
-        true -> {},
-        false -> {
-            let half_limit: u64 = 9223372036854775807u64;
-            match root_index < half_limit {
+    let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+    transition root_index < remaining_after_root {
+        false -> {},
+        true -> {
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = heap_size - tail_count;
+            let largest_child: u64 = match tail_count > 1u64 {
+                true -> {
+                    let right_child: u64 = heap_size - (tail_count - 1u64);
+                    match |prov|::package_key_cmp(packages[left_child], packages[right_child]) < 0i8 {
+                        true -> right_child,
+                        false -> left_child
+                    }
+                },
+                false -> left_child
+            };
+            transition heap_size - largest_child < heap_size - root_index && |prov|::package_key_cmp(packages[root_index], packages[largest_child]) < 0i8 {
                 false -> {},
                 true -> {
-                    let left_child: u64 = (root_index * 2u64) + 1u64;
-                    match left_child < heap_length {
-                        false -> {},
-                        true -> {
-                            let right_child: u64 = left_child + 1u64;
-                            let best_child: u64 = match right_child < heap_length {
-                                true ->
-                                    match |prov|::package_key_cmp(packages[left_child], packages[right_child]) < 0i8 {
-                                        true -> right_child,
-                                        false -> left_child
-                                    },
-                                false -> left_child
-                            };
-                            match |prov|::package_key_cmp(packages[root_index], packages[best_child]) < 0i8 {
-                                true -> {
-                                    let swapped: |prov|::PackageKeyIdentity = packages[root_index];
-                                    packages[root_index] = packages[best_child];
-                                    packages[best_child] = swapped;
-                                    scope_package_sift_down_slice(packages, best_child, heap_length, steps_remaining - 1u64)
-                                },
-                                false -> {}
-                            }
-                        }
-                    }
+                    let swapped: |prov|::PackageKeyIdentity = packages[root_index];
+                    packages[root_index] = packages[largest_child];
+                    packages[largest_child] = swapped;
+                    scope_package_sift_down_slice(packages, largest_child, heap_size)
                 }
             }
         }
@@ -1045,7 +1033,7 @@ machine scope_package_heap_build_slice(
         true -> {},
         false -> {
             let parent_index: u64 = remaining_parents - 1u64;
-            scope_package_sift_down_slice(packages, parent_index, package_count, package_count);
+            scope_package_sift_down_slice(packages, parent_index, package_count);
             scope_package_heap_build_slice(packages, package_count, parent_index)
         }
     }
@@ -1053,19 +1041,19 @@ machine scope_package_heap_build_slice(
 
 machine scope_package_heap_extract_slice(
     packages: @mutable [|prov|::PackageKeyIdentity],
-    heap_length: u64
+    heap_size: u64
 )
-    requires heap_length <= packages.length
-    terminates by heap_length
+    requires heap_size <= packages.length
+    terminates by heap_size
 {
-    match heap_length <= 1u64 {
+    match heap_size <= 1u64 {
         true -> {},
         false -> {
-            let last_index: u64 = heap_length - 1u64;
+            let last_index: u64 = heap_size - 1u64;
             let maximum_package: |prov|::PackageKeyIdentity = packages[0u64];
             packages[0u64] = packages[last_index];
             packages[last_index] = maximum_package;
-            scope_package_sift_down_slice(packages, 0u64, last_index, last_index);
+            scope_package_sift_down_slice(packages, 0u64, last_index);
             scope_package_heap_extract_slice(packages, last_index)
         }
     }
@@ -1745,44 +1733,35 @@ public machine name_table_finalize_slices(
 
     machine sift_down_name_entries(
         entries: @mutable [PackageNameEntry],
-        heap_len: u64,
-        root: u64,
-        fuel: u64
+        heap_size: u64,
+        root_index: u64
     )
-        requires heap_len <= entries.length && root < heap_len
-        terminates by fuel
+        requires heap_size <= entries.length && root_index < heap_size
+        terminates by heap_size - root_index
     {
-        transition fuel > 0u64 {
+        let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+        transition root_index < remaining_after_root {
             false -> {},
             true -> {
-                let half_limit: u64 = 9223372036854775807u64;
-                match root < half_limit {
+                let tail_count: u64 = remaining_after_root - root_index;
+                let left_child: u64 = heap_size - tail_count;
+                let largest_child: u64 = match tail_count > 1u64 {
+                    true -> {
+                        let right_child: u64 = heap_size - (tail_count - 1u64);
+                        match name_entry_is_less(entries[left_child], entries[right_child]) {
+                            true -> right_child,
+                            false -> left_child
+                        }
+                    },
+                    false -> left_child
+                };
+                transition heap_size - largest_child < heap_size - root_index && name_entry_is_less(entries[root_index], entries[largest_child]) {
                     false -> {},
                     true -> {
-                        let left: u64 = (root * 2u64) + 1u64;
-                        match left < heap_len {
-                            false -> {},
-                            true -> {
-                                let right: u64 = left + 1u64;
-                                let best_child: u64 = match right < heap_len {
-                                    true ->
-                                        match name_entry_is_less(entries[left], entries[right]) {
-                                            true -> right,
-                                            false -> left
-                                        },
-                                    false -> left
-                                };
-                                match name_entry_is_less(entries[root], entries[best_child]) {
-                                    true -> {
-                                        let saved: PackageNameEntry = entries[root];
-                                        entries[root] = entries[best_child];
-                                        entries[best_child] = saved;
-                                        sift_down_name_entries(entries, heap_len, best_child, fuel - 1u64)
-                                    },
-                                    false -> {}
-                                }
-                            }
-                        }
+                        let saved: PackageNameEntry = entries[root_index];
+                        entries[root_index] = entries[largest_child];
+                        entries[largest_child] = saved;
+                        sift_down_name_entries(entries, heap_size, largest_child)
                     }
                 }
             }
@@ -1801,7 +1780,7 @@ public machine name_table_finalize_slices(
             false -> {},
             true -> {
                 let node_index: u64 = remaining - 1u64;
-                sift_down_name_entries(entries, count, node_index, 64u64);
+                sift_down_name_entries(entries, count, node_index);
                 build_name_entries_heap(entries, count, node_index)
             }
         }
@@ -1809,19 +1788,19 @@ public machine name_table_finalize_slices(
 
     machine drain_name_entries_heap(
         entries: @mutable [PackageNameEntry],
-        heap_len: u64
+        heap_size: u64
     )
-        requires heap_len <= entries.length
-        terminates by heap_len
+        requires heap_size <= entries.length
+        terminates by heap_size
     {
-        transition heap_len > 1u64 {
+        transition heap_size > 1u64 {
             false -> {},
             true -> {
-                let last_index: u64 = heap_len - 1u64;
+                let last_index: u64 = heap_size - 1u64;
                 let max_entry: PackageNameEntry = entries[0u64];
                 entries[0u64] = entries[last_index];
                 entries[last_index] = max_entry;
-                sift_down_name_entries(entries, last_index, 0u64, 64u64);
+                sift_down_name_entries(entries, last_index, 0u64);
                 drain_name_entries_heap(entries, last_index)
             }
         }
