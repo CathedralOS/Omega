@@ -1112,3 +1112,202 @@ public machine test_scalar_expressions_and_helpers_unbounded_slices()
         }
     }
 }
+
+public machine test_retry_observation_region_unbounded_slices()
+    satisfies SpinObservationsAndHelpersTests::run
+    crashes? Trap
+{
+    // 72-block graph:
+    // - block 0: empty trampoline Jump(1)
+    // - blocks 1..=68: Cond(i + 1, 69) (block 1 has atomic load; block 69 receives indegree 69 > 64)
+    // - block 69: Cond(1, 70) (backedge to header 1, exit to block 70 outside retry_region)
+    // - block 70: ReturnUnit
+    // - block 71: unused
+    mutable blocks: [|ror|::ObsBlockRow; 72] = zero_value::<[|ror|::ObsBlockRow; 72]>();
+    blocks[0u64] = |ror|::ObsBlockRow {
+        present: true,
+        ops_empty: true,
+        has_atomic_load: false,
+        term_kind: |ror|::TERM_JUMP,
+        cleanup_empty: true,
+        succ0: 1u64,
+        succ1: 0u64
+    };
+    init_fanin_blocks(@mutable blocks[..], 1u64, 69u64);
+    blocks[69u64] = |ror|::ObsBlockRow {
+        present: true,
+        ops_empty: false,
+        has_atomic_load: false,
+        term_kind: |ror|::TERM_COND,
+        cleanup_empty: true,
+        succ0: 1u64,
+        succ1: 70u64
+    };
+    blocks[70u64] = |ror|::ObsBlockRow {
+        present: true,
+        ops_empty: true,
+        has_atomic_load: false,
+        term_kind: |ror|::TERM_RETURN_UNIT,
+        cleanup_empty: true,
+        succ0: 0u64,
+        succ1: 0u64
+    };
+
+    mutable retry_region: [bool; 72] = zero_value::<[bool; 72]>();
+    mark_bool_range(@mutable retry_region[..], 1u64, 70u64, true);
+
+    // Pre-dirty all scratch slices to verify dirty-buffer clearing.
+    mutable indeg: [u64; 72] = zero_value::<[u64; 72]>();
+    mutable reachable: [bool; 72] = zero_value::<[bool; 72]>();
+    mutable worklist: [u64; 72] = zero_value::<[u64; 72]>();
+    fill_u64(@mutable indeg[..], 0u64, 999u64);
+    mark_bool_range(@mutable reachable[..], 0u64, 72u64, true);
+    fill_u64(@mutable worklist[..], 0u64, 777u64);
+
+    // 1. With retry_region covering 1..=69 (69 internal blocks, indegree 69 at block 69).
+    let d_reg: |ror|::DagCheckResult = |ror|::validate_retry_dag_topological_slice(
+        @blocks[..],
+        0u64,
+        true,
+        @retry_region[..],
+        @mutable indeg[..],
+        @mutable reachable[..],
+        @mutable worklist[..]
+    );
+    assert_true(d_reg.ok && !d_reg.fast_single_block && d_reg.visited_count == 69u64 && d_reg.saw_return && d_reg.saw_retry_backedge);
+
+    // 2. Without retry_region (block 70 is also visited and returns -> 70 blocks).
+    let d_all: |ror|::DagCheckResult = |ror|::validate_retry_dag_topological_slice(
+        @blocks[..],
+        0u64,
+        false,
+        @retry_region[..0u64],
+        @mutable indeg[..],
+        @mutable reachable[..],
+        @mutable worklist[..]
+    );
+    assert_true(d_all.ok && !d_all.fast_single_block && d_all.visited_count == 70u64 && d_all.saw_return && d_all.saw_retry_backedge);
+
+    // 3. Fail-closed on undersized retry_region, indeg, reachable, or worklist slices.
+    assert_true(!|ror|::validate_retry_dag_topological_slice(
+        @blocks[..],
+        0u64,
+        true,
+        @retry_region[..71u64],
+        @mutable indeg[..],
+        @mutable reachable[..],
+        @mutable worklist[..]
+    ).ok);
+    assert_true(!|ror|::validate_retry_dag_topological_slice(
+        @blocks[..],
+        0u64,
+        true,
+        @retry_region[..],
+        @mutable indeg[..71u64],
+        @mutable reachable[..],
+        @mutable worklist[..]
+    ).ok);
+    assert_true(!|ror|::validate_retry_dag_topological_slice(
+        @blocks[..],
+        0u64,
+        true,
+        @retry_region[..],
+        @mutable indeg[..],
+        @mutable reachable[..71u64],
+        @mutable worklist[..]
+    ).ok);
+    assert_true(!|ror|::validate_retry_dag_topological_slice(
+        @blocks[..],
+        0u64,
+        true,
+        @retry_region[..],
+        @mutable indeg[..],
+        @mutable reachable[..],
+        @mutable worklist[..71u64]
+    ).ok);
+
+    // 4. Reject internal non-header cycle beyond block 16 (block 69 -> 50 -> ... -> 69).
+    blocks[69u64].succ1 = 50u64;
+    assert_true(!|ror|::validate_retry_dag_topological_slice(
+        @blocks[..],
+        0u64,
+        true,
+        @retry_region[..],
+        @mutable indeg[..],
+        @mutable reachable[..],
+        @mutable worklist[..]
+    ).ok);
+
+    // 5. Reject out-of-bounds successor beyond block 16.
+    blocks[69u64].succ1 = 72u64;
+    assert_true(!|ror|::validate_retry_dag_topological_slice(
+        @blocks[..],
+        0u64,
+        true,
+        @retry_region[..],
+        @mutable indeg[..],
+        @mutable reachable[..],
+        @mutable worklist[..]
+    ).ok);
+
+    machine init_fanin_blocks(
+        blocks: @mutable [|ror|::ObsBlockRow],
+        idx: u64,
+        sink: u64
+    )
+        requires idx >= 1u64 && idx <= sink && sink <
+        blocks.length
+        terminates by sink - idx
+    {
+        match idx >= sink {
+            true -> {},
+            false -> {
+                blocks[idx] = |ror|::ObsBlockRow {
+                    present: true,
+                    ops_empty: false,
+                    has_atomic_load: idx == 1u64,
+                    term_kind: |ror|::TERM_COND,
+                    cleanup_empty: true,
+                    succ0: idx + 1u64,
+                    succ1: sink
+                };
+                init_fanin_blocks(blocks, idx + 1u64, sink)
+            }
+        }
+    }
+
+    machine mark_bool_range(
+        buf: @mutable [bool],
+        idx: u64,
+        limit: u64,
+        val: bool
+    )
+        requires idx <= limit && limit <= buf.length
+        terminates by limit - idx
+    {
+        match idx >= limit {
+            true -> {},
+            false -> {
+                buf[idx] = val;
+                mark_bool_range(buf, idx + 1u64, limit, val)
+            }
+        }
+    }
+
+    machine fill_u64(
+        buf: @mutable [u64],
+        idx: u64,
+        val: u64
+    )
+        requires idx <= buf.length
+        terminates by buf.length - idx
+    {
+        match idx >= buf.length {
+            true -> {},
+            false -> {
+                buf[idx] = val;
+                fill_u64(buf, idx + 1u64, val)
+            }
+        }
+    }
+}
