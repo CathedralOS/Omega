@@ -430,3 +430,107 @@ public machine ha_project_equality_components_csr_u32(
         domain_homes_out
     )
 }
+
+public machine ha_exchange_improve_into(
+    domain_count: u64,
+    domains: @[|rc|::RecolorDomain],
+    extra_members: @[u32],
+    conflict_neighbors: @[u32],
+    affinities: @[|rc|::WeightedAffinity],
+    alias_masks: @[u64],
+    view_pres_cost: @[u8],
+    budget: u64,
+    homes: @mutable [u16],
+    colors: @mutable [u16],
+    change_domain: @mutable [u64],
+    change_old_view: @mutable [u16],
+    view_counts: @mutable [u16],
+    membership_epoch: @mutable [u64]
+) -> bool {
+    |rc|::exchange_improve_into(
+        domain_count,
+        domains,
+        extra_members,
+        conflict_neighbors,
+        affinities,
+        alias_masks,
+        view_pres_cost,
+        budget,
+        homes,
+        colors,
+        change_domain,
+        change_old_view,
+        view_counts,
+        membership_epoch
+    )
+}
+
+public machine ha_recolor_coalesce_into(
+    domain_count: u64,
+    domains: @[|rc|::RecolorDomain],
+    extra_members: @[u32],
+    conflict_neighbors: @[u32],
+    affinities: @[|rc|::WeightedAffinity],
+    alias_masks: @[u64],
+    view_pres_cost: @[u8],
+    repair_budget: u64,
+    exchange_budget: u64,
+    homes: @mutable [u16],
+    colors: @mutable [u16],
+    change_domain: @mutable [u64],
+    change_old_view: @mutable [u16],
+    view_counts: @mutable [u16],
+    membership_epoch: @mutable [u64]
+) -> bool {
+    |rc|::recolor_coalesce_into(
+        domain_count,
+        domains,
+        extra_members,
+        conflict_neighbors,
+        affinities,
+        alias_masks,
+        view_pres_cost,
+        repair_budget,
+        exchange_budget,
+        homes,
+        colors,
+        change_domain,
+        change_old_view,
+        view_counts,
+        membership_epoch
+    )
+}
+
+public machine ha_exchange_refine_groups_into(
+    domain_count: u64,
+    domains: @[|rc|::RecolorDomain],
+    extra_members: @[u32],
+    conflict_neighbors: @[u32],
+    affinities: @[|rc|::WeightedAffinity],
+    alias_masks: @[u64],
+    view_pres_cost: @[u8],
+    budget: u64,
+    homes: @mutable [u16],
+    colors: @mutable [u16],
+    change_domain: @mutable [u64],
+    change_old_view: @mutable [u16],
+    group_members: @mutable [u64],
+    membership_epoch: @mutable [u64]
+) -> bool {
+    |rc|::exchange_refine_groups_into(
+        domain_count,
+        domains,
+        extra_members,
+        conflict_neighbors,
+        affinities,
+        alias_masks,
+        view_pres_cost,
+        budget,
+        homes,
+        colors,
+        change_domain,
+        change_old_view,
+        group_members,
+        membership_epoch
+    )
+}

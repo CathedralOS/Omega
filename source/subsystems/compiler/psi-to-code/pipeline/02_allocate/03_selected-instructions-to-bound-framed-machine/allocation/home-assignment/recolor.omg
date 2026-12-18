@@ -95,24 +95,13 @@ machine bit_for_view(
     1u64 << view
 }
 
-machine popcount_u64_loop(
-    bits: u64,
-    step: u64,
-    acc: u64
-) -> u64
-    requires step <= 64u64 && acc <= step
-    terminates by 64u64 - step
-{
-    transition step < 64u64 {
-        true -> {
-            let inc: u64 = match ((bits >> step) & 1u64) != 0u64 {
-                true -> 1u64,
-                _ -> 0u64
-            };
-            popcount_u64_loop(bits, step + 1u64, acc + inc)
-        },
-        _ -> acc
-    }
+machine popcount_u64(
+    bits: u64
+) -> u64 {
+    let x1: u64 = (bits & 0x5555555555555555u64) +% ((bits >> 1u64) & 0x5555555555555555u64);
+    let x2: u64 = (x1 & 0x3333333333333333u64) +% ((x1 >> 2u64) & 0x3333333333333333u64);
+    let x3: u64 = (x2 +% (x2 >> 4u64)) & 0x0f0f0f0f0f0f0f0fu64;
+    (x3 *% 0x0101010101010101u64) >> 56u64
 }
 
 machine assign_extra_members_loop(
@@ -225,7 +214,7 @@ machine scan_single_blocker_loop(
     has_blocker: bool,
     blocker_domain: u64
 ) -> BlockerScanResult
-    requires domain_count <= RECOLOR_MAX_DOMAINS && domain_count <= domains.length && offset <= clen
+    requires domain_count <= domains.length && offset <= clen
     terminates by clen - offset
 {
     transition offset < clen {
@@ -308,7 +297,7 @@ machine blocker_candidate_free_loop(
     remaining: @mutable u64,
     offset: u64
 ) -> u8
-    requires domain_count <= RECOLOR_MAX_DOMAINS && domain_count <= domains.length && offset <= clen
+    requires domain_count <= domains.length && offset <= clen
     terminates by clen - offset
 {
     // Returns: 0 = free, 1 = collides (try next candidate), 2 = budget/unassigned abort
@@ -415,7 +404,7 @@ machine find_blocker_replacement_loop(
     remaining: @mutable u64,
     cand_view: u64
 ) -> u16
-    requires domain_count <= RECOLOR_MAX_DOMAINS && domain_count <= domains.length && blocker_index < domain_count && cand_view <= 64u64
+    requires domain_count <= domains.length && blocker_index < domain_count && cand_view <= 64u64
     terminates by 64u64 - cand_view
 {
     transition cand_view < 64u64 {
@@ -549,7 +538,7 @@ machine exchange_try_view(
     coalesce_strict_gain: u64,
     remaining: @mutable u64
 ) -> bool
-    requires domain_count <= RECOLOR_MAX_DOMAINS && domain_count <= domains.length && moving_index < domain_count
+    requires domain_count <= domains.length && moving_index < domain_count
 {
     let dom: RecolorDomain = domains[moving_index];
     let scan: BlockerScanResult = scan_single_blocker_loop(
@@ -628,7 +617,7 @@ machine repair_candidates_loop(
     remaining: @mutable u64,
     cand_view: u64
 ) -> bool
-    requires domain_count <= RECOLOR_MAX_DOMAINS && domain_count <= domains.length && missing_domain < domain_count && cand_view <= 64u64
+    requires domain_count <= domains.length && missing_domain < domain_count && cand_view <= 64u64
     terminates by 64u64 - cand_view
 {
     transition cand_view < 64u64 {
@@ -699,7 +688,7 @@ public machine recolor_repair(
     missing_domain: u64,
     homes: @mutable [u16]
 ) -> bool {
-    match domain_count <= RECOLOR_MAX_DOMAINS && domain_count <= domains.length && missing_domain < domain_count {
+    match domain_count <= domains.length && missing_domain < domain_count {
         false -> false,
         true -> {
             mutable remaining: u64 = RECOLOR_REPAIR_BUDGET;
@@ -851,7 +840,7 @@ machine trial_load_colors_loop(
     colors: @mutable [u16],
     idx: u64
 ) -> bool
-    requires domain_count <= RECOLOR_MAX_DOMAINS && domain_count <= domains.length && colors.length == RECOLOR_MAX_DOMAINS && idx <= domain_count
+    requires domain_count <= domains.length && domain_count <= colors.length && idx <= domain_count
     terminates by domain_count - idx
 {
     transition idx < domain_count {
@@ -877,7 +866,7 @@ machine trial_store_colors_loop(
     homes: @mutable [u16],
     idx: u64
 )
-    requires domain_count <= RECOLOR_MAX_DOMAINS && domain_count <= domains.length && colors.length == RECOLOR_MAX_DOMAINS && idx <= domain_count
+    requires domain_count <= domains.length && domain_count <= colors.length && idx <= domain_count
     terminates by domain_count - idx
 {
     transition idx < domain_count {
@@ -907,57 +896,65 @@ machine trial_accepts(
 }
 
 machine trial_undo_loop(
-    ws: @mutable ExchangeWorkspace,
+    colors: @mutable [u16],
+    change_domain: @[u64],
+    change_old_view: @[u16],
+    change_len: @mutable u64,
     start: u64,
     steps_left: u64
 )
     terminates by steps_left
 {
-    transition steps_left > 0u64 && ws.change_len > start && ws.change_len <= RECOLOR_MAX_CHANGES {
+    transition steps_left > 0u64 && $change_len > start && $change_len <= change_domain.length && $change_len <= change_old_view.length {
         true -> {
-            ws.change_len = ws.change_len - 1u64;
-            let dom: u64 = ws.change_domain[ws.change_len];
-            let old_v: u16 = ws.change_old_view[ws.change_len];
-            match dom < RECOLOR_MAX_DOMAINS {
+            $change_len = $change_len - 1u64;
+            let dom: u64 = change_domain[$change_len];
+            let old_v: u16 = change_old_view[$change_len];
+            match dom < colors.length {
                 true -> {
-                    ws.colors[dom] = old_v;
+                    colors[dom] = old_v;
                 },
                 _ -> {}
             };
-            trial_undo_loop(ws, start, steps_left - 1u64)
+            trial_undo_loop(colors, change_domain, change_old_view, change_len, start, steps_left - 1u64)
         },
         _ -> {}
     }
 }
 
 machine zero_membership_epoch_loop(
+    domain_count: u64,
     epochs: @mutable [u64],
     idx: u64
 )
-    requires epochs.length == RECOLOR_MAX_DOMAINS && idx <= RECOLOR_MAX_DOMAINS
-    terminates by RECOLOR_MAX_DOMAINS - idx
+    requires domain_count <= epochs.length && idx <= domain_count
+    terminates by domain_count - idx
 {
-    transition idx < RECOLOR_MAX_DOMAINS {
+    transition idx < domain_count {
         true -> {
             epochs[idx] = 0u64;
-            zero_membership_epoch_loop(epochs, idx + 1u64)
+            zero_membership_epoch_loop(domain_count, epochs, idx + 1u64)
         },
         _ -> {}
     }
 }
 
 machine trial_advance_epoch(
-    ws: @mutable ExchangeWorkspace
-) -> u64 {
-    match ws.current_epoch >= 18446744073709551614u64 {
+    domain_count: u64,
+    membership_epoch: @mutable [u64],
+    current_epoch: @mutable u64
+) -> u64
+    requires domain_count <= membership_epoch.length
+{
+    match $current_epoch >= 18446744073709551614u64 {
         true -> {
-            zero_membership_epoch_loop(@mutable ws.membership_epoch[..], 0u64);
-            ws.current_epoch = 1u64;
+            zero_membership_epoch_loop(domain_count, membership_epoch, 0u64);
+            $current_epoch = 1u64;
             1u64
         },
         _ -> {
-            ws.current_epoch = ws.current_epoch + 1u64;
-            ws.current_epoch
+            $current_epoch = $current_epoch + 1u64;
+            $current_epoch
         }
     }
 }
@@ -976,7 +973,7 @@ machine trial_votes_loop(
     weighted_acc: i64,
     ok_out: @mutable bool
 ) -> GainDelta
-    requires domain_count <= RECOLOR_MAX_DOMAINS && colors.length == RECOLOR_MAX_DOMAINS && offset <= alen
+    requires domain_count <= colors.length && offset <= alen
     terminates by alen - offset
 {
     transition offset < alen {
@@ -997,8 +994,7 @@ machine trial_votes_loop(
                         true -> {
                             let row: WeightedAffinity = affinities[pos];
                             let peer: u64 = row.partner_domain as u64;
-                            let hit: bool = row.has_partner_domain && peer != self_index && peer < domain_count && peer < RECOLOR_MAX_DOMAINS
-                                && colors[peer] == view;
+                            let hit: bool = row.has_partner_domain && peer != self_index && peer < domain_count && colors[peer] == view;
                             let next_m: i64 = match hit && matches_acc < 1000000000i64 {
                                 true -> matches_acc + 1i64,
                                 _ -> matches_acc
@@ -1025,19 +1021,22 @@ machine trial_move_to(
     gain_matches: @mutable i64,
     gain_weighted: @mutable i64,
     remaining: @mutable u64,
-    ws: @mutable ExchangeWorkspace
+    colors: @mutable [u16],
+    change_domain: @mutable [u64],
+    change_old_view: @mutable [u16],
+    change_len: @mutable u64
 ) -> bool
-    requires domain_count <= RECOLOR_MAX_DOMAINS && domain_count <= domains.length && domain_index < domain_count
+    requires domain_count <= domains.length && domain_count <= colors.length && domain_index < domain_count
 {
     let dom: RecolorDomain = domains[domain_index];
-    let old_view: u16 = ws.colors[domain_index];
+    let old_view: u16 = colors[domain_index];
     mutable ok_before: bool = true;
     let before: GainDelta = trial_votes_loop(
         domain_count,
         affinities,
         dom.affinities_start as u64,
         dom.affinities_len as u64,
-        @ws.colors[..],
+        colors,
         domain_index,
         old_view,
         remaining,
@@ -1055,7 +1054,7 @@ machine trial_move_to(
                 affinities,
                 dom.affinities_start as u64,
                 dom.affinities_len as u64,
-                @ws.colors[..],
+                colors,
                 domain_index,
                 new_view,
                 remaining,
@@ -1064,7 +1063,7 @@ machine trial_move_to(
                 0i64,
                 @mutable ok_after
             );
-            match !ok_after || ws.change_len >= RECOLOR_MAX_CHANGES {
+            match !ok_after || $change_len >= change_domain.length || $change_len >= change_old_view.length {
                 true -> false,
                 _ -> {
                     match after.matches >= -1000000000i64 && after.matches <= 1000000000i64 && before.matches >= -1000000000i64 && before.matches <= 1000000000i64
@@ -1074,10 +1073,10 @@ machine trial_move_to(
                         true -> {
                             $gain_matches = $gain_matches + (after.matches - before.matches);
                             $gain_weighted = $gain_weighted + (after.weighted - before.weighted);
-                            ws.change_domain[ws.change_len] = domain_index;
-                            ws.change_old_view[ws.change_len] = old_view;
-                            ws.change_len = ws.change_len + 1u64;
-                            ws.colors[domain_index] = new_view;
+                            change_domain[$change_len] = domain_index;
+                            change_old_view[$change_len] = old_view;
+                            $change_len = $change_len + 1u64;
+                            colors[domain_index] = new_view;
                             true
                         }
                     }
@@ -1101,10 +1100,14 @@ machine trial_exchange_conflicts_loop(
     gain_matches: @mutable i64,
     gain_weighted: @mutable i64,
     remaining: @mutable u64,
-    ws: @mutable ExchangeWorkspace,
+    colors: @mutable [u16],
+    change_domain: @mutable [u64],
+    change_old_view: @mutable [u16],
+    change_len: @mutable u64,
+    membership_epoch: @mutable [u64],
     offset: u64
 ) -> bool
-    requires domain_count <= RECOLOR_MAX_DOMAINS && domain_count <= domains.length && offset <= clen
+    requires domain_count <= domains.length && domain_count <= colors.length && domain_count <= membership_epoch.length && offset <= clen
     terminates by clen - offset
 {
     transition offset < clen {
@@ -1118,13 +1121,13 @@ machine trial_exchange_conflicts_loop(
                         false -> false,
                         true -> {
                             let peer: u64 = (conflict_neighbors[pos] & 0x3fffffffu32) as u64;
-                            match peer < domain_count && peer < RECOLOR_MAX_DOMAINS && peer < domains.length {
+                            match peer < domain_count && peer < domains.length {
                                 false -> false,
                                 true ->
-                                    match views_collide(alias_masks, conflict_neighbors[pos], moved_view, ws.colors[peer]) {
+                                    match views_collide(alias_masks, conflict_neighbors[pos], moved_view, colors[peer]) {
                                         true -> {
-                                            let already: bool = ws.membership_epoch[peer] == exchange_epoch;
-                                            match ws.colors[peer] != moved_view || !trial_accepts(domains[peer], moved_old) || already {
+                                            let already: bool = membership_epoch[peer] == exchange_epoch;
+                                            match colors[peer] != moved_view || !trial_accepts(domains[peer], moved_old) || already {
                                                 true -> false,
                                                 _ ->
                                                     match trial_move_to(
@@ -1136,11 +1139,14 @@ machine trial_exchange_conflicts_loop(
                                                             gain_matches,
                                                             gain_weighted,
                                                             remaining,
-                                                            ws
+                                                            colors,
+                                                            change_domain,
+                                                            change_old_view,
+                                                            change_len
                                                         ) {
                                                         false -> false,
                                                         true -> {
-                                                            ws.membership_epoch[peer] = exchange_epoch;
+                                                            membership_epoch[peer] = exchange_epoch;
                                                             trial_exchange_conflicts_loop(
                                                                 domain_count,
                                                                 domains,
@@ -1155,7 +1161,11 @@ machine trial_exchange_conflicts_loop(
                                                                 gain_matches,
                                                                 gain_weighted,
                                                                 remaining,
-                                                                ws,
+                                                                colors,
+                                                                change_domain,
+                                                                change_old_view,
+                                                                change_len,
+                                                                membership_epoch,
                                                                 offset + 1u64
                                                             )
                                                         }
@@ -1177,7 +1187,11 @@ machine trial_exchange_conflicts_loop(
                                                 gain_matches,
                                                 gain_weighted,
                                                 remaining,
-                                                ws,
+                                                colors,
+                                                change_domain,
+                                                change_old_view,
+                                                change_len,
+                                                membership_epoch,
                                                 offset + 1u64
                                             )
                                     }
@@ -1202,10 +1216,14 @@ machine trial_exchange_partners_loop(
     gain_matches: @mutable i64,
     gain_weighted: @mutable i64,
     remaining: @mutable u64,
-    ws: @mutable ExchangeWorkspace,
+    colors: @mutable [u16],
+    change_domain: @mutable [u64],
+    change_old_view: @mutable [u16],
+    change_len: @mutable u64,
+    membership_epoch: @mutable [u64],
     offset: u64
 ) -> bool
-    requires domain_count <= RECOLOR_MAX_DOMAINS && domain_count <= domains.length && offset <= alen
+    requires domain_count <= domains.length && domain_count <= colors.length && domain_count <= membership_epoch.length && offset <= alen
     terminates by alen - offset
 {
     transition offset < alen {
@@ -1220,13 +1238,13 @@ machine trial_exchange_partners_loop(
                         true -> {
                             let row: WeightedAffinity = affinities[pos];
                             let peer: u64 = row.partner_domain as u64;
-                            let should_follow: bool = match row.has_partner_domain && peer < domain_count && peer < RECOLOR_MAX_DOMAINS && peer < domains.length {
-                                true -> ws.colors[peer] == moved_old && trial_accepts(domains[peer], moved_view) && ws.membership_epoch[peer] != exchange_epoch,
+                            let should_follow: bool = match row.has_partner_domain && peer < domain_count && peer < domains.length {
+                                true -> colors[peer] == moved_old && trial_accepts(domains[peer], moved_view) && membership_epoch[peer] != exchange_epoch,
                                 _ -> false
                             };
                             match should_follow {
                                 true ->
-                                    match peer < domain_count && peer < RECOLOR_MAX_DOMAINS && trial_move_to(
+                                    match peer < domain_count && trial_move_to(
                                             domain_count,
                                             domains,
                                             affinities,
@@ -1235,11 +1253,14 @@ machine trial_exchange_partners_loop(
                                             gain_matches,
                                             gain_weighted,
                                             remaining,
-                                            ws
+                                            colors,
+                                            change_domain,
+                                            change_old_view,
+                                            change_len
                                         ) {
                                         false -> false,
                                         true -> {
-                                            ws.membership_epoch[peer] = exchange_epoch;
+                                            membership_epoch[peer] = exchange_epoch;
                                             trial_exchange_partners_loop(
                                                 domain_count,
                                                 domains,
@@ -1252,7 +1273,11 @@ machine trial_exchange_partners_loop(
                                                 gain_matches,
                                                 gain_weighted,
                                                 remaining,
-                                                ws,
+                                                colors,
+                                                change_domain,
+                                                change_old_view,
+                                                change_len,
+                                                membership_epoch,
                                                 offset + 1u64
                                             )
                                         }
@@ -1270,7 +1295,11 @@ machine trial_exchange_partners_loop(
                                         gain_matches,
                                         gain_weighted,
                                         remaining,
-                                        ws,
+                                        colors,
+                                        change_domain,
+                                        change_old_view,
+                                        change_len,
+                                        membership_epoch,
                                         offset + 1u64
                                     )
                             }
@@ -1293,21 +1322,25 @@ machine trial_exchange_bfs_loop(
     gain_matches: @mutable i64,
     gain_weighted: @mutable i64,
     remaining: @mutable u64,
-    ws: @mutable ExchangeWorkspace,
+    colors: @mutable [u16],
+    change_domain: @mutable [u64],
+    change_old_view: @mutable [u16],
+    change_len: @mutable u64,
+    membership_epoch: @mutable [u64],
     steps_left: u64
 ) -> bool
-    requires domain_count <= RECOLOR_MAX_DOMAINS && domain_count <= domains.length
+    requires domain_count <= domains.length && domain_count <= colors.length && domain_count <= membership_epoch.length
     terminates by steps_left
 {
-    transition steps_left > 0u64 && cursor < ws.change_len && cursor < RECOLOR_MAX_CHANGES {
+    transition steps_left > 0u64 && cursor < $change_len && cursor < change_domain.length && cursor < change_old_view.length {
         true -> {
-            let idx: u64 = ws.change_domain[cursor];
-            let old_v: u16 = ws.change_old_view[cursor];
+            let idx: u64 = change_domain[cursor];
+            let old_v: u16 = change_old_view[cursor];
             match idx < domain_count && idx < domains.length {
                 false -> false,
                 true -> {
                     let dom: RecolorDomain = domains[idx];
-                    let new_v: u16 = ws.colors[idx];
+                    let new_v: u16 = colors[idx];
                     match !trial_exchange_conflicts_loop(
                             domain_count,
                             domains,
@@ -1322,7 +1355,11 @@ machine trial_exchange_bfs_loop(
                             gain_matches,
                             gain_weighted,
                             remaining,
-                            ws,
+                            colors,
+                            change_domain,
+                            change_old_view,
+                            change_len,
+                            membership_epoch,
                             0u64
                         ) {
                         true -> false,
@@ -1339,7 +1376,11 @@ machine trial_exchange_bfs_loop(
                                     gain_matches,
                                     gain_weighted,
                                     remaining,
-                                    ws,
+                                    colors,
+                                    change_domain,
+                                    change_old_view,
+                                    change_len,
+                                    membership_epoch,
                                     0u64
                                 ) {
                                 true -> false,
@@ -1355,7 +1396,11 @@ machine trial_exchange_bfs_loop(
                                         gain_matches,
                                         gain_weighted,
                                         remaining,
-                                        ws,
+                                        colors,
+                                        change_domain,
+                                        change_old_view,
+                                        change_len,
+                                        membership_epoch,
                                         steps_left - 1u64
                                     )
                             }
@@ -1364,7 +1409,7 @@ machine trial_exchange_bfs_loop(
             }
         },
         _ -> {
-            cursor >= ws.change_len
+            cursor >= $change_len
         }
     }
 }
@@ -1379,21 +1424,39 @@ machine trial_exchange_core(
     seed: u64,
     wanted: u16,
     remaining: @mutable u64,
-    ws: @mutable ExchangeWorkspace
+    colors: @mutable [u16],
+    change_domain: @mutable [u64],
+    change_old_view: @mutable [u16],
+    change_len: @mutable u64,
+    membership_epoch: @mutable [u64],
+    current_epoch: @mutable u64
 ) -> u8
-    requires domain_count <= RECOLOR_MAX_DOMAINS && domain_count <= domains.length && seed < domain_count
+    requires domain_count <= domains.length && domain_count <= colors.length && domain_count <= membership_epoch.length && seed < domain_count
 {
-    let start: u64 = ws.change_len;
-    match start > RECOLOR_MAX_CHANGES {
+    let start: u64 = $change_len;
+    match start > change_domain.length || start > change_old_view.length {
         true -> 0u8,
         _ -> {
-            let exchange_epoch: u64 = trial_advance_epoch(ws);
+            let exchange_epoch: u64 = trial_advance_epoch(domain_count, membership_epoch, current_epoch);
             mutable gain_m: i64 = 0i64;
             mutable gain_w: i64 = 0i64;
-            match !trial_move_to(domain_count, domains, affinities, seed, wanted, @mutable gain_m, @mutable gain_w, remaining, ws) {
+            match !trial_move_to(
+                    domain_count,
+                    domains,
+                    affinities,
+                    seed,
+                    wanted,
+                    @mutable gain_m,
+                    @mutable gain_w,
+                    remaining,
+                    colors,
+                    change_domain,
+                    change_old_view,
+                    change_len
+                ) {
                 true -> 0u8,
                 _ -> {
-                    ws.membership_epoch[seed] = exchange_epoch;
+                    membership_epoch[seed] = exchange_epoch;
                     match !trial_exchange_bfs_loop(
                             domain_count,
                             domains,
@@ -1405,8 +1468,12 @@ machine trial_exchange_core(
                             @mutable gain_m,
                             @mutable gain_w,
                             remaining,
-                            ws,
-                            RECOLOR_MAX_CHANGES
+                            colors,
+                            change_domain,
+                            change_old_view,
+                            change_len,
+                            membership_epoch,
+                            change_domain.length
                         ) {
                         true -> 0u8,
                         _ ->
@@ -1436,10 +1503,15 @@ machine trial_follow_partners_loop(
     target_view: u16,
     rollback_end: u64,
     remaining: @mutable u64,
-    ws: @mutable ExchangeWorkspace,
+    colors: @mutable [u16],
+    change_domain: @mutable [u64],
+    change_old_view: @mutable [u16],
+    change_len: @mutable u64,
+    membership_epoch: @mutable [u64],
+    current_epoch: @mutable u64,
     offset: u64
 ) -> bool
-    requires domain_count <= RECOLOR_MAX_DOMAINS && domain_count <= domains.length && offset <= alen
+    requires domain_count <= domains.length && domain_count <= colors.length && domain_count <= membership_epoch.length && offset <= alen
     terminates by alen - offset
 {
     transition offset < alen {
@@ -1454,7 +1526,7 @@ machine trial_follow_partners_loop(
                         true -> {
                             let row: WeightedAffinity = affinities[pos];
                             let peer: u64 = row.partner_domain as u64;
-                            let try_peer: bool = row.has_partner_domain && peer < domain_count && peer < domains.length && ws.colors[peer] != target_view
+                            let try_peer: bool = row.has_partner_domain && peer < domain_count && peer < domains.length && colors[peer] != target_view
                                 && trial_accepts(domains[peer], target_view);
                             let won: bool = match try_peer && peer < domain_count {
                                 true -> {
@@ -1467,12 +1539,18 @@ machine trial_follow_partners_loop(
                                         peer,
                                         target_view,
                                         remaining,
-                                        ws
+                                        colors,
+                                        change_domain,
+                                        change_old_view,
+                                        change_len,
+                                        membership_epoch,
+                                        current_epoch
                                     );
                                     match r == 1u8 {
                                         true -> true,
                                         _ -> {
-                                            trial_undo_loop(ws, rollback_end, RECOLOR_MAX_CHANGES);
+                                            let undo_steps: u64 = $change_len;
+                                            trial_undo_loop(colors, change_domain, change_old_view, change_len, rollback_end, undo_steps);
                                             false
                                         }
                                     }
@@ -1493,7 +1571,12 @@ machine trial_follow_partners_loop(
                                         target_view,
                                         rollback_end,
                                         remaining,
-                                        ws,
+                                        colors,
+                                        change_domain,
+                                        change_old_view,
+                                        change_len,
+                                        membership_epoch,
+                                        current_epoch,
                                         offset + 1u64
                                     )
                             }
@@ -1514,19 +1597,28 @@ machine trial_follow_positions_loop(
     pos: u64,
     end_len: u64,
     remaining: @mutable u64,
-    ws: @mutable ExchangeWorkspace
+    colors: @mutable [u16],
+    change_domain: @mutable [u64],
+    change_old_view: @mutable [u16],
+    change_len: @mutable u64,
+    membership_epoch: @mutable [u64],
+    current_epoch: @mutable u64
 ) -> bool
-    requires domain_count <= RECOLOR_MAX_DOMAINS && domain_count <= domains.length && pos <= end_len && end_len <= RECOLOR_MAX_CHANGES
+    requires domain_count <= domains.length
+        && domain_count <= colors.length
+        && domain_count <= membership_epoch.length
+        && pos <= end_len
+        && end_len <= change_domain.length
     terminates by end_len - pos
 {
     transition pos < end_len {
         true -> {
-            let idx: u64 = ws.change_domain[pos];
+            let idx: u64 = change_domain[pos];
             match idx < domain_count && idx < domains.length {
                 false -> false,
                 true -> {
                     let dom: RecolorDomain = domains[idx];
-                    let target: u16 = ws.colors[idx];
+                    let target: u16 = colors[idx];
                     match trial_follow_partners_loop(
                             domain_count,
                             domains,
@@ -1538,11 +1630,32 @@ machine trial_follow_positions_loop(
                             target,
                             end_len,
                             remaining,
-                            ws,
+                            colors,
+                            change_domain,
+                            change_old_view,
+                            change_len,
+                            membership_epoch,
+                            current_epoch,
                             0u64
                         ) {
                         true -> true,
-                        _ -> trial_follow_positions_loop(domain_count, domains, conflict_neighbors, affinities, alias_masks, pos + 1u64, end_len, remaining, ws)
+                        _ ->
+                            trial_follow_positions_loop(
+                                domain_count,
+                                domains,
+                                conflict_neighbors,
+                                affinities,
+                                alias_masks,
+                                pos + 1u64,
+                                end_len,
+                                remaining,
+                                colors,
+                                change_domain,
+                                change_old_view,
+                                change_len,
+                                membership_epoch,
+                                current_epoch
+                            )
                     }
                 }
             }
@@ -1560,17 +1673,53 @@ machine trial_exchange_with_follow(
     seed: u64,
     wanted: u16,
     remaining: @mutable u64,
-    ws: @mutable ExchangeWorkspace
+    colors: @mutable [u16],
+    change_domain: @mutable [u64],
+    change_old_view: @mutable [u16],
+    change_len: @mutable u64,
+    membership_epoch: @mutable [u64],
+    current_epoch: @mutable u64
 ) -> bool
-    requires domain_count <= RECOLOR_MAX_DOMAINS && domain_count <= domains.length && seed < domain_count
+    requires domain_count <= domains.length && domain_count <= colors.length && domain_count <= membership_epoch.length && seed < domain_count
 {
-    let start: u64 = ws.change_len;
-    let res: u8 = trial_exchange_core(domain_count, domains, conflict_neighbors, affinities, alias_masks, seed, wanted, remaining, ws);
+    let start: u64 = $change_len;
+    let res: u8 = trial_exchange_core(
+        domain_count,
+        domains,
+        conflict_neighbors,
+        affinities,
+        alias_masks,
+        seed,
+        wanted,
+        remaining,
+        colors,
+        change_domain,
+        change_old_view,
+        change_len,
+        membership_epoch,
+        current_epoch
+    );
     match res == 1u8 {
         true -> true,
         _ ->
-            match res == 2u8 && start <= ws.change_len && ws.change_len <= RECOLOR_MAX_CHANGES {
-                true -> trial_follow_positions_loop(domain_count, domains, conflict_neighbors, affinities, alias_masks, start, ws.change_len, remaining, ws),
+            match res == 2u8 && start <= $change_len && $change_len <= change_domain.length && $change_len <= change_old_view.length {
+                true ->
+                    trial_follow_positions_loop(
+                        domain_count,
+                        domains,
+                        conflict_neighbors,
+                        affinities,
+                        alias_masks,
+                        start,
+                        $change_len,
+                        remaining,
+                        colors,
+                        change_domain,
+                        change_old_view,
+                        change_len,
+                        membership_epoch,
+                        current_epoch
+                    ),
                 _ -> false
             }
     }
@@ -1587,10 +1736,19 @@ machine trial_coalesce_domain_partners_loop(
     alen: u64,
     changed: @mutable bool,
     remaining: @mutable u64,
-    ws: @mutable ExchangeWorkspace,
+    colors: @mutable [u16],
+    change_domain: @mutable [u64],
+    change_old_view: @mutable [u16],
+    change_len: @mutable u64,
+    membership_epoch: @mutable [u64],
+    current_epoch: @mutable u64,
     offset: u64
 ) -> bool
-    requires domain_count <= RECOLOR_MAX_DOMAINS && domain_count <= domains.length && domain_index < domain_count && offset <= alen
+    requires domain_count <= domains.length
+        && domain_count <= colors.length
+        && domain_count <= membership_epoch.length
+        && domain_index < domain_count
+        && offset <= alen
     terminates by alen - offset
 {
     transition offset < alen {
@@ -1605,10 +1763,10 @@ machine trial_coalesce_domain_partners_loop(
                         true -> {
                             let row: WeightedAffinity = affinities[pos];
                             let peer: u64 = row.partner_domain as u64;
-                            match row.has_partner_domain && peer < domain_count && peer < RECOLOR_MAX_DOMAINS {
+                            match row.has_partner_domain && peer < domain_count {
                                 true -> {
-                                    let wanted: u16 = ws.colors[peer];
-                                    match wanted != ws.colors[domain_index] && trial_accepts(domains[domain_index], wanted) {
+                                    let wanted: u16 = colors[peer];
+                                    match wanted != colors[domain_index] && trial_accepts(domains[domain_index], wanted) {
                                         true ->
                                             match trial_exchange_with_follow(
                                                     domain_count,
@@ -1619,14 +1777,20 @@ machine trial_coalesce_domain_partners_loop(
                                                     domain_index,
                                                     wanted,
                                                     remaining,
-                                                    ws
+                                                    colors,
+                                                    change_domain,
+                                                    change_old_view,
+                                                    change_len,
+                                                    membership_epoch,
+                                                    current_epoch
                                                 ) {
                                                 true -> {
-                                                    ws.change_len = 0u64;
+                                                    $change_len = 0u64;
                                                     $changed = true;
                                                 },
                                                 _ -> {
-                                                    trial_undo_loop(ws, 0u64, RECOLOR_MAX_CHANGES);
+                                                    let undo_steps: u64 = $change_len;
+                                                    trial_undo_loop(colors, change_domain, change_old_view, change_len, 0u64, undo_steps);
                                                 }
                                             },
                                         _ -> {}
@@ -1645,7 +1809,12 @@ machine trial_coalesce_domain_partners_loop(
                                 alen,
                                 changed,
                                 remaining,
-                                ws,
+                                colors,
+                                change_domain,
+                                change_old_view,
+                                change_len,
+                                membership_epoch,
+                                current_epoch,
                                 offset + 1u64
                             )
                         }
@@ -1664,10 +1833,15 @@ machine trial_coalesce_pass_loop(
     alias_masks: @[u64],
     changed: @mutable bool,
     remaining: @mutable u64,
-    ws: @mutable ExchangeWorkspace,
+    colors: @mutable [u16],
+    change_domain: @mutable [u64],
+    change_old_view: @mutable [u16],
+    change_len: @mutable u64,
+    membership_epoch: @mutable [u64],
+    current_epoch: @mutable u64,
     domain_index: u64
 ) -> bool
-    requires domain_count <= RECOLOR_MAX_DOMAINS && domain_count <= domains.length && domain_index <= domain_count
+    requires domain_count <= domains.length && domain_count <= colors.length && domain_count <= membership_epoch.length && domain_index <= domain_count
     terminates by domain_count - domain_index
 {
     transition domain_index < domain_count {
@@ -1684,12 +1858,32 @@ machine trial_coalesce_pass_loop(
                     dom.affinities_len as u64,
                     changed,
                     remaining,
-                    ws,
+                    colors,
+                    change_domain,
+                    change_old_view,
+                    change_len,
+                    membership_epoch,
+                    current_epoch,
                     0u64
                 ) {
                 false -> false,
                 true ->
-                    trial_coalesce_pass_loop(domain_count, domains, conflict_neighbors, affinities, alias_masks, changed, remaining, ws, domain_index + 1u64)
+                    trial_coalesce_pass_loop(
+                        domain_count,
+                        domains,
+                        conflict_neighbors,
+                        affinities,
+                        alias_masks,
+                        changed,
+                        remaining,
+                        colors,
+                        change_domain,
+                        change_old_view,
+                        change_len,
+                        membership_epoch,
+                        current_epoch,
+                        domain_index + 1u64
+                    )
             }
         },
         _ -> true
@@ -1703,21 +1897,55 @@ machine trial_coalesce_fixpoint_loop(
     affinities: @[WeightedAffinity],
     alias_masks: @[u64],
     remaining: @mutable u64,
-    ws: @mutable ExchangeWorkspace,
+    colors: @mutable [u16],
+    change_domain: @mutable [u64],
+    change_old_view: @mutable [u16],
+    change_len: @mutable u64,
+    membership_epoch: @mutable [u64],
+    current_epoch: @mutable u64,
     steps_left: u64
 ) -> bool
-    requires domain_count <= RECOLOR_MAX_DOMAINS && domain_count <= domains.length
+    requires domain_count <= domains.length && domain_count <= colors.length && domain_count <= membership_epoch.length
     terminates by steps_left
 {
     transition steps_left > 0u64 {
         true -> {
             mutable changed: bool = false;
-            match !trial_coalesce_pass_loop(domain_count, domains, conflict_neighbors, affinities, alias_masks, @mutable changed, remaining, ws, 0u64) {
+            match !trial_coalesce_pass_loop(
+                    domain_count,
+                    domains,
+                    conflict_neighbors,
+                    affinities,
+                    alias_masks,
+                    @mutable changed,
+                    remaining,
+                    colors,
+                    change_domain,
+                    change_old_view,
+                    change_len,
+                    membership_epoch,
+                    current_epoch,
+                    0u64
+                ) {
                 true -> false,
                 _ ->
                     match changed {
                         true ->
-                            trial_coalesce_fixpoint_loop(domain_count, domains, conflict_neighbors, affinities, alias_masks, remaining, ws, steps_left - 1u64),
+                            trial_coalesce_fixpoint_loop(
+                                domain_count,
+                                domains,
+                                conflict_neighbors,
+                                affinities,
+                                alias_masks,
+                                remaining,
+                                colors,
+                                change_domain,
+                                change_old_view,
+                                change_len,
+                                membership_epoch,
+                                current_epoch,
+                                steps_left - 1u64
+                            ),
                         _ -> true
                     }
             }
@@ -1730,7 +1958,7 @@ machine zero_view_counts_loop(
     counts: @mutable [u16],
     idx: u64
 )
-    requires counts.length == 64u64 && idx <= 64u64
+    requires 64u64 <= counts.length && idx <= 64u64
     terminates by 64u64 - idx
 {
     transition idx < 64u64 {
@@ -1748,7 +1976,7 @@ machine tally_view_counts_loop(
     counts: @mutable [u16],
     idx: u64
 )
-    requires domain_count <= RECOLOR_MAX_DOMAINS && colors.length == RECOLOR_MAX_DOMAINS && counts.length == 64u64 && idx <= domain_count
+    requires domain_count <= colors.length && 64u64 <= counts.length && idx <= domain_count
     terminates by domain_count - idx
 {
     transition idx < domain_count {
@@ -1777,7 +2005,7 @@ machine retire_check_conflicts_loop(
     remaining: @mutable u64,
     offset: u64
 ) -> u8
-    requires domain_count <= RECOLOR_MAX_DOMAINS && colors.length == RECOLOR_MAX_DOMAINS && offset <= clen
+    requires domain_count <= colors.length && offset <= clen
     terminates by clen - offset
 {
     // 0 = free, 1 = blocked, 2 = out of budget
@@ -1792,7 +2020,7 @@ machine retire_check_conflicts_loop(
                         false -> 2u8,
                         true -> {
                             let peer: u64 = (conflict_neighbors[pos] & 0x3fffffffu32) as u64;
-                            match peer < domain_count && peer < RECOLOR_MAX_DOMAINS {
+                            match peer < domain_count {
                                 false -> 2u8,
                                 true ->
                                     match views_collide(alias_masks, conflict_neighbors[pos], cand_view, colors[peer]) {
@@ -1829,7 +2057,7 @@ machine retire_try_candidates_loop(
     remaining: @mutable u64,
     cand_view: u64
 ) -> u16
-    requires domain_count <= RECOLOR_MAX_DOMAINS && colors.length == RECOLOR_MAX_DOMAINS && cand_view <= 64u64
+    requires domain_count <= colors.length && cand_view <= 64u64
     terminates by 64u64 - cand_view
 {
     transition cand_view < 64u64 {
@@ -1899,16 +2127,17 @@ machine retire_preserved_views_loop(
     alias_masks: @[u64],
     view_pres_cost: @[u8],
     remaining: @mutable u64,
-    ws: @mutable ExchangeWorkspace,
+    colors: @mutable [u16],
+    view_counts: @[u16],
     domain_index: u64
 )
-    requires domain_count <= RECOLOR_MAX_DOMAINS && domain_count <= domains.length && domain_index <= domain_count
+    requires domain_count <= domains.length && domain_count <= colors.length && 64u64 <= view_counts.length && domain_index <= domain_count
     terminates by domain_count - domain_index
 {
     transition domain_index < domain_count {
         true -> {
-            let old_v: u64 = ws.colors[domain_index] as u64;
-            match old_v < 64u64 && old_v < view_pres_cost.length && ws.view_counts[old_v] == 1u16 && view_pres_cost[old_v] >= 3u8 {
+            let old_v: u64 = colors[domain_index] as u64;
+            match old_v < 64u64 && old_v < view_pres_cost.length && view_counts[old_v] == 1u16 && view_pres_cost[old_v] >= 3u8 {
                 true -> {
                     let repl: u16 = retire_try_candidates_loop(
                         domain_count,
@@ -1916,23 +2145,146 @@ machine retire_preserved_views_loop(
                         conflict_neighbors,
                         alias_masks,
                         view_pres_cost,
-                        @ws.colors[..],
+                        colors,
                         remaining,
                         0u64
                     );
                     match repl != RECOLOR_VIEW_NONE {
                         true -> {
-                            ws.colors[domain_index] = repl;
+                            colors[domain_index] = repl;
                         },
                         _ -> {}
                     };
                 },
                 _ -> {}
             };
-            retire_preserved_views_loop(domain_count, domains, conflict_neighbors, alias_masks, view_pres_cost, remaining, ws, domain_index + 1u64)
+            retire_preserved_views_loop(
+                domain_count,
+                domains,
+                conflict_neighbors,
+                alias_masks,
+                view_pres_cost,
+                remaining,
+                colors,
+                view_counts,
+                domain_index + 1u64
+            )
         },
         _ -> {}
     }
+}
+
+machine exchange_improve_slices(
+    domain_count: u64,
+    domains: @[RecolorDomain],
+    extra_members: @[u32],
+    conflict_neighbors: @[u32],
+    affinities: @[WeightedAffinity],
+    alias_masks: @[u64],
+    view_pres_cost: @[u8],
+    budget: u64,
+    homes: @mutable [u16],
+    colors: @mutable [u16],
+    change_domain: @mutable [u64],
+    change_old_view: @mutable [u16],
+    change_len: @mutable u64,
+    view_counts: @mutable [u16],
+    membership_epoch: @mutable [u64],
+    current_epoch: @mutable u64
+) -> bool {
+    match domain_count <= domains.length && domain_count <= colors.length && domain_count <= membership_epoch.length && 64u64 <= view_counts.length
+            && change_domain.length > 0u64 && change_old_view.length > 0u64 {
+        false -> false,
+        true -> {
+            $change_len = 0u64;
+            $current_epoch = 0u64;
+            zero_membership_epoch_loop(domain_count, membership_epoch, 0u64);
+            match !trial_load_colors_loop(domain_count, domains, homes, colors, 0u64) {
+                true -> true,
+                _ -> {
+                    mutable remaining: u64 = budget;
+                    let ok: bool = trial_coalesce_fixpoint_loop(
+                        domain_count,
+                        domains,
+                        conflict_neighbors,
+                        affinities,
+                        alias_masks,
+                        @mutable remaining,
+                        colors,
+                        change_domain,
+                        change_old_view,
+                        change_len,
+                        membership_epoch,
+                        current_epoch,
+                        64u64
+                    );
+                    match !ok {
+                        true -> {
+                            let undo_steps: u64 = $change_len;
+                            trial_undo_loop(colors, change_domain, change_old_view, change_len, 0u64, undo_steps);
+                        },
+                        _ -> {
+                            zero_view_counts_loop(view_counts, 0u64);
+                            tally_view_counts_loop(domain_count, colors, view_counts, 0u64);
+                            retire_preserved_views_loop(
+                                domain_count,
+                                domains,
+                                conflict_neighbors,
+                                alias_masks,
+                                view_pres_cost,
+                                @mutable remaining,
+                                colors,
+                                view_counts,
+                                0u64
+                            );
+                        }
+                    };
+                    trial_store_colors_loop(domain_count, domains, extra_members, colors, homes, 0u64);
+                    true
+                }
+            }
+        }
+    }
+}
+
+// Unbounded slice-backed `exchange::improve`; returns `false` (fail-closed, no mutation)
+// if caller slices are undersized for `domain_count` or `view_counts.length < 64`.
+public machine exchange_improve_into(
+    domain_count: u64,
+    domains: @[RecolorDomain],
+    extra_members: @[u32],
+    conflict_neighbors: @[u32],
+    affinities: @[WeightedAffinity],
+    alias_masks: @[u64],
+    view_pres_cost: @[u8],
+    budget: u64,
+    homes: @mutable [u16],
+    colors: @mutable [u16],
+    change_domain: @mutable [u64],
+    change_old_view: @mutable [u16],
+    view_counts: @mutable [u16],
+    membership_epoch: @mutable [u64]
+) -> bool {
+    mutable change_len: u64 = 0u64;
+    mutable current_epoch: u64 = 0u64;
+    exchange_improve_slices(
+        domain_count,
+        domains,
+        extra_members,
+        conflict_neighbors,
+        affinities,
+        alias_masks,
+        view_pres_cost,
+        budget,
+        homes,
+        colors,
+        change_domain,
+        change_old_view,
+        @mutable change_len,
+        view_counts,
+        membership_epoch,
+        @mutable current_epoch
+    )
 }
 
 // Mirrors `recolor/exchange.rs::improve` 1:1.
@@ -1950,36 +2302,24 @@ public machine exchange_improve(
     match domain_count <= RECOLOR_MAX_DOMAINS && domain_count <= domains.length {
         false -> {},
         true -> {
-            ws.change_len = 0u64;
-            ws.current_epoch = 0u64;
-            zero_membership_epoch_loop(@mutable ws.membership_epoch[..], 0u64);
-            match !trial_load_colors_loop(domain_count, domains, homes, @mutable ws.colors[..], 0u64) {
-                true -> {},
-                _ -> {
-                    mutable remaining: u64 = RECOLOR_EXCHANGE_BUDGET;
-                    let ok: bool = trial_coalesce_fixpoint_loop(
-                        domain_count,
-                        domains,
-                        conflict_neighbors,
-                        affinities,
-                        alias_masks,
-                        @mutable remaining,
-                        ws,
-                        64u64
-                    );
-                    match !ok {
-                        true -> {
-                            trial_undo_loop(ws, 0u64, RECOLOR_MAX_CHANGES);
-                        },
-                        _ -> {
-                            zero_view_counts_loop(@mutable ws.view_counts[..], 0u64);
-                            tally_view_counts_loop(domain_count, @ws.colors[..], @mutable ws.view_counts[..], 0u64);
-                            retire_preserved_views_loop(domain_count, domains, conflict_neighbors, alias_masks, view_pres_cost, @mutable remaining, ws, 0u64);
-                        }
-                    };
-                    trial_store_colors_loop(domain_count, domains, extra_members, @ws.colors[..], homes, 0u64);
-                }
-            }
+            _ = exchange_improve_slices(
+                domain_count,
+                domains,
+                extra_members,
+                conflict_neighbors,
+                affinities,
+                alias_masks,
+                view_pres_cost,
+                RECOLOR_EXCHANGE_BUDGET,
+                homes,
+                @mutable ws.colors[..],
+                @mutable ws.change_domain[..],
+                @mutable ws.change_old_view[..],
+                @mutable ws.change_len,
+                @mutable ws.view_counts[..],
+                @mutable ws.membership_epoch[..],
+                @mutable ws.current_epoch
+            );
         }
     }
 }
@@ -2089,14 +2429,14 @@ machine fanout_coalesce_domains_loop(
     remaining: @mutable u64,
     domain_index: u64
 )
-    requires domain_count <= RECOLOR_MAX_DOMAINS && domain_count <= domains.length && domain_index <= domain_count
+    requires domain_count <= domains.length && domain_index <= domain_count
     terminates by domain_count - domain_index
 {
     transition domain_index < domain_count && $remaining > 0u64 {
         true -> {
             let dom: RecolorDomain = domains[domain_index];
             let alen: u64 = dom.affinities_len as u64;
-            let cand_count: u64 = popcount_u64_loop(dom.candidates_mask, 0u64, 0u64);
+            let cand_count: u64 = popcount_u64(dom.candidates_mask);
             let current: u16 = domain_assigned_view(domains, domain_index, homes);
             match alen >= 3u64 && alen <= 16u64 && cand_count >= 2u64 && current != RECOLOR_VIEW_NONE {
                 true -> {
@@ -2153,6 +2493,67 @@ machine fanout_coalesce_domains_loop(
     }
 }
 
+// Unbounded slice-backed `recolor.rs::coalesce`; returns `false` (fail-closed, no mutation)
+// if caller slices are undersized for `domain_count` or `view_counts.length < 64`.
+public machine recolor_coalesce_into(
+    domain_count: u64,
+    domains: @[RecolorDomain],
+    extra_members: @[u32],
+    conflict_neighbors: @[u32],
+    affinities: @[WeightedAffinity],
+    alias_masks: @[u64],
+    view_pres_cost: @[u8],
+    repair_budget: u64,
+    exchange_budget: u64,
+    homes: @mutable [u16],
+    colors: @mutable [u16],
+    change_domain: @mutable [u64],
+    change_old_view: @mutable [u16],
+    view_counts: @mutable [u16],
+    membership_epoch: @mutable [u64]
+) -> bool {
+    match domain_count <= domains.length && domain_count <= colors.length && domain_count <= membership_epoch.length && 64u64 <= view_counts.length
+            && change_domain.length > 0u64 && change_old_view.length > 0u64 {
+        false -> false,
+        true -> {
+            match affinities.length > 0u64 {
+                false -> true,
+                true -> {
+                    mutable remaining: u64 = repair_budget;
+                    fanout_coalesce_domains_loop(
+                        domain_count,
+                        domains,
+                        extra_members,
+                        conflict_neighbors,
+                        affinities,
+                        alias_masks,
+                        view_pres_cost,
+                        homes,
+                        @mutable remaining,
+                        0u64
+                    );
+                    exchange_improve_into(
+                        domain_count,
+                        domains,
+                        extra_members,
+                        conflict_neighbors,
+                        affinities,
+                        alias_masks,
+                        view_pres_cost,
+                        exchange_budget,
+                        homes,
+                        colors,
+                        change_domain,
+                        change_old_view,
+                        view_counts,
+                        membership_epoch
+                    )
+                }
+            }
+        }
+    }
+}
+
 // Mirrors `recolor.rs::coalesce` 1:1 (fan-out revisit followed by `exchange::improve`).
 public machine recolor_coalesce(
     domain_count: u64,
@@ -2194,7 +2595,7 @@ machine trial_occupied_mask_loop(
     idx: u64,
     acc: u64
 ) -> u64
-    requires domain_count <= RECOLOR_MAX_DOMAINS && colors.length == RECOLOR_MAX_DOMAINS && idx <= domain_count
+    requires domain_count <= colors.length && idx <= domain_count
     terminates by domain_count - idx
 {
     transition idx < domain_count {
@@ -2225,7 +2626,7 @@ machine trial_group_scan_blockers_loop(
     remaining: @mutable u64,
     offset: u64
 ) -> u8
-    requires domain_count <= RECOLOR_MAX_DOMAINS && colors.length == RECOLOR_MAX_DOMAINS && membership_epoch.length == RECOLOR_MAX_DOMAINS && offset <= clen
+    requires domain_count <= colors.length && domain_count <= membership_epoch.length && offset <= clen
     terminates by clen - offset
 {
     // 0 = ok, 1 = rejected, 2 = budget exhausted
@@ -2240,7 +2641,7 @@ machine trial_group_scan_blockers_loop(
                         false -> 1u8,
                         true -> {
                             let peer: u64 = (conflict_neighbors[pos] & 0x3fffffffu32) as u64;
-                            match peer < domain_count && peer < RECOLOR_MAX_DOMAINS {
+                            match peer < domain_count {
                                 false -> 1u8,
                                 true ->
                                     match views_collide(alias_masks, conflict_neighbors[pos], target, colors[peer]) {
@@ -2308,15 +2709,19 @@ machine trial_group_join(
     gain_matches: @mutable i64,
     gain_weighted: @mutable i64,
     remaining: @mutable u64,
-    ws: @mutable ExchangeWorkspace
+    colors: @mutable [u16],
+    change_domain: @mutable [u64],
+    change_old_view: @mutable [u16],
+    change_len: @mutable u64,
+    membership_epoch: @[u64]
 ) -> u8
-    requires domain_count <= RECOLOR_MAX_DOMAINS && domain_count <= domains.length && index < domain_count
+    requires domain_count <= domains.length && domain_count <= colors.length && domain_count <= membership_epoch.length && index < domain_count
 {
     let dom: RecolorDomain = domains[index];
     match !trial_accepts(dom, target) || ($has_displaced && $displaced_dom == index) {
         true -> 1u8,
         _ ->
-            match ws.colors[index] == target {
+            match colors[index] == target {
                 true -> 0u8,
                 _ -> {
                     mutable next_has_disp: bool = $has_displaced;
@@ -2327,8 +2732,8 @@ machine trial_group_join(
                         dom.conflicts_start as u64,
                         dom.conflicts_len as u64,
                         alias_masks,
-                        @ws.colors[..],
-                        @ws.membership_epoch[..],
+                        colors,
+                        membership_epoch,
                         group_epoch,
                         target,
                         @mutable next_has_disp,
@@ -2341,7 +2746,20 @@ machine trial_group_join(
                         _ -> {
                             $has_displaced = next_has_disp;
                             $displaced_dom = next_disp_dom;
-                            match trial_move_to(domain_count, domains, affinities, index, target, gain_matches, gain_weighted, remaining, ws) {
+                            match trial_move_to(
+                                    domain_count,
+                                    domains,
+                                    affinities,
+                                    index,
+                                    target,
+                                    gain_matches,
+                                    gain_weighted,
+                                    remaining,
+                                    colors,
+                                    change_domain,
+                                    change_old_view,
+                                    change_len
+                                ) {
                                 true -> 0u8,
                                 _ -> 2u8
                             }
@@ -2368,13 +2786,18 @@ machine trial_group_expand_edges_loop(
     gain_matches: @mutable i64,
     gain_weighted: @mutable i64,
     remaining: @mutable u64,
-    ws: @mutable ExchangeWorkspace,
+    colors: @mutable [u16],
+    change_domain: @mutable [u64],
+    change_old_view: @mutable [u16],
+    change_len: @mutable u64,
+    group_members: @mutable [u64],
+    membership_epoch: @mutable [u64],
     offset: u64
 ) -> bool
-    requires domain_count <= RECOLOR_MAX_DOMAINS && domain_count <= domains.length && offset <= alen
+    requires domain_count <= domains.length && domain_count <= colors.length && domain_count <= membership_epoch.length && offset <= alen
     terminates by alen - offset
 {
-    transition offset < alen && $member_count < 64u64 {
+    transition offset < alen && $member_count < group_members.length {
         true ->
             match $remaining == 0u64 {
                 true -> false,
@@ -2386,8 +2809,8 @@ machine trial_group_expand_edges_loop(
                         true -> {
                             let row: WeightedAffinity = affinities[pos];
                             let peer: u64 = row.partner_domain as u64;
-                            let should_try: bool = row.has_partner_domain && peer < domain_count && peer < RECOLOR_MAX_DOMAINS && ws.membership_epoch[peer] != group_epoch;
-                            let aborted: bool = match should_try && peer < domain_count && peer < RECOLOR_MAX_DOMAINS {
+                            let should_try: bool = row.has_partner_domain && peer < domain_count && membership_epoch[peer] != group_epoch;
+                            let aborted: bool = match should_try && peer < domain_count {
                                 true -> {
                                     let jst: u8 = trial_group_join(
                                         domain_count,
@@ -2403,15 +2826,19 @@ machine trial_group_expand_edges_loop(
                                         gain_matches,
                                         gain_weighted,
                                         remaining,
-                                        ws
+                                        colors,
+                                        change_domain,
+                                        change_old_view,
+                                        change_len,
+                                        membership_epoch
                                     );
                                     match jst == 2u8 {
                                         true -> true,
                                         _ -> {
-                                            match jst == 0u8 && $member_count < 64u64 {
+                                            match jst == 0u8 && $member_count < group_members.length {
                                                 true -> {
-                                                    ws.group_members[$member_count] = peer;
-                                                    ws.membership_epoch[peer] = group_epoch;
+                                                    group_members[$member_count] = peer;
+                                                    membership_epoch[peer] = group_epoch;
                                                     $member_count = $member_count + 1u64;
                                                 },
                                                 _ -> {}
@@ -2441,7 +2868,12 @@ machine trial_group_expand_edges_loop(
                                         gain_matches,
                                         gain_weighted,
                                         remaining,
-                                        ws,
+                                        colors,
+                                        change_domain,
+                                        change_old_view,
+                                        change_len,
+                                        group_members,
+                                        membership_epoch,
                                         offset + 1u64
                                     )
                             }
@@ -2468,15 +2900,20 @@ machine trial_group_bfs_loop(
     gain_matches: @mutable i64,
     gain_weighted: @mutable i64,
     remaining: @mutable u64,
-    ws: @mutable ExchangeWorkspace,
+    colors: @mutable [u16],
+    change_domain: @mutable [u64],
+    change_old_view: @mutable [u16],
+    change_len: @mutable u64,
+    group_members: @mutable [u64],
+    membership_epoch: @mutable [u64],
     steps_left: u64
 ) -> bool
-    requires domain_count <= RECOLOR_MAX_DOMAINS && domain_count <= domains.length
+    requires domain_count <= domains.length && domain_count <= colors.length && domain_count <= membership_epoch.length
     terminates by steps_left
 {
-    transition steps_left > 0u64 && cursor < $member_count && $member_count < 64u64 && cursor < 64u64 {
+    transition steps_left > 0u64 && cursor < $member_count && $member_count < group_members.length && cursor < group_members.length {
         true -> {
-            let idx: u64 = ws.group_members[cursor];
+            let idx: u64 = group_members[cursor];
             match idx < domain_count && idx < domains.length {
                 false -> false,
                 true -> {
@@ -2497,7 +2934,12 @@ machine trial_group_bfs_loop(
                             gain_matches,
                             gain_weighted,
                             remaining,
-                            ws,
+                            colors,
+                            change_domain,
+                            change_old_view,
+                            change_len,
+                            group_members,
+                            membership_epoch,
                             0u64
                         ) {
                         false -> false,
@@ -2517,7 +2959,12 @@ machine trial_group_bfs_loop(
                                 gain_matches,
                                 gain_weighted,
                                 remaining,
-                                ws,
+                                colors,
+                                change_domain,
+                                change_old_view,
+                                change_len,
+                                group_members,
+                                membership_epoch,
                                 steps_left - 1u64
                             )
                     }
@@ -2543,10 +2990,14 @@ machine trial_group_neutral_rotation_loop(
     base_gain_m: i64,
     base_gain_w: i64,
     remaining: @mutable u64,
-    ws: @mutable ExchangeWorkspace,
+    colors: @mutable [u16],
+    change_domain: @mutable [u64],
+    change_old_view: @mutable [u16],
+    change_len: @mutable u64,
+    membership_epoch: @[u64],
     offset: u64
 ) -> u8
-    requires domain_count <= RECOLOR_MAX_DOMAINS && domain_count <= domains.length && offset <= clen
+    requires domain_count <= domains.length && domain_count <= colors.length && domain_count <= membership_epoch.length && offset <= clen
     terminates by clen - offset
 {
     transition offset < clen {
@@ -2560,8 +3011,8 @@ machine trial_group_neutral_rotation_loop(
                         false -> 0u8,
                         true -> {
                             let peer: u64 = (conflict_neighbors[pos] & 0x3fffffffu32) as u64;
-                            let eligible: bool = match peer < domain_count && peer < RECOLOR_MAX_DOMAINS && peer < domains.length && peer != blocker {
-                                true -> ws.membership_epoch[peer] != group_epoch && trial_accepts(domains[peer], old_view) && ws.colors[peer] != old_view,
+                            let eligible: bool = match peer < domain_count && peer < domains.length && peer != blocker {
+                                true -> membership_epoch[peer] != group_epoch && trial_accepts(domains[peer], old_view) && colors[peer] != old_view,
                                 _ -> false
                             };
                             let step_st: u8 = match eligible && peer < domain_count && peer < domains.length {
@@ -2574,7 +3025,7 @@ machine trial_group_neutral_rotation_loop(
                                         affinities,
                                         pdom.affinities_start as u64,
                                         pdom.affinities_len as u64,
-                                        @ws.colors[..],
+                                        colors,
                                         peer,
                                         old_view,
                                         remaining,
@@ -2595,7 +3046,7 @@ machine trial_group_neutral_rotation_loop(
                                                         pdom.conflicts_start as u64,
                                                         pdom.conflicts_len as u64,
                                                         alias_masks,
-                                                        @ws.colors[..],
+                                                        colors,
                                                         old_view,
                                                         remaining,
                                                         0u64
@@ -2608,7 +3059,7 @@ machine trial_group_neutral_rotation_loop(
                                                                 _ -> {
                                                                     mutable prop_m: i64 = base_gain_m;
                                                                     mutable prop_w: i64 = base_gain_w;
-                                                                    let before_len: u64 = ws.change_len;
+                                                                    let before_len: u64 = $change_len;
                                                                     match !trial_move_to(
                                                                             domain_count,
                                                                             domains,
@@ -2618,14 +3069,25 @@ machine trial_group_neutral_rotation_loop(
                                                                             @mutable prop_m,
                                                                             @mutable prop_w,
                                                                             remaining,
-                                                                            ws
+                                                                            colors,
+                                                                            change_domain,
+                                                                            change_old_view,
+                                                                            change_len
                                                                         ) {
                                                                         true -> 2u8,
                                                                         _ ->
                                                                             match prop_m > 0i64 && prop_w >= 0i64 {
                                                                                 true -> 1u8,
                                                                                 _ -> {
-                                                                                    trial_undo_loop(ws, before_len, RECOLOR_MAX_CHANGES);
+                                                                                    let undo_steps: u64 = $change_len;
+                                                                                    trial_undo_loop(
+                                                                                        colors,
+                                                                                        change_domain,
+                                                                                        change_old_view,
+                                                                                        change_len,
+                                                                                        before_len,
+                                                                                        undo_steps
+                                                                                    );
                                                                                     0u8
                                                                                 }
                                                                             }
@@ -2655,7 +3117,11 @@ machine trial_group_neutral_rotation_loop(
                                         base_gain_m,
                                         base_gain_w,
                                         remaining,
-                                        ws,
+                                        colors,
+                                        change_domain,
+                                        change_old_view,
+                                        change_len,
+                                        membership_epoch,
                                         offset + 1u64
                                     )
                             }
@@ -2679,19 +3145,30 @@ machine trial_group_try(
     ep1: u64,
     target: u16,
     remaining: @mutable u64,
-    ws: @mutable ExchangeWorkspace
+    colors: @mutable [u16],
+    change_domain: @mutable [u64],
+    change_old_view: @mutable [u16],
+    change_len: @mutable u64,
+    group_members: @mutable [u64],
+    membership_epoch: @mutable [u64],
+    current_epoch: @mutable u64
 ) -> u8
-    requires domain_count <= RECOLOR_MAX_DOMAINS && domain_count <= domains.length && ep0 < domain_count && ep1 < domain_count
+    requires domain_count <= domains.length
+        && domain_count <= colors.length
+        && domain_count <= membership_epoch.length
+        && 2u64 <= group_members.length
+        && ep0 < domain_count
+        && ep1 < domain_count
 {
     mutable gain_m: i64 = 0i64;
     mutable gain_w: i64 = 0i64;
     mutable has_displaced: bool = false;
     mutable displaced_dom: u64 = 0u64;
-    let group_epoch: u64 = trial_advance_epoch(ws);
-    ws.group_members[0u64] = ep0;
-    ws.group_members[1u64] = ep1;
-    ws.membership_epoch[ep0] = group_epoch;
-    ws.membership_epoch[ep1] = group_epoch;
+    let group_epoch: u64 = trial_advance_epoch(domain_count, membership_epoch, current_epoch);
+    group_members[0u64] = ep0;
+    group_members[1u64] = ep1;
+    membership_epoch[ep0] = group_epoch;
+    membership_epoch[ep1] = group_epoch;
     mutable member_count: u64 = 2u64;
     let j0: u8 = trial_group_join(
         domain_count,
@@ -2707,7 +3184,11 @@ machine trial_group_try(
         @mutable gain_m,
         @mutable gain_w,
         remaining,
-        ws
+        colors,
+        change_domain,
+        change_old_view,
+        change_len,
+        membership_epoch
     );
     match j0 != 0u8 {
         true ->
@@ -2730,7 +3211,11 @@ machine trial_group_try(
                 @mutable gain_m,
                 @mutable gain_w,
                 remaining,
-                ws
+                colors,
+                change_domain,
+                change_old_view,
+                change_len,
+                membership_epoch
             );
             match j1 != 0u8 {
                 true ->
@@ -2754,8 +3239,13 @@ machine trial_group_try(
                             @mutable gain_m,
                             @mutable gain_w,
                             remaining,
-                            ws,
-                            64u64
+                            colors,
+                            change_domain,
+                            change_old_view,
+                            change_len,
+                            group_members,
+                            membership_epoch,
+                            group_members.length
                         ) {
                         true -> 2u8,
                         _ ->
@@ -2775,7 +3265,7 @@ machine trial_group_try(
                                                 conflict_neighbors,
                                                 alias_masks,
                                                 view_pres_cost,
-                                                @ws.colors[..],
+                                                colors,
                                                 remaining,
                                                 0u64
                                             );
@@ -2795,17 +3285,21 @@ machine trial_group_try(
                                                             @mutable gain_m,
                                                             @mutable gain_w,
                                                             remaining,
-                                                            ws
+                                                            colors,
+                                                            change_domain,
+                                                            change_old_view,
+                                                            change_len
                                                         ) {
                                                         true -> 2u8,
                                                         _ ->
                                                             match gain_m > 0i64 && gain_w >= 0i64 {
                                                                 true -> 1u8,
                                                                 _ ->
-                                                                    match gain_m == 0i64 && ws.change_len > 0u64 {
+                                                                    match gain_m == 0i64 && $change_len > 0u64 && change_domain.length > 0u64
+                                                                            && change_old_view.length > 0u64 {
                                                                         true -> {
-                                                                            let seed: u64 = ws.change_domain[0u64];
-                                                                            let seed_old: u16 = ws.change_old_view[0u64];
+                                                                            let seed: u64 = change_domain[0u64];
+                                                                            let seed_old: u16 = change_old_view[0u64];
                                                                             match seed < domain_count && seed < domains.length {
                                                                                 true -> {
                                                                                     let sdom: RecolorDomain = domains[seed];
@@ -2823,7 +3317,11 @@ machine trial_group_try(
                                                                                         gain_m,
                                                                                         gain_w,
                                                                                         remaining,
-                                                                                        ws,
+                                                                                        colors,
+                                                                                        change_domain,
+                                                                                        change_old_view,
+                                                                                        change_len,
+                                                                                        membership_epoch,
                                                                                         0u64
                                                                                     )
                                                                                 },
@@ -2891,10 +3389,21 @@ machine try_group_target_list_loop(
     target_count: u64,
     used_mask: @mutable u64,
     remaining: @mutable u64,
-    ws: @mutable ExchangeWorkspace,
+    colors: @mutable [u16],
+    change_domain: @mutable [u64],
+    change_old_view: @mutable [u16],
+    change_len: @mutable u64,
+    group_members: @mutable [u64],
+    membership_epoch: @mutable [u64],
+    current_epoch: @mutable u64,
     idx: u64
 ) -> bool
-    requires domain_count <= RECOLOR_MAX_DOMAINS && domain_count <= domains.length && ep0 < domain_count && ep1 < domain_count
+    requires domain_count <= domains.length
+        && domain_count <= colors.length
+        && domain_count <= membership_epoch.length
+        && 2u64 <= group_members.length
+        && ep0 < domain_count
+        && ep1 < domain_count
     requires target_count <= targets.length && idx <= target_count
     terminates by target_count - idx
 {
@@ -2919,19 +3428,26 @@ machine try_group_target_list_loop(
                                 ep1,
                                 tgt,
                                 remaining,
-                                ws
+                                colors,
+                                change_domain,
+                                change_old_view,
+                                change_len,
+                                group_members,
+                                membership_epoch,
+                                current_epoch
                             );
                             match gst == 2u8 {
                                 true -> false,
                                 _ ->
                                     match gst == 1u8 {
                                         true -> {
-                                            ws.change_len = 0u64;
-                                            $used_mask = trial_occupied_mask_loop(domain_count, @ws.colors[..], 0u64, 0u64);
+                                            $change_len = 0u64;
+                                            $used_mask = trial_occupied_mask_loop(domain_count, colors, 0u64, 0u64);
                                             true
                                         },
                                         _ -> {
-                                            trial_undo_loop(ws, 0u64, RECOLOR_MAX_CHANGES);
+                                            let undo_steps: u64 = $change_len;
+                                            trial_undo_loop(colors, change_domain, change_old_view, change_len, 0u64, undo_steps);
                                             try_group_target_list_loop(
                                                 domain_count,
                                                 domains,
@@ -2946,7 +3462,13 @@ machine try_group_target_list_loop(
                                                 target_count,
                                                 used_mask,
                                                 remaining,
-                                                ws,
+                                                colors,
+                                                change_domain,
+                                                change_old_view,
+                                                change_len,
+                                                group_members,
+                                                membership_epoch,
+                                                current_epoch,
                                                 idx + 1u64
                                             )
                                         }
@@ -2968,7 +3490,13 @@ machine try_group_target_list_loop(
                                 target_count,
                                 used_mask,
                                 remaining,
-                                ws,
+                                colors,
+                                change_domain,
+                                change_old_view,
+                                change_len,
+                                group_members,
+                                membership_epoch,
+                                current_epoch,
                                 idx + 1u64
                             )
                     }
@@ -2990,10 +3518,21 @@ machine trial_groups_edges_loop(
     alen: u64,
     used_mask: @mutable u64,
     remaining: @mutable u64,
-    ws: @mutable ExchangeWorkspace,
+    colors: @mutable [u16],
+    change_domain: @mutable [u64],
+    change_old_view: @mutable [u16],
+    change_len: @mutable u64,
+    group_members: @mutable [u64],
+    membership_epoch: @mutable [u64],
+    current_epoch: @mutable u64,
     offset: u64
 ) -> bool
-    requires domain_count <= RECOLOR_MAX_DOMAINS && domain_count <= domains.length && domain_index < domain_count && offset <= alen
+    requires domain_count <= domains.length
+        && domain_count <= colors.length
+        && domain_count <= membership_epoch.length
+        && 2u64 <= group_members.length
+        && domain_index < domain_count
+        && offset <= alen
     terminates by alen - offset
 {
     transition offset < alen {
@@ -3010,8 +3549,8 @@ machine trial_groups_edges_loop(
                             let peer: u64 = row.partner_domain as u64;
                             let step_ok: bool = match row.has_partner_domain && peer < domain_count && peer < domains.length {
                                 true -> {
-                                    let orig: u16 = ws.colors[domain_index];
-                                    let other: u16 = ws.colors[peer];
+                                    let orig: u16 = colors[domain_index];
+                                    let other: u16 = colors[peer];
                                     match orig == other {
                                         true -> true,
                                         _ -> {
@@ -3040,7 +3579,13 @@ machine trial_groups_edges_loop(
                                                 tcount,
                                                 used_mask,
                                                 remaining,
-                                                ws,
+                                                colors,
+                                                change_domain,
+                                                change_old_view,
+                                                change_len,
+                                                group_members,
+                                                membership_epoch,
+                                                current_epoch,
                                                 0u64
                                             )
                                         }
@@ -3063,7 +3608,13 @@ machine trial_groups_edges_loop(
                                         alen,
                                         used_mask,
                                         remaining,
-                                        ws,
+                                        colors,
+                                        change_domain,
+                                        change_old_view,
+                                        change_len,
+                                        group_members,
+                                        membership_epoch,
+                                        current_epoch,
                                         offset + 1u64
                                     )
                             }
@@ -3084,10 +3635,20 @@ machine trial_groups_domains_loop(
     view_pres_cost: @[u8],
     used_mask: @mutable u64,
     remaining: @mutable u64,
-    ws: @mutable ExchangeWorkspace,
+    colors: @mutable [u16],
+    change_domain: @mutable [u64],
+    change_old_view: @mutable [u16],
+    change_len: @mutable u64,
+    group_members: @mutable [u64],
+    membership_epoch: @mutable [u64],
+    current_epoch: @mutable u64,
     domain_index: u64
 ) -> bool
-    requires domain_count <= RECOLOR_MAX_DOMAINS && domain_count <= domains.length && domain_index <= domain_count
+    requires domain_count <= domains.length
+        && domain_count <= colors.length
+        && domain_count <= membership_epoch.length
+        && 2u64 <= group_members.length
+        && domain_index <= domain_count
     terminates by domain_count - domain_index
 {
     transition domain_index < domain_count {
@@ -3105,7 +3666,13 @@ machine trial_groups_domains_loop(
                     dom.affinities_len as u64,
                     used_mask,
                     remaining,
-                    ws,
+                    colors,
+                    change_domain,
+                    change_old_view,
+                    change_len,
+                    group_members,
+                    membership_epoch,
+                    current_epoch,
                     0u64
                 ) {
                 false -> false,
@@ -3119,7 +3686,13 @@ machine trial_groups_domains_loop(
                         view_pres_cost,
                         used_mask,
                         remaining,
-                        ws,
+                        colors,
+                        change_domain,
+                        change_old_view,
+                        change_len,
+                        group_members,
+                        membership_epoch,
+                        current_epoch,
                         domain_index + 1u64
                     )
             }
@@ -3138,18 +3711,14 @@ machine collect_preserved_users_loop(
     common_mask: @mutable u64,
     idx: u64
 ) -> bool
-    requires domain_count <= RECOLOR_MAX_DOMAINS
-        && domain_count <= domains.length
-        && colors.length == RECOLOR_MAX_DOMAINS
-        && members.length == 64u64
-        && idx <= domain_count
+    requires domain_count <= domains.length && domain_count <= colors.length && idx <= domain_count
     terminates by domain_count - idx
 {
     transition idx < domain_count {
         true ->
             match colors[idx] == old_view {
                 true ->
-                    match $member_count < 64u64 {
+                    match $member_count < members.length {
                         false -> false,
                         true -> {
                             members[$member_count] = idx;
@@ -3173,10 +3742,14 @@ machine stage_bulk_preserved_move_loop(
     member_count: u64,
     target_view: u16,
     remaining: @mutable u64,
-    ws: @mutable ExchangeWorkspace,
+    colors: @mutable [u16],
+    change_domain: @mutable [u64],
+    change_old_view: @mutable [u16],
+    change_len: @mutable u64,
+    group_members: @[u64],
     idx: u64
 ) -> u8
-    requires domain_count <= RECOLOR_MAX_DOMAINS && domain_count <= domains.length && member_count <= 64u64 && idx <= member_count
+    requires domain_count <= domains.length && domain_count <= colors.length && member_count <= group_members.length && idx <= member_count
     terminates by member_count - idx
 {
     transition idx < member_count {
@@ -3185,7 +3758,7 @@ machine stage_bulk_preserved_move_loop(
                 true -> 2u8,
                 _ -> {
                     $remaining = $remaining - 1u64;
-                    let dom_idx: u64 = ws.group_members[idx];
+                    let dom_idx: u64 = group_members[idx];
                     match dom_idx < domain_count && dom_idx < domains.length {
                         false -> 1u8,
                         true -> {
@@ -3196,7 +3769,7 @@ machine stage_bulk_preserved_move_loop(
                                 dom.conflicts_start as u64,
                                 dom.conflicts_len as u64,
                                 alias_masks,
-                                @ws.colors[..],
+                                colors,
                                 target_view,
                                 remaining,
                                 0u64
@@ -3204,13 +3777,13 @@ machine stage_bulk_preserved_move_loop(
                             match av != 0u8 {
                                 true -> av,
                                 _ ->
-                                    match ws.change_len < RECOLOR_MAX_CHANGES {
+                                    match $change_len < change_domain.length && $change_len < change_old_view.length {
                                         false -> 2u8,
                                         true -> {
-                                            ws.change_domain[ws.change_len] = dom_idx;
-                                            ws.change_old_view[ws.change_len] = ws.colors[dom_idx];
-                                            ws.change_len = ws.change_len + 1u64;
-                                            ws.colors[dom_idx] = target_view;
+                                            change_domain[$change_len] = dom_idx;
+                                            change_old_view[$change_len] = colors[dom_idx];
+                                            $change_len = $change_len + 1u64;
+                                            colors[dom_idx] = target_view;
                                             stage_bulk_preserved_move_loop(
                                                 domain_count,
                                                 domains,
@@ -3219,7 +3792,11 @@ machine stage_bulk_preserved_move_loop(
                                                 member_count,
                                                 target_view,
                                                 remaining,
-                                                ws,
+                                                colors,
+                                                change_domain,
+                                                change_old_view,
+                                                change_len,
+                                                group_members,
                                                 idx + 1u64
                                             )
                                         }
@@ -3242,10 +3819,14 @@ machine try_bulk_retire_candidates_loop(
     common_mask: u64,
     member_count: u64,
     remaining: @mutable u64,
-    ws: @mutable ExchangeWorkspace,
+    colors: @mutable [u16],
+    change_domain: @mutable [u64],
+    change_old_view: @mutable [u16],
+    change_len: @mutable u64,
+    group_members: @[u64],
     cand_view: u64
 ) -> bool
-    requires domain_count <= RECOLOR_MAX_DOMAINS && domain_count <= domains.length && member_count <= 64u64 && cand_view <= 64u64
+    requires domain_count <= domains.length && domain_count <= colors.length && member_count <= group_members.length && cand_view <= 64u64
     terminates by 64u64 - cand_view
 {
     transition cand_view < 64u64 {
@@ -3261,7 +3842,11 @@ machine try_bulk_retire_candidates_loop(
                         common_mask,
                         member_count,
                         remaining,
-                        ws,
+                        colors,
+                        change_domain,
+                        change_old_view,
+                        change_len,
+                        group_members,
                         cand_view + 1u64
                     ),
                 _ ->
@@ -3280,7 +3865,11 @@ machine try_bulk_retire_candidates_loop(
                                         common_mask,
                                         member_count,
                                         remaining,
-                                        ws,
+                                        colors,
+                                        change_domain,
+                                        change_old_view,
+                                        change_len,
+                                        group_members,
                                         cand_view + 1u64
                                     ),
                                 true -> {
@@ -3292,7 +3881,11 @@ machine try_bulk_retire_candidates_loop(
                                         member_count,
                                         cand_view as u16,
                                         remaining,
-                                        ws,
+                                        colors,
+                                        change_domain,
+                                        change_old_view,
+                                        change_len,
+                                        group_members,
                                         0u64
                                     );
                                     match st == 2u8 {
@@ -3300,11 +3893,12 @@ machine try_bulk_retire_candidates_loop(
                                         _ ->
                                             match st == 0u8 {
                                                 true -> {
-                                                    ws.change_len = 0u64;
+                                                    $change_len = 0u64;
                                                     true
                                                 },
                                                 _ -> {
-                                                    trial_undo_loop(ws, 0u64, RECOLOR_MAX_CHANGES);
+                                                    let undo_steps: u64 = $change_len;
+                                                    trial_undo_loop(colors, change_domain, change_old_view, change_len, 0u64, undo_steps);
                                                     try_bulk_retire_candidates_loop(
                                                         domain_count,
                                                         domains,
@@ -3314,7 +3908,11 @@ machine try_bulk_retire_candidates_loop(
                                                         common_mask,
                                                         member_count,
                                                         remaining,
-                                                        ws,
+                                                        colors,
+                                                        change_domain,
+                                                        change_old_view,
+                                                        change_len,
+                                                        group_members,
                                                         cand_view + 1u64
                                                     )
                                                 }
@@ -3337,10 +3935,14 @@ machine retire_preserved_groups_loop(
     view_pres_cost: @[u8],
     used_mask: u64,
     remaining: @mutable u64,
-    ws: @mutable ExchangeWorkspace,
+    colors: @mutable [u16],
+    change_domain: @mutable [u64],
+    change_old_view: @mutable [u16],
+    change_len: @mutable u64,
+    group_members: @mutable [u64],
     old_view: u64
 ) -> bool
-    requires domain_count <= RECOLOR_MAX_DOMAINS && domain_count <= domains.length && old_view <= 64u64
+    requires domain_count <= domains.length && domain_count <= colors.length && old_view <= 64u64
     terminates by 64u64 - old_view
 {
     transition old_view < 64u64 {
@@ -3353,13 +3955,13 @@ machine retire_preserved_groups_loop(
                         domain_count,
                         domains,
                         old_view as u16,
-                        @ws.colors[..],
-                        @mutable ws.group_members[..],
+                        colors,
+                        group_members,
                         @mutable member_count,
                         @mutable common_mask,
                         0u64
                     );
-                    match all_collected && member_count > 0u64 && member_count <= 64u64 && common_mask != 0u64 {
+                    match all_collected && member_count > 0u64 && member_count <= group_members.length && common_mask != 0u64 {
                         true ->
                             try_bulk_retire_candidates_loop(
                                 domain_count,
@@ -3370,7 +3972,11 @@ machine retire_preserved_groups_loop(
                                 common_mask,
                                 member_count,
                                 remaining,
-                                ws,
+                                colors,
+                                change_domain,
+                                change_old_view,
+                                change_len,
+                                group_members,
                                 0u64
                             ),
                         _ -> true
@@ -3389,13 +3995,139 @@ machine retire_preserved_groups_loop(
                         view_pres_cost,
                         used_mask,
                         remaining,
-                        ws,
+                        colors,
+                        change_domain,
+                        change_old_view,
+                        change_len,
+                        group_members,
                         old_view + 1u64
                     )
             }
         },
         _ -> true
     }
+}
+
+machine exchange_refine_groups_slices(
+    domain_count: u64,
+    domains: @[RecolorDomain],
+    extra_members: @[u32],
+    conflict_neighbors: @[u32],
+    affinities: @[WeightedAffinity],
+    alias_masks: @[u64],
+    view_pres_cost: @[u8],
+    budget: u64,
+    homes: @mutable [u16],
+    colors: @mutable [u16],
+    change_domain: @mutable [u64],
+    change_old_view: @mutable [u16],
+    change_len: @mutable u64,
+    group_members: @mutable [u64],
+    membership_epoch: @mutable [u64],
+    current_epoch: @mutable u64
+) -> bool {
+    match domain_count <= domains.length && domain_count <= colors.length && domain_count <= membership_epoch.length && 2u64 <= group_members.length
+            && change_domain.length > 0u64 && change_old_view.length > 0u64 {
+        false -> false,
+        true -> {
+            $change_len = 0u64;
+            $current_epoch = 0u64;
+            zero_membership_epoch_loop(domain_count, membership_epoch, 0u64);
+            match !trial_load_colors_loop(domain_count, domains, homes, colors, 0u64) {
+                true -> true,
+                _ -> {
+                    mutable remaining: u64 = budget;
+                    mutable used_mask: u64 = trial_occupied_mask_loop(domain_count, colors, 0u64, 0u64);
+                    let g_ok: bool = trial_groups_domains_loop(
+                        domain_count,
+                        domains,
+                        conflict_neighbors,
+                        affinities,
+                        alias_masks,
+                        view_pres_cost,
+                        @mutable used_mask,
+                        @mutable remaining,
+                        colors,
+                        change_domain,
+                        change_old_view,
+                        change_len,
+                        group_members,
+                        membership_epoch,
+                        current_epoch,
+                        0u64
+                    );
+                    let r_ok: bool = match g_ok {
+                        true ->
+                            retire_preserved_groups_loop(
+                                domain_count,
+                                domains,
+                                conflict_neighbors,
+                                alias_masks,
+                                view_pres_cost,
+                                used_mask,
+                                @mutable remaining,
+                                colors,
+                                change_domain,
+                                change_old_view,
+                                change_len,
+                                group_members,
+                                0u64
+                            ),
+                        _ -> false
+                    };
+                    match !r_ok {
+                        true -> {
+                            let undo_steps: u64 = $change_len;
+                            trial_undo_loop(colors, change_domain, change_old_view, change_len, 0u64, undo_steps);
+                        },
+                        _ -> {}
+                    };
+                    trial_store_colors_loop(domain_count, domains, extra_members, colors, homes, 0u64);
+                    true
+                }
+            }
+        }
+    }
+}
+
+// Unbounded slice-backed `recolor/exchange/groups.rs::refine`; returns `false` (fail-closed,
+// no mutation) if caller slices are undersized for `domain_count` or `group_members.length < 2`.
+public machine exchange_refine_groups_into(
+    domain_count: u64,
+    domains: @[RecolorDomain],
+    extra_members: @[u32],
+    conflict_neighbors: @[u32],
+    affinities: @[WeightedAffinity],
+    alias_masks: @[u64],
+    view_pres_cost: @[u8],
+    budget: u64,
+    homes: @mutable [u16],
+    colors: @mutable [u16],
+    change_domain: @mutable [u64],
+    change_old_view: @mutable [u16],
+    group_members: @mutable [u64],
+    membership_epoch: @mutable [u64]
+) -> bool {
+    mutable change_len: u64 = 0u64;
+    mutable current_epoch: u64 = 0u64;
+    exchange_refine_groups_slices(
+        domain_count,
+        domains,
+        extra_members,
+        conflict_neighbors,
+        affinities,
+        alias_masks,
+        view_pres_cost,
+        budget,
+        homes,
+        colors,
+        change_domain,
+        change_old_view,
+        @mutable change_len,
+        group_members,
+        membership_epoch,
+        @mutable current_epoch
+    )
 }
 
 // Mirrors `recolor/exchange/groups.rs::refine` 1:1.
@@ -3414,53 +4146,28 @@ public machine exchange_refine_groups(
     match domain_count <= RECOLOR_MAX_DOMAINS && domain_count <= domains.length {
         false -> {},
         true -> {
-            ws.change_len = 0u64;
-            ws.current_epoch = 0u64;
-            zero_membership_epoch_loop(@mutable ws.membership_epoch[..], 0u64);
-            match !trial_load_colors_loop(domain_count, domains, homes, @mutable ws.colors[..], 0u64) {
-                true -> {},
-                _ -> {
-                    mutable remaining: u64 = match budget < RECOLOR_EXCHANGE_BUDGET {
-                        true -> budget,
-                        _ -> RECOLOR_EXCHANGE_BUDGET
-                    };
-                    mutable used_mask: u64 = trial_occupied_mask_loop(domain_count, @ws.colors[..], 0u64, 0u64);
-                    let g_ok: bool = trial_groups_domains_loop(
-                        domain_count,
-                        domains,
-                        conflict_neighbors,
-                        affinities,
-                        alias_masks,
-                        view_pres_cost,
-                        @mutable used_mask,
-                        @mutable remaining,
-                        ws,
-                        0u64
-                    );
-                    let r_ok: bool = match g_ok {
-                        true ->
-                            retire_preserved_groups_loop(
-                                domain_count,
-                                domains,
-                                conflict_neighbors,
-                                alias_masks,
-                                view_pres_cost,
-                                used_mask,
-                                @mutable remaining,
-                                ws,
-                                0u64
-                            ),
-                        _ -> false
-                    };
-                    match !r_ok {
-                        true -> {
-                            trial_undo_loop(ws, 0u64, RECOLOR_MAX_CHANGES);
-                        },
-                        _ -> {}
-                    };
-                    trial_store_colors_loop(domain_count, domains, extra_members, @ws.colors[..], homes, 0u64);
-                }
-            }
+            let clamped_budget: u64 = match budget < RECOLOR_EXCHANGE_BUDGET {
+                true -> budget,
+                _ -> RECOLOR_EXCHANGE_BUDGET
+            };
+            _ = exchange_refine_groups_slices(
+                domain_count,
+                domains,
+                extra_members,
+                conflict_neighbors,
+                affinities,
+                alias_masks,
+                view_pres_cost,
+                clamped_budget,
+                homes,
+                @mutable ws.colors[..],
+                @mutable ws.change_domain[..],
+                @mutable ws.change_old_view[..],
+                @mutable ws.change_len,
+                @mutable ws.group_members[..],
+                @mutable ws.membership_epoch[..],
+                @mutable ws.current_epoch
+            );
         }
     }
 }
