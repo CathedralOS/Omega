@@ -575,7 +575,10 @@ public machine test_copy_retains_the_selected_sum_and_keeps_distinct_case_rows()
     let target: |homes|::Place = locals.slots[1];
     let last: |homes|::Place = locals.slots[2];
     require_true(!|homes|::bind_copy(@mutable locals, 1, 2, target));
-    locals.copies = |sets|::single(1);
+    // A call establishes a value with a runtime discriminant. No
+    // payload is selected until an incoming edge supplies evidence.
+    require_true(|homes|::bind_sum(@mutable locals, 1));
+    require_true(|homes|::live_sum(@locals, 1) && |homes|::active_case(@locals, 1) == 0);
     |homes|::refine_cases(@mutable locals, 1, 7, false);
     require_true(|homes|::bind_copy(@mutable locals, 1, 2, target));
     require_true(locals.excluded == 5 && |homes|::live_sum(@locals, 2));
@@ -583,6 +586,15 @@ public machine test_copy_retains_the_selected_sum_and_keeps_distinct_case_rows()
     require_true(|homes|::bind_case(@mutable locals, 1, 9));
     require_true(|homes|::bind_copy(@mutable locals, 1, 3, last));
     require_true(|homes|::active_case(@locals, 3) == 9 && |homes|::active_case(@locals, 1) == 9);
+
+    // The other arm reaches the join without a copy of the subject.
+    locals.closed = true;
+    require_true(|homes|::record_arrival(@mutable locals, 7, |sets|::PlaceSet { .. }));
+    locals.copies = |sets|::single(2);
+    require_true(|homes|::record_arrival(@mutable locals, 7, |sets|::PlaceSet { .. }));
+    require_true(|homes|::enter_branch(@mutable locals, 7));
+    require_true(!|homes|::live_sum(@locals, 1) && |homes|::live_sum(@locals, 2));
+    require_true(!|homes|::bind_copy(@mutable locals, 1, 3, last));
 }
 
 public machine test_record_availability_at_sibling_returns_and_joins()

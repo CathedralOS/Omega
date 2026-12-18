@@ -719,6 +719,13 @@ public machine test_copy_of_a_full_width_record_preserves_written_and_zero_field
     require_ok(admit_published(bufs, true));
     require_ok(bufs.bridge_workspace.input_program.operations[1].operation_kind == |abstract_ir|::ADMIT_OP_COPY_VALUE);
     require_ok(bufs.bridge_workspace.input_program.operations[1].left_value_id == 1);
+    // Both the copy and its read run in the successor. The last
+    // field must still hold the incoming value, and the first stays zero.
+    move_read_to_successor(bufs, 2);
+    bufs.publish_input.blocks.rows[1].op_count = 2;
+    require_ok(admit_published(bufs, true));
+    require_ok(bufs.bridge_workspace.input_program.operations[1].operation_kind == |abstract_ir|::ADMIT_OP_COPY_VALUE);
+    require_ok(bufs.bridge_workspace.input_program.operations[1].left_value_id == 1);
     bufs.publish_input.struct_ops[3].id_b = 7;
     require_ok(admit_published(bufs, true));
     require_ok(bufs.bridge_workspace.input_program.operations[1].operation_kind == |abstract_ir|::ADMIT_OP_CONST_INT);
