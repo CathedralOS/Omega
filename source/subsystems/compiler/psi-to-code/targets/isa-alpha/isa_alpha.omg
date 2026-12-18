@@ -1,12 +1,18 @@
-// Unified entrypoints for all 6 `backend_isa_alpha` modules:
-// `binding`, `encoding`, `frame`, `operands`, `operations`, and `tape`.
+// Entrypoint for `targets/isa-alpha` (`backend_isa_alpha`).
+//
+// Directory map:
+// - root: tape layout & program encoder (`encoding.omg`), tape writer (`tape.omg`)
+// - `lowering/`: physical register/slot binding (`binding.omg`) and stack frame
+//   prologue/epilogue/call staging (`frame.omg`)
+// - `selection/`: operand descriptors (`operands.omg`) and Alpha instruction
+//   emission (`operations.omg`)
 
 use {bound_framed_machine}/bound_framed_machine_program.omg as bound;
-use binding.omg as ab;
+use lowering/binding.omg as ab;
 use encoding.omg as enc;
-use frame.omg as fr;
-use operands.omg as opd;
-use operations.omg as ops;
+use lowering/frame.omg as fr;
+use selection/operands.omg as opd;
+use selection/operations.omg as ops;
 use tape.omg;
 
 // 1. binding.omg

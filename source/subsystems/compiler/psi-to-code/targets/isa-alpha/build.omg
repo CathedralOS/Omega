@@ -1,6 +1,6 @@
 use {omega}/build/dependency.omg;
-use frame_test.omg as ft;
-use binding_test.omg as bt;
+use lowering/frame_test.omg as ft;
+use lowering/binding_test.omg as bt;
 
 machine build(
     builder: @mutable BuildPlan

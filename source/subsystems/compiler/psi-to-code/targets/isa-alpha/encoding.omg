@@ -2,8 +2,8 @@
 // distinguishes a machine entry (including its prologue) from local jumps.
 use {bound_framed_machine}/bound_framed_machine_program.omg as bound;
 use {native_selected_instructions}/selected_instruction_program.omg as selected;
-use frame.omg;
-use operations.omg;
+use lowering/frame.omg;
+use selection/operations.omg;
 use tape.omg;
 
 public data Outcome [copy] {
