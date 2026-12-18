@@ -559,3 +559,119 @@ public machine test_unified_facade_entrypoints()
     assert_true(|entry|::resolver_require_primary_git(ok_cust) == |saf|::ACQ_OK);
     assert_true(|entry|::resolver_require_primary_git(no_git) == |saf|::ACQ_ERR_GIT_UNAVAILABLE);
 }
+
+machine fill_unbounded_executed_requests(
+    reqs: @mutable [|pmf|::ExecutedBuildRequestRecord],
+    product_names: @mutable [u64],
+    idx: u64
+)
+    requires reqs.length == 56u64 && product_names.length == 24u64 && idx <= 56u64
+    terminates by 56u64 - idx
+{
+    transition idx < 56u64 {
+        true -> {
+            // 0..23: 24 Product deps; 24..47: 24 Build deps; 48..55: 8 non-dependency requests.
+            match idx < 24u64 {
+                true -> {
+                    product_names[idx] = 2000u64 + idx;
+                    reqs[idx] = |pmf|::ExecutedBuildRequestRecord {
+                        is_dependency_request: true,
+                        purpose: |pmf|::DEPENDENCY_PURPOSE_PRODUCT,
+                        alias_is_valid: true,
+                        dependency_use: |pmf|::DependencyUseRecord {
+                            source_request: |pmf|::DependencySourceRequestRecord {
+                                request_kind: |pmf|::SOURCE_REQUEST_BUNDLED,
+                                has_explicit_alias: idx % 2u64 == 0u64,
+                                explicit_alias_id: 5000u64 + idx,
+                                package_or_location_id: 100u64 + idx,
+                                revision_id: 1u64,
+                                selection_kind: |pmf|::PACKAGE_SELECTION_ROOT,
+                                selected_package_id: 100u64 + idx
+                            },
+                            max_reach_service_count: 2u64
+                        }
+                    };
+                },
+                false ->
+                    match idx < 48u64 {
+                        true -> {
+                            reqs[idx] = |pmf|::ExecutedBuildRequestRecord {
+                                is_dependency_request: true,
+                                purpose: |pmf|::DEPENDENCY_PURPOSE_BUILD,
+                                alias_is_valid: true,
+                                dependency_use: |pmf|::DependencyUseRecord {
+                                    source_request: |pmf|::DependencySourceRequestRecord {
+                                        request_kind: |pmf|::SOURCE_REQUEST_PATH,
+                                        has_explicit_alias: false,
+                                        explicit_alias_id: 0u64,
+                                        package_or_location_id: 300u64 + idx,
+                                        revision_id: 2u64,
+                                        selection_kind: |pmf|::PACKAGE_SELECTION_NAMED,
+                                        selected_package_id: 300u64 + idx
+                                    },
+                                    max_reach_service_count: 1u64
+                                }
+                            };
+                        },
+                        false -> {
+                            reqs[idx] = |pmf|::ExecutedBuildRequestRecord {
+                                is_dependency_request: false,
+                                purpose: 0u8,
+                                alias_is_valid: false,
+                                dependency_use: |pmf|::DependencyUseRecord {
+                                    source_request: |pmf|::DependencySourceRequestRecord {
+                                        request_kind: 0u8,
+                                        has_explicit_alias: false,
+                                        explicit_alias_id: 0u64,
+                                        package_or_location_id: 0u64,
+                                        revision_id: 0u64,
+                                        selection_kind: 0u8,
+                                        selected_package_id: 0u64
+                                    },
+                                    max_reach_service_count: 0u64
+                                }
+                            };
+                        }
+                    }
+            };
+            fill_unbounded_executed_requests(reqs, product_names, idx + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+public machine test_unbounded_facade_request_projection_slices()
+    satisfies PackageManagerFacadeTests::run
+    crashes? Trap
+{
+    // 56 executed requests -> 24 Product + 24 Build (> MAX_SCOPE_DEPENDENCIES = 16) + 8 skipped non-dep rows.
+    mutable reqs56: [|pmf|::ExecutedBuildRequestRecord; 56];
+    mutable product_names24: [u64; 24];
+    fill_unbounded_executed_requests(@mutable reqs56[..], @mutable product_names24[..], 0u64);
+
+    mutable prod24: [|pmf|::DependencyUseRecord; 24];
+    mutable bld24: [|pmf|::DependencyUseRecord; 24];
+    let ok_res: |pmf|::DependencyProjectionsSliceResult = |entry|::project_executed_requests_into(@reqs56[..], @mutable prod24[..], @mutable bld24[..]);
+    assert_true(ok_res.status == |pmf|::PROJ_ERR_NONE && ok_res.product_count == 24u64 && ok_res.build_count == 24u64);
+    assert_true(prod24[0u64].source_request.package_or_location_id == 100u64 && prod24[23u64].source_request.package_or_location_id == 123u64);
+    assert_true(bld24[0u64].source_request.package_or_location_id == 324u64 && bld24[23u64].source_request.package_or_location_id == 347u64);
+    assert_true(|entry|::validate_scope_alias_uniqueness(@prod24[..], @product_names24[..]) == |pmf|::PROJ_ERR_NONE);
+
+    // Negative twin 1: undersized product slice (16 < 24) fails closed with PROJ_ERR_SCOPE_CAPACITY and zeroed counts.
+    mutable short16: [|pmf|::DependencyUseRecord; 16];
+    let over_prod: |pmf|::DependencyProjectionsSliceResult = |entry|::project_executed_requests_into(@reqs56[..], @mutable short16[..], @mutable bld24[..]);
+    assert_true(over_prod.status == |pmf|::PROJ_ERR_SCOPE_CAPACITY && over_prod.product_count == 0u64 && over_prod.build_count == 0u64);
+
+    // Negative twin 2: undersized build slice (16 < 24) fails closed with PROJ_ERR_SCOPE_CAPACITY and zeroed counts.
+    let over_bld: |pmf|::DependencyProjectionsSliceResult = |entry|::project_executed_requests_into(@reqs56[..], @mutable prod24[..], @mutable short16[..]);
+    assert_true(over_bld.status == |pmf|::PROJ_ERR_SCOPE_CAPACITY && over_bld.product_count == 0u64 && over_bld.build_count == 0u64);
+
+    // Negative twin 3: invalid explicit alias on row 22 fails closed with PROJ_ERR_INVALID_ALIAS.
+    reqs56[22u64].alias_is_valid = false;
+    let bad_alias: |pmf|::DependencyProjectionsSliceResult = |entry|::project_executed_requests_into(@reqs56[..], @mutable prod24[..], @mutable bld24[..]);
+    assert_true(bad_alias.status == |pmf|::PROJ_ERR_INVALID_ALIAS && bad_alias.product_count == 0u64 && bad_alias.build_count == 0u64);
+
+    // Negative twin 4: duplicate alias at index 23 caught by validate_scope_alias_uniqueness.
+    product_names24[23u64] = prod24[0u64].source_request.explicit_alias_id;
+    assert_true(|entry|::validate_scope_alias_uniqueness(@prod24[..], @product_names24[..]) == |pmf|::PROJ_ERR_DUPLICATE_ALIAS);
+}

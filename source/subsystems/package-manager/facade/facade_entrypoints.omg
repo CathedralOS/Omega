@@ -66,6 +66,26 @@ public machine dependency_purpose_name(
     |pmf|::dependency_purpose_name(purpose)
 }
 
+public machine project_executed_requests_into(
+    executed_requests: @[|pmf|::ExecutedBuildRequestRecord],
+    out_product_uses: @mutable [|pmf|::DependencyUseRecord],
+    out_build_uses: @mutable [|pmf|::DependencyUseRecord]
+) -> |pmf|::DependencyProjectionsSliceResult
+    ensures result.product_count <= out_product_uses.length && result.build_count <= out_build_uses.length
+    reaches none
+{
+    |pmf|::project_executed_requests_into(executed_requests, out_product_uses, out_build_uses)
+}
+
+public machine validate_scope_alias_uniqueness(
+    uses: @[|pmf|::DependencyUseRecord],
+    selected_package_name_ids: @[u64]
+) -> u8
+    reaches none
+{
+    |pmf|::validate_scope_alias_uniqueness(uses, selected_package_name_ids)
+}
+
 public machine git_sources_lane_name(
 ) -> @[u8]
     reaches none
