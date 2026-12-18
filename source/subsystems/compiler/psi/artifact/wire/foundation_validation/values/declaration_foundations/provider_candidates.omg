@@ -75,26 +75,17 @@ machine boundary_index(
     }
 }
 
-machine named(
-    bytes: @[u8],
-    names: @[|prefix|::IdentitySlot],
-    id: u32
-) -> bool {
-    let i: u64 = id as u64;
-    i != 0 && i < names.length && names[i].start < names[i].end && names[i].end <= bytes.length
-}
-
 machine identities(
     bytes: @[u8],
     names: @[|prefix|::IdentitySlot],
     row: |providers|::ProviderCandidateRow
 ) -> bool {
     transition {
-        !named(bytes, names, row.requirement_identity) || !named(bytes, names, row.source_requirement_identity) -> false,
-        !named(bytes, names, row.provider_identity) || !named(bytes, names, row.provider_declaration) -> false,
-        !named(bytes, names, row.candidate_identity) || !named(bytes, names, row.source_candidate_identity) -> false,
+        !|prefix|::has_text(bytes, names, row.requirement_identity) || !|prefix|::has_text(bytes, names, row.source_requirement_identity) -> false,
+        !|prefix|::has_text(bytes, names, row.provider_identity) || !|prefix|::has_text(bytes, names, row.provider_declaration) -> false,
+        !|prefix|::has_text(bytes, names, row.candidate_identity) || !|prefix|::has_text(bytes, names, row.source_candidate_identity) -> false,
         row.receiving_application == 0 -> row.declaration_application == 0 && row.receiving_region_count == 0,
-        !named(bytes, names, row.declaration_application) || !named(bytes, names, row.receiving_application) -> false,
+        !|prefix|::has_text(bytes, names, row.declaration_application) || !|prefix|::has_text(bytes, names, row.receiving_application) -> false,
         row.signature_parameter_start > bytes.length || row.receiving_region_start < row.start -> false,
         _ -> {
             mutable reader: |wire|::WireReader = |wire|::WireReader { offset: row.receiving_region_start };
@@ -117,7 +108,7 @@ machine identities(
             false -> {
                 let id: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
                 transition {
-                    id.status != |codec|::CODEC_OK || !named(bytes, names, id.value) -> false,
+                    id.status != |codec|::CODEC_OK || !|prefix|::has_text(bytes, names, id.value) -> false,
                     _ -> region_names(bytes, names, reader, remaining - 1)
                 }
             }

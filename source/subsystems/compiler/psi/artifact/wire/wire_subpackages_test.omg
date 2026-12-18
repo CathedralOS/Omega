@@ -284,6 +284,14 @@ public machine test_wire_root_entrypoints_wiring()
     let empty_names: [|prefix|::IdentitySlot; 0] = [];
     let empty_schemas: [|providers|::ServiceSchemaRow; 0] = [];
     let empty_entries: [|providers|::ProgramEntryContractRow; 0] = [];
+    let empty_selections: [|providers|::ProviderSelectionRow; 0] = [];
     let empty_machines: [|catalog|::MachineEntryRow; 0] = [];
-    assert_true(|entry|::validate_entry_references(@empty_bytes[..], @empty_names[..], @empty_schemas[..], @empty_entries[..], @empty_machines[..]));
+    assert_true(|entry|::validate_entry_references(
+        @empty_bytes[..],
+        @empty_names[..],
+        @empty_schemas[..],
+        @empty_entries[..],
+        @empty_selections[..],
+        @empty_machines[..]
+    ));
 }

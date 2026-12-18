@@ -40,6 +40,16 @@ public data IdentitySlot [copy] {
     end: u64;
 }
 
+// TerminalIdentityIndex zero is absent even when scratch has a live slot.
+public machine has_text(
+    bytes: @[u8],
+    names: @[IdentitySlot],
+    id: u32
+) -> bool {
+    let i: u64 = id as u64;
+    i != 0 && i < names.length && names[i].start < names[i].end && names[i].end <= bytes.length
+}
+
 // The intern table owns UTF-8 validation and uniqueness. Its live rows
 // exclude the empty identity at index zero, which is always emitted first.
 public machine encode_semantic_prefix(

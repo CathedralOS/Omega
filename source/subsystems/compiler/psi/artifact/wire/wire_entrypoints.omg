@@ -233,7 +233,8 @@ public machine validate_entry_references(
     names: @[|prefix|::IdentitySlot],
     schemas: @[|providers|::ServiceSchemaRow],
     entries: @[|providers|::ProgramEntryContractRow],
+    selections: @[|providers|::ProviderSelectionRow],
     machines: @[|catalog|::MachineEntryRow]
 ) -> bool {
-    |econtract|::validate_references(bytes, names, schemas, entries, machines)
+    |econtract|::validate_references(bytes, names, schemas, entries, selections, machines)
 }
