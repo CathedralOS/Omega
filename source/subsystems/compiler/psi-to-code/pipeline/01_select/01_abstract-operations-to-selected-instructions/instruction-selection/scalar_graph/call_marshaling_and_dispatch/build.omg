@@ -4,5 +4,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "call_marshaling_and_dispatch" };
-    _ = builder.tests.group::<|tests|::CallMarshalingAndDispatchTests::run>();
+    _ = builder.tests.group::<|tests|::CallMarshalingAndDispatchTests::run, |tests|::run_call_marshaling_and_dispatch_test>();
 }

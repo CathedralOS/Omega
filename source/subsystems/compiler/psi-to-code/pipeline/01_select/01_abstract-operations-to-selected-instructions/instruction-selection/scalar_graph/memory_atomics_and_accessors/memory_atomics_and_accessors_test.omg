@@ -7,6 +7,14 @@ public trait MemoryAtomicsAndAccessorsTests {
         crashes? Trap;
 }
 
+public data MemoryAtomicsAndAccessorsTestFn = machine() crashes? Trap;
+
+public machine run_memory_atomics_and_accessors_test<const Test: MemoryAtomicsAndAccessorsTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine assert_true(
     cond: bool
 )

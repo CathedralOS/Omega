@@ -9,6 +9,14 @@ public trait ArithmeticPoliciesAndShiftsTests {
         crashes? Trap;
 }
 
+public data ArithmeticPoliciesAndShiftsTestFn = machine() crashes? Trap;
+
+public machine run_arithmetic_policies_and_shifts_test<const Test: ArithmeticPoliciesAndShiftsTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine assert_true(
     cond: bool
 )

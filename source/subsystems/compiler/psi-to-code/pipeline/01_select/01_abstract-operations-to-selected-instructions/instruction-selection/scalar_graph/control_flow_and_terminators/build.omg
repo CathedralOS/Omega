@@ -4,5 +4,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "control_flow_and_terminators" };
-    _ = builder.tests.group::<|tests|::ControlFlowAndTerminatorsTests::run>();
+    _ = builder.tests.group::<|tests|::ControlFlowAndTerminatorsTests::run, |tests|::run_control_flow_and_terminators_test>();
 }

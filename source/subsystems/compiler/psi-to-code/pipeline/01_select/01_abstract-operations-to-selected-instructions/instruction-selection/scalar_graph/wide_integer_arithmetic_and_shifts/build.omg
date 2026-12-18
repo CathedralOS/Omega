@@ -4,5 +4,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "wide_integer_arithmetic_and_shifts" };
-    _ = builder.tests.group::<|tests|::WideIntegerArithmeticAndShiftsTests::run>();
+    _ = builder.tests.group::<|tests|::WideIntegerArithmeticAndShiftsTests::run, |tests|::run_wide_integer_arithmetic_and_shifts_test>();
 }

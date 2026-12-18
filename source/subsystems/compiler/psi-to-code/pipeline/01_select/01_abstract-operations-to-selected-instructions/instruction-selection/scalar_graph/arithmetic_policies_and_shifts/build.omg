@@ -7,5 +7,5 @@ machine build(
     builder.product = BuildProduct::Package { name: "arithmetic_policies_and_shifts" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../representations/abstract-operations" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../representations/selected-instructions" }));
-    _ = builder.tests.group::<|tests|::ArithmeticPoliciesAndShiftsTests::run>();
+    _ = builder.tests.group::<|tests|::ArithmeticPoliciesAndShiftsTests::run, |tests|::run_arithmetic_policies_and_shifts_test>();
 }

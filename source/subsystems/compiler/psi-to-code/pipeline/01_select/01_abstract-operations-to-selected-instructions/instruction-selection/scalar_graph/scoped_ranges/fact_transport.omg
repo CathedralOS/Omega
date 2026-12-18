@@ -282,16 +282,16 @@ public machine instruction_strictly_normalizes_narrow_scalar(
             match !read_op.reads || read_op.writes || !write_op.writes || write_op.reads || read_op.reg_class != write_op.reg_class {
                 true -> false,
                 false ->
-                    match read_op.virtual_register >= vregs.length || write_op.virtual_register >= vregs.length {
-                        true -> false,
-                        false -> {
+                    match read_op.virtual_register < vregs.length && write_op.virtual_register < vregs.length {
+                        true -> {
                             let src_reg: VirtualRegisterSpec = vregs[read_op.virtual_register];
                             let dst_reg: VirtualRegisterSpec = vregs[write_op.virtual_register];
                             match src_reg.reg_class != dst_reg.reg_class || !scalar_type_eq(src_reg, dst_reg) {
                                 true -> false,
                                 false -> instruction_normalizes_narrow_scalar(inst, src_reg.scalar_kind, src_reg.int_bits, src_reg.int_signed)
                             }
-                        }
+                        },
+                        false -> false
                     }
             }
         }
@@ -1899,20 +1899,17 @@ machine verify_incoming_edges_loop(
                                 pred_blk.origin_source_block
                             ) && has_source_edge_loop(source_edges, 0u64, pred_blk.origin_source_block, inc.psi_edge, source_block_id),
                         SelectedBlockOriginKind::EdgeTransfer ->
-                            match pred_blk.origin_source_block != source_block_id || !is_role_edge_transfer_continuation(inc.role) || pred_offsets.length < 2u64
-                                    || pred_blk.id >= pred_offsets.length - 1u64 {
-                                true -> false,
-                                false -> {
+                            match pred_blk.origin_source_block == source_block_id && is_role_edge_transfer_continuation(inc.role) && pred_offsets.length >= 2u64
+                                    && pred_blk.id < pred_offsets.length - 1u64 {
+                                true -> {
                                     let gp_start: u64 = pred_offsets[pred_blk.id];
                                     let gp_end: u64 = pred_offsets[pred_blk.id + 1u64];
-                                    match gp_start > gp_end || gp_end - gp_start != 1u64 || gp_start >= pred_edges.length {
-                                        true -> false,
-                                        false -> {
+                                    match gp_start <= gp_end && gp_end - gp_start == 1u64 && gp_start < pred_edges.length {
+                                        true -> {
                                             let gp_inc: SelectedIncomingEdge = pred_edges[gp_start];
-                                            match !is_role_semantic(gp_inc.role) || gp_inc.source_target != source_block_id || !gp_inc.has_psi_edge
-                                                    || gp_inc.psi_edge != pred_blk.origin_edge_id || gp_inc.predecessor >= blocks.length {
-                                                true -> false,
-                                                false -> {
+                                            match is_role_semantic(gp_inc.role) && gp_inc.source_target == source_block_id && gp_inc.has_psi_edge
+                                                    && gp_inc.psi_edge == pred_blk.origin_edge_id && gp_inc.predecessor < blocks.length {
+                                                true -> {
                                                     let gp_blk: SelectedBlockSpec = blocks[gp_inc.predecessor];
                                                     let gp_is_src: bool = match gp_blk.origin_kind {
                                                         SelectedBlockOriginKind::Source -> true,
@@ -1930,11 +1927,14 @@ machine verify_incoming_edges_loop(
                                                         pred_blk.origin_edge_id,
                                                         source_block_id
                                                     )
-                                                }
+                                                },
+                                                false -> false
                                             }
-                                        }
+                                        },
+                                        false -> false
                                     }
-                                }
+                                },
+                                false -> false
                             },
                         SelectedBlockOriginKind::Operation -> false,
                         SelectedBlockOriginKind::CaseDispatch -> false
