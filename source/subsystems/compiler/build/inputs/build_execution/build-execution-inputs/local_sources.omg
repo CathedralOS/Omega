@@ -12,20 +12,75 @@ use {symbol_table}/source_selection.omg as sources;
 
 // Register the entry before discovering imports. Its path participates
 // in lookup without taking a slot in the queue of additional files.
+public machine begin_slices(
+    path: @[u8],
+    header: @mutable |authored|::EntryImportsHeader,
+    paths: @mutable [u8]
+) -> bool {
+    transition {
+        header.count != 0 || header.local_count != 0 || header.package_count != 0 || header.used != 0 || header.entry_length != 0 -> false,
+        path.length == 0 || path.length > paths.length || !|routes|::is_normal_relative_omg(path) -> false,
+        _ -> {
+            |authored|::copy_path(paths, path, 0);
+            header.entry_length = path.length;
+            header.used = path.length;
+            true
+        }
+    }
+}
+
 public machine begin(
     path: @[u8],
     imports: @mutable |authored|::EntryImports
 ) -> bool {
-    transition {
-        imports.count != 0 || imports.local_count != 0 || imports.package_count != 0 || imports.used != 0 || imports.entry_length != 0 -> false,
-        path.length == 0 || path.length > imports.paths.length || !|routes|::is_normal_relative_omg(path) -> false,
-        _ -> {
-            |authored|::copy_path(@mutable imports.paths[..], path, 0);
-            imports.entry_length = path.length;
-            imports.used = path.length;
-            true
-        }
-    }
+    mutable header: |authored|::EntryImportsHeader = |authored|::EntryImportsHeader {
+        capture_only: imports.capture_only,
+        count: imports.count,
+        used: imports.used,
+        entry_length: imports.entry_length,
+        local_count: imports.local_count,
+        package_count: imports.package_count
+    };
+    let ok: bool = begin_slices(path, @mutable header, @mutable imports.paths[..]);
+    imports.entry_length = header.entry_length;
+    imports.used = header.used;
+    ok
+}
+
+public machine request_slices(
+    source: @[u8],
+    source_id: u64,
+    generation: u32,
+    root: |ids|::Identifier,
+    members: @[|ids|::Identifier],
+    ordinal: u64,
+    header: @mutable |authored|::EntryImportsHeader,
+    edges_buf: @mutable [|authored|::Occurrence],
+    paths: @mutable [u8],
+    local_paths: @mutable [|custody|::TextSpan],
+    owners: @mutable [u64],
+    packages_buf: @mutable [|authored|::PendingPackage]
+) -> bool {
+    let empty_packages: [|graph|::PackageKeyDigest; 0] = [];
+    let empty_edges: [|graph|::PackageDependencyEdge; 0] = [];
+    |authored|::select_import_slices(
+        source,
+        source_id,
+        generation,
+        root,
+        members,
+        ordinal,
+        header,
+        edges_buf,
+        paths,
+        local_paths,
+        owners,
+        packages_buf,
+        |authored|::Scope::Standalone,
+        @empty_packages[..],
+        @empty_edges[..],
+        ""
+    )
 }
 
 public machine request(
@@ -45,8 +100,72 @@ data Owner [copy] {
     case Package(key: |provenance|::PackageKeyIdentity);
 }
 
+machine header_of_imports(
+    requests: @|authored|::EntryImports
+) -> |authored|::EntryImportsHeader {
+    |authored|::EntryImportsHeader {
+        capture_only: requests.capture_only,
+        count: requests.count,
+        used: requests.used,
+        entry_length: requests.entry_length,
+        local_count: requests.local_count,
+        package_count: requests.package_count
+    }
+}
+
+machine write_header(
+    output: @mutable |prelude|::PreparedSources,
+    header: |prelude|::PreparedSourcesHeader
+) {
+    output.units = header.units;
+    output.roots = header.roots;
+    output.file_count = header.file_count;
+    output.byte_count = header.byte_count;
+    output.import_count = header.import_count;
+}
+
 // The package capture supplies the expected key independently of the
 // pages. Only the installed suffix is outside that package.
+public machine assemble_package_slices(
+    key: |provenance|::PackageKeyIdentity,
+    requests: |authored|::EntryImportsHeader,
+    request_edges: @[|authored|::Occurrence],
+    request_local_paths: @[|custody|::TextSpan],
+    request_owners: @[u64],
+    request_paths: @[u8],
+    request_package_capacity: u64,
+    files: @mutable [|custody|::SourceFile],
+    count: u64,
+    bytes: @mutable [u8],
+    used: u64,
+    selection_active: @mutable [bool],
+    selection_edges: @mutable [|authored|::Occurrence],
+    expanded: @mutable [bool],
+    imports_out: @mutable [|sources|::SourceImportBinding],
+    output: @mutable |prelude|::PreparedSourcesHeader
+) -> bool {
+    let empty: [|graph|::PackageKeyDigest; 0] = [];
+    assemble_product_slices(
+        key,
+        @empty[..],
+        requests,
+        request_edges,
+        request_local_paths,
+        request_owners,
+        request_paths,
+        request_package_capacity,
+        files,
+        count,
+        bytes,
+        used,
+        selection_active,
+        selection_edges,
+        expanded,
+        imports_out,
+        output
+    )
+}
+
 public machine assemble_package(
     key: |provenance|::PackageKeyIdentity,
     requests: @|authored|::EntryImports,
@@ -62,6 +181,56 @@ public machine assemble_package(
 
 // The reader supplies the closed package set independently of captured
 // pages. Resolve every one-based queue owner against that same set.
+public machine assemble_product_slices(
+    root: |provenance|::PackageKeyIdentity,
+    packages: @[|graph|::PackageKeyDigest],
+    requests: |authored|::EntryImportsHeader,
+    request_edges: @[|authored|::Occurrence],
+    request_local_paths: @[|custody|::TextSpan],
+    request_owners: @[u64],
+    request_paths: @[u8],
+    request_package_capacity: u64,
+    files: @mutable [|custody|::SourceFile],
+    count: u64,
+    bytes: @mutable [u8],
+    used: u64,
+    selection_active: @mutable [bool],
+    selection_edges: @mutable [|authored|::Occurrence],
+    expanded: @mutable [bool],
+    imports_out: @mutable [|sources|::SourceImportBinding],
+    output: @mutable |prelude|::PreparedSourcesHeader
+) -> bool {
+    let key: |graph|::PackageKeyDigest = |graph|::PackageKeyDigest { bytes: root.digest };
+    transition packages.length != 0 && |graph|::binary_search_package(packages, @key) == packages.length {
+        true -> {
+            clear_header(output);
+            false
+        },
+        false ->
+            collect_core(
+                Owner::Package { key: root },
+                packages,
+                requests,
+                request_edges,
+                request_local_paths,
+                request_owners,
+                request_paths,
+                request_package_capacity,
+                files,
+                count,
+                bytes,
+                used,
+                selection_active,
+                selection_edges,
+                expanded,
+                imports_out,
+                output,
+                files.length,
+                |authored|::INVALID_SLOT
+            )
+    }
+}
+
 public machine assemble_product(
     root: |provenance|::PackageKeyIdentity,
     packages: @[|graph|::PackageKeyDigest],
@@ -82,6 +251,47 @@ public machine assemble_product(
     }
 }
 
+public machine assemble_slices(
+    requests: |authored|::EntryImportsHeader,
+    request_edges: @[|authored|::Occurrence],
+    request_local_paths: @[|custody|::TextSpan],
+    request_owners: @[u64],
+    request_paths: @[u8],
+    request_package_capacity: u64,
+    files: @mutable [|custody|::SourceFile],
+    count: u64,
+    bytes: @mutable [u8],
+    used: u64,
+    selection_active: @mutable [bool],
+    selection_edges: @mutable [|authored|::Occurrence],
+    expanded: @mutable [bool],
+    imports_out: @mutable [|sources|::SourceImportBinding],
+    output: @mutable |prelude|::PreparedSourcesHeader
+) -> bool {
+    let empty: [|graph|::PackageKeyDigest; 0] = [];
+    collect_core(
+        Owner::Standalone,
+        @empty[..],
+        requests,
+        request_edges,
+        request_local_paths,
+        request_owners,
+        request_paths,
+        request_package_capacity,
+        files,
+        count,
+        bytes,
+        used,
+        selection_active,
+        selection_edges,
+        expanded,
+        imports_out,
+        output,
+        files.length,
+        |authored|::INVALID_SLOT
+    )
+}
+
 public machine assemble(
     requests: @|authored|::EntryImports,
     files: @mutable [|custody|::SourceFile],
@@ -94,8 +304,79 @@ public machine assemble(
     collect(Owner::Standalone, @empty[..0], requests, files, count, bytes, used, output)
 }
 
+machine installed_only(
+    edges: @[|authored|::Occurrence],
+    index: u64
+) -> bool
+    requires index <= edges.length
+    terminates by edges.length - index
+{
+    transition index == edges.length {
+        true -> true,
+        false -> {
+            let edge: |authored|::Occurrence = edges[index];
+            transition !(edge.target in |authored|::Target::Installed) {
+                true -> false,
+                false -> installed_only(edges, index + 1)
+            }
+        }
+    }
+}
+
 // A bound Application has already captured one Product member. Only the
 // installed catalog can extend this capture without a new source grant.
+public machine assemble_member_slices(
+    requests: |authored|::EntryImportsHeader,
+    request_edges: @[|authored|::Occurrence],
+    request_local_paths: @[|custody|::TextSpan],
+    request_owners: @[u64],
+    request_paths: @[u8],
+    request_package_capacity: u64,
+    files: @mutable [|custody|::SourceFile],
+    bytes: @mutable [u8],
+    used: u64,
+    selection_active: @mutable [bool],
+    selection_edges: @mutable [|authored|::Occurrence],
+    expanded: @mutable [bool],
+    imports_out: @mutable [|sources|::SourceImportBinding],
+    output: @mutable |prelude|::PreparedSourcesHeader
+) -> bool {
+    transition {
+        files.length == 0 || requests.entry_length == 0 || requests.capture_only || requests.count > request_edges.length || requests.local_count != 0 || requests.package_count != 0 || !installed_only(@request_edges[..requests.count], 0) -> {
+            clear_header(output);
+            false
+        },
+        _ -> {
+            let owner: Owner = match files[0].has_package_identity {
+                true -> Owner::Package { key: files[0].package_identity },
+                false -> Owner::Standalone
+            };
+            let empty: [|graph|::PackageKeyDigest; 0] = [];
+            collect_core(
+                owner,
+                @empty[..],
+                requests,
+                request_edges,
+                request_local_paths,
+                request_owners,
+                request_paths,
+                request_package_capacity,
+                files,
+                1,
+                bytes,
+                used,
+                selection_active,
+                selection_edges,
+                expanded,
+                imports_out,
+                output,
+                files.length,
+                |authored|::INVALID_SLOT
+            )
+        }
+    }
+}
+
 public machine assemble_member(
     requests: @|authored|::EntryImports,
     files: @mutable [|custody|::SourceFile],
@@ -117,52 +398,51 @@ public machine assemble_member(
             collect(owner, @empty[..0], requests, files, 1, bytes, used, output)
         }
     }
-
-    machine installed_only(
-        edges: @[|authored|::Occurrence],
-        index: u64
-    ) -> bool
-        requires index <= edges.length
-        terminates by edges.length - index
-    {
-        transition {
-            index == edges.length -> true,
-            !(edges[index].target in |authored|::Target::Installed) -> false,
-            _ -> installed_only(edges, index + 1)
-        }
-    }
 }
 
 // The caller has captured the entry and each of its ordinary local files.
 // Append the installed suffix in discovery order so source IDs never
 // replace the entry or a user page, even through aliases and cycles.
-machine collect(
+machine collect_core(
     owner: Owner,
     packages: @[|graph|::PackageKeyDigest],
-    requests: @|authored|::EntryImports,
+    requests: |authored|::EntryImportsHeader,
+    request_edges: @[|authored|::Occurrence],
+    request_local_paths: @[|custody|::TextSpan],
+    request_owners: @[u64],
+    request_paths: @[u8],
+    request_package_capacity: u64,
     files: @mutable [|custody|::SourceFile],
     count: u64,
     bytes: @mutable [u8],
     used: u64,
-    output: @mutable |prelude|::PreparedSources
+    selection_active: @mutable [bool],
+    selection_edges: @mutable [|authored|::Occurrence],
+    expanded: @mutable [bool],
+    imports_out: @mutable [|sources|::SourceImportBinding],
+    output: @mutable |prelude|::PreparedSourcesHeader,
+    max_files: u64,
+    max_ordinal: u64
 ) -> bool {
-    clear(output);
-    mutable chosen: |authored|::Selection;
+    clear_header(output);
+    mutable chosen: |authored|::SelectionHeader = |authored|::selection_header_empty();
     mutable pages: InstalledPages;
     pages.count = count;
     pages.used = used;
     transition {
-        count == 0 || count > files.length || count > |sources|::SRC_MAX_FILES || used > bytes.length -> false,
-        requests.local_count != count - 1 || requests.local_count > requests.local_paths.length || requests.used > requests.paths.length -> false,
-        !admitted(owner, packages, requests, @files[..count], @bytes[..used], 0) -> false,
-        !|authored|::closure(requests, @mutable chosen, true) -> false,
-        chosen.additional > files.length - count || chosen.additional > |sources|::SRC_MAX_FILES - count -> false,
-        chosen.count > chosen.edges.length || chosen.count > output.imports.length -> false,
+        count == 0 || count > files.length || count > max_files || used > bytes.length -> false,
+        requests.local_count != count - 1 || requests.local_count > request_local_paths.length || requests.used > request_paths.length -> false,
+        !admitted_slices(owner, packages, requests, request_local_paths, request_owners, request_paths, @files[..count], @bytes[..used], 0) -> false,
+        !|authored|::closure_slices(requests, request_edges, request_package_capacity, @mutable chosen, selection_active, selection_edges, expanded, true) ->
+            false,
+        chosen.additional > files.length - count || chosen.additional > max_files - count -> false,
+        chosen.count > selection_edges.length || chosen.count > imports_out.length -> false,
         _ -> {
-            let edges: @[|authored|::Occurrence] = @chosen.edges[..chosen.count];
+            let edges: @[|authored|::Occurrence] = @selection_edges[..chosen.count];
             transition {
                 !append(edges, files, bytes, @mutable pages, 0) -> false,
-                !bind(edges, @mutable output.imports[..chosen.count], requests.local_count, requests.count, requests.entry_length > 0, @pages, 0, 0) -> false,
+                !bind_slices(edges, @mutable imports_out[..chosen.count], requests.local_count, requests.count, requests.entry_length > 0, @pages, max_files, max_ordinal, 0, 0) ->
+                    false,
                 _ -> {
                     match pages.count > count {
                         true -> {
@@ -178,6 +458,45 @@ machine collect(
             }
         }
     }
+}
+
+machine collect(
+    owner: Owner,
+    packages: @[|graph|::PackageKeyDigest],
+    requests: @|authored|::EntryImports,
+    files: @mutable [|custody|::SourceFile],
+    count: u64,
+    bytes: @mutable [u8],
+    used: u64,
+    output: @mutable |prelude|::PreparedSources
+) -> bool {
+    mutable selection_active: [bool; |authored|::CATALOG_FILE_COUNT];
+    mutable selection_edges: [|authored|::Occurrence; |authored|::IMPORT_CAPACITY];
+    mutable expanded: [bool; |authored|::CATALOG_FILE_COUNT];
+    mutable header_out: |prelude|::PreparedSourcesHeader = |prelude|::prepared_sources_header_empty();
+    let ok: bool = collect_core(
+        owner,
+        packages,
+        header_of_imports(requests),
+        @requests.edges[..],
+        @requests.local_paths[..],
+        @requests.owners[..],
+        @requests.paths[..],
+        requests.packages.length,
+        files,
+        count,
+        bytes,
+        used,
+        @mutable selection_active[..],
+        @mutable selection_edges[..],
+        @mutable expanded[..],
+        @mutable output.imports[..],
+        @mutable header_out,
+        |sources|::SRC_MAX_FILES,
+        |authored|::IMPORT_CAPACITY
+    );
+    write_header(output, header_out);
+    ok
 }
 
 data InstalledPages {
@@ -240,6 +559,16 @@ machine ensure_page(
     }
 }
 
+machine clear_header(
+    output: @mutable |prelude|::PreparedSourcesHeader
+) {
+    output.units = |prelude|::PreludeSources { .. };
+    output.roots = |sources|::SourceRoots { .. };
+    output.file_count = 0;
+    output.byte_count = 0;
+    output.import_count = 0;
+}
+
 machine clear(
     output: @mutable |prelude|::PreparedSources
 ) {
@@ -250,22 +579,30 @@ machine clear(
     output.import_count = 0;
 }
 
-public machine prepare(
-    requests: @|authored|::EntryImports,
+machine prepare_core(
+    requests: |authored|::EntryImportsHeader,
+    request_edges: @[|authored|::Occurrence],
+    request_local_paths: @[|custody|::TextSpan],
+    request_owners: @[u64],
+    request_paths: @[u8],
     files: @[|custody|::SourceFile],
     bytes: @[u8],
-    output: @mutable |prelude|::PreparedSources
+    imports_out: @mutable [|sources|::SourceImportBinding],
+    output: @mutable |prelude|::PreparedSourcesHeader,
+    max_files: u64,
+    max_ordinal: u64
 ) -> bool {
-    clear(output);
+    clear_header(output);
     mutable pages: InstalledPages;
-    mutable empty: [|graph|::PackageKeyDigest; 1];
+    let empty: [|graph|::PackageKeyDigest; 0] = [];
     let count: u64 = requests.count;
     transition {
-        requests.used > requests.paths.length || requests.local_count > requests.local_paths.length -> false,
-        files.length == 0 || files.length > |sources|::SRC_MAX_FILES || requests.local_count != files.length - 1 -> false,
-        count > requests.edges.length || count > output.imports.length -> false,
-        !admitted(Owner::Standalone, @empty[..0], requests, files, bytes, 0) -> false,
-        !bind(@requests.edges[..count], @mutable output.imports[..count], requests.local_count, count, requests.entry_length > 0, @pages, 0, 0) -> false,
+        requests.used > request_paths.length || requests.local_count > request_local_paths.length -> false,
+        files.length == 0 || files.length > max_files || requests.local_count != files.length - 1 -> false,
+        count > request_edges.length || count > imports_out.length -> false,
+        !admitted_slices(Owner::Standalone, @empty[..], requests, request_local_paths, request_owners, request_paths, files, bytes, 0) -> false,
+        !bind_slices(@request_edges[..count], @mutable imports_out[..count], requests.local_count, count, requests.entry_length > 0, @pages, max_files, max_ordinal, 0, 0) ->
+            false,
         _ -> {
             output.file_count = files.length;
             output.byte_count = bytes.length;
@@ -273,6 +610,56 @@ public machine prepare(
             true
         }
     }
+}
+
+public machine prepare_slices(
+    requests: |authored|::EntryImportsHeader,
+    request_edges: @[|authored|::Occurrence],
+    request_local_paths: @[|custody|::TextSpan],
+    request_owners: @[u64],
+    request_paths: @[u8],
+    files: @[|custody|::SourceFile],
+    bytes: @[u8],
+    imports_out: @mutable [|sources|::SourceImportBinding],
+    output: @mutable |prelude|::PreparedSourcesHeader
+) -> bool {
+    prepare_core(
+        requests,
+        request_edges,
+        request_local_paths,
+        request_owners,
+        request_paths,
+        files,
+        bytes,
+        imports_out,
+        output,
+        files.length,
+        |authored|::INVALID_SLOT
+    )
+}
+
+public machine prepare(
+    requests: @|authored|::EntryImports,
+    files: @[|custody|::SourceFile],
+    bytes: @[u8],
+    output: @mutable |prelude|::PreparedSources
+) -> bool {
+    mutable header_out: |prelude|::PreparedSourcesHeader = |prelude|::prepared_sources_header_empty();
+    let ok: bool = prepare_core(
+        header_of_imports(requests),
+        @requests.edges[..],
+        @requests.local_paths[..],
+        @requests.owners[..],
+        @requests.paths[..],
+        files,
+        bytes,
+        @mutable output.imports[..],
+        @mutable header_out,
+        |sources|::SRC_MAX_FILES,
+        |authored|::IMPORT_CAPACITY
+    );
+    write_header(output, header_out);
+    ok
 }
 
 machine owned(
@@ -299,10 +686,13 @@ machine owned(
     }
 }
 
-machine admitted(
+machine admitted_slices(
     owner: Owner,
     packages: @[|graph|::PackageKeyDigest],
-    requests: @|authored|::EntryImports,
+    requests: |authored|::EntryImportsHeader,
+    request_local_paths: @[|custody|::TextSpan],
+    request_owners: @[u64],
+    request_paths: @[u8],
     files: @[|custody|::SourceFile],
     bytes: @[u8],
     index: u64
@@ -314,26 +704,26 @@ machine admitted(
         true -> true,
         false -> {
             let file: |custody|::SourceFile = files[index];
-            let slot: u64 = match index > 0 && index <= requests.owners.length {
-                true -> requests.owners[index - 1],
+            let slot: u64 = match index > 0 && index <= request_owners.length {
+                true -> request_owners[index - 1],
                 false -> 0
             };
             transition {
-                index > requests.owners.length || file.source_id.index != index || file.origin != |custody|::SOURCE_ORIGIN_USER || !owned(owner, packages, file, requests.entry_length, slot) ->
+                index > request_owners.length || file.source_id.index != index || file.origin != |custody|::SOURCE_ORIGIN_USER || !owned(owner, packages, file, requests.entry_length, slot) ->
                     false,
                 file.dependency_scope != |provenance|::DEP_SCOPE_PRODUCT || file.resolution_stratum != |custody|::STRATUM_BASE -> false,
                 file.source.start > bytes.length || file.source.len > bytes.length - file.source.start -> false,
                 file.path.len == 0 || file.path.start > bytes.length || file.path.len > bytes.length - file.path.start -> false,
-                requests.entry_length > requests.used || requests.used > requests.paths.length -> false,
-                index == 0 && requests.entry_length > 0 && !|custody|::text_span_eq(file.path, bytes, |custody|::TextSpan { start: 0, len: requests.entry_length }, @requests.paths[..requests.used]) ->
+                requests.entry_length > requests.used || requests.used > request_paths.length -> false,
+                index == 0 && requests.entry_length > 0 && !|custody|::text_span_eq(file.path, bytes, |custody|::TextSpan { start: 0, len: requests.entry_length }, @request_paths[..requests.used]) ->
                     false,
-                index == 0 -> admitted(owner, packages, requests, files, bytes, index + 1),
+                index == 0 -> admitted_slices(owner, packages, requests, request_local_paths, request_owners, request_paths, files, bytes, index + 1),
                 // Entry zero already owns this logical name. It cannot
                 // acquire a second declaration scope by importing itself.
                 slot == 0 && |custody|::text_span_eq(file.path, bytes, files[0].path, bytes) -> false,
-                index > requests.local_paths.length -> false,
-                !|custody|::text_span_eq(file.path, bytes, requests.local_paths[index - 1], @requests.paths[..requests.used]) -> false,
-                _ -> admitted(owner, packages, requests, files, bytes, index + 1)
+                index > request_local_paths.length -> false,
+                !|custody|::text_span_eq(file.path, bytes, request_local_paths[index - 1], @request_paths[..requests.used]) -> false,
+                _ -> admitted_slices(owner, packages, requests, request_local_paths, request_owners, request_paths, files, bytes, index + 1)
             }
         }
     }
@@ -341,13 +731,15 @@ machine admitted(
 
 // At each occurrence only pages already discovered can name an import.
 // Cycles can revisit an earlier page. A gap cannot introduce a library.
-machine bind(
+machine bind_slices(
     edges: @[|authored|::Occurrence],
     rows: @mutable [|sources|::SourceImportBinding],
     total: u64,
     authored_count: u64,
     has_entry: bool,
     pages: @InstalledPages,
+    max_files: u64,
+    max_ordinal: u64,
     reached: u64,
     index: u64
 ) -> bool
@@ -363,33 +755,33 @@ machine bind(
                 |authored|::Importer::Authored { source_id } ->
                     match index < authored_count && source_id <= reached {
                         true -> source_id,
-                        false -> |sources|::SRC_MAX_FILES
+                        false -> max_files
                     },
                 |authored|::Importer::Installed { slot } ->
                     match index >= authored_count && slot < pages.ids.length && pages.ids[slot] > total {
                         true -> pages.ids[slot],
-                        false -> |sources|::SRC_MAX_FILES
+                        false -> max_files
                     }
             };
             let target: u64 = match edge.target {
                 |authored|::Target::Entry ->
                     match has_entry && index < authored_count {
                         true -> 0,
-                        false -> |sources|::SRC_MAX_FILES
+                        false -> max_files
                     },
                 |authored|::Target::Local { slot } ->
                     match slot <= reached && slot < total && index < authored_count {
                         true -> slot + 1,
-                        false -> |sources|::SRC_MAX_FILES
+                        false -> max_files
                     },
                 |authored|::Target::Installed { slot } ->
                     match slot < pages.ids.length && pages.ids[slot] > total {
                         true -> pages.ids[slot],
-                        false -> |sources|::SRC_MAX_FILES
+                        false -> max_files
                     }
             };
             transition {
-                source >= |sources|::SRC_MAX_FILES || target >= |sources|::SRC_MAX_FILES || edge.ordinal >= |authored|::IMPORT_CAPACITY -> false,
+                source >= max_files || target >= max_files || edge.ordinal >= max_ordinal -> false,
                 index > 0 && rows[index - 1].importer_source_id > source -> false,
                 index > 0 && rows[index - 1].importer_source_id == source && rows[index - 1].import_ordinal >= edge.ordinal -> false,
                 _ -> {
@@ -402,7 +794,7 @@ machine bind(
                         true -> target,
                         false -> reached
                     };
-                    bind(edges, rows, total, authored_count, has_entry, pages, next, index + 1)
+                    bind_slices(edges, rows, total, authored_count, has_entry, pages, max_files, max_ordinal, next, index + 1)
                 }
             }
         }
