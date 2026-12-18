@@ -3,14 +3,7 @@
 
 use proof_evidence.omg as evidence;
 
-const MAX_WORK_NODES: u64 = 1024u64;
 const MAX_NODE_WORK: u64 = 1000000000000u64;
-
-data PairStack [copy] {
-    left: [u64; 128];
-    right: [u64; 128];
-    len: u64;
-}
 
 data PushWorkResult [copy] {
     ok: bool;
@@ -31,6 +24,7 @@ machine sum_children_work(
     requires pos <= end
     requires acc <= MAX_NODE_WORK
     ensures result <= MAX_NODE_WORK
+    reaches none
     terminates by end - pos
 {
     transition pos == end {
@@ -60,6 +54,7 @@ machine add_opt_child_work(
     requires work_len <= work.length
     requires acc <= MAX_NODE_WORK
     ensures result <= MAX_NODE_WORK
+    reaches none
 {
     match child != |evidence|::NO_CHILD && child < limit_idx && child < work_len {
         false -> acc,
@@ -83,6 +78,7 @@ machine compute_node_work_loop(
     requires work_len <= nodes.length
     requires work_len <= work.length
     requires idx <= work_len
+    reaches none
     terminates by work_len - idx
 {
     transition idx == work_len {
@@ -107,8 +103,10 @@ machine compute_node_work_loop(
     }
 }
 
-machine push_pair(
-    st: @mutable PairStack,
+machine push_pair_slice(
+    left_stack: @mutable [u64],
+    right_stack: @mutable [u64],
+    stack_len: @mutable u64,
     work: @[u64],
     work_len: u64,
     nodes_len: u64,
@@ -119,6 +117,7 @@ machine push_pair(
     requires work_len <= work.length
     requires acc_work <= MAX_NODE_WORK
     ensures result.added_work <= MAX_NODE_WORK
+    reaches none
 {
     transition l < work_len && l < nodes_len && r < nodes_len {
         false -> PushWorkResult { ok: false, added_work: acc_work },
@@ -126,17 +125,17 @@ machine push_pair(
             transition l == r {
                 true -> PushWorkResult { ok: true, added_work: acc_work },
                 false -> {
-                    let n: u64 = st.len;
-                    transition n < 128u64 {
+                    let n: u64 = $stack_len;
+                    transition n < left_stack.length && n < right_stack.length && n < 18446744073709551615u64 {
                         false -> PushWorkResult { ok: false, added_work: acc_work },
                         true -> {
                             let w: u64 = work[l];
                             transition w <= MAX_NODE_WORK - acc_work {
                                 false -> PushWorkResult { ok: false, added_work: acc_work },
                                 true -> {
-                                    st.left[n] = l;
-                                    st.right[n] = r;
-                                    st.len = n + 1u64;
+                                    left_stack[n] = l;
+                                    right_stack[n] = r;
+                                    $stack_len = n + 1u64;
                                     PushWorkResult { ok: true, added_work: acc_work + w }
                                 }
                             }
@@ -148,8 +147,10 @@ machine push_pair(
     }
 }
 
-machine push_optional_pair(
-    st: @mutable PairStack,
+machine push_optional_pair_slice(
+    left_stack: @mutable [u64],
+    right_stack: @mutable [u64],
+    stack_len: @mutable u64,
     work: @[u64],
     work_len: u64,
     nodes_len: u64,
@@ -160,6 +161,7 @@ machine push_optional_pair(
     requires work_len <= work.length
     requires acc_work <= MAX_NODE_WORK
     ensures result.added_work <= MAX_NODE_WORK
+    reaches none
 {
     let l_none: bool = l == |evidence|::NO_CHILD;
     let r_none: bool = r == |evidence|::NO_CHILD;
@@ -168,7 +170,7 @@ machine push_optional_pair(
         false -> {
             transition l_none || r_none {
                 true -> PushWorkResult { ok: false, added_work: acc_work },
-                false -> push_pair(st, work, work_len, nodes_len, l, r, acc_work)
+                false -> push_pair_slice(left_stack, right_stack, stack_len, work, work_len, nodes_len, l, r, acc_work)
             }
         }
     }
@@ -182,7 +184,9 @@ machine push_children_slice_step(
     l_end: u64,
     r_end: u64,
     remaining: u64,
-    st: @mutable PairStack,
+    left_stack: @mutable [u64],
+    right_stack: @mutable [u64],
+    stack_len: @mutable u64,
     acc_work: u64
 ) -> PushWorkResult
     requires work_len <= work.length
@@ -192,6 +196,7 @@ machine push_children_slice_step(
     requires r_end <= children.length
     requires acc_work <= MAX_NODE_WORK
     ensures result.added_work <= MAX_NODE_WORK
+    reaches none
     terminates by remaining
 {
     transition remaining == 0u64 {
@@ -201,10 +206,23 @@ machine push_children_slice_step(
             let next_r: u64 = r_end - 1u64;
             let lc: u64 = children[next_l];
             let rc: u64 = children[next_r];
-            let step: PushWorkResult = push_pair(st, work, work_len, nodes_len, lc, rc, acc_work);
+            let step: PushWorkResult = push_pair_slice(left_stack, right_stack, stack_len, work, work_len, nodes_len, lc, rc, acc_work);
             transition step.ok {
                 false -> step,
-                true -> push_children_slice_step(children, work, work_len, nodes_len, next_l, next_r, remaining - 1u64, st, step.added_work)
+                true ->
+                    push_children_slice_step(
+                        children,
+                        work,
+                        work_len,
+                        nodes_len,
+                        next_l,
+                        next_r,
+                        remaining - 1u64,
+                        left_stack,
+                        right_stack,
+                        stack_len,
+                        step.added_work
+                    )
             }
         }
     }
@@ -219,12 +237,15 @@ machine push_children_slice(
     l_len: u64,
     r_start: u64,
     r_len: u64,
-    st: @mutable PairStack,
+    left_stack: @mutable [u64],
+    right_stack: @mutable [u64],
+    stack_len: @mutable u64,
     acc_work: u64
 ) -> PushWorkResult
     requires work_len <= work.length
     requires acc_work <= MAX_NODE_WORK
     ensures result.added_work <= MAX_NODE_WORK
+    reaches none
 {
     transition l_len != r_len {
         true -> PushWorkResult { ok: false, added_work: acc_work },
@@ -252,7 +273,9 @@ machine push_children_slice(
                                                         l_start + l_len,
                                                         r_start + l_len,
                                                         l_len,
-                                                        st,
+                                                        left_stack,
+                                                        right_stack,
+                                                        stack_len,
                                                         acc_work
                                                     )
                                             }
@@ -268,17 +291,20 @@ machine push_children_slice(
     }
 }
 
-machine compare_rules_step(
+machine compare_rules_step_slice(
     l: |evidence|::ProofNode,
     r: |evidence|::ProofNode,
     children: @[u64],
     work: @[u64],
     work_len: u64,
     nodes_len: u64,
-    st: @mutable PairStack
+    left_stack: @mutable [u64],
+    right_stack: @mutable [u64],
+    stack_len: @mutable u64
 ) -> PushWorkResult
     requires work_len <= work.length
     ensures result.added_work <= MAX_NODE_WORK
+    reaches none
 {
     let bad_rule: bool = l.rule_kind > |evidence|::RULE_FLOAT_MEANING_NORM || r.rule_kind > |evidence|::RULE_FLOAT_MEANING_NORM;
     transition bad_rule || l.rule_kind != r.rule_kind || l.aux0 != r.aux0 || l.aux1 != r.aux1 {
@@ -296,20 +322,53 @@ machine compare_rules_step(
                         l.children_len,
                         r.children_start,
                         r.children_len,
-                        st,
+                        left_stack,
+                        right_stack,
+                        stack_len,
                         0u64
                     );
                     transition s0.ok {
                         false -> s0,
                         true -> {
-                            let s1: PushWorkResult = push_optional_pair(st, work, work_len, nodes_len, l.child2, r.child2, s0.added_work);
+                            let s1: PushWorkResult = push_optional_pair_slice(
+                                left_stack,
+                                right_stack,
+                                stack_len,
+                                work,
+                                work_len,
+                                nodes_len,
+                                l.child2,
+                                r.child2,
+                                s0.added_work
+                            );
                             transition s1.ok {
                                 false -> s1,
                                 true -> {
-                                    let s2: PushWorkResult = push_optional_pair(st, work, work_len, nodes_len, l.child1, r.child1, s1.added_work);
+                                    let s2: PushWorkResult = push_optional_pair_slice(
+                                        left_stack,
+                                        right_stack,
+                                        stack_len,
+                                        work,
+                                        work_len,
+                                        nodes_len,
+                                        l.child1,
+                                        r.child1,
+                                        s1.added_work
+                                    );
                                     transition s2.ok {
                                         false -> s2,
-                                        true -> push_optional_pair(st, work, work_len, nodes_len, l.child0, r.child0, s2.added_work)
+                                        true ->
+                                            push_optional_pair_slice(
+                                                left_stack,
+                                                right_stack,
+                                                stack_len,
+                                                work,
+                                                work_len,
+                                                nodes_len,
+                                                l.child0,
+                                                r.child0,
+                                                s2.added_work
+                                            )
                                     }
                                 }
                             }
@@ -321,30 +380,33 @@ machine compare_rules_step(
     }
 }
 
-machine equal_loop(
+machine equal_loop_slice(
     nodes: @[|evidence|::ProofNode],
     nodes_len: u64,
     children: @[u64],
     work: @[u64],
     work_len: u64,
-    st: @mutable PairStack,
+    left_stack: @mutable [u64],
+    right_stack: @mutable [u64],
+    stack_len: @mutable u64,
     rem_pot: u64
 ) -> bool
     requires nodes_len <= nodes.length
     requires work_len <= work.length
+    reaches none
     terminates by rem_pot
 {
-    let n: u64 = st.len;
+    let n: u64 = $stack_len;
     transition n == 0u64 {
         true -> true,
         false -> {
-            transition n <= 128u64 {
+            transition n <= left_stack.length && n <= right_stack.length {
                 false -> false,
                 true -> {
                     let top: u64 = n - 1u64;
-                    let li: u64 = st.left[top];
-                    let ri: u64 = st.right[top];
-                    st.len = top;
+                    let li: u64 = left_stack[top];
+                    let ri: u64 = right_stack[top];
+                    $stack_len = top;
                     transition li < work_len {
                         false -> false,
                         true -> {
@@ -364,32 +426,47 @@ machine equal_loop(
                                                         true -> {
                                                             transition ln.rule_kind <= |evidence|::RULE_FLOAT_MEANING_NORM {
                                                                 false -> false,
-                                                                true -> equal_loop(nodes, nodes_len, children, work, work_len, st, rem_pot - w_old)
+                                                                true ->
+                                                                    equal_loop_slice(
+                                                                        nodes,
+                                                                        nodes_len,
+                                                                        children,
+                                                                        work,
+                                                                        work_len,
+                                                                        left_stack,
+                                                                        right_stack,
+                                                                        stack_len,
+                                                                        rem_pot - w_old
+                                                                    )
                                                             }
                                                         },
                                                         false -> {
                                                             transition ln.conclusion_id != rn.conclusion_id {
                                                                 true -> false,
                                                                 false -> {
-                                                                    let step: PushWorkResult = compare_rules_step(
+                                                                    let step: PushWorkResult = compare_rules_step_slice(
                                                                         ln,
                                                                         rn,
                                                                         children,
                                                                         work,
                                                                         work_len,
                                                                         nodes_len,
-                                                                        st
+                                                                        left_stack,
+                                                                        right_stack,
+                                                                        stack_len
                                                                     );
                                                                     transition step.ok && step.added_work < w_old {
                                                                         false -> false,
                                                                         true ->
-                                                                            equal_loop(
+                                                                            equal_loop_slice(
                                                                                 nodes,
                                                                                 nodes_len,
                                                                                 children,
                                                                                 work,
                                                                                 work_len,
-                                                                                st,
+                                                                                left_stack,
+                                                                                right_stack,
+                                                                                stack_len,
                                                                                 rem_pot - (w_old - step.added_work)
                                                                             )
                                                                     }
@@ -411,15 +488,22 @@ machine equal_loop(
     }
 }
 
-// Mirrors `node_ops.rs::proof_nodes_equal`: short-circuits on identity and conclusion before touching the stack.
-public machine proof_nodes_equal(
+// Unbounded caller-slice mirror of `node_ops.rs::proof_nodes_equal`:
+// short-circuits on identity and conclusion before touching scratch slices;
+// requires `work.length > left_idx` and `left_stack.length, right_stack.length` sufficient
+// for the active comparison frontier (failing closed on capacity overflow).
+public machine proof_nodes_equal_slice(
     nodes: @[|evidence|::ProofNode],
     nodes_len: u64,
     children: @[u64],
     left_idx: u64,
-    right_idx: u64
+    right_idx: u64,
+    work: @mutable [u64],
+    left_stack: @mutable [u64],
+    right_stack: @mutable [u64]
 ) -> bool
     requires nodes_len <= nodes.length
+    reaches none
 {
     transition left_idx < nodes_len {
         false -> false,
@@ -438,17 +522,37 @@ public machine proof_nodes_equal(
                                     transition ln.conclusion_id != rn.conclusion_id {
                                         true -> false,
                                         false -> {
-                                            transition left_idx < MAX_WORK_NODES {
+                                            transition left_idx < work.length && left_idx < 18446744073709551615u64 {
                                                 false -> false,
                                                 true -> {
                                                     let work_len: u64 = left_idx + 1u64;
-                                                    mutable work: [u64; 1024];
-                                                    compute_node_work_loop(nodes, children, @mutable work[..], work_len, 0u64);
-                                                    mutable st: PairStack;
-                                                    let step: PushWorkResult = compare_rules_step(ln, rn, children, @work[..], work_len, nodes_len, @mutable st);
+                                                    compute_node_work_loop(nodes, children, work, work_len, 0u64);
+                                                    mutable stack_len: u64 = 0u64;
+                                                    let step: PushWorkResult = compare_rules_step_slice(
+                                                        ln,
+                                                        rn,
+                                                        children,
+                                                        @work[..],
+                                                        work_len,
+                                                        nodes_len,
+                                                        left_stack,
+                                                        right_stack,
+                                                        @mutable stack_len
+                                                    );
                                                     transition step.ok {
                                                         false -> false,
-                                                        true -> equal_loop(nodes, nodes_len, children, @work[..], work_len, @mutable st, step.added_work)
+                                                        true ->
+                                                            equal_loop_slice(
+                                                                nodes,
+                                                                nodes_len,
+                                                                children,
+                                                                @work[..],
+                                                                work_len,
+                                                                left_stack,
+                                                                right_stack,
+                                                                @mutable stack_len,
+                                                                step.added_work
+                                                            )
                                                     }
                                                 }
                                             }
@@ -462,4 +566,21 @@ public machine proof_nodes_equal(
             }
         }
     }
+}
+
+// Mirrors `node_ops.rs::proof_nodes_equal` over fixed 1024-node / 128-pair stack scratch.
+public machine proof_nodes_equal(
+    nodes: @[|evidence|::ProofNode],
+    nodes_len: u64,
+    children: @[u64],
+    left_idx: u64,
+    right_idx: u64
+) -> bool
+    requires nodes_len <= nodes.length
+    reaches none
+{
+    mutable work: [u64; 1024];
+    mutable left_stack: [u64; 128];
+    mutable right_stack: [u64; 128];
+    proof_nodes_equal_slice(nodes, nodes_len, children, left_idx, right_idx, @mutable work[..], @mutable left_stack[..], @mutable right_stack[..])
 }

@@ -210,3 +210,156 @@ public machine test_wired_proof_evidence_entrypoints()
     require_true(|ep|::proof_evidence_nodes_equal(@nodes[..], 2u64, @children[0u64..0u64], 0u64, 0u64));
     require_true(!|ep|::proof_evidence_nodes_equal(@nodes[..], 2u64, @children[0u64..0u64], 0u64, 1u64));
 }
+
+public machine test_proof_nodes_equal_unbounded_slices()
+    satisfies PsiProofEvidenceTests::run
+    crashes? Trap
+{
+    // 1. Wide 160-child node (> 128 legacy PairStack cap):
+    //    nodes[0..159] = left children, nodes[160..319] = identical right children,
+    //    nodes[320] = left transport root (160 children), nodes[321] = right transport root (160 children).
+    mutable wide_nodes: [|evidence|::ProofNode; 322];
+    mutable wide_children: [u64; 320];
+    fill_wide_160(@mutable wide_nodes[..], @mutable wide_children[..], 0u64);
+    wide_nodes[320u64] = |evidence|::ProofNode {
+        conclusion_id: 900u64,
+        rule_kind: |evidence|::RULE_VALUE_EQUALITY_TRANSPORT,
+        aux0: 1u64,
+        aux1: 0u64,
+        child0: 0u64,
+        child1: |evidence|::NO_CHILD,
+        child2: |evidence|::NO_CHILD,
+        children_start: 0u64,
+        children_len: 160u64
+    };
+    wide_nodes[321u64] = |evidence|::ProofNode {
+        conclusion_id: 900u64,
+        rule_kind: |evidence|::RULE_VALUE_EQUALITY_TRANSPORT,
+        aux0: 1u64,
+        aux1: 0u64,
+        child0: 160u64,
+        child1: |evidence|::NO_CHILD,
+        child2: |evidence|::NO_CHILD,
+        children_start: 160u64,
+        children_len: 160u64
+    };
+
+    mutable work_wide: [u64; 322];
+    mutable lstack_161: [u64; 161];
+    mutable rstack_161: [u64; 161];
+    require_true(|ep|::proof_evidence_nodes_equal_slice(
+        @wide_nodes[..],
+        322u64,
+        @wide_children[..],
+        320u64,
+        321u64,
+        @mutable work_wide[..],
+        @mutable lstack_161[..],
+        @mutable rstack_161[..]
+    ));
+    // Legacy 128-pair stack fails closed on 161 pushed pairs.
+    require_true(!|ops|::proof_nodes_equal(@wide_nodes[..], 322u64, @wide_children[..], 320u64, 321u64));
+    // Undersized stack slices (160 < 161 needed) fail closed.
+    require_true(!|ep|::proof_evidence_nodes_equal_slice(
+        @wide_nodes[..],
+        322u64,
+        @wide_children[..],
+        320u64,
+        321u64,
+        @mutable work_wide[..],
+        @mutable lstack_161[0u64..160u64],
+        @mutable rstack_161[..]
+    ));
+    require_true(!|ep|::proof_evidence_nodes_equal_slice(
+        @wide_nodes[..],
+        322u64,
+        @wide_children[..],
+        320u64,
+        321u64,
+        @mutable work_wide[..],
+        @mutable lstack_161[..],
+        @mutable rstack_161[0u64..160u64]
+    ));
+    // Mutate the last right child -> must return false.
+    wide_nodes[319u64].aux0 = 9999u64;
+    require_true(!|ep|::proof_evidence_nodes_equal_slice(
+        @wide_nodes[..],
+        322u64,
+        @wide_children[..],
+        320u64,
+        321u64,
+        @mutable work_wide[..],
+        @mutable lstack_161[..],
+        @mutable rstack_161[..]
+    ));
+
+    // 2. High-index nodes above MAX_WORK_NODES (1024): left_idx = 1050 vs right_idx = 1052.
+    mutable big_nodes: [|evidence|::ProofNode; 1054];
+    fill_leaf_pad(@mutable big_nodes[..], 0u64);
+    big_nodes[1049u64] = |evidence|::make_leaf_node(11u64, |evidence|::RULE_ASSUMPTION, 77u64);
+    big_nodes[1050u64] = |evidence|::make_unary_node(22u64, |evidence|::RULE_CONJ_ELIM, 3u64, 1049u64);
+    big_nodes[1051u64] = |evidence|::make_leaf_node(11u64, |evidence|::RULE_ASSUMPTION, 77u64);
+    big_nodes[1052u64] = |evidence|::make_unary_node(22u64, |evidence|::RULE_CONJ_ELIM, 3u64, 1051u64);
+
+    mutable work_big: [u64; 1054];
+    mutable empty_children: [u64; 1];
+    require_true(|ep|::proof_evidence_nodes_equal_slice(
+        @big_nodes[..],
+        1053u64,
+        @empty_children[0u64..0u64],
+        1050u64,
+        1052u64,
+        @mutable work_big[..],
+        @mutable lstack_161[0u64..4u64],
+        @mutable rstack_161[0u64..4u64]
+    ));
+    // Legacy 1024-node cap fails closed when left_idx = 1050 >= 1024.
+    require_true(!|ops|::proof_nodes_equal(@big_nodes[..], 1053u64, @empty_children[0u64..0u64], 1050u64, 1052u64));
+    // Undersized work slice (1050 < 1051 needed) fails closed.
+    require_true(!|ep|::proof_evidence_nodes_equal_slice(
+        @big_nodes[..],
+        1053u64,
+        @empty_children[0u64..0u64],
+        1050u64,
+        1052u64,
+        @mutable work_big[0u64..1050u64],
+        @mutable lstack_161[0u64..4u64],
+        @mutable rstack_161[0u64..4u64]
+    ));
+
+    machine fill_wide_160(
+        nodes: @mutable [|evidence|::ProofNode],
+        children: @mutable [u64],
+        i: u64
+    )
+        requires nodes.length == 322u64 && children.length == 320u64 && i <= 160u64
+        terminates by 160u64 - i
+    {
+        transition i < 160u64 {
+            true -> {
+                nodes[i] = |evidence|::make_leaf_node(100u64 + i, |evidence|::RULE_ASSUMPTION, i);
+                nodes[160u64 + i] = |evidence|::make_leaf_node(100u64 + i, |evidence|::RULE_ASSUMPTION, i);
+                children[i] = i;
+                children[160u64 + i] = 160u64 + i;
+                fill_wide_160(nodes, children, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine fill_leaf_pad(
+        nodes: @mutable [|evidence|::ProofNode],
+        i: u64
+    )
+        requires nodes.length == 1054u64 && i <= 1054u64
+        terminates by 1054u64 - i
+    {
+        transition i < 1054u64 {
+            true -> {
+                nodes[i] = |evidence|::make_leaf_node(1u64, |evidence|::RULE_PRIMITIVE, 0u64);
+                fill_leaf_pad(nodes, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+}
