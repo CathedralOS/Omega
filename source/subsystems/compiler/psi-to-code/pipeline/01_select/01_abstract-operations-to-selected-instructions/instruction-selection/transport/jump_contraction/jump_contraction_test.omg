@@ -878,3 +878,131 @@ public machine test_wired_jump_contraction_entrypoints()
     let claimed: [bool; 2] = [false, false];
     require_true(!|jce|::jc_fallthrough_redirect_blocks_chain(@nexts[..], @claimed[..], 0u32, 0u32, 1u32));
 }
+
+machine fill_36_entry_fixed_sources(
+    vregs: @mutable [|ffv|::ForwardVregInfo],
+    i: u64
+)
+    requires vregs.length == 38u64 && i <= 36u64
+    terminates by 36u64 - i
+{
+    match i == 36u64 {
+        true -> {},
+        false -> {
+            let mask: u64 = 1u64 << (i as u8);
+            vregs[i] = |ffv|::ForwardVregInfo {
+                is_entry_defined: true,
+                has_entry_fixed_view: true,
+                entry_fixed_view: (i + 1u64) as u32,
+                entry_fixed_mask: mask,
+                class_and_type_tag: 1u32,
+                total_defs: 0u32,
+                total_uses: 1u32,
+                used_in_multiple_blocks: false,
+                has_use_block: true,
+                use_block_index: 0u32,
+                used_in_terminator: false,
+                has_max_non_term_use: true,
+                max_non_term_use_index: 0u32,
+                has_single_fixed_use: false,
+                single_fixed_use_block: 0u32,
+                single_fixed_use_inst: 0u32,
+                single_fixed_use_view: 0u32,
+                use_ambiguous: false,
+                all_fixed_views_mask: mask
+            };
+            fill_36_entry_fixed_sources(vregs, i + 1u64)
+        }
+    }
+}
+
+public machine test_forward_fixed_views_with_scratch_above_32_sources()
+    satisfies JumpContractionTests::run
+    crashes? Trap
+{
+    // 36 distinct entry fixed-view sources (vregs 0..36, disjoint single-bit masks),
+    // exceeding the legacy 32-source stack cap; copy chain forwards vreg 35 -> 36 -> 37.
+    mutable vregs: [|ffv|::ForwardVregInfo; 38];
+    fill_36_entry_fixed_sources(@mutable vregs[..], 0u64);
+    let mask35: u64 = 1u64 << 35u8;
+    vregs[36u64] = |ffv|::ForwardVregInfo {
+        class_and_type_tag: 1u32,
+        total_defs: 1u32,
+        total_uses: 1u32,
+        has_use_block: true,
+        use_block_index: 0u32,
+        ..
+    };
+    vregs[37u64] = |ffv|::ForwardVregInfo {
+        class_and_type_tag: 1u32,
+        total_defs: 1u32,
+        total_uses: 1u32,
+        has_use_block: true,
+        use_block_index: 0u32,
+        has_single_fixed_use: true,
+        single_fixed_use_block: 0u32,
+        single_fixed_use_inst: 2u32,
+        single_fixed_use_view: 36u32,
+        all_fixed_views_mask: mask35,
+        ..
+    };
+    let insts: [|ffv|::ForwardInstRow; 3] = [
+        |ffv|::ForwardInstRow {
+            is_pure_copy: true,
+            copy_source_register: 35u32,
+            copy_dest_register: 36u32,
+            has_def_reg: true,
+            def_register: 36u32,
+            ..
+        },
+        |ffv|::ForwardInstRow {
+            is_pure_copy: true,
+            copy_source_register: 36u32,
+            copy_dest_register: 37u32,
+            has_def_reg: true,
+            def_register: 37u32,
+            ..
+        },
+        |ffv|::ForwardInstRow {
+            is_call: true,
+            clobber_and_implicit_def_mask: mask35,
+            operand_fixed_view_mask: mask35,
+            ..
+        }
+    ];
+
+    mutable fixed_sources: [|ffv|::FixedSourceEntry; 40];
+    mutable aliases: [|ffv|::FixedAliasEntry; 40];
+    mutable rewrites: [|ffv|::ForwardRewrite; 4];
+
+    // Positive twin: 40-entry scratch seeds all 36 sources and forwards source 35.
+    let ok_rewrites: u64 = |ffv|::forward_fixed_views_in_block_with_scratch(
+        0u32,
+        true,
+        true,
+        @insts[..],
+        @mutable vregs[..],
+        @mutable fixed_sources[..],
+        @mutable aliases[..],
+        @mutable rewrites[..]
+    );
+    require_true(ok_rewrites == 1u64);
+    require_true(rewrites[0u64].inst_index == 1u32 && rewrites[0u64].old_source_register == 36u32 && rewrites[0u64].new_source_register == 35u32);
+    require_true(vregs[36u64].total_uses == 0u32 && vregs[35u64].total_uses == 2u32);
+
+    // Negative twin: 32-entry scratch caps seeded sources at 0..31 so source 35 cannot forward.
+    vregs[35u64].total_uses = 1u32;
+    vregs[35u64].max_non_term_use_index = 0u32;
+    vregs[36u64].total_uses = 1u32;
+    let capped_rewrites: u64 = |ffv|::forward_fixed_views_in_block_with_scratch(
+        0u32,
+        true,
+        true,
+        @insts[..],
+        @mutable vregs[..],
+        @mutable fixed_sources[0u64..32u64],
+        @mutable aliases[0u64..32u64],
+        @mutable rewrites[..]
+    );
+    require_true(capped_rewrites == 0u64);
+}
