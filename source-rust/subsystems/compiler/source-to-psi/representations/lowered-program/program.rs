@@ -566,6 +566,10 @@ pub struct Elaboration {
     pub build_selection_calls: Vec<LoweredBuildSelectionCall>,
     /// Selected static callback bound violations detected during specialization lowering.
     pub callback_bound_violations: Vec<(MachineId, Option<source_text::SourceSpan>, String)>,
+    /// Diagnostic-only file-qualified display names for lowered boundary callables
+    /// (e.g. `main.omg::Mark::read`), sorted by `BoundaryMachineId`. Never used as
+    /// semantic or wire identities.
+    pub boundary_display_names: Vec<(semantic_vocabulary::BoundaryMachineId, String)>,
 }
 
 /// Source-free Build selection payload carried from Stage 05 lowering to Stage 07 publication.
@@ -839,6 +843,23 @@ impl Elaboration {
             return Some(name);
         }
         self.module.identities.text(services[position].identity)
+    }
+
+    /// Diagnostic display name for a boundary callable, falling back to its
+    /// canonical module identity when no file-qualified display name was recorded.
+    pub fn boundary_display_name(
+        &self,
+        boundary: semantic_vocabulary::BoundaryMachineId,
+    ) -> Option<&str> {
+        if let Ok(position) = self
+            .boundary_display_names
+            .binary_search_by_key(&boundary, |(id, _)| *id)
+        {
+            return Some(self.boundary_display_names[position].1.as_str());
+        }
+        self.module
+            .boundary_machine(boundary)
+            .and_then(|declaration| self.module.identities.text(declaration.identity))
     }
 
     /// Total lowered operations across all machines in this elaboration.
