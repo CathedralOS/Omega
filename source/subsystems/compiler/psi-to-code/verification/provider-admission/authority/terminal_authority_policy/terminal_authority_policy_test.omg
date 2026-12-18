@@ -233,3 +233,118 @@ public machine test_explicit_rows_validation_sorting_and_merge()
     dup_reviewed[1] = reviewed[1];
     require_true(|tap|::with_reviewed_operations(@pol, @dup_reviewed[..], 2).status == |tap|::ERR_DUPLICATE_MECHANISM);
 }
+
+machine fill_unbounded_policy_rows(
+    rows: @mutable [|tap|::PolicyRow],
+    index: u64
+)
+    requires index <= 24 && rows.length >= 24
+    terminates by 24 - index
+{
+    transition index < 24 {
+        true -> {
+            // Insert in reverse canonical_key order (240..10 step 10) to exercise heapsort past 16.
+            let key: u64 = (24u64 - index) * 10u64;
+            mutable row: |tap|::PolicyRow;
+            row.mechanism.kind = |tap|::MECH_SYSCALL;
+            row.mechanism.canonical_key = key;
+            row.mechanism.target = |tap|::TARGET_LINUX_X64;
+            row.mechanism.arg_contract_nonzero = 1u64;
+            row.disposition_mask = |tap|::AUTH_PROCESS_OUTPUT;
+            rows[index] = row;
+            fill_unbounded_policy_rows(rows, index + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine fill_unbounded_reviewed_rows(
+    rows: @mutable [|tap|::PolicyRow],
+    index: u64
+)
+    requires index <= 10 && rows.length >= 10
+    terminates by 10 - index
+{
+    transition index < 10 {
+        true -> {
+            mutable row: |tap|::PolicyRow;
+            row.mechanism.kind = |tap|::MECH_NORMALIZED_FOREIGN;
+            row.mechanism.impl_contract_nonzero = 1u64;
+            row.mechanism.arg_contract_kind = |tap|::FOREIGN_ARG_ADMITTED_PLAN;
+            match index < 2u64 {
+                true -> {
+                    // Shadows existing keys 10 and 240 with AUTH_NONE; receiver's AUTH_PROCESS_OUTPUT must win.
+                    row.mechanism.canonical_key = match index == 0u64 {
+                        true -> 10u64,
+                        _ -> 240u64
+                    };
+                    row.disposition_mask = |tap|::AUTH_NONE;
+                },
+                _ -> {
+                    // 8 brand-new keys 250..320.
+                    row.mechanism.canonical_key = 230u64 + index * 10u64;
+                    row.disposition_mask = |tap|::AUTH_PROCESS_INPUT;
+                }
+            };
+            rows[index] = row;
+            fill_unbounded_reviewed_rows(rows, index + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+public machine test_unbounded_terminal_authority_policy_slices()
+    satisfies TerminalAuthorityPolicyTests::run
+    crashes? Trap
+    reaches none
+{
+    mutable raw_rows: [|tap|::PolicyRow; 24];
+    mutable policy_rows: [|tap|::PolicyRow; 24];
+    mutable reviewed_rows: [|tap|::PolicyRow; 10];
+    mutable merged_rows: [|tap|::PolicyRow; 32];
+    mutable small_out: [|tap|::PolicyRow; 20];
+
+    fill_unbounded_policy_rows(@mutable raw_rows[..], 0u64);
+    fill_unbounded_reviewed_rows(@mutable reviewed_rows[..], 0u64);
+
+    // 1. Build 24-row policy (> MAX_POLICY_ROWS = 16) into caller-owned slice and classify endpoints.
+    let hdr: |tap|::TerminalAuthorityPolicyHeader = |tap|::terminal_authority_policy_with_rows_into(@raw_rows[..], 24u64, @mutable policy_rows[..]);
+    require_true(hdr.status == |tap|::POLICY_OK && hdr.row_count == 24u64 && policy_rows[0].mechanism.canonical_key == 10u64 && policy_rows[23].mechanism.canonical_key == 240u64);
+
+    let cls_hi: |tap|::ClassificationResult = |tap|::classify_mechanism_slice(hdr.status, @policy_rows[..], hdr.row_count, policy_rows[23].mechanism);
+    require_true(cls_hi.status == |tap|::POLICY_OK && cls_hi.disposition_mask == |tap|::AUTH_PROCESS_OUTPUT);
+
+    // 2. Merge 10 reviewed rows (2 shadowed + 8 new) into 32-row slice; receiver precedence preserved.
+    let merged_hdr: |tap|::TerminalAuthorityPolicyHeader = |tap|::with_reviewed_operations_into(
+        hdr.status,
+        @policy_rows[..],
+        hdr.row_count,
+        hdr.commitment_hash,
+        @reviewed_rows[..],
+        10u64,
+        @mutable merged_rows[..]
+    );
+    require_true(merged_hdr.status == |tap|::POLICY_OK && merged_hdr.row_count == 32u64);
+    require_true(|tap|::classify_mechanism_slice(merged_hdr.status, @merged_rows[..], merged_hdr.row_count, policy_rows[23].mechanism).disposition_mask == |tap|::AUTH_PROCESS_OUTPUT);
+    require_true(|tap|::classify_mechanism_slice(merged_hdr.status, @merged_rows[..], merged_hdr.row_count, reviewed_rows[9].mechanism).disposition_mask == |tap|::AUTH_PROCESS_INPUT);
+
+    // 3. Fail-closed negative twins: undersized output slice, duplicate past index 16, and unsorted slice.
+    require_true(|tap|::terminal_authority_policy_with_rows_into(@raw_rows[..], 24u64, @mutable small_out[..]).status == |tap|::ERR_ROW_CAPACITY_EXCEEDED);
+    require_true(|tap|::with_reviewed_operations_into(
+        hdr.status,
+        @policy_rows[..],
+        hdr.row_count,
+        hdr.commitment_hash,
+        @reviewed_rows[..],
+        10u64,
+        @mutable small_out[..]
+    ).status == |tap|::ERR_ROW_CAPACITY_EXCEEDED);
+
+    raw_rows[23].mechanism.canonical_key = raw_rows[0].mechanism.canonical_key;
+    require_true(|tap|::terminal_authority_policy_with_rows_into(@raw_rows[..], 24u64, @mutable policy_rows[..]).status == |tap|::ERR_DUPLICATE_MECHANISM);
+
+    let saved: |tap|::PolicyRow = merged_rows[0];
+    merged_rows[0] = merged_rows[31];
+    merged_rows[31] = saved;
+    require_true(|tap|::classify_mechanism_slice(merged_hdr.status, @merged_rows[..], merged_hdr.row_count, reviewed_rows[9].mechanism).status == |tap|::ERR_INVALID_POLICY);
+}
