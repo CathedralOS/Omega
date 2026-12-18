@@ -19,6 +19,7 @@ use {psi_artifact_wire}/loading_and_sections.omg as loading;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
 use {psi_artifact_wire}/foundation_validation/foundation_validation.omg as foundation;
+use {psi_artifact_wire}/foundation_validation/values/declaration_foundations/provider_signatures.omg as signatures;
 use {psi_artifact_wire}/codecs/sections/calling/callable_and_contract_catalog.omg as callable_contract;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 use {psi_publication_records}/published_entry.omg as publication;
@@ -1556,6 +1557,104 @@ public machine test_module_inspection_attached_publication_and_declaration_scrat
                 fill_unsorted_contracts(tables, index + 1u64)
             }
         }
+    }
+}
+
+public machine test_provider_signatures_bind_types_and_positions_across_local_ids(
+    bufs: @mutable ModuleInspectionTestBufs
+)
+    satisfies ModuleInspectionTests::run
+    crashes? Trap
+{
+    mutable writer: |wire|::WireWriter;
+    let boundary: u64 = writer.offset;
+    put_u32(@mutable writer, @mutable bufs.semantic[..], 1);
+    put_bytes(@mutable writer, @mutable bufs.semantic[..], "\x02\x02\x20\0");
+    let body: u64 = writer.offset;
+    put_u32(@mutable writer, @mutable bufs.semantic[..], 1);
+    put_parameter(@mutable writer, @mutable bufs.semantic[..], 2);
+    let input: u64 = writer.offset;
+    structural(@mutable writer, @mutable bufs.semantic[..], 7, 23);
+    let formal: u64 = writer.offset;
+    structural(@mutable writer, @mutable bufs.semantic[..], 29, 23);
+    let result: u64 = writer.offset;
+    put_u8(@mutable writer, @mutable bufs.semantic[..], |tags|::CALL_RESULT_SCALAR);
+    put_bytes(@mutable writer, @mutable bufs.semantic[..], "\x02\x02\x20\0\0\0\0\0\0\0\0\0");
+    let value: u64 = writer.offset;
+    put_u8(@mutable writer, @mutable bufs.semantic[..], |tags|::CALL_RESULT_SCALAR);
+    put_parameter(@mutable writer, @mutable bufs.semantic[..], 2);
+    bufs.tables.boundary_machines[0].scalar_parameters_start = boundary;
+    bufs.tables.boundary_machines[0].scalar_parameter_count = 1;
+    bufs.tables.boundary_machines[0].structural_parameters_start = input;
+    bufs.tables.boundary_machines[0].structural_parameter_count = 1;
+    bufs.tables.boundary_machines[0].result_start = result;
+    bufs.tables.boundary_machines[0].result_tag = |tags|::CALL_RESULT_SCALAR;
+    bufs.tables.boundary_machines[0].end = writer.offset;
+    bufs.tables.machines[0].contract.parameters_start = body;
+    bufs.tables.machines[0].contract.scalar_parameter_count = 1;
+    bufs.tables.machines[0].contract.structural_parameters_start = formal;
+    bufs.tables.machines[0].contract.structural_parameter_count = 1;
+    bufs.tables.machines[0].contract.result_start = value;
+    bufs.tables.machines[0].contract.result_tag = |tags|::CALL_RESULT_SCALAR;
+    bufs.tables.machines[0].contract.end = writer.offset;
+    require_ok(valid(bufs));
+    // Change one of the two signedness tags, a formal position, the
+    // structural carrier, the result width, then its qualification set.
+    mismatch(bufs, boundary +| 5, 1);
+    mismatch(bufs, formal +| 12, 1);
+    mismatch(bufs, formal +| 16, 24);
+    mismatch(bufs, result +| 3, 16);
+    mismatch(bufs, result +| 5, 1);
+    bufs.tables.machines[0].contract.erased_proof_formal_count = 1;
+    require_ok(!valid(bufs));
+    bufs.tables.machines[0].contract.erased_proof_formal_count = 0;
+    bufs.tables.machines[0].contract.structural_parameter_count = 0;
+    require_ok(!valid(bufs));
+
+    machine valid(
+        bufs: @ModuleInspectionTestBufs
+    ) -> bool {
+        |signatures|::matches(@bufs.semantic[..], @bufs.tables.boundary_machines[0], @bufs.tables.machines[0].contract)
+    }
+
+    machine mismatch(
+        bufs: @mutable ModuleInspectionTestBufs,
+        at: u64,
+        replacement: u8
+    )
+        crashes? Trap
+    {
+        transition at < bufs.semantic.length {
+            false -> {
+                crash Trap;
+            },
+            true -> {
+                let saved: u8 = bufs.semantic[at];
+                bufs.semantic[at] = replacement;
+                require_ok(!valid(bufs));
+                bufs.semantic[at] = saved;
+                require_ok(valid(bufs));
+            }
+        }
+    }
+
+    machine structural(
+        writer: @mutable |wire|::WireWriter,
+        out: @mutable [u8],
+        place: u64,
+        storage: u64
+    )
+        crashes? Trap
+    {
+        put_u32(writer, out, 1);
+        put_id(writer, out, place);
+        put_u32(writer, out, 0);
+        put_id(writer, out, storage);
+        put_u8(writer, out, |tags|::MULTIPLICITY_UNRESTRICTED);
+        put_u8(writer, out, |tags|::ACCESS_OWNED);
+        put_u32(writer, out, 0);
+        put_u32(writer, out, 0);
+        put_u32(writer, out, 0);
     }
 }
 

@@ -10,6 +10,7 @@
 //   7. `calling_abi_signatures` (`module_wire/calls/calling_signature_wire.rs`)
 //   8. `calling_policy_requests` (`module_wire/calls/calling_signature_wire.rs`)
 
+use codecs/sections/calling/callable_and_contract_catalog.omg as contracts;
 use {psi_declaration_encoding}/wire.omg;
 use {psi_declaration_encoding}/error.omg as codec;
 use {psi_declaration_encoding}/tags.omg;
@@ -1818,51 +1819,14 @@ machine read_boundary_machine_signature_and_contracts(
                                         true -> crash_routes_status,
                                         false -> {
                                             row.structural_parameters_start = reader.offset;
-                                            let structural_parameter_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 1u64);
-                                            match structural_parameter_count.status != |codec|::CODEC_OK {
-                                                true -> structural_parameter_count.status,
-                                                false -> {
-                                                    let structural_params_status: u8 = skip_structural_parameters(
-                                                        reader,
-                                                        bytes,
-                                                        0u64,
-                                                        structural_parameter_count.value
-                                                    );
-                                                    match structural_params_status != |codec|::CODEC_OK {
-                                                        true -> structural_params_status,
-                                                        false -> {
-                                                            row.result_start = reader.offset;
-                                                            let result_tag: |wire|::ReadU8Result = skip_call_result(reader, bytes);
-                                                            match result_tag.status != |codec|::CODEC_OK {
-                                                                true -> result_tag.status,
-                                                                false -> {
-                                                                    let regions_status: u8 = skip_reference_regions(reader, bytes);
-                                                                    match regions_status != |codec|::CODEC_OK {
-                                                                        true -> regions_status,
-                                                                        false -> {
-                                                                            let has_result_lifetimes: |wire|::ReadBoolResult = |wire|::read_bool(reader, bytes);
-                                                                            let lifetimes_status: u8 = match {
-                                                                                has_result_lifetimes.status != |codec|::CODEC_OK -> has_result_lifetimes.status,
-                                                                                has_result_lifetimes.value -> skip_result_lifetimes_list(reader, bytes),
-                                                                                _ -> |codec|::CODEC_OK
-                                                                            };
-                                                                            match lifetimes_status != |codec|::CODEC_OK {
-                                                                                true -> lifetimes_status,
-                                                                                false -> {
-                                                                                    row.parameter_count = parameter_count.value;
-                                                                                    row.scalar_parameter_count = scalar_parameter_count.value;
-                                                                                    row.structural_parameter_count = structural_parameter_count.value;
-                                                                                    row.result_tag = result_tag.value;
-                                                                                    row.has_result_lifetimes = has_result_lifetimes.value;
-                                                                                    read_boundary_machine_tail(reader, bytes, row)
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
+                                            let structural: |wire|::ReadU64Result = |contracts|::decode_structural_parameters_list(reader, bytes, 1, true);
+                                            transition structural.status == |codec|::CODEC_OK {
+                                                false -> structural.status,
+                                                true -> {
+                                                    row.parameter_count = parameter_count.value;
+                                                    row.scalar_parameter_count = scalar_parameter_count.value;
+                                                    row.structural_parameter_count = structural.value;
+                                                    result(reader, bytes, row)
                                                 }
                                             }
                                         }
@@ -1870,6 +1834,38 @@ machine read_boundary_machine_signature_and_contracts(
                                 }
                             }
                         }
+                    }
+                }
+            }
+        }
+    }
+
+    machine result(
+        reader: @mutable |wire|::WireReader,
+        bytes: @[u8],
+        row: @mutable BoundaryMachineRow
+    ) -> u8 {
+        row.result_start = reader.offset;
+        let tag: |wire|::ReadU8Result = skip_call_result(reader, bytes);
+        let regions: u8 = match tag.status == |codec|::CODEC_OK {
+            true -> skip_reference_regions(reader, bytes),
+            false -> tag.status
+        };
+        transition regions == |codec|::CODEC_OK {
+            false -> regions,
+            true -> {
+                let lifetimes: |wire|::ReadBoolResult = |wire|::read_bool(reader, bytes);
+                let status: u8 = match {
+                    lifetimes.status != |codec|::CODEC_OK -> lifetimes.status,
+                    lifetimes.value -> skip_result_lifetimes_list(reader, bytes),
+                    _ -> |codec|::CODEC_OK
+                };
+                transition status == |codec|::CODEC_OK {
+                    false -> status,
+                    true -> {
+                        row.result_tag = tag.value;
+                        row.has_result_lifetimes = lifetimes.value;
+                        read_boundary_machine_tail(reader, bytes, row)
                     }
                 }
             }
@@ -2388,60 +2384,6 @@ machine skip_crash_route_guards(
                     }
                 },
                 _ -> |codec|::CODEC_ERR_INVALID_TAG
-            }
-        }
-    }
-}
-
-machine skip_structural_parameters(
-    reader: @mutable |wire|::WireReader,
-    bytes: @[u8],
-    parameter_index: u64,
-    parameter_count: u64
-) -> u8
-    requires parameter_index <= parameter_count
-    terminates by parameter_count - parameter_index
-{
-    match parameter_index == parameter_count {
-        true -> |codec|::CODEC_OK,
-        false -> {
-            let place_id: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-            match place_id.status != |codec|::CODEC_OK {
-                true -> place_id.status,
-                false -> {
-                    let position: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
-                    transition {
-                        position.status != |codec|::CODEC_OK -> position.status,
-                        (position.value as u64) != parameter_index -> |codec|::CODEC_ERR_NON_CANONICAL_ORDER,
-                        _ -> {
-                            let structural_type: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-                            let multiplicity: |wire|::ReadU8Result = match structural_type.status == |codec|::CODEC_OK {
-                                true -> read_multiplicity(reader, bytes),
-                                false -> |wire|::ReadU8Result { status: structural_type.status, value: 0u8 }
-                            };
-                            let access: |wire|::ReadU8Result = match multiplicity.status == |codec|::CODEC_OK {
-                                true -> read_structural_access(reader, bytes),
-                                false -> multiplicity
-                            };
-                            let quals_status: u8 = match access.status == |codec|::CODEC_OK {
-                                true -> skip_strictly_increasing_ids(reader, bytes),
-                                false -> access.status
-                            };
-                            let projected_status: u8 = match quals_status == |codec|::CODEC_OK {
-                                true -> skip_path_qualifications(reader, bytes, 8u64),
-                                false -> quals_status
-                            };
-                            let additional_status: u8 = match projected_status == |codec|::CODEC_OK {
-                                true -> skip_path_qualifications(reader, bytes, 8u64),
-                                false -> projected_status
-                            };
-                            match additional_status != |codec|::CODEC_OK {
-                                true -> additional_status,
-                                false -> skip_structural_parameters(reader, bytes, parameter_index + 1u64, parameter_count)
-                            }
-                        }
-                    }
-                }
             }
         }
     }
