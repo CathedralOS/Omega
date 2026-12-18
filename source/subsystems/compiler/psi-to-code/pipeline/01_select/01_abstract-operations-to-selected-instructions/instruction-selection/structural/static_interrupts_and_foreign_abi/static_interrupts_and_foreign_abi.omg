@@ -177,56 +177,40 @@ public machine validate_foreign_call_arity(
     structural_arg_count: u64,
     callback_count: u64,
     private_callback_count: u64
-) -> bool
-    requires scalar_arg_count <= 1024u64
-    requires structural_arg_count <= 1024u64
-    requires private_callback_count <= 1024u64
-{
+) -> bool {
     let non_op_ok: bool = match has_operation_site {
         true -> true,
         false -> is_unit_result && !has_scalar_result && callback_count == 0u64 && structural_arg_count == 0u64
     };
-    non_op_ok && !(is_unit_result && has_scalar_result) && private_callback_count <= callback_count && operand_count == scalar_arg_count + structural_arg_count + private_callback_count
-}
-
-machine binary_search_u64_loop(
-    sorted: @[u64],
-    low: u64,
-    high: u64,
-    rem: u64,
-    target: u64
-) -> bool
-    requires high <= sorted.length
-    requires low <= high
-    terminates by rem
-{
-    match low < high {
+    let sum_ok: bool = match scalar_arg_count <= operand_count {
         false -> false,
         true -> {
-            let mid: u64 = low + (high - low) / 2u64;
-            let v: u64 = sorted[mid];
-            match v == target {
-                true -> true,
-                false ->
-                    match v < target {
-                        true -> {
-                            let next_low: u64 = mid + 1u64;
-                            let next_rem: u64 = high - next_low;
-                            match next_rem < rem {
-                                true -> binary_search_u64_loop(sorted, next_low, high, next_rem, target),
-                                false -> false
-                            }
-                        },
-                        false -> {
-                            let next_rem: u64 = mid - low;
-                            match next_rem < rem {
-                                true -> binary_search_u64_loop(sorted, low, mid, next_rem, target),
-                                false -> false
-                            }
-                        }
-                    }
+            let after_scalar: u64 = operand_count - scalar_arg_count;
+            match structural_arg_count <= after_scalar {
+                false -> false,
+                true -> after_scalar - structural_arg_count == private_callback_count
             }
         }
+    };
+    non_op_ok && !(is_unit_result && has_scalar_result) && private_callback_count <= callback_count && sum_ok
+}
+
+machine advance_private_to_at_least(
+    private_ordinals: @[u64],
+    priv_idx: u64,
+    target: u64
+) -> u64
+    requires priv_idx <= private_ordinals.length
+    ensures result <= private_ordinals.length
+    terminates by private_ordinals.length - priv_idx
+{
+    match priv_idx < private_ordinals.length {
+        false -> priv_idx,
+        true ->
+            match private_ordinals[priv_idx] < target {
+                true -> advance_private_to_at_least(private_ordinals, priv_idx + 1u64, target),
+                false -> priv_idx
+            }
     }
 }
 
@@ -258,9 +242,11 @@ machine validate_scalar_order_loop(
     scalar_indices: @[u64],
     private_ordinals: @[u64],
     idx: u64,
+    priv_idx: u64,
     operand_count: u64
 ) -> bool
     requires idx <= scalar_indices.length
+    requires priv_idx <= private_ordinals.length
     terminates by scalar_indices.length - idx
 {
     match idx >= scalar_indices.length {
@@ -271,9 +257,10 @@ machine validate_scalar_order_loop(
                 true -> true,
                 false -> scalar_indices[idx - 1u64] < pos
             };
-            let in_private: bool = binary_search_u64_loop(private_ordinals, 0u64, private_ordinals.length, private_ordinals.length, pos);
+            let next_priv: u64 = advance_private_to_at_least(private_ordinals, priv_idx, pos);
+            let in_private: bool = next_priv < private_ordinals.length && private_ordinals[next_priv] == pos;
             match order_ok && pos < operand_count && !in_private {
-                true -> validate_scalar_order_loop(scalar_indices, private_ordinals, idx + 1u64, operand_count),
+                true -> validate_scalar_order_loop(scalar_indices, private_ordinals, idx + 1u64, next_priv, operand_count),
                 false -> false
             }
         }
@@ -287,6 +274,6 @@ public machine validate_foreign_scalar_arguments(
 ) -> bool {
     match strictly_ascending_bounded_loop(private_ordinals, 0u64, operand_count) {
         false -> false,
-        true -> validate_scalar_order_loop(scalar_indices, private_ordinals, 0u64, operand_count)
+        true -> validate_scalar_order_loop(scalar_indices, private_ordinals, 0u64, 0u64, operand_count)
     }
 }
