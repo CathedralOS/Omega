@@ -72,6 +72,7 @@ public const LABEL_FUNCTION: u8 = 1u8;
 public const LABEL_BLOCK: u8 = 2u8;
 public const LABEL_LOCAL: u8 = 3u8;
 public const LABEL_INDIRECT_DISPATCH: u8 = 4u8;
+public const LABEL_INDIRECT_DISPATCH_NODE: u8 = 5u8;
 
 public data AlphaInst [copy] {
     kind: u8;
@@ -621,7 +622,18 @@ machine lower_instruction(
             let cond: ReadRegResult = emit_read_reg(out, cursor, homes, spill_offsets, frame_size_bytes, inst.dst, LEFT_REG);
             match cond.cursor.status != BIND_OK {
                 true -> cond.cursor,
-                false -> emit_inst(out, cond.cursor, inst_reg_imm(INST_JUMP_ZERO, reg_fixed(cond.phys_reg), inst.imm))
+                false ->
+                    emit_inst(
+                        out,
+                        cond.cursor,
+                        AlphaInst {
+                            kind: INST_JUMP_ZERO,
+                            label_kind: inst.label_kind,
+                            dst: reg_fixed(cond.phys_reg),
+                            src: reg_fixed(0u8),
+                            imm: inst.imm
+                        }
+                    )
             }
         },
         k == INST_JUMP_LESS || k == INST_JUMP_EQUAL -> {
@@ -632,7 +644,18 @@ machine lower_instruction(
                     let right: ReadRegResult = emit_read_reg(out, left.cursor, homes, spill_offsets, frame_size_bytes, inst.src, RIGHT_REG);
                     match right.cursor.status != BIND_OK {
                         true -> right.cursor,
-                        false -> emit_inst(out, right.cursor, inst_reg2_imm(k, reg_fixed(left.phys_reg), reg_fixed(right.phys_reg), inst.imm))
+                        false ->
+                            emit_inst(
+                                out,
+                                right.cursor,
+                                AlphaInst {
+                                    kind: k,
+                                    label_kind: inst.label_kind,
+                                    dst: reg_fixed(left.phys_reg),
+                                    src: reg_fixed(right.phys_reg),
+                                    imm: inst.imm
+                                }
+                            )
                     }
                 }
             }

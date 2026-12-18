@@ -16,7 +16,26 @@ public machine alpha_reg_fixed(
     |ab|::reg_fixed(reg_num)
 }
 
+public machine alpha_bind_instructions(
+    code: @[|ab|::AlphaInst],
+    homes: @[|ab|::AlphaHome],
+    frame_size_bytes: u64,
+    saved_registers: @[|ab|::SavedRegEntry],
+    spill_offsets: @[u64],
+    local_offsets: @[u64],
+    out: @mutable [|ab|::AlphaInst]
+) -> |ab|::BindResult {
+    |ab|::bind_alpha_instructions(code, homes, frame_size_bytes, saved_registers, spill_offsets, local_offsets, out)
+}
+
 // 2. encoding.omg
+public machine alpha_encode(
+    program: @|bound|::BoundFramedMachineProgram,
+    out: @mutable [u8]
+) -> |enc|::Outcome {
+    |enc|::encode(program, out)
+}
+
 public machine alpha_emit_indirect_dispatch_stub(
     t: @mutable |tape|::Tape,
     out: @mutable [u8],
