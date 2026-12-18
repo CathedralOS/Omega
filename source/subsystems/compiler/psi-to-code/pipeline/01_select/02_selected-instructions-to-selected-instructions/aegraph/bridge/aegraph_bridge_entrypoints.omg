@@ -309,6 +309,49 @@ public machine ab_empty_final_totals(
     |ra|::empty_final_totals()
 }
 
+public machine ab_reconcile_final_outputs_slice(
+    plans: @[|ra|::StagePlanRecord],
+    visits: @[|ra|::FunctionObservationRecord],
+    visit_values: @[|ra|::ScalarObservation],
+    outputs: @[|ra|::FunctionObservationRecord],
+    output_values: @[|ra|::ScalarObservation],
+    stage_order: @mutable [u64],
+    output_order: @mutable [u64],
+    visit_order: @mutable [u64]
+) -> |ra|::FinalAuditResult {
+    |ra|::reconcile_final_outputs_slice(plans, visits, visit_values, outputs, output_values, stage_order, output_order, visit_order)
+}
+
+public machine ab_reconcile_visit_and_output_contracts_slice(
+    plans: @[|ra|::StagePlanRecord],
+    passes: @[|ra|::VisitPassRecord],
+    inputs: @[|ra|::ContractRecord],
+    input_hops: @[|ra|::InlineHop],
+    visits: @[|ra|::ContractRecord],
+    visit_hops: @[|ra|::InlineHop],
+    outputs: @[|ra|::ContractRecord],
+    output_hops: @[|ra|::InlineHop],
+    input_contract_order: @mutable [u64],
+    visit_contract_order: @mutable [u64],
+    output_contract_order: @mutable [u64],
+    pass_order: @mutable [u64]
+) -> |ra|::OriginAuditResult {
+    |ra|::reconcile_visit_and_output_contracts_slice(
+        plans,
+        passes,
+        inputs,
+        input_hops,
+        visits,
+        visit_hops,
+        outputs,
+        output_hops,
+        input_contract_order,
+        visit_contract_order,
+        output_contract_order,
+        pass_order
+    )
+}
+
 public machine ab_is_valid_hosted_target(
     target_arch: u8,
     target_format: u8,

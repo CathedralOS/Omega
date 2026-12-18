@@ -10091,3 +10091,321 @@ public machine test_shared_literal_group_unbounded_slices(
         }
     }
 }
+
+public machine test_replay_audit_unbounded_slices(
+    _bufs: @mutable TestBufs
+)
+    satisfies AegraphBridgeTests::run
+    crashes? Trap
+{
+    // Part 1: 70 reverse-ordered stage plans, 70 visits, 70 outputs (> REPLAY_MAX_ITEMS=64).
+    mutable plans: [|ra|::StagePlanRecord; 70];
+    mutable visits: [|ra|::FunctionObservationRecord; 70];
+    mutable outputs: [|ra|::FunctionObservationRecord; 70];
+    mutable visit_vals: [|ra|::ScalarObservation; 70];
+    mutable output_vals: [|ra|::ScalarObservation; 70];
+    fill_output_audit_70(@mutable plans[..], @mutable visits[..], @mutable outputs[..], @mutable visit_vals[..], @mutable output_vals[..], 0u64);
+
+    mutable stage_order: [u64; 72];
+    mutable output_order: [u64; 72];
+    mutable visit_order: [u64; 72];
+
+    let fin_ok: |ra|::FinalAuditResult = |abe|::ab_reconcile_final_outputs_slice(
+        @plans[..],
+        @visits[..],
+        @visit_vals[..],
+        @outputs[..],
+        @output_vals[..],
+        @mutable stage_order[..],
+        @mutable output_order[..],
+        @mutable visit_order[..]
+    );
+    require_true(fin_ok.status == |ra|::AUDIT_STATUS_OK && fin_ok.checked_functions == 70u64);
+    require_true(fin_ok.totals.checked == 70u64 && fin_ok.totals.literals == 70u64 && !fin_ok.totals.word_mismatch);
+
+    // Fail-closed twins for undersized stage_order, output_order, visit_order.
+    require_true(|ra|::reconcile_final_outputs_slice(
+        @plans[..],
+        @visits[..],
+        @visit_vals[..],
+        @outputs[..],
+        @output_vals[..],
+        @mutable stage_order[0u64..69u64],
+        @mutable output_order[..],
+        @mutable visit_order[..]
+    ).status == |ra|::AUDIT_STATUS_CAPACITY_EXCEEDED);
+    require_true(|ra|::reconcile_final_outputs_slice(
+        @plans[..],
+        @visits[..],
+        @visit_vals[..],
+        @outputs[..],
+        @output_vals[..],
+        @mutable stage_order[..],
+        @mutable output_order[0u64..69u64],
+        @mutable visit_order[..]
+    ).status == |ra|::AUDIT_STATUS_CAPACITY_EXCEEDED);
+    require_true(|ra|::reconcile_final_outputs_slice(
+        @plans[..],
+        @visits[..],
+        @visit_vals[..],
+        @outputs[..],
+        @output_vals[..],
+        @mutable stage_order[..],
+        @mutable output_order[..],
+        @mutable visit_order[0u64..69u64]
+    ).status == |ra|::AUDIT_STATUS_CAPACITY_EXCEEDED);
+
+    // Part 2: 70 reverse-ordered passes, 70 inputs, 70 1-hop visits, 70 outputs (> 64).
+    let pair_plans: [|ra|::StagePlanRecord; 2] = [
+        |ra|::StagePlanRecord {
+            serial: 1u64,
+            owner: 1u64,
+            target_index: 0u64,
+            function_count: 70u64
+        },
+        |ra|::StagePlanRecord {
+            serial: 200u64,
+            owner: 1u64,
+            target_index: 0u64,
+            function_count: 70u64
+        }
+    ];
+    mutable passes: [|ra|::VisitPassRecord; 70];
+    mutable c_inputs: [|ra|::ContractRecord; 70];
+    let empty_hops: [|ra|::InlineHop; 0] = [];
+    mutable c_visits: [|ra|::ContractRecord; 70];
+    mutable c_visit_hops: [|ra|::InlineHop; 70];
+    mutable c_outputs: [|ra|::ContractRecord; 70];
+    mutable c_output_hops: [|ra|::InlineHop; 70];
+    fill_origin_audit_70(
+        @mutable passes[..],
+        @mutable c_inputs[..],
+        @mutable c_visits[..],
+        @mutable c_visit_hops[..],
+        @mutable c_outputs[..],
+        @mutable c_output_hops[..],
+        0u64
+    );
+
+    mutable in_ord: [u64; 72];
+    mutable vis_ord: [u64; 72];
+    mutable out_ord: [u64; 72];
+    mutable pass_ord: [u64; 72];
+
+    let orig_ok: |ra|::OriginAuditResult = |abe|::ab_reconcile_visit_and_output_contracts_slice(
+        @pair_plans[..],
+        @passes[..],
+        @c_inputs[..],
+        @empty_hops[..],
+        @c_visits[..],
+        @c_visit_hops[..],
+        @c_outputs[..],
+        @c_output_hops[..],
+        @mutable in_ord[..],
+        @mutable vis_ord[..],
+        @mutable out_ord[..],
+        @mutable pass_ord[..]
+    );
+    require_true(orig_ok.status == |ra|::AUDIT_STATUS_OK);
+    require_true(orig_ok.visited_count == 70u64 && orig_ok.nested_count == 70u64 && orig_ok.hop_count == 70u64 && orig_ok.published_count == 70u64);
+
+    // Fail-closed twins for undersized input, visit, output, pass order slices.
+    require_true(|ra|::reconcile_visit_and_output_contracts_slice(
+        @pair_plans[..],
+        @passes[..],
+        @c_inputs[..],
+        @empty_hops[..],
+        @c_visits[..],
+        @c_visit_hops[..],
+        @c_outputs[..],
+        @c_output_hops[..],
+        @mutable in_ord[0u64..69u64],
+        @mutable vis_ord[..],
+        @mutable out_ord[..],
+        @mutable pass_ord[..]
+    ).status == |ra|::AUDIT_STATUS_CAPACITY_EXCEEDED);
+    require_true(|ra|::reconcile_visit_and_output_contracts_slice(
+        @pair_plans[..],
+        @passes[..],
+        @c_inputs[..],
+        @empty_hops[..],
+        @c_visits[..],
+        @c_visit_hops[..],
+        @c_outputs[..],
+        @c_output_hops[..],
+        @mutable in_ord[..],
+        @mutable vis_ord[0u64..69u64],
+        @mutable out_ord[..],
+        @mutable pass_ord[..]
+    ).status == |ra|::AUDIT_STATUS_CAPACITY_EXCEEDED);
+    require_true(|ra|::reconcile_visit_and_output_contracts_slice(
+        @pair_plans[..],
+        @passes[..],
+        @c_inputs[..],
+        @empty_hops[..],
+        @c_visits[..],
+        @c_visit_hops[..],
+        @c_outputs[..],
+        @c_output_hops[..],
+        @mutable in_ord[..],
+        @mutable vis_ord[..],
+        @mutable out_ord[0u64..69u64],
+        @mutable pass_ord[..]
+    ).status == |ra|::AUDIT_STATUS_CAPACITY_EXCEEDED);
+    require_true(|ra|::reconcile_visit_and_output_contracts_slice(
+        @pair_plans[..],
+        @passes[..],
+        @c_inputs[..],
+        @empty_hops[..],
+        @c_visits[..],
+        @c_visit_hops[..],
+        @c_outputs[..],
+        @c_output_hops[..],
+        @mutable in_ord[..],
+        @mutable vis_ord[..],
+        @mutable out_ord[..],
+        @mutable pass_ord[0u64..69u64]
+    ).status == |ra|::AUDIT_STATUS_CAPACITY_EXCEEDED);
+
+    machine fill_output_audit_70(
+        out_plans: @mutable [|ra|::StagePlanRecord],
+        out_visits: @mutable [|ra|::FunctionObservationRecord],
+        out_outputs: @mutable [|ra|::FunctionObservationRecord],
+        out_vvals: @mutable [|ra|::ScalarObservation],
+        out_ovals: @mutable [|ra|::ScalarObservation],
+        idx: u64
+    )
+        requires out_plans.length == 70u64
+            && out_visits.length == 70u64
+            && out_outputs.length == 70u64
+            && out_vvals.length == 70u64
+            && out_ovals.length == 70u64
+            && idx <= 70u64
+        terminates by 70u64 - idx
+    {
+        transition idx < 70u64 {
+            false -> {},
+            true -> {
+                let rev: u64 = 69u64 - idx;
+                let owner_ser: u64 = rev * 10u64 + 1u64;
+                let visit_ser: u64 = owner_ser + 2u64;
+                let out_ser: u64 = owner_ser + 5u64;
+                out_plans[idx] = |ra|::StagePlanRecord {
+                    serial: out_ser,
+                    owner: owner_ser,
+                    target_index: 0u64,
+                    function_count: 1u64
+                };
+                out_visits[idx] = |ra|::FunctionObservationRecord {
+                    serial: visit_ser,
+                    machine_id: 100u64 + rev,
+                    target_index: 0u64,
+                    values_start: idx,
+                    values_len: 1u64
+                };
+                out_outputs[idx] = |ra|::FunctionObservationRecord {
+                    serial: out_ser,
+                    machine_id: 100u64 + rev,
+                    target_index: 0u64,
+                    values_start: idx,
+                    values_len: 1u64
+                };
+                out_vvals[idx] = |ra|::ScalarObservation {
+                    origin_kind: |ra|::SCALAR_ORIGIN_MATCHING,
+                    has_literal: true,
+                    literal_word: 7000u64 + rev,
+                    crossed_block: false
+                };
+                out_ovals[idx] = |ra|::ScalarObservation {
+                    origin_kind: |ra|::SCALAR_ORIGIN_MATCHING,
+                    has_literal: true,
+                    literal_word: 7000u64 + rev,
+                    crossed_block: false
+                };
+                fill_output_audit_70(out_plans, out_visits, out_outputs, out_vvals, out_ovals, idx + 1u64)
+            }
+        }
+    }
+
+    machine fill_origin_audit_70(
+        out_passes: @mutable [|ra|::VisitPassRecord],
+        out_inputs: @mutable [|ra|::ContractRecord],
+        out_visits: @mutable [|ra|::ContractRecord],
+        out_vhops: @mutable [|ra|::InlineHop],
+        out_outputs: @mutable [|ra|::ContractRecord],
+        out_ohops: @mutable [|ra|::InlineHop],
+        idx: u64
+    )
+        requires out_passes.length == 70u64
+            && out_inputs.length == 70u64
+            && out_visits.length == 70u64
+            && out_vhops.length == 70u64
+            && out_outputs.length == 70u64
+            && out_ohops.length == 70u64
+            && idx <= 70u64
+        terminates by 70u64 - idx
+    {
+        transition idx < 70u64 {
+            false -> {},
+            true -> {
+                let rev: u64 = 69u64 - idx;
+                let next_rev: u64 = (rev + 1u64) % 70u64;
+                let mach: u64 = 100u64 + rev;
+                let callee: u64 = 100u64 + next_rev;
+                let visit_ser: u64 = 10u64 + rev;
+                out_passes[idx] = |ra|::VisitPassRecord { target_index: 0u64, serial: visit_ser, machine_id: mach };
+                out_inputs[idx] = |ra|::ContractRecord {
+                    serial: 1u64,
+                    machine_id: mach,
+                    instruction_id: rev as u32,
+                    contract_ordinal: rev,
+                    traversal_position: rev,
+                    root_site_kind: |ra|::SITE_KIND_OPERATION,
+                    root_owner_id: rev,
+                    root_extra: 0u32,
+                    path_start: 0u64,
+                    path_len: 0u64,
+                    target_kind: |ra|::TARGET_KIND_MACHINE,
+                    target_id: callee,
+                    payload_hash_lo: 1000u64 + rev,
+                    payload_hash_hi: 2000u64 + rev
+                };
+                out_vhops[idx] = |ra|::InlineHop { callee_machine: callee, operation_id: next_rev };
+                out_ohops[idx] = |ra|::InlineHop { callee_machine: callee, operation_id: next_rev };
+                out_visits[idx] = |ra|::ContractRecord {
+                    serial: visit_ser,
+                    machine_id: mach,
+                    instruction_id: rev as u32,
+                    contract_ordinal: rev,
+                    traversal_position: rev,
+                    root_site_kind: |ra|::SITE_KIND_OPERATION,
+                    root_owner_id: rev,
+                    root_extra: 0u32,
+                    path_start: idx,
+                    path_len: 1u64,
+                    target_kind: |ra|::TARGET_KIND_MACHINE,
+                    target_id: callee,
+                    payload_hash_lo: 1000u64 + next_rev,
+                    payload_hash_hi: 2000u64 + next_rev
+                };
+                out_outputs[idx] = |ra|::ContractRecord {
+                    serial: 200u64,
+                    machine_id: mach,
+                    instruction_id: rev as u32,
+                    contract_ordinal: rev,
+                    traversal_position: rev,
+                    root_site_kind: |ra|::SITE_KIND_OPERATION,
+                    root_owner_id: rev,
+                    root_extra: 0u32,
+                    path_start: idx,
+                    path_len: 1u64,
+                    target_kind: |ra|::TARGET_KIND_MACHINE,
+                    target_id: callee,
+                    payload_hash_lo: 1000u64 + next_rev,
+                    payload_hash_hi: 2000u64 + next_rev
+                };
+                fill_origin_audit_70(out_passes, out_inputs, out_visits, out_vhops, out_outputs, out_ohops, idx + 1u64)
+            }
+        }
+    }
+}
