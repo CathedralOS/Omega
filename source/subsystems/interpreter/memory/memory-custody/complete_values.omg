@@ -101,3 +101,24 @@ public machine resolve_complete_component_prefix(
         }
     }
 }
+
+public machine resolve_complete_component_prefix_slice(
+    frontier_entries: @[|af|::FrontierEntry],
+    frontier_count: u64,
+    claims: @[|af|::ClaimEntry],
+    place: u64,
+    region: |af|::PathKey
+) -> CompleteComponentPrefix
+    requires frontier_count <= frontier_entries.length
+{
+    let start: u64 = |af|::lower_bound_place(@frontier_entries[..frontier_count], place);
+    let slot: u64 = match start < frontier_count {
+        true -> covering_component(@frontier_entries[..frontier_count], start, place, region),
+        false -> frontier_count
+    };
+    let prefix: |af|::PathKey = match slot < frontier_count {
+        true -> frontier_entries[slot].path,
+        false -> |af|::empty_path()
+    };
+    count_claims(claims, 0u64, place, prefix, slot < frontier_count, 0u64, 0u64)
+}
