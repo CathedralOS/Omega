@@ -169,7 +169,7 @@ impl<'a> Storage<'a> {
             return Ok(true);
         }
         let mut pending = vec![self.graph.locate(used)?];
-        let mut visited = vec![false; self.graph.block_count()];
+        let mut visited = crate::places::InlineBitset::new();
         while let Some((block, end)) = pending.pop() {
             let start = producer.and_then(|(origin, position)| {
                 (block == origin && end >= position).then_some(position)
@@ -187,7 +187,7 @@ impl<'a> Storage<'a> {
             }
             if start.is_none() {
                 for &predecessor in self.graph.predecessors(block)? {
-                    if !std::mem::replace(&mut visited[index(predecessor.get())], true) {
+                    if visited.insert(index(predecessor.get())) {
                         pending.push((predecessor, usize::MAX));
                     }
                 }

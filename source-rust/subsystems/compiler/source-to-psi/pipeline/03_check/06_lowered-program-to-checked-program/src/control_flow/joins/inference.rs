@@ -578,16 +578,16 @@ fn solve_forwarded_view_roots_worklist(
         .map(|&(_, target_slot, edge_exact)| (target_slot, edge_exact))
         .collect();
 
-    let mut in_worklist = vec![false; place_count];
+    let mut in_worklist = crate::storage::places::InlineBitset::new();
     let mut worklist = Vec::with_capacity(place_count);
     for (slot, root) in roots.iter().enumerate() {
         if matches!(root, Some(ViewRoot::Formal { .. } | ViewRoot::None)) {
-            in_worklist[slot] = true;
+            in_worklist.insert(slot);
             worklist.push(slot);
         }
     }
     while let Some(source_slot) = worklist.pop() {
-        in_worklist[source_slot] = false;
+        in_worklist.remove(source_slot);
         let Some(source_root) = roots[source_slot] else {
             continue;
         };
@@ -601,8 +601,7 @@ fn solve_forwarded_view_roots_worklist(
             let next_root = merge_view_root(current_root, incoming_root);
             if next_root != current_root {
                 roots[target_slot] = Some(next_root);
-                if !in_worklist[target_slot] {
-                    in_worklist[target_slot] = true;
+                if in_worklist.insert(target_slot) {
                     worklist.push(target_slot);
                 }
             }
@@ -681,7 +680,7 @@ impl ForwardedViewRoots {
                 }
             }
         }
-        let mut has_arrival = vec![false; roots.len()];
+        let mut has_arrival = crate::storage::places::InlineBitset::new();
         let mut dep_edges: Vec<(usize, usize, bool)> = Vec::new();
         let slot_of = |place: PlaceId| Self::slot(machine, place);
         let is_formal = |place: PlaceId| machine.signature_structural_parameter(place).is_some();
@@ -905,8 +904,14 @@ fn formal_extent_snapshot(
 /// ordinary `ArrivalInvariant` check before the destination may assume it.
 struct MonotoneInputBounds {
     /// For each tracked `(input_value, scalar_type)`, dense per-`ValueId`
-    /// `(lower: input <= v, upper: v <= input)` flags.
-    entries: Vec<(ValueId, ScalarType, Vec<bool>, Vec<bool>)>,
+    /// `(lower: input <= v, upper: v <= input)` bitmasks (inline `u64` fast
+    /// path for `<= 64` values, growable spill for `> 64`).
+    entries: Vec<(
+        ValueId,
+        ScalarType,
+        crate::storage::places::InlineBitset,
+        crate::storage::places::InlineBitset,
+    )>,
 }
 
 impl MonotoneInputBounds {
@@ -982,13 +987,14 @@ impl MonotoneInputBounds {
         }
 
         let rpo = graph.reverse_postorder()?;
-        let mut reachable = vec![false; machine.blocks.len()];
+        let block_count = machine.blocks.len();
+        let mut reachable = crate::storage::places::InlineBitset::new();
         for &block in rpo {
             if let Some(pos) = usize::try_from(block.get().saturating_sub(1))
                 .ok()
-                .filter(|pos| *pos < reachable.len())
+                .filter(|pos| *pos < block_count)
             {
-                reachable[pos] = true;
+                reachable.insert(pos);
             }
         }
 
@@ -1055,7 +1061,7 @@ impl MonotoneInputBounds {
             let mut record = |target: BlockId, args: &[ValueId]| {
                 let Some(dest_pos) = usize::try_from(target.get().saturating_sub(1))
                     .ok()
-                    .filter(|pos| *pos < reachable.len() && reachable[*pos])
+                    .filter(|pos| *pos < block_count && reachable.contains(*pos))
                 else {
                     return;
                 };
@@ -1157,12 +1163,12 @@ impl MonotoneInputBounds {
         impl MonotoneOp {
             fn eval(
                 &self,
-                lower: &[bool],
-                upper: &[bool],
+                lower: &crate::storage::places::InlineBitset,
+                upper: &crate::storage::places::InlineBitset,
                 formal_view: Option<semantic_vocabulary::PlaceId>,
             ) -> (bool, bool) {
-                let lo = |slot: Option<usize>| slot.is_some_and(|at| lower[at]);
-                let hi = |slot: Option<usize>| slot.is_some_and(|at| upper[at]);
+                let lo = |slot: Option<usize>| slot.is_some_and(|at| lower.contains(at));
+                let hi = |slot: Option<usize>| slot.is_some_and(|at| upper.contains(at));
                 match self.kind {
                     MonotoneOpKind::UnsignedAdd {
                         left,
@@ -1348,25 +1354,30 @@ impl MonotoneInputBounds {
 
         let mut entries = Vec::with_capacity(tracked.len());
         let mut worklist: Vec<usize> = Vec::new();
-        let mut in_worklist: Vec<bool> = vec![false; value_count];
+        let mut in_worklist = crate::storage::places::InlineBitset::new();
+        let mut params: Vec<usize> = Vec::new();
+        let mut relevant_ops: Vec<MonotoneOp> = Vec::new();
+        let mut dep_edges: Vec<(usize, u32)> = Vec::new();
+        let mut dep_offsets: Vec<usize> = Vec::new();
+        let mut dep_targets: Vec<u32> = Vec::new();
         for (input_val, integer, formal_view) in tracked {
             let Some(input_slot) = Self::value_slot(tables, input_val) else {
                 continue;
             };
-            let mut lower = vec![false; value_count];
-            let mut upper = vec![false; value_count];
-            lower[input_slot] = true;
-            upper[input_slot] = true;
+            let mut lower = crate::storage::places::InlineBitset::new();
+            let mut upper = crate::storage::places::InlineBitset::new();
+            lower.insert(input_slot);
+            upper.insert(input_slot);
 
             // Start block parameters of matching integer type optimistically.
-            let mut params = Vec::new();
+            params.clear();
             for (slot, row) in incoming_slots.iter().enumerate() {
                 if let Some((param_int, args)) = row
                     && *param_int == integer
                     && !args.is_empty()
                 {
-                    lower[slot] = true;
-                    upper[slot] = true;
+                    lower.insert(slot);
+                    upper.insert(slot);
                     params.push(slot);
                 }
             }
@@ -1375,29 +1386,40 @@ impl MonotoneInputBounds {
             }
 
             let target_scalar = ScalarType::Integer(integer);
-            let relevant_ops: Vec<MonotoneOp> = monotone_ops
-                .iter()
-                .copied()
-                .filter(|op| op.integer == integer)
-                .collect();
+            relevant_ops.clear();
+            relevant_ops.extend(
+                monotone_ops
+                    .iter()
+                    .copied()
+                    .filter(|op| op.integer == integer),
+            );
 
             // Round 1: evaluate relevant ops in RPO order, then meet parameters.
             for op in &relevant_ops {
                 let (new_lo, new_hi) = op.eval(&lower, &upper, formal_view);
-                lower[op.res_slot] = new_lo;
-                upper[op.res_slot] = new_hi;
+                lower.set(op.res_slot, new_lo);
+                upper.set(op.res_slot, new_hi);
             }
             worklist.clear();
+            in_worklist.clear_dirty();
             for &slot in &params {
                 let Some((_, args)) = &incoming_slots[slot] else {
                     continue;
                 };
-                let new_lo = lower[slot] && args.iter().all(|arg| arg.is_some_and(|at| lower[at]));
-                let new_hi = upper[slot] && args.iter().all(|arg| arg.is_some_and(|at| upper[at]));
-                if new_lo != lower[slot] || new_hi != upper[slot] {
-                    lower[slot] = new_lo;
-                    upper[slot] = new_hi;
-                    in_worklist[slot] = true;
+                let prev_lo = lower.contains(slot);
+                let prev_hi = upper.contains(slot);
+                let new_lo = prev_lo
+                    && args
+                        .iter()
+                        .all(|arg| arg.is_some_and(|at| lower.contains(at)));
+                let new_hi = prev_hi
+                    && args
+                        .iter()
+                        .all(|arg| arg.is_some_and(|at| upper.contains(at)));
+                if new_lo != prev_lo || new_hi != prev_hi {
+                    lower.set(slot, new_lo);
+                    upper.set(slot, new_hi);
+                    in_worklist.insert(slot);
                     worklist.push(slot);
                 }
             }
@@ -1405,7 +1427,7 @@ impl MonotoneInputBounds {
             // Subsequent narrowing: values only drop from `true` to `false`, so
             // propagate drops along a flat dependency CSR worklist (at most 2 pops per value).
             if !worklist.is_empty() {
-                let mut dep_edges: Vec<(usize, u32)> = Vec::new();
+                dep_edges.clear();
                 for (op_index, op) in relevant_ops.iter().enumerate() {
                     op.push_dep_edges(op_index, &mut dep_edges);
                 }
@@ -1421,17 +1443,19 @@ impl MonotoneInputBounds {
                 }
                 dep_edges.sort_unstable();
                 dep_edges.dedup();
-                let mut dep_offsets = vec![0usize; value_count + 1];
+                dep_offsets.clear();
+                dep_offsets.resize(value_count + 1, 0);
                 for &(source_slot, _) in &dep_edges {
                     dep_offsets[source_slot + 1] += 1;
                 }
                 for slot in 0..value_count {
                     dep_offsets[slot + 1] += dep_offsets[slot];
                 }
-                let dep_targets: Vec<u32> = dep_edges.into_iter().map(|(_, tag)| tag).collect();
+                dep_targets.clear();
+                dep_targets.extend(dep_edges.iter().map(|&(_, tag)| tag));
 
                 while let Some(source_slot) = worklist.pop() {
-                    in_worklist[source_slot] = false;
+                    in_worklist.remove(source_slot);
                     let dep_start = dep_offsets[source_slot];
                     let dep_end = dep_offsets[source_slot + 1];
                     for &tag in &dep_targets[dep_start..dep_end] {
@@ -1439,11 +1463,12 @@ impl MonotoneInputBounds {
                         if (tag & 1) == 0 {
                             let op = relevant_ops[dep_index];
                             let (new_lo, new_hi) = op.eval(&lower, &upper, formal_view);
-                            if new_lo != lower[op.res_slot] || new_hi != upper[op.res_slot] {
-                                lower[op.res_slot] = new_lo;
-                                upper[op.res_slot] = new_hi;
-                                if !in_worklist[op.res_slot] {
-                                    in_worklist[op.res_slot] = true;
+                            if new_lo != lower.contains(op.res_slot)
+                                || new_hi != upper.contains(op.res_slot)
+                            {
+                                lower.set(op.res_slot, new_lo);
+                                upper.set(op.res_slot, new_hi);
+                                if in_worklist.insert(op.res_slot) {
                                     worklist.push(op.res_slot);
                                 }
                             }
@@ -1452,15 +1477,20 @@ impl MonotoneInputBounds {
                             let Some((_, args)) = &incoming_slots[param_slot] else {
                                 continue;
                             };
-                            let new_lo = lower[param_slot]
-                                && args.iter().all(|arg| arg.is_some_and(|at| lower[at]));
-                            let new_hi = upper[param_slot]
-                                && args.iter().all(|arg| arg.is_some_and(|at| upper[at]));
-                            if new_lo != lower[param_slot] || new_hi != upper[param_slot] {
-                                lower[param_slot] = new_lo;
-                                upper[param_slot] = new_hi;
-                                if !in_worklist[param_slot] {
-                                    in_worklist[param_slot] = true;
+                            let prev_lo = lower.contains(param_slot);
+                            let prev_hi = upper.contains(param_slot);
+                            let new_lo = prev_lo
+                                && args
+                                    .iter()
+                                    .all(|arg| arg.is_some_and(|at| lower.contains(at)));
+                            let new_hi = prev_hi
+                                && args
+                                    .iter()
+                                    .all(|arg| arg.is_some_and(|at| upper.contains(at)));
+                            if new_lo != prev_lo || new_hi != prev_hi {
+                                lower.set(param_slot, new_lo);
+                                upper.set(param_slot, new_hi);
+                                if in_worklist.insert(param_slot) {
                                     worklist.push(param_slot);
                                 }
                             }
@@ -1469,7 +1499,10 @@ impl MonotoneInputBounds {
                 }
             }
 
-            if params.iter().any(|&slot| lower[slot] || upper[slot]) {
+            if params
+                .iter()
+                .any(|&slot| lower.contains(slot) || upper.contains(slot))
+            {
                 entries.push((input_val, target_scalar, lower, upper));
             }
         }
@@ -1489,8 +1522,8 @@ impl MonotoneInputBounds {
                 if param.scalar_type != *scalar_type || param.id == *input_val {
                     continue;
                 }
-                let lo = lower.get(slot).copied().unwrap_or(false);
-                let hi = upper.get(slot).copied().unwrap_or(false);
+                let lo = lower.contains(slot);
+                let hi = upper.contains(slot);
                 let param_term = ScalarTerm::value(param.id, *scalar_type);
                 let input_term = ScalarTerm::value(*input_val, *scalar_type);
                 match (lo, hi) {
@@ -1966,7 +1999,7 @@ fn record_forwarded_view_arrival(
     place: usize,
     edge: Option<(semantic_vocabulary::PlaceId, bool)>,
     roots: &mut [Option<ViewRoot>],
-    has_arrival: &mut [bool],
+    has_arrival: &mut crate::storage::places::InlineBitset,
     dep_edges: &mut Vec<(usize, usize, bool)>,
     slot_of: impl Fn(semantic_vocabulary::PlaceId) -> Option<usize>,
     is_formal: impl Fn(semantic_vocabulary::PlaceId) -> bool,
@@ -1974,7 +2007,7 @@ fn record_forwarded_view_arrival(
     let Some(current) = roots[place] else {
         return;
     };
-    has_arrival[place] = true;
+    has_arrival.insert(place);
     match edge {
         None => {
             roots[place] = Some(ViewRoot::None);
@@ -1999,9 +2032,12 @@ fn record_forwarded_view_arrival(
     }
 }
 
-fn finalize_unreached_view_roots(roots: &mut [Option<ViewRoot>], has_arrival: &[bool]) {
-    for (root, &reached) in roots.iter_mut().zip(has_arrival) {
-        if root.is_some() && !reached {
+fn finalize_unreached_view_roots(
+    roots: &mut [Option<ViewRoot>],
+    has_arrival: &crate::storage::places::InlineBitset,
+) {
+    for (slot, root) in roots.iter_mut().enumerate() {
+        if root.is_some() && !has_arrival.contains(slot) {
             *root = Some(ViewRoot::None);
         }
     }
@@ -2388,7 +2424,7 @@ terminates?
             Some(ViewRoot::Unknown),
             None,
         ];
-        let mut has_arrival = vec![false; 4];
+        let mut has_arrival = crate::storage::places::InlineBitset::new();
         let mut dep_edges = Vec::new();
         let slot_of = |p: semantic_vocabulary::PlaceId| match p.get() {
             1 => Some(0),

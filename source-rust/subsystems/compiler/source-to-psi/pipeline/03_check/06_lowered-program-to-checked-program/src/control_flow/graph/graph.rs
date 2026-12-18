@@ -482,11 +482,11 @@ fn ordered_blocks(
     succ_targets: &[BlockId],
 ) -> Vec<BlockId> {
     let count = succ_offsets.len().saturating_sub(1);
-    let mut visited = vec![false; count];
+    let mut visited = InlineBitset::new();
     let mut postorder = Vec::with_capacity(count);
     let mut pending = Vec::new();
     for root in roots {
-        if std::mem::replace(&mut visited[index(root.get())], true) {
+        if !visited.insert(index(root.get())) {
             continue;
         }
         pending.push((root, 0));
@@ -495,7 +495,7 @@ fn ordered_blocks(
             let succs = &succ_targets[succ_offsets[slot]..succ_offsets[slot + 1]];
             if let Some(&successor) = succs.get(*next) {
                 *next += 1;
-                if !std::mem::replace(&mut visited[index(successor.get())], true) {
+                if visited.insert(index(successor.get())) {
                     pending.push((successor, 0));
                 }
             } else {

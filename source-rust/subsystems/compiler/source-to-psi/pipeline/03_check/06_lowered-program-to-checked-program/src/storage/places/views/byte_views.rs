@@ -1738,14 +1738,14 @@ impl<'a> Storage<'a> {
     // Skip length equations for loop-repeated producers whose SSA endpoint values may differ.
     fn repeated_extent(&self, producer: OperationId) -> Checked<bool> {
         let (origin, _) = self.graph.locate(ProgramPoint::AfterOperation(producer))?;
-        let mut seen = vec![false; self.graph.block_count()];
+        let mut seen = super::super::InlineBitset::new();
         let mut pending = self.graph.predecessors(origin)?.to_vec();
         while let Some(block) = pending.pop() {
             if block == origin {
                 return Ok(true);
             }
             let at = super::super::index(block.get());
-            if !std::mem::replace(&mut seen[at], true) {
+            if seen.insert(at) {
                 pending.extend_from_slice(self.graph.predecessors(block)?);
             }
         }

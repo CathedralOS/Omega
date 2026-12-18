@@ -338,16 +338,18 @@ pub(crate) fn form(
                 "ranking requires finite integer carriers",
             ));
         }
-        let mut used = vec![false; cycle.observations.len() + 1];
+        let observation_slots = cycle.observations.len() + 1;
+        let mut used = InlineBitset::new();
         for rank in &cycle.ranks {
             let values = cycle
                 .rank_values(rank.values)
                 .ok_or_else(|| foreign(machine.id, "rank tuple changes carrier or arity"))?;
             for handle in rank.values.handles() {
-                let slot = used
-                    .get_mut(handle.arena_index() as usize)
-                    .ok_or_else(|| foreign(machine.id, "rank observation is outside its arena"))?;
-                *slot = true;
+                let slot = handle.arena_index() as usize;
+                if slot >= observation_slots {
+                    return Err(foreign(machine.id, "rank observation is outside its arena"));
+                }
+                used.insert(slot);
             }
             for value in values {
                 normalizer.typed(*value)?;
@@ -385,10 +387,14 @@ pub(crate) fn form(
                 .rank_values(edge.successor_ranks)
                 .ok_or_else(|| foreign(machine.id, "successor rank changes carrier or arity"))?;
             for handle in edge.successor_ranks.handles() {
-                let slot = used.get_mut(handle.arena_index() as usize).ok_or_else(|| {
-                    foreign(machine.id, "successor observation is outside its arena")
-                })?;
-                *slot = true;
+                let slot = handle.arena_index() as usize;
+                if slot >= observation_slots {
+                    return Err(foreign(
+                        machine.id,
+                        "successor observation is outside its arena",
+                    ));
+                }
+                used.insert(slot);
             }
             let (actuals, _) = edge_actuals(machine.id, &arguments, edge.edge)?;
             for (target_rank, successor) in target_values.iter().zip(successors) {
@@ -412,12 +418,11 @@ pub(crate) fn form(
                 },
             ));
         }
-        if cycle.observations.iter().any(|(handle, _)| {
-            !used
-                .get(handle.arena_index() as usize)
-                .copied()
-                .unwrap_or(false)
-        }) {
+        if cycle
+            .observations
+            .iter()
+            .any(|(handle, _)| !used.contains(handle.arena_index() as usize))
+        {
             return Err(foreign(
                 machine.id,
                 "ranking has surplus unbound observations",
@@ -456,7 +461,7 @@ pub(crate) fn form(
             }
         }
     } else {
-        let mut claimed = vec![false; expected.len()];
+        let mut claimed = InlineBitset::new();
         for (obligation, row) in tables.obligations.iter() {
             let key = match row.kind {
                 ObligationKind::WellFoundedness { component } => (component, None),
@@ -469,7 +474,7 @@ pub(crate) fn form(
                     "ranking obligation has no actual component or edge",
                 ));
             };
-            if expected[index].1 != row.created_at || std::mem::replace(&mut claimed[index], true) {
+            if expected[index].1 != row.created_at || !claimed.insert(index) {
                 return Err(foreign(
                     machine.id,
                     "ranking obligation is duplicate, stale, surplus or at another point",
@@ -478,7 +483,7 @@ pub(crate) fn form(
             // IdTable iteration is in identity order, ready for binary lookup.
             bindings.rows.push((obligation, expected[index].2));
         }
-        if claimed.contains(&false) {
+        if !claimed.all_set(expected.len()) {
             return Err(foreign(
                 machine.id,
                 "ranking is missing an exact relation or edge obligation",
@@ -637,8 +642,7 @@ pub(crate) fn settle_comparisons(
                 Err(error) => Err(error),
             }
         };
-        let edge_count = cycle.edges.len();
-        let mut weak_mask = vec![false; edge_count];
+        let mut weak_mask = InlineBitset::new();
         let mut weak_updates: Vec<(ObligationId, usize, crate::Evidence)> = Vec::new();
         for &(obligation, edge_index) in &edges {
             let edge = &cycle.edges[edge_index];
@@ -646,7 +650,7 @@ pub(crate) fn settle_comparisons(
                 && matches!(&decided[slot(obligation)], Some(Err(error)) if missing(error))
                 && let Some(evidence) = probe(obligation, edge.edge, Comparison::Preserving)?
             {
-                weak_mask[edge_index] = true;
+                weak_mask.insert(edge_index);
                 weak_updates.push((obligation, edge_index, evidence));
             }
         }
@@ -654,7 +658,8 @@ pub(crate) fn settle_comparisons(
             continue;
         }
         let preserves = |edge_index: usize, edge: &terminal_psi::TerminalNaturalRankEdge| {
-            edge.comparison == TerminalNaturalRankComparison::Preserving || weak_mask[edge_index]
+            edge.comparison == TerminalNaturalRankComparison::Preserving
+                || weak_mask.contains(edge_index)
         };
         if acyclic(machine, cycle, preserves)? {
             let Some(Ok(Discharged::FiniteIntegerRanking(checked))) =
@@ -677,18 +682,20 @@ pub(crate) fn settle_comparisons(
 
         // Search failure alone leaves unsupported inputs incomplete. Diagnose a
         // nondecreasing circuit only when its actual transfers prove equality.
-        let mut fixed_mask = vec![false; edge_count];
+        let mut fixed_mask = InlineBitset::new();
         for (obligation, edge_index) in edges {
             let edge = &cycle.edges[edge_index];
             if preserves(edge_index, edge)
                 && probe(obligation, edge.edge, Comparison::Equal)?.is_some()
             {
-                fixed_mask[edge_index] = true;
+                fixed_mask.insert(edge_index);
             }
         }
-        if !acyclic(machine, cycle, |edge_index, _| fixed_mask[edge_index])? {
+        if !acyclic(machine, cycle, |edge_index, _| {
+            fixed_mask.contains(edge_index)
+        })? {
             for (obligation, edge_index, _) in weak_updates {
-                if fixed_mask[edge_index] {
+                if fixed_mask.contains(edge_index) {
                     decided[slot(obligation)] = Some(Err(refusal(
                         RefusalReason::Unproved(NoDerivation),
                         machine.id,

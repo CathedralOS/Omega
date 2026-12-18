@@ -795,13 +795,13 @@ impl<'a> Storage<'a> {
         else {
             return Err(self.foreign(concerns, "a dispatch on storage that is no sum"));
         };
-        let mut listed = vec![false; cases.len()];
+        let mut listed = InlineBitset::new();
         for edge in edges {
             let position = cases
                 .iter()
                 .position(|case| case.id == edge.case)
                 .ok_or_else(|| self.foreign(concerns, "a dispatch lists a case of another sum"))?;
-            if std::mem::replace(&mut listed[position], true) {
+            if !listed.insert(position) {
                 return Err(self.foreign(concerns, "a dispatch lists a case twice"));
             }
             // An arm that never names the subject again leaves it to its
@@ -838,7 +838,7 @@ impl<'a> Storage<'a> {
                 }
             }
         }
-        if listed.contains(&false) {
+        if !listed.all_set(cases.len()) {
             return Ok(Err(refusal(
                 RefusalReason::Unestablished,
                 self.machine,

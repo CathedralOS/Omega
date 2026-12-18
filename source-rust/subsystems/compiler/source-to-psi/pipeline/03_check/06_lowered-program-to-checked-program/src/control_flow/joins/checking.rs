@@ -136,7 +136,7 @@ pub(crate) fn check<'a>(
             &mut predicates,
         )?;
     }
-    let mut slot_proved = vec![false; machine.plan.obligations.len()];
+    let mut slot_proved = crate::storage::places::InlineBitset::new();
     let mut weakened = Vec::new();
     let mut changed_since = 0;
     let save_verdicts = reuse && decided.is_none();
@@ -320,7 +320,7 @@ pub(crate) fn check<'a>(
                     detail,
                 )
             };
-            slot_proved[slot] = verdict.is_ok();
+            slot_proved.set(slot, verdict.is_ok());
             if verdict.is_err()
                 && let Some(row) = predicates.row(target)
                 && !failed.contains(&(target, row))
@@ -702,7 +702,7 @@ pub(crate) fn check<'a>(
         if weakened.len() == changed_since {
             if reuse
                 && decided.is_none()
-                && slot_proved.iter().all(|&ok| ok)
+                && slot_proved.all_set(machine.plan.obligations.len())
                 && let Some(rows) = tables.knowledge.contract_and_join_rows()
             {
                 let (prior, added) = rows.split_at(prior_len.expect("shared body"));
