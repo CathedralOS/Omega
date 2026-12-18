@@ -12,6 +12,60 @@ public machine float_rules_egraph_key_eq(
     |egh|::egraph_key_eq(a, b)
 }
 
+public machine float_rules_egraph_slice_header_empty(
+) -> |egh|::EGraphSliceHeader {
+    |egh|::egraph_slice_header_empty()
+}
+
+public machine float_rules_egraph_root_slices(
+    parents: @[u64],
+    id: u64
+) -> u64
+    requires id < parents.length
+    ensures result < parents.length
+{
+    |egh|::egraph_root_slices(parents, id)
+}
+
+public machine float_rules_egraph_find_key_slices(
+    active_keys: @[|egh|::EGraphKey],
+    key_buckets: @[u32],
+    node_count: u64,
+    key: |egh|::EGraphKey
+) -> u64 {
+    |egh|::egraph_find_key_slices(active_keys, key_buckets, node_count, key)
+}
+
+public machine float_rules_egraph_intern_slices(
+    parents: @mutable [u64],
+    active_keys: @mutable [|egh|::EGraphKey],
+    key_buckets: @mutable [u32],
+    hdr: @mutable |egh|::EGraphSliceHeader,
+    raw: |egh|::EGraphKey
+) -> |egh|::InternResult {
+    |egh|::egraph_intern_slices(parents, active_keys, key_buckets, hdr, raw)
+}
+
+public machine float_rules_egraph_union_slices(
+    parents: @mutable [u64],
+    node_count: u64,
+    a: u64,
+    b: u64
+) -> bool {
+    |egh|::egraph_union_slices(parents, node_count, a, b)
+}
+
+public machine float_rules_egraph_repair_node_slices(
+    parents: @mutable [u64],
+    active_keys: @mutable [|egh|::EGraphKey],
+    key_buckets: @mutable [u32],
+    hdr: @mutable |egh|::EGraphSliceHeader,
+    id: u64,
+    raw: |egh|::EGraphKey
+) -> |egh|::RepairSliceResult {
+    |egh|::egraph_repair_node_slices(parents, active_keys, key_buckets, hdr, id, raw)
+}
+
 public machine float_rules_check_ieee_order_chain(
     goal: |ioc|::IeeeOrderEdge,
     premises: @[|ioc|::IeeeOrderEdge],
