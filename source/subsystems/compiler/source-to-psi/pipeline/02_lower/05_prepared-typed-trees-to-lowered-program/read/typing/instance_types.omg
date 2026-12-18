@@ -321,16 +321,18 @@ public machine enclosing_arguments(
     requires slot < |pside|::MAX_SPECS
 {
     let member: u64 = specs.template_sym[slot] as u64;
+    let index: u64 = member -| 1;
     transition {
-        member == 0 || member > |rside|::MAX_SYMBOLS -> EnclosingArguments { .. },
-        specs.provider[slot] == 0 && (specs.arg_count[slot] == 0 || resolved.type_parameters[member - 1].count != 0) -> EnclosingArguments { .. },
+        index >= |rside|::MAX_SYMBOLS || member == 0 -> EnclosingArguments { .. },
+        specs.provider[slot] == 0 && (specs.arg_count[slot] == 0 || resolved.type_parameters[index].count != 0) -> EnclosingArguments { .. },
         _ -> {
-            let parent: u64 = resolved.symbol_parent[member - 1] as u64;
-            transition parent > 0 && parent <= |rside|::MAX_SYMBOLS {
+            let parent: u64 = resolved.symbol_parent[index] as u64;
+            let enclosing: u64 = parent -| 1;
+            transition enclosing < |rside|::MAX_SYMBOLS && parent > 0 {
                 false -> EnclosingArguments { .. },
                 true -> EnclosingArguments {
                         owner: parent,
-                        count: resolved.type_parameters[parent - 1].count as u64
+                        count: resolved.type_parameters[enclosing].count as u64
                     }
             }
         }
@@ -346,23 +348,26 @@ public machine argument_position(
     requires slot < |pside|::MAX_SPECS
 {
     let id: u64 = parameter as u64;
+    let binder: u64 = id -| 1;
     let outer: EnclosingArguments = enclosing_arguments(resolved, specs, slot);
     let member: u64 = specs.template_sym[slot] as u64;
     transition {
-        id == 0 || id > |rside|::MAX_SYMBOLS || id >(resolved.symbol_count as u64) || member == 0 || member > |rside|::MAX_SYMBOLS -> |pside|::MAX_SPEC_ARGS,
-        resolved.symbol_kind[id - 1] != |rside|::KIND_GENERIC_PARAM -> |pside|::MAX_SPEC_ARGS,
+        binder >= |rside|::MAX_SYMBOLS || id == 0 || id >(resolved.symbol_count as u64) || member == 0 || member > |rside|::MAX_SYMBOLS ->
+            |pside|::MAX_SPEC_ARGS,
+        resolved.symbol_kind[binder] != |rside|::KIND_GENERIC_PARAM -> |pside|::MAX_SPEC_ARGS,
         _ -> {
-            let owner: u64 = resolved.symbol_parent[id - 1] as u64;
+            let owner: u64 = resolved.symbol_parent[binder] as u64;
+            let scope: u64 = owner -| 1;
             let base: u64 = match owner == member {
                 true -> outer.count,
                 false -> 0
             };
             transition {
-                owner == 0 || owner > |rside|::MAX_SYMBOLS || (owner != member && owner != outer.owner) -> |pside|::MAX_SPEC_ARGS,
+                scope >= |rside|::MAX_SYMBOLS || owner == 0 || (owner != member && owner != outer.owner) -> |pside|::MAX_SPEC_ARGS,
                 _ -> {
-                    let parameters: |rel|::PageHandleSpan = resolved.type_parameters[owner - 1];
+                    let parameters: |rel|::PageHandleSpan = resolved.type_parameters[scope];
                     let first: u64 = parameters.start.arena_index as u64;
-                    let index: u64 = resolved.symbol_decl_index[id - 1] as u64;
+                    let index: u64 = resolved.symbol_decl_index[binder] as u64;
                     let start: u64 = specs.arg_start[slot] as u64;
                     let count: u64 = specs.arg_count[slot] as u64;
                     let ordinal: u64 = index -| (first -| 1);
