@@ -1,0 +1,9 @@
+machine high_byte(value: u32, count: u8) -> u8
+requires count >= 24, count <= 32
+{
+    (value >> count) as u8
+}
+
+machine main() -> u8 {
+    high_byte(4294967295, 24)
+}
