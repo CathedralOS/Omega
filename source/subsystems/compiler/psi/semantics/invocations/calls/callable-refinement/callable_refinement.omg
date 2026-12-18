@@ -2253,3 +2253,387 @@ public machine retained_obligation_set_insert(
             }
     }
 }
+
+public const REFINEMENT_SLICE_MAX_ENTRIES: u64 = 4294967294u64;
+
+public data RefinementTableHeader [copy] {
+    entry_count: u64;
+    promoted: bool;
+}
+
+public machine refinement_table_header_new(
+) -> RefinementTableHeader {
+    RefinementTableHeader { entry_count: 0u64, promoted: false }
+}
+
+machine zero_u32_refinement_slots(
+    slots: @mutable [u32],
+    i: u64
+)
+    requires i <= slots.length
+    terminates by slots.length - i
+{
+    transition i < slots.length {
+        true -> {
+            slots[i] = 0u32;
+            zero_u32_refinement_slots(slots, i + 1u64)
+        },
+        false -> {}
+    }
+}
+
+machine atom_slice_find_inline(
+    entries: @[IdPair],
+    entry_count: u64,
+    source: u64,
+    position: u64
+) -> u64
+    requires position <= entry_count && entry_count <= entries.length
+    terminates by entry_count - position
+{
+    transition position == entry_count {
+        true -> entry_count,
+        false ->
+            match entries[position].source == source {
+                true -> position,
+                false -> atom_slice_find_inline(entries, entry_count, source, position + 1u64)
+            }
+    }
+}
+
+machine atom_slice_probe_slot(
+    entries: @[IdPair],
+    entry_count: u64,
+    slots: @[u32],
+    source: u64,
+    slot_position: u64,
+    remaining_probes: u64
+) -> u64
+    requires entry_count <= entries.length && slots.length > 0u64 && slot_position < slots.length
+    terminates by remaining_probes
+{
+    transition remaining_probes == 0u64 {
+        true -> slots.length,
+        false -> {
+            let encoded: u64 = slots[slot_position] as u64;
+            match encoded > 0u64 {
+                false -> slot_position,
+                true -> {
+                    let entry_index: u64 = encoded - 1u64;
+                    match entry_index < entry_count && entries[entry_index].source == source {
+                        true -> slot_position,
+                        false -> {
+                            let next_slot: u64 = match slot_position + 1u64 < slots.length {
+                                true -> slot_position + 1u64,
+                                false -> 0u64
+                            };
+                            atom_slice_probe_slot(entries, entry_count, slots, source, next_slot, remaining_probes - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine refinement_place_slot_u32(
+    slots: @mutable [u32],
+    entry_index: u64,
+    slot_position: u64,
+    remaining_probes: u64
+)
+    requires entry_index < REFINEMENT_SLICE_MAX_ENTRIES && slots.length > 0u64 && slot_position < slots.length
+    terminates by remaining_probes
+{
+    transition remaining_probes == 0u64 {
+        true -> {},
+        false ->
+            match slots[slot_position] == 0u32 {
+                true -> {
+                    slots[slot_position] = (entry_index + 1u64) as u32;
+                },
+                false -> {
+                    let next_slot: u64 = match slot_position + 1u64 < slots.length {
+                        true -> slot_position + 1u64,
+                        false -> 0u64
+                    };
+                    refinement_place_slot_u32(slots, entry_index, next_slot, remaining_probes - 1u64)
+                }
+            }
+    }
+}
+
+machine atom_slice_promote_loop(
+    entries: @[IdPair],
+    entry_count: u64,
+    slots: @mutable [u32],
+    entry_index: u64
+)
+    requires entry_index <= entry_count && entry_count <= entries.length && entries.length <= REFINEMENT_SLICE_MAX_ENTRIES && slots.length > 0u64
+    terminates by entry_count - entry_index
+{
+    transition entry_index == entry_count {
+        true -> {},
+        false -> {
+            let start_slot: u64 = hash_u64_id(entries[entry_index].source) % slots.length;
+            refinement_place_slot_u32(slots, entry_index, start_slot, slots.length);
+            atom_slice_promote_loop(entries, entry_count, slots, entry_index + 1u64)
+        }
+    }
+}
+
+public machine atom_correspondence_lookup_slice(
+    header: @RefinementTableHeader,
+    entries: @[IdPair],
+    slots: @[u32],
+    source: u64
+) -> u64 {
+    let count: u64 = header.entry_count;
+    match count > entries.length || entries.length > REFINEMENT_SLICE_MAX_ENTRIES {
+        true -> source,
+        false ->
+            match !header.promoted {
+                true -> {
+                    let found_index: u64 = atom_slice_find_inline(entries, count, source, 0u64);
+                    match found_index < count {
+                        true -> entries[found_index].target,
+                        false -> source
+                    }
+                },
+                false ->
+                    match slots.length == 0u64 {
+                        true -> source,
+                        false -> {
+                            let start_slot: u64 = hash_u64_id(source) % slots.length;
+                            let slot: u64 = atom_slice_probe_slot(entries, count, slots, source, start_slot, slots.length);
+                            match slot < slots.length {
+                                false -> source,
+                                true -> {
+                                    let encoded: u64 = slots[slot] as u64;
+                                    match encoded > 0u64 && encoded - 1u64 < count {
+                                        true -> entries[encoded - 1u64].target,
+                                        false -> source
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+public machine atom_correspondence_insert_consistent_slice(
+    header: @mutable RefinementTableHeader,
+    entries: @mutable [IdPair],
+    slots: @mutable [u32],
+    source: u64,
+    target: u64
+) -> u64 {
+    let count: u64 = header.entry_count;
+    match count > entries.length || entries.length > REFINEMENT_SLICE_MAX_ENTRIES {
+        true -> ERR_BUFFER_OVERFLOW,
+        false ->
+            match !header.promoted {
+                true -> {
+                    let found_index: u64 = atom_slice_find_inline(entries, count, source, 0u64);
+                    match found_index < count {
+                        true ->
+                            match entries[found_index].target == target {
+                                true -> ERR_OK,
+                                false -> ERR_EVIDENCE_AMBIGUOUS
+                            },
+                        false ->
+                            match count < entries.length {
+                                false -> ERR_BUFFER_OVERFLOW,
+                                true -> {
+                                    entries[count] = IdPair { source: source, target: target };
+                                    let next_count: u64 = count + 1u64;
+                                    header.entry_count = next_count;
+                                    match next_count > REFINEMENT_TABLE_INLINE_LIMIT && slots.length >= next_count {
+                                        true -> {
+                                            zero_u32_refinement_slots(slots, 0u64);
+                                            atom_slice_promote_loop(entries, next_count, slots, 0u64);
+                                            header.promoted = true;
+                                        },
+                                        false -> {}
+                                    };
+                                    ERR_OK
+                                }
+                            }
+                    }
+                },
+                false ->
+                    match slots.length == 0u64 {
+                        true -> ERR_BUFFER_OVERFLOW,
+                        false -> {
+                            let start_slot: u64 = hash_u64_id(source) % slots.length;
+                            let slot: u64 = atom_slice_probe_slot(entries, count, slots, source, start_slot, slots.length);
+                            match slot < slots.length {
+                                false -> ERR_BUFFER_OVERFLOW,
+                                true -> {
+                                    let encoded: u64 = slots[slot] as u64;
+                                    match encoded > 0u64 {
+                                        true ->
+                                            match encoded - 1u64 < count && entries[encoded - 1u64].target == target {
+                                                true -> ERR_OK,
+                                                false -> ERR_EVIDENCE_AMBIGUOUS
+                                            },
+                                        false ->
+                                            match count < entries.length {
+                                                false -> ERR_BUFFER_OVERFLOW,
+                                                true -> {
+                                                    entries[count] = IdPair { source: source, target: target };
+                                                    header.entry_count = count + 1u64;
+                                                    slots[slot] = (count + 1u64) as u32;
+                                                    ERR_OK
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+machine retained_slice_probe_slot(
+    entries: @[u64],
+    entry_count: u64,
+    slots: @[u32],
+    obligation_id: u64,
+    slot_position: u64,
+    remaining_probes: u64
+) -> u64
+    requires entry_count <= entries.length && slots.length > 0u64 && slot_position < slots.length
+    terminates by remaining_probes
+{
+    transition remaining_probes == 0u64 {
+        true -> slots.length,
+        false -> {
+            let encoded: u64 = slots[slot_position] as u64;
+            match encoded > 0u64 {
+                false -> slot_position,
+                true -> {
+                    let entry_index: u64 = encoded - 1u64;
+                    match entry_index < entry_count && entries[entry_index] == obligation_id {
+                        true -> slot_position,
+                        false -> {
+                            let next_slot: u64 = match slot_position + 1u64 < slots.length {
+                                true -> slot_position + 1u64,
+                                false -> 0u64
+                            };
+                            retained_slice_probe_slot(entries, entry_count, slots, obligation_id, next_slot, remaining_probes - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine retained_slice_promote_loop(
+    entries: @[u64],
+    entry_count: u64,
+    slots: @mutable [u32],
+    entry_index: u64
+)
+    requires entry_index <= entry_count && entry_count <= entries.length && entries.length <= REFINEMENT_SLICE_MAX_ENTRIES && slots.length > 0u64
+    terminates by entry_count - entry_index
+{
+    transition entry_index == entry_count {
+        true -> {},
+        false -> {
+            let start_slot: u64 = hash_u64_id(entries[entry_index]) % slots.length;
+            refinement_place_slot_u32(slots, entry_index, start_slot, slots.length);
+            retained_slice_promote_loop(entries, entry_count, slots, entry_index + 1u64)
+        }
+    }
+}
+
+public machine retained_obligation_contains_slice(
+    header: @RefinementTableHeader,
+    entries: @[u64],
+    slots: @[u32],
+    obligation_id: u64
+) -> bool {
+    let count: u64 = header.entry_count;
+    match count > entries.length || entries.length > REFINEMENT_SLICE_MAX_ENTRIES {
+        true -> false,
+        false ->
+            match !header.promoted {
+                true -> retained_obligation_scan_inline(entries, count, obligation_id, 0u64),
+                false ->
+                    match slots.length == 0u64 {
+                        true -> false,
+                        false -> {
+                            let start_slot: u64 = hash_u64_id(obligation_id) % slots.length;
+                            let slot: u64 = retained_slice_probe_slot(entries, count, slots, obligation_id, start_slot, slots.length);
+                            slot < slots.length && slots[slot] != 0u32
+                        }
+                    }
+            }
+    }
+}
+
+public machine retained_obligation_insert_slice(
+    header: @mutable RefinementTableHeader,
+    entries: @mutable [u64],
+    slots: @mutable [u32],
+    obligation_id: u64
+) -> bool {
+    let count: u64 = header.entry_count;
+    match count > entries.length || entries.length > REFINEMENT_SLICE_MAX_ENTRIES {
+        true -> false,
+        false ->
+            match !header.promoted {
+                true ->
+                    match retained_obligation_scan_inline(entries, count, obligation_id, 0u64) {
+                        true -> false,
+                        false ->
+                            match count < entries.length {
+                                false -> false,
+                                true -> {
+                                    entries[count] = obligation_id;
+                                    let next_count: u64 = count + 1u64;
+                                    header.entry_count = next_count;
+                                    match next_count > REFINEMENT_TABLE_INLINE_LIMIT && slots.length >= next_count {
+                                        true -> {
+                                            zero_u32_refinement_slots(slots, 0u64);
+                                            retained_slice_promote_loop(entries, next_count, slots, 0u64);
+                                            header.promoted = true;
+                                        },
+                                        false -> {}
+                                    };
+                                    true
+                                }
+                            }
+                    },
+                false ->
+                    match slots.length == 0u64 {
+                        true -> false,
+                        false -> {
+                            let start_slot: u64 = hash_u64_id(obligation_id) % slots.length;
+                            let slot: u64 = retained_slice_probe_slot(entries, count, slots, obligation_id, start_slot, slots.length);
+                            match slot < slots.length {
+                                false -> false,
+                                true ->
+                                    match slots[slot] != 0u32 {
+                                        true -> false,
+                                        false ->
+                                            match count < entries.length {
+                                                false -> false,
+                                                true -> {
+                                                    entries[count] = obligation_id;
+                                                    header.entry_count = count + 1u64;
+                                                    slots[slot] = (count + 1u64) as u32;
+                                                    true
+                                                }
+                                            }
+                                    }
+                            }
+                        }
+                    }
+            }
+    }
+}

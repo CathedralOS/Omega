@@ -71,6 +71,43 @@ public machine calls_lookup_refinement_id(
     |cref|::lookup_mapped_id(@pairs[..], 1u64, query_id)
 }
 
+public machine calls_atom_correspondence_lookup_slice(
+    header: @|cref|::RefinementTableHeader,
+    entries: @[|cref|::IdPair],
+    slots: @[u32],
+    source: u64
+) -> u64 {
+    |cref|::atom_correspondence_lookup_slice(header, entries, slots, source)
+}
+
+public machine calls_atom_correspondence_insert_consistent_slice(
+    header: @mutable |cref|::RefinementTableHeader,
+    entries: @mutable [|cref|::IdPair],
+    slots: @mutable [u32],
+    source: u64,
+    target: u64
+) -> u64 {
+    |cref|::atom_correspondence_insert_consistent_slice(header, entries, slots, source, target)
+}
+
+public machine calls_retained_obligation_contains_slice(
+    header: @|cref|::RefinementTableHeader,
+    entries: @[u64],
+    slots: @[u32],
+    obligation_id: u64
+) -> bool {
+    |cref|::retained_obligation_contains_slice(header, entries, slots, obligation_id)
+}
+
+public machine calls_retained_obligation_insert_slice(
+    header: @mutable |cref|::RefinementTableHeader,
+    entries: @mutable [u64],
+    slots: @mutable [u32],
+    obligation_id: u64
+) -> bool {
+    |cref|::retained_obligation_insert_slice(header, entries, slots, obligation_id)
+}
+
 public machine calls_solver_mix_def_idx(
     def_idx: u64
 ) -> u64 {

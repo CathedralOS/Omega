@@ -453,3 +453,98 @@ public machine test_atom_correspondence_and_retained_obligation_tables()
     require_true(!|cr|::retained_obligation_set_insert(@mutable retained, 7u64));
     require_true(|cr|::retained_obligation_set_insert(@mutable retained, 9999u64));
 }
+
+public machine test_unbounded_refinement_tables_beyond_64_entries()
+    satisfies CallableRefinementTests::run
+    crashes? Trap
+{
+    // 1. Unbounded AtomCorrespondence slice table with 80 entries (> legacy 64 cap)
+    //    and prime-191 u32 slot table pre-dirtied to verify clearing on promotion.
+    mutable atom_hdr: |cr|::RefinementTableHeader = |cr|::refinement_table_header_new();
+    mutable atom_entries: [|cr|::IdPair; 80] = zero_value::<[|cr|::IdPair; 80]>();
+    mutable atom_slots: [u32; 191] = zero_value::<[u32; 191]>();
+    atom_slots[0u64] = 999u32;
+    atom_slots[190u64] = 999u32;
+
+    fill_atoms_slice(@mutable atom_hdr, @mutable atom_entries[..], @mutable atom_slots[..], 0u64, 16u64);
+    require_true(!atom_hdr.promoted && atom_hdr.entry_count == 16u64);
+    fill_atoms_slice(@mutable atom_hdr, @mutable atom_entries[..], @mutable atom_slots[..], 16u64, 80u64);
+    require_true(atom_hdr.promoted && atom_hdr.entry_count == 80u64);
+
+    require_true(|cr|::atom_correspondence_lookup_slice(@atom_hdr, @atom_entries[..], @atom_slots[..], 1u64) == 1001u64);
+    require_true(|cr|::atom_correspondence_lookup_slice(@atom_hdr, @atom_entries[..], @atom_slots[..], 80u64) == 1080u64);
+    require_true(|cr|::atom_correspondence_lookup_slice(@atom_hdr, @atom_entries[..], @atom_slots[..], 999u64) == 999u64);
+
+    // Negative twins: ambiguous target, full buffer overflow, and corrupted header fail closed.
+    require_true(|cr|::atom_correspondence_insert_consistent_slice(@mutable atom_hdr, @mutable atom_entries[..], @mutable atom_slots[..], 80u64, 7777u64) == |cr|::ERR_EVIDENCE_AMBIGUOUS);
+    require_true(|cr|::atom_correspondence_insert_consistent_slice(@mutable atom_hdr, @mutable atom_entries[..], @mutable atom_slots[..], 81u64, 1081u64) == |cr|::ERR_BUFFER_OVERFLOW);
+    mutable bad_hdr: |cr|::RefinementTableHeader = |cr|::RefinementTableHeader { entry_count: 81u64, promoted: true };
+    require_true(|cr|::atom_correspondence_insert_consistent_slice(@mutable bad_hdr, @mutable atom_entries[..], @mutable atom_slots[..], 1u64, 1001u64) == |cr|::ERR_BUFFER_OVERFLOW);
+
+    // 2. Unbounded RetainedObligation slice set with 80 entries (> legacy 64 cap) and dirty prime-191 slots.
+    mutable ret_hdr: |cr|::RefinementTableHeader = |cr|::refinement_table_header_new();
+    mutable ret_entries: [u64; 80] = zero_value::<[u64; 80]>();
+    mutable ret_slots: [u32; 191] = zero_value::<[u32; 191]>();
+    ret_slots[0u64] = 888u32;
+    ret_slots[190u64] = 888u32;
+
+    fill_retained_slice(@mutable ret_hdr, @mutable ret_entries[..], @mutable ret_slots[..], 0u64, 16u64);
+    require_true(!ret_hdr.promoted && ret_hdr.entry_count == 16u64);
+    fill_retained_slice(@mutable ret_hdr, @mutable ret_entries[..], @mutable ret_slots[..], 16u64, 80u64);
+    require_true(ret_hdr.promoted && ret_hdr.entry_count == 80u64);
+
+    require_true(|cr|::retained_obligation_contains_slice(@ret_hdr, @ret_entries[..], @ret_slots[..], 7u64));
+    require_true(|cr|::retained_obligation_contains_slice(@ret_hdr, @ret_entries[..], @ret_slots[..], 560u64));
+    require_true(!|cr|::retained_obligation_contains_slice(@ret_hdr, @ret_entries[..], @ret_slots[..], 9999u64));
+
+    // Negative twins: duplicate rejected, 81st distinct entry fails closed, empty promoted slots fail closed.
+    require_true(!|cr|::retained_obligation_insert_slice(@mutable ret_hdr, @mutable ret_entries[..], @mutable ret_slots[..], 560u64));
+    require_true(!|cr|::retained_obligation_insert_slice(@mutable ret_hdr, @mutable ret_entries[..], @mutable ret_slots[..], 9999u64));
+    let empty_slots: [u32; 0] = [];
+    require_true(!|cr|::retained_obligation_contains_slice(@ret_hdr, @ret_entries[..], @empty_slots[..], 7u64));
+
+    machine fill_atoms_slice(
+        hdr: @mutable |cr|::RefinementTableHeader,
+        entries: @mutable [|cr|::IdPair],
+        slots: @mutable [u32],
+        step: u64,
+        limit: u64
+    )
+        requires step <= limit && limit <= 80u64
+        terminates by limit - step
+        crashes? Trap
+    {
+        transition step == limit {
+            true -> {},
+            false -> {
+                let src: u64 = step + 1u64;
+                let dst: u64 = step + 1001u64;
+                require_true(|cr|::atom_correspondence_insert_consistent_slice(hdr, entries, slots, src, dst) == |cr|::ERR_OK);
+                require_true(|cr|::atom_correspondence_insert_consistent_slice(hdr, entries, slots, src, dst) == |cr|::ERR_OK);
+                fill_atoms_slice(hdr, entries, slots, step + 1u64, limit)
+            }
+        }
+    }
+
+    machine fill_retained_slice(
+        hdr: @mutable |cr|::RefinementTableHeader,
+        entries: @mutable [u64],
+        slots: @mutable [u32],
+        step: u64,
+        limit: u64
+    )
+        requires step <= limit && limit <= 80u64
+        terminates by limit - step
+        crashes? Trap
+    {
+        transition step == limit {
+            true -> {},
+            false -> {
+                let oid: u64 = (step + 1u64) * 7u64;
+                require_true(|cr|::retained_obligation_insert_slice(hdr, entries, slots, oid));
+                require_true(!|cr|::retained_obligation_insert_slice(hdr, entries, slots, oid));
+                fill_retained_slice(hdr, entries, slots, step + 1u64, limit)
+            }
+        }
+    }
+}
