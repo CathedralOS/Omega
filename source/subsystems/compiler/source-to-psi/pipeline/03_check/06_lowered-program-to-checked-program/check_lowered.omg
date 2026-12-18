@@ -742,24 +742,18 @@ machine init_local_states(
     transition offset < count {
         true -> {
             let slot: u64 = local_start + offset;
-            let ty: u32 = program.locals[slot].type_id;
-            let width: u32 = int_type_bit_width(typed, ty);
-            let carrier: |cverdict|::Interval = |branch_bounds|::carrier(width, int_type_is_signed(typed, ty));
+            let width: u32 = int_type_bit_width(typed, program.locals[slot].type_id);
             let effective_width: u32 = match width == 0u32 {
                 true -> 64u32,
                 false -> width
             };
             states.initialized[slot] = program.locals[slot].is_param;
-            // Even without a requires clause an incoming integer ranges
-            // over its declared carrier. Contract and domain bounds can
-            // narrow that range. A local still needs a defining store.
-            states.ranges[slot] = match program.locals[slot].is_param && |tside|::type_kind(@typed.pool, ty) == |tside|::TY_KIND_INT {
-                true -> carrier,
-                false -> |cverdict|::Interval { .. }
-            };
+            states.ranges[slot] = |cverdict|::Interval { .. };
             match program.locals[slot].entry_range {
                 |lpir|::EntryRange::Unrestricted -> {},
                 |lpir|::EntryRange::Bounded { minimum, maximum } -> {
+                    let ty: u32 = program.locals[slot].type_id;
+                    let carrier: |cverdict|::Interval = |branch_bounds|::carrier(width, int_type_is_signed(typed, ty));
                     let range: |cverdict|::Interval = |cverdict|::Interval { known: true, minimum: minimum, maximum: maximum };
                     let is_slice: bool = |tside|::type_kind(@typed.pool, |tside|::reference_carrier(@typed.pool, ty)) == |tside|::TY_KIND_SLICE;
                     let is_bool: bool = |tside|::type_kind(@typed.pool, ty) == |tside|::TY_KIND_BOOL;
@@ -798,6 +792,8 @@ machine init_local_states(
                     match dom_sym > 0u32 && dom_slot < program.domain_bounds.length {
                         true -> {
                             let dom: |lpir|::DomainBounds = program.domain_bounds[dom_slot];
+                            let ty: u32 = program.locals[slot].type_id;
+                            let carrier: |cverdict|::Interval = |branch_bounds|::carrier(width, int_type_is_signed(typed, ty));
                             match dom.carrier == ty && carrier.known {
                                 true ->
                                     match dom.interval {
@@ -5092,7 +5088,14 @@ machine check_index_bounds(
                 true -> {
                     let index_slot: u64 = (index_val - 1u32) as u64;
                     let representable: bool = length.minimum >= 0 && length.minimum <= 18446744073709551615i128;
-                    let bounded: bool = representable && |integer_bounds|::within_extent(verdict.ranges[index_slot], length.minimum as u64);
+                    // A narrower interval is evidence at this use. If none
+                    // was learned, the declared carrier can still fit in the
+                    // collection. Keep that fallback out of the fact table.
+                    let index: |cverdict|::Interval = match verdict.ranges[index_slot].known {
+                        true -> verdict.ranges[index_slot],
+                        false -> |branch_bounds|::operand(program, typed, verdict, index_val).range
+                    };
+                    let bounded: bool = representable && |integer_bounds|::within_extent(index, length.minimum as u64);
                     // Retain the exact operands when arithmetic proves a
                     // relation to the live length beyond its static minimum.
                     let relative: bool = representable && !bounded && length.minimum >= 1i128 && index_proved_below_length(
@@ -5118,7 +5121,6 @@ machine check_index_bounds(
                     match {
                         !in_bounds && !guarded -> {
                             let first: bool = |cverdict|::is_ok(verdict);
-                            let index: |cverdict|::Interval = verdict.ranges[index_slot];
                             |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS, machine_idx, block_idx, inst_id, index_val);
                             match {
                                 !first || length.minimum != length.maximum || length.minimum < 0 || length.minimum > 18446744073709551615i128 -> {},
