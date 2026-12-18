@@ -166,40 +166,50 @@ public machine select_case_member(
     }
 }
 
-// Mirrors `is_owned_literal` iteratively with cycle-safe visited tracking and zero heap allocation.
+// Mirrors `is_owned_literal` using a 64-node stack wrapper over `is_owned_literal_tree_with_scratch`.
 public machine is_owned_literal_tree(
     nodes: @[ValueNode],
     children: @[u32],
     root: u32
 ) -> bool {
-    let cap: u64 = match nodes.length <= 64u64 {
-        true -> nodes.length,
-        _ -> 64u64
-    };
+    mutable stack: [u32; 64];
+    mutable visited: [u8; 64];
+    is_owned_literal_tree_with_scratch(nodes, children, root, @mutable stack[..], @mutable visited[..])
+}
+
+// Mirrors `is_owned_literal` iteratively with cycle-safe visited tracking and caller-supplied
+// `stack` and `visited` scratch slices (`nodes.length <= 1048576`, `visited.length >= nodes.length`),
+// failing closed on empty/oversized/undersized scratch or stack overflow.
+public machine is_owned_literal_tree_with_scratch(
+    nodes: @[ValueNode],
+    children: @[u32],
+    root: u32,
+    stack: @mutable [u32],
+    visited: @mutable [u8]
+) -> bool {
     let r_idx: u64 = root as u64;
-    match r_idx >= cap {
+    match nodes.length > 1048576u64 || stack.length == 0u64 || stack.length > 1048576u64 || visited.length < nodes.length || r_idx >= nodes.length {
         true -> false,
         _ -> {
-            mutable stack: [u32; 64];
-            mutable visited: [u8; 64];
-            zero_u8(@mutable visited[..], 0u64);
+            zero_u8(visited, 0u64, nodes.length);
             stack[0u64] = root;
-            walk(nodes, cap, children, @mutable stack[..], 1u64, @mutable visited[..], cap)
+            walk(nodes, children, stack, 1u64, visited, nodes.length)
         }
     }
 
     machine zero_u8(
         buf: @mutable [u8],
-        idx: u64
+        idx: u64,
+        len: u64
     )
-        requires buf.length == 64u64 && idx <= 64u64
-        terminates by 64u64 - idx
+        requires len <= buf.length && idx <= len
+        terminates by len - idx
     {
-        match idx >= 64u64 {
+        match idx >= len {
             true -> {},
             _ -> {
                 buf[idx] = 0u8;
-                zero_u8(buf, idx + 1u64)
+                zero_u8(buf, idx + 1u64, len)
             }
         }
     }
@@ -212,14 +222,14 @@ public machine is_owned_literal_tree(
         stack: @mutable [u32],
         sp: u64
     ) -> u64
-        requires start <= children.length && count <= children.length - start && idx <= count && stack.length == 64u64 && sp <= 64u64
+        requires start <= children.length && count <= children.length - start && idx <= count && stack.length <= 1048576u64 && sp <= stack.length
         terminates by count - idx
     {
         match idx >= count {
             true -> sp,
             _ ->
-                match sp >= 64u64 {
-                    true -> 65u64,
+                match sp >= stack.length {
+                    true -> stack.length + 1u64,
                     _ -> {
                         stack[sp] = children[start + idx];
                         push_children(children, start, count, idx + 1u64, stack, sp + 1u64)
@@ -230,33 +240,36 @@ public machine is_owned_literal_tree(
 
     machine walk(
         nodes: @[ValueNode],
-        cap: u64,
         children: @[u32],
         stack: @mutable [u32],
         sp: u64,
         visited: @mutable [u8],
         rem_unvisited: u64
     ) -> bool
-        requires cap <= nodes.length && cap <= 64u64 && stack.length == 64u64 && sp <= 64u64 && visited.length == 64u64 && rem_unvisited <= 64u64
-        terminates by 65u64 * rem_unvisited + sp
+        requires nodes.length <= 1048576u64
+            && stack.length <= 1048576u64
+            && sp <= stack.length
+            && nodes.length <= visited.length
+            && rem_unvisited <= nodes.length
+        terminates by 1048577u64 * rem_unvisited + sp
     {
         match sp == 0u64 {
             true -> true,
             _ -> {
                 let top: u64 = sp - 1u64;
                 let nid: u64 = stack[top] as u64;
-                match nid >= cap {
+                match nid >= nodes.length {
                     true -> false,
                     _ -> {
                         let node: ValueNode = nodes[nid];
                         match node.kind == VAL_INT_OR_BOOL {
-                            true -> walk(nodes, cap, children, stack, top, visited, rem_unvisited),
+                            true -> walk(nodes, children, stack, top, visited, rem_unvisited),
                             _ ->
                                 match node.kind == VAL_STRUCT_OR_CASE || node.kind == VAL_ARRAY {
                                     false -> false,
                                     _ ->
                                         match visited[nid] != 0u8 {
-                                            true -> walk(nodes, cap, children, stack, top, visited, rem_unvisited),
+                                            true -> walk(nodes, children, stack, top, visited, rem_unvisited),
                                             _ ->
                                                 match rem_unvisited == 0u64 {
                                                     true -> false,
@@ -269,8 +282,8 @@ public machine is_owned_literal_tree(
                                                             false -> false,
                                                             _ -> {
                                                                 let next_sp: u64 = push_children(children, start, count, 0u64, stack, top);
-                                                                match next_sp <= 64u64 && 65u64 * next_rem + next_sp < 65u64 * rem_unvisited + sp {
-                                                                    true -> walk(nodes, cap, children, stack, next_sp, visited, next_rem),
+                                                                match next_sp <= stack.length && 1048577u64 * next_rem + next_sp < 1048577u64 * rem_unvisited + sp {
+                                                                    true -> walk(nodes, children, stack, next_sp, visited, next_rem),
                                                                     _ -> false
                                                                 }
                                                             }
