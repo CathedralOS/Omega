@@ -2,6 +2,7 @@
 
 use source_selection.omg as sel;
 use storage.omg as stg;
+use symbol_table_entrypoints.omg as ste;
 
 public data HierarchySelectionBufs {
     rows: |stg|::SymbolRowsTable;
@@ -137,4 +138,107 @@ public machine test_source_selection_and_toolchain_identities(
     // Negative twin: mutating a backing prefix entry invalidates prefix retention.
     bufs.candidate.files[1u64].content_hash = 9999u64;
     require_true(!|sel|::source_map_retains_prefix(@bufs.backing, @bufs.candidate));
+}
+
+public machine test_source_selection_slices_exceed_legacy_cap_and_fail_closed(
+    bufs: @mutable HierarchySelectionBufs
+)
+    satisfies HierarchySelectionTests::run
+    crashes? Trap
+{
+    |sel|::source_map_init(@mutable bufs.backing, |sel|::SEL_ALL);
+
+    // 80 backing files and 96 candidate files (> legacy SRC_MAX_FILES = 64 cap).
+    mutable back_meta: |sel|::SourceMapSliceMeta = |ste|::symt_source_map_slice_meta_init(|sel|::SEL_ALL);
+    mutable back_files: [|sel|::SourceFileRow; 80];
+    mutable back_flags: [bool; 0] = [];
+    fill_files(@mutable back_meta, @mutable back_files[..], @mutable back_flags[..], 0u64, 80u64);
+    require_true(back_meta.file_len == 80u64 && back_meta.flag_len == 0u64);
+    require_true(|ste|::symt_source_selection_includes_slice(|sel|::SEL_ALL, @back_flags[..], 0u64, 79u32));
+
+    mutable cand_meta: |sel|::SourceMapSliceMeta = |ste|::symt_source_map_slice_meta_init(|sel|::SEL_EXPLICIT);
+    mutable cand_files: [|sel|::SourceFileRow; 96];
+    mutable cand_flags: [bool; 96];
+    fill_files(@mutable cand_meta, @mutable cand_files[..], @mutable cand_flags[..], 0u64, 96u64);
+    require_true(cand_meta.file_len == 96u64 && cand_meta.flag_len == 96u64);
+    require_true(|ste|::symt_source_map_retains_prefix_slices(@back_files[..], back_meta.file_len, @cand_files[..], cand_meta.file_len));
+
+    // Even indices are ORIGIN_TOOLCHAIN and multiples of 4 are selected -> 24 selected toolchain entries (0, 4, ..., 92).
+    mutable out_tc: [|sel|::SelectedToolchainEntry; 32];
+    let tc_res: |sel|::ToolchainBuildSliceResult = |ste|::symt_build_selected_toolchain_identities_slices(
+        @cand_files[..],
+        cand_meta.file_len,
+        cand_meta.selection_kind,
+        @cand_flags[..],
+        cand_meta.flag_len,
+        @mutable out_tc[..]
+    );
+    require_true(tc_res.ok && tc_res.len == 24u64);
+    require_true(out_tc[0u64].source_id == 0u32 && out_tc[23u64].source_id == 92u32 && out_tc[23u64].digest_tag == 9200u64);
+
+    // Negative twin: undersized output buffer (23 < 24) fails closed with ok == false instead of silently truncating.
+    let short_tc: |sel|::ToolchainBuildSliceResult = |ste|::symt_build_selected_toolchain_identities_slices(
+        @cand_files[..],
+        cand_meta.file_len,
+        cand_meta.selection_kind,
+        @cand_flags[..],
+        cand_meta.flag_len,
+        @mutable out_tc[..23u64]
+    );
+    require_true(!short_tc.ok && short_tc.len == 23u64);
+
+    // Negative twin: undersized explicit flags slice refuses push atomically without mutating file_len.
+    mutable short_meta: |sel|::SourceMapSliceMeta = |ste|::symt_source_map_slice_meta_init(|sel|::SEL_EXPLICIT);
+    mutable short_files: [|sel|::SourceFileRow; 4];
+    mutable short_flags: [bool; 1];
+    require_true(|ste|::symt_source_map_push_file_slices(
+        @mutable short_meta,
+        @mutable short_files[..],
+        @mutable short_flags[..],
+        |sel|::ORIGIN_TOOLCHAIN,
+        1u64,
+        2u64,
+        true
+    ));
+    require_true(!|ste|::symt_source_map_push_file_slices(
+        @mutable short_meta,
+        @mutable short_files[..],
+        @mutable short_flags[..],
+        |sel|::ORIGIN_TOOLCHAIN,
+        3u64,
+        4u64,
+        true
+    ));
+    require_true(short_meta.file_len == 1u64 && short_meta.flag_len == 1u64);
+
+    // Negative twins: over-length slices and mutating file 79 (> legacy 64 cap) fail closed.
+    require_true(!|ste|::symt_source_selection_includes_slice(|sel|::SEL_EXPLICIT, @cand_flags[..], 97u64, 0u32));
+    require_true(!|ste|::symt_source_map_retains_prefix_slices(@back_files[..], 81u64, @cand_files[..], 96u64));
+    cand_files[79u64].content_hash = 123456789u64;
+    require_true(!|ste|::symt_source_map_retains_prefix_slices(@back_files[..], back_meta.file_len, @cand_files[..], cand_meta.file_len));
+
+    machine fill_files(
+        m: @mutable |sel|::SourceMapSliceMeta,
+        fs: @mutable [|sel|::SourceFileRow],
+        fl: @mutable [bool],
+        step: u64,
+        limit: u64
+    )
+        requires step <= limit && limit <= 96u64
+        terminates by limit - step
+        crashes? Trap
+    {
+        match step < limit {
+            false -> {},
+            true -> {
+                let origin: u8 = match (step & 1u64) == 0u64 {
+                    true -> |sel|::ORIGIN_TOOLCHAIN,
+                    false -> |sel|::ORIGIN_USER
+                };
+                let selected: bool = (step & 3u64) == 0u64;
+                require_true(|ste|::symt_source_map_push_file_slices(m, fs, fl, origin, step * 100u64, step * 1000u64 + 7u64, selected));
+                fill_files(m, fs, fl, step + 1u64, limit)
+            }
+        }
+    }
 }
