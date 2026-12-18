@@ -101,15 +101,17 @@ pub fn capture_source_publication(
             }
         }
         if sites.len() > 1 {
-            sites.sort_unstable_by_key(|row| row.0);
+            if !sites.is_sorted_by_key(|row| row.0) {
+                sites.sort_unstable_by_key(|row| row.0);
+            }
             // A conditional or case dispatch may repeat one edge within that same
             // source operation. Reusing it at another ordinal remains an error.
             sites.dedup();
         }
-        if byte_literals.len() > 1 {
+        if byte_literals.len() > 1 && !byte_literals.is_sorted_by_key(|row| row.operation) {
             byte_literals.sort_unstable_by_key(|row| row.operation);
         }
-        if call_targets.len() > 1 {
+        if call_targets.len() > 1 && !call_targets.is_sorted_by_key(|row| row.0) {
             call_targets.sort_unstable_by_key(|row| row.0);
         }
         functions.push(NativeFunctionPublication {
@@ -209,7 +211,9 @@ pub(crate) fn verify_source_publication(
                     _ => return Err("source operation has no publication occurrence"),
                 }
                 if edges.len() > 1 {
-                    edges.sort_unstable();
+                    if !edges.is_sorted() {
+                        edges.sort_unstable();
+                    }
                     edges.dedup();
                 }
                 for edge in &edges {

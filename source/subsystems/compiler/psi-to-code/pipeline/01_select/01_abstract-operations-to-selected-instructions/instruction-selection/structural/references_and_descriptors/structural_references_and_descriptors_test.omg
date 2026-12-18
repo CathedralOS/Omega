@@ -7,6 +7,14 @@ public trait StructuralReferencesAndDescriptorsTests {
         crashes? Trap;
 }
 
+public data StructuralReferencesAndDescriptorsTestFn = machine() crashes? Trap;
+
+public machine run_structural_references_and_descriptors_test<const Test: StructuralReferencesAndDescriptorsTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine assert_true(
     cond: bool
 )

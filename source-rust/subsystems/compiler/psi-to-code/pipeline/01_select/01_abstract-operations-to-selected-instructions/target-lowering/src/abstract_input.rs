@@ -271,7 +271,9 @@ fn retain_obligation_origins(
                         operation_blocks
                             .extend(block.operations.iter().map(|op| (op.id, block.id)));
                     }
-                    operation_blocks.sort_unstable();
+                    if operation_blocks.len() > 1 && !operation_blocks.is_sorted() {
+                        operation_blocks.sort_unstable();
+                    }
                     indexed_machine = Some(fact.machine);
                 }
                 let index = operation_blocks
@@ -426,7 +428,9 @@ fn product_obligation_census(
             }
         }
     }
-    owners.sort_unstable();
+    if owners.len() > 1 && !owners.is_sorted() {
+        owners.sort_unstable();
+    }
     // Measurement output only; never feeds a compiler decision.
     let mut kinds: Vec<(&'static str, [usize; 3])> = Vec::new();
     for fact in facts {
@@ -584,9 +588,15 @@ fn source_checked_obligation_facts(
                 }
             }
         }
-        window_sites.sort_unstable();
-        whole_reps.sort_unstable_by_key(|(key, _)| *key);
-        receiving_nodes.sort_unstable_by_key(|(key, _)| *key);
+        if window_sites.len() > 1 && !window_sites.is_sorted() {
+            window_sites.sort_unstable();
+        }
+        if whole_reps.len() > 1 && !whole_reps.is_sorted_by_key(|(key, _)| *key) {
+            whole_reps.sort_unstable_by_key(|(key, _)| *key);
+        }
+        if receiving_nodes.len() > 1 && !receiving_nodes.is_sorted_by_key(|(key, _)| *key) {
+            receiving_nodes.sort_unstable_by_key(|(key, _)| *key);
+        }
 
         let mut coordinates = ObligationCoordinateSet::default();
         let mut facts = Vec::new();

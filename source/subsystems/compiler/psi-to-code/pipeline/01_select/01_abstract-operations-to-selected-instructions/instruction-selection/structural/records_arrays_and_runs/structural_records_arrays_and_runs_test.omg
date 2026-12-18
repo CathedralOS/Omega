@@ -7,6 +7,14 @@ public trait StructuralRecordsArraysAndRunsTests {
         crashes? Trap;
 }
 
+public data StructuralRecordsArraysAndRunsTestFn = machine() crashes? Trap;
+
+public machine run_structural_records_arrays_and_runs_test<const Test: StructuralRecordsArraysAndRunsTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine assert_true(
     cond: bool
 )

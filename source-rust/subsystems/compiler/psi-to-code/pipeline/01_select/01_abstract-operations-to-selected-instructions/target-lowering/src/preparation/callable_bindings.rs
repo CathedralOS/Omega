@@ -91,7 +91,11 @@ fn checked_boundary_bodies(
             });
         }
     }
-    checked_bodies.sort_unstable();
-    checked_bodies.dedup();
+    if checked_bodies.len() > 1 {
+        if !checked_bodies.is_sorted() {
+            checked_bodies.sort_unstable();
+        }
+        checked_bodies.dedup();
+    }
     Ok(checked_bodies)
 }

@@ -1339,9 +1339,9 @@ public machine emit_scalar_reference(
                         0u64,
                         work_is_empty
                     );
-                    match cr.status != RD_OK || tail.index_start > tail.index_end || tail.index_end > indices.length {
-                        true -> RdVregResult { status: RD_ERR_INVALID, vreg: 0u32 },
-                        false -> scale_range_loop(st, insts, scaled_cache, indices, tail.index_start, tail.index_end, cr.pointer_vreg, work_is_empty)
+                    match cr.status == RD_OK && tail.index_start <= tail.index_end && tail.index_end <= indices.length {
+                        false -> RdVregResult { status: RD_ERR_INVALID, vreg: 0u32 },
+                        true -> scale_range_loop(st, insts, scaled_cache, indices, tail.index_start, tail.index_end, cr.pointer_vreg, work_is_empty)
                     }
                 },
                 false -> RdVregResult { status: RD_OK, vreg: pointer }
@@ -1358,24 +1358,24 @@ public machine emit_scalar_reference(
                 true -> slots[slots.length - 1u64].index_end,
                 false -> 0u64
             };
-            transition home_r.status != RD_OK || byte_off_u64 > 4294967287u64 {
-                true -> RdPairVregResult {
+            transition home_r.status == RD_OK && byte_off_u64 <= 4294967287u64 {
+                false -> RdPairVregResult {
                         status: RD_ERR_INVALID,
                         has_value: false,
                         first: 0u32,
                         second: 0u32
                     },
-                false -> {
+                true -> {
                     let off32: u32 = byte_off_u64 as u32;
                     let disp_r: RdDisplacedResult = emit_displaced_pointer(st, insts, off_cache, home_r.vreg, off32, 16u32, work_is_empty);
-                    transition disp_r.status != RD_OK || disp_r.displacement > 4294967287u32 {
-                        true -> RdPairVregResult {
+                    transition disp_r.status == RD_OK && disp_r.displacement <= 4294967287u32 {
+                        false -> RdPairVregResult {
                                 status: RD_ERR_INVALID,
                                 has_value: false,
                                 first: 0u32,
                                 second: 0u32
                             },
-                        false -> {
+                        true -> {
                             let f0: u8 = emit_footprint(st, fps, place, off32, 8u32, indices, tr_s, tr_e, |rd|::FootprintWriteKind::None, 0u64);
                             let addr: RdVregResult = emit_load64(st, insts, disp_r.pointer_vreg, disp_r.displacement);
                             let f1: u8 = emit_footprint(st, fps, place, off32 + 8u32, 8u32, indices, tr_s, tr_e, |rd|::FootprintWriteKind::None, 0u64);

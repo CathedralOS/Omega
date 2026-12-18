@@ -4,5 +4,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "interrupt_installation_guards" };
-    _ = builder.tests.group::<|tests|::InterruptInstallationGuardsTests::run>();
+    _ = builder.tests.group::<|tests|::InterruptInstallationGuardsTests::run, |tests|::run_interrupt_installation_guards_test>();
 }

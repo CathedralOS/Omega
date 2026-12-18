@@ -10,6 +10,15 @@ public trait ObservationsAndReferencesTests {
         reaches none;
 }
 
+public data ObservationsAndReferencesTestFn = machine() crashes? Trap reaches none;
+
+public machine run_observations_and_references_test<const Test: ObservationsAndReferencesTestFn>()
+    crashes? Trap
+    reaches none
+{
+    Test();
+}
+
 machine require_true(
     cond: bool
 )

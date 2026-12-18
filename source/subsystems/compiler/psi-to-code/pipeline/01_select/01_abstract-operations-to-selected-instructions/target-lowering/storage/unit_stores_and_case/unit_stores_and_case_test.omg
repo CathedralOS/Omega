@@ -8,6 +8,15 @@ public trait UnitStoresAndCaseTests {
         reaches none;
 }
 
+public data UnitStoresAndCaseTestFn = machine() crashes? Trap reaches none;
+
+public machine run_unit_stores_and_case_test<const Test: UnitStoresAndCaseTestFn>()
+    crashes? Trap
+    reaches none
+{
+    Test();
+}
+
 machine require_true(
     cond: bool
 )

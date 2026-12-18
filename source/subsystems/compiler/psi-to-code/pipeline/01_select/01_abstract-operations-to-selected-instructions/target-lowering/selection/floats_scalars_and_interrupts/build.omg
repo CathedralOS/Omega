@@ -4,5 +4,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "target_lowering_floats_scalars_and_interrupts" };
-    _ = builder.tests.group::<|fsitest|::FloatsScalarsAndInterruptsTests::run>();
+    _ = builder.tests.group::<|fsitest|::FloatsScalarsAndInterruptsTests::run, |fsitest|::run_floats_scalars_and_interrupts_test>();
 }

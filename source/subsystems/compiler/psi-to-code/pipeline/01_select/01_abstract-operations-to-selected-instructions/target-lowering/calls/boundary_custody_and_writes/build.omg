@@ -4,5 +4,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "target_lowering_boundary_custody_and_writes" };
-    _ = builder.tests.group::<|bcwtest|::BoundaryCustodyAndWritesTests::run>();
+    _ = builder.tests.group::<|bcwtest|::BoundaryCustodyAndWritesTests::run, |bcwtest|::run_boundary_custody_and_writes_test>();
 }

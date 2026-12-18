@@ -2882,9 +2882,9 @@ machine validate_pairs_inner_loop(
                         true -> IgStatus::Custody,
                         false -> {
                             let right: IgGuardEntrySpec = entries[cp.entry_index];
-                            match !right.has_arrival || right.simultaneous_start > simultaneous_pool.length || right.simultaneous_len > simultaneous_pool.length - right.simultaneous_start {
-                                true -> IgStatus::Custody,
-                                false -> {
+                            match right.has_arrival && right.simultaneous_start <= simultaneous_pool.length && right.simultaneous_len <= simultaneous_pool.length - right.simultaneous_start {
+                                false -> IgStatus::Custody,
+                                true -> {
                                     let r_end: u64 = right.simultaneous_start + right.simultaneous_len;
                                     let r_sorted: bool = slice_strictly_increasing_loop(
                                         simultaneous_pool,
@@ -2928,9 +2928,9 @@ machine validate_pairs_inner_loop(
                                                         layout
                                                     ),
                                                 false ->
-                                                    match left.gate_byte_offset > 4294967291u32 || right.gate_byte_offset > 4294967291u32 {
-                                                        true -> IgStatus::Custody,
-                                                        false -> {
+                                                    match left.gate_byte_offset <= 4294967291u32 && right.gate_byte_offset <= 4294967291u32 {
+                                                        false -> IgStatus::Custody,
+                                                        true -> {
                                                             let l_ist: IgRegResult = emit_load(
                                                                 st,
                                                                 insts,

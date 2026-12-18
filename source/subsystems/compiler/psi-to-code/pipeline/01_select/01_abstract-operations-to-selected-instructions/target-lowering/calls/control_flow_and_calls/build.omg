@@ -4,5 +4,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "target_lowering_control_flow_and_calls" };
-    _ = builder.tests.group::<|cfctest|::ControlFlowAndCallsTests::run>();
+    _ = builder.tests.group::<|cfctest|::ControlFlowAndCallsTests::run, |cfctest|::run_control_flow_and_calls_test>();
 }

@@ -4,5 +4,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "structural_records_arrays_and_runs" };
-    _ = builder.tests.group::<|tests|::StructuralRecordsArraysAndRunsTests::run>();
+    _ = builder.tests.group::<|tests|::StructuralRecordsArraysAndRunsTests::run, |tests|::run_structural_records_arrays_and_runs_test>();
 }

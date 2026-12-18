@@ -8,6 +8,15 @@ public trait FloatsScalarsAndInterruptsTests {
         reaches none;
 }
 
+public data FloatsScalarsAndInterruptsTestFn = machine() crashes? Trap reaches none;
+
+public machine run_floats_scalars_and_interrupts_test<const Test: FloatsScalarsAndInterruptsTestFn>()
+    crashes? Trap
+    reaches none
+{
+    Test();
+}
+
 machine require_true(
     cond: bool
 )

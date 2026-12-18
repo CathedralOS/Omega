@@ -9,6 +9,14 @@ public trait AccessLifecyclesTests {
         crashes? Trap;
 }
 
+public data AccessLifecyclesTestFn = machine() crashes? Trap;
+
+public machine run_access_lifecycles_test<const Test: AccessLifecyclesTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine assert_true(
     cond: bool
 )

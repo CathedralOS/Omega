@@ -4,5 +4,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "structural_references_and_descriptors" };
-    _ = builder.tests.group::<|tests|::StructuralReferencesAndDescriptorsTests::run>();
+    _ = builder.tests.group::<|tests|::StructuralReferencesAndDescriptorsTests::run, |tests|::run_structural_references_and_descriptors_test>();
 }
