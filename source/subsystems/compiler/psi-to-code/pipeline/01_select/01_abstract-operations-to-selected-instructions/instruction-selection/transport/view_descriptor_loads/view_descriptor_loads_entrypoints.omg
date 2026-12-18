@@ -23,6 +23,41 @@ public machine view_descriptor_loads_select_hoisted_float_constants_with_order(
     |fch|::select_hoisted_float_constants_with_order(candidates, budget, order_scratch, actions_out)
 }
 
+public machine view_descriptor_loads_compute_loop_fp_liveness_and_peaks_with_scratch(
+    blocks: @[|vdl|::BlockEdges],
+    succ_pool: @[u64],
+    in_loop: @[bool],
+    loop_blocks: @[|fch|::LoopBlockLivenessInfo],
+    instructions: @[|fch|::LoopFpInst],
+    param_mask_by_block: @mutable [u64],
+    live_in: @mutable [u64],
+    live_out: @mutable [u64]
+) -> |fch|::PeakFpLiveness
+    requires
+    blocks.length == in_loop.length
+    requires
+    blocks.length == live_in.length
+    requires
+    blocks.length == live_out.length
+    requires
+    blocks.length <= param_mask_by_block.length
+    requires loop_blocks.length <= 18446744073709551613u64
+{
+    |fch|::compute_loop_fp_liveness_and_peaks_with_scratch(blocks, succ_pool, in_loop, loop_blocks, instructions, param_mask_by_block, live_in, live_out)
+}
+
+public machine view_descriptor_loads_select_hoisted_float_constants_with_scratch(
+    candidates: @[|fch|::FloatConstCandidate],
+    budget: u64,
+    visited: @mutable [bool],
+    actions_out: @mutable [|fch|::FloatHoistAction]
+) -> u64
+    requires candidates.length <= visited.length
+    requires candidates.length <= actions_out.length
+{
+    |fch|::select_hoisted_float_constants_with_scratch(candidates, budget, visited, actions_out)
+}
+
 public machine view_descriptor_loads_is_descriptor_function_immutable(
     place_id: u32,
     has_local_slot: bool,
