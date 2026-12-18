@@ -5,6 +5,14 @@ public trait ProviderCustodyTests {
         crashes? Trap;
 }
 
+public data ProviderCustodyTestFn = machine() crashes? Trap;
+
+public machine run_provider_custody_test<const Test: ProviderCustodyTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine assert_true(
     cond: bool
 )

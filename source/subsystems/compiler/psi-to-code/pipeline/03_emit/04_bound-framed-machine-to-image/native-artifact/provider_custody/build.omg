@@ -4,5 +4,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "native_artifact_provider_custody" };
-    _ = builder.tests.group::<|pctest|::ProviderCustodyTests::run>();
+    _ = builder.tests.group::<|pctest|::ProviderCustodyTests::run, |pctest|::run_provider_custody_test>();
 }
