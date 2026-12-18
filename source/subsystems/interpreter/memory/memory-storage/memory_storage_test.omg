@@ -2374,3 +2374,105 @@ public machine test_retained_tracker_unbounded_slices()
     assert_true(!|mse|::retained_insert_frame_array_in_slices(@mutable header, @mutable frame_arrays[..], 40u64, 939u64));
     assert_true(!|mse|::retained_insert_frame_array_in_slices(@mutable header, @mutable frame_arrays[..], 41u64, 940u64));
 }
+
+machine publish_48_bindings_loop(
+    header: @mutable |sab|::ScalarArrayBindingHeader,
+    rows: @mutable [|sab|::PackedBindingRow],
+    index: u64
+)
+    requires index <= 48u64
+    crashes? Trap
+    terminates by 48u64 - index
+{
+    transition index < 48u64 {
+        false -> {},
+        true -> {
+            assert_true(|mse|::sab_publish_packed_slice(header, rows, 100u64 + index, 500u64 + index, 3u64) == |sab|::SAB_OK);
+            publish_48_bindings_loop(header, rows, index + 1u64)
+        }
+    }
+}
+
+machine remove_16_bindings_loop(
+    header: @mutable |sab|::ScalarArrayBindingHeader,
+    rows: @mutable [|sab|::PackedBindingRow],
+    index: u64
+)
+    requires index <= 16u64
+    crashes? Trap
+    terminates by 16u64 - index
+{
+    transition index < 16u64 {
+        false -> {},
+        true -> {
+            assert_true(|mse|::sab_remove_slice(header, rows, 100u64 + index));
+            remove_16_bindings_loop(header, rows, index + 1u64)
+        }
+    }
+}
+
+machine fill_indices_100_loop(
+    indices: @mutable [u64],
+    index: u64
+)
+    requires indices.length == 100u64 && index <= 100u64
+    terminates by 100u64 - index
+{
+    transition index < 100u64 {
+        false -> {},
+        true -> {
+            // Reverse order to prove order-independence.
+            indices[index] = 99u64 - index;
+            fill_indices_100_loop(indices, index + 1u64)
+        }
+    }
+}
+
+public machine test_scalar_array_bindings_unbounded_slices_48_and_coverage_100()
+    satisfies InterpreterMemoryStorageTests::run
+    crashes? Trap
+{
+    // 1. 48 packed bindings (> legacy 32 cap), each reserving 3 + 1 = 4 cells -> 192 live/peak cells.
+    mutable hdr: |sab|::ScalarArrayBindingHeader = |sab|::new_binding_header(256u64);
+    mutable rows: [|sab|::PackedBindingRow; 48] = zero_value::<[|sab|::PackedBindingRow; 48]>();
+    publish_48_bindings_loop(@mutable hdr, @mutable rows[..], 0u64);
+    assert_true(hdr.row_count == 48u64 && hdr.live_count == 48u64 && hdr.live_cells == 192u64 && hdr.peak_live_cells == 192u64);
+
+    // Negative twin: 49th publish fails closed with SAB_ERR_STORAGE_LIMIT on a 48-row slice.
+    assert_true(|mse|::sab_publish_packed_slice(@mutable hdr, @mutable rows[..], 999u64, 1u64, 1u64) == |sab|::SAB_ERR_STORAGE_LIMIT);
+
+    let hit47: |sab|::BindingLookupOutcome = |mse|::sab_get_live_slice(@hdr, @rows[..], 147u64);
+    assert_true(hit47.found && hit47.live && hit47.payload_token == 547u64 && hit47.cell_count == 3u64);
+
+    // Retire slots 100..115 (16 retired); retain 4 of them during collection -> 12 dropped, 36 kept (144 live cells).
+    remove_16_bindings_loop(@mutable hdr, @mutable rows[..], 0u64);
+    assert_true(hdr.row_count == 48u64 && hdr.live_count == 32u64 && |sab|::sab_has_retired_header(@hdr));
+    assert_true(!|mse|::sab_get_live_slice(@hdr, @rows[..], 100u64).found);
+    assert_true(|sab|::sab_retains_retired_slice(@hdr, @rows[..], 100u64));
+
+    let retained: [u64; 4] = [100u64, 105u64, 110u64, 115u64];
+    let dropped: u64 = |mse|::sab_collect_retired_slice(@mutable hdr, @mutable rows[..], @retained[..]);
+    assert_true(dropped == 12u64 && hdr.row_count == 36u64 && hdr.live_count == 32u64 && hdr.live_cells == 144u64 && hdr.peak_live_cells == 192u64);
+    assert_true(|sab|::sab_retains_retired_slice(@hdr, @rows[..], 105u64));
+    assert_true(!|sab|::sab_retains_retired_slice(@hdr, @rows[..], 101u64));
+    assert_true(|mse|::sab_get_live_slice(@hdr, @rows[..], 147u64).found);
+
+    // 2. Multi-word coverage check for 100 elements (> legacy 64-bit cap).
+    mutable indices100: [u64; 100] = zero_value::<[u64; 100]>();
+    fill_indices_100_loop(@mutable indices100[..], 0u64);
+    mutable seen_words: [u64; 2] = zero_value::<[u64; 2]>();
+    assert_true(|mse|::array_init_children_covered_with_scratch(@indices100[..], 100u64, @mutable seen_words[..]) == |sab|::SAB_OK);
+
+    // Negative twin: missing one element (duplicate 0 replacing 99) -> SAB_ERR_NOT_COVERED.
+    indices100[0u64] = 0u64;
+    assert_true(|mse|::array_init_children_covered_with_scratch(@indices100[..], 100u64, @mutable seen_words[..]) == |sab|::SAB_ERR_NOT_COVERED);
+
+    // Negative twin: out-of-range element 100 -> SAB_ERR_MALFORMED.
+    indices100[0u64] = 100u64;
+    assert_true(|mse|::array_init_children_covered_with_scratch(@indices100[..], 100u64, @mutable seen_words[..]) == |sab|::SAB_ERR_MALFORMED);
+
+    // Negative twin: undersized 1-word bitset for 100 elements -> SAB_ERR_MALFORMED.
+    indices100[0u64] = 99u64;
+    mutable narrow_words: [u64; 1] = zero_value::<[u64; 1]>();
+    assert_true(|mse|::array_init_children_covered_with_scratch(@indices100[..], 100u64, @mutable narrow_words[..]) == |sab|::SAB_ERR_MALFORMED);
+}
