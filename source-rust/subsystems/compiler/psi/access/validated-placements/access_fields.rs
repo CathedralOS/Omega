@@ -168,7 +168,11 @@ impl AccessFields {
                         .iter()
                         .map(|&(identity, field_name)| (field_name, identity))
                         .collect();
-                presentation_identities.sort_unstable_by(|left, right| left.0.cmp(right.0));
+                if presentation_identities.len() > 1
+                    && !presentation_identities.is_sorted_by_key(|&(name, _)| name)
+                {
+                    presentation_identities.sort_unstable_by(|left, right| left.0.cmp(right.0));
+                }
                 for pair in presentation_identities.windows(2) {
                     let (prior_name, prior_id) = pair[0];
                     let (next_name, next_id) = pair[1];

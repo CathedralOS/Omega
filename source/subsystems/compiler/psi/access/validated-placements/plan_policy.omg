@@ -259,9 +259,9 @@ public machine logical_extent_covers_effect(
                                         _ -> {
                                             transition fragments.length == 1u64 {
                                                 true -> {
-                                                    let f: |af|::LogicalFieldFragment = fragments[0];
-                                                    f.width_bits > 0u64 && f.layout_bit_offset == effect_start_bits && f.source_bit_offset == 0u64
-                                                        && f.width_bits == total_bits
+                                                    let single_fragment: |af|::LogicalFieldFragment = fragments[0];
+                                                    single_fragment.width_bits > 0u64 && single_fragment.layout_bit_offset == effect_start_bits
+                                                        && single_fragment.source_bit_offset == 0u64 && single_fragment.width_bits == total_bits
                                                 },
                                                 _ -> {
                                                     transition covers_sorted_linear(fragments, effect_start_bits, effect_end_bits, 0u64, 0u64) {
@@ -289,28 +289,35 @@ public machine logical_extent_covers_effect(
 
     // O(F) zero-allocation fast path when fragments are already in ascending layout and source order.
     machine covers_sorted_linear(
-        frags: @[|af|::LogicalFieldFragment],
-        next_layout: u64,
-        end_layout: u64,
-        next_source: u64,
-        idx: u64
+        fragment_list: @[|af|::LogicalFieldFragment],
+        next_layout_bit: u64,
+        end_layout_bit: u64,
+        next_source_bit: u64,
+        fragment_index: u64
     ) -> bool
-        requires idx <= frags.length
+        requires fragment_index <= fragment_list.length
         reaches none
-        terminates by frags.length - idx
+        terminates by fragment_list.length - fragment_index
     {
-        transition idx < frags.length {
-            false -> (next_layout == end_layout),
+        transition fragment_index < fragment_list.length {
+            false -> (next_layout_bit == end_layout_bit),
             true -> {
-                let f: |af|::LogicalFieldFragment = frags[idx];
-                transition f.layout_bit_offset == next_layout && f.source_bit_offset == next_source && f.width_bits > 0u64 && f.width_bits <= LOCAL_U64_MAX - next_layout
-                        && f.width_bits <= LOCAL_U64_MAX - next_source {
+                let fragment: |af|::LogicalFieldFragment = fragment_list[fragment_index];
+                transition fragment.layout_bit_offset == next_layout_bit && fragment.source_bit_offset == next_source_bit && fragment.width_bits > 0u64
+                        && fragment.width_bits <= LOCAL_U64_MAX - next_layout_bit && fragment.width_bits <= LOCAL_U64_MAX - next_source_bit {
                     false -> false,
                     true -> {
-                        let next_l: u64 = next_layout + f.width_bits;
-                        transition next_l <= end_layout {
+                        let advanced_layout_bit: u64 = next_layout_bit + fragment.width_bits;
+                        transition advanced_layout_bit <= end_layout_bit {
                             false -> false,
-                            true -> covers_sorted_linear(frags, next_l, end_layout, next_source + f.width_bits, idx + 1u64)
+                            true ->
+                                covers_sorted_linear(
+                                    fragment_list,
+                                    advanced_layout_bit,
+                                    end_layout_bit,
+                                    next_source_bit + fragment.width_bits,
+                                    fragment_index + 1u64
+                                )
                         }
                     }
                 }
@@ -319,41 +326,41 @@ public machine logical_extent_covers_effect(
     }
 
     machine bytes_to_bits(
-        n: u64
+        byte_count: u64
     ) -> u64
-        requires n <= LOCAL_MAX_BYTE_FOR_BITS
+        requires byte_count <= LOCAL_MAX_BYTE_FOR_BITS
         reaches none
     {
-        n * 8u64
+        byte_count * 8u64
     }
 
     machine covers_layout(
-        frags: @[|af|::LogicalFieldFragment],
+        fragment_list: @[|af|::LogicalFieldFragment],
         next_bit: u64,
         end_bit: u64,
-        matched: u64
+        matched_count: u64
     ) -> bool
-        requires matched <= frags.length
+        requires matched_count <= fragment_list.length
         reaches none
-        terminates by frags.length - matched
+        terminates by fragment_list.length - matched_count
     {
-        transition matched < frags.length {
+        transition matched_count < fragment_list.length {
             false -> (next_bit == end_bit),
             true -> {
-                let idx: u64 = find_by_layout(frags, next_bit, 0u64);
-                transition idx < frags.length {
+                let fragment_index: u64 = find_by_layout(fragment_list, next_bit, 0u64);
+                transition fragment_index < fragment_list.length {
                     false -> false,
                     true -> {
-                        let f: |af|::LogicalFieldFragment = frags[idx];
-                        let f_off: u64 = f.layout_bit_offset;
-                        let f_w: u64 = f.width_bits;
-                        transition f_w > 0u64 && f_w <= LOCAL_U64_MAX - f_off {
+                        let fragment: |af|::LogicalFieldFragment = fragment_list[fragment_index];
+                        let fragment_offset: u64 = fragment.layout_bit_offset;
+                        let fragment_width: u64 = fragment.width_bits;
+                        transition fragment_width > 0u64 && fragment_width <= LOCAL_U64_MAX - fragment_offset {
                             false -> false,
                             true -> {
-                                let next: u64 = f_off + f_w;
-                                transition next <= end_bit {
+                                let advanced_bit: u64 = fragment_offset + fragment_width;
+                                transition advanced_bit <= end_bit {
                                     false -> false,
-                                    true -> covers_layout(frags, next, end_bit, matched + 1u64)
+                                    true -> covers_layout(fragment_list, advanced_bit, end_bit, matched_count + 1u64)
                                 }
                             }
                         }
@@ -364,48 +371,48 @@ public machine logical_extent_covers_effect(
     }
 
     machine find_by_layout(
-        frags: @[|af|::LogicalFieldFragment],
-        target: u64,
-        idx: u64
+        fragment_list: @[|af|::LogicalFieldFragment],
+        target_bit_offset: u64,
+        fragment_index: u64
     ) -> u64
-        requires idx <= frags.length
+        requires fragment_index <= fragment_list.length
         reaches none
-        terminates by frags.length - idx
+        terminates by fragment_list.length - fragment_index
     {
-        transition idx < frags.length {
-            false -> frags.length,
+        transition fragment_index < fragment_list.length {
+            false -> fragment_list.length,
             true -> {
-                transition frags[idx].layout_bit_offset == target {
-                    true -> idx,
-                    _ -> find_by_layout(frags, target, idx + 1u64)
+                transition fragment_list[fragment_index].layout_bit_offset == target_bit_offset {
+                    true -> fragment_index,
+                    _ -> find_by_layout(fragment_list, target_bit_offset, fragment_index + 1u64)
                 }
             }
         }
     }
 
     machine covers_source(
-        frags: @[|af|::LogicalFieldFragment],
+        fragment_list: @[|af|::LogicalFieldFragment],
         next_bit: u64,
         total_bits: u64,
-        matched: u64
+        matched_count: u64
     ) -> bool
-        requires matched <= frags.length
+        requires matched_count <= fragment_list.length
         reaches none
-        terminates by frags.length - matched
+        terminates by fragment_list.length - matched_count
     {
-        transition matched < frags.length {
+        transition matched_count < fragment_list.length {
             false -> (next_bit == total_bits),
             true -> {
-                let idx: u64 = find_by_source(frags, next_bit, 0u64);
-                transition idx < frags.length {
+                let fragment_index: u64 = find_by_source(fragment_list, next_bit, 0u64);
+                transition fragment_index < fragment_list.length {
                     false -> false,
                     true -> {
-                        let f: |af|::LogicalFieldFragment = frags[idx];
-                        let f_src: u64 = f.source_bit_offset;
-                        let f_w: u64 = f.width_bits;
-                        transition f_w > 0u64 && f_w <= LOCAL_U64_MAX - f_src {
+                        let fragment: |af|::LogicalFieldFragment = fragment_list[fragment_index];
+                        let source_offset: u64 = fragment.source_bit_offset;
+                        let fragment_width: u64 = fragment.width_bits;
+                        transition fragment_width > 0u64 && fragment_width <= LOCAL_U64_MAX - source_offset {
                             false -> false,
-                            true -> covers_source(frags, f_src + f_w, total_bits, matched + 1u64)
+                            true -> covers_source(fragment_list, source_offset + fragment_width, total_bits, matched_count + 1u64)
                         }
                     }
                 }
@@ -414,20 +421,20 @@ public machine logical_extent_covers_effect(
     }
 
     machine find_by_source(
-        frags: @[|af|::LogicalFieldFragment],
-        target: u64,
-        idx: u64
+        fragment_list: @[|af|::LogicalFieldFragment],
+        target_bit_offset: u64,
+        fragment_index: u64
     ) -> u64
-        requires idx <= frags.length
+        requires fragment_index <= fragment_list.length
         reaches none
-        terminates by frags.length - idx
+        terminates by fragment_list.length - fragment_index
     {
-        transition idx < frags.length {
-            false -> frags.length,
+        transition fragment_index < fragment_list.length {
+            false -> fragment_list.length,
             true -> {
-                transition frags[idx].source_bit_offset == target {
-                    true -> idx,
-                    _ -> find_by_source(frags, target, idx + 1u64)
+                transition fragment_list[fragment_index].source_bit_offset == target_bit_offset {
+                    true -> fragment_index,
+                    _ -> find_by_source(fragment_list, target_bit_offset, fragment_index + 1u64)
                 }
             }
         }
@@ -453,19 +460,19 @@ public machine validate_unit_exclusivity(
     transition scan.status != |af|::ADM_OK {
         true -> scan.status,
         _ -> {
-            let dest_status: u8 = match scan.has_destructive {
+            let destructive_status: u8 = match scan.has_destructive {
                 true -> check_destructive_descriptors(descriptors, all_fragments, regions, 0u64),
                 false -> |af|::ADM_OK
             };
-            transition dest_status != |af|::ADM_OK {
-                true -> dest_status,
+            transition destructive_status != |af|::ADM_OK {
+                true -> destructive_status,
                 _ -> {
-                    let atom_status: u8 = match scan.atomic_count > 1u64 {
+                    let atomic_status: u8 = match scan.atomic_count > 1u64 {
                         true -> check_atomic_units(descriptors, 0u64),
                         false -> |af|::ADM_OK
                     };
-                    transition atom_status != |af|::ADM_OK {
-                        true -> atom_status,
+                    transition atomic_status != |af|::ADM_OK {
+                        true -> atomic_status,
                         _ -> {
                             transition regions.length == 0u64 {
                                 true -> |af|::ADM_OK,
@@ -479,84 +486,88 @@ public machine validate_unit_exclusivity(
     }
 
     machine descriptor_covers_effect(
-        desc: |af|::FieldAccessDescriptor,
-        all_frags: @[|af|::LogicalFieldFragment]
+        descriptor: |af|::FieldAccessDescriptor,
+        fragment_pool: @[|af|::LogicalFieldFragment]
     ) -> bool
         reaches none
     {
-        transition desc.fragment_start <= all_frags.length && desc.fragment_count <= all_frags.length - desc.fragment_start {
+        transition descriptor.fragment_start <= fragment_pool.length && descriptor.fragment_count <= fragment_pool.length - descriptor.fragment_start {
             false -> false,
-            true -> logical_extent_covers_effect(@all_frags[desc.fragment_start..desc.fragment_start + desc.fragment_count], desc.effect_footprint)
+            true ->
+                logical_extent_covers_effect(
+                    @fragment_pool[descriptor.fragment_start..descriptor.fragment_start + descriptor.fragment_count],
+                    descriptor.effect_footprint
+                )
         }
     }
 
     machine check_external_writes(
-        descs: @[|af|::FieldAccessDescriptor],
-        all_frags: @[|af|::LogicalFieldFragment],
+        descriptor_list: @[|af|::FieldAccessDescriptor],
+        fragment_pool: @[|af|::LogicalFieldFragment],
         descriptor_index: u64,
         has_destructive: bool,
         atomic_count: u64
     ) -> ExternalWriteScan
-        requires descriptor_index <= descs.length && atomic_count <= descriptor_index
+        requires descriptor_index <= descriptor_list.length && atomic_count <= descriptor_index
         reaches none
-        terminates by descs.length - descriptor_index
+        terminates by descriptor_list.length - descriptor_index
     {
-        transition descriptor_index < descs.length {
+        transition descriptor_index < descriptor_list.length {
             false -> ExternalWriteScan {
                     status: |af|::ADM_OK,
                     has_destructive: has_destructive,
                     atomic_count: atomic_count
                 },
             true -> {
-                let d: |af|::FieldAccessDescriptor = descs[descriptor_index];
-                let next_has_destructive: bool = has_destructive || d.permissions.take;
-                let next_atomic_count: u64 = match d.observation == |af|::OBS_ATOMIC {
+                let descriptor: |af|::FieldAccessDescriptor = descriptor_list[descriptor_index];
+                let next_has_destructive: bool = has_destructive || descriptor.permissions.take;
+                let next_atomic_count: u64 = match descriptor.observation == |af|::OBS_ATOMIC {
                     true -> atomic_count + 1u64,
                     false -> atomic_count
                 };
-                transition d.observation == |af|::OBS_EXTERNAL && d.permissions.write {
+                transition descriptor.observation == |af|::OBS_EXTERNAL && descriptor.permissions.write {
                     true -> {
-                        transition descriptor_covers_effect(d, all_frags) {
+                        transition descriptor_covers_effect(descriptor, fragment_pool) {
                             false ->
                                 ExternalWriteScan {
                                     status: |af|::ADM_PARTIAL_EXTERNAL_WRITE,
                                     has_destructive: next_has_destructive,
                                     atomic_count: next_atomic_count
                                 },
-                            true -> check_external_writes(descs, all_frags, descriptor_index + 1u64, next_has_destructive, next_atomic_count)
+                            true -> check_external_writes(descriptor_list, fragment_pool, descriptor_index + 1u64, next_has_destructive, next_atomic_count)
                         }
                     },
-                    _ -> check_external_writes(descs, all_frags, descriptor_index + 1u64, next_has_destructive, next_atomic_count)
+                    _ -> check_external_writes(descriptor_list, fragment_pool, descriptor_index + 1u64, next_has_destructive, next_atomic_count)
                 }
             }
         }
     }
 
     machine check_destructive_descriptors(
-        descs: @[|af|::FieldAccessDescriptor],
-        all_frags: @[|af|::LogicalFieldFragment],
-        regs: @[|af|::FieldRegion],
-        idx: u64
+        descriptor_list: @[|af|::FieldAccessDescriptor],
+        fragment_pool: @[|af|::LogicalFieldFragment],
+        region_list: @[|af|::FieldRegion],
+        descriptor_index: u64
     ) -> u8
-        requires idx <= descs.length
+        requires descriptor_index <= descriptor_list.length
         reaches none
-        terminates by descs.length - idx
+        terminates by descriptor_list.length - descriptor_index
     {
-        transition idx < descs.length {
+        transition descriptor_index < descriptor_list.length {
             false -> |af|::ADM_OK,
             true -> {
-                let d: |af|::FieldAccessDescriptor = descs[idx];
-                transition d.permissions.take {
-                    false -> check_destructive_descriptors(descs, all_frags, regs, idx + 1u64),
+                let descriptor: |af|::FieldAccessDescriptor = descriptor_list[descriptor_index];
+                transition descriptor.permissions.take {
+                    false -> check_destructive_descriptors(descriptor_list, fragment_pool, region_list, descriptor_index + 1u64),
                     true -> {
-                        transition descriptor_covers_effect(d, all_frags) {
+                        transition descriptor_covers_effect(descriptor, fragment_pool) {
                             false -> |af|::ADM_PARTIAL_DESTRUCTIVE_TAKE,
                             true -> {
-                                let overlaps_desc: bool = any_other_desc_overlaps(descs, d.key, d.effect_footprint, 0u64);
-                                let overlaps_reg: bool = any_region_overlaps(regs, d.effect_footprint, 0u64);
-                                transition overlaps_desc || overlaps_reg {
+                                let overlaps_descriptor: bool = any_other_desc_overlaps(descriptor_list, descriptor.key, descriptor.effect_footprint, 0u64);
+                                let overlaps_region: bool = any_region_overlaps(region_list, descriptor.effect_footprint, 0u64);
+                                transition overlaps_descriptor || overlaps_region {
                                     true -> |af|::ADM_DESTRUCTIVE_OVERLAP,
-                                    _ -> check_destructive_descriptors(descs, all_frags, regs, idx + 1u64)
+                                    _ -> check_destructive_descriptors(descriptor_list, fragment_pool, region_list, descriptor_index + 1u64)
                                 }
                             }
                         }
@@ -567,110 +578,110 @@ public machine validate_unit_exclusivity(
     }
 
     machine any_other_desc_overlaps(
-        descs: @[|af|::FieldAccessDescriptor],
+        descriptor_list: @[|af|::FieldAccessDescriptor],
         skip_key: |af|::AccessFieldKey,
-        fp: |af|::ByteFootprint,
-        idx: u64
+        target_footprint: |af|::ByteFootprint,
+        descriptor_index: u64
     ) -> bool
-        requires idx <= descs.length
+        requires descriptor_index <= descriptor_list.length
         reaches none
-        terminates by descs.length - idx
+        terminates by descriptor_list.length - descriptor_index
     {
-        transition idx < descs.length {
+        transition descriptor_index < descriptor_list.length {
             false -> false,
             true -> {
-                let c: |af|::FieldAccessDescriptor = descs[idx];
-                transition !|af|::access_field_key_equals(c.key, skip_key) && |af|::footprint_overlaps(c.effect_footprint, fp) {
+                let candidate: |af|::FieldAccessDescriptor = descriptor_list[descriptor_index];
+                transition !|af|::access_field_key_equals(candidate.key, skip_key) && |af|::footprint_overlaps(candidate.effect_footprint, target_footprint) {
                     true -> true,
-                    _ -> any_other_desc_overlaps(descs, skip_key, fp, idx + 1u64)
+                    _ -> any_other_desc_overlaps(descriptor_list, skip_key, target_footprint, descriptor_index + 1u64)
                 }
             }
         }
     }
 
     machine any_desc_overlaps(
-        descs: @[|af|::FieldAccessDescriptor],
-        fp: |af|::ByteFootprint,
-        idx: u64
+        descriptor_list: @[|af|::FieldAccessDescriptor],
+        target_footprint: |af|::ByteFootprint,
+        descriptor_index: u64
     ) -> bool
-        requires idx <= descs.length
+        requires descriptor_index <= descriptor_list.length
         reaches none
-        terminates by descs.length - idx
+        terminates by descriptor_list.length - descriptor_index
     {
-        transition idx < descs.length {
+        transition descriptor_index < descriptor_list.length {
             false -> false,
             true -> {
-                transition |af|::footprint_overlaps(descs[idx].effect_footprint, fp) {
+                transition |af|::footprint_overlaps(descriptor_list[descriptor_index].effect_footprint, target_footprint) {
                     true -> true,
-                    _ -> any_desc_overlaps(descs, fp, idx + 1u64)
+                    _ -> any_desc_overlaps(descriptor_list, target_footprint, descriptor_index + 1u64)
                 }
             }
         }
     }
 
     machine any_region_overlaps(
-        regs: @[|af|::FieldRegion],
-        fp: |af|::ByteFootprint,
-        idx: u64
+        region_list: @[|af|::FieldRegion],
+        target_footprint: |af|::ByteFootprint,
+        region_index: u64
     ) -> bool
-        requires idx <= regs.length
+        requires region_index <= region_list.length
         reaches none
-        terminates by regs.length - idx
+        terminates by region_list.length - region_index
     {
-        transition idx < regs.length {
+        transition region_index < region_list.length {
             false -> false,
             true -> {
-                let r: |af|::FieldRegion = regs[idx];
-                let rfp: |af|::ByteFootprint = |af|::ByteFootprint { start: r.byte_offset, length_bytes: r.byte_length };
-                transition |af|::footprint_overlaps(rfp, fp) {
+                let region: |af|::FieldRegion = region_list[region_index];
+                let region_footprint: |af|::ByteFootprint = |af|::ByteFootprint { start: region.byte_offset, length_bytes: region.byte_length };
+                transition |af|::footprint_overlaps(region_footprint, target_footprint) {
                     true -> true,
-                    _ -> any_region_overlaps(regs, fp, idx + 1u64)
+                    _ -> any_region_overlaps(region_list, target_footprint, region_index + 1u64)
                 }
             }
         }
     }
 
     machine any_other_region_overlaps(
-        regs: @[|af|::FieldRegion],
+        region_list: @[|af|::FieldRegion],
         skip_key: |af|::AccessFieldKey,
-        fp: |af|::ByteFootprint,
-        idx: u64
+        target_footprint: |af|::ByteFootprint,
+        region_index: u64
     ) -> bool
-        requires idx <= regs.length
+        requires region_index <= region_list.length
         reaches none
-        terminates by regs.length - idx
+        terminates by region_list.length - region_index
     {
-        transition idx < regs.length {
+        transition region_index < region_list.length {
             false -> false,
             true -> {
-                let r: |af|::FieldRegion = regs[idx];
-                let rfp: |af|::ByteFootprint = |af|::ByteFootprint { start: r.byte_offset, length_bytes: r.byte_length };
-                transition !|af|::access_field_key_equals(r.key, skip_key) && |af|::footprint_overlaps(rfp, fp) {
+                let region: |af|::FieldRegion = region_list[region_index];
+                let region_footprint: |af|::ByteFootprint = |af|::ByteFootprint { start: region.byte_offset, length_bytes: region.byte_length };
+                transition !|af|::access_field_key_equals(region.key, skip_key) && |af|::footprint_overlaps(region_footprint, target_footprint) {
                     true -> true,
-                    _ -> any_other_region_overlaps(regs, skip_key, fp, idx + 1u64)
+                    _ -> any_other_region_overlaps(region_list, skip_key, target_footprint, region_index + 1u64)
                 }
             }
         }
     }
 
     machine check_atomic_units(
-        descs: @[|af|::FieldAccessDescriptor],
-        idx: u64
+        descriptor_list: @[|af|::FieldAccessDescriptor],
+        left_index: u64
     ) -> u8
-        requires idx <= descs.length
+        requires left_index <= descriptor_list.length
         reaches none
-        terminates by descs.length - idx
+        terminates by descriptor_list.length - left_index
     {
-        transition idx < descs.length {
+        transition left_index < descriptor_list.length {
             false -> |af|::ADM_OK,
             true -> {
-                let left: |af|::FieldAccessDescriptor = descs[idx];
-                transition left.observation == |af|::OBS_ATOMIC {
-                    false -> check_atomic_units(descs, idx + 1u64),
+                let left_descriptor: |af|::FieldAccessDescriptor = descriptor_list[left_index];
+                transition left_descriptor.observation == |af|::OBS_ATOMIC {
+                    false -> check_atomic_units(descriptor_list, left_index + 1u64),
                     true -> {
-                        transition has_atomic_conflict(descs, left.effect_footprint, idx + 1u64) {
+                        transition has_atomic_conflict(descriptor_list, left_descriptor.effect_footprint, left_index + 1u64) {
                             true -> |af|::ADM_ATOMIC_MIXED_WIDTH_OVERLAP,
-                            false -> check_atomic_units(descs, idx + 1u64)
+                            false -> check_atomic_units(descriptor_list, left_index + 1u64)
                         }
                     }
                 }
@@ -679,51 +690,56 @@ public machine validate_unit_exclusivity(
     }
 
     machine has_atomic_conflict(
-        descs: @[|af|::FieldAccessDescriptor],
-        left_fp: |af|::ByteFootprint,
-        j: u64
+        descriptor_list: @[|af|::FieldAccessDescriptor],
+        left_footprint: |af|::ByteFootprint,
+        right_index: u64
     ) -> bool
-        requires j <= descs.length
+        requires right_index <= descriptor_list.length
         reaches none
-        terminates by descs.length - j
+        terminates by descriptor_list.length - right_index
     {
-        transition j < descs.length {
+        transition right_index < descriptor_list.length {
             false -> false,
             true -> {
-                let right: |af|::FieldAccessDescriptor = descs[j];
-                let conflicts: bool = right.observation == |af|::OBS_ATOMIC && |af|::footprint_overlaps(left_fp, right.effect_footprint) && !|af|::footprint_equals(
-                    left_fp,
-                    right.effect_footprint
-                );
+                let right_descriptor: |af|::FieldAccessDescriptor = descriptor_list[right_index];
+                let conflicts: bool = right_descriptor.observation == |af|::OBS_ATOMIC && |af|::footprint_overlaps(
+                    left_footprint,
+                    right_descriptor.effect_footprint
+                ) && !|af|::footprint_equals(left_footprint, right_descriptor.effect_footprint);
                 transition conflicts {
                     true -> true,
-                    _ -> has_atomic_conflict(descs, left_fp, j + 1u64)
+                    _ -> has_atomic_conflict(descriptor_list, left_footprint, right_index + 1u64)
                 }
             }
         }
     }
 
     machine check_destructive_regions(
-        descs: @[|af|::FieldAccessDescriptor],
-        regs: @[|af|::FieldRegion],
-        idx: u64
+        descriptor_list: @[|af|::FieldAccessDescriptor],
+        region_list: @[|af|::FieldRegion],
+        region_index: u64
     ) -> u8
-        requires idx <= regs.length
+        requires region_index <= region_list.length
         reaches none
-        terminates by regs.length - idx
+        terminates by region_list.length - region_index
     {
-        transition idx < regs.length {
+        transition region_index < region_list.length {
             false -> |af|::ADM_OK,
             true -> {
-                let r: |af|::FieldRegion = regs[idx];
-                transition r.permissions.take {
-                    false -> check_destructive_regions(descs, regs, idx + 1u64),
+                let region: |af|::FieldRegion = region_list[region_index];
+                transition region.permissions.take {
+                    false -> check_destructive_regions(descriptor_list, region_list, region_index + 1u64),
                     true -> {
-                        let rfp: |af|::ByteFootprint = |af|::ByteFootprint { start: r.byte_offset, length_bytes: r.byte_length };
-                        let overlaps: bool = any_desc_overlaps(descs, rfp, 0u64) || any_other_region_overlaps(regs, r.key, rfp, 0u64);
+                        let region_footprint: |af|::ByteFootprint = |af|::ByteFootprint { start: region.byte_offset, length_bytes: region.byte_length };
+                        let overlaps: bool = any_desc_overlaps(descriptor_list, region_footprint, 0u64) || any_other_region_overlaps(
+                            region_list,
+                            region.key,
+                            region_footprint,
+                            0u64
+                        );
                         transition overlaps {
                             true -> |af|::ADM_DESTRUCTIVE_OVERLAP,
-                            _ -> check_destructive_regions(descs, regs, idx + 1u64)
+                            _ -> check_destructive_regions(descriptor_list, region_list, region_index + 1u64)
                         }
                     }
                 }
@@ -738,94 +754,94 @@ public machine encode_field_access_bytes(
 ) -> EncodedFieldAccess
     reaches none
 {
-    mutable buf: [u8; 32];
-    zero_32(@mutable buf[..], 0u64);
+    mutable encoded_bytes: [u8; 32];
+    zero_32(@mutable encoded_bytes[..], 0u64);
     transition {
         spec.kind == |af|::FIELD_ACCESS_INACCESSIBLE -> {
-            buf[0] = 0u8;
-            EncodedFieldAccess { len: 1u64, bytes: buf }
+            encoded_bytes[0] = 0u8;
+            EncodedFieldAccess { len: 1u64, bytes: encoded_bytes }
         },
         spec.kind == |af|::FIELD_ACCESS_STABLE -> {
-            buf[0] = 1u8;
-            put_le_u64(@mutable buf[..], 1u64, spec.transfer_width_bits as u64);
-            buf[9] = |af|::stable_reads_flag(spec.permissions);
-            buf[10] = |af|::stable_writes_flag(spec.permissions);
-            buf[11] = spec.exposure;
-            EncodedFieldAccess { len: 12u64, bytes: buf }
+            encoded_bytes[0] = 1u8;
+            put_le_u64(@mutable encoded_bytes[..], 1u64, spec.transfer_width_bits as u64);
+            encoded_bytes[9] = |af|::stable_reads_flag(spec.permissions);
+            encoded_bytes[10] = |af|::stable_writes_flag(spec.permissions);
+            encoded_bytes[11] = spec.exposure;
+            EncodedFieldAccess { len: 12u64, bytes: encoded_bytes }
         },
         spec.kind == |af|::FIELD_ACCESS_EXTERNAL -> {
-            buf[0] = 2u8;
-            put_le_u64(@mutable buf[..], 1u64, spec.transfer_width_bits as u64);
-            buf[9] = spec.external_read;
-            buf[10] = match spec.external_write {
+            encoded_bytes[0] = 2u8;
+            put_le_u64(@mutable encoded_bytes[..], 1u64, spec.transfer_width_bits as u64);
+            encoded_bytes[9] = spec.external_read;
+            encoded_bytes[10] = match spec.external_write {
                 true -> 1u8,
                 false -> 0u8
             };
-            buf[11] = spec.exposure;
-            EncodedFieldAccess { len: 12u64, bytes: buf }
+            encoded_bytes[11] = spec.exposure;
+            EncodedFieldAccess { len: 12u64, bytes: encoded_bytes }
         },
         spec.kind == |af|::FIELD_ACCESS_ATOMIC -> {
-            buf[0] = 3u8;
-            put_le_u64(@mutable buf[..], 1u64, spec.transfer_width_bits as u64);
-            write_atomic_bits(@mutable buf[..], spec.permissions.atomic_mask, 0u64);
-            buf[21] = spec.exposure;
-            EncodedFieldAccess { len: 22u64, bytes: buf }
+            encoded_bytes[0] = 3u8;
+            put_le_u64(@mutable encoded_bytes[..], 1u64, spec.transfer_width_bits as u64);
+            write_atomic_bits(@mutable encoded_bytes[..], spec.permissions.atomic_mask, 0u64);
+            encoded_bytes[21] = spec.exposure;
+            EncodedFieldAccess { len: 22u64, bytes: encoded_bytes }
         },
         _ -> {
-            buf[0] = 5u8;
-            put_le_u64(@mutable buf[..], 1u64, spec.byte_length);
-            put_le_u64(@mutable buf[..], 9u64, spec.byte_alignment);
-            put_le_u64(@mutable buf[..], 17u64, spec.transfer_width_bits as u64);
-            buf[25] = spec.observation;
-            buf[26] = match spec.permissions.read {
+            encoded_bytes[0] = 5u8;
+            put_le_u64(@mutable encoded_bytes[..], 1u64, spec.byte_length);
+            put_le_u64(@mutable encoded_bytes[..], 9u64, spec.byte_alignment);
+            put_le_u64(@mutable encoded_bytes[..], 17u64, spec.transfer_width_bits as u64);
+            encoded_bytes[25] = spec.observation;
+            encoded_bytes[26] = match spec.permissions.read {
                 true -> 1u8,
                 false -> 0u8
             };
-            buf[27] = match spec.permissions.take {
+            encoded_bytes[27] = match spec.permissions.take {
                 true -> 1u8,
                 false -> 0u8
             };
-            buf[28] = |af|::stable_writes_flag(spec.permissions);
-            buf[29] = spec.exposure;
-            EncodedFieldAccess { len: 30u64, bytes: buf }
+            encoded_bytes[28] = |af|::stable_writes_flag(spec.permissions);
+            encoded_bytes[29] = spec.exposure;
+            EncodedFieldAccess { len: 30u64, bytes: encoded_bytes }
         }
     }
 
     machine zero_32(
-        b: @mutable [u8],
-        idx: u64
+        buffer: @mutable [u8],
+        byte_index: u64
     )
-        requires idx <= 32u64, b.length == 32u64
+        requires byte_index <= 32u64, buffer.length == 32u64
         reaches none
-        terminates by 32u64 - idx
+        terminates by 32u64 - byte_index
     {
-        transition idx < 32u64 {
+        transition byte_index < 32u64 {
             true -> {
-                b[idx] = 0u8;
-                zero_32(b, idx + 1u64)
+                buffer[byte_index] = 0u8;
+                zero_32(buffer, byte_index + 1u64)
             },
             _ -> {}
         }
     }
 
     machine write_atomic_bits(
-        b: @mutable [u8],
-        mask: u16,
-        idx: u64
+        buffer: @mutable [u8],
+        atomic_mask: u16,
+        bit_index: u64
     )
-        requires idx <= 12u64, b.length == 32u64
+        requires bit_index <= 12u64, buffer.length == 32u64
         reaches none
-        terminates by 12u64 - idx
+        terminates by 12u64 - bit_index
     {
-        transition idx < 12u64 {
+        transition bit_index < 12u64 {
             true -> {
-                let shift: u16 = idx as u16;
-                let bit: u16 = 1u16 << shift;
-                b[9u64 + idx] = match (mask & bit) != 0u16 {
+                let bit_shift: u16 = bit_index as u16;
+                let bit_mask: u16 = 1u16 << bit_shift;
+                buffer[9u64 + bit_index] = match (atomic_mask & bit_mask) != 0u16 {
                     true -> 1u8,
                     false -> 0u8
                 };
-                write_atomic_bits(b, mask, idx + 1u64)
+                write_atomic_bits(buffer, atomic_mask, bit_index + 1u64)
             },
             _ -> {}
         }
@@ -833,29 +849,29 @@ public machine encode_field_access_bytes(
 }
 
 machine put_le_u64(
-    out: @mutable [u8],
+    output: @mutable [u8],
     offset: u64,
     value: u64
 )
     reaches none
 {
-    put_step(out, offset, value, 0u64);
+    put_step(output, offset, value, 0u64);
 
     machine put_step(
-        out: @mutable [u8],
-        offset: u64,
-        value: u64,
-        idx: u64
+        output_bytes: @mutable [u8],
+        base_offset: u64,
+        word_value: u64,
+        byte_index: u64
     )
-        requires idx <= 8u64
+        requires byte_index <= 8u64
         reaches none
-        terminates by 8u64 - idx
+        terminates by 8u64 - byte_index
     {
-        transition idx < 8u64 && offset <= out.length && idx < out.length - offset {
+        transition byte_index < 8u64 && base_offset <= output_bytes.length && byte_index < output_bytes.length - base_offset {
             true -> {
-                let shift: u64 = idx * 8u64;
-                out[offset + idx] = ((value >> shift) & 255u64) as u8;
-                put_step(out, offset, value, idx + 1u64)
+                let bit_shift: u64 = byte_index * 8u64;
+                output_bytes[base_offset + byte_index] = ((word_value >> bit_shift) & 255u64) as u8;
+                put_step(output_bytes, base_offset, word_value, byte_index + 1u64)
             },
             _ -> {}
         }
@@ -864,94 +880,94 @@ machine put_le_u64(
 
 // Wrapping FNV-1a helpers matching `wire::fnv1a::Fnv1a`.
 public machine fnv1a_byte(
-    state: u64,
-    b: u8
+    hash_state: u64,
+    byte_value: u8
 ) -> u64
     reaches none
 {
-    let xored: u64 = state ^ (b as u64);
+    let xored: u64 = hash_state ^ (byte_value as u64);
     wrapping_mul_u64(xored, FNV1A_PRIME)
 }
 
 // Exact 64-bit wrapping multiplication using 32-bit half-products (no overflow trap).
 machine wrapping_mul_u64(
-    a: u64,
-    b: u64
+    left_factor: u64,
+    right_factor: u64
 ) -> u64
     reaches none
 {
     let mask32: u64 = 4294967295u64;
-    let a_lo: u64 = a & mask32;
-    let a_hi: u64 = a >> 32u64;
-    let b_lo: u64 = b & mask32;
-    let b_hi: u64 = b >> 32u64;
-    let lo_lo: u64 = a_lo * b_lo;
-    let cross1: u64 = (a_lo * b_hi) & mask32;
-    let cross2: u64 = (a_hi * b_lo) & mask32;
-    let hi_sum: u64 = ((lo_lo >> 32u64) + cross1 + cross2) & mask32;
-    (hi_sum << 32u64) | (lo_lo & mask32)
+    let left_low: u64 = left_factor & mask32;
+    let left_high: u64 = left_factor >> 32u64;
+    let right_low: u64 = right_factor & mask32;
+    let right_high: u64 = right_factor >> 32u64;
+    let low_product: u64 = left_low * right_low;
+    let cross_low_high: u64 = (left_low * right_high) & mask32;
+    let cross_high_low: u64 = (left_high * right_low) & mask32;
+    let high_sum: u64 = ((low_product >> 32u64) + cross_low_high + cross_high_low) & mask32;
+    (high_sum << 32u64) | (low_product & mask32)
 }
 
 public machine fnv1a_bytes(
-    state: u64,
-    data: @[u8]
+    hash_state: u64,
+    bytes: @[u8]
 ) -> u64
     reaches none
 {
-    step(state, data, 0u64)
+    step(hash_state, bytes, 0u64)
 
     machine step(
-        acc: u64,
-        data: @[u8],
-        idx: u64
+        running_hash: u64,
+        byte_slice: @[u8],
+        byte_index: u64
     ) -> u64
-        requires idx <= data.length
+        requires byte_index <= byte_slice.length
         reaches none
-        terminates by data.length - idx
+        terminates by byte_slice.length - byte_index
     {
-        transition idx < data.length {
-            false -> acc,
-            true -> step(fnv1a_byte(acc, data [idx]), data, idx + 1u64)
+        transition byte_index < byte_slice.length {
+            false -> running_hash,
+            true -> step(fnv1a_byte(running_hash, byte_slice[byte_index]), byte_slice, byte_index + 1u64)
         }
     }
 }
 
 public machine fnv1a_u64(
-    state: u64,
+    hash_state: u64,
     value: u64
 ) -> u64
     reaches none
 {
-    step(state, value, 0u64)
+    step(hash_state, value, 0u64)
 
     machine step(
-        acc: u64,
-        value: u64,
-        idx: u64
+        running_hash: u64,
+        word_value: u64,
+        byte_index: u64
     ) -> u64
-        requires idx <= 8u64
+        requires byte_index <= 8u64
         reaches none
-        terminates by 8u64 - idx
+        terminates by 8u64 - byte_index
     {
-        transition idx < 8u64 {
-            false -> acc,
+        transition byte_index < 8u64 {
+            false -> running_hash,
             true -> {
-                let shift: u64 = idx * 8u64;
-                let b: u8 = ((value >> shift) & 255u64) as u8;
-                step(fnv1a_byte(acc, b), value, idx + 1u64)
+                let bit_shift: u64 = byte_index * 8u64;
+                let current_byte: u8 = ((word_value >> bit_shift) & 255u64) as u8;
+                step(fnv1a_byte(running_hash, current_byte), word_value, byte_index + 1u64)
             }
         }
     }
 }
 
 machine fnv1a_nonzero(
-    h: u64
+    hash_value: u64
 ) -> u64
     reaches none
 {
-    transition h == 0u64 {
+    transition hash_value == 0u64 {
         true -> 1u64,
-        _ -> h
+        _ -> hash_value
     }
 }
 
@@ -961,30 +977,30 @@ public machine access_plan_compatibility_fingerprint(
 ) -> u64
     reaches none
 {
-    let h0: u64 = fnv1a_bytes(FNV1A_OFFSET_BASIS, "omega.access-plan.v5");
-    let h1: u64 = fnv1a_u64(h0, layout_report_fingerprint);
-    let h2: u64 = fnv1a_u64(h1, entries.length);
-    fnv1a_nonzero(hash_entries(h2, entries, 0u64))
+    let domain_hash: u64 = fnv1a_bytes(FNV1A_OFFSET_BASIS, "omega.access-plan.v5");
+    let layout_hash: u64 = fnv1a_u64(domain_hash, layout_report_fingerprint);
+    let count_hash: u64 = fnv1a_u64(layout_hash, entries.length);
+    fnv1a_nonzero(hash_entries(count_hash, entries, 0u64))
 
     machine hash_entries(
-        acc: u64,
-        entries: @[|af|::FieldAccessSpec],
-        idx: u64
+        running_hash: u64,
+        entry_list: @[|af|::FieldAccessSpec],
+        entry_index: u64
     ) -> u64
-        requires idx <= entries.length
+        requires entry_index <= entry_list.length
         reaches none
-        terminates by entries.length - idx
+        terminates by entry_list.length - entry_index
     {
-        transition idx < entries.length {
-            false -> acc,
+        transition entry_index < entry_list.length {
+            false -> running_hash,
             true -> {
-                let h_slot: u64 = fnv1a_u64(acc, idx);
-                let enc: EncodedFieldAccess = encode_field_access_bytes(entries[idx]);
-                let h_next: u64 = match enc.len <= 32u64 {
-                    true -> fnv1a_bytes(h_slot, @enc.bytes[0..enc.len]),
-                    false -> h_slot
+                let slot_hash: u64 = fnv1a_u64(running_hash, entry_index);
+                let encoded: EncodedFieldAccess = encode_field_access_bytes(entry_list[entry_index]);
+                let next_hash: u64 = match encoded.len <= 32u64 {
+                    true -> fnv1a_bytes(slot_hash, @encoded.bytes[0..encoded.len]),
+                    false -> slot_hash
                 };
-                hash_entries(h_next, entries, idx + 1u64)
+                hash_entries(next_hash, entry_list, entry_index + 1u64)
             }
         }
     }
@@ -996,23 +1012,23 @@ public machine placement_compatibility_fingerprint(
 ) -> u64
     reaches none
 {
-    let h0: u64 = fnv1a_bytes(FNV1A_OFFSET_BASIS, "omega.placement-plan.v1");
-    let h1: u64 = fnv1a_u64(h0, access_fields_id);
-    let h2: u64 = fnv1a_u64(h1, reach_services.length);
-    fnv1a_nonzero(hash_services(h2, reach_services, 0u64))
+    let domain_hash: u64 = fnv1a_bytes(FNV1A_OFFSET_BASIS, "omega.placement-plan.v1");
+    let fields_hash: u64 = fnv1a_u64(domain_hash, access_fields_id);
+    let count_hash: u64 = fnv1a_u64(fields_hash, reach_services.length);
+    fnv1a_nonzero(hash_services(count_hash, reach_services, 0u64))
 
     machine hash_services(
-        acc: u64,
-        services: @[u64],
-        idx: u64
+        running_hash: u64,
+        service_ids: @[u64],
+        service_index: u64
     ) -> u64
-        requires idx <= services.length
+        requires service_index <= service_ids.length
         reaches none
-        terminates by services.length - idx
+        terminates by service_ids.length - service_index
     {
-        transition idx < services.length {
-            false -> acc,
-            true -> hash_services(fnv1a_u64(acc, services[idx]), services, idx + 1u64)
+        transition service_index < service_ids.length {
+            false -> running_hash,
+            true -> hash_services(fnv1a_u64(running_hash, service_ids[service_index]), service_ids, service_index + 1u64)
         }
     }
 }

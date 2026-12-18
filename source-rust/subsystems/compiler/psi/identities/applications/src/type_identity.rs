@@ -748,7 +748,7 @@ pub fn schema_carrier_region_count(
     let mut schema = reader.erased_schema?;
     let count = u32::try_from(schema.regions.len()).ok()?;
     if let Some(first) = first_region {
-        if schema.regions.len() > 1 {
+        if schema.regions.len() > 1 && !schema.regions.is_sorted_by_key(|(position, _)| *position) {
             schema
                 .regions
                 .sort_unstable_by_key(|(position, _)| *position);
@@ -762,7 +762,7 @@ pub fn schema_carrier_region_count(
             return None;
         }
     }
-    if schema.edits.len() > 1 {
+    if schema.edits.len() > 1 && !schema.edits.is_sorted_by_key(|(start, _, _)| *start) {
         schema.edits.sort_unstable_by_key(|(start, _, _)| *start);
     }
     let mut start = 0;

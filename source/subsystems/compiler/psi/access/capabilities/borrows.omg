@@ -101,46 +101,46 @@ public machine boundary_is_call(
 }
 
 public machine boundary_source_eq(
-    a: TerminalBorrowBoundarySource,
-    b: TerminalBorrowBoundarySource
+    left_source: TerminalBorrowBoundarySource,
+    right_source: TerminalBorrowBoundarySource
 ) -> bool {
-    match a {
-        TerminalBorrowBoundarySource::Statement { statement_index as a_stmt } ->
-            match b {
-                TerminalBorrowBoundarySource::Statement { statement_index as b_stmt } -> a_stmt == b_stmt,
+    match left_source {
+        TerminalBorrowBoundarySource::Statement { statement_index as left_statement } ->
+            match right_source {
+                TerminalBorrowBoundarySource::Statement { statement_index as right_statement } -> left_statement == right_statement,
                 _ -> false
             },
-        TerminalBorrowBoundarySource::Call { statement_index as a_stmt, call_ordinal as a_ord, target_identity as a_tgt } ->
-            match b {
-                TerminalBorrowBoundarySource::Call { statement_index as b_stmt, call_ordinal as b_ord, target_identity as b_tgt } ->
-                    a_stmt == b_stmt && a_ord == b_ord && a_tgt == b_tgt,
+        TerminalBorrowBoundarySource::Call { statement_index as left_statement, call_ordinal as left_ordinal, target_identity as left_target } ->
+            match right_source {
+                TerminalBorrowBoundarySource::Call { statement_index as right_statement, call_ordinal as right_ordinal, target_identity as right_target } ->
+                    left_statement == right_statement && left_ordinal == right_ordinal && left_target == right_target,
                 _ -> false
             }
     }
 }
 
 public machine owner_segment_eq(
-    a: TerminalBorrowOwnerSegment,
-    b: TerminalBorrowOwnerSegment
+    left_segment: TerminalBorrowOwnerSegment,
+    right_segment: TerminalBorrowOwnerSegment
 ) -> bool {
-    match a {
-        TerminalBorrowOwnerSegment::Field { identity as x } ->
-            match b {
-                TerminalBorrowOwnerSegment::Field { identity as y } -> x == y,
+    match left_segment {
+        TerminalBorrowOwnerSegment::Field { identity as left_identity } ->
+            match right_segment {
+                TerminalBorrowOwnerSegment::Field { identity as right_identity } -> left_identity == right_identity,
                 _ -> false
             },
-        TerminalBorrowOwnerSegment::Case { identity as x } ->
-            match b {
-                TerminalBorrowOwnerSegment::Case { identity as y } -> x == y,
+        TerminalBorrowOwnerSegment::Case { identity as left_identity } ->
+            match right_segment {
+                TerminalBorrowOwnerSegment::Case { identity as right_identity } -> left_identity == right_identity,
                 _ -> false
             },
-        TerminalBorrowOwnerSegment::FixedIndex { index as x } ->
-            match b {
-                TerminalBorrowOwnerSegment::FixedIndex { index as y } -> x == y,
+        TerminalBorrowOwnerSegment::FixedIndex { index as left_index } ->
+            match right_segment {
+                TerminalBorrowOwnerSegment::FixedIndex { index as right_index } -> left_index == right_index,
                 _ -> false
             },
         TerminalBorrowOwnerSegment::DynamicIndex ->
-            match b {
+            match right_segment {
                 TerminalBorrowOwnerSegment::DynamicIndex -> true,
                 _ -> false
             }
@@ -148,50 +148,51 @@ public machine owner_segment_eq(
 }
 
 public machine place_segment_eq(
-    a: TerminalBorrowPlaceSegment,
-    b: TerminalBorrowPlaceSegment
+    left_segment: TerminalBorrowPlaceSegment,
+    right_segment: TerminalBorrowPlaceSegment
 ) -> bool {
-    match a {
-        TerminalBorrowPlaceSegment::Field { identity as x } ->
-            match b {
-                TerminalBorrowPlaceSegment::Field { identity as y } -> x == y,
+    match left_segment {
+        TerminalBorrowPlaceSegment::Field { identity as left_identity } ->
+            match right_segment {
+                TerminalBorrowPlaceSegment::Field { identity as right_identity } -> left_identity == right_identity,
                 _ -> false
             },
-        TerminalBorrowPlaceSegment::Case { identity as x } ->
-            match b {
-                TerminalBorrowPlaceSegment::Case { identity as y } -> x == y,
+        TerminalBorrowPlaceSegment::Case { identity as left_identity } ->
+            match right_segment {
+                TerminalBorrowPlaceSegment::Case { identity as right_identity } -> left_identity == right_identity,
                 _ -> false
             },
-        TerminalBorrowPlaceSegment::FixedIndex { index as x } ->
-            match b {
-                TerminalBorrowPlaceSegment::FixedIndex { index as y } -> x == y,
+        TerminalBorrowPlaceSegment::FixedIndex { index as left_index } ->
+            match right_segment {
+                TerminalBorrowPlaceSegment::FixedIndex { index as right_index } -> left_index == right_index,
                 _ -> false
             },
-        TerminalBorrowPlaceSegment::FixedRange { start as xs, end as xe } ->
-            match b {
-                TerminalBorrowPlaceSegment::FixedRange { start as ys, end as ye } -> xs == ys && xe == ye,
+        TerminalBorrowPlaceSegment::FixedRange { start as left_start, end as left_end } ->
+            match right_segment {
+                TerminalBorrowPlaceSegment::FixedRange { start as right_start, end as right_end } -> left_start == right_start && left_end == right_end,
                 _ -> false
             },
-        TerminalBorrowPlaceSegment::CapturedSelector { identity as x } ->
-            match b {
-                TerminalBorrowPlaceSegment::CapturedSelector { identity as y } -> x == y,
+        TerminalBorrowPlaceSegment::CapturedSelector { identity as left_identity } ->
+            match right_segment {
+                TerminalBorrowPlaceSegment::CapturedSelector { identity as right_identity } -> left_identity == right_identity,
                 _ -> false
             }
     }
 }
 
 public machine retained_root_eq(
-    a: RetainedBorrowPlaceRoot,
-    b: RetainedBorrowPlaceRoot
+    left_root: RetainedBorrowPlaceRoot,
+    right_root: RetainedBorrowPlaceRoot
 ) -> bool {
-    match a {
-        RetainedBorrowPlaceRoot::Parameter { position as ap, identity as ai } ->
-            match b {
-                RetainedBorrowPlaceRoot::Parameter { position as bp, identity as bi } -> ap == bp && ai == bi,
+    match left_root {
+        RetainedBorrowPlaceRoot::Parameter { position as left_position, identity as left_identity } ->
+            match right_root {
+                RetainedBorrowPlaceRoot::Parameter { position as right_position, identity as right_identity } ->
+                    left_position == right_position && left_identity == right_identity,
                 _ -> false
             },
         RetainedBorrowPlaceRoot::Result ->
-            match b {
+            match right_root {
                 RetainedBorrowPlaceRoot::Result -> true,
                 _ -> false
             }

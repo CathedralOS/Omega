@@ -13,13 +13,21 @@ public trait PsiValidatedPlacementsTests {
         crashes? Trap;
 }
 
+public data PsiValidatedPlacementsTestFn = machine() crashes? Trap;
+
+public machine run_psi_validated_placements_test<const Test: PsiValidatedPlacementsTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine require_true(
-    cond: bool
+    condition: bool
 )
     crashes? Trap
     reaches none
 {
-    transition cond {
+    transition condition {
         true -> {},
         _ -> {
             crash Trap;
@@ -31,22 +39,22 @@ machine zero_commitment(
 ) -> [u8; 32]
     reaches none
 {
-    mutable out: [u8; 32];
-    fill_zero(@mutable out[..], 0u64);
-    out
+    mutable commitment_bytes: [u8; 32];
+    fill_zero(@mutable commitment_bytes[..], 0u64);
+    commitment_bytes
 
     machine fill_zero(
-        buf: @mutable [u8],
-        idx: u64
+        buffer: @mutable [u8],
+        byte_index: u64
     )
-        requires idx <= 32u64, buf.length == 32u64
+        requires byte_index <= 32u64, buffer.length == 32u64
         reaches none
-        terminates by 32u64 - idx
+        terminates by 32u64 - byte_index
     {
-        transition idx < 32u64 {
+        transition byte_index < 32u64 {
             true -> {
-                buf[idx] = 0u8;
-                fill_zero(buf, idx + 1u64)
+                buffer[byte_index] = 0u8;
+                fill_zero(buffer, byte_index + 1u64)
             },
             _ -> {}
         }

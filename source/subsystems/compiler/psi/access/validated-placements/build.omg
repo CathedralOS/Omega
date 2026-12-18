@@ -4,5 +4,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "psi_validated_placements" };
-    _ = builder.tests.group::<|vptest|::PsiValidatedPlacementsTests::run>();
+    _ = builder.tests.group::<|vptest|::PsiValidatedPlacementsTests::run, |vptest|::run_psi_validated_placements_test>();
 }

@@ -18,9 +18,9 @@ public machine compute_placement_compatibility_fingerprint(
     access_identity: u64,
     reach_mask: u64
 ) -> u64 {
-    let a: u64 = access_identity *% 11400714819323198485u64;
-    let b: u64 = (reach_mask ^ 7146474719896772503u64) *% 5871781006564002453u64;
-    let mixed: u64 = (a ^ b) ^ ((a ^ b) >> 32u64);
+    let identity_hash: u64 = access_identity *% 11400714819323198485u64;
+    let reach_hash: u64 = (reach_mask ^ 7146474719896772503u64) *% 5871781006564002453u64;
+    let mixed: u64 = (identity_hash ^ reach_hash) ^ ((identity_hash ^ reach_hash) >> 32u64);
     match mixed == 0u64 {
         true -> 1u64,
         false -> mixed
@@ -34,10 +34,10 @@ public machine compute_authoritative_interpretation_id(
     access_slot_count: u64,
     reach_mask: u64
 ) -> u64 {
-    let h0: u64 = placement_fingerprint *% 11400714819323198485u64;
-    let h1: u64 = layout_fingerprint *% 5871781006564002453u64;
-    let h2: u64 = (access_slot_count ^ reach_mask) *% 13787848793156543929u64;
-    let combined: u64 = h0 ^ h1 ^ h2;
+    let placement_hash: u64 = placement_fingerprint *% 11400714819323198485u64;
+    let layout_hash: u64 = layout_fingerprint *% 5871781006564002453u64;
+    let slot_reach_hash: u64 = (access_slot_count ^ reach_mask) *% 13787848793156543929u64;
+    let combined: u64 = placement_hash ^ layout_hash ^ slot_reach_hash;
     let folded: u64 = combined ^ (combined >> 32u64);
     match folded == 0u64 {
         true -> 1u64,
@@ -65,13 +65,18 @@ public machine validate_placement_summary(
                         validated: zero_value::<|pl|::ValidatedPlacementSummary>()
                     },
                 false -> {
-                    let fp: u64 = compute_placement_compatibility_fingerprint(access_identity, reach_mask);
-                    let interp: u64 = compute_authoritative_interpretation_id(fp, layout_fingerprint, access_slot_count, reach_mask);
+                    let compatibility_fingerprint: u64 = compute_placement_compatibility_fingerprint(access_identity, reach_mask);
+                    let interpretation_id: u64 = compute_authoritative_interpretation_id(
+                        compatibility_fingerprint,
+                        layout_fingerprint,
+                        access_slot_count,
+                        reach_mask
+                    );
                     ValidatePlacementResult {
                         status: VALIDATE_PLACEMENT_OK,
                         validated: |pl|::ValidatedPlacementSummary {
-                            identity: |pl|::PlacementId { fingerprint: fp },
-                            interpretation_id: interp,
+                            identity: |pl|::PlacementId { fingerprint: compatibility_fingerprint },
+                            interpretation_id: interpretation_id,
                             layout_fingerprint: layout_fingerprint,
                             access_identity: access_identity,
                             access_slot_count: access_slot_count,
