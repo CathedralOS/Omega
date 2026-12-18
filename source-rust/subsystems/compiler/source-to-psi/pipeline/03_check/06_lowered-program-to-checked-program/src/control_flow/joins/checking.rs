@@ -791,6 +791,27 @@ pub(super) fn direct_arrival_fallback(
     }
     clauses.push(required.clone());
     let next = connective(clauses, true);
+    // On a short-circuit join, the nested alternatives may be the only
+    // bounds on a value when the result is true. If dropping them would
+    // erase the entire predicate, retain the necessary literal choices.
+    // A comparison result implies its equality only on the true path.
+    // Project forgets every other atom and every arrival is checked again.
+    if next == Proposition::Truth && *required == Proposition::Truth {
+        use semantic_vocabulary::ScalarTerm::{Boolean, Integer, IntegerEqual};
+        let choices = super::scope::project(current, &mut |atom| match atom {
+            Proposition::Equal(_, Boolean(false) | Integer { .. }) => Some(atom.clone()),
+            Proposition::Equal(guard, IntegerEqual { left, right, .. })
+                if matches!(right.as_ref(), Integer { .. }) =>
+            {
+                Some(Disjunction(vec![
+                    Proposition::Equal(guard.clone(), Boolean(false)),
+                    Proposition::Equal(*left.clone(), *right.clone()),
+                ]))
+            }
+            _ => None,
+        });
+        return (choices != *current && choices != Proposition::Truth).then_some(choices);
+    }
     (next != *current && next != *required).then_some(next)
 }
 
