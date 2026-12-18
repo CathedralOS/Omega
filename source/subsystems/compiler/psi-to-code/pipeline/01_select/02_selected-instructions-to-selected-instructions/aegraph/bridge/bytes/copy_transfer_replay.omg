@@ -733,15 +733,15 @@ machine build_original_classes_loop(
                                                                                         false -> classes.length
                                                                                     }
                                                                             };
-                                                                            match root_idx >= classes.length || counts.output_count >= output_regs.length
-                                                                                    || counts.output_count >= output_positions.length || counts.output_count >= output_roots.length {
-                                                                                true -> XFER_STATUS_CAPACITY_EXCEEDED,
-                                                                                false -> {
-                                                                                    let o_pos: u64 = counts.output_count;
-                                                                                    output_regs[o_pos] = row.destination;
-                                                                                    output_positions[o_pos] = inst_index;
-                                                                                    output_roots[o_pos] = root_idx;
-                                                                                    counts.output_count = o_pos + 1u64;
+                                                                            let output_pos: u64 = counts.output_count;
+                                                                            match root_idx < classes.length && output_pos < output_regs.length
+                                                                                    && output_pos < output_positions.length && output_pos < output_roots.length {
+                                                                                false -> XFER_STATUS_CAPACITY_EXCEEDED,
+                                                                                true -> {
+                                                                                    output_regs[output_pos] = row.destination;
+                                                                                    output_positions[output_pos] = inst_index;
+                                                                                    output_roots[output_pos] = root_idx;
+                                                                                    counts.output_count = output_pos + 1u64;
                                                                                     XFER_STATUS_OK
                                                                                 }
                                                                             }
