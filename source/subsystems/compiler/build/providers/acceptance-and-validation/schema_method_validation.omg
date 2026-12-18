@@ -41,6 +41,15 @@ public data ProgressRouteRow [copy] {
     requirement_identity: u64;
 }
 
+public data ProgressPremiseHeader [copy] {
+    method_terminates_guarantee: bool;
+    method_parameter_count: u64;
+    profile_non_empty: bool;
+    subject_is_parameter: bool;
+    subject_parameter_index: u64;
+    has_empty_subject_projection: bool;
+}
+
 public data ProgressPremiseCheck [copy] {
     method_terminates_guarantee: bool;
     method_parameter_count: u64;
@@ -73,12 +82,12 @@ public data CallingApplicationRow [copy] {
 }
 
 machine route_exists_in_prefix(
-    routes: [ProgressRouteRow; 8],
+    routes: @[ProgressRouteRow],
     prefix_limit: u64,
     target_route: ProgressRouteRow,
     route_index: u64
 ) -> bool
-    requires prefix_limit <= 8u64 && route_index <= prefix_limit
+    requires prefix_limit <= routes.length && route_index <= prefix_limit
     terminates by prefix_limit - route_index
 {
     transition route_index < prefix_limit {
@@ -100,11 +109,11 @@ machine route_exists_in_prefix(
 }
 
 machine validate_progress_routes_loop(
-    routes: [ProgressRouteRow; 8],
+    routes: @[ProgressRouteRow],
     route_count: u64,
     route_index: u64
 ) -> u8
-    requires route_count <= 8u64 && route_index <= route_count
+    requires route_count <= routes.length && route_index <= route_count
     terminates by route_count - route_index
 {
     transition route_index < route_count {
@@ -139,29 +148,28 @@ machine validate_progress_routes_loop(
     }
 }
 
-// Mirrors `plans/validation.rs` termination premise checks.
-public machine validate_progress_premise(
-    check: ProgressPremiseCheck
-) -> u8
-    requires check.route_count <= 8u64
-{
-    match !check.method_terminates_guarantee {
+// Mirrors `plans/validation.rs` termination premise checks over unbounded route slices.
+public machine validate_progress_premise_slice(
+    header: ProgressPremiseHeader,
+    routes: @[ProgressRouteRow]
+) -> u8 {
+    match !header.method_terminates_guarantee {
         true -> VALIDATION_PREMISE_WITHOUT_TERMINATION,
         _ -> {
-            match !check.profile_non_empty {
+            match !header.profile_non_empty {
                 true -> VALIDATION_PREMISE_EMPTY_PROFILE,
                 _ -> {
-                    match check.route_count == 0u64 {
+                    match routes.length == 0u64 {
                         true -> VALIDATION_PREMISE_NO_ROUTES,
                         _ -> {
-                            let route_status: u8 = validate_progress_routes_loop(check.routes, check.route_count, 0u64);
+                            let route_status: u8 = validate_progress_routes_loop(routes, routes.length, 0u64);
                             match route_status != VALIDATION_OK {
                                 true -> route_status,
                                 _ -> {
-                                    match check.subject_is_parameter && check.subject_parameter_index >= check.method_parameter_count {
+                                    match header.subject_is_parameter && header.subject_parameter_index >= header.method_parameter_count {
                                         true -> VALIDATION_PREMISE_PARAMETER_OUT_OF_RANGE,
                                         _ -> {
-                                            match check.has_empty_subject_projection {
+                                            match header.has_empty_subject_projection {
                                                 true -> VALIDATION_PREMISE_EMPTY_PROJECTION,
                                                 _ -> VALIDATION_OK
                                             }
@@ -175,6 +183,25 @@ public machine validate_progress_premise(
             }
         }
     }
+}
+
+// Mirrors `plans/validation.rs` termination premise checks.
+public machine validate_progress_premise(
+    check: ProgressPremiseCheck
+) -> u8
+    requires check.route_count <= 8u64
+{
+    validate_progress_premise_slice(
+        ProgressPremiseHeader {
+            method_terminates_guarantee: check.method_terminates_guarantee,
+            method_parameter_count: check.method_parameter_count,
+            profile_non_empty: check.profile_non_empty,
+            subject_is_parameter: check.subject_is_parameter,
+            subject_parameter_index: check.subject_parameter_index,
+            has_empty_subject_projection: check.has_empty_subject_projection
+        },
+        @check.routes[0u64..check.route_count]
+    )
 }
 
 machine entry_claim_strictly_less(
@@ -193,12 +220,12 @@ machine entry_claim_strictly_less(
 }
 
 machine validate_entry_claims_loop(
-    claims: [EntryClaimRow; 8],
+    claims: @[EntryClaimRow],
     claim_count: u64,
     parameter_count: u64,
     claim_index: u64
 ) -> u8
-    requires claim_count <= 8u64 && claim_index <= claim_count
+    requires claim_count <= claims.length && claim_index <= claim_count
     terminates by claim_count - claim_index
 {
     transition claim_index < claim_count {
@@ -254,6 +281,14 @@ machine validate_entry_claims_loop(
     }
 }
 
+// Mirrors `plans/validation.rs` entry-claim custody and ordering checks over unbounded slices.
+public machine validate_entry_claims_slice(
+    claims: @[EntryClaimRow],
+    parameter_count: u64
+) -> u8 {
+    validate_entry_claims_loop(claims, claims.length, parameter_count, 0u64)
+}
+
 // Mirrors `plans/validation.rs` entry-claim custody and ordering checks.
 public machine validate_entry_claims(
     claims: [EntryClaimRow; 8],
@@ -262,15 +297,15 @@ public machine validate_entry_claims(
 ) -> u8
     requires claim_count <= 8u64
 {
-    validate_entry_claims_loop(claims, claim_count, parameter_count, 0u64)
+    validate_entry_claims_slice(@claims[0u64..claim_count], parameter_count)
 }
 
 machine validate_result_claims_loop(
-    claims: [ResultClaimRow; 8],
+    claims: @[ResultClaimRow],
     claim_count: u64,
     claim_index: u64
 ) -> u8
-    requires claim_count <= 8u64 && claim_index <= claim_count
+    requires claim_count <= claims.length && claim_index <= claim_count
     terminates by claim_count - claim_index
 {
     transition claim_index < claim_count {
@@ -312,6 +347,23 @@ machine validate_result_claims_loop(
     }
 }
 
+// Mirrors `plans/validation.rs` result presence and result-claim custody checks over unbounded slices.
+public machine validate_result_claims_slice(
+    has_result: bool,
+    result_type_identity_valid: bool,
+    claims: @[ResultClaimRow]
+) -> u8 {
+    match has_result != result_type_identity_valid {
+        true -> CLAIM_RESULT_PRESENCE_MISMATCH,
+        _ -> {
+            match claims.length > 0u64 && (!has_result || !result_type_identity_valid) {
+                true -> CLAIM_RESULT_WITHOUT_RESULT,
+                _ -> validate_result_claims_loop(claims, claims.length, 0u64)
+            }
+        }
+    }
+}
+
 // Mirrors `plans/validation.rs` result presence and result-claim custody checks.
 public machine validate_result_claims(
     has_result: bool,
@@ -321,15 +373,7 @@ public machine validate_result_claims(
 ) -> u8
     requires claim_count <= 8u64
 {
-    match has_result != result_type_identity_valid {
-        true -> CLAIM_RESULT_PRESENCE_MISMATCH,
-        _ -> {
-            match claim_count > 0u64 && (!has_result || !result_type_identity_valid) {
-                true -> CLAIM_RESULT_WITHOUT_RESULT,
-                _ -> validate_result_claims_loop(claims, claim_count, 0u64)
-            }
-        }
-    }
+    validate_result_claims_slice(has_result, result_type_identity_valid, @claims[0u64..claim_count])
 }
 
 // Mirrors `service_schemas.rs::ServiceCallingPlan::agrees_with` + zero-commitment check.
@@ -354,12 +398,12 @@ public machine calling_application_agrees(
 
 // Direct slice scan for zero calling-plan commitment (mirrors optimized `validation.rs`).
 machine has_zero_commitment_loop(
-    applications: [CallingApplicationRow; 8],
+    applications: @[CallingApplicationRow],
     application_count: u64,
     requirement_identity: u64,
     application_index: u64
 ) -> bool
-    requires application_count <= 8u64 && application_index <= application_count
+    requires application_count <= applications.length && application_index <= application_count
     terminates by application_count - application_index
 {
     transition application_index < application_count {
@@ -380,6 +424,13 @@ machine has_zero_commitment_loop(
     }
 }
 
+public machine requirement_has_zero_calling_commitment_slice(
+    applications: @[CallingApplicationRow],
+    requirement_identity: u64
+) -> bool {
+    has_zero_commitment_loop(applications, applications.length, requirement_identity, 0u64)
+}
+
 public machine requirement_has_zero_calling_commitment(
     applications: [CallingApplicationRow; 8],
     application_count: u64,
@@ -387,7 +438,7 @@ public machine requirement_has_zero_calling_commitment(
 ) -> bool
     requires application_count <= 8u64
 {
-    has_zero_commitment_loop(applications, application_count, requirement_identity, 0u64)
+    requirement_has_zero_calling_commitment_slice(@applications[0u64..application_count], requirement_identity)
 }
 
 public const PLAN_HEADER_OK: u8 = 0u8;
@@ -565,14 +616,12 @@ public machine validate_provider_row_binding(
 }
 
 // Mirrors `plans/validation.rs` duplicate selected-requirement detection and
-// 64-bit `bound_mask` row-to-method coverage checking (skipping `$T` templates).
+// unbounded row-to-method coverage checking (skipping `$T` templates).
 public machine validate_plan_row_coverage(
     methods: @[SchemaMethodSlot],
     rows: @[SelectedRowBinding],
     check_coverage: bool
-) -> u8
-    requires methods.length <= 64u64
-{
+) -> u8 {
     let has_duplicate: bool = match rows.length <= 1u64 {
         true -> false,
         false -> {
@@ -595,13 +644,11 @@ public machine validate_plan_row_coverage(
                 false ->
                     match !check_coverage {
                         true -> COVERAGE_OK,
-                        false -> {
-                            let bound_mask: u64 = bind_rows_to_mask(methods, rows, 0u64, 0u64);
-                            match all_required_methods_bound(methods, bound_mask, 0u64) {
+                        false ->
+                            match all_required_methods_bound(methods, rows, 0u64) {
                                 true -> COVERAGE_OK,
                                 false -> COVERAGE_ERR_UNBOUND_METHOD
                             }
-                        }
                     }
             }
     }
@@ -666,29 +713,6 @@ public machine validate_plan_row_coverage(
         }
     }
 
-    machine match_row_against_methods(
-        methods: @[SchemaMethodSlot],
-        row: SelectedRowBinding,
-        method_index: u64,
-        bound_mask: u64
-    ) -> u64
-        requires methods.length <= 64u64 && method_index <= methods.length
-        terminates by methods.length - method_index
-    {
-        transition method_index < methods.length {
-            true -> {
-                let method: SchemaMethodSlot = methods[method_index];
-                let next_mask: u64 = match row.declared_requirement_identity != 0u64 && method.requirement_identity == row.declared_requirement_identity
-                        && row.method_name_hash == method.method_name_hash {
-                    true -> bound_mask | (1u64 << method_index),
-                    false -> bound_mask
-                };
-                match_row_against_methods(methods, row, method_index + 1u64, next_mask)
-            },
-            false -> bound_mask
-        }
-    }
-
     machine row_matches_any_method(
         methods: @[SchemaMethodSlot],
         row: SelectedRowBinding,
@@ -727,39 +751,40 @@ public machine validate_plan_row_coverage(
         }
     }
 
-    machine bind_rows_to_mask(
-        methods: @[SchemaMethodSlot],
+    machine method_bound_by_any_row(
+        method: SchemaMethodSlot,
         rows: @[SelectedRowBinding],
-        row_index: u64,
-        bound_mask: u64
-    ) -> u64
-        requires methods.length <= 64u64 && row_index <= rows.length
+        row_index: u64
+    ) -> bool
+        requires row_index <= rows.length
         terminates by rows.length - row_index
     {
         transition row_index < rows.length {
             true -> {
-                let next_mask: u64 = match_row_against_methods(methods, rows[row_index], 0u64, bound_mask);
-                bind_rows_to_mask(methods, rows, row_index + 1u64, next_mask)
+                let row: SelectedRowBinding = rows[row_index];
+                match row.declared_requirement_identity != 0u64 && method.requirement_identity == row.declared_requirement_identity && row.method_name_hash == method.method_name_hash {
+                    true -> true,
+                    false -> method_bound_by_any_row(method, rows, row_index + 1u64)
+                }
             },
-            false -> bound_mask
+            false -> false
         }
     }
 
     machine all_required_methods_bound(
         methods: @[SchemaMethodSlot],
-        bound_mask: u64,
+        rows: @[SelectedRowBinding],
         method_index: u64
     ) -> bool
-        requires methods.length <= 64u64 && method_index <= methods.length
+        requires method_index <= methods.length
         terminates by methods.length - method_index
     {
         transition method_index < methods.length {
             true -> {
                 let method: SchemaMethodSlot = methods[method_index];
-                let is_bound: bool = (bound_mask & (1u64 << method_index)) != 0u64;
-                match !is_bound && !method.is_generic_template {
-                    true -> false,
-                    false -> all_required_methods_bound(methods, bound_mask, method_index + 1u64)
+                match method.is_generic_template || method_bound_by_any_row(method, rows, 0u64) {
+                    true -> all_required_methods_bound(methods, rows, method_index + 1u64),
+                    false -> false
                 }
             },
             false -> true

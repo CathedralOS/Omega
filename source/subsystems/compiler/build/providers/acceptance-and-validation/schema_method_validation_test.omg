@@ -368,3 +368,164 @@ public machine test_plan_header_row_bindings_and_coverage()
     ];
     assert_true(|schema_method_validation|::validate_plan_row_coverage(@methods[..], @rows_unsorted_dup[..], true) == |schema_method_validation|::COVERAGE_ERR_DUPLICATE_SELECTED_REQUIREMENT);
 }
+
+public machine test_schema_method_validation_unbounded_slices()
+    satisfies BuildProviderSchemaMethodValidationTests::run
+    crashes? Trap
+{
+    // 1. 16 progress routes (> 8 cap): valid unique routes pass; duplicate at index 15 fails closed.
+    mutable routes: [|schema_method_validation|::ProgressRouteRow; 16] = zero_value::<[|schema_method_validation|::ProgressRouteRow; 16]>();
+    init_routes_16(@mutable routes[..], 0u64);
+    let hdr: |schema_method_validation|::ProgressPremiseHeader = |schema_method_validation|::ProgressPremiseHeader {
+        method_terminates_guarantee: true,
+        method_parameter_count: 20u64,
+        profile_non_empty: true,
+        subject_is_parameter: true,
+        subject_parameter_index: 19u64,
+        has_empty_subject_projection: false
+    };
+    assert_true(|schema_method_validation|::validate_progress_premise_slice(hdr, @routes[..]) == |schema_method_validation|::VALIDATION_OK);
+    routes[15u64].requirement_identity = routes[0u64].requirement_identity;
+    assert_true(|schema_method_validation|::validate_progress_premise_slice(hdr, @routes[..]) == |schema_method_validation|::VALIDATION_PREMISE_DUPLICATE_ROUTE);
+
+    // 2. 16 strictly increasing entry claims & 16 strictly increasing result claims (> 8 cap):
+    mutable e_claims: [|schema_method_validation|::EntryClaimRow; 16] = zero_value::<[|schema_method_validation|::EntryClaimRow; 16]>();
+    init_entry_claims_16(@mutable e_claims[..], 0u64);
+    assert_true(|schema_method_validation|::validate_entry_claims_slice(@e_claims[..], 20u64) == |schema_method_validation|::CLAIM_OK);
+    e_claims[15u64].domain_identity = e_claims[14u64].domain_identity;
+    e_claims[15u64].parameter_index = e_claims[14u64].parameter_index;
+    assert_true(|schema_method_validation|::validate_entry_claims_slice(@e_claims[..], 20u64) == |schema_method_validation|::CLAIM_NOT_STRICTLY_INCREASING);
+
+    mutable r_claims: [|schema_method_validation|::ResultClaimRow; 16] = zero_value::<[|schema_method_validation|::ResultClaimRow; 16]>();
+    init_result_claims_16(@mutable r_claims[..], 0u64);
+    assert_true(|schema_method_validation|::validate_result_claims_slice(true, true, @r_claims[..]) == |schema_method_validation|::CLAIM_OK);
+    r_claims[15u64].domain_identity = r_claims[14u64].domain_identity;
+    assert_true(|schema_method_validation|::validate_result_claims_slice(true, true, @r_claims[..]) == |schema_method_validation|::CLAIM_NOT_STRICTLY_INCREASING);
+
+    // 3. 16 calling applications (> 8 cap): zero commitment detected at slot 15.
+    mutable apps: [|schema_method_validation|::CallingApplicationRow; 16] = zero_value::<[|schema_method_validation|::CallingApplicationRow; 16]>();
+    init_apps_16(@mutable apps[..], 0u64);
+    assert_true(!|schema_method_validation|::requirement_has_zero_calling_commitment_slice(@apps[..], 515u64));
+    apps[15u64].commitment_digest = 0u64;
+    assert_true(|schema_method_validation|::requirement_has_zero_calling_commitment_slice(@apps[..], 515u64));
+
+    // 4. 72 schema methods (> 64 bound_mask cap!): 71 concrete + 1 template at index 71.
+    mutable methods72: [|schema_method_validation|::SchemaMethodSlot; 72] = zero_value::<[|schema_method_validation|::SchemaMethodSlot; 72]>();
+    mutable rows71: [|schema_method_validation|::SelectedRowBinding; 71] = zero_value::<[|schema_method_validation|::SelectedRowBinding; 71]>();
+    init_methods_72(@mutable methods72[..], @mutable rows71[..], 0u64);
+    assert_true(|schema_method_validation|::validate_plan_row_coverage(@methods72[..], @rows71[..], true) == |schema_method_validation|::COVERAGE_OK);
+    // Dropping the 71st concrete method (index 70, past bit 63) must fail closed with COVERAGE_ERR_UNBOUND_METHOD!
+    assert_true(|schema_method_validation|::validate_plan_row_coverage(@methods72[..], @rows71[0u64..70u64], true) == |schema_method_validation|::COVERAGE_ERR_UNBOUND_METHOD);
+
+    machine init_routes_16(
+        out: @mutable [|schema_method_validation|::ProgressRouteRow],
+        i: u64
+    )
+        requires out.length >= 16u64 && i <= 16u64
+        terminates by 16u64 - i
+    {
+        transition i < 16u64 {
+            true -> {
+                out[i] = |schema_method_validation|::ProgressRouteRow {
+                    route_kind: |schema_method_validation|::ROUTE_KIND_BOUNDARY_REQUIREMENT,
+                    requirement_identity: 100u64 + i
+                };
+                init_routes_16(out, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine init_entry_claims_16(
+        out: @mutable [|schema_method_validation|::EntryClaimRow],
+        i: u64
+    )
+        requires out.length >= 16u64 && i <= 16u64
+        terminates by 16u64 - i
+    {
+        transition i < 16u64 {
+            true -> {
+                out[i] = |schema_method_validation|::EntryClaimRow {
+                    parameter_index: i,
+                    carrier_identity: 10u64,
+                    domain_identity: 200u64 + i,
+                    carry_policy: |schema_method_validation|::CARRY_POLICY_STRICT
+                };
+                init_entry_claims_16(out, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine init_result_claims_16(
+        out: @mutable [|schema_method_validation|::ResultClaimRow],
+        i: u64
+    )
+        requires out.length >= 16u64 && i <= 16u64
+        terminates by 16u64 - i
+    {
+        transition i < 16u64 {
+            true -> {
+                out[i] = |schema_method_validation|::ResultClaimRow {
+                    domain_identity: 300u64 + i,
+                    carry_policy: |schema_method_validation|::CARRY_POLICY_STRICT
+                };
+                init_result_claims_16(out, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine init_apps_16(
+        out: @mutable [|schema_method_validation|::CallingApplicationRow],
+        i: u64
+    )
+        requires out.length >= 16u64 && i <= 16u64
+        terminates by 16u64 - i
+    {
+        transition i < 16u64 {
+            true -> {
+                out[i] = |schema_method_validation|::CallingApplicationRow {
+                    requirement_identity: 500u64 + i,
+                    abi_key: 1u64,
+                    report_fingerprint: 2u64,
+                    commitment_digest: 3u64,
+                    promise_digest: 4u64
+                };
+                init_apps_16(out, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine init_methods_72(
+        methods: @mutable [|schema_method_validation|::SchemaMethodSlot],
+        rows: @mutable [|schema_method_validation|::SelectedRowBinding],
+        i: u64
+    )
+        requires methods.length >= 72u64 && rows.length >= 71u64 && i <= 72u64
+        terminates by 72u64 - i
+    {
+        transition i < 72u64 {
+            true -> {
+                methods[i] = |schema_method_validation|::SchemaMethodSlot {
+                    requirement_identity: 1000u64 + i,
+                    method_name_hash: 2000u64 + i,
+                    is_generic_template: i == 71u64
+                };
+                match i < 71u64 {
+                    true -> {
+                        rows[i] = |schema_method_validation|::SelectedRowBinding {
+                            declared_requirement_identity: 1000u64 + i,
+                            selected_requirement_identity: 1000u64 + i,
+                            method_name_hash: 2000u64 + i
+                        };
+                    },
+                    false -> {}
+                };
+                init_methods_72(methods, rows, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+}
