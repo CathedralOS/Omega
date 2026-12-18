@@ -2,14 +2,18 @@
 // `source/subsystems/compiler/source-to-psi/pipeline/01_analyze/03_symbol-resolved-trees-to-typed-trees`.
 
 use build_root_operands.omg as bro;
+use declarations/mathematical_predicates.omg as math_pred;
 use declarations/record_casts.omg as rec_casts;
 use expressions/projection_embeddings.omg as proj_emb;
 use type_syntax.omg as typer;
 use types/implementation_values.omg as impv;
 use types/side_table_fnv_lookups.omg as fnv_lookups;
 use types/type_declarations.omg as type_decl;
+use types/type_domains_and_patterns.omg as dom_pat;
 use types/type_packages_and_borrows.omg as pkg_bor;
 use {domain_casts_and_queries}/domain_cast_accounting.omg as cast_acct;
+use {exhaustiveness}/matrix_search.omg as exh_mat;
+use {exhaustiveness}/subjects_and_stability.omg as exh_subj;
 use {stage03_package_escapes}/package_escapes.omg as pkg_esc;
 use {wire}/hashes/fnv_table.omg as fnv;
 use {symbol_table}/resolved_syntax_side_table.omg as rside;
@@ -143,4 +147,47 @@ public machine account_record_casts_into(
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) -> bool {
     |rec_casts|::account_into(source, tables, resolved, destination, carrier, outer, base, sites, seen, result, typed)
+}
+
+public machine check_predicate_with_scratch(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    owner: u32,
+    term: |rel|::PageHandle,
+    result: u32,
+    typed: @mutable |tside|::TypedSyntaxSideTable,
+    work: @mutable [u32],
+    fuel: u64
+) -> bool {
+    |math_pred|::check_predicate_with_scratch(tables, resolved, owner, term, result, typed, work, fuel)
+}
+
+public machine check_matrix_exhaustiveness_with_scratch(
+    axes: @[|exh_mat|::FiniteAxis],
+    arm_ranges: @[|exh_mat|::ArmRange],
+    constraints: @[|exh_mat|::ArmConstraint],
+    guard_expr_nodes: @[|exh_subj|::GuardExprNode],
+    guard_root_index: u32,
+    mutation_worklist: @mutable [u32],
+    guard_step_budget: u64,
+    assignment: @mutable [u64],
+    work_budget: u64,
+    span_start: u64,
+    span_end: u64,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) -> bool {
+    |dom_pat|::check_matrix_exhaustiveness_with_scratch(
+        axes,
+        arm_ranges,
+        constraints,
+        guard_expr_nodes,
+        guard_root_index,
+        mutation_worklist,
+        guard_step_budget,
+        assignment,
+        work_budget,
+        span_start,
+        span_end,
+        typed
+    )
 }
