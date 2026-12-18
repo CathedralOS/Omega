@@ -367,30 +367,110 @@ machine collect_finding_tables_step(
     }
 }
 
-machine insert_string_sorted(
+machine strings_non_decreasing_loop(
+    text_pool: @[u8],
+    strings: @[|model|::TextSlice],
+    count: u64,
+    index: u64
+) -> bool
+    requires count <= strings.length
+    requires index <= count
+    terminates by count - index
+{
+    transition index < count {
+        false -> true,
+        true -> {
+            transition index > 0u64 && |model|::compare_text_slices(text_pool, strings[index], text_pool, strings[index - 1u64]) == |model|::ORDER_LESS {
+                true -> false,
+                false -> strings_non_decreasing_loop(text_pool, strings, count, index + 1u64)
+            }
+        }
+    }
+}
+
+machine sift_down_strings_loop(
     text_pool: @[u8],
     strings: @mutable [|model|::TextSlice],
-    slot: u64,
-    candidate: |model|::TextSlice
+    root: u64,
+    end: u64,
+    fuel: u64
 )
-    requires slot < strings.length
-    terminates by slot
+    requires end <= strings.length
+    requires root < end
+    terminates by fuel
 {
-    transition slot == 0u64 {
-        true -> {
-            strings[0u64] = candidate;
-        },
+    transition fuel == 0u64 || root >= 9223372036854775807u64 {
+        true -> {},
         false -> {
-            let previous: |model|::TextSlice = strings[slot - 1u64];
-            transition |model|::compare_text_slices(text_pool, candidate, text_pool, previous) == |model|::ORDER_LESS {
+            let left: u64 = root * 2u64 + 1u64;
+            transition left < end {
+                false -> {},
                 true -> {
-                    strings[slot] = previous;
-                    insert_string_sorted(text_pool, strings, slot - 1u64, candidate)
-                },
-                false -> {
-                    strings[slot] = candidate;
+                    let best_l: u64 = match |model|::compare_text_slices(text_pool, strings[root], text_pool, strings[left]) == |model|::ORDER_LESS {
+                        true -> left,
+                        false -> root
+                    };
+                    let right: u64 = left + 1u64;
+                    let best: u64 = match right < end && best_l < end {
+                        true ->
+                            match |model|::compare_text_slices(text_pool, strings[best_l], text_pool, strings[right]) == |model|::ORDER_LESS {
+                                true -> right,
+                                false -> best_l
+                            },
+                        false -> best_l
+                    };
+                    transition best != root && best < end {
+                        false -> {},
+                        true -> {
+                            let tmp: |model|::TextSlice = strings[root];
+                            strings[root] = strings[best];
+                            strings[best] = tmp;
+                            sift_down_strings_loop(text_pool, strings, best, end, fuel - 1u64)
+                        }
+                    }
                 }
             }
+        }
+    }
+}
+
+machine build_strings_heap_loop(
+    text_pool: @[u8],
+    strings: @mutable [|model|::TextSlice],
+    count: u64,
+    next_start: u64
+)
+    requires count <= strings.length
+    requires next_start <= count
+    terminates by next_start
+{
+    transition next_start == 0u64 {
+        true -> {},
+        false -> {
+            let root: u64 = next_start - 1u64;
+            sift_down_strings_loop(text_pool, strings, root, count, 64u64);
+            build_strings_heap_loop(text_pool, strings, count, root)
+        }
+    }
+}
+
+machine drain_strings_heap_loop(
+    text_pool: @[u8],
+    strings: @mutable [|model|::TextSlice],
+    end: u64
+)
+    requires end <= strings.length
+    terminates by end
+{
+    transition end <= 1u64 {
+        true -> {},
+        false -> {
+            let last: u64 = end - 1u64;
+            let top: |model|::TextSlice = strings[0u64];
+            strings[0u64] = strings[last];
+            strings[last] = top;
+            sift_down_strings_loop(text_pool, strings, 0u64, last, 64u64);
+            drain_strings_heap_loop(text_pool, strings, last)
         }
     }
 }
@@ -403,15 +483,14 @@ machine sort_strings(
 )
     requires count <= strings.length
     requires cursor <= count
-    terminates by count - cursor
 {
-    transition cursor == count {
-        true -> {},
-        false -> {
-            let candidate: |model|::TextSlice = strings[cursor];
-            insert_string_sorted(text_pool, strings, cursor, candidate);
-            sort_strings(text_pool, strings, cursor + 1u64, count)
-        }
+    let _unused_cursor: u64 = cursor;
+    transition count > 1u64 && !strings_non_decreasing_loop(text_pool, @strings[..], count, 1u64) {
+        true -> {
+            build_strings_heap_loop(text_pool, strings, count, count / 2u64);
+            drain_strings_heap_loop(text_pool, strings, count);
+        },
+        false -> {}
     }
 }
 
@@ -462,30 +541,110 @@ machine compare_identities(
     }
 }
 
-machine insert_identity_sorted(
+machine identities_non_decreasing_loop(
+    text_pool: @[u8],
+    identities: @[|wire|::WireIdentityEntry],
+    count: u64,
+    index: u64
+) -> bool
+    requires count <= identities.length
+    requires index <= count
+    terminates by count - index
+{
+    transition index < count {
+        false -> true,
+        true -> {
+            transition index > 0u64 && compare_identities(text_pool, identities[index], identities[index - 1u64]) == |model|::ORDER_LESS {
+                true -> false,
+                false -> identities_non_decreasing_loop(text_pool, identities, count, index + 1u64)
+            }
+        }
+    }
+}
+
+machine sift_down_identities_loop(
     text_pool: @[u8],
     identities: @mutable [|wire|::WireIdentityEntry],
-    slot: u64,
-    candidate: |wire|::WireIdentityEntry
+    root: u64,
+    end: u64,
+    fuel: u64
 )
-    requires slot < identities.length
-    terminates by slot
+    requires end <= identities.length
+    requires root < end
+    terminates by fuel
 {
-    transition slot == 0u64 {
-        true -> {
-            identities[0u64] = candidate;
-        },
+    transition fuel == 0u64 || root >= 9223372036854775807u64 {
+        true -> {},
         false -> {
-            let previous: |wire|::WireIdentityEntry = identities[slot - 1u64];
-            transition compare_identities(text_pool, candidate, previous) == |model|::ORDER_LESS {
+            let left: u64 = root * 2u64 + 1u64;
+            transition left < end {
+                false -> {},
                 true -> {
-                    identities[slot] = previous;
-                    insert_identity_sorted(text_pool, identities, slot - 1u64, candidate)
-                },
-                false -> {
-                    identities[slot] = candidate;
+                    let best_l: u64 = match compare_identities(text_pool, identities[root], identities[left]) == |model|::ORDER_LESS {
+                        true -> left,
+                        false -> root
+                    };
+                    let right: u64 = left + 1u64;
+                    let best: u64 = match right < end && best_l < end {
+                        true ->
+                            match compare_identities(text_pool, identities[best_l], identities[right]) == |model|::ORDER_LESS {
+                                true -> right,
+                                false -> best_l
+                            },
+                        false -> best_l
+                    };
+                    transition best != root && best < end {
+                        false -> {},
+                        true -> {
+                            let tmp: |wire|::WireIdentityEntry = identities[root];
+                            identities[root] = identities[best];
+                            identities[best] = tmp;
+                            sift_down_identities_loop(text_pool, identities, best, end, fuel - 1u64)
+                        }
+                    }
                 }
             }
+        }
+    }
+}
+
+machine build_identities_heap_loop(
+    text_pool: @[u8],
+    identities: @mutable [|wire|::WireIdentityEntry],
+    count: u64,
+    next_start: u64
+)
+    requires count <= identities.length
+    requires next_start <= count
+    terminates by next_start
+{
+    transition next_start == 0u64 {
+        true -> {},
+        false -> {
+            let root: u64 = next_start - 1u64;
+            sift_down_identities_loop(text_pool, identities, root, count, 64u64);
+            build_identities_heap_loop(text_pool, identities, count, root)
+        }
+    }
+}
+
+machine drain_identities_heap_loop(
+    text_pool: @[u8],
+    identities: @mutable [|wire|::WireIdentityEntry],
+    end: u64
+)
+    requires end <= identities.length
+    terminates by end
+{
+    transition end <= 1u64 {
+        true -> {},
+        false -> {
+            let last: u64 = end - 1u64;
+            let top: |wire|::WireIdentityEntry = identities[0u64];
+            identities[0u64] = identities[last];
+            identities[last] = top;
+            sift_down_identities_loop(text_pool, identities, 0u64, last, 64u64);
+            drain_identities_heap_loop(text_pool, identities, last)
         }
     }
 }
@@ -498,15 +657,14 @@ machine sort_identities(
 )
     requires count <= identities.length
     requires cursor <= count
-    terminates by count - cursor
 {
-    transition cursor == count {
-        true -> {},
-        false -> {
-            let candidate: |wire|::WireIdentityEntry = identities[cursor];
-            insert_identity_sorted(text_pool, identities, cursor, candidate);
-            sort_identities(text_pool, identities, cursor + 1u64, count)
-        }
+    let _unused_cursor: u64 = cursor;
+    transition count > 1u64 && !identities_non_decreasing_loop(text_pool, @identities[..], count, 1u64) {
+        true -> {
+            build_identities_heap_loop(text_pool, identities, count, count / 2u64);
+            drain_identities_heap_loop(text_pool, identities, count);
+        },
+        false -> {}
     }
 }
 
