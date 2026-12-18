@@ -101,8 +101,9 @@ require_seed_execution_host() {
 
 # bootstrap_sha256 FILE : print the lowercase hex SHA-256 of FILE using the
 # host's standard digest tool (sha256sum on Linux and Git Bash, shasum on
-# macOS, or openssl). Returns 2 when no route exists; identity
-# then cannot be established and materialization refuses rather than skipping.
+# macOS, openssl, or certutil on Windows). Returns 2 when no route exists;
+# identity then cannot be established and materialization refuses rather than
+# skipping.
 bootstrap_sha256() {
   if command -v sha256sum >/dev/null 2>&1; then
     sha256sum -- "$1" | cut -d' ' -f1
@@ -111,8 +112,21 @@ bootstrap_sha256() {
   elif command -v openssl >/dev/null 2>&1; then
     digest=$(openssl dgst -sha256 < "$1") || return 2
     printf '%s\n' "${digest##* }"
+  elif command -v certutil >/dev/null 2>&1; then
+    [ -f "$1" ] || return 2
+    if [ ! -s "$1" ]; then
+      printf '%s\n' "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    else
+      raw=$(certutil -hashfile "$1" SHA256) || return 2
+      digest=$(printf '%s\n' "$raw" | sed -n '2p' | tr -d ' \r\n' | tr 'A-F' 'a-f')
+      case "$digest" in
+        *[!0-9a-f]*) return 2 ;;
+      esac
+      [ "${#digest}" -eq 64 ] || return 2
+      printf '%s\n' "$digest"
+    fi
   else
-    echo "bootstrap artifact: no SHA-256 tool (sha256sum, shasum, openssl) to bind identity" >&2
+    echo "bootstrap artifact: no SHA-256 tool (sha256sum, shasum, openssl, certutil) to bind identity" >&2
     return 2
   fi
 }
@@ -192,11 +206,22 @@ stamp_seed() {
     return 1
   fi
   cp "$seed" "$out" || return $?
-  printf "$(printf '\\%03o\\%03o\\%03o\\%03o' $((L & 255)) $(((L >> 8) & 255)) $(((L >> 16) & 255)) $(((L >> 24) & 255)))" \
-    | dd of="$out" bs=1 seek="$HOLE_OFF" conv=notrunc status=none || return $?
-  # One output block spans the seed prefix and the four-byte length. Seeking
-  # one block starts the tape at exactly that byte offset on every host.
-  dd if="$tape" of="$out" bs=$((HOLE_OFF + 4)) seek=1 conv=notrunc status=none || return $?
+  if command -v dd >/dev/null 2>&1; then
+    printf "$(printf '\\%03o\\%03o\\%03o\\%03o' $((L & 255)) $(((L >> 8) & 255)) $(((L >> 16) & 255)) $(((L >> 24) & 255)))" \
+      | dd of="$out" bs=1 seek="$HOLE_OFF" conv=notrunc status=none || return $?
+    # One output block spans the seed prefix and the four-byte length. Seeking
+    # one block starts the tape at exactly that byte offset on every host.
+    dd if="$tape" of="$out" bs=$((HOLE_OFF + 4)) seek=1 conv=notrunc status=none || return $?
+  else
+    # Minimal POSIX shells without dd (e.g. Windows MinGit) assemble the same
+    # [seed prefix][u32le length][tape][seed suffix] image in place.
+    {
+      head -c "$HOLE_OFF" "$seed"
+      printf "$(printf '\\%03o\\%03o\\%03o\\%03o' $((L & 255)) $(((L >> 8) & 255)) $(((L >> 16) & 255)) $(((L >> 24) & 255)))"
+      cat "$tape"
+      tail -c "+$((HOLE_OFF + 4 + L + 1))" "$seed"
+    } > "$out" || return $?
+  fi
   if [ "$SEED_SIGN" = 1 ]; then
     codesign -f -s - "$out" 2>/dev/null || return 1
   fi
@@ -217,7 +242,16 @@ tape_in_seed() {
       "$SEED_SIZE" "$REQUIRED_SIZE" >&2
     return 1
   fi
-  L=$(od -An -tu4 -j "$HOLE_OFF" -N4 "$1" | tr -dc 0-9)
+  if command -v od >/dev/null 2>&1; then
+    L=$(od -An -tu4 -j "$HOLE_OFF" -N4 "$1" | tr -dc 0-9)
+  elif command -v python3 >/dev/null 2>&1; then
+    L=$(python3 -c 'import struct,sys; f=open(sys.argv[1],"rb"); f.seek(int(sys.argv[2])); print(struct.unpack("<I", f.read(4))[0])' "$1" "$HOLE_OFF")
+  elif command -v python >/dev/null 2>&1; then
+    L=$(python -c 'import struct,sys; f=open(sys.argv[1],"rb"); f.seek(int(sys.argv[2])); print(struct.unpack("<I", f.read(4))[0])' "$1" "$HOLE_OFF")
+  else
+    printf 'tape_in_seed: no od or python to read embedded length\n' >&2
+    return 1
+  fi
   if [ -z "$L" ] || [ "$L" -gt "$ALPHA_MAX_RAW_TAPE_SIZE" ]; then
     printf 'tape_in_seed: embedded length %s exceeds profile maximum %s\n' \
       "${L:-invalid}" "$ALPHA_MAX_RAW_TAPE_SIZE" >&2
@@ -227,5 +261,9 @@ tape_in_seed() {
     printf 'tape_in_seed: embedded length exceeds the physical container\n' >&2
     return 1
   fi
-  dd if="$1" bs=1 skip="$HOLE_OFF" count=$((L + 4)) status=none
+  if command -v dd >/dev/null 2>&1; then
+    dd if="$1" bs=1 skip="$HOLE_OFF" count=$((L + 4)) status=none
+  else
+    tail -c "+$((HOLE_OFF + 1))" "$1" | head -c "$((L + 4))"
+  fi
 }
