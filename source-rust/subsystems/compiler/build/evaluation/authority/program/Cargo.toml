@@ -9,8 +9,10 @@ path = "program.rs"
 
 [dependencies]
 bounded-process = { path = "../../../../../../foundation/bounded-process" }
-platform-custody = { path = "../../../../../../foundation/filesystem" }
 wire = { path = "../../../../../../foundation/wire" }
+
+[target.'cfg(any(target_os = "linux", windows))'.dependencies]
+platform-custody = { path = "../../../../../../foundation/filesystem" }
 
 # Only the Linux namespace supervisor writes its request and status files;
 # Windows confines launches in a Job Object with a private scratch directory.

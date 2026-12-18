@@ -5947,8 +5947,7 @@ fn byte_literal_establishes_the_declared_whole_view_predicate() {
             let _artifact = publish_inline_with_bundled_library(name, &valid)
                 .unwrap_or_else(|errors| panic!("{errors:?}"));
             let errors = publish_inline_with_bundled_library(name, &valid.replace("ok", invalid))
-                .err()
-                .expect("invalid byte literal was qualified");
+                .expect_err("invalid byte literal was qualified");
             assert!(
                 errors.iter().any(|error| error
                     .message
