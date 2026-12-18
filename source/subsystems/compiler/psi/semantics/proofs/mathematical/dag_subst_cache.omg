@@ -468,10 +468,11 @@ data CachedPushResult [copy] {
     next_sp: u64;
 }
 
-// Iterative DAG-memoized de Bruijn shifter combining O(1) `TermSummary`
-// subtree skips (`req_bind <= scope`) with `DagSubstCache` memoization so
-// shared diamond DAGs are shifted in O(unique nodes) time.
-public machine term_shift_cached(
+// Unbounded slice entry for the iterative DAG-memoized de Bruijn shifter
+// combining O(1) `TermSummary` subtree skips (`req_bind <= scope`) with
+// `DagSubstCache` memoization over caller-owned worklist/value slices
+// (dirty-scratch safe; lifts the 64-slot stack and 65536-step ceilings).
+public machine term_shift_cached_slice(
     nodes: @mutable [|tw|::TermNode],
     summaries: @[TermSummary],
     len: u32,
@@ -479,7 +480,12 @@ public machine term_shift_cached(
     cutoff: u32,
     amount: u32,
     cache: @mutable DagSubstCache,
-    spill: @mutable [DagCacheEntry]
+    spill: @mutable [DagCacheEntry],
+    work_kind: @mutable [u8],
+    work_handle: @mutable [u32],
+    work_scope: @mutable [u32],
+    values: @mutable [u32],
+    step_budget: u64
 ) -> |tw|::TermOpResult {
     match amount == 0u32 {
         true ->
@@ -498,65 +504,52 @@ public machine term_shift_cached(
                     }
             },
         false -> {
-            dag_cache_begin(cache);
-            mutable work_kind: [u8; 64];
-            mutable work_handle: [u32; 64];
-            mutable work_scope: [u32; 64];
-            mutable values: [u32; 64];
-            zero_u8(@mutable work_kind[..], 0u64);
-            zero_u32(@mutable work_handle[..], 0u64);
-            zero_u32(@mutable work_scope[..], 0u64);
-            zero_u32(@mutable values[..], 0u64);
-            work_kind[0] = 0u8;
-            work_handle[0] = root;
-            work_scope[0] = cutoff;
-            step(
-                nodes,
-                summaries,
-                len,
-                amount,
-                cache,
-                spill,
-                @mutable work_kind[..],
-                @mutable work_handle[..],
-                @mutable work_scope[..],
-                1u64,
-                @mutable values[..],
-                0u64,
-                65536u64
-            )
-        }
-    }
-
-    machine zero_u8(
-        buf: @mutable [u8],
-        slot_index: u64
-    )
-        requires slot_index <= buf.length
-        terminates by buf.length - slot_index
-    {
-        transition slot_index < buf.length {
-            true -> {
-                buf[slot_index] = 0u8;
-                zero_u8(buf, slot_index + 1u64)
-            },
-            false -> {}
-        }
-    }
-
-    machine zero_u32(
-        buf: @mutable [u32],
-        slot_index: u64
-    )
-        requires slot_index <= buf.length
-        terminates by buf.length - slot_index
-    {
-        transition slot_index < buf.length {
-            true -> {
-                buf[slot_index] = 0u32;
-                zero_u32(buf, slot_index + 1u64)
-            },
-            false -> {}
+            let cap_kh: u64 = match work_kind.length <= work_handle.length {
+                true -> work_kind.length,
+                false -> work_handle.length
+            };
+            let work_cap: u64 = match cap_kh <= work_scope.length {
+                true -> cap_kh,
+                false -> work_scope.length
+            };
+            match work_cap == 0u64 || values.length == 0u64 {
+                true -> |tw|::TermOpResult {
+                        status: |tw|::KERNEL_ERR_STACK_OVERFLOW,
+                        handle: 0u32,
+                        next_len: len,
+                        budget: |tw|::budget_default()
+                    },
+                false ->
+                    match step_budget == 0u64 {
+                        true -> |tw|::TermOpResult {
+                                status: |tw|::KERNEL_ERR_STEP_CEILING,
+                                handle: 0u32,
+                                next_len: len,
+                                budget: |tw|::budget_default()
+                            },
+                        false -> {
+                            dag_cache_begin(cache);
+                            work_kind[0u64] = 0u8;
+                            work_handle[0u64] = root;
+                            work_scope[0u64] = cutoff;
+                            step(
+                                nodes,
+                                summaries,
+                                len,
+                                amount,
+                                cache,
+                                spill,
+                                @mutable work_kind[0u64..work_cap],
+                                @mutable work_handle[0u64..work_cap],
+                                @mutable work_scope[0u64..work_cap],
+                                1u64,
+                                values,
+                                0u64,
+                                step_budget
+                            )
+                        }
+                    }
+            }
         }
     }
 
@@ -982,17 +975,56 @@ public machine term_shift_cached(
     }
 }
 
-// Iterative constant relocator combining O(1) `TermSummary.has_constants`
-// subtree skips with the dirty-reset DAG table (mirrors Rust `#19023`
-// `TermArena::relocate_constants`).
-public machine term_relocate_constants_summary(
+// Iterative DAG-memoized de Bruijn shifter combining O(1) `TermSummary`
+// subtree skips (`req_bind <= scope`) with `DagSubstCache` memoization so
+// shared diamond DAGs are shifted in O(unique nodes) time.
+public machine term_shift_cached(
+    nodes: @mutable [|tw|::TermNode],
+    summaries: @[TermSummary],
+    len: u32,
+    root: u32,
+    cutoff: u32,
+    amount: u32,
+    cache: @mutable DagSubstCache,
+    spill: @mutable [DagCacheEntry]
+) -> |tw|::TermOpResult {
+    mutable work_kind: [u8; 64];
+    mutable work_handle: [u32; 64];
+    mutable work_scope: [u32; 64];
+    mutable values: [u32; 64];
+    term_shift_cached_slice(
+        nodes,
+        summaries,
+        len,
+        root,
+        cutoff,
+        amount,
+        cache,
+        spill,
+        @mutable work_kind[..],
+        @mutable work_handle[..],
+        @mutable work_scope[..],
+        @mutable values[..],
+        65536u64
+    )
+}
+
+// Unbounded slice entry for the iterative constant relocator combining O(1)
+// `TermSummary.has_constants` subtree skips with the dirty-reset DAG table
+// over caller-owned worklist/value slices (dirty-scratch safe; lifts the
+// 64-slot stack and 65536-step ceilings).
+public machine term_relocate_constants_summary_slice(
     nodes: @mutable [|tw|::TermNode],
     summaries: @[TermSummary],
     len: u32,
     root: u32,
     offset: u32,
     table: @mutable DagSubstCache,
-    spill: @mutable [DagCacheEntry]
+    spill: @mutable [DagCacheEntry],
+    work_kind: @mutable [u8],
+    work_handle: @mutable [u32],
+    values: @mutable [u32],
+    step_budget: u64
 ) -> |tw|::TermOpResult {
     let root_idx: u64 = root as u64;
     match root >= len || root_idx >= nodes.length {
@@ -1022,64 +1054,51 @@ public machine term_relocate_constants_summary(
                             }
                         },
                         false -> {
-                            dag_cache_begin(table);
-                            mutable work_kind: [u8; 64];
-                            mutable work_handle: [u32; 64];
-                            mutable values: [u32; 64];
-                            zero_u8(@mutable work_kind[..], 0u64);
-                            zero_u32(@mutable work_handle[..], 0u64);
-                            zero_u32(@mutable values[..], 0u64);
-                            work_kind[0] = 0u8;
-                            work_handle[0] = root;
-                            step_relocate(
-                                nodes,
-                                summaries,
-                                len,
-                                offset,
-                                table,
-                                spill,
-                                @mutable work_kind[..],
-                                @mutable work_handle[..],
-                                1u64,
-                                @mutable values[..],
-                                0u64,
-                                65536u64
-                            )
+                            let work_cap: u64 = match work_kind.length <= work_handle.length {
+                                true -> work_kind.length,
+                                false -> work_handle.length
+                            };
+                            match work_cap == 0u64 || values.length == 0u64 {
+                                true ->
+                                    |tw|::TermOpResult {
+                                        status: |tw|::KERNEL_ERR_STACK_OVERFLOW,
+                                        handle: 0u32,
+                                        next_len: len,
+                                        budget: |tw|::budget_default()
+                                    },
+                                false ->
+                                    match step_budget == 0u64 {
+                                        true ->
+                                            |tw|::TermOpResult {
+                                                status: |tw|::KERNEL_ERR_STEP_CEILING,
+                                                handle: 0u32,
+                                                next_len: len,
+                                                budget: |tw|::budget_default()
+                                            },
+                                        false -> {
+                                            dag_cache_begin(table);
+                                            work_kind[0u64] = 0u8;
+                                            work_handle[0u64] = root;
+                                            step_relocate(
+                                                nodes,
+                                                summaries,
+                                                len,
+                                                offset,
+                                                table,
+                                                spill,
+                                                @mutable work_kind[0u64..work_cap],
+                                                @mutable work_handle[0u64..work_cap],
+                                                1u64,
+                                                values,
+                                                0u64,
+                                                step_budget
+                                            )
+                                        }
+                                    }
+                            }
                         }
                     }
             }
-    }
-
-    machine zero_u8(
-        buf: @mutable [u8],
-        slot_index: u64
-    )
-        requires slot_index <= buf.length
-        terminates by buf.length - slot_index
-    {
-        transition slot_index < buf.length {
-            true -> {
-                buf[slot_index] = 0u8;
-                zero_u8(buf, slot_index + 1u64)
-            },
-            false -> {}
-        }
-    }
-
-    machine zero_u32(
-        buf: @mutable [u32],
-        slot_index: u64
-    )
-        requires slot_index <= buf.length
-        terminates by buf.length - slot_index
-    {
-        transition slot_index < buf.length {
-            true -> {
-                buf[slot_index] = 0u32;
-                zero_u32(buf, slot_index + 1u64)
-            },
-            false -> {}
-        }
     }
 
     machine push_children_rev(
@@ -1464,6 +1483,36 @@ public machine term_relocate_constants_summary(
                 }
         }
     }
+}
+
+// Iterative constant relocator combining O(1) `TermSummary.has_constants`
+// subtree skips with the dirty-reset DAG table (mirrors Rust `#19023`
+// `TermArena::relocate_constants`).
+public machine term_relocate_constants_summary(
+    nodes: @mutable [|tw|::TermNode],
+    summaries: @[TermSummary],
+    len: u32,
+    root: u32,
+    offset: u32,
+    table: @mutable DagSubstCache,
+    spill: @mutable [DagCacheEntry]
+) -> |tw|::TermOpResult {
+    mutable work_kind: [u8; 64];
+    mutable work_handle: [u32; 64];
+    mutable values: [u32; 64];
+    term_relocate_constants_summary_slice(
+        nodes,
+        summaries,
+        len,
+        root,
+        offset,
+        table,
+        spill,
+        @mutable work_kind[..],
+        @mutable work_handle[..],
+        @mutable values[..],
+        65536u64
+    )
 }
 
 // ============================================================================

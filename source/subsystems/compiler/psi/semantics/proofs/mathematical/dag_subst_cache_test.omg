@@ -690,3 +690,321 @@ public machine test_signature_prefix_trie_and_inductive_block_boundaries(
     mutable tiny_nodes: [|dsc|::PrefixTrieNode; 1];
     require_true(!|dsc|::prefix_trie_insert_from(@mutable tiny_trie, @mutable tiny_nodes[..], @sig_a[..], @meta_a[..], |dsc|::NO_TRIE_NODE, 0u64));
 }
+
+public machine test_unbounded_dag_shift_and_relocate_slices(
+    cache: @mutable |dsc|::DagSubstCache
+)
+    satisfies DagSubstCacheTests::run
+    crashes? Trap
+{
+    mutable nodes: [|tw|::TermNode; 320];
+    mutable summaries: [|dsc|::TermSummary; 320];
+    mutable spill: [|dsc|::DagCacheEntry; 32];
+
+    // Seed handle 0 = Var(0), handle 1 = Constant(3).
+    nodes[0u64] = |tw|::TermNode {
+        tag: |tw|::TERM_VARIABLE,
+        payload: 0u32,
+        c0: 0u32,
+        c1: 0u32,
+        c2: 0u32,
+        c3: 0u32
+    };
+    nodes[1u64] = |tw|::TermNode {
+        tag: |tw|::TERM_CONSTANT,
+        payload: 3u32,
+        c0: 0u32,
+        c1: 0u32,
+        c2: 0u32,
+        c3: 0u32
+    };
+    mutable len: u32 = 2u32;
+
+    // Build 72-deep Fst chain around Var(0) (> 64 legacy stack limit) and 72-deep Fst chain around Constant(3).
+    let var_chain: |tw|::TermOpResult = build_fst_chain(@mutable nodes[..], len, 0u32, 72u64);
+    require_true(var_chain.status == |tw|::KERNEL_OK);
+    len = var_chain.next_len;
+    let const_chain: |tw|::TermOpResult = build_fst_chain(@mutable nodes[..], len, 1u32, 72u64);
+    require_true(const_chain.status == |tw|::KERNEL_OK);
+    len = const_chain.next_len;
+
+    require_true(|dsc|::term_summaries_build(@nodes[..], len, @mutable summaries[..]) == (len as u64));
+
+    // 1. `term_shift_cached_slice`: legacy 64-slot stack overflows, dirty 96-slot slices succeed.
+    let shift_legacy: |tw|::TermOpResult = |dsc|::term_shift_cached(
+        @mutable nodes[..],
+        @summaries[..],
+        len,
+        var_chain.handle,
+        0u32,
+        5u32,
+        cache,
+        @mutable spill[..]
+    );
+    require_true(shift_legacy.status == |tw|::KERNEL_ERR_STACK_OVERFLOW);
+
+    mutable work_kind: [u8; 96];
+    mutable work_handle: [u32; 96];
+    mutable work_scope: [u32; 96];
+    mutable values: [u32; 96];
+    fill_dirty_u8(@mutable work_kind[..], 99u8, 0u64);
+    fill_dirty_u32(@mutable work_handle[..], 7777u32, 0u64);
+    fill_dirty_u32(@mutable work_scope[..], 8888u32, 0u64);
+    fill_dirty_u32(@mutable values[..], 9999u32, 0u64);
+
+    let shift_ok: |tw|::TermOpResult = |dsc|::term_shift_cached_slice(
+        @mutable nodes[..],
+        @summaries[..],
+        len,
+        var_chain.handle,
+        0u32,
+        5u32,
+        cache,
+        @mutable spill[..],
+        @mutable work_kind[..],
+        @mutable work_handle[..],
+        @mutable work_scope[..],
+        @mutable values[..],
+        4096u64
+    );
+    require_true(shift_ok.status == |tw|::KERNEL_OK);
+    let shifted_leaf: u32 = walk_fst_leaf(@nodes[..], shift_ok.next_len, shift_ok.handle, 72u64);
+    let shifted_leaf_idx: u64 = shifted_leaf as u64;
+    require_true(shifted_leaf_idx < (shift_ok.next_len as u64) && shifted_leaf_idx < nodes.length);
+    require_true(nodes[shifted_leaf_idx].tag == |tw|::TERM_VARIABLE && nodes[shifted_leaf_idx].payload == 5u32);
+
+    // Fail-closed twins for shift: empty work_kind, undersized work_handle, empty values, zero budget.
+    let shift_empty_wk: |tw|::TermOpResult = |dsc|::term_shift_cached_slice(
+        @mutable nodes[..],
+        @summaries[..],
+        len,
+        var_chain.handle,
+        0u32,
+        5u32,
+        cache,
+        @mutable spill[..],
+        @mutable work_kind[0u64..0u64],
+        @mutable work_handle[..],
+        @mutable work_scope[..],
+        @mutable values[..],
+        4096u64
+    );
+    require_true(shift_empty_wk.status == |tw|::KERNEL_ERR_STACK_OVERFLOW);
+    let shift_short_wh: |tw|::TermOpResult = |dsc|::term_shift_cached_slice(
+        @mutable nodes[..],
+        @summaries[..],
+        len,
+        var_chain.handle,
+        0u32,
+        5u32,
+        cache,
+        @mutable spill[..],
+        @mutable work_kind[..],
+        @mutable work_handle[0u64..32u64],
+        @mutable work_scope[..],
+        @mutable values[..],
+        4096u64
+    );
+    require_true(shift_short_wh.status == |tw|::KERNEL_ERR_STACK_OVERFLOW);
+    let shift_empty_val: |tw|::TermOpResult = |dsc|::term_shift_cached_slice(
+        @mutable nodes[..],
+        @summaries[..],
+        len,
+        var_chain.handle,
+        0u32,
+        5u32,
+        cache,
+        @mutable spill[..],
+        @mutable work_kind[..],
+        @mutable work_handle[..],
+        @mutable work_scope[..],
+        @mutable values[0u64..0u64],
+        4096u64
+    );
+    require_true(shift_empty_val.status == |tw|::KERNEL_ERR_STACK_OVERFLOW);
+    let shift_zero_budget: |tw|::TermOpResult = |dsc|::term_shift_cached_slice(
+        @mutable nodes[..],
+        @summaries[..],
+        len,
+        var_chain.handle,
+        0u32,
+        5u32,
+        cache,
+        @mutable spill[..],
+        @mutable work_kind[..],
+        @mutable work_handle[..],
+        @mutable work_scope[..],
+        @mutable values[..],
+        0u64
+    );
+    require_true(shift_zero_budget.status == |tw|::KERNEL_ERR_STEP_CEILING);
+
+    // 2. `term_relocate_constants_summary_slice`: legacy 64-slot stack overflows, dirty 96-slot slices succeed.
+    let rel_legacy: |tw|::TermOpResult = |dsc|::term_relocate_constants_summary(
+        @mutable nodes[..],
+        @summaries[..],
+        len,
+        const_chain.handle,
+        10u32,
+        cache,
+        @mutable spill[..]
+    );
+    require_true(rel_legacy.status == |tw|::KERNEL_ERR_STACK_OVERFLOW);
+
+    fill_dirty_u8(@mutable work_kind[..], 77u8, 0u64);
+    fill_dirty_u32(@mutable work_handle[..], 6666u32, 0u64);
+    fill_dirty_u32(@mutable values[..], 5555u32, 0u64);
+
+    let rel_ok: |tw|::TermOpResult = |dsc|::term_relocate_constants_summary_slice(
+        @mutable nodes[..],
+        @summaries[..],
+        len,
+        const_chain.handle,
+        10u32,
+        cache,
+        @mutable spill[..],
+        @mutable work_kind[..],
+        @mutable work_handle[..],
+        @mutable values[..],
+        4096u64
+    );
+    require_true(rel_ok.status == |tw|::KERNEL_OK);
+    let rel_leaf: u32 = walk_fst_leaf(@nodes[..], rel_ok.next_len, rel_ok.handle, 72u64);
+    let rel_leaf_idx: u64 = rel_leaf as u64;
+    require_true(rel_leaf_idx < (rel_ok.next_len as u64) && rel_leaf_idx < nodes.length);
+    require_true(nodes[rel_leaf_idx].tag == |tw|::TERM_CONSTANT && nodes[rel_leaf_idx].payload == 13u32);
+
+    // Fail-closed twins for relocate: empty work_kind, undersized work_handle, zero budget.
+    let rel_empty_wk: |tw|::TermOpResult = |dsc|::term_relocate_constants_summary_slice(
+        @mutable nodes[..],
+        @summaries[..],
+        len,
+        const_chain.handle,
+        10u32,
+        cache,
+        @mutable spill[..],
+        @mutable work_kind[0u64..0u64],
+        @mutable work_handle[..],
+        @mutable values[..],
+        4096u64
+    );
+    require_true(rel_empty_wk.status == |tw|::KERNEL_ERR_STACK_OVERFLOW);
+    let rel_short_wh: |tw|::TermOpResult = |dsc|::term_relocate_constants_summary_slice(
+        @mutable nodes[..],
+        @summaries[..],
+        len,
+        const_chain.handle,
+        10u32,
+        cache,
+        @mutable spill[..],
+        @mutable work_kind[..],
+        @mutable work_handle[0u64..32u64],
+        @mutable values[..],
+        4096u64
+    );
+    require_true(rel_short_wh.status == |tw|::KERNEL_ERR_STACK_OVERFLOW);
+    let rel_zero_budget: |tw|::TermOpResult = |dsc|::term_relocate_constants_summary_slice(
+        @mutable nodes[..],
+        @summaries[..],
+        len,
+        const_chain.handle,
+        10u32,
+        cache,
+        @mutable spill[..],
+        @mutable work_kind[..],
+        @mutable work_handle[..],
+        @mutable values[..],
+        0u64
+    );
+    require_true(rel_zero_budget.status == |tw|::KERNEL_ERR_STEP_CEILING);
+
+    machine fill_dirty_u8(
+        buf: @mutable [u8],
+        val: u8,
+        idx: u64
+    )
+        requires idx <= buf.length
+        terminates by buf.length - idx
+    {
+        transition idx < buf.length {
+            true -> {
+                buf[idx] = val;
+                fill_dirty_u8(buf, val, idx + 1u64)
+            },
+            false -> {}
+        }
+    }
+
+    machine fill_dirty_u32(
+        buf: @mutable [u32],
+        val: u32,
+        idx: u64
+    )
+        requires idx <= buf.length
+        terminates by buf.length - idx
+    {
+        transition idx < buf.length {
+            true -> {
+                buf[idx] = val;
+                fill_dirty_u32(buf, val, idx + 1u64)
+            },
+            false -> {}
+        }
+    }
+
+    machine build_fst_chain(
+        arena: @mutable [|tw|::TermNode],
+        cur_len: u32,
+        cur: u32,
+        rem: u64
+    ) -> |tw|::TermOpResult
+        terminates by rem
+    {
+        transition rem > 0u64 {
+            false -> |tw|::TermOpResult {
+                    status: |tw|::KERNEL_OK,
+                    handle: cur,
+                    next_len: cur_len,
+                    budget: |tw|::budget_default()
+                },
+            true -> {
+                let r: |tw|::TermOpResult = |tw|::term_push(
+                    arena,
+                    cur_len,
+                    |tw|::TermNode {
+                        tag: |tw|::TERM_FST,
+                        payload: 0u32,
+                        c0: cur,
+                        c1: 0u32,
+                        c2: 0u32,
+                        c3: 0u32
+                    }
+                );
+                match r.status == |tw|::KERNEL_OK {
+                    true -> build_fst_chain(arena, r.next_len, r.handle, rem - 1u64),
+                    false -> r
+                }
+            }
+        }
+    }
+
+    machine walk_fst_leaf(
+        arena: @[|tw|::TermNode],
+        cur_len: u32,
+        cur: u32,
+        rem: u64
+    ) -> u32
+        terminates by rem
+    {
+        transition rem > 0u64 {
+            false -> cur,
+            true -> {
+                let idx: u64 = cur as u64;
+                match idx < (cur_len as u64) && idx < arena.length && arena[idx].tag == |tw|::TERM_FST {
+                    true -> walk_fst_leaf(arena, cur_len, arena[idx].c0, rem - 1u64),
+                    false -> cur
+                }
+            }
+        }
+    }
+}
