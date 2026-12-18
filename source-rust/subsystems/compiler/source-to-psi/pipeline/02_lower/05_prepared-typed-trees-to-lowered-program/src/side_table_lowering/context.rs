@@ -5578,6 +5578,18 @@ impl<'a> SideTableContext<'a> {
                 Unserved::Type("unit element type in fixed array"),
             )
         })?;
+        let element_value = if let Some(reference) = element_reference {
+            self.stored_field_type(machine_id, reference, element_type_id, element_value)?
+        } else if let Some(access) = self.reference_access(element_type_id) {
+            let descriptor = self.intern_reference_record(
+                machine_id,
+                element_value,
+                crate::lower::places::borrowed_access(access),
+            )?;
+            ValueType::record(descriptor)
+        } else {
+            element_value
+        };
         let (element_record_id, qualification, array_multiplicity) = match element_value {
             ValueType::Scalar(scalar_type, qual) => (
                 self.intern_scalar_element_record(scalar_type, qual),

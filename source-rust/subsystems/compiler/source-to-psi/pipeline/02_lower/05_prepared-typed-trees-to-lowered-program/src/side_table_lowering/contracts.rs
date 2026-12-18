@@ -1586,6 +1586,65 @@ pub(crate) fn lower_state_signature_contracts(
     Ok(origins)
 }
 
+pub(super) fn format_type_reference_name(
+    syntax: &syntax_trees::SyntaxTrees,
+    handle: syntax_trees::types::TypeReferenceHandle,
+) -> Option<String> {
+    use syntax_trees::types::TypeReferenceNode;
+    if !handle.is_valid() {
+        return None;
+    }
+    match syntax.type_references.type_reference(handle) {
+        TypeReferenceNode::Named(ident) => Some(ident.as_str(syntax).to_owned()),
+        TypeReferenceNode::Generic { base_name, .. } => Some(base_name.as_str(syntax).to_owned()),
+        TypeReferenceNode::StaticSelection(path) | TypeReferenceNode::ConstructorCarrier(path) => {
+            let parts: Vec<&str> = path
+                .path
+                .iter()
+                .map(|segment| segment.as_str(syntax))
+                .collect();
+            (!parts.is_empty()).then(|| parts.join("::"))
+        }
+        TypeReferenceNode::Constrained { base_type, .. } => {
+            format_type_reference_name(syntax, *base_type)
+        }
+        TypeReferenceNode::Reference {
+            referee, access, ..
+        } => {
+            let inner = format_type_reference_name(syntax, *referee)?;
+            let prefix = match access {
+                language_core::ReferenceAccess::Shared => "@",
+                language_core::ReferenceAccess::Mutable => "@mutable ",
+                language_core::ReferenceAccess::WriteOnly => "@out ",
+            };
+            Some(format!("{prefix}{inner}"))
+        }
+        TypeReferenceNode::Slice { element_type } => {
+            let inner = format_type_reference_name(syntax, *element_type)?;
+            Some(format!("[{inner}]"))
+        }
+        TypeReferenceNode::FixedArray { element_type, .. } => {
+            let inner = format_type_reference_name(syntax, *element_type)?;
+            Some(format!("[{inner}]"))
+        }
+        _ => None,
+    }
+}
+
+pub(super) fn format_domain_qualified_name(
+    syntax: &syntax_trees::SyntaxTrees,
+    definition: &DomainDefinition,
+) -> String {
+    let domain_name = definition.name.as_str(syntax);
+    if domain_name.contains("::") {
+        return domain_name.to_owned();
+    }
+    match format_type_reference_name(syntax, definition.target_type) {
+        Some(carrier) if !carrier.is_empty() => format!("{carrier}::{domain_name}"),
+        _ => domain_name.to_owned(),
+    }
+}
+
 /// Lowers `domain ... requires ...` predicates for an `as +Domain` domain-entry cast
 /// into canonical `ExpressionKind::Establish` clauses with `self` bound to `ValueId(1)`.
 pub(crate) fn lower_domain_entry_clauses(

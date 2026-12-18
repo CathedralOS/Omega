@@ -4114,6 +4114,18 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 let mut elements = Vec::with_capacity(element_handles.len());
                 for element_handle in element_handles {
                     let mut elem = self.lower_expression(element_handle)?;
+                    if matches!(
+                        elem.kind,
+                        ExpressionKind::Borrow { ref place, .. }
+                            if matches!(
+                                place.kind,
+                                ExpressionKind::CollectionView { .. }
+                                    | ExpressionKind::CollectionSubslice { .. }
+                            )
+                    ) && let ExpressionKind::Borrow { place, .. } = elem.kind
+                    {
+                        elem = *place;
+                    }
                     if let Some(target_ty) = expected_element_record {
                         let elem_source = elem.source;
                         self.coerce_reference_field_value(&mut elem, target_ty, elem_source);

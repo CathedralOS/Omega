@@ -738,7 +738,7 @@ pub(super) fn declarations(
             Issuance::Only(routes) => (true, routes),
             Issuance::Unrestricted => (false, Vec::new()),
         };
-        let name = definition.name.as_str(syntax).to_owned();
+        let name = super::contracts::format_domain_qualified_name(syntax, definition);
         let carrier = if let Some(record) = concrete_record {
             ValueType::record(record)
         } else {
