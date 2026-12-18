@@ -13,3 +13,125 @@ public machine search_is_contiguous_low_bit_mask(
 ) -> bool {
     |rch|::is_contiguous_low_bit_mask(mask)
 }
+
+public machine search_arm_direct_bound_directions_with_scratch(
+    nodes: @[|ft|::PropNode],
+    children: @[u64],
+    arm_id: u64,
+    target: u64,
+    stack: @mutable [u64],
+    visited: @mutable [bool]
+) -> |ft|::DirectBound
+    requires stack.length >= 1u64
+{
+    |ft|::arm_direct_bound_directions_with_scratch(nodes, children, arm_id, target, stack, visited)
+}
+
+public machine search_unanimous_disjunction_bound_values_with_scratch(
+    nodes: @[|ft|::PropNode],
+    children: @[u64],
+    arm_start: u64,
+    arm_end: u64,
+    stack: @mutable [u64],
+    cands: @mutable [u64],
+    cand_lower: @mutable [bool],
+    cand_upper: @mutable [bool],
+    arm_lower: @mutable [bool],
+    arm_upper: @mutable [bool],
+    visited: @mutable [bool],
+    out: @mutable [u64]
+) -> u64
+    requires arm_end <= children.length
+    requires arm_start <= arm_end
+    requires stack.length >= 1u64
+    ensures result <= out.length
+{
+    |ft|::unanimous_disjunction_bound_values_with_scratch(
+        nodes,
+        children,
+        arm_start,
+        arm_end,
+        stack,
+        cands,
+        cand_lower,
+        cand_upper,
+        arm_lower,
+        arm_upper,
+        visited,
+        out
+    )
+}
+
+public machine search_build_bound_facts_csr(
+    value_count: u64,
+    pair_count: u64,
+    pairs: @[|ft|::ValueFactPair],
+    by_value_offsets: @mutable [u64],
+    write_cursors: @mutable [u64],
+    by_value_facts: @mutable [u64]
+) -> u64
+    requires pair_count <= pairs.length
+    requires value_count < by_value_offsets.length
+    requires value_count <= write_cursors.length
+{
+    |ft|::build_bound_facts_csr(value_count, pair_count, pairs, by_value_offsets, write_cursors, by_value_facts)
+}
+
+public machine search_build_overflow_value_facts_csr(
+    pairs: @mutable [|ft|::ValueFactPair],
+    pair_count: u64,
+    overflow_keys: @mutable [u64],
+    overflow_offsets: @mutable [u64],
+    overflow_facts: @mutable [u64]
+) -> |ft|::OverflowCsrSummary
+    requires pair_count <= pairs.length
+    requires overflow_offsets.length > 0u64
+    ensures result.key_count <= overflow_keys.length
+    ensures result.key_count < overflow_offsets.length
+    ensures result.fact_count <= overflow_facts.length
+{
+    |ft|::build_overflow_value_facts_csr(pairs, pair_count, overflow_keys, overflow_offsets, overflow_facts)
+}
+
+public machine search_beyond_rules_with_scratch(
+    goal_values: @[u64],
+    goal_value_count: u64,
+    defs: @[|rch|::ValueDefinition],
+    def_count: u64,
+    terms: @[|rch|::TermDef],
+    term_count: u64,
+    values: @[|rch|::ValueReachInfo],
+    fact_uses: @[|rch|::FactInputUse],
+    use_count: u64,
+    within_ok: @mutable [bool],
+    seen: @mutable [bool],
+    tstack: @mutable [u64],
+    term_visited: @mutable [bool],
+    pending: @mutable [u64]
+) -> bool
+    requires goal_value_count <= goal_values.length
+    requires goal_value_count <= pending.length
+    requires def_count <= defs.length
+    requires term_count <= terms.length
+    requires terms.length <= within_ok.length
+    requires values.length <= seen.length
+    requires use_count <= fact_uses.length
+    requires tstack.length >= 1u64
+{
+    |rch|::beyond_rules_with_scratch(
+        goal_values,
+        goal_value_count,
+        defs,
+        def_count,
+        terms,
+        term_count,
+        values,
+        fact_uses,
+        use_count,
+        within_ok,
+        seen,
+        tstack,
+        term_visited,
+        pending
+    )
+}
