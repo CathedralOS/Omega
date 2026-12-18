@@ -277,9 +277,16 @@ def controls(work, evaluator, compiler, realize=stamp, invalid=Invalid, *, secon
     return len(cases), len(invalid_sources)
 
 
-def pack(manifest, output, prefix=None):
+def default_xtask_binary(root=ROOT):
     default_name = "xtask.exe" if os.name == "nt" else "xtask"
-    binary = os.environ.get("OMEGA_XTASK_BIN") or str(ROOT / "target" / "debug" / default_name)
+    release = root / "target" / "release" / default_name
+    if os.access(release, os.X_OK):
+        return str(release)
+    return str(root / "target" / "debug" / default_name)
+
+
+def pack(manifest, output, prefix=None):
+    binary = os.environ.get("OMEGA_XTASK_BIN") or default_xtask_binary()
     if os.name == "nt" and not os.access(binary, os.X_OK) and os.access(binary + ".exe", os.X_OK):
         binary = binary + ".exe"
     if not os.access(binary, os.X_OK):
@@ -357,6 +364,37 @@ def epsilon_customer(work, producer, realize=stamp, *, seconds=None):
     print(f"Epsilon customer: reconstructed bound {len(receipt)}-byte receipt in {elapsed:.3f}s; {artifact.stat().st_size} artifact bytes; exit, stdin, trap, reject and malformed-envelope observations passed", flush=True)
 
 
+def epsilon_construction_evaluator(work, producer, realize=stamp, *, seconds=None):
+    """Compile the Epsilon evaluator under Profile 2 (ConstructionBytesV1, 8 MiB input cap).
+
+    Profile 1 (ConformanceBytesV1) enforces a 4,194,304-byte sealed-input ceiling,
+    which the full Omega bootstrap compiler closure exceeds. Compiling the same
+    checked Epsilon interpreter source through the constructed Delta compiler
+    with Profile 2 keeps Profile-1 conformance checks intact while giving Omega
+    customers an unpatched 8 MiB input / 128 MiB output evaluator.
+    """
+    closure = (work / "epsilon.delta").read_bytes()
+    subject = closure + (ROOT / "bootstrap/epsilon/interpreter.delta").read_bytes()
+    request = delta_request(subject, (work / "support.bin").read_bytes(), profile=2)
+    (work / "epsilon-p2-request.bin").write_bytes(request)
+    started = time.monotonic()
+    status, receipt = execute(work / "delta", request, seconds)
+    assert status == 0, (status, receipt[:40])
+    elapsed = time.monotonic() - started
+    (work / "epsilon-p2.gamma").write_bytes(receipt)
+    executable = compile_program(work, receipt, "epsilon-p2", compiler=producer, realize=realize)
+    artifact = work / ("epsilon-p2.tape" if realize is stamp else "epsilon-p2" + native_extension())
+    print(f"Epsilon Profile-2 evaluator: {len(receipt)}-byte receipt in {elapsed:.3f}s; {artifact.stat().st_size} artifact bytes", flush=True)
+    return executable
+
+
+def omega_evaluator_path(work):
+    p2_artifact = work / ("epsilon-p2" + native_extension())
+    if p2_artifact.exists() or (work / "epsilon-p2").exists():
+        return work / "epsilon-p2"
+    return work / "epsilon"
+
+
 def omega_customer(work, timeout, controls=False, *, observe=None):
     closure = pack("bootstrap/omega/compiler/omega_compiler.epsilon.sources", work / "bootstrap-compiler.epsilon")
     gate = ROOT / "tests/bootstrap/conformance/omega"
@@ -368,7 +406,7 @@ def omega_customer(work, timeout, controls=False, *, observe=None):
     print(f"{label} customer: {len(source)} Epsilon source bytes", flush=True)
     started = time.monotonic()
     if observe is None:
-        status, observation = execute(work / "epsilon", request, timeout)
+        status, observation = execute(omega_evaluator_path(work), request, timeout)
     else:
         status, observation = observe(request, timeout)
     assert status == 0 and observation[:5] == bytes(5), (status, observation[:80])
@@ -395,7 +433,7 @@ def omega_values_customer(work, timeout):
     (work / "values-request.bin").write_bytes(request)
     print(f"Omega values customer: {len(source)} source bytes", flush=True)
     started = time.monotonic()
-    status, observation = execute(work / "epsilon", request, timeout)
+    status, observation = execute(omega_evaluator_path(work), request, timeout)
     (work / "values-observation.bin").write_bytes(observation)
     assert status == 0 and observation[:5] == bytes(5), (status, observation[:80])
     offset = 5
@@ -443,7 +481,7 @@ def omega_control_customer(work, timeout):
     (work / "control-request.bin").write_bytes(request)
     print(f"Omega runtime control: {len(source)} Epsilon bytes; {len(program)} Omega bytes", flush=True)
     started = time.monotonic()
-    status, observation = execute(work / "epsilon", request, timeout)
+    status, observation = execute(omega_evaluator_path(work), request, timeout)
     (work / "control-observation.bin").write_bytes(observation)
     assert status == 0 and observation[:5] == bytes(5), (status, observation[:80])
     offset = 5
@@ -487,7 +525,7 @@ def omega_storage_customer(work, timeout):
     (work / "storage-request.bin").write_bytes(request)
     print(f"Omega storage: {len(source)} Epsilon bytes; {len(program)} Omega bytes", flush=True)
     started = time.monotonic()
-    status, observation = execute(work / "epsilon", request, timeout)
+    status, observation = execute(omega_evaluator_path(work), request, timeout)
     (work / "storage-observation.bin").write_bytes(observation)
     assert status == 0 and observation[:5] == bytes(5), (status, observation[:80])
     offset = 5
@@ -570,7 +608,7 @@ def omega_utf8_customer(work, timeout, batch=None):
         (work / f"utf8-{selected}-request.bin").write_bytes(request)
         print(f"Omega UTF-8 batch {selected}: {len(source)} Epsilon bytes; {len(payload)} input bytes", flush=True)
         started = time.monotonic()
-        status, observation = execute(work / "epsilon", request, timeout)
+        status, observation = execute(omega_evaluator_path(work), request, timeout)
         (work / f"utf8-{selected}-observation.bin").write_bytes(observation)
         assert status == 0 and observation[:5] == bytes(5), (selected, status, observation[:80])
         offset = 5

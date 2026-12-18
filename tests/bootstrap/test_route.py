@@ -397,5 +397,32 @@ class RouteTests(unittest.TestCase):
                 observation_kind(invalid)
 
 
+    def test_default_xtask_binary_prefers_executable_release_over_debug(self):
+        import os
+        import compiled as bootstrap_compiled
+        name = "xtask.exe" if os.name == "nt" else "xtask"
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            debug = root / "target" / "debug" / name
+            release = root / "target" / "release" / name
+            debug.parent.mkdir(parents=True)
+            debug.write_bytes(b"debug")
+            debug.chmod(0o755)
+            self.assertEqual(bootstrap_compiled.default_xtask_binary(root), str(debug))
+            release.parent.mkdir(parents=True)
+            release.write_bytes(b"release")
+            release.chmod(0o755)
+            self.assertEqual(bootstrap_compiled.default_xtask_binary(root), str(release))
+
+    def test_omega_evaluator_path_prefers_profile_two_when_present(self):
+        import compiled as bootstrap_compiled
+        with tempfile.TemporaryDirectory() as temp:
+            work = Path(temp)
+            self.assertEqual(bootstrap_compiled.omega_evaluator_path(work), work / "epsilon")
+            p2 = work / ("epsilon-p2" + bootstrap_compiled.native_extension())
+            p2.write_bytes(b"elf")
+            self.assertEqual(bootstrap_compiled.omega_evaluator_path(work), work / "epsilon-p2")
+
+
 if __name__ == "__main__":
     unittest.main()

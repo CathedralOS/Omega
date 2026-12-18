@@ -139,6 +139,10 @@ def main():
         checkpoint("epsilon", ())
     vm.epsilon_customer(work, producer=NativeCompiler, realize=construction.realize, seconds=args.seconds)
     result["passed_stages"].append("epsilon")
+    if args.compile_omega or args.omega or args.omega_control or args.omega_utf8:
+        vm.epsilon_construction_evaluator(
+            work, producer=NativeCompiler, realize=construction.realize, seconds=args.seconds)
+        result["passed_stages"].append("epsilon_profile2")
     next_stage = "omega" if args.omega or args.omega_utf8 or args.omega_control else "complete"
     checkpoint("compiled_epsilon" if args.compile_epsilon else next_stage,
                (("epsilon_request", "epsilon-request.bin"),
