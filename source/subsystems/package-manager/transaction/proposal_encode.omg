@@ -4,7 +4,7 @@
 //
 // Zero `terminates?`: every traversal proves strict descent with `terminates by`.
 
-use {package_manager_review_inspect}/rendering.omg as review_render;
+use {package_manager_review_inspect}/reports/rendering.omg as review_render;
 use {source_acquisition_selection}/selection.omg;
 use {wire}/record_views.omg as views;
 

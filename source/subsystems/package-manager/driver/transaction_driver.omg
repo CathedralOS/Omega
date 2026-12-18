@@ -13,7 +13,7 @@ use driver/driver.omg as pm_driver;
 use driver/proposal_recovery.omg as proposal_codec;
 use driver/publication_lifecycle.omg as pub_lifecycle;
 use {package_manager_lockfile_primitives}/lockfile_wire.omg as lfw;
-use {package_manager_review_inspect}/rendering.omg as review_render;
+use {package_manager_review_inspect}/reports/rendering.omg as review_render;
 use {package_manager_transaction_primitives}/proposal_encode.omg as prop_encode;
 use {package_manager_transaction_primitives}/proposal_validation.omg as prop_val;
 use {package_manager_transaction_primitives}/transaction_entrypoints.omg as txe;

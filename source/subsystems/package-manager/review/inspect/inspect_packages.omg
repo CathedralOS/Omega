@@ -10,10 +10,10 @@
 //
 // Zero `terminates?`: every traversal and sort uses a proved `terminates by` bound.
 
-use package_change.omg as pchange;
-use package_report.omg as prep;
-use package_report_render.omg as prr;
-use rendering.omg as ren;
+use reports/package_change.omg as pchange;
+use reports/package_report.omg as prep;
+use reports/package_report_render.omg as prr;
+use reports/rendering.omg as ren;
 
 public const INSPECT_MAX_TARGETS: u64 = 16u64;
 public const INSPECT_MAXIMUM_REPORT_BYTES: u64 = 67108864u64;

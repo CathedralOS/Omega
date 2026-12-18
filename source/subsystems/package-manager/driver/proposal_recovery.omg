@@ -4,7 +4,7 @@
 
 use driver/driver.omg as package_driver;
 use {package_manager_lockfile_primitives}/hex_and_canonical.omg as lock_hex;
-use {package_manager_review_inspect}/rendering.omg as review_render;
+use {package_manager_review_inspect}/reports/rendering.omg as review_render;
 use {source_acquisition_selection}/selection.omg;
 
 public const COMMAND_INSTALL: u8 = 0u8;

@@ -1,7 +1,7 @@
 // Restricted build grant admission across deployments and ungranted request formatting.
 // Mirrors `source-rust/subsystems/package-manager/review/restricted_build_grants.rs` 1:1.
 
-use rendering.omg as ren;
+use reports/rendering.omg as ren;
 
 public const ORIGIN_MATCH_OK: u8 = 0u8;
 public const ORIGIN_MATCH_NONE: u8 = 1u8;

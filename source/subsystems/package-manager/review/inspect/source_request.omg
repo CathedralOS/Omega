@@ -1,7 +1,7 @@
 // Adapter/locator parsing and text report rendering for read-only package-source inspection.
 // Mirrors `source-rust/subsystems/package-manager/review/inspect_source/{request.rs, report.rs}` 1:1.
 
-use rendering.omg as ren;
+use reports/rendering.omg as ren;
 
 public const ADAPTER_LOCAL: u8 = 0u8;
 public const ADAPTER_GIT: u8 = 1u8;

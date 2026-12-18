@@ -5,8 +5,8 @@
 // - `domains.rs`
 // - `callables.rs`
 
-use package_report.omg as prep;
-use rendering.omg as ren;
+use reports/package_report.omg as prep;
+use reports/rendering.omg as ren;
 
 // Policy rendering error codes (extending `package_report.omg`).
 public const POLICY_RENDER_OK: u8 = 0u8;

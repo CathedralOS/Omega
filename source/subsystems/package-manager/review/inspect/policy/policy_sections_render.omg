@@ -12,10 +12,10 @@ Composes `package_report.omg` (`BoundedOutput`, `PackageDisplayEntry`,
 shared tag constants with proved termination measures (zero `terminates?`).
 */
 
-use rendering.omg as ren;
-use package_report.omg as prep;
-use policy_rendering.omg as pol;
-use policy_authority_render.omg as par;
+use policy/policy_authority_render.omg as par;
+use policy/policy_rendering.omg as pol;
+use reports/package_report.omg as prep;
+use reports/rendering.omg as ren;
 
 // `PackageReviewDomainEstablishmentRoute` kinds (`domains.rs`).
 public const ROUTE_CHECKED_REQUIREMENT: u8 = 0u8;

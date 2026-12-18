@@ -1,18 +1,26 @@
-// Parent facade wiring `review-document-and-report`
-// (`pm_review_document_and_report`) into `package_manager_review_inspect`.
+// Canonical entry point and facade for `package_manager_review_inspect`.
+//
+// Directory map:
+// - Root modules: `inspect_packages` (package inspection flow),
+//   `source_request` (source request parsing)
+// - `policy/`: `policy_authority_render`, `policy_baseline_render`,
+//   `policy_rendering`, `policy_sections_render`, `restricted_build_grants`
+// - `reports/`: `package_change`, `package_report`, `package_report_render`,
+//   `rendering`, `source_report`
+// - Sub-package: `review-document-and-report/` (`pm_review_document_and_report`)
 
 use {pm_review_document_and_report}/review_document_and_report.omg as rdr;
-use rendering.omg as ren;
-use package_report.omg as prep;
-use package_report_render.omg as prr;
-use policy_authority_render.omg as par;
-use policy_sections_render.omg as psr;
-use policy_baseline_render.omg as pbr;
 use inspect_packages.omg as ipkg;
-use package_change.omg as pchk;
-use policy_rendering.omg as pol;
-use restricted_build_grants.omg as rbg;
-use source_report.omg as srep;
+use policy/policy_authority_render.omg as par;
+use policy/policy_baseline_render.omg as pbr;
+use policy/policy_rendering.omg as pol;
+use policy/policy_sections_render.omg as psr;
+use policy/restricted_build_grants.omg as rbg;
+use reports/package_change.omg as pchk;
+use reports/package_report.omg as prep;
+use reports/package_report_render.omg as prr;
+use reports/rendering.omg as ren;
+use reports/source_report.omg as srep;
 use source_request.omg as sreq;
 
 public machine validate_inspection_report_inputs(

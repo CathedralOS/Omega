@@ -5,7 +5,7 @@
 
 use {omega}/language/core/cryptography/blake3.omg;
 use {package_manager_lockfile_primitives}/hex_and_canonical.omg as lock_hex;
-use {package_manager_review_inspect}/rendering.omg as review_render;
+use {package_manager_review_inspect}/reports/rendering.omg as review_render;
 use {pm_dependency_declarations_edit}/identity.omg;
 use {wire}/record_views.omg as views;
 

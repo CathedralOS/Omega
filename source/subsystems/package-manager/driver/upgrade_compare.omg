@@ -13,7 +13,7 @@ use {package_manager_review_compare}/fingerprints.omg as compare_fingerprints;
 use {package_manager_review_compare}/limits.omg as compare_limits;
 use {package_manager_review_compare}/merge.omg as compare_merge;
 use {package_manager_review_compare}/replacements.omg as compare_replacements;
-use {package_manager_review_inspect}/package_change.omg as package_change_gate;
+use {package_manager_review_inspect}/reports/package_change.omg as package_change_gate;
 use {pm_source_patch_audit}/source_patch_audit.omg as patch_audit;
 use {wire}/hashes/digest_encoder.omg;
 

@@ -16,8 +16,8 @@ Composes `package_report.omg` (`BoundedOutput`, `PackageDisplayEntry`,
 with proved termination measures (zero `terminates?`).
 */
 
-use rendering.omg as ren;
-use package_report.omg as prep;
+use reports/package_report.omg as prep;
+use reports/rendering.omg as ren;
 
 public const REPORT_ERR_MISSING_UNSAFE_DEPENDENCY_TARGET: u8 = 6u8;
 
