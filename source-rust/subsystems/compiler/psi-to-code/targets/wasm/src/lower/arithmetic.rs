@@ -38,7 +38,7 @@ impl Helpers {
     }
 }
 
-fn binary(instruction: &Instruction) -> bool {
+const fn binary(instruction: &Instruction) -> bool {
     matches!(
         instruction,
         I64Add
@@ -55,6 +55,49 @@ fn binary(instruction: &Instruction) -> bool {
     )
 }
 
+fn is_summary_candidate(function: &DefinedFunction, signature: &FuncType) -> bool {
+    function.body.len() <= 36
+        && function.locals.len() <= 32
+        && matches!(
+            signature.params.as_slice(),
+            [ValType::I64] | [ValType::I64, ValType::I64]
+        )
+        && signature.results == [ValType::I64]
+}
+
+#[derive(Default)]
+struct SummaryScratch {
+    locals: Vec<Option<Vec<Instruction>>>,
+    stack: Vec<Vec<Instruction>>,
+    spare: Vec<Vec<Instruction>>,
+}
+
+impl SummaryScratch {
+    fn reset(&mut self, local_count: usize) {
+        for mut expr in self.locals.drain(..).flatten() {
+            expr.clear();
+            self.spare.push(expr);
+        }
+        for mut expr in self.stack.drain(..) {
+            expr.clear();
+            self.spare.push(expr);
+        }
+        self.locals.resize(local_count, None);
+    }
+
+    fn take_expr(&mut self, instruction: Instruction) -> Vec<Instruction> {
+        let mut expr = self.spare.pop().unwrap_or_default();
+        expr.clear();
+        expr.push(instruction);
+        expr
+    }
+
+    fn recycle(&mut self, mut expr: Vec<Instruction>) {
+        expr.clear();
+        self.spare.push(expr);
+    }
+}
+
 // Move each expression out of its local when read. A second read would
 // duplicate work and is rejected. Guards may inspect a literal without
 // consuming it, but only when the trap is statically unreachable.
@@ -62,26 +105,20 @@ fn summarize(
     function: &DefinedFunction,
     signature: &FuncType,
     helpers: &Helpers,
+    scratch: &mut SummaryScratch,
 ) -> Option<Vec<Instruction>> {
-    let arity = signature.params.len();
-    if function.body.len() > 36
-        || function.locals.len() > 32
-        || !matches!(
-            signature.params.as_slice(),
-            [ValType::I64] | [ValType::I64, ValType::I64]
-        )
-        || signature.results != [ValType::I64]
-    {
+    if !is_summary_candidate(function, signature) {
         return None;
     }
+    let arity = signature.params.len();
     let (Return, mut code) = function.body.split_last()? else {
         return None;
     };
-    let mut locals = vec![None; arity + function.locals.len()];
-    for (index, slot) in locals.iter_mut().take(arity).enumerate() {
-        *slot = Some(vec![LocalGet(index as u32)]);
+    scratch.reset(arity + function.locals.len());
+    for index in 0..arity {
+        let expr = scratch.take_expr(LocalGet(index as u32));
+        scratch.locals[index] = Some(expr);
     }
-    let mut stack: Vec<Vec<Instruction>> = Vec::new();
     while !code.is_empty() {
         if let [
             LocalGet(count),
@@ -93,7 +130,7 @@ fn summarize(
             rest @ ..,
         ] = code
         {
-            let [I64Const(amount)] = locals[*count as usize].as_deref()? else {
+            let [I64Const(amount)] = scratch.locals[*count as usize].as_deref()? else {
                 return None;
             };
             if !(0..64).contains(amount) {
@@ -105,9 +142,20 @@ fn summarize(
         let (instruction, rest) = code.split_first()?;
         code = rest;
         match instruction {
-            LocalGet(index) => stack.push(locals[*index as usize].take()?),
-            LocalSet(index) => locals[*index as usize] = Some(stack.pop()?),
-            I64Const(_) => stack.push(vec![instruction.clone()]),
+            LocalGet(index) => {
+                let expr = scratch.locals[*index as usize].take()?;
+                scratch.stack.push(expr);
+            }
+            LocalSet(index) => {
+                let value = scratch.stack.pop()?;
+                if let Some(prev) = scratch.locals[*index as usize].replace(value) {
+                    scratch.recycle(prev);
+                }
+            }
+            I64Const(_) => {
+                let expr = scratch.take_expr(instruction.clone());
+                scratch.stack.push(expr);
+            }
             _ => {
                 let operation = if let Call(index) = instruction {
                     let [primitive] = helpers.get(*index)? else {
@@ -120,19 +168,22 @@ fn summarize(
                 if !binary(operation) {
                     return None;
                 }
-                let right = stack.pop()?;
-                let left = stack.last_mut()?;
-                left.extend(right);
+                let right = scratch.stack.pop()?;
+                let left = scratch.stack.last_mut()?;
+                left.extend_from_slice(&right);
                 left.push(operation.clone());
+                scratch.recycle(right);
             }
         }
     }
-    let mut expression = stack.pop()?;
-    if !stack.is_empty() || expression.len() <= arity || expression.len() > arity + 4 {
+    let mut expression = scratch.stack.pop()?;
+    if !scratch.stack.is_empty() || expression.len() <= arity || expression.len() > arity + 4 {
+        scratch.recycle(expression);
         return None;
     }
     for (index, instruction) in expression.iter().take(arity).enumerate() {
         if *instruction != LocalGet(index as u32) {
+            scratch.recycle(expression);
             return None;
         }
     }
@@ -140,6 +191,7 @@ fn summarize(
         .iter()
         .any(|instruction| matches!(instruction, LocalGet(_)))
     {
+        scratch.recycle(expression);
         return None;
     }
     expression.drain(..arity);
@@ -152,33 +204,40 @@ pub(super) fn expose_arithmetic(
     imported: u32,
 ) {
     let mut helpers = Helpers::new(imported, functions.len());
+    let mut scratch = SummaryScratch::default();
     // First resolve primitive policy operations. Then inspect one layer
     // of callers against that frozen table, independent of function order.
     for (index, function) in functions.iter().enumerate() {
-        if !function
-            .body
-            .iter()
-            .any(|instruction| matches!(instruction, Call(_)))
-            && let Some(expression) =
-                summarize(function, &types[function.type_idx as usize], &helpers)
+        let signature = &types[function.type_idx as usize];
+        if is_summary_candidate(function, signature)
+            && !function
+                .body
+                .iter()
+                .any(|instruction| matches!(instruction, Call(_)))
+            && let Some(expression) = summarize(function, signature, &helpers, &mut scratch)
         {
             helpers.insert(index, &expression);
+            scratch.recycle(expression);
         }
+    }
+    if helpers.pool.is_empty() {
+        return;
     }
     let mut pending_ranges: Vec<(usize, u32, u32)> = Vec::new();
     let mut pending_pool: Vec<Instruction> = Vec::new();
     for (index, function) in functions.iter().enumerate() {
-        if function.body.len() <= 36
+        let signature = &types[function.type_idx as usize];
+        if is_summary_candidate(function, signature)
             && function
                 .body
                 .iter()
                 .any(|instruction| matches!(instruction, Call(_)))
-            && let Some(expression) =
-                summarize(function, &types[function.type_idx as usize], &helpers)
+            && let Some(expression) = summarize(function, signature, &helpers, &mut scratch)
         {
             let start = pending_pool.len() as u32;
-            pending_pool.extend(expression);
+            pending_pool.extend_from_slice(&expression);
             pending_ranges.push((index, start, pending_pool.len() as u32));
+            scratch.recycle(expression);
         }
     }
     if !pending_ranges.is_empty() {

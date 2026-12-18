@@ -480,6 +480,7 @@ machine simple_op_opcode_cmp_and_alu(
         |am|::OP_I64_LE_S -> 0x57u16,
         |am|::OP_I64_LE_U -> 0x58u16,
         |am|::OP_I64_GE_S -> 0x59u16,
+        |am|::OP_I64_GE_U -> 0x5Au16,
         _ -> simple_op_opcode_i64_and_conv(kind)
     }
 }
