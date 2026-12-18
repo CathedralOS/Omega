@@ -497,25 +497,6 @@ machine perm_rows_equal(
     }
 }
 
-machine perm_rows_contains_linear(
-    rows: @[PermRow],
-    target: PermRow,
-    idx: u64
-) -> bool
-    requires idx <= rows.length
-    terminates by rows.length - idx
-{
-    transition idx < rows.length {
-        true -> {
-            match perm_row_eq(rows[idx], target) {
-                true -> true,
-                false -> perm_rows_contains_linear(rows, target, idx + 1)
-            }
-        },
-        false -> false
-    }
-}
-
 machine perm_rows_bsearch(
     rows: @[PermRow],
     target: PermRow,
@@ -593,8 +574,7 @@ machine perm_rows_contains_sorted(
 }
 
 machine count_unaccepted_components(
-    accepted: @[PermRow],
-    accepted_sorted: bool,
+    accepted_sorted_rows: @[PermRow],
     candidate: @[PermRow],
     idx: u64,
     acc: u64
@@ -606,19 +586,14 @@ machine count_unaccepted_components(
         true -> {
             let row: PermRow = candidate[idx];
             let next_acc: u64 = match row.is_component {
-                true -> {
-                    let present: bool = match accepted_sorted {
-                        true -> perm_rows_contains_sorted(accepted, row),
-                        false -> perm_rows_contains_linear(accepted, row, 0)
-                    };
-                    match present {
+                true ->
+                    match perm_rows_contains_sorted(accepted_sorted_rows, row) {
                         true -> acc,
                         false -> acc + 1
-                    }
-                },
+                    },
                 false -> acc
             };
-            count_unaccepted_components(accepted, accepted_sorted, candidate, idx + 1, next_acc)
+            count_unaccepted_components(accepted_sorted_rows, candidate, idx + 1, next_acc)
         },
         false -> acc
     }
@@ -641,63 +616,100 @@ machine copy_perm_rows(
     }
 }
 
-machine sort_perm_insert(
+machine sift_down_perm_row(
     items: @mutable [PermRow],
-    val: PermRow,
-    j: u64
-) -> u64
-    requires j < items.length
-    terminates by j
+    root: u64,
+    end: u64,
+    steps_left: u64
+)
+    requires end <= items.length && root < end
+    terminates by steps_left
 {
-    transition j > 0 {
+    transition steps_left > 0u64 && root < 9223372036854775807u64 {
+        false -> {},
         true -> {
-            let prev: PermRow = items[j - 1];
-            match perm_row_less(val, prev) {
+            let left: u64 = root * 2u64 + 1u64;
+            match left < end {
+                false -> {},
                 true -> {
-                    items[j] = prev;
-                    sort_perm_insert(items, val, j - 1)
-                },
-                false -> {
-                    items[j] = val;
-                    j
+                    let right: u64 = left + 1u64;
+                    let best_l: u64 = match perm_row_less(items[root], items[left]) {
+                        true -> left,
+                        false -> root
+                    };
+                    let best: u64 = match right < end && best_l < end {
+                        true ->
+                            match perm_row_less(items[best_l], items[right]) {
+                                true -> right,
+                                false -> best_l
+                            },
+                        false -> best_l
+                    };
+                    match best != root && best < end {
+                        false -> {},
+                        true -> {
+                            let tmp: PermRow = items[root];
+                            items[root] = items[best];
+                            items[best] = tmp;
+                            sift_down_perm_row(items, best, end, steps_left - 1u64)
+                        }
+                    }
                 }
             }
-        },
-        false -> {
-            items[0] = val;
-            0
         }
     }
 }
 
-machine sort_perm_loop(
+machine build_heap_perm_rows(
     items: @mutable [PermRow],
     len: u64,
-    row_index: u64
-) -> u64
-    requires len <= items.length, row_index <= len
-    terminates by len - row_index
+    remaining: u64
+)
+    requires len <= items.length && remaining <= len
+    terminates by remaining
 {
-    transition row_index < len {
+    transition remaining > 0u64 {
+        false -> {},
         true -> {
-            transition row_index > 0 {
-                true -> {
-                    let prev_index: u64 = row_index - 1;
-                    let prev: PermRow = items[prev_index];
-                    let val: PermRow = items[row_index];
-                    match perm_row_less(val, prev) {
-                        true -> {
-                            items[row_index] = prev;
-                            let _placed: u64 = sort_perm_insert(items, val, prev_index);
-                            sort_perm_loop(items, len, row_index + 1)
-                        },
-                        false -> sort_perm_loop(items, len, row_index + 1)
-                    }
-                },
-                false -> sort_perm_loop(items, len, row_index + 1)
-            }
-        },
-        false -> row_index
+            let root: u64 = remaining - 1u64;
+            sift_down_perm_row(items, root, len, len);
+            build_heap_perm_rows(items, len, root)
+        }
+    }
+}
+
+machine drain_heap_perm_rows(
+    items: @mutable [PermRow],
+    end: u64
+)
+    requires end <= items.length
+    terminates by end
+{
+    transition end > 1u64 {
+        false -> {},
+        true -> {
+            let last: u64 = end - 1u64;
+            let tmp: PermRow = items[0u64];
+            items[0u64] = items[last];
+            items[last] = tmp;
+            sift_down_perm_row(items, 0u64, last, last);
+            drain_heap_perm_rows(items, last)
+        }
+    }
+}
+
+machine heapsort_perm_rows(
+    items: @mutable [PermRow],
+    len: u64
+)
+    requires len <= items.length
+{
+    match len <= 1u64 {
+        true -> {},
+        false -> {
+            build_heap_perm_rows(items, len, len / 2u64);
+            drain_heap_perm_rows(items, len);
+        }
     }
 }
 
@@ -713,7 +725,15 @@ public machine compare_permission_rows(
         true -> CompareResult { status: ACCEPT_OK, unaccepted_components: 0 },
         false -> {
             let acc_sorted: bool = perm_rows_is_sorted(accepted, 0);
-            let unaccepted: u64 = count_unaccepted_components(accepted, acc_sorted, candidate, 0, 0);
+            let acc_len: u64 = accepted.length;
+            let unaccepted: u64 = match acc_sorted {
+                true -> count_unaccepted_components(accepted, candidate, 0, 0),
+                false -> {
+                    let _ca: u64 = copy_perm_rows(accepted, scratch_acc, 0);
+                    heapsort_perm_rows(scratch_acc, acc_len);
+                    count_unaccepted_components(@scratch_acc[0..acc_len], candidate, 0, 0)
+                }
+            };
             match unaccepted > 0 {
                 true -> CompareResult {
                         status: ACCEPT_ERR_UNACCEPTED_COMPONENT,
@@ -735,31 +755,25 @@ public machine compare_permission_rows(
                                                 false -> {
                                                     let n: u64 = candidate.length;
                                                     match cand_sorted {
-                                                        true -> {
-                                                            let _c2: u64 = copy_perm_rows(accepted, scratch_acc, 0);
-                                                            let _s2: u64 = sort_perm_loop(scratch_acc, n, 1);
+                                                        true ->
                                                             match perm_rows_equal(candidate, @scratch_acc[0..n], 0) {
                                                                 true -> CompareResult { status: ACCEPT_OK, unaccepted_components: 0 },
                                                                 false -> CompareResult { status: ACCEPT_ERR_POLICY_DIFFERS, unaccepted_components: 0 }
-                                                            }
-                                                        },
+                                                            },
                                                         false -> {
                                                             let _c1: u64 = copy_perm_rows(candidate, scratch_cand, 0);
-                                                            let _s1: u64 = sort_perm_loop(scratch_cand, n, 1);
+                                                            heapsort_perm_rows(scratch_cand, n);
                                                             match acc_sorted {
                                                                 true ->
                                                                     match perm_rows_equal(@scratch_cand[0..n], accepted, 0) {
                                                                         true -> CompareResult { status: ACCEPT_OK, unaccepted_components: 0 },
                                                                         false -> CompareResult { status: ACCEPT_ERR_POLICY_DIFFERS, unaccepted_components: 0 }
                                                                     },
-                                                                false -> {
-                                                                    let _c2: u64 = copy_perm_rows(accepted, scratch_acc, 0);
-                                                                    let _s2: u64 = sort_perm_loop(scratch_acc, n, 1);
+                                                                false ->
                                                                     match perm_rows_equal(@scratch_cand[0..n], @scratch_acc[0..n], 0) {
                                                                         true -> CompareResult { status: ACCEPT_OK, unaccepted_components: 0 },
                                                                         false -> CompareResult { status: ACCEPT_ERR_POLICY_DIFFERS, unaccepted_components: 0 }
                                                                     }
-                                                                }
                                                             }
                                                         }
                                                     }

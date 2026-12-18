@@ -238,3 +238,91 @@ public machine test_wired_membership_and_acceptance_entrypoints(
     require_true(!|ep|::membership_parse_canonical_u32_ordinal("042"));
     require_true(bufs.budget.depth == 0u64);
 }
+
+machine init_rev_u64_loop(
+    out: @mutable [u64],
+    idx: u64
+)
+    requires out.length == 256u64 && idx <= 256u64
+    terminates by 256u64 - idx
+{
+    transition idx < 256u64 {
+        false -> {},
+        true -> {
+            out[idx] = (255u64 - idx) * 3u64 + 7u64;
+            init_rev_u64_loop(out, idx + 1u64)
+        }
+    }
+}
+
+machine init_perm_rows_unsorted_loop(
+    accepted: @mutable [|ma|::PermRow],
+    candidate: @mutable [|ma|::PermRow],
+    idx: u64
+)
+    requires accepted.length == 128u64 && candidate.length == 128u64 && idx <= 128u64
+    terminates by 128u64 - idx
+{
+    transition idx < 128u64 {
+        false -> {},
+        true -> {
+            let rev: u64 = 127u64 - idx;
+            let rot: u64 = (idx + 37u64) % 128u64;
+            accepted[idx] = |ma|::PermRow {
+                is_component: (rev % 2u64) == 0u64,
+                key_hash: rev * 10u64,
+                text_hash: rev + 1000u64
+            };
+            candidate[idx] = |ma|::PermRow {
+                is_component: (rot % 2u64) == 0u64,
+                key_hash: rot * 10u64,
+                text_hash: rot + 1000u64
+            };
+            init_perm_rows_unsorted_loop(accepted, candidate, idx + 1u64)
+        }
+    }
+}
+
+public machine test_heapsort_256_requirements_and_128_unsorted_perm_rows(
+    bufs: @mutable Bufs
+)
+    satisfies ReviewEvidenceMembershipAndAcceptanceTests::run
+    crashes? Trap
+{
+    // 1. 256 reverse-ordered requirement IDs: heapsort uniqueness, sorted table, and O(N + M log N) verification.
+    mutable rev_ids: [u64; 256];
+    mutable scratch: [u64; 256];
+    mutable sorted_decl: [u64; 256];
+    init_rev_u64_loop(@mutable rev_ids[..], 0u64);
+
+    let uniq: |du|::UniquenessResult = |du|::check_unique_requirement_ids(@rev_ids[..], @mutable scratch[..]);
+    require_true(uniq.status == |du|::DECL_OK && !uniq.fast_path);
+    require_true(!|du|::build_sorted_requirement_table(@rev_ids[..], @mutable sorted_decl[..]));
+    require_true(sorted_decl[0u64] == 7u64 && sorted_decl[255u64] == 772u64);
+    require_true(|du|::verify_evidence_requirements_present(@rev_ids[..], @sorted_decl[..], 256u64) == |du|::DECL_OK);
+
+    // Duplicate at tail detected after heapsort.
+    rev_ids[255u64] = rev_ids[0u64];
+    let dup_res: |du|::UniquenessResult = |du|::check_unique_requirement_ids(@rev_ids[..], @mutable scratch[..]);
+    require_true(dup_res.status == |du|::DECL_ERR_DUPLICATE && !dup_res.fast_path);
+
+    // Missing requirement rejected.
+    rev_ids[128u64] = 999999u64;
+    require_true(|du|::verify_evidence_requirements_present(@rev_ids[..], @sorted_decl[..], 256u64) == |du|::DECL_ERR_MISSING);
+
+    // 2. 128 unsorted accepted & rotated candidate PermRows: sorted once into scratch_acc + heapsort match.
+    mutable acc: [|ma|::PermRow; 128];
+    mutable cand: [|ma|::PermRow; 128];
+    mutable sc_acc: [|ma|::PermRow; 128];
+    mutable sc_cand: [|ma|::PermRow; 128];
+    init_perm_rows_unsorted_loop(@mutable acc[..], @mutable cand[..], 0u64);
+    let eq_res: |ma|::CompareResult = |ma|::compare_permission_rows(@acc[..], @cand[..], @mutable sc_cand[..], @mutable sc_acc[..]);
+    require_true(eq_res.status == |ma|::ACCEPT_OK && eq_res.unaccepted_components == 0u64);
+
+    // Unaccepted component in unsorted accepted table detected via binary search.
+    cand[10u64].is_component = true;
+    cand[10u64].text_hash = 888888u64;
+    let unacc_res: |ma|::CompareResult = |ma|::compare_permission_rows(@acc[..], @cand[..], @mutable sc_cand[..], @mutable sc_acc[..]);
+    require_true(unacc_res.status == |ma|::ACCEPT_ERR_UNACCEPTED_COMPONENT && unacc_res.unaccepted_components == 1u64);
+    require_true(bufs.budget.depth == 0u64);
+}

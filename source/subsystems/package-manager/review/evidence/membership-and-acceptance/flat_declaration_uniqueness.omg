@@ -33,53 +33,104 @@ machine is_strictly_ascending_u64(
     }
 }
 
-machine sift_u64_left(
+machine sift_down_u64(
     xs: @mutable [u64],
-    cursor: u64
+    root: u64,
+    end: u64,
+    steps_left: u64
 )
     reaches none
-    requires cursor < xs.length
-    terminates by cursor
+    requires end <= xs.length && root < end
+    terminates by steps_left
 {
-    match cursor > 0u64 {
+    transition steps_left > 0u64 && root < 9223372036854775807u64 {
+        false -> {},
         true -> {
-            let prev: u64 = cursor - 1u64;
-            match xs[prev] > xs[cursor] {
+            let left: u64 = root * 2u64 + 1u64;
+            match left < end {
+                false -> {},
                 true -> {
-                    let tmp: u64 = xs[prev];
-                    xs[prev] = xs[cursor];
-                    xs[cursor] = tmp;
-                    sift_u64_left(xs, prev)
-                },
-                false -> done()
+                    let right: u64 = left + 1u64;
+                    let best_l: u64 = match xs[left] > xs[root] {
+                        true -> left,
+                        false -> root
+                    };
+                    let best: u64 = match right < end && best_l < end {
+                        true ->
+                            match xs[right] > xs[best_l] {
+                                true -> right,
+                                false -> best_l
+                            },
+                        false -> best_l
+                    };
+                    match best != root && best < end {
+                        false -> {},
+                        true -> {
+                            let tmp: u64 = xs[root];
+                            xs[root] = xs[best];
+                            xs[best] = tmp;
+                            sift_down_u64(xs, best, end, steps_left - 1u64)
+                        }
+                    }
+                }
             }
-        },
-        false -> done()
-    }
-
-    machine done() {
+        }
     }
 }
 
-machine sort_u64_from(
+machine build_heap_u64(
     xs: @mutable [u64],
     len: u64,
-    idx: u64
+    remaining: u64
+)
+    reaches none
+    requires len <= xs.length && remaining <= len
+    terminates by remaining
+{
+    transition remaining > 0u64 {
+        false -> {},
+        true -> {
+            let root: u64 = remaining - 1u64;
+            sift_down_u64(xs, root, len, len);
+            build_heap_u64(xs, len, root)
+        }
+    }
+}
+
+machine drain_heap_u64(
+    xs: @mutable [u64],
+    end: u64
+)
+    reaches none
+    requires end <= xs.length
+    terminates by end
+{
+    transition end > 1u64 {
+        false -> {},
+        true -> {
+            let last: u64 = end - 1u64;
+            let tmp: u64 = xs[0u64];
+            xs[0u64] = xs[last];
+            xs[last] = tmp;
+            sift_down_u64(xs, 0u64, last, last);
+            drain_heap_u64(xs, last)
+        }
+    }
+}
+
+machine heapsort_u64(
+    xs: @mutable [u64],
+    len: u64
 )
     reaches none
     requires len <= xs.length
-    requires idx <= len
-    terminates by len - idx
 {
-    match idx < len {
-        true -> {
-            sift_u64_left(xs, idx);
-            sort_u64_from(xs, len, idx + 1u64)
-        },
-        false -> done()
-    }
-
-    machine done() {
+    match len <= 1u64 {
+        true -> {},
+        false -> {
+            build_heap_u64(xs, len, len / 2u64);
+            drain_heap_u64(xs, len);
+        }
     }
 }
 
@@ -146,7 +197,7 @@ public machine check_unique_requirement_ids(
                 true -> UniquenessResult { status: DECL_OK, fast_path: true },
                 false -> {
                     copy_u64(ids, scratch, n, 0u64);
-                    sort_u64_from(scratch, n, 1u64);
+                    heapsort_u64(scratch, n);
                     match has_adjacent_dup_u64(scratch, n, 0u64) {
                         true -> UniquenessResult { status: DECL_ERR_DUPLICATE, fast_path: false },
                         false -> UniquenessResult { status: DECL_OK, fast_path: false }
@@ -174,7 +225,7 @@ public machine build_sorted_requirement_table(
             match is_strictly_ascending_u64(sorted_out, n, 0u64) {
                 true -> true,
                 false -> {
-                    sort_u64_from(sorted_out, n, 1u64);
+                    heapsort_u64(sorted_out, n);
                     false
                 }
             }
@@ -201,8 +252,7 @@ machine is_non_decreasing_u64(
     }
 }
 
-/// O(log N) binary-search membership test against a sorted requirement table.
-public machine contains_requirement_id(
+machine contains_requirement_id_sorted(
     sorted_reqs: @[u64],
     len: u64,
     target: u64
@@ -212,41 +262,37 @@ public machine contains_requirement_id(
 {
     match len == 0u64 {
         true -> false,
-        false ->
-            match len > 1u64 && !is_non_decreasing_u64(sorted_reqs, len, 1u64) {
-                true -> false,
-                false -> {
-                    let first: u64 = sorted_reqs[0u64];
-                    match first == target {
-                        true -> true,
-                        false ->
-                            match first > target {
+        false -> {
+            let first: u64 = sorted_reqs[0u64];
+            match first == target {
+                true -> true,
+                false ->
+                    match first > target {
+                        true -> false,
+                        false -> {
+                            let last_idx: u64 = len - 1u64;
+                            match last_idx == 0u64 {
                                 true -> false,
                                 false -> {
-                                    let last_idx: u64 = len - 1u64;
-                                    match last_idx == 0u64 {
-                                        true -> false,
-                                        false -> {
-                                            let last: u64 = sorted_reqs[last_idx];
-                                            match last == target {
-                                                true -> true,
+                                    let last: u64 = sorted_reqs[last_idx];
+                                    match last == target {
+                                        true -> true,
+                                        false ->
+                                            match last < target {
+                                                true -> false,
                                                 false ->
-                                                    match last < target {
-                                                        true -> false,
-                                                        false ->
-                                                            match last_idx > 1u64 {
-                                                                true -> search(sorted_reqs, target, 1u64, last_idx - 1u64),
-                                                                false -> false
-                                                            }
+                                                    match last_idx > 1u64 {
+                                                        true -> search(sorted_reqs, target, 1u64, last_idx - 1u64),
+                                                        false -> false
                                                     }
                                             }
-                                        }
                                     }
                                 }
                             }
+                        }
                     }
-                }
             }
+        }
     }
 
     machine search(
@@ -285,8 +331,27 @@ public machine contains_requirement_id(
     }
 }
 
+/// O(log N) binary-search membership test against a sorted requirement table.
+public machine contains_requirement_id(
+    sorted_reqs: @[u64],
+    len: u64,
+    target: u64
+) -> bool
+    reaches none
+    requires len <= sorted_reqs.length
+{
+    match len == 0u64 {
+        true -> false,
+        false ->
+            match len > 1u64 && !is_non_decreasing_u64(sorted_reqs, len, 1u64) {
+                true -> false,
+                false -> contains_requirement_id_sorted(sorted_reqs, len, target)
+            }
+    }
+}
+
 /// Validates that all evidence requirement IDs exist in the declaring trait's
-/// flat sorted requirement table.
+/// flat sorted requirement table (`O(N + M log N)`).
 public machine verify_evidence_requirements_present(
     evidence_reqs: @[u64],
     sorted_decl_reqs: @[u64],
@@ -314,7 +379,7 @@ public machine verify_evidence_requirements_present(
         match idx < ev.length {
             false -> DECL_OK,
             true ->
-                match contains_requirement_id(decl, decl_len, ev[idx]) {
+                match contains_requirement_id_sorted(decl, decl_len, ev[idx]) {
                     true -> check_loop(ev, decl, decl_len, idx + 1u64),
                     false -> DECL_ERR_MISSING
                 }
