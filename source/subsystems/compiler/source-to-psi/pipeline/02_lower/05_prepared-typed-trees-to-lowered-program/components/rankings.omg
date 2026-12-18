@@ -188,37 +188,33 @@ public machine compute_forwarded_inputs(
 
     machine raw_sift_down(
         out: @mutable [ForwardedInput],
-        root: u64,
-        heap_len: u64,
-        steps_remaining: u64
+        root_index: u64,
+        heap_len: u64
     )
-        requires heap_len <= out.length && root < heap_len
-        terminates by steps_remaining
+        requires heap_len <= out.length && root_index < heap_len
+        terminates by heap_len - root_index
     {
-        transition steps_remaining > 0u64 && root < 4611686018427387903u64 {
+        let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
+        transition root_index < remaining_after_root {
             true -> {
-                let left: u64 = root * 2u64 + 1u64;
-                let right: u64 = left + 1u64;
-                let best_left: u64 = match left < heap_len {
-                    true -> match forwarded_less(out[root], out[left]) {
-                        true -> left,
-                        false -> root
-                    },
-                    false -> root
-                };
-                let best: u64 = match right < heap_len {
-                    true -> match forwarded_less(out[best_left], out[right]) {
-                        true -> right,
-                        false -> best_left
-                    },
-                    false -> best_left
-                };
-                match best != root {
+                let tail_count: u64 = remaining_after_root - root_index;
+                let left_child: u64 = heap_len - tail_count;
+                let largest_child: u64 = match tail_count > 1u64 {
                     true -> {
-                        let tmp: ForwardedInput = out[root];
-                        out[root] = out[best];
-                        out[best] = tmp;
-                        raw_sift_down(out, best, heap_len, steps_remaining - 1u64)
+                        let right_child: u64 = heap_len - (tail_count - 1u64);
+                        match forwarded_less(out[left_child], out[right_child]) {
+                            true -> right_child,
+                            false -> left_child
+                        }
+                    },
+                    false -> left_child
+                };
+                transition heap_len - largest_child < heap_len - root_index && forwarded_less(out[root_index], out[largest_child]) {
+                    true -> {
+                        let saved_root: ForwardedInput = out[root_index];
+                        out[root_index] = out[largest_child];
+                        out[largest_child] = saved_root;
+                        raw_sift_down(out, largest_child, heap_len)
                     },
                     false -> {}
                 }
@@ -238,7 +234,7 @@ public machine compute_forwarded_inputs(
         transition idx > 0u64 {
             true -> {
                 let parent: u64 = idx - 1u64;
-                raw_sift_down(out, parent, count, 64u64);
+                raw_sift_down(out, parent, count);
                 raw_heapify(out, parent, count)
             },
             false -> {}
@@ -258,7 +254,7 @@ public machine compute_forwarded_inputs(
                 let tmp: ForwardedInput = out[0u64];
                 out[0u64] = out[last];
                 out[last] = tmp;
-                raw_sift_down(out, 0u64, last, 64u64);
+                raw_sift_down(out, 0u64, last);
                 raw_extract(out, last)
             },
             false -> {}
@@ -324,26 +320,26 @@ public machine lookup_forwarded_target(
 ) -> u32
     requires len <= inputs.length
 {
-    search(inputs, 0u64, len, source_slot, 64u64)
+    search(inputs, 0u64, len, source_slot)
 
     machine search(
         inputs: @[ForwardedInput],
-        lo: u64,
-        hi: u64,
-        source_slot: u32,
-        budget: u64
+        low_index: u64,
+        remaining_span: u64,
+        source_slot: u32
     ) -> u32
-        requires lo <= hi && hi <= inputs.length
-        terminates by budget
+        requires low_index <= inputs.length && remaining_span <= inputs.length - low_index
+        terminates by remaining_span
     {
-        transition lo < hi && budget > 0u64 {
-            true -> {
-                let half: u64 = (hi - lo) / 2u64;
-                let mid: u64 = lo + half;
-                match mid >= lo && mid < hi {
+        transition remaining_span == 0u64 {
+            true -> NO_SLOT,
+            false -> {
+                let half_span: u64 = remaining_span / 2u64;
+                transition half_span < remaining_span && half_span <= inputs.length - low_index {
                     false -> NO_SLOT,
                     true -> {
-                        let row: ForwardedInput = inputs[mid];
+                        let mid_index: u64 = low_index + half_span;
+                        let row: ForwardedInput = inputs[mid_index];
                         match row.source_slot == source_slot {
                             true ->
                                 match row.ambiguous {
@@ -352,14 +348,13 @@ public machine lookup_forwarded_target(
                                 },
                             false ->
                                 match row.source_slot < source_slot {
-                                    true -> search(inputs, mid + 1u64, hi, source_slot, budget - 1u64),
-                                    false -> search(inputs, lo, mid, source_slot, budget - 1u64)
+                                    true -> search(inputs, mid_index + 1u64, (remaining_span - half_span) - 1u64, source_slot),
+                                    false -> search(inputs, low_index, half_span, source_slot)
                                 }
                         }
                     }
                 }
-            },
-            _ -> NO_SLOT
+            }
         }
     }
 }

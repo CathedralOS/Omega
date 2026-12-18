@@ -252,39 +252,35 @@ machine is_sorted_u64(
 
 machine sift_down_u64(
     arr: @mutable [u64],
-    root: u64,
-    end: u64,
-    steps_remaining: u64
+    root_index: u64,
+    end: u64
 )
-    requires root < end && end <= arr.length
-    terminates by steps_remaining
+    requires root_index < end && end <= arr.length
+    terminates by end - root_index
 {
-    transition steps_remaining > 0u64 && root < 4611686018427387903u64 {
+    let remaining_after_root: u64 = (end - root_index) - 1u64;
+    transition root_index < remaining_after_root {
         false -> {},
         true -> {
-            let left: u64 = root * 2u64 + 1u64;
-            match left < end {
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = end - tail_count;
+            let largest_child: u64 = match tail_count > 1u64 {
+                true -> {
+                    let right_child: u64 = end - (tail_count - 1u64);
+                    match arr[left_child] < arr[right_child] {
+                        true -> right_child,
+                        false -> left_child
+                    }
+                },
+                false -> left_child
+            };
+            transition end - largest_child < end - root_index && arr[root_index] < arr[largest_child] {
                 false -> {},
                 true -> {
-                    let right: u64 = left + 1u64;
-                    let child: u64 =
-                        match right < end {
-                            true ->
-                                match arr[left] < arr[right] {
-                                    true -> right,
-                                    false -> left
-                                },
-                            false -> left
-                        };
-                    match child < end && arr[root] < arr[child] {
-                        false -> {},
-                        true -> {
-                            let tmp: u64 = arr[root];
-                            arr[root] = arr[child];
-                            arr[child] = tmp;
-                            sift_down_u64(arr, child, end, steps_remaining - 1u64)
-                        }
-                    }
+                    let saved_root: u64 = arr[root_index];
+                    arr[root_index] = arr[largest_child];
+                    arr[largest_child] = saved_root;
+                    sift_down_u64(arr, largest_child, end)
                 }
             }
         }
@@ -303,7 +299,7 @@ machine heapify_u64(
         false -> {},
         true -> {
             let root: u64 = remaining - 1u64;
-            sift_down_u64(arr, root, len, 64u64);
+            sift_down_u64(arr, root, len);
             heapify_u64(arr, len, root)
         }
     }
@@ -323,7 +319,7 @@ machine drain_heap_u64(
             let tmp: u64 = arr[0u64];
             arr[0u64] = arr[last];
             arr[last] = tmp;
-            sift_down_u64(arr, 0u64, last, 64u64);
+            sift_down_u64(arr, 0u64, last);
             drain_heap_u64(arr, last)
         }
     }
@@ -391,27 +387,27 @@ public machine dedup_requirements(
 machine bsearch_u64(
     arr: @[u64],
     target: u64,
-    lo: u64,
-    hi: u64,
-    remaining_steps: u64
+    low_index: u64,
+    remaining_span: u64
 ) -> bool
-    terminates by remaining_steps
+    requires low_index <= arr.length && remaining_span <= arr.length - low_index
+    terminates by remaining_span
 {
-    match (lo < hi) && (hi <= arr.length) && (remaining_steps > 0u64) {
-        false -> false,
-        true -> {
-            let half: u64 = (hi - lo) / 2u64;
-            let mid: u64 = lo + half;
-            match mid < arr.length {
+    transition remaining_span == 0u64 {
+        true -> false,
+        false -> {
+            let half_span: u64 = remaining_span / 2u64;
+            transition half_span < remaining_span && half_span <= arr.length - low_index {
                 false -> false,
                 true -> {
-                    let cur: u64 = arr[mid];
+                    let mid_index: u64 = low_index + half_span;
+                    let cur: u64 = arr[mid_index];
                     match cur == target {
                         true -> true,
                         false ->
                             match cur < target {
-                                true -> bsearch_u64(arr, target, mid + 1u64, hi, remaining_steps - 1u64),
-                                false -> bsearch_u64(arr, target, lo, mid, remaining_steps - 1u64)
+                                true -> bsearch_u64(arr, target, mid_index + 1u64, (remaining_span - half_span) - 1u64),
+                                false -> bsearch_u64(arr, target, low_index, half_span)
                             }
                     }
                 }
@@ -425,8 +421,8 @@ public machine contains_sorted_u64(
     len: u64,
     target: u64
 ) -> bool {
-    match (len > 0u64) && (len <= arr.length) {
-        true -> bsearch_u64(arr, target, 0u64, len, len),
+    transition (len > 0u64) && (len <= arr.length) {
+        true -> bsearch_u64(arr, target, 0u64, len),
         false -> false
     }
 }
@@ -474,14 +470,13 @@ machine clear_envelopes_loop(
         false -> cleared,
         true -> {
             let slot: MachineEnvelopeSlot = envelopes[idx];
-            let next_cleared: u64 =
-                match slot.present && contains_sorted_u64(sorted_reqs, req_len, slot.machine_id) {
-                    true -> {
-                        envelopes[idx] = MachineEnvelopeSlot { present: false, machine_id: 0u64 };
-                        cleared + 1u64
-                    },
-                    false -> cleared
-                };
+            let next_cleared: u64 = match slot.present && contains_sorted_u64(sorted_reqs, req_len, slot.machine_id) {
+                true -> {
+                    envelopes[idx] = MachineEnvelopeSlot { present: false, machine_id: 0u64 };
+                    cleared + 1u64
+                },
+                false -> cleared
+            };
             clear_envelopes_loop(envelopes, envelope_count, sorted_reqs, req_len, idx + 1u64, next_cleared)
         }
     }
@@ -568,39 +563,35 @@ machine is_sorted_reach(
 
 machine sift_down_reach(
     rows: @mutable [ReachApplicationRow],
-    root: u64,
-    end: u64,
-    steps_remaining: u64
+    root_index: u64,
+    end: u64
 )
-    requires root < end && end <= rows.length
-    terminates by steps_remaining
+    requires root_index < end && end <= rows.length
+    terminates by end - root_index
 {
-    transition steps_remaining > 0u64 && root < 4611686018427387903u64 {
+    let remaining_after_root: u64 = (end - root_index) - 1u64;
+    transition root_index < remaining_after_root {
         false -> {},
         true -> {
-            let left: u64 = root * 2u64 + 1u64;
-            match left < end {
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = end - tail_count;
+            let largest_child: u64 = match tail_count > 1u64 {
+                true -> {
+                    let right_child: u64 = end - (tail_count - 1u64);
+                    match reach_le(rows[right_child], rows[left_child]) {
+                        true -> left_child,
+                        false -> right_child
+                    }
+                },
+                false -> left_child
+            };
+            transition end - largest_child < end - root_index && !reach_le(rows[largest_child], rows[root_index]) {
                 false -> {},
                 true -> {
-                    let right: u64 = left + 1u64;
-                    let child: u64 =
-                        match right < end {
-                            true ->
-                                match reach_le(rows[right], rows[left]) {
-                                    true -> left,
-                                    false -> right
-                                },
-                            false -> left
-                        };
-                    match child < end && !reach_le(rows[child], rows[root]) {
-                        false -> {},
-                        true -> {
-                            let tmp: ReachApplicationRow = rows[root];
-                            rows[root] = rows[child];
-                            rows[child] = tmp;
-                            sift_down_reach(rows, child, end, steps_remaining - 1u64)
-                        }
-                    }
+                    let saved_root: ReachApplicationRow = rows[root_index];
+                    rows[root_index] = rows[largest_child];
+                    rows[largest_child] = saved_root;
+                    sift_down_reach(rows, largest_child, end)
                 }
             }
         }
@@ -619,7 +610,7 @@ machine heapify_reach(
         false -> {},
         true -> {
             let root: u64 = remaining - 1u64;
-            sift_down_reach(rows, root, len, 64u64);
+            sift_down_reach(rows, root, len);
             heapify_reach(rows, len, root)
         }
     }
@@ -639,7 +630,7 @@ machine drain_heap_reach(
             let tmp: ReachApplicationRow = rows[0u64];
             rows[0u64] = rows[last];
             rows[last] = tmp;
-            sift_down_reach(rows, 0u64, last, 64u64);
+            sift_down_reach(rows, 0u64, last);
             drain_heap_reach(rows, last)
         }
     }
@@ -980,16 +971,7 @@ public machine run_finish_closure_with_slices(
         },
         true -> {
             let outer_budget: u64 = state.outer_policy_rounds +| 1u64;
-            outer_loop(
-                state,
-                bodies_present,
-                bodies_stubbed,
-                can_stub,
-                is_prepared_activation,
-                extra_symbols_on_read,
-                allow_retry_without_stubs,
-                outer_budget
-            )
+            outer_loop(state, bodies_present, bodies_stubbed, can_stub, is_prepared_activation, extra_symbols_on_read, allow_retry_without_stubs, outer_budget)
         }
     }
 
@@ -1185,16 +1167,7 @@ public machine run_finish_closure_with_slices(
             },
             false -> {
                 let inner_budget: u64 = cap +| 3u64;
-                match inner_loop(
-                    state,
-                    bodies_present,
-                    bodies_stubbed,
-                    can_stub,
-                    is_prepared_activation,
-                    extra_symbols_on_read,
-                    false,
-                    inner_budget
-                ) {
+                match inner_loop(state, bodies_present, bodies_stubbed, can_stub, is_prepared_activation, extra_symbols_on_read, false, inner_budget) {
                     false -> false,
                     true ->
                         match state.prepared_activation_stubbed_dependency && allow_retry_without_stubs {
@@ -1231,4 +1204,3 @@ public machine run_finish_closure_with_slices(
         }
     }
 }
-
