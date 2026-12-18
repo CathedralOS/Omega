@@ -3803,7 +3803,50 @@ machine OmegaScalarCompiler::active_scope_eq_pair(
     transition self.value_kinds[lexpr] {
         OmegaCheckedValueKind::Literal -> eq_place_word(self.value_payloads[lexpr], 0)
         OmegaCheckedValueKind::WideLiteral -> eq_place_word(self.value_payloads[lexpr], self.wide_literal_highs[lexpr])
+        OmegaCheckedValueKind::Place -> eq_two_places(self.immutable_value_source(pexpr), self.immutable_value_source(lexpr))
         _ -> 0
+    }
+    machine eq_two_places(a: i32, b: i32) {
+        transition (a >= 0) && (b >= 0) {
+            true -> eq_two_places_a(a, b)
+            _ -> 0
+        }
+    }
+    machine eq_two_places_a(a: i32, b: i32) {
+        transition self.value_kinds[a] {
+            OmegaCheckedValueKind::Place -> eq_two_places_b(a, b)
+            _ -> 0
+        }
+    }
+    machine eq_two_places_b(a: i32, b: i32) {
+        transition self.value_kinds[b] {
+            OmegaCheckedValueKind::Place -> eq_two_places_check(a, b)
+            _ -> 0
+        }
+    }
+    machine eq_two_places_check(a: i32, b: i32) {
+        transition (omega_unsigned_width(self.place_types[a]) > 0) &&
+            (omega_unsigned_width(self.place_types[b]) > 0) &&
+            (self.place_fields[a] < 0) && (self.place_fields[b] < 0) &&
+            (self.place_indirect[a] == 0) && (self.place_indirect[b] == 0) &&
+            ((self.place_offsets[a] == 0) || (self.place_offsets[a] == 8)) &&
+            ((self.place_offsets[b] == 0) || (self.place_offsets[b] == 8)) {
+            true -> eq_two_places_goal(a, b)
+            _ -> 0
+        }
+    }
+    machine eq_two_places_goal(a: i32, b: i32) {
+        transition is_eq {
+            1 -> (self.active_scope_goal(a, OmegaGuardGoal::OrderedCells(
+                    self.place_roots[a], self.place_offsets[a],
+                    self.place_roots[b], self.place_offsets[b], 0), stable_only) == 1) &&
+                 (self.active_scope_goal(a, OmegaGuardGoal::OrderedCells(
+                    self.place_roots[b], self.place_offsets[b],
+                    self.place_roots[a], self.place_offsets[a], 0), stable_only) == 1)
+            _ -> self.active_scope_goal(a, OmegaGuardGoal::CellsNotEqual(
+                    self.place_roots[a], self.place_offsets[a],
+                    self.place_roots[b], self.place_offsets[b]), stable_only)
+        }
     }
     machine eq_place_word(low: i32, high: i32) {
         let src: i32 = self.immutable_value_source(pexpr);

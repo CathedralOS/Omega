@@ -115,6 +115,19 @@ machine OmegaScalarCompiler::prove_slice_term(@mutable self, source: @[u8], stat
     machine endpoint_equal_kind() {
         transition self.value_kinds[slice] {
             OmegaCheckedValueKind::ForwardedReference -> forward_equal(self.value_payloads[slice], 8)
+            OmegaCheckedValueKind::SliceSubrange -> subrange_equal(self.slice_subranges[slice])
+            _ -> equal_known(self.known_slice_length(source, slice))
+        }
+    }
+    machine subrange_equal(sub: OmegaSliceSubrange) {
+        transition (sub.start < 0) && (sub.end < 0) {
+            true -> subrange_equal_backing(sub.backing)
+            _ -> equal_known(self.known_slice_length(source, slice))
+        }
+    }
+    machine subrange_equal_backing(backing: OmegaSliceBacking) {
+        transition backing {
+            OmegaSliceBacking::Descriptor{slot} -> forward_equal(slot, 8)
             _ -> equal_known(self.known_slice_length(source, slice))
         }
     }
@@ -153,6 +166,18 @@ machine OmegaScalarCompiler::prove_slice_term(@mutable self, source: @[u8], stat
         }
     }
     machine subrange_endpoint(strict: i32, sub: OmegaSliceSubrange) {
+        transition (sub.start < 0) && (sub.end < 0) {
+            true -> subrange_full_backing(strict, sub, sub.backing)
+            _ -> subrange_partial(strict, sub)
+        }
+    }
+    machine subrange_full_backing(strict: i32, sub: OmegaSliceSubrange, backing: OmegaSliceBacking) {
+        transition backing {
+            OmegaSliceBacking::Descriptor{slot} -> forward(strict, slot, 8)
+            _ -> subrange_partial(strict, sub)
+        }
+    }
+    machine subrange_partial(strict: i32, sub: OmegaSliceSubrange) {
         transition (width == 64) &&
             (self.slice_term_zero_addend_subrange(source, state, before, term, slice, sub, strict, first, count, target, guard, truth) == 1) {
             true -> 1
