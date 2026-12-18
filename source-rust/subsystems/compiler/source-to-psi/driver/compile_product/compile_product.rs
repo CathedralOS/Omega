@@ -295,6 +295,7 @@ pub struct SideTableCompiledProduct {
     pub prepared: SideTablePreparedProduct,
     exports: Vec<LoweredExport>,
     lowered_requirements: Vec<LoweredRequirement>,
+    native_supplies: Vec<CompletedNativeSupply>,
     pub provider_work: Vec<(String, SideTableProviderWork)>,
     pub runtime_declarations: crate::RuntimePermissionDeclarations,
     pub behavior_exclusions: Vec<build_model::behavior_exclusions::PublishedBehaviorExclusion>,
@@ -317,6 +318,19 @@ impl SideTableCompiledProduct {
     /// during native emission.
     pub fn has_native_borrow_unsafe_operations(&self) -> bool {
         contains_native_borrows(&self.psi)
+    }
+
+    /// Materializes this side-table Product's checked Build native bindings for
+    /// `target`, anchored to the published module's canonical boundary identities.
+    pub fn target_native_bindings(
+        &self,
+        target: &str,
+    ) -> Result<Vec<build_model::receipts::NativeBindingMaterialization>, Vec<Diagnostic>> {
+        materialize_target_native_bindings(
+            self.psi.semantic_module(),
+            &self.native_supplies,
+            target,
+        )
     }
 }
 
@@ -369,6 +383,19 @@ impl ReviewedProduct {
 
     pub fn runtime_declarations(&self) -> &crate::RuntimePermissionDeclarations {
         &self.completed.runtime_declarations
+    }
+
+    /// Materializes this reviewed Product's checked Build native bindings for
+    /// `target`, anchored to the published module's canonical boundary identities.
+    pub fn target_native_bindings(
+        &self,
+        target: &str,
+    ) -> Result<Vec<build_model::receipts::NativeBindingMaterialization>, Vec<Diagnostic>> {
+        materialize_target_native_bindings(
+            self.psi.semantic_module(),
+            &self.completed.native_supplies,
+            target,
+        )
     }
 
     pub fn deployment(
@@ -1719,6 +1746,13 @@ fn compile_product(
     )
     .with_source_map(Arc::clone(&source.parsed.files));
 
+    let native_supplies = complete_native_supplies(
+        &prepared_product.native_supplies,
+        &lowered_requirements,
+        &summary,
+        source.product.native_bindings.formations,
+    )?;
+
     let unsafe_services = admit_side_table_services(&summary, &source.product)?;
     stats.record_baseline(started.elapsed());
     let publication =
@@ -1730,6 +1764,7 @@ fn compile_product(
         prepared: prepared_product,
         exports,
         lowered_requirements,
+        native_supplies,
         provider_work,
         runtime_declarations,
         behavior_exclusions,
@@ -1740,6 +1775,87 @@ fn compile_product(
         advisories,
         stats,
     })
+}
+
+fn complete_native_supplies(
+    supplies: &[SideTableNativeBuildSupply],
+    lowered_requirements: &[LoweredRequirement],
+    summary: &checked_program_to_psi::AcceptedTerminalSummary,
+    formations: &[crate::declaration_selection::NativeBindingFormation],
+) -> Result<Vec<CompletedNativeSupply>, Vec<Diagnostic>> {
+    supplies
+        .iter()
+        .map(|supply| {
+            let boundary =
+                lowered_boundary(lowered_requirements, supply.selection.resolved.requirement)
+                    .map_err(|reason| {
+                        vec![
+                            Diagnostic::error(reason)
+                                .with_refusal_kind(DriverRefusalKind::NativeBindingInvalid),
+                        ]
+                    })?;
+            let checked_commitment = boundary
+                .map(|id| {
+                    summary
+                        .module()
+                        .boundary_machine(id)
+                        .and_then(|header| header.declaration.as_ref())
+                        .map(|declaration| declaration.service_declaration)
+                        .ok_or_else(|| {
+                            vec![
+                                Diagnostic::error("missing checked native declaration")
+                                    .with_refusal_kind(DriverRefusalKind::NativeBindingInvalid),
+                            ]
+                        })
+                })
+                .transpose()?;
+            let selection =
+                native_supply_selection(&supply.selection, formations, checked_commitment)
+                    .map_err(|reason| {
+                        vec![
+                            Diagnostic::error(reason)
+                                .with_refusal_kind(DriverRefusalKind::NativeBindingInvalid)
+                                .with_source_span(supply.selection.source_span),
+                        ]
+                    })?;
+            Ok(CompletedNativeSupply {
+                boundary,
+                supply: provider_choice_inputs::NativeBuildSupply {
+                    selection,
+                    evaluation: Arc::clone(&supply.evaluation),
+                },
+            })
+        })
+        .collect()
+}
+
+fn materialize_target_native_bindings(
+    module: &terminal_psi::TerminalModule,
+    native_supplies: &[CompletedNativeSupply],
+    target: &str,
+) -> Result<Vec<build_model::receipts::NativeBindingMaterialization>, Vec<Diagnostic>> {
+    let mut bindings = Vec::new();
+    for row in native_supplies
+        .iter()
+        .filter(|row| row.supply.selection.target.canonical_name() == target)
+    {
+        let Some(boundary) = row.boundary else {
+            continue;
+        };
+        let label = module
+            .boundary_machine(boundary)
+            .and_then(|header| module.identities.text(header.identity))
+            .ok_or_else(|| {
+                vec![
+                    Diagnostic::error("missing checked native requirement identity")
+                        .with_refusal_kind(DriverRefusalKind::NativeBindingInvalid),
+                ]
+            })?;
+        let mut binding = row.supply.materialization();
+        binding.requirement_identity = label.to_owned();
+        bindings.push(binding);
+    }
+    Ok(bindings)
 }
 
 pub(crate) struct CompletedNativeSupply {
@@ -1990,58 +2106,7 @@ impl CompletedProductSource {
                 )
             })
             .collect();
-        let native_supplies = compiled
-            .prepared
-            .native_supplies
-            .iter()
-            .map(|supply| {
-                let boundary = lowered_boundary(
-                    &compiled.lowered_requirements,
-                    supply.selection.resolved.requirement,
-                )
-                .map_err(|reason| {
-                    vec![
-                        Diagnostic::error(reason)
-                            .with_refusal_kind(DriverRefusalKind::NativeBindingInvalid),
-                    ]
-                })?;
-                let checked_commitment = boundary
-                    .map(|id| {
-                        compiled
-                            .summary
-                            .module()
-                            .boundary_machine(id)
-                            .and_then(|header| header.declaration.as_ref())
-                            .map(|declaration| declaration.service_declaration)
-                            .ok_or_else(|| {
-                                vec![
-                                    Diagnostic::error("missing checked native declaration")
-                                        .with_refusal_kind(DriverRefusalKind::NativeBindingInvalid),
-                                ]
-                            })
-                    })
-                    .transpose()?;
-                let selection = native_supply_selection(
-                    &supply.selection,
-                    inputs.native_bindings.formations,
-                    checked_commitment,
-                )
-                .map_err(|reason| {
-                    vec![
-                        Diagnostic::error(reason)
-                            .with_refusal_kind(DriverRefusalKind::NativeBindingInvalid)
-                            .with_source_span(supply.selection.source_span),
-                    ]
-                })?;
-                Ok(CompletedNativeSupply {
-                    boundary,
-                    supply: provider_choice_inputs::NativeBuildSupply {
-                        selection,
-                        evaluation: Arc::clone(&supply.evaluation),
-                    },
-                })
-            })
-            .collect::<Result<Vec<_>, Vec<Diagnostic>>>()?;
+        let native_supplies = compiled.native_supplies;
         let supplied_providers = collect_supplied_provider_declarations(
             &compiled.prepared.providers,
             &compiled.prepared.default_providers,

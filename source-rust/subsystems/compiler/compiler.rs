@@ -374,8 +374,16 @@ pub fn review_package_providers_via_side_tables(
     });
     let subject = checked.psi().view().identity();
     let authorized = authorize_current_compilation(std::sync::Arc::clone(checked.psi()))?;
-    let (providers, description) =
-        native_compiler::review_side_table_providers(authorized, target, imported, inputs.root())?;
+    let native_bindings = checked
+        .compiled()
+        .target_native_bindings(target.profile.target_name())?;
+    let (providers, description) = native_compiler::review_side_table_providers(
+        authorized,
+        target,
+        native_bindings,
+        imported,
+        inputs.root(),
+    )?;
     Ok(ReviewedPackageProviders {
         component_assumptions,
         providers,
@@ -975,6 +983,7 @@ impl Program<'_> {
                                 .iter()
                                 .all(|(_, atom)| atom.is_none()))
                     {
+                        let native_bindings = compiled.target_native_bindings(target_name)?;
                         let SideTableCompiledProduct {
                             psi,
                             advisories: compiled_advisories,
@@ -1004,6 +1013,7 @@ impl Program<'_> {
                                 native_compiler::prepare_side_table_source_cohort_program_with_timings(
                                     authorized,
                                     &behavior_exclusions,
+                                    native_bindings,
                                     |package, profile| suppliers.publish(package, profile),
                                     target_copy,
                                     extra_roots,
@@ -1082,10 +1092,13 @@ impl Program<'_> {
             } => {
                 let authorized =
                     authorize_current_compilation(std::sync::Arc::clone(&compiled.psi))?;
+                let native_bindings =
+                    compiled.target_native_bindings(target.profile.target_name())?;
                 let semantic_bindings = std::sync::Arc::clone(&target.semantic_bindings);
                 native_compiler::prepare_side_table_source_cohort_program_with_timings(
                     authorized,
                     &compiled.behavior_exclusions,
+                    native_bindings,
                     |package, profile| suppliers.publish(package, profile),
                     target,
                     extra_roots,
