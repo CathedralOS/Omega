@@ -1363,6 +1363,44 @@ public machine test_package_storage_uses_the_defining_file_and_key(
     ));
 }
 
+public machine test_default_body_uses_trait_file_and_leaf(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
+    satisfies PublishCanonicalPsiartTests::run
+    crashes? Trap
+{
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
+    mutable typed: |typed_table|::TypedSyntaxSideTable;
+    mutable program: |lowered_ir|::LoweredProgram;
+    build_constant_add_program(@mutable resolved, @mutable typed, @mutable program);
+    let scope: u32 = |resolved_table|::insert_symbol_raw(@mutable resolved, |resolved_table|::KIND_MODULE, |resolved_table|::SYMBOL_NONE, 0, false, 0, 0, 0);
+    let owner: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_TRAIT, scope, "Forward");
+    let member: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_STATE, owner, "forward");
+    require_ok(member > 0 && (member as u64) <= resolved.machine_overloads.length);
+    program.machines[0].sym_id = member;
+    let filename: u32 = |resolved_table|::intern_name(@mutable resolved.names, "buffers.omg");
+    resolved.product_package.digest[0] = 3;
+    mutable dependency: |provenance|::PackageKeyIdentity;
+    dependency.digest[0] = 2;
+    require_ok(|resolved_table|::retain_file(
+        @mutable resolved,
+        |resolved_table|::ModuleFile {
+            scope: scope,
+            filename: filename,
+            owner: |resolved_table|::FileOwner::Package { key: dependency }
+        }
+    ));
+    mutable verdict: |checked_verdict|::CheckedProgramVerdict;
+    |checked_verdict|::init_checked_verdict(@mutable verdict);
+    verdict.admitted = true;
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    resolved.machine_overloads[(member - 1) as u64].has_body = true;
+    require_ok(|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    let row: |canonical_publish|::PublishedMachineSpec = bufs.workspace.input.machines[0];
+    require_ok(row.package_key[0] == 2 && row.name_start <= bufs.workspace.input.name_pool.length && row.name_len <= bufs.workspace.input.name_pool.length - row.name_start);
+    require_ok(slices_equal(@bufs.workspace.input.name_pool[row.name_start..row.name_start + row.name_len], "buffers.omg::forward"));
+}
+
 public machine test_contract_types_use_their_catalog_path_only_for_installed_owners(
     bufs: @mutable CanonicalPsiartTestBufs
 )
