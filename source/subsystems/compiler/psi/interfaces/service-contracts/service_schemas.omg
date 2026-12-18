@@ -15,68 +15,164 @@ public data JoinSchemasResult [copy] {
     rows: [ServiceSchemaRow; 32];
 }
 
+public data JoinSchemasSliceResult [copy] {
+    ok: bool;
+    len: u64;
+}
+
 machine row_key_lt(
     a: ServiceSchemaRow,
     b: ServiceSchemaRow
-) -> bool {
+) -> bool
+    reaches none
+{
     a.declaration < b.declaration || (a.declaration == b.declaration && a.application < b.application)
 }
 
 machine row_key_eq(
     a: ServiceSchemaRow,
     b: ServiceSchemaRow
-) -> bool {
+) -> bool
+    reaches none
+{
     a.declaration == b.declaration && a.application == b.application
 }
 
-machine insert_schema_sorted(
-    rows: @mutable [ServiceSchemaRow],
-    position: u64
-) -> bool
-    requires position < rows.length
-    terminates by position
-{
-    transition position == 0u64 {
-        true -> true,
-        false -> {
-            let previous_index: u64 = position - 1u64;
-            let previous_row: ServiceSchemaRow = rows[previous_index];
-            let current_row: ServiceSchemaRow = rows[position];
-            transition row_key_lt(current_row, previous_row) {
-                false -> true,
-                true -> {
-                    rows[previous_index] = current_row;
-                    rows[position] = previous_row;
-                    insert_schema_sorted(rows, previous_index)
-                }
-            }
-        }
-    }
-}
-
-machine copy_and_sort_step(
+machine copy_rows_step(
     source: @[ServiceSchemaRow],
     row_index: u64,
     length: u64,
     destination: @mutable [ServiceSchemaRow],
     destination_offset: u64,
     mark_existing: bool
-) -> bool
+)
     requires row_index <= length
     requires length <= source.length
     requires destination_offset <= destination.length
     requires length <= destination.length - destination_offset
+    reaches none
     terminates by length - row_index
 {
     transition row_index == length {
-        true -> true,
+        true -> {},
         false -> {
             let destination_index: u64 = destination_offset + row_index;
             mutable row: ServiceSchemaRow = source[row_index];
             row.is_existing = mark_existing;
             destination[destination_index] = row;
-            _ = insert_schema_sorted(destination, destination_index);
-            copy_and_sort_step(source, row_index + 1u64, length, destination, destination_offset, mark_existing)
+            copy_rows_step(source, row_index + 1u64, length, destination, destination_offset, mark_existing)
+        }
+    }
+}
+
+machine rows_sorted_step(
+    rows: @[ServiceSchemaRow],
+    len: u64,
+    idx: u64
+) -> bool
+    requires len <= rows.length && idx >= 1u64 && idx <= len
+    reaches none
+    terminates by len - idx
+{
+    transition idx < len {
+        false -> true,
+        true ->
+            match row_key_lt(rows[idx], rows[idx - 1u64]) {
+                true -> false,
+                false -> rows_sorted_step(rows, len, idx + 1u64)
+            }
+    }
+}
+
+machine sift_down_rows(
+    rows: @mutable [ServiceSchemaRow],
+    root: u64,
+    heap_len: u64,
+    fuel: u64
+)
+    requires heap_len <= rows.length && root < heap_len
+    reaches none
+    terminates by fuel
+{
+    match fuel > 0u64 && root <= 4611686018427387903u64 {
+        true -> {
+            let left: u64 = root + root + 1u64;
+            match left < heap_len {
+                true -> {
+                    let right: u64 = left + 1u64;
+                    let largest: u64 = match right < heap_len && row_key_lt(rows[left], rows[right]) {
+                        true -> right,
+                        false -> left
+                    };
+                    match row_key_lt(rows[root], rows[largest]) {
+                        true -> {
+                            let tmp: ServiceSchemaRow = rows[root];
+                            rows[root] = rows[largest];
+                            rows[largest] = tmp;
+                            sift_down_rows(rows, largest, heap_len, fuel - 1u64)
+                        },
+                        false -> {}
+                    }
+                },
+                false -> {}
+            }
+        },
+        false -> {}
+    }
+}
+
+machine heapify_rows(
+    rows: @mutable [ServiceSchemaRow],
+    len: u64,
+    remaining: u64
+)
+    requires len <= rows.length && remaining <= len
+    reaches none
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> {},
+        false -> {
+            let root: u64 = remaining - 1u64;
+            sift_down_rows(rows, root, len, 64u64);
+            heapify_rows(rows, len, root)
+        }
+    }
+}
+
+machine drain_heap_rows(
+    rows: @mutable [ServiceSchemaRow],
+    heap_len: u64
+)
+    requires heap_len <= rows.length
+    reaches none
+    terminates by heap_len
+{
+    match heap_len <= 1u64 {
+        true -> {},
+        false -> {
+            let last: u64 = heap_len - 1u64;
+            let max_elem: ServiceSchemaRow = rows[0u64];
+            rows[0u64] = rows[last];
+            rows[last] = max_elem;
+            sift_down_rows(rows, 0u64, last, 64u64);
+            drain_heap_rows(rows, last)
+        }
+    }
+}
+
+machine heapsort_rows(
+    rows: @mutable [ServiceSchemaRow],
+    len: u64
+)
+    requires len <= rows.length
+    reaches none
+{
+    match len <= 1u64 || rows_sorted_step(@rows[..], len, 1u64) {
+        true -> {},
+        false -> {
+            heapify_rows(rows, len, len / 2u64);
+            drain_heap_rows(rows, len)
         }
     }
 }
@@ -90,6 +186,7 @@ machine scan_group_end(
     requires start < total
     requires row_index <= total
     requires total <= rows.length
+    reaches none
     terminates by total - row_index
 {
     transition row_index == total {
@@ -114,6 +211,7 @@ machine validate_group_step(
     requires row_index <= end
     requires end <= rows.length
     requires existing_count <= 2u64
+    reaches none
     terminates by end - row_index
 {
     transition existing_count > 1u64 {
@@ -146,31 +244,32 @@ machine coalesce_groups_step(
     total: u64,
     output: @mutable [ServiceSchemaRow],
     output_len: u64
-) -> u64
+) -> JoinSchemasSliceResult
     requires start <= total
     requires total <= sorted.length
     requires output_len <= output.length
+    reaches none
     terminates by total - start
 {
     transition start == total {
-        true -> output_len,
+        true -> JoinSchemasSliceResult { ok: true, len: output_len },
         false -> {
             let head: ServiceSchemaRow = sorted[start];
             transition head.declaration == ABSENT_ID || head.application == ABSENT_ID {
-                true -> 18446744073709551615u64,
+                true -> JoinSchemasSliceResult { ok: false, len: 0u64 },
                 false -> {
                     let end: u64 = scan_group_end(sorted, start, start + 1u64, total);
                     transition end <= total {
-                        false -> 18446744073709551615u64,
+                        false -> JoinSchemasSliceResult { ok: false, len: 0u64 },
                         true -> {
                             transition start < end && total - end < total - start {
-                                false -> 18446744073709551615u64,
+                                false -> JoinSchemasSliceResult { ok: false, len: 0u64 },
                                 true -> {
                                     transition validate_group_step(sorted, start, start, end, 0u64) {
-                                        false -> 18446744073709551615u64,
+                                        false -> JoinSchemasSliceResult { ok: false, len: 0u64 },
                                         true -> {
                                             transition output_len < output.length {
-                                                false -> 18446744073709551615u64,
+                                                false -> JoinSchemasSliceResult { ok: false, len: 0u64 },
                                                 true -> {
                                                     output[output_len] = head;
                                                     coalesce_groups_step(sorted, end, total, output, output_len + 1u64)
@@ -182,6 +281,37 @@ machine coalesce_groups_step(
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+// Caller-owned slice variant of `join_service_schemas` with O(N) sorted fast path
+// and O(N log N) in-place heapsort fallback (removes the legacy 16/16/32 fixed caps).
+public machine join_service_schemas_slice(
+    existing: @[ServiceSchemaRow],
+    existing_len: u64,
+    incoming: @[ServiceSchemaRow],
+    incoming_len: u64,
+    sorted_scratch: @mutable [ServiceSchemaRow],
+    output: @mutable [ServiceSchemaRow]
+) -> JoinSchemasSliceResult
+    requires existing_len <= existing.length
+    requires incoming_len <= incoming.length
+    reaches none
+{
+    transition existing_len <= sorted_scratch.length && incoming_len <= sorted_scratch.length - existing_len {
+        false -> JoinSchemasSliceResult { ok: false, len: 0u64 },
+        true -> {
+            let total: u64 = existing_len + incoming_len;
+            transition total == 0u64 {
+                true -> JoinSchemasSliceResult { ok: true, len: 0u64 },
+                false -> {
+                    copy_rows_step(existing, 0u64, existing_len, sorted_scratch, 0u64, true);
+                    copy_rows_step(incoming, 0u64, incoming_len, sorted_scratch, existing_len, false);
+                    heapsort_rows(sorted_scratch, total);
+                    coalesce_groups_step(@sorted_scratch[..], 0u64, total, output, 0u64)
                 }
             }
         }
@@ -200,20 +330,10 @@ public machine join_service_schemas(
     requires incoming_len <= incoming.length
     requires existing_len <= 16u64
     requires incoming_len <= 16u64
+    reaches none
 {
     mutable sorted: [ServiceSchemaRow; 32];
     mutable output: [ServiceSchemaRow; 32];
-    let total: u64 = existing_len + incoming_len;
-    transition total == 0u64 {
-        true -> JoinSchemasResult { ok: true, len: 0u64, rows: output },
-        false -> {
-            _ = copy_and_sort_step(existing, 0u64, existing_len, @mutable sorted[..], 0u64, true);
-            _ = copy_and_sort_step(incoming, 0u64, incoming_len, @mutable sorted[..], existing_len, false);
-            let joined_count: u64 = coalesce_groups_step(@sorted[..], 0u64, total, @mutable output[..], 0u64);
-            transition joined_count <= 32u64 {
-                true -> JoinSchemasResult { ok: true, len: joined_count, rows: output },
-                false -> JoinSchemasResult { ok: false, len: 0u64, rows: output }
-            }
-        }
-    }
+    let res: JoinSchemasSliceResult = join_service_schemas_slice(existing, existing_len, incoming, incoming_len, @mutable sorted[..], @mutable output[..]);
+    JoinSchemasResult { ok: res.ok, len: res.len, rows: output }
 }
