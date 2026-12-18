@@ -1,7 +1,7 @@
 // Unit & parity tests for `value_ranges.omg`.
 
-use value_ranges.omg as vr;
-use program_entrypoints.omg as prog_ep;
+use ranges_and_sets/value_ranges.omg as vr;
+use program.omg as prog_ep;
 
 public data ValueRangesTestBufs {
     ranges: |vr|::SelectedValueRanges;

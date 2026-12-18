@@ -18,7 +18,7 @@ use {selected_instruction_effects}/effects_entrypoints.omg as si_eff_ep;
 use {normalized_foreign_call_plan}/foreign_calls_entrypoints.omg as si_fc_ep;
 use {selected_instruction_operations}/atomic.omg as si_ops;
 use {physical_recipes}/fixed_activation.omg as si_recipes;
-use {selected_instruction_program}/program_contracts.omg as si_prog;
+use {selected_instruction_program}/contracts/program_contracts.omg as si_prog;
 use {backend_selected_body}/published.omg as si_pub;
 
 public data EffectEncodeSummary [copy] {

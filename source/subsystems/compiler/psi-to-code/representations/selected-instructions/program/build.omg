@@ -1,8 +1,8 @@
-use provenance_test.omg as ptest;
-use sparse_bitset_test.omg as sbtest;
-use program_contracts_test.omg as pctest;
+use contracts/provenance_test.omg as ptest;
+use ranges_and_sets/sparse_bitset_test.omg as sbtest;
+use contracts/program_contracts_test.omg as pctest;
 use program_storage_test.omg as pstest;
-use value_ranges_test.omg as vrtest;
+use ranges_and_sets/value_ranges_test.omg as vrtest;
 
 machine build(
     builder: @mutable BuildPlan

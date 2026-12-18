@@ -1,6 +1,6 @@
 // Unit & parity tests for `sparse_bitset.omg`.
 
-use sparse_bitset.omg as sb;
+use ranges_and_sets/sparse_bitset.omg as sb;
 
 public data SparseBitSetTestBufs {
     builder: |sb|::BitSetBuilder;
