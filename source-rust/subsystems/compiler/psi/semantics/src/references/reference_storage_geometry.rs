@@ -736,6 +736,14 @@ where
                             && source_layout.1.is_multiple_of(target_layout.1)
                             && is_target_byte_scalars(self.types.clone())))
                 {
+                    if readable_bytes
+                        && !shared_fragments
+                        && !readable_sum
+                        && self.tight_readable_structural_byte_extent(source, &mut Vec::new())
+                            != Some(source_layout.0)
+                    {
+                        return false;
+                    }
                     return true;
                 }
                 // The captured address may be more aligned than its type.
@@ -840,23 +848,177 @@ where
         &mut self,
         source: StructuralTypeId,
     ) -> Option<bool> {
-        let ty = crate::structural_declaration(self.types.clone(), source)?;
-        let StructuralTypeShape::Record { fields, storage } = &ty.shape else {
+        let mut visited = Vec::new();
+        self.fragmented_record_bytes_are_initialized_inner(source, &mut visited)
+    }
+
+    fn tight_readable_structural_byte_extent(
+        &mut self,
+        child: StructuralTypeId,
+        visited: &mut Vec<StructuralTypeId>,
+    ) -> Option<u64> {
+        if visited.contains(&child) {
             return None;
+        }
+        if let Some(layout) = crate::representation_element_layout(self.types.clone(), child)
+            .filter(|layout| layout.is_tightly_tiled())
+        {
+            return Some(layout.size);
+        }
+        let ty = crate::structural_declaration(self.types.clone(), child)?;
+        visited.push(child);
+        let extent = match &ty.shape {
+            StructuralTypeShape::Sum { .. } => terminal_psi::sum_zero_sentinel_total_integer_by(
+                |id| self.types.find_declaration(id),
+                ty,
+            )
+            .and_then(|integer| crate::reference_storage_byte_width(ScalarType::Integer(integer)))
+            .map(u64::from),
+            StructuralTypeShape::Record { fields, storage } => {
+                if self.fragmented_record_bytes_are_initialized_inner(child, visited) == Some(true)
+                {
+                    self.layout(child).ok().map(|(size, _)| size)
+                } else {
+                    self.direct_record_tight_byte_extent(child, fields, storage, visited)
+                }
+            }
+            StructuralTypeShape::FixedArray {
+                element,
+                length: terminal_psi::ArrayExtent::Literal(count),
+            } => {
+                let element_extent = self.tight_readable_structural_byte_extent(*element, visited);
+                let element_layout = self.layout(*element).ok();
+                match (element_extent, element_layout) {
+                    (Some(extent), Some((size, align)))
+                        if size == extent && align != 0 && extent.is_multiple_of(align) =>
+                    {
+                        extent.checked_mul(*count)
+                    }
+                    _ => None,
+                }
+            }
+            _ => None,
         };
-        let (size, selected, little_endian) = match storage {
+        visited.pop();
+        extent
+    }
+
+    fn direct_record_tight_byte_extent(
+        &mut self,
+        source: StructuralTypeId,
+        fields: &'types [StructuralFieldDeclaration],
+        storage: &StructuralRecordStorage,
+        visited: &mut Vec<StructuralTypeId>,
+    ) -> Option<u64> {
+        let (size, selected_fields) = match storage {
             StructuralRecordStorage::TargetLayout(id) => {
                 let realization = self.records.realization(source, *id).ok()?;
                 (
                     realization.storage.byte_size,
-                    Some(&realization.fields),
+                    Some(realization.fields.clone()),
+                )
+            }
+            StructuralRecordStorage::Authored(record) => (record.byte_size, None),
+            StructuralRecordStorage::Packed | StructuralRecordStorage::FiniteFamily => {
+                let (size, _) = self.layout(source).ok()?;
+                (size, None)
+            }
+            _ => return None,
+        };
+        let mut occupied = Vec::new();
+        let mut default_offset = 0u64;
+        for field in fields.iter().filter(|field| !field.relevance.is_erased()) {
+            let (offset, stored_scalar) = match selected_fields.as_ref() {
+                Some(rows) => {
+                    let row = rows.iter().find(|row| row.field == field.id)?;
+                    if matches!(
+                        row.storage,
+                        AuthoredFieldStorage::Fragmented(_) | AuthoredFieldStorage::Repeated { .. }
+                    ) {
+                        return None;
+                    }
+                    (row.storage.byte_offset()?, row.storage.stored_scalar())
+                }
+                None => match field.storage.as_ref() {
+                    Some(authored) => {
+                        if matches!(
+                            authored,
+                            AuthoredFieldStorage::Fragmented(_)
+                                | AuthoredFieldStorage::Repeated { .. }
+                        ) {
+                            return None;
+                        }
+                        (authored.byte_offset()?, authored.stored_scalar())
+                    }
+                    None => {
+                        let (field_size, field_align) =
+                            if let Some(scalar) = field.field_type.scalar_type() {
+                                let width = u64::from(crate::reference_storage_byte_width(scalar)?);
+                                (width, width)
+                            } else {
+                                let child = field.field_type.as_structural()?;
+                                self.layout(child).ok()?
+                            };
+                        if field_align == 0 || !field_align.is_power_of_two() {
+                            return None;
+                        }
+                        let rem = default_offset % field_align;
+                        let aligned = if rem == 0 {
+                            default_offset
+                        } else {
+                            default_offset.checked_add(field_align - rem)?
+                        };
+                        default_offset = aligned.checked_add(field_size)?;
+                        (aligned, None)
+                    }
+                },
+            };
+            let extent = if let Some(scalar) = field.field_type.scalar_type() {
+                crate::reference_storage_byte_width(stored_scalar.unwrap_or(scalar))
+                    .map(u64::from)?
+            } else {
+                let child = field.field_type.as_structural()?;
+                self.tight_readable_structural_byte_extent(child, visited)?
+            };
+            if extent != 0 {
+                occupied.push((offset, offset.checked_add(extent)?));
+            }
+        }
+        if !occupied.is_sorted() {
+            occupied.sort_unstable();
+        }
+        let mut end = 0u64;
+        for (start, next) in occupied {
+            if start != end {
+                return None;
+            }
+            end = next;
+        }
+        (end == size).then_some(size)
+    }
+
+    fn fragmented_record_bytes_are_initialized_inner(
+        &mut self,
+        source: StructuralTypeId,
+        visited: &mut Vec<StructuralTypeId>,
+    ) -> Option<bool> {
+        let ty = crate::structural_declaration(self.types.clone(), source)?;
+        let StructuralTypeShape::Record { fields, storage } = &ty.shape else {
+            return None;
+        };
+        let (size, selected_fields, little_endian) = match storage {
+            StructuralRecordStorage::TargetLayout(id) => {
+                let realization = self.records.realization(source, *id).ok()?;
+                (
+                    realization.storage.byte_size,
+                    Some(realization.fields.clone()),
                     realization.little_endian,
                 )
             }
             StructuralRecordStorage::Authored(record) => (record.byte_size, None, true),
             _ => return None,
         };
-        let recipe = |field: &'types StructuralFieldDeclaration| match selected {
+        let recipe = |field: &'types StructuralFieldDeclaration| match selected_fields.as_ref() {
             Some(rows) => rows
                 .iter()
                 .find(|row| row.field == field.id)
@@ -907,11 +1069,7 @@ where
                 field
                     .field_type
                     .as_structural()
-                    .and_then(|child| {
-                        crate::representation_element_layout(self.types.clone(), child)
-                    })
-                    .filter(|layout| layout.is_tightly_tiled())
-                    .map(|layout| layout.size)
+                    .and_then(|child| self.tight_readable_structural_byte_extent(child, visited))
             };
             let (Some(offset), Some(extent)) = (storage.byte_offset(), extent) else {
                 return Some(false);

@@ -669,3 +669,5 @@ path = "tests/native/abi_marshaling_torture.rs"
 [[test]]
 name = "cross_target_emission_determinism"
 path = "tests/native/cross_target_emission_determinism.rs"
+name = "packed_endian_torture"
+path = "tests/native/packed_endian_torture.rs"
