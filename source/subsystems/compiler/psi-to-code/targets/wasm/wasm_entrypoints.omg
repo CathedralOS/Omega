@@ -75,6 +75,37 @@ public machine wasm_component_validator_spaces_new(
     |cv|::component_validator_spaces_new()
 }
 
+public machine wasm_validate_component_binary_into(
+    bytes: @[u8],
+    byte_length: u64,
+    allowed_names_buf: @[u8],
+    allowed_name_spans: @[|cv|::ComponentNameSpan],
+    require_exact_component_imports: bool,
+    core_decl_stack: @mutable [u32],
+    comp_type_frames: @mutable [|cv|::CompInstanceTypeFrame],
+    seen_allowed_imports: @mutable [bool]
+) -> |cv|::ComponentValidationFullResult {
+    |cv|::validate_component_binary_into(
+        bytes,
+        byte_length,
+        allowed_names_buf,
+        allowed_name_spans,
+        require_exact_component_imports,
+        core_decl_stack,
+        comp_type_frames,
+        seen_allowed_imports
+    )
+}
+
+public machine wasm_validate_component_binary_structure_into(
+    bytes: @[u8],
+    byte_length: u64,
+    core_decl_stack: @mutable [u32],
+    comp_type_frames: @mutable [|cv|::CompInstanceTypeFrame]
+) -> |cv|::ComponentValidationResult {
+    |cv|::validate_component_binary_structure_into(bytes, byte_length, core_decl_stack, comp_type_frames)
+}
+
 public machine wasm_expand_wasi_p2_closure(
     direct_mask: u64
 ) -> u64 {
