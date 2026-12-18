@@ -15,10 +15,12 @@ use components/wit_and_wasi_p2.omg as wit2;
 use components/wit_kebab_and_render.omg as witk;
 use emit.omg as wemit;
 use lowering/arithmetic.omg as arith;
+use {backend_wasm_emit_and_component_wrap}/emit_and_component_wrap.omg as emit_wrap;
 use lowering/atomics_and_memory64.omg as am;
 use lowering/cfg/graph.omg as cfgg;
 use lowering/cfg/structure.omg as cfgs;
 use lowering/cfg_stackifier.omg as cfgst;
+use lowering/entry_wrapper.omg as ew;
 use lowering/lower_activation.omg as lact;
 use lowering/lower_storage_and_scalar.omg as lss;
 use lowering/memory_layout.omg as mlay;
@@ -968,4 +970,62 @@ public machine wasm_emit_store_scalar_to_mem(
     ensures result.count <= out_ops.length
 {
     |lact|::emit_store_scalar_to_mem(out_ops, start_cursor, dst_ptr_local, dst_off, val_local, scalar_kind, int_bits, is_memory64)
+}
+
+public machine wasm_zero_value_instruction(
+    param_val_type: u8
+) -> |am|::WasmOp {
+    |ew|::zero_value_instruction(param_val_type)
+}
+
+public machine wasm_emit_entry_call_with_materialized_params(
+    out_ops: @mutable [|am|::WasmOp],
+    start_cursor: u64,
+    spec: |ew|::EntryWrapperSpec,
+    param_val_types: @[u8],
+    slots: @[|emit_wrap|::MaterializedSlotRow]
+) -> |am|::EmitStreamResult
+    requires start_cursor <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    |ew|::emit_entry_call_with_materialized_params(out_ops, start_cursor, spec, param_val_types, slots)
+}
+
+public machine wasm_emit_component_run_epilogue(
+    out_ops: @mutable [|am|::WasmOp],
+    start_cursor: u64,
+    has_result: bool,
+    result_val_type: u8
+) -> |am|::EmitStreamResult
+    requires start_cursor <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    |ew|::emit_component_run_epilogue(out_ops, start_cursor, has_result, result_val_type)
+}
+
+public machine wasm_emit_core_start_epilogue(
+    out_ops: @mutable [|am|::WasmOp],
+    start_cursor: u64,
+    has_result: bool,
+    result_val_type: u8,
+    has_proc_exit: bool,
+    proc_exit_func_idx: u32
+) -> |am|::EmitStreamResult
+    requires start_cursor <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    |ew|::emit_core_start_epilogue(out_ops, start_cursor, has_result, result_val_type, has_proc_exit, proc_exit_func_idx)
+}
+
+public machine wasm_emit_entry_wrapper_body(
+    out_ops: @mutable [|am|::WasmOp],
+    start_cursor: u64,
+    spec: |ew|::EntryWrapperSpec,
+    param_val_types: @[u8],
+    slots: @[|emit_wrap|::MaterializedSlotRow]
+) -> |am|::EmitStreamResult
+    requires start_cursor <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    |ew|::emit_entry_wrapper_body(out_ops, start_cursor, spec, param_val_types, slots)
 }

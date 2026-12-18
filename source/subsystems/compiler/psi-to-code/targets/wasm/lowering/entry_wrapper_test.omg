@@ -1,0 +1,151 @@
+use {backend_wasm_emit_and_component_wrap}/emit_and_component_wrap.omg as emit_wrap;
+use binary/leb128.omg as leb;
+use binary/module_codec.omg as mc;
+use lowering/atomics_and_memory64.omg as am;
+use lowering/entry_wrapper.omg as ew;
+use lowering/peephole.omg as peep;
+use wasm_entrypoints.omg as entry;
+
+public data EntryWrapperTestBufs {
+    ops: [|am|::WasmOp; 64];
+    bytes: [u8; 64];
+    param_types: [u8; 8];
+    slots: [|emit_wrap|::MaterializedSlotRow; 8];
+}
+
+public data EntryWrapperTestFn = machine(bufs: @mutable EntryWrapperTestBufs) crashes? Trap;
+
+public machine with_entry_wrapper_bufs<const Test: EntryWrapperTestFn>()
+    crashes? Trap
+{
+    mutable bufs: EntryWrapperTestBufs;
+    Test(@mutable bufs);
+}
+
+public trait WasmEntryWrapperTests {
+    machine run(
+        bufs: @mutable EntryWrapperTestBufs
+    )
+        crashes? Trap;
+}
+
+machine require_ok(
+    cond: bool
+)
+    crashes? Trap
+    ensures cond
+{
+    match cond {
+        true -> {},
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_wasm_f64_const_codec_and_peephole_float_drops(
+    bufs: @mutable EntryWrapperTestBufs
+)
+    satisfies WasmEntryWrapperTests::run
+    crashes? Trap
+{
+    // 1. Canonical binary encoding of OP_F64_CONST (0x44 + 8 little-endian IEEE-754 bytes for 1.0 = 0x3FF0000000000000).
+    let f64_one: |am|::WasmOp = |am|::wasm_op_i64(|am|::OP_F64_CONST, 0x3FF0000000000000u64);
+    let e_f64: |leb|::EncodeResult = |mc|::encode_wasm_op(@mutable bufs.bytes[..], 0u64, f64_one);
+    require_ok(e_f64.status == |leb|::CODEC_OK && e_f64.next_cursor == 9u64 && bufs.bytes[0u64] == 0x44u8 && bufs.bytes[7u64] == 0xF0u8 && bufs.bytes[8u64] == 0x3Fu8);
+
+    // 2. Peephole compaction elides dead f32.const / f64.const + drop pairs identically to Rust peephole.rs.
+    bufs.ops[0u64] = |am|::wasm_op_u32(|am|::OP_F32_CONST, 0x3F800000u32);
+    bufs.ops[1u64] = |am|::wasm_op_simple(|am|::OP_DROP);
+    bufs.ops[2u64] = f64_one;
+    bufs.ops[3u64] = |am|::wasm_op_simple(|am|::OP_DROP);
+    bufs.ops[4u64] = |am|::wasm_op_u32(|am|::OP_I32_CONST, 42u32);
+    let kept: u64 = |peep|::compact_wasm_body_in_place(@mutable bufs.ops[..], 5u64, 0u32);
+    require_ok(kept == 1u64 && bufs.ops[0u64].kind == |am|::OP_I32_CONST && bufs.ops[0u64].imm_u32 == 42u32);
+
+    // 3. zero_value_instruction covers all 4 Wasm scalar value types.
+    require_ok(|entry|::wasm_zero_value_instruction(|am|::VALTYPE_I32).kind == |am|::OP_I32_CONST);
+    require_ok(|entry|::wasm_zero_value_instruction(|am|::VALTYPE_I64).kind == |am|::OP_I64_CONST);
+    require_ok(|entry|::wasm_zero_value_instruction(|am|::VALTYPE_F32).kind == |am|::OP_F32_CONST);
+    require_ok(|entry|::wasm_zero_value_instruction(|am|::VALTYPE_F64).kind == |am|::OP_F64_CONST);
+}
+
+public machine test_wasm_entry_wrapper_materialized_extents_and_epilogues(
+    bufs: @mutable EntryWrapperTestBufs
+)
+    satisfies WasmEntryWrapperTests::run
+    crashes? Trap
+{
+    // Two 16-byte Extent slots on wasm32 (`frame_bytes = 32`, `init_extent_base = true`).
+    bufs.param_types[0u64] = |am|::VALTYPE_I32;
+    bufs.param_types[1u64] = |am|::VALTYPE_I32;
+    bufs.slots[0u64] = |emit_wrap|::MaterializedSlotRow {
+        offset_bytes: 0u64,
+        size_bytes: 16u64,
+        init_extent_base: true
+    };
+    bufs.slots[1u64] = |emit_wrap|::MaterializedSlotRow {
+        offset_bytes: 16u64,
+        size_bytes: 16u64,
+        init_extent_base: true
+    };
+
+    let spec32: |ew|::EntryWrapperSpec = |ew|::EntryWrapperSpec {
+        entry_wasm_func_idx: 5u32,
+        scalar_param_count: 0u64,
+        frame_bytes: 32u64,
+        frame_local_idx: 0u32,
+        is_memory64: false,
+        is_component_target: true,
+        has_result: true,
+        result_val_type: |am|::VALTYPE_I32,
+        has_proc_exit: false,
+        proc_exit_func_idx: 0u32
+    };
+    // 5 prologue + 4 memory.fill + 6 extent seeds + 4 args (1 + 3) + 1 call + 4 epilogue + 2 run epilogue = 26 ops.
+    let r32: |am|::EmitStreamResult = |entry|::wasm_emit_entry_wrapper_body(
+        @mutable bufs.ops[..],
+        0u64,
+        spec32,
+        @bufs.param_types[0u64..2u64],
+        @bufs.slots[0u64..2u64]
+    );
+    require_ok(r32.ok && r32.count == 26u64);
+    require_ok(bufs.ops[8u64].kind == |am|::OP_PREFIXED && bufs.ops[8u64].subopcode == |am|::SUBOP_MEMORY_FILL);
+    require_ok(bufs.ops[10u64].kind == |am|::OP_I32_CONST && bufs.ops[10u64].imm_u32 == 1024u32);
+    require_ok(bufs.ops[11u64].kind == |am|::OP_I32_STORE && bufs.ops[11u64].mem_align == 2u32 && bufs.ops[11u64].mem_offset == 0u64);
+    require_ok(bufs.ops[19u64].kind == |am|::OP_CALL && bufs.ops[19u64].imm_u32 == 5u32);
+    require_ok(bufs.ops[23u64].kind == |am|::OP_GLOBAL_SET && bufs.ops[23u64].imm_u32 == |am|::GLOBAL_STACK_POINTER);
+    require_ok(bufs.ops[25u64].kind == |am|::OP_I32_NE);
+
+    // Core `_start` with `proc_exit` on wasm64 returning i64: wraps i64->i32 and calls proc_exit.
+    let spec64: |ew|::EntryWrapperSpec = |ew|::EntryWrapperSpec {
+        entry_wasm_func_idx: 3u32,
+        scalar_param_count: 1u64,
+        frame_bytes: 0u64,
+        frame_local_idx: 0u32,
+        is_memory64: true,
+        is_component_target: false,
+        has_result: true,
+        result_val_type: |am|::VALTYPE_I64,
+        has_proc_exit: true,
+        proc_exit_func_idx: 0u32
+    };
+    bufs.param_types[0u64] = |am|::VALTYPE_F64;
+    let r64: |am|::EmitStreamResult = |entry|::wasm_emit_entry_wrapper_body(
+        @mutable bufs.ops[..],
+        0u64,
+        spec64,
+        @bufs.param_types[0u64..1u64],
+        @bufs.slots[0u64..0u64]
+    );
+    require_ok(r64.ok && r64.count == 4u64 && bufs.ops[0u64].kind == |am|::OP_F64_CONST && bufs.ops[2u64].kind == |am|::OP_I32_WRAP_I64 && bufs.ops[3u64].kind == |am|::OP_CALL);
+
+    // Standalone `_start` without `proc_exit` returning i64 traps on non-zero (5 epilogue ops).
+    let ep_trap: |am|::EmitStreamResult = |entry|::wasm_emit_core_start_epilogue(@mutable bufs.ops[..], 0u64, true, |am|::VALTYPE_I64, false, 0u32);
+    require_ok(ep_trap.ok && ep_trap.count == 5u64 && bufs.ops[1u64].kind == |am|::OP_I64_NE && bufs.ops[3u64].kind == |am|::OP_UNREACHABLE);
+
+    // Component `run` with float result drops value and returns 0.
+    let ep_drop: |am|::EmitStreamResult = |entry|::wasm_emit_component_run_epilogue(@mutable bufs.ops[..], 0u64, true, |am|::VALTYPE_F64);
+    require_ok(ep_drop.ok && ep_drop.count == 2u64 && bufs.ops[0u64].kind == |am|::OP_DROP && bufs.ops[1u64].kind == |am|::OP_I32_CONST);
+}

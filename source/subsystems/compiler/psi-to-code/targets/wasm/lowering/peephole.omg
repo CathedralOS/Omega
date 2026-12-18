@@ -10,7 +10,7 @@ use lowering/atomics_and_memory64.omg as am;
 machine is_pure_const(
     kind: u8
 ) -> bool {
-    kind == |am|::OP_I32_CONST || kind == |am|::OP_I64_CONST
+    kind == |am|::OP_I32_CONST || kind == |am|::OP_I64_CONST || kind == |am|::OP_F32_CONST || kind == |am|::OP_F64_CONST
 }
 
 machine compact_step_loop(

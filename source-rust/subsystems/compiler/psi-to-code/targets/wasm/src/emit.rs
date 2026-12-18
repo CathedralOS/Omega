@@ -148,24 +148,7 @@ pub(crate) fn emit_wasm_module(
                 &mut locals,
                 &mut body,
             );
-            if let Some(ret_vt) = entry_meta.sig.results.first() {
-                match ret_vt {
-                    ValType::I32 => {
-                        body.push(Instruction::I32Const(0));
-                        body.push(Instruction::I32Ne);
-                    }
-                    ValType::I64 => {
-                        body.push(Instruction::I64Const(0));
-                        body.push(Instruction::I64Ne);
-                    }
-                    _ => {
-                        body.push(Instruction::Drop);
-                        body.push(Instruction::I32Const(0));
-                    }
-                }
-            } else {
-                body.push(Instruction::I32Const(0));
-            }
+            emit_component_run_epilogue(entry_meta.sig.results.first().copied(), &mut body);
 
             let run_func_idx = imported_count + functions.len() as u32;
             functions.push(DefinedFunction {
@@ -201,30 +184,11 @@ pub(crate) fn emit_wasm_module(
                 &mut locals,
                 &mut body,
             );
-            if let Some(ret_vt) = entry_meta.sig.results.first() {
-                if let Some(proc_exit_idx) = import_plan.proc_exit_func() {
-                    if *ret_vt == ValType::I64 {
-                        body.push(Instruction::I32WrapI64);
-                    }
-                    body.push(Instruction::Call(proc_exit_idx));
-                } else {
-                    match ret_vt {
-                        ValType::I32 => {
-                            body.push(Instruction::If(BlockType::Empty));
-                            body.push(Instruction::Unreachable);
-                            body.push(Instruction::End);
-                        }
-                        ValType::I64 => {
-                            body.push(Instruction::I64Const(0));
-                            body.push(Instruction::I64Ne);
-                            body.push(Instruction::If(BlockType::Empty));
-                            body.push(Instruction::Unreachable);
-                            body.push(Instruction::End);
-                        }
-                        _ => body.push(Instruction::Drop),
-                    }
-                }
-            }
+            emit_core_start_epilogue(
+                entry_meta.sig.results.first().copied(),
+                import_plan.proc_exit_func(),
+                &mut body,
+            );
             let start_func_idx = imported_count + functions.len() as u32;
             functions.push(DefinedFunction {
                 type_idx: start_type_idx,
@@ -527,7 +491,6 @@ fn emit_entry_call_with_materialized_params(
 
     struct MaterializedSlot {
         offset: u64,
-        size: u64,
         init_extent_base: bool,
     }
 
@@ -565,7 +528,6 @@ fn emit_entry_call_with_materialized_params(
         });
         slots.push(MaterializedSlot {
             offset: cursor,
-            size,
             init_extent_base,
         });
         cursor += size;
@@ -579,7 +541,6 @@ fn emit_entry_call_with_materialized_params(
             let size = align_up(entry_meta.sret_size.unwrap_or(16).max(8), 8);
             slots.push(MaterializedSlot {
                 offset: cursor,
-                size,
                 init_extent_base: false,
             });
             cursor += size;
@@ -601,14 +562,19 @@ fn emit_entry_call_with_materialized_params(
         body.push(Instruction::LocalTee(idx));
         body.push(Instruction::GlobalSet(GLOBAL_STACK_POINTER));
 
+        // Zero the entire materialized frame in one `memory.fill` pass (4 ops
+        // instead of `3 * (total_slot_bytes / 8)` scalar stores), then seed any
+        // `Extent` slot base pointers with `NULL_GUARD_END` (`0x0400`).
+        body.push(Instruction::LocalGet(idx));
+        body.push(Instruction::I32Const(0));
+        if is_memory64 {
+            body.push(Instruction::I64Const(frame_bytes as i64));
+        } else {
+            body.push(Instruction::I32Const(frame_bytes as i32));
+        }
+        body.push(Instruction::MemoryFill(0));
+
         for slot in &slots {
-            let mut off = 0u64;
-            while off < slot.size {
-                body.push(Instruction::LocalGet(idx));
-                body.push(Instruction::I64Const(0));
-                body.push(Instruction::I64Store(MemArg::new(8, slot.offset + off)));
-                off += 8;
-            }
             // Entry `Extent` parameters carry `(base: addr, len: u64)` and require a non-null
             // base pointer even when empty; we seed `base = NULL_GUARD_END` (`0x0400`).
             if slot.init_extent_base {
@@ -660,6 +626,58 @@ fn emit_entry_call_with_materialized_params(
             body.push(Instruction::I32Add);
         }
         body.push(Instruction::GlobalSet(GLOBAL_STACK_POINTER));
+    }
+}
+
+fn emit_component_run_epilogue(result_vt: Option<ValType>, body: &mut Vec<Instruction>) {
+    if let Some(ret_vt) = result_vt {
+        match ret_vt {
+            ValType::I32 => {
+                body.push(Instruction::I32Const(0));
+                body.push(Instruction::I32Ne);
+            }
+            ValType::I64 => {
+                body.push(Instruction::I64Const(0));
+                body.push(Instruction::I64Ne);
+            }
+            _ => {
+                body.push(Instruction::Drop);
+                body.push(Instruction::I32Const(0));
+            }
+        }
+    } else {
+        body.push(Instruction::I32Const(0));
+    }
+}
+
+fn emit_core_start_epilogue(
+    result_vt: Option<ValType>,
+    proc_exit_func: Option<u32>,
+    body: &mut Vec<Instruction>,
+) {
+    if let Some(ret_vt) = result_vt {
+        if let Some(proc_exit_idx) = proc_exit_func {
+            if ret_vt == ValType::I64 {
+                body.push(Instruction::I32WrapI64);
+            }
+            body.push(Instruction::Call(proc_exit_idx));
+        } else {
+            match ret_vt {
+                ValType::I32 => {
+                    body.push(Instruction::If(BlockType::Empty));
+                    body.push(Instruction::Unreachable);
+                    body.push(Instruction::End);
+                }
+                ValType::I64 => {
+                    body.push(Instruction::I64Const(0));
+                    body.push(Instruction::I64Ne);
+                    body.push(Instruction::If(BlockType::Empty));
+                    body.push(Instruction::Unreachable);
+                    body.push(Instruction::End);
+                }
+                _ => body.push(Instruction::Drop),
+            }
+        }
     }
 }
 
@@ -771,11 +789,51 @@ mod tests {
                 )),
                 "Extent pointers passed to entry must never be 0"
             );
+            assert!(
+                body.contains(&Instruction::MemoryFill(0)),
+                "materialized frame zeroing must use a single memory.fill pass"
+            );
+            assert_eq!(
+                body.len(),
+                24,
+                "two Extent slots should emit exactly 24 instructions (5 prologue + 4 fill + 6 seeds + 4 args + 1 call + 4 epilogue)"
+            );
             assert_eq!(
                 body.last(),
                 Some(&Instruction::GlobalSet(GLOBAL_STACK_POINTER)),
                 "wrapper must restore $__stack_pointer after calling entry"
             );
         }
+    }
+
+    #[test]
+    fn entry_wrapper_epilogues_match_component_and_core_start_contracts() {
+        let mut comp_i32 = Vec::new();
+        emit_component_run_epilogue(Some(ValType::I32), &mut comp_i32);
+        assert_eq!(comp_i32, vec![Instruction::I32Const(0), Instruction::I32Ne]);
+
+        let mut comp_f64 = Vec::new();
+        emit_component_run_epilogue(Some(ValType::F64), &mut comp_f64);
+        assert_eq!(comp_f64, vec![Instruction::Drop, Instruction::I32Const(0)]);
+
+        let mut start_proc = Vec::new();
+        emit_core_start_epilogue(Some(ValType::I64), Some(0), &mut start_proc);
+        assert_eq!(
+            start_proc,
+            vec![Instruction::I32WrapI64, Instruction::Call(0)]
+        );
+
+        let mut start_trap = Vec::new();
+        emit_core_start_epilogue(Some(ValType::I64), None, &mut start_trap);
+        assert_eq!(
+            start_trap,
+            vec![
+                Instruction::I64Const(0),
+                Instruction::I64Ne,
+                Instruction::If(BlockType::Empty),
+                Instruction::Unreachable,
+                Instruction::End,
+            ]
+        );
     }
 }
