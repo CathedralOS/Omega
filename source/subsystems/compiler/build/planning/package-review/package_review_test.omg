@@ -3757,3 +3757,169 @@ public machine test_declaration_review_unbounded_slices_and_heapsorts(
     require_true(demands_res.status == |rr|::REPR_OK && demands_res.count == 40u64);
     verify_sorted_demands_40(@demands_out_80[..], 0u64);
 }
+
+machine fill_reverse_routes_80(
+    raw: @mutable [|dom|::EstablishmentRouteRow],
+    cursor_index: u64
+)
+    requires raw.length >= 80u64 && cursor_index <= 80u64
+    terminates by 80u64 - cursor_index
+{
+    transition cursor_index == 80u64 {
+        true -> {},
+        false -> {
+            let reverse_slot: u64 = 79u64 - cursor_index;
+            let folded_slot: u64 = reverse_slot % 40u64;
+            raw[cursor_index] = |dom|::EstablishmentRouteRow {
+                kind: |dom|::ROUTE_CHECKED_REQUIREMENT,
+                primary_key: 1000u64 + folded_slot,
+                secondary_key: 2000u64 + folded_slot
+            };
+            fill_reverse_routes_80(raw, cursor_index + 1u64)
+        }
+    }
+}
+
+machine verify_sorted_routes_40(
+    rows: @[|dom|::EstablishmentRouteRow],
+    cursor_index: u64
+)
+    requires rows.length >= 40u64 && cursor_index <= 40u64
+    terminates by 40u64 - cursor_index
+    crashes? Trap
+{
+    transition cursor_index == 40u64 {
+        true -> {},
+        false -> {
+            require_true(rows[cursor_index].primary_key == 1000u64 + cursor_index);
+            require_true(rows[cursor_index].secondary_key == 2000u64 + cursor_index);
+            verify_sorted_routes_40(rows, cursor_index + 1u64)
+        }
+    }
+}
+
+machine fill_crash_routes_40(
+    checked: @mutable [|dc|::CrashRouteSummary],
+    cursor_index: u64
+)
+    requires checked.length >= 40u64 && cursor_index <= 40u64
+    terminates by 40u64 - cursor_index
+{
+    transition cursor_index == 40u64 {
+        true -> {},
+        false -> {
+            let bucket: u64 = (39u64 - cursor_index) % 4u64;
+            let cause: u8 = match bucket < 2u64 {
+                true -> |dc|::REVIEW_CRASH_TRAP,
+                false -> |dc|::REVIEW_CRASH_ABORT
+            };
+            let has_truth: bool = (bucket % 2u64) == 1u64;
+            checked[cursor_index] = |dc|::CrashRouteSummary {
+                cause: cause,
+                is_truth_only: false,
+                contains_truth: has_truth
+            };
+            fill_crash_routes_40(checked, cursor_index + 1u64)
+        }
+    }
+}
+
+machine fill_scoped_policy_rows_reverse(
+    rows: @mutable [|dc|::ScopedPolicyRow],
+    start_id: u64,
+    count: u64,
+    cursor_index: u64
+)
+    requires count <= rows.length && cursor_index <= count && start_id <= 100000u64 && count <= 100000u64
+    terminates by count - cursor_index
+{
+    transition cursor_index == count {
+        true -> {},
+        false -> {
+            let reverse_offset: u64 = (count - 1u64) - cursor_index;
+            let identity_key: u64 = start_id + reverse_offset;
+            rows[cursor_index] = |dc|::ScopedPolicyRow {
+                identity_key: identity_key,
+                record_hash: identity_key * 13u64 + 7u64
+            };
+            fill_scoped_policy_rows_reverse(rows, start_id, count, cursor_index + 1u64)
+        }
+    }
+}
+
+machine verify_merged_policy_rows_80(
+    rows: @[|dc|::ScopedPolicyRow],
+    cursor_index: u64
+)
+    requires rows.length >= 80u64 && cursor_index <= 80u64
+    terminates by 80u64 - cursor_index
+    crashes? Trap
+{
+    transition cursor_index == 80u64 {
+        true -> {},
+        false -> {
+            let expected_id: u64 = 100u64 + cursor_index;
+            require_true(rows[cursor_index].identity_key == expected_id);
+            require_true(rows[cursor_index].record_hash == expected_id * 13u64 + 7u64);
+            verify_merged_policy_rows_80(rows, cursor_index + 1u64)
+        }
+    }
+}
+
+public machine test_domains_and_callables_review_heapsorts(
+    bufs: @mutable PackageReviewTestBufs
+)
+    satisfies PackageReviewTests::run
+    crashes? Trap
+{
+    // 1. Establishment routes heapsort + dedup over 80 reverse-ordered rows -> 40 unique ascending.
+    mutable raw_routes: [|dom|::EstablishmentRouteRow; 80];
+    mutable out_routes: [|dom|::EstablishmentRouteRow; 80];
+    fill_reverse_routes_80(@mutable raw_routes[..], 0u64);
+    let routes_res: |dom|::ReviewRoutesOutcome = |dom|::review_establishment_routes(@raw_routes[..], @mutable out_routes[..]);
+    require_true(routes_res.status == |dom|::DOMAIN_OK && routes_res.count == 40u64);
+    verify_sorted_routes_40(@out_routes[..], 0u64);
+
+    // 2. Crash route reconciliation heapsort + dedup over 40 reverse-cycled checked routes -> 4 canonical buckets.
+    mutable checked_crashes: [|dc|::CrashRouteSummary; 40];
+    mutable crash_scratch: [|dc|::CrashRouteSummary; 40];
+    fill_crash_routes_40(@mutable checked_crashes[..], 0u64);
+    let expected_source_crashes: [|dc|::CrashRouteSummary; 4] = [
+        |dc|::CrashRouteSummary {
+            cause: |dc|::REVIEW_CRASH_TRAP,
+            is_truth_only: false,
+            contains_truth: false
+        },
+        |dc|::CrashRouteSummary {
+            cause: |dc|::REVIEW_CRASH_TRAP,
+            is_truth_only: true,
+            contains_truth: true
+        },
+        |dc|::CrashRouteSummary {
+            cause: |dc|::REVIEW_CRASH_ABORT,
+            is_truth_only: false,
+            contains_truth: false
+        },
+        |dc|::CrashRouteSummary {
+            cause: |dc|::REVIEW_CRASH_ABORT,
+            is_truth_only: true,
+            contains_truth: true
+        }
+    ];
+    let crash_res: |dc|::CrashReconcileOutcome = |dc|::reconcile_published_crash_routes(
+        @checked_crashes[..],
+        @expected_source_crashes[..],
+        @mutable crash_scratch[..]
+    );
+    require_true(crash_res.status == |dc|::DC_OK && crash_res.route_count == 4u64 && !crash_res.used_fast_all_truth);
+
+    // 3. Declaration scope merge heapsort + sorted binary search over 40 product + 60 build rows (20 shared) -> 80 sorted rows.
+    mutable product_rows_40: [|dc|::ScopedPolicyRow; 40];
+    mutable build_rows_60: [|dc|::ScopedPolicyRow; 60];
+    mutable merged_rows_80: [|dc|::ScopedPolicyRow; 80];
+    fill_scoped_policy_rows_reverse(@mutable product_rows_40[..], 100u64, 40u64, 0u64);
+    fill_scoped_policy_rows_reverse(@mutable build_rows_60[..], 120u64, 60u64, 0u64);
+    let merge_res: |dc|::MergeScopesOutcome = |dc|::merge_declaration_scopes(@product_rows_40[..], @build_rows_60[..], @mutable merged_rows_80[..]);
+    require_true(merge_res.status == |dc|::MERGE_SCOPES_OK && merge_res.count == 80u64);
+    verify_merged_policy_rows_80(@merged_rows_80[..], 0u64);
+}

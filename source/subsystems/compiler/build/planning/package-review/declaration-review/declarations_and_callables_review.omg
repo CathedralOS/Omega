@@ -707,43 +707,98 @@ machine crash_key_eq(
     a.cause == b.cause && a.contains_truth == b.contains_truth
 }
 
-machine sort_crash_keys(
+machine heapsort_crash_keys(
     rows: @mutable [CrashRouteSummary],
-    n: u64,
-    i: u64
+    count: u64
 )
-    requires n <= rows.length && i <= n
-    terminates by n - i
+    requires count <= rows.length
 {
-    transition i < n {
-        true -> {
-            insert_row(rows, i);
-            sort_crash_keys(rows, n, i + 1u64)
-        },
-        _ -> {}
+    transition count <= 1u64 {
+        true -> {},
+        false -> {
+            build_max_heap(rows, count, count / 2u64);
+            extract_max_heap(rows, count);
+        }
     }
 
-    machine insert_row(
-        rs: @mutable [CrashRouteSummary],
-        j: u64
+    machine sift_down_crash_key(
+        heap_rows: @mutable [CrashRouteSummary],
+        heap_size: u64,
+        root_index: u64,
+        remaining_depth: u64
     )
-        requires j < rs.length
-        terminates by j
+        requires heap_size <= heap_rows.length && root_index < heap_size
+        terminates by remaining_depth
     {
-        transition j > 0u64 {
+        transition remaining_depth > 0u64 {
+            false -> {},
             true -> {
-                let prev: u64 = j - 1u64;
-                match crash_key_less(rs[j], rs[prev]) {
+                let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+                match root_index < remaining_after_root {
+                    false -> {},
                     true -> {
-                        let tmp: CrashRouteSummary = rs[prev];
-                        rs[prev] = rs[j];
-                        rs[j] = tmp;
-                        insert_row(rs, prev)
-                    },
-                    _ -> {}
+                        let tail_count: u64 = remaining_after_root - root_index;
+                        let left_child: u64 = heap_size - tail_count;
+                        let largest_child: u64 = match tail_count > 1u64 {
+                            true -> {
+                                let right_child: u64 = heap_size - (tail_count - 1u64);
+                                match crash_key_less(heap_rows[left_child], heap_rows[right_child]) {
+                                    true -> right_child,
+                                    false -> left_child
+                                }
+                            },
+                            false -> left_child
+                        };
+                        match crash_key_less(heap_rows[root_index], heap_rows[largest_child]) {
+                            true -> {
+                                let saved: CrashRouteSummary = heap_rows[root_index];
+                                heap_rows[root_index] = heap_rows[largest_child];
+                                heap_rows[largest_child] = saved;
+                                sift_down_crash_key(heap_rows, heap_size, largest_child, remaining_depth - 1u64)
+                            },
+                            false -> {}
+                        }
+                    }
                 }
-            },
-            _ -> {}
+            }
+        }
+    }
+
+    machine build_max_heap(
+        heap_rows: @mutable [CrashRouteSummary],
+        heap_size: u64,
+        remaining: u64
+    )
+        requires heap_size <= heap_rows.length && remaining <= heap_size
+        terminates by remaining
+    {
+        transition remaining == 0u64 {
+            true -> {},
+            false -> {
+                let start_index: u64 = remaining - 1u64;
+                sift_down_crash_key(heap_rows, heap_size, start_index, 64u64);
+                build_max_heap(heap_rows, heap_size, start_index)
+            }
+        }
+    }
+
+    machine extract_max_heap(
+        heap_rows: @mutable [CrashRouteSummary],
+        heap_size: u64
+    )
+        requires heap_size <= heap_rows.length
+        terminates by heap_size
+    {
+        transition heap_size <= 1u64 {
+            true -> {},
+            false -> {
+                let last_index: u64 = heap_size - 1u64;
+                let saved: CrashRouteSummary = heap_rows[0u64];
+                heap_rows[0u64] = heap_rows[last_index];
+                heap_rows[last_index] = saved;
+                sift_down_crash_key(heap_rows, last_index, 0u64, 64u64);
+                extract_max_heap(heap_rows, last_index)
+            }
         }
     }
 }
@@ -829,7 +884,7 @@ public machine reconcile_published_crash_routes(
                             },
                         _ -> {
                             copy_checked(checked, scratch, 0u64);
-                            sort_crash_keys(scratch, checked.length, 0u64);
+                            heapsort_crash_keys(scratch, checked.length);
                             let unique: u64 = dedup_crash_keys(scratch, checked.length, 0u64, 0u64);
                             match unique == source_reviewed.length && unique <= scratch.length {
                                 true ->
@@ -1306,84 +1361,192 @@ machine check_build_against_product_loop(
     }
 }
 
-machine insert_sorted_policy_row(
-    out: @mutable [ScopedPolicyRow],
-    len: u64,
-    row: ScopedPolicyRow
-)
-    requires len < out.length
-{
-    out[len] = row;
-    bubble_left(out, len)
+machine policy_row_less(
+    left_row: ScopedPolicyRow,
+    right_row: ScopedPolicyRow
+) -> bool {
+    match left_row.identity_key != right_row.identity_key {
+        true -> left_row.identity_key < right_row.identity_key,
+        false -> left_row.record_hash < right_row.record_hash
+    }
+}
 
-    machine bubble_left(
-        rows: @mutable [ScopedPolicyRow],
-        pos: u64
+machine heapsort_policy_rows(
+    rows: @mutable [ScopedPolicyRow],
+    count: u64
+)
+    requires count <= rows.length
+{
+    transition count <= 1u64 {
+        true -> {},
+        false -> {
+            build_max_heap(rows, count, count / 2u64);
+            extract_max_heap(rows, count);
+        }
+    }
+
+    machine sift_down_policy_row(
+        heap_rows: @mutable [ScopedPolicyRow],
+        heap_size: u64,
+        root_index: u64,
+        remaining_depth: u64
     )
-        requires pos < rows.length
-        terminates by pos
+        requires heap_size <= heap_rows.length && root_index < heap_size
+        terminates by remaining_depth
     {
-        transition pos > 0u64 {
+        transition remaining_depth > 0u64 {
             false -> {},
             true -> {
-                let prev: u64 = pos - 1u64;
-                match rows[pos].identity_key < rows[prev].identity_key {
+                let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+                match root_index < remaining_after_root {
                     false -> {},
                     true -> {
-                        let saved: ScopedPolicyRow = rows[prev];
-                        rows[prev] = rows[pos];
-                        rows[pos] = saved;
-                        bubble_left(rows, prev)
+                        let tail_count: u64 = remaining_after_root - root_index;
+                        let left_child: u64 = heap_size - tail_count;
+                        let largest_child: u64 = match tail_count > 1u64 {
+                            true -> {
+                                let right_child: u64 = heap_size - (tail_count - 1u64);
+                                match policy_row_less(heap_rows[left_child], heap_rows[right_child]) {
+                                    true -> right_child,
+                                    false -> left_child
+                                }
+                            },
+                            false -> left_child
+                        };
+                        match policy_row_less(heap_rows[root_index], heap_rows[largest_child]) {
+                            true -> {
+                                let saved: ScopedPolicyRow = heap_rows[root_index];
+                                heap_rows[root_index] = heap_rows[largest_child];
+                                heap_rows[largest_child] = saved;
+                                sift_down_policy_row(heap_rows, heap_size, largest_child, remaining_depth - 1u64)
+                            },
+                            false -> {}
+                        }
                     }
+                }
+            }
+        }
+    }
+
+    machine build_max_heap(
+        heap_rows: @mutable [ScopedPolicyRow],
+        heap_size: u64,
+        remaining: u64
+    )
+        requires heap_size <= heap_rows.length && remaining <= heap_size
+        terminates by remaining
+    {
+        transition remaining == 0u64 {
+            true -> {},
+            false -> {
+                let start_index: u64 = remaining - 1u64;
+                sift_down_policy_row(heap_rows, heap_size, start_index, 64u64);
+                build_max_heap(heap_rows, heap_size, start_index)
+            }
+        }
+    }
+
+    machine extract_max_heap(
+        heap_rows: @mutable [ScopedPolicyRow],
+        heap_size: u64
+    )
+        requires heap_size <= heap_rows.length
+        terminates by heap_size
+    {
+        transition heap_size <= 1u64 {
+            true -> {},
+            false -> {
+                let last_index: u64 = heap_size - 1u64;
+                let saved: ScopedPolicyRow = heap_rows[0u64];
+                heap_rows[0u64] = heap_rows[last_index];
+                heap_rows[last_index] = saved;
+                sift_down_policy_row(heap_rows, last_index, 0u64, 64u64);
+                extract_max_heap(heap_rows, last_index)
+            }
+        }
+    }
+}
+
+machine copy_product_rows(
+    product_rows: @[ScopedPolicyRow],
+    row_index: u64,
+    out: @mutable [ScopedPolicyRow]
+)
+    requires product_rows.length <= out.length
+    requires row_index <= product_rows.length
+    terminates by product_rows.length - row_index
+{
+    transition row_index < product_rows.length {
+        false -> {},
+        true -> {
+            out[row_index] = product_rows[row_index];
+            copy_product_rows(product_rows, row_index + 1u64, out)
+        }
+    }
+}
+
+machine sorted_policy_prefix_contains(
+    sorted_rows: @[ScopedPolicyRow],
+    prefix_length: u64,
+    target_identity: u64
+) -> bool
+    requires prefix_length <= sorted_rows.length
+{
+    bsearch_loop(sorted_rows, target_identity, 0u64, prefix_length, 64u64)
+
+    machine bsearch_loop(
+        rows: @[ScopedPolicyRow],
+        target_key: u64,
+        low_index: u64,
+        high_index: u64,
+        remaining_steps: u64
+    ) -> bool
+        requires low_index <= high_index && high_index <= rows.length
+        terminates by remaining_steps
+    {
+        transition low_index < high_index && remaining_steps > 0u64 {
+            false -> false,
+            true -> {
+                let middle_index: u64 = low_index + ((high_index - low_index) / 2u64);
+                let middle_key: u64 = rows[middle_index].identity_key;
+                match middle_key == target_key {
+                    true -> true,
+                    false ->
+                        match middle_key < target_key {
+                            true -> bsearch_loop(rows, target_key, middle_index + 1u64, high_index, remaining_steps - 1u64),
+                            false -> bsearch_loop(rows, target_key, low_index, middle_index, remaining_steps - 1u64)
+                        }
                 }
             }
         }
     }
 }
 
-machine emit_product_rows_sorted(
-    product_rows: @[ScopedPolicyRow],
-    idx: u64,
-    out: @mutable [ScopedPolicyRow]
-)
-    requires product_rows.length <= out.length
-    requires idx <= product_rows.length
-    terminates by product_rows.length - idx
-{
-    transition idx < product_rows.length {
-        false -> {},
-        true -> {
-            insert_sorted_policy_row(out, idx, product_rows[idx]);
-            emit_product_rows_sorted(product_rows, idx + 1u64, out)
-        }
-    }
-}
-
-machine emit_extra_build_rows_sorted(
-    product_rows: @[ScopedPolicyRow],
+machine append_extra_build_rows(
+    product_count: u64,
     build_rows: @[ScopedPolicyRow],
-    idx: u64,
+    row_index: u64,
     written: u64,
     out: @mutable [ScopedPolicyRow]
 ) -> u64
-    requires idx <= build_rows.length
+    requires product_count <= out.length
+    requires row_index <= build_rows.length
     requires written <= out.length
     ensures result <= out.length
-    terminates by build_rows.length - idx
+    terminates by build_rows.length - row_index
 {
-    transition idx < build_rows.length {
+    transition row_index < build_rows.length {
         false -> written,
         true -> {
-            let b: ScopedPolicyRow = build_rows[idx];
-            let pos: u64 = find_scope_row_by_identity(product_rows, b.identity_key, 0u64);
-            match pos < product_rows.length {
-                true -> emit_extra_build_rows_sorted(product_rows, build_rows, idx + 1u64, written, out),
+            let candidate: ScopedPolicyRow = build_rows[row_index];
+            match sorted_policy_prefix_contains(@out[..], product_count, candidate.identity_key) {
+                true -> append_extra_build_rows(product_count, build_rows, row_index + 1u64, written, out),
                 false ->
                     match written < out.length {
                         false -> written,
                         true -> {
-                            insert_sorted_policy_row(out, written, b);
-                            emit_extra_build_rows_sorted(product_rows, build_rows, idx + 1u64, written + 1u64, out)
+                            out[written] = candidate;
+                            append_extra_build_rows(product_count, build_rows, row_index + 1u64, written + 1u64, out)
                         }
                     }
             }
@@ -1410,8 +1573,10 @@ public machine merge_declaration_scopes(
                     transition product_rows.length <= out.length && cross.extra_build_count <= out.length - product_rows.length {
                         false -> MergeScopesOutcome { status: MERGE_SCOPES_ERR_CAPACITY, count: 0u64 },
                         true -> {
-                            emit_product_rows_sorted(product_rows, 0u64, out);
-                            let total: u64 = emit_extra_build_rows_sorted(product_rows, build_rows, 0u64, product_rows.length, out);
+                            copy_product_rows(product_rows, 0u64, out);
+                            heapsort_policy_rows(out, product_rows.length);
+                            let total: u64 = append_extra_build_rows(product_rows.length, build_rows, 0u64, product_rows.length, out);
+                            heapsort_policy_rows(out, total);
                             MergeScopesOutcome { status: MERGE_SCOPES_OK, count: total }
                         }
                     }
