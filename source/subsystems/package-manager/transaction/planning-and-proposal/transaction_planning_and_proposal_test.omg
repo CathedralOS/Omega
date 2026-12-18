@@ -614,3 +614,46 @@ public machine test_unbounded_command_targets_and_wired_entrypoints(
     require_true(f_ok.ok && f_ok.written > 0u64);
     let _bufs_used: u64 = bufs.targets.length;
 }
+
+public machine test_command_targets_heapsort_large_reversed(
+    bufs: @mutable Bufs
+)
+    satisfies TransactionPlanningAndProposalTests::run
+    crashes? Trap
+{
+    // 160 reversed even targets (318, 316, ..., 0) merged with 160 ascending targets (0..159)
+    // yields 240 unique strictly ascending targets (0..159 plus evens 160..318).
+    mutable requested: [u64; 160];
+    mutable accepted: [u64; 160];
+    fill_descending_even_targets(@mutable requested[..], 0u64, 160u64);
+    fill_ascending_targets_step(@mutable accepted[..], 0u64, 160u64);
+
+    mutable scratch_req: [u64; 160];
+    mutable merged_out: [u64; 240];
+    let resolved: |cl|::TargetResolveOutcome = |ep|::planning_and_proposal_resolve_command_targets_into(
+        @requested[..],
+        @accepted[..],
+        true,
+        999u64,
+        @mutable scratch_req[..],
+        @mutable merged_out[..]
+    );
+    require_true(resolved.status == |cl|::TARGET_RESOLVE_OK && resolved.count == 240u64);
+    require_true(merged_out[0u64] == 0u64 && merged_out[159u64] == 159u64 && merged_out[160u64] == 160u64 && merged_out[239u64] == 318u64);
+
+    // Already-sorted fast path with identical requested targets produces exact same output.
+    mutable sorted_scratch: [u64; 160];
+    mutable fast_out: [u64; 240];
+    let fast_res: |cl|::TargetResolveOutcome = |ep|::planning_and_proposal_resolve_command_targets_into(
+        @scratch_req[..],
+        @accepted[..],
+        true,
+        999u64,
+        @mutable sorted_scratch[..],
+        @mutable fast_out[..]
+    );
+    require_true(fast_res.status == |cl|::TARGET_RESOLVE_OK && fast_res.count == 240u64);
+    require_true(fast_out[0u64] == 0u64 && fast_out[239u64] == 318u64);
+
+    let _bufs_used: u64 = bufs.targets.length;
+}

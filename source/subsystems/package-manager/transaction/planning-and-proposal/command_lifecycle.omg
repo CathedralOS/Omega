@@ -181,48 +181,120 @@ machine copy_u64_loop(
     }
 }
 
-machine insert_sorted_step(
-    buf: @mutable [u64],
-    pos: u64,
-    value: u64
-)
-    requires pos < buf.length
-    terminates by pos
+const HEAPSORT_MAX_ROOT: u64 = 9223372036854775806u64;
+
+machine u64_prefix_is_nondecreasing(
+    values: @[u64],
+    count: u64,
+    value_cursor: u64
+) -> bool
+    requires count <= values.length
+    requires value_cursor >= 1u64 && value_cursor <= count
+    terminates by count - value_cursor
 {
-    transition pos > 0u64 {
-        false -> {
-            buf[0u64] = value;
-        },
+    transition value_cursor < count {
+        false -> true,
+        true ->
+            match values[value_cursor - 1u64] <= values[value_cursor] {
+                false -> false,
+                true -> u64_prefix_is_nondecreasing(values, count, value_cursor + 1u64)
+            }
+    }
+}
+
+machine sift_down_u64(
+    values: @mutable [u64],
+    root_index: u64,
+    heap_size: u64,
+    remaining_depth: u64
+)
+    requires heap_size <= values.length
+    requires root_index < heap_size
+    terminates by remaining_depth
+{
+    transition remaining_depth > 0u64 && root_index <= HEAPSORT_MAX_ROOT {
+        false -> {},
         true -> {
-            let prev: u64 = buf[pos - 1u64];
-            transition prev > value {
+            let doubled_root: u64 = root_index + root_index;
+            let left_child: u64 = doubled_root + 1u64;
+            transition left_child < heap_size {
+                false -> {},
                 true -> {
-                    buf[pos] = prev;
-                    insert_sorted_step(buf, pos - 1u64, value)
-                },
-                false -> {
-                    buf[pos] = value;
+                    let right_child: u64 = left_child + 1u64;
+                    let largest_child: u64 = match right_child < heap_size && values[left_child] < values[right_child] {
+                        true -> right_child,
+                        false -> left_child
+                    };
+                    transition values[root_index] < values[largest_child] {
+                        false -> {},
+                        true -> {
+                            let saved_root: u64 = values[root_index];
+                            values[root_index] = values[largest_child];
+                            values[largest_child] = saved_root;
+                            sift_down_u64(values, largest_child, heap_size, remaining_depth - 1u64)
+                        }
+                    }
                 }
             }
         }
     }
 }
 
-machine insertion_sort_u64_loop(
-    buf: @mutable [u64],
-    count: u64,
-    index: u64
+machine build_max_heap_u64(
+    values: @mutable [u64],
+    heap_size: u64,
+    remaining_roots: u64
 )
-    requires count <= buf.length
-    requires index <= count
-    terminates by count - index
+    requires heap_size <= values.length
+    requires remaining_roots <= heap_size
+    terminates by remaining_roots
 {
-    transition index < count {
+    transition remaining_roots == 0u64 {
+        true -> {},
+        false -> {
+            let root_index: u64 = remaining_roots - 1u64;
+            sift_down_u64(values, root_index, heap_size, 64u64);
+            build_max_heap_u64(values, heap_size, root_index)
+        }
+    }
+}
+
+machine drain_max_heap_u64(
+    values: @mutable [u64],
+    heap_size: u64
+)
+    requires heap_size <= values.length
+    terminates by heap_size
+{
+    transition heap_size <= 1u64 {
+        true -> {},
+        false -> {
+            let last_index: u64 = heap_size - 1u64;
+            let top_value: u64 = values[0u64];
+            values[0u64] = values[last_index];
+            values[last_index] = top_value;
+            sift_down_u64(values, 0u64, last_index, 64u64);
+            drain_max_heap_u64(values, last_index)
+        }
+    }
+}
+
+machine heapsort_u64_prefix(
+    values: @mutable [u64],
+    count: u64
+)
+    requires count <= values.length
+{
+    transition count > 1u64 {
         false -> {},
         true -> {
-            let value: u64 = buf[index];
-            insert_sorted_step(buf, index, value);
-            insertion_sort_u64_loop(buf, count, index + 1u64)
+            transition u64_prefix_is_nondecreasing($values, count, 1u64) {
+                true -> {},
+                false -> {
+                    build_max_heap_u64(values, count, count / 2u64);
+                    drain_max_heap_u64(values, count)
+                }
+            }
         }
     }
 }
@@ -343,7 +415,7 @@ public machine resolve_command_targets_into(
                         true -> TargetResolveOutcome { status: TARGET_RESOLVE_ERR_CAPACITY, count: 0u64 },
                         false -> {
                             copy_u64_loop(requested, scratch_req, 0u64);
-                            insertion_sort_u64_loop(scratch_req, requested.length, 0u64);
+                            heapsort_u64_prefix(scratch_req, requested.length);
                             transition has_duplicate_sorted_loop(@scratch_req[..], requested.length, 0u64) {
                                 true -> TargetResolveOutcome { status: TARGET_RESOLVE_ERR_DUPLICATE, count: 0u64 },
                                 false -> {
