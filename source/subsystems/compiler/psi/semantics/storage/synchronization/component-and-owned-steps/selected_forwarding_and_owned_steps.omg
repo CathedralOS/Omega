@@ -103,29 +103,37 @@ public machine owes_import_progress(
     }
 }
 
-machine bit_of(
+const MAX_WAIT_TAG: u64 = 18446744073709551615u64;
+
+machine clear_visiting_loop(
+    visiting: @mutable [bool],
+    limit: u64,
     idx: u64
-) -> u64 {
-    transition (idx < 64u64) {
+)
+    requires limit <= visiting.length && idx <= limit
+    terminates by limit - idx
+{
+    transition idx < limit {
+        false -> {},
         true -> {
-            1u64 << idx
-        },
-        false -> 0u64
+            visiting[idx] = false;
+            clear_visiting_loop(visiting, limit, idx + 1u64)
+        }
     }
 }
 
-machine resolve_chain_loop(
+machine resolve_chain_scratch_loop(
     nodes: @[ForwardNode],
+    visiting: @mutable [bool],
     current: u64,
-    visiting_mask: u64,
     accum_ok: bool,
     accum_delta: u64,
     hops: u64
 ) -> WaitResolveResult
-    requires hops <= 65u64
-    terminates by 65u64 - hops
+    requires nodes.length <= visiting.length && hops <= nodes.length
+    terminates by nodes.length - hops
 {
-    transition (current < nodes.length && current < 64u64 && hops <= 64u64) {
+    transition (current < nodes.length) {
         false -> {
             WaitResolveResult {
                 found: false,
@@ -138,7 +146,7 @@ machine resolve_chain_loop(
             let node: ForwardNode = nodes[current];
             transition (node.kind == NODE_LEAF_WAIT) {
                 true -> {
-                    transition (accum_ok && node.wait_tag <= 1000000u64 && accum_delta <= 1000000u64) {
+                    transition (accum_ok && node.wait_tag <= MAX_WAIT_TAG - accum_delta) {
                         true -> {
                             WaitResolveResult {
                                 found: true,
@@ -160,22 +168,38 @@ machine resolve_chain_loop(
                 false -> {
                     transition (node.kind == NODE_FORWARD_IMPORTED_WAIT) {
                         true -> {
-                            let all_ok: bool = accum_ok && node.remap_ok && node.wait_tag <= 1000000u64 && accum_delta <= 1000000u64 && node.remap_delta <= 1000000u64;
-                            transition (all_ok) {
-                                true -> {
-                                    WaitResolveResult {
-                                        found: true,
-                                        wait_tag: node.wait_tag + accum_delta + node.remap_delta,
-                                        hops: hops + 1u64,
-                                        cycle_detected: false
-                                    }
-                                },
+                            let next_hops: u64 = match hops < MAX_WAIT_TAG {
+                                true -> hops + 1u64,
+                                false -> hops
+                            };
+                            transition (accum_ok && node.remap_ok && node.wait_tag <= MAX_WAIT_TAG - accum_delta) {
                                 false -> {
                                     WaitResolveResult {
                                         found: false,
                                         wait_tag: 0u64,
-                                        hops: hops + 1u64,
+                                        hops: next_hops,
                                         cycle_detected: false
+                                    }
+                                },
+                                true -> {
+                                    let base_tag: u64 = node.wait_tag + accum_delta;
+                                    transition (node.remap_delta <= MAX_WAIT_TAG - base_tag) {
+                                        true -> {
+                                            WaitResolveResult {
+                                                found: true,
+                                                wait_tag: base_tag + node.remap_delta,
+                                                hops: next_hops,
+                                                cycle_detected: false
+                                            }
+                                        },
+                                        false -> {
+                                            WaitResolveResult {
+                                                found: false,
+                                                wait_tag: 0u64,
+                                                hops: next_hops,
+                                                cycle_detected: false
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -192,26 +216,48 @@ machine resolve_chain_loop(
                                 },
                                 true -> {
                                     let next_id: u64 = node.callee_id;
-                                    let cbit: u64 = bit_of(current);
-                                    let nbit: u64 = bit_of(next_id);
-                                    let is_cycle: bool = next_id == current || ((visiting_mask & nbit) != 0u64);
+                                    visiting[current] = true;
+                                    let is_cycle: bool = next_id == current || (next_id < nodes.length && visiting[next_id]);
                                     transition (is_cycle) {
                                         true -> {
+                                            let cyc_hops: u64 = match hops < MAX_WAIT_TAG {
+                                                true -> hops + 1u64,
+                                                false -> hops
+                                            };
                                             WaitResolveResult {
                                                 found: false,
                                                 wait_tag: 0u64,
-                                                hops: hops + 1u64,
+                                                hops: cyc_hops,
                                                 cycle_detected: true
                                             }
                                         },
                                         false -> {
-                                            let next_ok: bool = accum_ok && node.remap_ok && accum_delta <= 1000000u64 && node.remap_delta <= 1000000u64;
-                                            transition (next_ok) {
-                                                true -> {
-                                                    resolve_chain_loop(nodes, next_id, visiting_mask | cbit, true, accum_delta + node.remap_delta, hops + 1u64)
-                                                },
+                                            transition (hops < nodes.length) {
                                                 false -> {
-                                                    resolve_chain_loop(nodes, next_id, visiting_mask | cbit, false, 0u64, hops + 1u64)
+                                                    WaitResolveResult {
+                                                        found: false,
+                                                        wait_tag: 0u64,
+                                                        hops: hops,
+                                                        cycle_detected: false
+                                                    }
+                                                },
+                                                true -> {
+                                                    let next_ok: bool = accum_ok && node.remap_ok && node.remap_delta <= MAX_WAIT_TAG - accum_delta;
+                                                    transition (next_ok) {
+                                                        true -> {
+                                                            resolve_chain_scratch_loop(
+                                                                nodes,
+                                                                visiting,
+                                                                next_id,
+                                                                true,
+                                                                accum_delta + node.remap_delta,
+                                                                hops + 1u64
+                                                            )
+                                                        },
+                                                        false -> {
+                                                            resolve_chain_scratch_loop(nodes, visiting, next_id, false, 0u64, hops + 1u64)
+                                                        }
+                                                    }
                                                 }
                                             }
                                         }
@@ -226,11 +272,36 @@ machine resolve_chain_loop(
     }
 }
 
+public machine resolve_forwarded_wait_with_scratch(
+    nodes: @[ForwardNode],
+    entry: u64,
+    visiting: @mutable [bool]
+) -> WaitResolveResult {
+    transition (nodes.length <= visiting.length && entry < nodes.length) {
+        false -> {
+            WaitResolveResult {
+                found: false,
+                wait_tag: 0u64,
+                hops: 0u64,
+                cycle_detected: false
+            }
+        },
+        true -> {
+            clear_visiting_loop(visiting, nodes.length, 0u64);
+            resolve_chain_scratch_loop(nodes, visiting, entry, true, 0u64, 0u64)
+        }
+    }
+}
+
 public machine resolve_forwarded_wait(
     nodes: @[ForwardNode],
     entry: u64
 ) -> WaitResolveResult {
-    resolve_chain_loop(nodes, entry, 0u64, true, 0u64, 0u64)
+    mutable visiting: [bool; 64];
+    transition (nodes.length <= 64u64) {
+        true -> resolve_forwarded_wait_with_scratch(nodes, entry, @mutable visiting[..]),
+        false -> resolve_forwarded_wait_with_scratch(@nodes[0u64..64u64], entry, @mutable visiting[..])
+    }
 }
 
 public machine is_owned_activation_step(
