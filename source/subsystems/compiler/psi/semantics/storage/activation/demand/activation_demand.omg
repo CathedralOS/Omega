@@ -260,42 +260,39 @@ machine collect_frame_crossings_loop(
 machine sift_down_u64(
     buf: @mutable [u64],
     heap_length: u64,
-    root_index: u64,
-    steps_remaining: u64
+    root_index: u64
 )
     requires heap_length <= buf.length
     requires root_index < heap_length
-    terminates by steps_remaining
+    terminates by heap_length - root_index
 {
-    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+    let tail_count: u64 = heap_length - root_index;
+    transition tail_count > root_index + 1u64 {
         false -> {},
         true -> {
-            let left_child: u64 = root_index * 2u64 + 1u64;
-            match left_child < heap_length && left_child < buf.length {
+            let rem_after_left: u64 = tail_count - (root_index + 1u64);
+            let left_child: u64 = heap_length - rem_after_left;
+            let largest_with_left: u64 = match buf[root_index] < buf[left_child] {
+                true -> left_child,
+                false -> root_index
+            };
+            let largest_index: u64 = match rem_after_left > 1u64 {
+                true -> {
+                    let right_child: u64 = heap_length - (rem_after_left - 1u64);
+                    match buf[largest_with_left] < buf[right_child] {
+                        true -> right_child,
+                        false -> largest_with_left
+                    }
+                },
+                false -> largest_with_left
+            };
+            transition largest_index > root_index && largest_index < heap_length && heap_length - largest_index < heap_length - root_index {
                 false -> {},
                 true -> {
-                    let right_child: u64 = left_child + 1u64;
-                    let largest_with_left: u64 = match buf[root_index] < buf[left_child] {
-                        true -> left_child,
-                        false -> root_index
-                    };
-                    let largest_index: u64 = match right_child < heap_length && right_child < buf.length {
-                        true ->
-                            match buf[largest_with_left] < buf[right_child] {
-                                true -> right_child,
-                                false -> largest_with_left
-                            },
-                        false -> largest_with_left
-                    };
-                    match largest_index == root_index {
-                        true -> {},
-                        false -> {
-                            let saved_root: u64 = buf[root_index];
-                            buf[root_index] = buf[largest_index];
-                            buf[largest_index] = saved_root;
-                            sift_down_u64(buf, heap_length, largest_index, steps_remaining - 1u64)
-                        }
-                    }
+                    let saved_root: u64 = buf[root_index];
+                    buf[root_index] = buf[largest_index];
+                    buf[largest_index] = saved_root;
+                    sift_down_u64(buf, heap_length, largest_index)
                 }
             }
         }
@@ -311,11 +308,11 @@ machine build_u64_heap(
     requires next_root <= heap_length
     terminates by next_root
 {
-    match next_root == 0u64 {
+    transition next_root == 0u64 {
         true -> {},
         false -> {
             let root_index: u64 = next_root - 1u64;
-            sift_down_u64(buf, heap_length, root_index, 64u64);
+            sift_down_u64(buf, heap_length, root_index);
             build_u64_heap(buf, heap_length, root_index)
         }
     }
@@ -328,14 +325,14 @@ machine extract_u64_heap(
     requires heap_length <= buf.length
     terminates by heap_length
 {
-    match heap_length <= 1u64 {
+    transition heap_length <= 1u64 {
         true -> {},
         false -> {
             let last_index: u64 = heap_length - 1u64;
             let top_value: u64 = buf[0u64];
             buf[0u64] = buf[last_index];
             buf[last_index] = top_value;
-            sift_down_u64(buf, last_index, 0u64, 64u64);
+            sift_down_u64(buf, last_index, 0u64);
             extract_u64_heap(buf, last_index)
         }
     }
@@ -424,7 +421,6 @@ machine demand_dfs_loop(
     queue: @mutable [u64],
     queue_len: @mutable [u64],
     q_len: u64,
-    rem_unseen: u64,
     children_scratch: @mutable [u64],
     out_frames: @mutable [u64],
     out_frame_len: @mutable [u64],
@@ -433,17 +429,16 @@ machine demand_dfs_loop(
     steps: u64,
     max_steps: u64
 ) -> u64
-    requires queue.length <= 4096u64
     requires q_len <= queue.length
-    requires rem_unseen <= 4096u64
-    terminates by 4097u64 * rem_unseen + q_len
+    requires steps <= max_steps
+    terminates by max_steps - steps
 {
     match queue_len.length == 0u64 || q_len == 0u64 {
         true -> DEMAND_OK,
         false ->
-            match steps >= max_steps {
-                true -> DEMAND_ERR_CAPACITY,
-                false -> {
+            match steps < max_steps {
+                false -> DEMAND_ERR_CAPACITY,
+                true -> {
                     let top: u64 = q_len - 1u64;
                     queue_len[0u64] = top;
                     let id: u64 = queue[top];
@@ -461,7 +456,6 @@ machine demand_dfs_loop(
                                         queue,
                                         queue_len,
                                         top,
-                                        rem_unseen,
                                         children_scratch,
                                         out_frames,
                                         out_frame_len,
@@ -470,96 +464,90 @@ machine demand_dfs_loop(
                                         steps + 1u64,
                                         max_steps
                                     ),
-                                false ->
-                                    match rem_unseen == 0u64 {
-                                        true -> DEMAND_ERR_CAPACITY,
-                                        false -> {
-                                            seen[id] = true;
-                                            let m: FrameMachineRow = machines[id];
-                                            match m.has_declaration {
-                                                false -> DEMAND_ERR_NO_DECL,
-                                                true ->
-                                                    match m.call_start <= calls.length && m.call_len <= calls.length - m.call_start {
-                                                        false -> DEMAND_ERR_CAPACITY,
-                                                        true -> {
-                                                            mutable clen: [u64; 1] = [0u64];
-                                                            let s_calls: u64 = collect_frame_calls_loop(
-                                                                calls,
-                                                                descs,
-                                                                m.call_start,
-                                                                m.call_len,
-                                                                0u64,
-                                                                children_scratch,
-                                                                @mutable clen[..]
-                                                            );
-                                                            match s_calls == DEMAND_OK {
-                                                                false -> s_calls,
-                                                                true ->
-                                                                    match m.crossing_start <= crossings.length && m.crossing_len <= crossings.length - m.crossing_start {
-                                                                        false -> DEMAND_ERR_MISSING_PLAN,
-                                                                        true -> {
-                                                                            let s_cr: u64 = collect_frame_crossings_loop(
-                                                                                crossings,
-                                                                                m.crossing_start,
-                                                                                m.crossing_len,
-                                                                                0u64,
-                                                                                out_crossings,
-                                                                                out_crossing_len
-                                                                            );
-                                                                            match s_cr == DEMAND_OK {
-                                                                                false -> s_cr,
-                                                                                true ->
-                                                                                    match out_frame_len.length > 0u64 && out_frame_len[0u64] < out_frames.length {
-                                                                                        false -> DEMAND_ERR_CAPACITY,
-                                                                                        true -> {
-                                                                                            let fpos: u64 = out_frame_len[0u64];
-                                                                                            out_frames[fpos] = m.frame_identity;
-                                                                                            out_frame_len[0u64] = fpos + 1u64;
-                                                                                            let s_push: u64 = push_children_rev_loop(
-                                                                                                @children_scratch[..],
-                                                                                                clen[0u64],
+                                false -> {
+                                    seen[id] = true;
+                                    let m: FrameMachineRow = machines[id];
+                                    match m.has_declaration {
+                                        false -> DEMAND_ERR_NO_DECL,
+                                        true ->
+                                            match m.call_start <= calls.length && m.call_len <= calls.length - m.call_start {
+                                                false -> DEMAND_ERR_CAPACITY,
+                                                true -> {
+                                                    mutable clen: [u64; 1] = [0u64];
+                                                    let s_calls: u64 = collect_frame_calls_loop(
+                                                        calls,
+                                                        descs,
+                                                        m.call_start,
+                                                        m.call_len,
+                                                        0u64,
+                                                        children_scratch,
+                                                        @mutable clen[..]
+                                                    );
+                                                    match s_calls == DEMAND_OK {
+                                                        false -> s_calls,
+                                                        true ->
+                                                            match m.crossing_start <= crossings.length && m.crossing_len <= crossings.length - m.crossing_start {
+                                                                false -> DEMAND_ERR_MISSING_PLAN,
+                                                                true -> {
+                                                                    let s_cr: u64 = collect_frame_crossings_loop(
+                                                                        crossings,
+                                                                        m.crossing_start,
+                                                                        m.crossing_len,
+                                                                        0u64,
+                                                                        out_crossings,
+                                                                        out_crossing_len
+                                                                    );
+                                                                    match s_cr == DEMAND_OK {
+                                                                        false -> s_cr,
+                                                                        true ->
+                                                                            match out_frame_len.length > 0u64 && out_frame_len[0u64] < out_frames.length {
+                                                                                false -> DEMAND_ERR_CAPACITY,
+                                                                                true -> {
+                                                                                    let fpos: u64 = out_frame_len[0u64];
+                                                                                    out_frames[fpos] = m.frame_identity;
+                                                                                    out_frame_len[0u64] = fpos + 1u64;
+                                                                                    let s_push: u64 = push_children_rev_loop(
+                                                                                        @children_scratch[..],
+                                                                                        clen[0u64],
+                                                                                        queue,
+                                                                                        queue_len
+                                                                                    );
+                                                                                    let next_q_len: u64 = queue_len[0u64];
+                                                                                    match s_push == DEMAND_OK && next_q_len <= queue.length {
+                                                                                        false ->
+                                                                                            match s_push == DEMAND_OK {
+                                                                                                true -> DEMAND_ERR_CAPACITY,
+                                                                                                false -> s_push
+                                                                                            },
+                                                                                        true ->
+                                                                                            demand_dfs_loop(
+                                                                                                machines,
+                                                                                                calls,
+                                                                                                descs,
+                                                                                                crossings,
+                                                                                                seen,
                                                                                                 queue,
-                                                                                                queue_len
-                                                                                            );
-                                                                                            let next_q_len: u64 = queue_len[0u64];
-                                                                                            match s_push == DEMAND_OK && next_q_len <= queue.length
-                                                                                                    && 4097u64 * (rem_unseen - 1u64) + next_q_len < 4097u64 * rem_unseen + q_len {
-                                                                                                false ->
-                                                                                                    match s_push == DEMAND_OK {
-                                                                                                        true -> DEMAND_ERR_CAPACITY,
-                                                                                                        false -> s_push
-                                                                                                    },
-                                                                                                true ->
-                                                                                                    demand_dfs_loop(
-                                                                                                        machines,
-                                                                                                        calls,
-                                                                                                        descs,
-                                                                                                        crossings,
-                                                                                                        seen,
-                                                                                                        queue,
-                                                                                                        queue_len,
-                                                                                                        next_q_len,
-                                                                                                        rem_unseen - 1u64,
-                                                                                                        children_scratch,
-                                                                                                        out_frames,
-                                                                                                        out_frame_len,
-                                                                                                        out_crossings,
-                                                                                                        out_crossing_len,
-                                                                                                        steps + 1u64,
-                                                                                                        max_steps
-                                                                                                    )
-                                                                                            }
-                                                                                        }
+                                                                                                queue_len,
+                                                                                                next_q_len,
+                                                                                                children_scratch,
+                                                                                                out_frames,
+                                                                                                out_frame_len,
+                                                                                                out_crossings,
+                                                                                                out_crossing_len,
+                                                                                                steps + 1u64,
+                                                                                                max_steps
+                                                                                            )
                                                                                     }
+                                                                                }
                                                                             }
-                                                                        }
                                                                     }
+                                                                }
                                                             }
-                                                        }
                                                     }
+                                                }
                                             }
-                                        }
                                     }
+                                }
                             }
                     }
                 }
@@ -580,7 +568,7 @@ public machine project_caller_demand(
     out_crossings: @mutable [u64],
     fuel: u64
 ) -> DemandResult {
-    match queue.length > 0u64 && queue.length <= 4096u64 && seen.length <= 4096u64 {
+    match queue.length > 0u64 {
         false -> DemandResult {
                 status: DEMAND_ERR_CAPACITY,
                 frame_count: 0u64,
@@ -592,7 +580,6 @@ public machine project_caller_demand(
             mutable qlen: [u64; 1] = [1u64];
             mutable flen: [u64; 1] = [0u64];
             mutable crlen: [u64; 1] = [0u64];
-            let slen: u64 = seen.length;
             let st: u64 = demand_dfs_loop(
                 machines,
                 calls,
@@ -602,7 +589,6 @@ public machine project_caller_demand(
                 queue,
                 @mutable qlen[..],
                 1u64,
-                slen,
                 children_scratch,
                 out_frames,
                 @mutable flen[..],
