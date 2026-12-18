@@ -15,10 +15,37 @@ public machine collect_type_const_checks(
     work: @mutable [u64],
     out_exprs: @mutable [u64]
 ) -> |stmts|::ConstCheckResult
-    requires work.length <= 64u64
     ensures result.out_len <= out_exprs.length
 {
     |stmts|::collect_type_const_checks(is_mathematical, is_relevant, type_is_inferred, names_indexed_data, nodes, arg_handles, root, work, out_exprs)
+}
+
+public machine collect_type_const_checks_into(
+    is_mathematical: bool,
+    is_relevant: bool,
+    type_is_inferred: bool,
+    names_indexed_data: bool,
+    nodes: @[|stmts|::TypeRefNode],
+    arg_handles: @[u64],
+    root: u64,
+    work: @mutable [u64],
+    visited: @mutable [bool],
+    out_exprs: @mutable [u64]
+) -> |stmts|::ConstCheckResult
+    ensures result.out_len <= out_exprs.length
+{
+    |stmts|::collect_type_const_checks_into(
+        is_mathematical,
+        is_relevant,
+        type_is_inferred,
+        names_indexed_data,
+        nodes,
+        arg_handles,
+        root,
+        work,
+        visited,
+        out_exprs
+    )
 }
 
 public machine can_cite_theorem(

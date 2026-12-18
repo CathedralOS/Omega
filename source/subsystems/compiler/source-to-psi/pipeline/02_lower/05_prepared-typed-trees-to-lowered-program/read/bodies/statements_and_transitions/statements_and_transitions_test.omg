@@ -289,3 +289,145 @@ public machine test_wired_all_statements_and_transitions_entrypoints()
     assert_true(|ep|::pattern_names_case(true, true, false));
     assert_true(!|ep|::pattern_names_case(true, true, true));
 }
+
+machine init_wide_generic_const_nodes_step(
+    nodes: @mutable [|stmts|::TypeRefNode],
+    args: @mutable [u64],
+    arg_count: u64,
+    idx: u64
+)
+    requires arg_count <= 200u64
+    requires arg_count + 2u64 <= nodes.length
+    requires arg_count <= args.length
+    requires idx <= arg_count
+    terminates by arg_count - idx
+{
+    match idx == arg_count {
+        true -> {},
+        false -> {
+            let node_idx: u64 = idx + 2u64;
+            nodes[node_idx] = |stmts|::TypeRefNode {
+                kind: |stmts|::TREF_CONST_EXPR,
+                child: 0u64,
+                args_start: 0u64,
+                args_len: 0u64,
+                is_closed_or_trivial: false,
+                expr_id: 1000u64 + idx
+            };
+            args[idx] = node_idx;
+            init_wide_generic_const_nodes_step(nodes, args, arg_count, idx + 1u64)
+        }
+    }
+}
+
+machine fill_bools_step(
+    dst: @mutable [bool],
+    val: bool,
+    idx: u64
+)
+    requires idx <= dst.length
+    terminates by dst.length - idx
+{
+    match idx == dst.length {
+        true -> {},
+        false -> {
+            dst[idx] = val;
+            fill_bools_step(dst, val, idx + 1u64)
+        }
+    }
+}
+
+public machine test_type_const_checks_unbounded_work_and_visited_twins()
+    satisfies Stage05StatementsAndTransitionsTests::run
+    crashes? Trap
+{
+    // 82 nodes: Reference(0) -> Generic(1) with 80 (>64) open ConstExpr args [2..82].
+    mutable nodes: [|stmts|::TypeRefNode; 82];
+    nodes[0u64] = |stmts|::TypeRefNode {
+        kind: |stmts|::TREF_REFERENCE,
+        child: 1u64,
+        args_start: 0u64,
+        args_len: 0u64,
+        is_closed_or_trivial: false,
+        expr_id: 0u64
+    };
+    nodes[1u64] = |stmts|::TypeRefNode {
+        kind: |stmts|::TREF_GENERIC,
+        child: 0u64,
+        args_start: 0u64,
+        args_len: 80u64,
+        is_closed_or_trivial: false,
+        expr_id: 0u64
+    };
+    mutable args: [u64; 80];
+    init_wide_generic_const_nodes_step(@mutable nodes[..], @mutable args[..], 80u64, 0u64);
+
+    mutable work_96: [u64; 96];
+    mutable visited_96: [bool; 96];
+    mutable out_96: [u64; 96];
+    fill_bools_step(@mutable visited_96[..], true, 0u64);
+
+    // Positive twin: >64 work slice and dirty visited slice collect all 80 exprs in order.
+    let ok_res: |stmts|::ConstCheckResult = |ep|::collect_type_const_checks_into(
+        false,
+        true,
+        false,
+        false,
+        @nodes[..],
+        @args[..],
+        0u64,
+        @mutable work_96[..],
+        @mutable visited_96[..],
+        @mutable out_96[..]
+    );
+    assert_true(ok_res.used_work_stack && ok_res.capacity_ok && ok_res.out_len == 80u64);
+    assert_true(out_96[0u64] == 1000u64 && out_96[79u64] == 1079u64);
+
+    // Negative twin 1: undersized 64-entry work stack fails closed.
+    mutable work_64: [u64; 64];
+    let short_work: |stmts|::ConstCheckResult = |ep|::collect_type_const_checks_into(
+        false,
+        true,
+        false,
+        false,
+        @nodes[..],
+        @args[..],
+        0u64,
+        @mutable work_64[..],
+        @mutable visited_96[..],
+        @mutable out_96[..]
+    );
+    assert_true(!short_work.capacity_ok);
+
+    // Negative twin 2: undersized 64-entry visited slice fails closed for 82 nodes.
+    mutable visited_64: [bool; 64];
+    let short_visited: |stmts|::ConstCheckResult = |ep|::collect_type_const_checks_into(
+        false,
+        true,
+        false,
+        false,
+        @nodes[..],
+        @args[..],
+        0u64,
+        @mutable work_96[..],
+        @mutable visited_64[..],
+        @mutable out_96[..]
+    );
+    assert_true(!short_visited.capacity_ok);
+
+    // Negative twin 3: undersized 64-entry out_exprs fails closed instead of silently truncating.
+    mutable out_64: [u64; 64];
+    let short_out: |stmts|::ConstCheckResult = |ep|::collect_type_const_checks_into(
+        false,
+        true,
+        false,
+        false,
+        @nodes[..],
+        @args[..],
+        0u64,
+        @mutable work_96[..],
+        @mutable visited_96[..],
+        @mutable out_64[..]
+    );
+    assert_true(!short_out.capacity_ok);
+}

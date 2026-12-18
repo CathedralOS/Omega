@@ -11,6 +11,17 @@ public machine flatten_and_conjuncts(
     |dpf|::flatten_and_conjuncts(nodes, root_idx, out_conjuncts)
 }
 
+public machine flatten_and_conjuncts_into(
+    nodes: @[|dpf|::ExprNodeRow],
+    root_idx: u64,
+    out_conjuncts: @mutable [u64],
+    stack: @mutable [u64]
+) -> |dpf|::FlattenResult
+    ensures result.count <= out_conjuncts.length
+{
+    |dpf|::flatten_and_conjuncts_into(nodes, root_idx, out_conjuncts, stack)
+}
+
 public machine register_domain_predicate_inputs(
     domain_symbol: u64,
     subject_symbol: u64,
