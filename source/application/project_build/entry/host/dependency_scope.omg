@@ -1,6 +1,7 @@
 // A returned package can issue its own Product dependencies. Keep
 // the active path of declaration checks while the next child reuses the
 // Build VM. A checked name batch grants no services or prepared handles.
+use host/dependency_ceilings.omg as ceilings;
 use host/dependency_requests.omg as requests;
 use host/staged_children.omg as children;
 use host/checked_paths.omg as checked;
@@ -20,6 +21,7 @@ public data Frame [copy] {
     first: u64;
     siblings: u64;
     registrations: |registrations|::Registrations;
+    ceilings: |ceilings|::Batch;
     names: |views|::FieldSpan;
     requests: |views|::FieldSpan;
     directory: |views|::FieldSpan;
@@ -90,7 +92,8 @@ public machine enter(
     result: |receiver|::Invocation,
     product: @[u8],
     siblings: @mutable |children|::Workspace,
-    stack: @mutable Stack
+    stack: @mutable Stack,
+    packages: @mutable |closure|::Closure
 ) -> Step {
     let count: u64 = issuer.registrations.count;
     let prior: u64 = siblings.pending;
@@ -117,23 +120,29 @@ public machine enter(
             transition {
                 !names.ok || !issued.ok || !root.ok || !saved.ok -> Step::Capacity,
                 !save(issuer, siblings, @mutable stack.rows[first..first + prior + count], prior, prior + count, 0) -> Step::Invalid,
-                _ -> {
-                    stack.frames[depth] = Frame {
-                        first: first,
-                        siblings: prior,
-                        registrations: issuer.registrations,
-                        names: |views|::FieldSpan { offset: start, length: siblings.used },
-                        requests: |views|::FieldSpan { offset: names.next_pos, length: issuer.used },
-                        directory: |views|::FieldSpan { offset: issued.next_pos, length: directory.length },
-                        package: |views|::FieldSpan { offset: root.next_pos, length: name },
-                        result: result
-                    };
-                    stack.depth = depth + 1;
-                    stack.count = first + prior + count;
-                    stack.used = saved.next_pos;
-                    |children|::reset(siblings);
-                    Step::Entered
-                }
+                _ ->
+                    match |ceilings|::capture(@mutable packages.ceilings, issuer) {
+                        |ceilings|::Capture::Invalid -> Step::Invalid,
+                        |ceilings|::Capture::Capacity -> Step::Capacity,
+                        |ceilings|::Capture::Saved { batch } -> {
+                            stack.frames[depth] = Frame {
+                                ceilings: batch,
+                                first: first,
+                                siblings: prior,
+                                registrations: issuer.registrations,
+                                names: |views|::FieldSpan { offset: start, length: siblings.used },
+                                requests: |views|::FieldSpan { offset: names.next_pos, length: issuer.used },
+                                directory: |views|::FieldSpan { offset: issued.next_pos, length: directory.length },
+                                package: |views|::FieldSpan { offset: root.next_pos, length: name },
+                                result: result
+                            };
+                            stack.depth = depth + 1;
+                            stack.count = first + prior + count;
+                            stack.used = saved.next_pos;
+                            |children|::reset(siblings);
+                            Step::Entered
+                        }
+                    }
             }
         }
     }
@@ -274,7 +283,7 @@ public machine leave(
                     // issued registration bytes. Own the edges before either.
                     let root: u64 = frame.directory.offset;
                     match base <= stack.used && stack.used <= stack.text.length && root < base && frame.directory.length == base - root {
-                        true -> |closure|::retain(packages, @stack.text[base..stack.used], @stack.text[root..base], issuer, siblings),
+                        true -> |closure|::retain(packages, @stack.text[base..stack.used], @stack.text[root..base], issuer, siblings, frame.ceilings),
                         false -> {
                             packages.status = |closure|::Status::Invalid;
                         }

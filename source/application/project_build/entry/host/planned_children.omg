@@ -2,7 +2,7 @@
 // reuses the interpreter or its child buffers. The request owns the locator.
 // The issuer owns an explicit alias and the selected child owns its default.
 use {build_host_requests}/workspace_catalogs.omg as paths;
-use {build_host_requests}/dependency_options.omg as options;
+use host/dependency_ceilings.omg as ceilings;
 use {build_evaluation_host_results}/binding_tickets.omg as tickets;
 use host/staged_children.omg as children;
 use host/dependency_requests.omg as requests;
@@ -156,7 +156,7 @@ machine copy_reach(
         _ -> {
             let pending: bool = index >= declared.length;
             let name: |paths|::PathSpan = match {
-                index < declared.length -> declared_name(host, declared[index]),
+                index < declared.length -> |ceilings|::declared_name(host, declared[index]),
                 index >= declared.length && index - declared.length < deferred.length -> deferred[index - declared.length],
                 _ -> |paths|::PathSpan { .. }
             };
@@ -166,18 +166,6 @@ machine copy_reach(
                 _ -> copy_reach(host, pool, declared, deferred, dependency, manifest, count, index + 1)
             }
         }
-    }
-}
-
-machine declared_name(
-    host: @|requests|::Host,
-    identity: u32
-) -> |paths|::PathSpan {
-    let count: u64 = host.roots.catalog.count;
-    let slot: u64 = |options|::lookup_service_slot(@host.roots.catalog.services[..], count, identity);
-    match identity != 0 && slot < count && slot < host.roots.catalog.names.length {
-        true -> host.roots.catalog.names[slot],
-        false -> |paths|::PathSpan { .. }
     }
 }
 

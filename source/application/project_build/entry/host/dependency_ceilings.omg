@@ -1,0 +1,168 @@
+// Reflected Product ceilings belong to one use of one package. Service
+// IDs are local to the returning Build. Copy the canonical application
+// identities (including parents) before reusing its interpreter.
+use host/dependency_requests.omg as requests;
+use {build_evaluation_host_results}/binding_tickets.omg as tickets;
+use {build_host_requests}/workspace_catalogs.omg as paths;
+use {build_host_requests}/dependency_options.omg as options;
+use {pm_build_source_acquisition}/build_source_acquisition.omg as acquisition;
+use {omega_interpreter}/memory/storage.omg;
+use {wire}/record_views.omg as views;
+use {wire}/codec_bytes.omg as bytes;
+
+public data Service [copy] {
+    name: |views|::FieldSpan;
+    // A nonempty alias is appended exactly once for every graph edge.
+    // Its offset stays stable when the planner sorts by requester and alias.
+    alias_offset: u64;
+    bound: bool;
+}
+
+public data Table {
+    count: u64;
+    bound: u64;
+    services: [Service; |acquisition|::MAX_CLOSURE_DEPENDENCY_REQUESTS];
+    used: u64;
+    names: [u8; |storage|::MAX_BYTE_ARENA];
+}
+
+public data Batch [copy] {
+    first: u64;
+    count: u64;
+}
+
+public data Capture [copy] {
+    case Invalid;
+    case Capacity;
+    case Saved(batch: Batch);
+}
+
+public machine declared_name(
+    host: @|requests|::Host,
+    identity: u32
+) -> |paths|::PathSpan {
+    let count: u64 = host.roots.catalog.count;
+    transition {
+        identity == 0 || count > host.roots.catalog.services.length -> |paths|::PathSpan { .. },
+        _ -> {
+            let slot: u64 = |options|::lookup_service_slot(@host.roots.catalog.services[..], count, identity);
+            match slot < count && slot < host.roots.catalog.names.length {
+                true -> host.roots.catalog.names[slot],
+                false -> |paths|::PathSpan { .. }
+            }
+        }
+    }
+}
+
+// The requesting frame owns this interval until its children have
+// supplied their package identities and any default aliases.
+public machine capture(
+    table: @mutable Table,
+    host: @|requests|::Host
+) -> Capture {
+    let count: u64 = host.registrations.count;
+    let first: u64 = table.count;
+    let used: u64 = table.used;
+    transition {
+        count == 0 || count > host.dependencies.length || first > table.services.length || used > table.names.length -> Capture::Invalid,
+        _ -> {
+            let last: |requests|::Dependency = host.dependencies[count - 1];
+            let length: u64 = last.service_start +| last.service_count;
+            let owner: |tickets|::Owner = host.roots.owner;
+            transition {
+                length > host.service_ids.length || host.roots.service_bytes > host.roots.service_paths.length -> Capture::Invalid,
+                length != 0 && (owner.invocation == 0 || owner.invocation != host.registrations.owner.activation_id || !|tickets|::returned_to(@host.roots, owner)) ->
+                    Capture::Invalid,
+                length > table.services.length - first -> Capture::Capacity,
+                _ -> copy_names(table, host, @host.service_ids[..length], @host.roots.service_paths[..host.roots.service_bytes], first, used, 0)
+            }
+        }
+    }
+
+    machine copy_names(
+        table: @mutable Table,
+        host: @|requests|::Host,
+        identities: @[u32],
+        names: @[u8],
+        first: u64,
+        position: u64,
+        index: u64
+    ) -> Capture
+        requires index <= identities.length
+        terminates by identities.length - index
+    {
+        let slot: u64 = first +| index;
+        transition {
+            index == identities.length -> {
+                table.count = slot;
+                table.used = position;
+                Capture::Saved { batch: Batch { first: first, count: index } }
+            },
+            slot >= table.services.length -> Capture::Capacity,
+            _ -> {
+                let name: |paths|::PathSpan = declared_name(host, identities[index]);
+                transition {
+                    name.len == 0 || name.offset > names.length || name.len > names.length - name.offset -> Capture::Invalid,
+                    _ -> {
+                        let copied: |bytes|::WriteResult = |bytes|::write_bytes(@mutable table.names[..], position, @names[name.offset..name.offset + name.len]);
+                        transition !copied.ok {
+                            true -> Capture::Capacity,
+                            false -> {
+                                table.services[slot] = Service {
+                                    name: |views|::FieldSpan { offset: position, length: name.len },
+                                    ..
+                                };
+                                copy_names(table, host, identities, names, first, copied.next_pos, index + 1)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine bind(
+    table: @mutable Table,
+    batch: Batch,
+    request: |requests|::Dependency,
+    alias_offset: u64
+) -> bool {
+    let start: u64 = request.service_start;
+    let count: u64 = request.service_count;
+    transition {
+        batch.first > table.count || batch.count > table.count - batch.first || table.count > table.services.length -> false,
+        start > batch.count || count > batch.count - start -> false,
+        _ -> {
+            let first: u64 = batch.first +| start;
+            let end: u64 = first +| count;
+            transition {
+                first > end || end > table.services.length -> false,
+                !assign(@mutable table.services[first..end], alias_offset, 0) -> false,
+                _ -> {
+                    table.bound = table.bound +| count;
+                    true
+                }
+            }
+        }
+    }
+
+    machine assign(
+        services: @mutable [Service],
+        alias_offset: u64,
+        index: u64
+    ) -> bool
+        requires index <= services.length
+        terminates by services.length - index
+    {
+        transition {
+            index == services.length -> true,
+            services[index].bound -> false,
+            _ -> {
+                services[index].bound = true;
+                services[index].alias_offset = alias_offset;
+                assign(services, alias_offset, index + 1)
+            }
+        }
+    }
+}
