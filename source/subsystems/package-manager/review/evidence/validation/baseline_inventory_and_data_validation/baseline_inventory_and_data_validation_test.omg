@@ -111,3 +111,100 @@ public machine test_data_coordinates_and_provider_plan_lookup()
     require_ok(!|bidv|::has_provider_plan_sorted(@unsorted_plans[..], 2u64, 3u64, 1u64));
     require_ok(!|bidv|::has_provider_plan_sorted(@unsorted_plans[..], 2u64, 1u64, 1u64));
 }
+
+machine fill_u32_ordinals_loop(
+    in_buf: @mutable [u32],
+    idx: u64
+)
+    requires in_buf.length <= 1024u64 && idx <= in_buf.length
+    terminates by in_buf.length - idx
+{
+    transition (idx >= in_buf.length) {
+        true -> {},
+        false -> {
+            in_buf[idx] = (idx * 3u64 + 1u64) as u32;
+            fill_u32_ordinals_loop(in_buf, idx + 1u64)
+        }
+    }
+}
+
+machine fill_reverse_names_loop(
+    pool: @mutable [u8],
+    spans: @mutable [|bidv|::NameSpan],
+    idx: u64
+)
+    requires idx <= 48u64 && pool.length >= 192u64 && spans.length >= 48u64
+    terminates by 48 - idx
+{
+    transition (idx >= 48u64) {
+        true -> {},
+        false -> {
+            let val: u64 = 47u64 - idx;
+            let off: u64 = idx * 4u64;
+            pool[off] = 84u8; // 'T'
+            pool[off + 1u64] = (48u64 + (val / 10u64)) as u8;
+            pool[off + 2u64] = (48u64 + (val % 10u64)) as u8;
+            pool[off + 3u64] = 95u8;
+            spans[idx] = |bidv|::NameSpan { offset: off, length: 3u64 };
+            fill_reverse_names_loop(pool, spans, idx + 1u64)
+        }
+    }
+}
+
+machine fill_reverse_coords_loop(
+    coords: @mutable [|bidv|::DataCoordinate],
+    idx: u64
+)
+    requires idx <= 48u64 && coords.length >= 48u64
+    terminates by 48 - idx
+{
+    transition (idx >= 48u64) {
+        true -> {},
+        false -> {
+            coords[idx] = |bidv|::DataCoordinate {
+                name_key: 1000u64 - idx,
+                has_identity: idx % 2u64 == 0u64,
+                identity: 5000u64 - idx
+            };
+            fill_reverse_coords_loop(coords, idx + 1u64)
+        }
+    }
+}
+
+public machine test_unbounded_slice_ordinals_and_nlogn_duplicate_validators_48()
+    satisfies BaselineInventoryAndDataValidationTests::run
+    crashes? Trap
+{
+    // 48 callback ordinals (> legacy 16-slot stack cap)
+    mutable binders: [u32; 48];
+    fill_u32_ordinals_loop(@mutable binders[..], 0u64);
+    mutable out_ords: [u64; 48];
+    let ord_ok: |bidv|::OmittedOrdinalsSliceResult = |bidv|::collect_omitted_callback_ordinals_into(@binders[..], @mutable out_ords[..]);
+    require_ok(ord_ok.status == |bidv|::BIDV_OK && ord_ok.count == 48u64);
+    require_ok(out_ords[0u64] == 1u64 && out_ords[47u64] == 142u64);
+    let ord_small: |bidv|::OmittedOrdinalsSliceResult = |bidv|::collect_omitted_callback_ordinals_into(@binders[..], @mutable out_ords[0u64..47u64]);
+    require_ok(ord_small.status == |bidv|::BIDV_ERR_CAPACITY && ord_small.count == 0u64);
+
+    // 48 reverse-sorted unique unbound param names via O(N log N) scratch heapsort
+    mutable pool: [u8; 192];
+    mutable spans: [|bidv|::NameSpan; 48];
+    fill_reverse_names_loop(@mutable pool[..], @mutable spans[..], 0u64);
+    mutable scratch: [u64; 48];
+    require_ok(|bidv|::validate_unused_generic_unbound_params_with_scratch(@pool[..], @spans[..], @mutable scratch[..]) == |bidv|::BIDV_OK);
+    // Inject duplicate at index 40 matching index 5
+    spans[40u64] = spans[5u64];
+    require_ok(|bidv|::validate_unused_generic_unbound_params_with_scratch(@pool[..], @spans[..], @mutable scratch[..]) == |bidv|::BIDV_ERR_DUPLICATE);
+    require_ok(|bidv|::validate_unused_generic_unbound_params_with_scratch(@pool[..], @spans[..], @mutable scratch[0u64..47u64]) == |bidv|::BIDV_ERR_CAPACITY);
+
+    // 48 reverse-sorted data coordinates via O(N log N) scratch heapsort
+    mutable coords: [|bidv|::DataCoordinate; 48];
+    fill_reverse_coords_loop(@mutable coords[..], 0u64);
+    require_ok(|bidv|::earliest_duplicate_data_coordinate_with_scratch(@coords[..], @mutable scratch[..]) == |bidv|::NO_DUP_INDEX);
+    // Duplicate name at index 35 and earlier duplicate identity at index 20 -> returns 20
+    coords[35u64].name_key = coords[10u64].name_key;
+    coords[20u64].identity = coords[4u64].identity;
+    require_ok(|bidv|::earliest_duplicate_data_coordinate_with_scratch(@coords[..], @mutable scratch[..]) == 20u64);
+    // Earlier duplicate name at index 12 beats identity duplicate at index 20 -> returns 12
+    coords[12u64].name_key = coords[2u64].name_key;
+    require_ok(|bidv|::earliest_duplicate_data_coordinate_with_scratch(@coords[..], @mutable scratch[..]) == 12u64);
+}
