@@ -15,9 +15,9 @@ pub enum BoundedProcessInput {
 pub struct BoundedCaptureLimits {
     pub stdout_bytes: usize,
     pub stderr_bytes: usize,
-    pub timeout: Duration,
-    pub cleanup_timeout: Duration,
-    pub poll_interval: Duration,
+    pub timeout: Duration, // Must be non-zero; includes the reserved cleanup window.
+    pub cleanup_timeout: Duration, // Must be non-zero; capped at `timeout / 4` for the execution reserve.
+    pub poll_interval: Duration, // Must be non-zero; controls child status and cleanup polling cadence.
 }
 
 impl BoundedCaptureLimits {

@@ -1,3 +1,5 @@
+// Unit tests for `RootedArena` and `RootRows` sharing, projection, and wire compatibility.
+
 use super::*;
 use std::sync::atomic::{AtomicUsize, Ordering};
 

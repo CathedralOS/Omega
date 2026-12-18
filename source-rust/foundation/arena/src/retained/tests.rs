@@ -1,3 +1,5 @@
+// Unit tests for `RetainedArena` sharing, page boundaries, and split serialization.
+
 use super::*;
 
 #[test]

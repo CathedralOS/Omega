@@ -1,4 +1,4 @@
-//! `Record` implementations for standard Rust values.
+// `Record` implementations for standard Rust primitives, collections, shared pointers, and OS paths.
 
 use crate::{Record, RecordError, RecordReader, RecordWriter};
 use std::borrow::Cow;
@@ -222,6 +222,8 @@ impl Record for bool {
         out.extend(slice.iter().map(|&value| u8::from(value)));
         Ok(())
     }
+    // Bulk-validate bytes as 0 or 1, reporting the exact 1-based offset of the
+    // first invalid byte so error positions match element-by-element decoding.
     #[inline]
     fn read_vec<Context>(
         length: usize,
@@ -418,6 +420,8 @@ impl<T: Record> Record for Box<[T]> {
     }
 }
 
+// Wire layout for shared `Arc` values: 1-based `u64` identity followed by a
+// `bool` definition flag (`true` = payload follows, `false` = back-reference).
 impl<T: Record + 'static> Record for Arc<T> {
     fn write(&self, output: &mut RecordWriter) -> Result<(), RecordError> {
         output.record(|output| {
@@ -524,12 +528,10 @@ tuple!(A:0,B:1,C:2,D:3,E:4,F:5);
 tuple!(A:0,B:1,C:2,D:3,E:4,F:5,G:6);
 tuple!(A:0,B:1,C:2,D:3,E:4,F:5,G:6,H:7);
 
-/*
-    An ordered collection iterates in its keys' `Ord`, which for an interned
-    number is the order it was minted in. Under a renumbering those numbers are
-    written canonically, so we sort entries by their encoded keys. Without
-    renumbering the collection's `Ord` gives a stable order.
-*/
+// An ordered collection iterates in its keys' `Ord`, which for an interned
+// number is the order it was minted in. Under a renumbering those numbers are
+// written canonically, so we sort entries by their encoded keys. Without
+// renumbering the collection's `Ord` already gives a stable order.
 impl<K: Record + Ord, V: Record> Record for BTreeMap<K, V> {
     fn write(&self, output: &mut RecordWriter) -> Result<(), RecordError> {
         output.sequence(self.len())?;
@@ -586,14 +588,12 @@ impl<T: Record + Ord> Record for BTreeSet<T> {
     }
 }
 
-/*
-    A hashed collection iterates in an order chosen per instance, so writing it
-    in that order gave equal values different bytes, and a key over a record's
-    bytes never matched again. We encode each key with the writer's current
-    renumbering in a single collection pass and sort by those encoded key spans
-    only when out of order. Distinct key encodings give a stable order across
-    hash seeds. The reader inserts each entry and rejects duplicates.
-*/
+// A hashed collection iterates in an order chosen per instance, so writing it
+// in that order gave equal values different bytes, and a key over a record's
+// bytes never matched again. We encode each key with the writer's current
+// renumbering in a single pass and sort by those encoded key spans only when
+// out of order. Distinct key encodings give a stable order across hash seeds.
+// The reader inserts each entry and rejects duplicates.
 fn write_in_canonical_key_order<'value, K: Record + 'value, Entry>(
     entries: impl Iterator<Item = (&'value K, Entry)>,
     output: &mut RecordWriter,
@@ -711,6 +711,8 @@ impl Record for std::time::Duration {
     }
 }
 
+// Prefix host paths with an OS tag (`0` = Unix raw bytes, `1` = Windows UTF-16
+// code units) so decoding on a different host OS fails closed.
 fn write_os_str(os_str: &std::ffi::OsStr, output: &mut RecordWriter) -> Result<(), RecordError> {
     #[cfg(unix)]
     {

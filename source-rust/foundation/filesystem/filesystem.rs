@@ -1,37 +1,46 @@
-/*
-Host filesystem custody, platform metadata FFI, and exact-byte file publication.
+// Host filesystem custody, platform metadata FFI, and exact-byte file
+// publication.
+//
+// We isolate the narrow OS interfaces that Rust's standard library does not
+// expose on stable across macOS, Linux, and Windows, returning closed boolean
+// or `(volume, object)` identity facts rather than raw OS handles or principal
+// names:
+// - `extended_acl_has_allow_entry` / `open_file_extended_acl_has_allow_entry` /
+//   `open_directory_extended_acl_has_allow_entry`: inspects macOS extended ACLs
+//   (`<sys/acl.h>`) to reject `ACL_EXTENDED_ALLOW` entries that could broaden
+//   filesystem access beyond POSIX mode bits, while permitting deny-only
+//   (`ACL_EXTENDED_DENY`) entries. Darwin returns `ENOENT` both when a path is
+//   absent and when an existing object has no extended ACL, and returns
+//   `EINVAL` from `acl_get_entry` after the final entry; our wrapper
+//   disambiguates both cases so callers see `Ok(false)` for an existing object
+//   with no allow entries.
+// - `filesystem_object_identity` / `filesystem_handle_identity`: returns
+//   `(dev, ino)` on Unix and `(volume_serial_number, file_index)` via
+//   `GetFileInformationByHandle` on Windows (opened with `access_mode(0)` and
+//   `FILE_FLAG_BACKUP_SEMANTICS` so directories and read-restricted files still
+//   report identity without requesting content access).
+//
+// Submodules:
+// - `bound_directory`: handle-anchored directory operations with canonical
+//   host-root escape checks.
+// - `capability`: handle-anchored, symlink-safe capability filesystem (`Dir`,
+//   `File`, `Metadata`) over POSIX `*at` syscalls and Windows NT/Win32 APIs.
+// - `directory_mappings`: sorted guest-path mount table with read-only
+//   attenuation and subtree shadowing.
+// - `file_publication`: stages, installs, and byte-replays replaceable output
+//   files (`StagedFile`, `publish_exact_file_bytes`, `install_staged_files`).
+// - `lock_file`: opens persistent capability-relative lock files using
+//   exclusive `create_new` followed by non-creating reopen to avoid the Darwin
+//   24.6 APFS `openat(..., O_CREAT)` race.
+// - `record_file`: capability-relative, symlink-safe record reads, exclusive
+//   stage-and-hard-link creation, atomic replacement, and advisory locking.
+// - `temporary_directory`: PID-and-sequence-scoped scratch directories under
+//   the host temporary root.
 
-We isolate the narrow OS interfaces that Rust's standard library does not
-expose on stable across macOS, Linux, and Windows, returning closed boolean or
-`(volume, object)` identity facts rather than raw OS handles or principal
-names:
-- `extended_acl_has_allow_entry` / `open_file_extended_acl_has_allow_entry`:
-  inspects macOS extended ACLs (`<sys/acl.h>`) to reject `ACL_EXTENDED_ALLOW`
-  entries that could broaden filesystem access beyond POSIX mode bits, while
-  permitting deny-only (`ACL_EXTENDED_DENY`) entries. Darwin returns `ENOENT`
-  both when a path is absent and when an existing object has no extended ACL,
-  and returns `EINVAL` from `acl_get_entry` after the final entry; our wrapper
-  disambiguates both cases so callers see `Ok(false)` for an existing object
-  with no allow entries.
-- `filesystem_object_identity`: returns `(dev, ino)` on Unix and
-  `(volume_serial_number, file_index)` via `GetFileInformationByHandle` on
-  Windows (opened with `access_mode(0)` and `FILE_FLAG_BACKUP_SEMANTICS` so
-  directories and read-restricted files still report identity without requesting
-  content access).
-*/
-
-/*
-Submodules:
-- `file_publication`: stages, installs, and byte-replays replaceable output
-  files (`StagedFile`, `publish_exact_file_bytes`, `install_staged_files`).
-- `lock_file`: opens persistent capability-relative lock files using exclusive
-  `create_new` followed by non-creating reopen to avoid the Darwin 24.6 APFS
-  `openat(..., O_CREAT)` race that returns spurious `ENOENT` under contention.
-- `record_file`: capability-relative, symlink-safe record reads, exclusive
-  stage-and-hard-link creation, atomic replacement, and advisory locking.
-- `temporary_directory`: PID-and-sequence-scoped scratch directories under the
-  host temporary root.
-*/
+// Scope boundary: this crate intentionally does not expose raw ACL principal
+// lists, general-purpose FFI bindings, or ambient path-based wrappers. On
+// platforms without an implemented backend, extended ACL inspection and object
+// identity fail closed with `io::ErrorKind::Unsupported`.
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
@@ -91,6 +100,7 @@ mod platform {
     type Acl = *mut c_void;
     type AclEntry = *mut c_void;
 
+    // @Volatile: values must stay in sync with Darwin `<sys/acl.h>`.
     const ACL_TYPE_EXTENDED: c_int = 0x0000_0100;
     const ACL_FIRST_ENTRY: c_int = 0;
     const ACL_NEXT_ENTRY: c_int = -1;
@@ -142,6 +152,8 @@ mod platform {
         };
         if acl.is_null() {
             let error = io::Error::last_os_error();
+            // Darwin returns ENOENT both when the path does not exist and when
+            // an existing object simply has no extended ACL attached.
             let path_exists = match symbolic_link_behavior {
                 SymbolicLinkBehavior::Follow => path.metadata().is_ok(),
                 SymbolicLinkBehavior::InspectLink => path.symlink_metadata().is_ok(),
@@ -171,6 +183,7 @@ mod platform {
         let acl = unsafe { acl_get_fd_np(fd, ACL_TYPE_EXTENDED) };
         if acl.is_null() {
             let error = io::Error::last_os_error();
+            // On an already-open descriptor, ENOENT unambiguously means no ACL.
             if error.kind() == io::ErrorKind::NotFound {
                 return Ok(false);
             }
@@ -188,6 +201,9 @@ mod platform {
             // storage for the borrowed entry handle.
             if unsafe { acl_get_entry(acl.0, selector, &mut entry) } != 0 {
                 let error = io::Error::last_os_error();
+                // Darwin signals end-of-ACL with EINVAL on `ACL_NEXT_ENTRY`,
+                // not a distinct sentinel, so we only accept it after seeing at
+                // least one entry.
                 if error.kind() == io::ErrorKind::InvalidInput && saw_entry {
                     return Ok(false);
                 }
@@ -271,6 +287,8 @@ mod link_custody {
     use std::os::windows::io::{AsRawHandle, RawHandle};
     use std::path::Path;
 
+    // @Volatile: layout and constants must match Win32 `BY_HANDLE_FILE_INFORMATION`
+    // and `CreateFileW` flags in `<fileapi.h>` / `<winbase.h>`.
     #[repr(C)]
     struct ByHandleFileInformation {
         file_attributes: u32,
@@ -295,6 +313,8 @@ mod link_custody {
     const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
     const FILE_SHARE_READ_WRITE_DELETE: u32 = 0x0000_0007;
 
+    // Open with zero data access and `FILE_FLAG_BACKUP_SEMANTICS` so directories
+    // and read-restricted files still yield their `(volume, file_index)` identity.
     fn open_for_metadata(path: &Path) -> io::Result<File> {
         OpenOptions::new()
             .access_mode(0)

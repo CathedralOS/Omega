@@ -1,16 +1,11 @@
-//! O(N) incremental byte-offset to `(line, column)` resolution for batch diagnostics
-//! and line-map tables.
-//!
-//! Walking sorted byte offsets with [`LineCursor`] scans each source byte at most once
-//! (handling both `\n` and `\r\n` line endings) instead of rescanning from byte 0 for
-//! every diagnostic. Out-of-order queries rewind cleanly to byte 0 so callers always
-//! get exact coordinates.
+// Incremental O(N) byte-offset to one-based `(line, column)` cursor for batch
+// diagnostic resolution and line-map tables.
 
 /// One-based `(line, column)` coordinate inside a source text buffer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct LineColumn {
-    pub line: u32,
-    pub column: u32,
+    pub line: u32,   // One-based line number.
+    pub column: u32, // One-based byte column within the line.
 }
 
 /// Incremental cursor that resolves byte offsets to one-based [`LineColumn`]
@@ -18,9 +13,9 @@ pub struct LineColumn {
 #[derive(Debug, Clone, Copy)]
 pub struct LineCursor<'source> {
     bytes: &'source [u8],
-    byte_offset: usize,
-    line: u32,
-    line_start_offset: usize,
+    byte_offset: usize, // Current byte position in `bytes` (always <= `bytes.len()`).
+    line: u32,          // One-based line number at `byte_offset`.
+    line_start_offset: usize, // Byte offset of the first byte of the current line.
 }
 
 impl<'source> LineCursor<'source> {
@@ -85,6 +80,8 @@ impl<'source> LineCursor<'source> {
             }
         }
         self.byte_offset = clamped_target;
+        // When the target lands on `\n` of a `\r\n` pair, step back to `\r` so both
+        // bytes of the line terminator report the same line-end column.
         let effective_end = if clamped_target > self.line_start_offset
             && clamped_target < self.bytes.len()
             && self.bytes[clamped_target] == b'\n'

@@ -1,9 +1,11 @@
+// Named compiler coverage forms and exceeded resource provisions for `Incomplete` diagnostics.
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ExceededProvision {
-    pub resource: &'static str,
-    pub limit: u64,
-    pub requested: u64,
-    pub coordinate: u64,
+    pub resource: &'static str, // Canonical resource name matching `CoverageForm::resource()`.
+    pub limit: u64, // Budget selected for this use (may differ from `CoverageForm::limit()`).
+    pub requested: u64, // Measured demand; saturates at `u64::MAX` on overflow.
+    pub coordinate: u64, // First byte of a refused source row, or obligation ID for proof provisions.
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, record_storage::Record)]
@@ -139,6 +141,8 @@ impl record_storage::Record for ExceededProvision {
             let form = CoverageForm::from_resource(resource).ok_or_else(|| {
                 input.error(format!("unknown retained provision resource `{resource}`"))
             })?;
+            // The root Build can raise the summand grant above the default 64 and a single
+            // expansion can demand multiple terms at once; all other forms stop one unit past their cap.
             if form == CoverageForm::ProofIndexExpansionTerms {
                 // An overflowing demand is retained at u64::MAX.
                 if limit == 0 || requested <= limit && requested != u64::MAX {

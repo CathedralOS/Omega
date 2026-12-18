@@ -1,3 +1,5 @@
+// Unit tests for `Arena`, `HandleSpan`, `HierarchyArena`, and `OrderedRootArena`.
+
 /// A freshness stamp names one storage at one mutation epoch: a clone keeps it,
 /// mutation of either copy leaves it, and replacement storage at the same row count
 /// and mutation count never reproduces it.

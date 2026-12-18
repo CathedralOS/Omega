@@ -1,7 +1,6 @@
-//! Ordered side records retain immutable batches through a continuation.
-//! The logical roster has Vec order; RootedArena owns record identity and
-//! copies only a record that is actually rewritten. Forking or appending may
-//! copy roster/association metadata, but never the retained record payload.
+// Ordered sequence of retained records exposing `Vec`-like indexing over a
+// `RootedArena<Option<T>>` paired with an `Arc<Vec<Row<T>>>` logical roster, so
+// forks and appends never copy retained record payloads.
 
 use std::fmt;
 use std::ops::{Index, IndexMut};
@@ -12,8 +11,8 @@ use crate::{Arena, Handle, RootedArena};
 type Row<T> = Handle<Option<T>>;
 
 pub struct RetainedRows<T> {
-    records: RootedArena<Option<T>>,
-    order: Arc<Vec<Row<T>>>,
+    records: RootedArena<Option<T>>, // Owns shared record batches; every handle in `order` resolves to `Some(value)`.
+    order: Arc<Vec<Row<T>>>, // Logical sequence of live handles; shared across forks until mutated.
 }
 
 impl<T> Default for RetainedRows<T> {
@@ -346,7 +345,7 @@ impl<T: Eq> Eq for RetainedRows<T> {}
 
 pub struct RetainedRowsIter<'a, T> {
     owner: &'a RetainedRows<T>,
-    row_handles: std::slice::Iter<'a, Row<T>>,
+    row_handles: std::slice::Iter<'a, Row<T>>, // Slice cursor over `owner.order`.
 }
 impl<'a, T> Iterator for RetainedRowsIter<'a, T> {
     type Item = &'a T;

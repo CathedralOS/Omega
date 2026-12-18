@@ -1,28 +1,23 @@
-/*
-Complete run loop (`run_bounded_process`, `capture_child`) for one bounded child
-with duplex I/O and process-container cleanup under a shared wall-clock
-deadline.
-
-We reserve `cleanup_timeout.min(timeout / 4)` at the end of the caller's
-wall-clock budget so an execution timeout still leaves time to terminate and
-reap the process container. Worker threads drain stdout and stderr against
-per-stream limits (`limits.stdout_bytes`, `limits.stderr_bytes`) and a shared
-atomic `BoundedCaptureBudget`, while an optional stdin worker transfers input
-bytes or file content.
-
-Two subtle completion invariants:
-1. When checking whether both stdout and stderr have completed in the main poll
-   loop, we match `(&mut stdout, &mut stderr)` by reference before calling
-   `std::mem::take` inside the body; taking the `Option`s inside the pattern
-   would consume the first stream when the second is still pending and falsely
-   trigger `WorkersEndedEarly`.
-2. In `terminate_before`, if `child.terminate()` returns POSIX `EPERM`
-   (`group_signal_refused`), macOS may be reporting a primary process that is
-   mid-exit and neither signallable nor reapable yet; we sleep for
-   `poll_interval` within `cleanup_deadline` and retry `terminate()` so the
-   exiting primary can reach zombie state, be reaped, and let any surviving
-   descendants be signalled.
-*/
+// Duplex I/O and wall-clock deadline runner (`run_bounded_process`,
+// `run_bounded_process_truncating`, `capture_child`) for one bounded child.
+//
+// We reserve `cleanup_timeout.min(timeout / 4)` at the end of the caller's
+// wall-clock budget so an execution timeout still leaves time to terminate and
+// reap the process container before the outer deadline expires. Dedicated
+// worker threads drain stdout and stderr against per-stream ceilings
+// (`limits.stdout_bytes`, `limits.stderr_bytes`) and a shared lock-free
+// `BoundedCaptureBudget`, while an optional stdin worker transfers bytes or
+// file content concurrently so large writes cannot deadlock on a full pipe.
+//
+// In truncating mode (`run_bounded_process_truncating`), excess bytes past the
+// per-stream ceiling are drained and discarded rather than failing with
+// `OutputOverflow`, while still charging `drain_budget` so an unbounded output
+// flood cannot spin the capture thread indefinitely.
+//
+// Any failure path (worker spawn error, overflow, timeout, I/O error) routes
+// through `fail_after_cleanup`, which grants the full `limits.cleanup_timeout`
+// to terminate and reap the container before returning the original error (or
+// a cleanup error if the container could not be closed).
 
 mod budget;
 mod capture_contract;
@@ -212,6 +207,9 @@ fn capture_child_inner(
                 }
             };
         }
+        // Match by `&mut` first and `take` only once both streams are present;
+        // taking inside the pattern would consume the first stream while the
+        // second is still pending and later trigger `WorkersEndedEarly`.
         if status_complete
             && input_complete
             && let (Some(stdout), Some(stderr)) = (&mut stdout, &mut stderr)
@@ -369,6 +367,8 @@ where
             Err(error) => return StreamCaptureResult::Failed(error.to_string()),
         };
         if truncate {
+            // Charge the aggregate drain budget even for bytes we discard so a
+            // runaway child cannot keep the reader thread spinning past the cap.
             if let Err(exceeded) = budget.charge(count) {
                 return StreamCaptureResult::AggregateOverflow(exceeded);
             }
@@ -442,6 +442,10 @@ fn terminate_before(
         match child.terminate() {
             Ok(()) => break,
             Err(error) if BoundedProcessChild::group_signal_refused(&error) => {
+                // On macOS, a primary process mid-exit can make `killpg` return
+                // `EPERM` while `try_wait` still sees it running; retry until
+                // it reaches zombie state, gets reaped, and descendants can be
+                // signalled.
                 let now = Instant::now();
                 if now >= cleanup_deadline {
                     return Err(BoundedProcessRunError::Cleanup(format!(

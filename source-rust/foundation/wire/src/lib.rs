@@ -1,43 +1,42 @@
-/*!
-We share the byte operations used by compiler artifact formats. Each format
-chooses its own tags, field order and digest domain. The cursor reads
-little-endian fields from a borrowed slice. A fixed-width read advances only
-after all its bytes are present. For a counted sequence, we divide the
-remaining bytes by the minimum encoded element width before accepting the
-count. This avoids multiplying an untrusted count and leaves allocation and
-element validation to the decoder.
-*/
+// We share the low-level byte framing, bounded decoding, hashing, and macro
+// helpers used across compiler artifact formats (`#![forbid(unsafe_code)]`).
+// `cursor::Cursor` reads little-endian fields from a borrowed slice and
+// advances only after all bytes of a fixed-width read are present. For counted
+// sequences, `Cursor::counted` divides the remaining byte count by the minimum
+// encoded element width before accepting the count, avoiding overflow from
+// multiplying an untrusted count. `digest_encoder::DomainDigestEncoder`
+// prefixes variable-width fields with a little-endian `u64` byte length so
+// distinct field boundaries cannot alias under concatenation; fixed-width
+// fields already have unambiguous boundaries. `fnv1a::Fnv1a` provides
+// non-cryptographic incremental hashing, `crypto` provides pure-safe BLAKE3,
+// SHA-256, and collision-checked SHA-1, and the declarative macros
+// (`record_views!`, `tagged_vocabulary!`, `tag_from_all!`,
+// `invalid_error_display!`, `fixed_error_display!`) keep record accessors,
+// closed `#[repr(u8)]` wire enums, and leaf decode errors in lockstep.
 
-/*!
+// Each artifact format owns its own tags, field order, allocation policy,
+// element validation, and digest domain tags. We intentionally stop at
+// target-neutral byte framing, bounds checks, and hashing rather than imposing
+// a shared schema or serialization framework.
 
-Two variable-width fields can have the same concatenated bytes with different
-boundaries. We prefix each with its byte length when hashing those fields, so
-the digest input records where each field ends. Fixed-width fields already
-have boundaries. The tests below pin both the BLAKE3 byte stream and cursor
-behavior on a short read.
-*/
-
-/*!
-
-Write a tagged header and one counted field, then check the count before
-reading the field's elements.
-
-```
-use wire::{codec_bytes, cursor::Cursor};
-
-let mut bytes = Vec::new();
-codec_bytes::encode_header(&mut bytes, b"EXAMPLE\0", 1);
-codec_bytes::push_count_u32(&mut bytes, 1);
-codec_bytes::push_encoded(&mut bytes, 513u16.to_le_bytes());
-
-let mut input = Cursor::new(&bytes);
-assert_eq!(input.take(8).unwrap(), b"EXAMPLE\0");
-assert_eq!(input.u32().unwrap(), 1);
-assert_eq!(input.counted(2).unwrap(), 1);
-assert_eq!(input.u16().unwrap(), 513);
-assert_eq!(input.remaining(), 0);
-```
-*/
+//! Write a tagged header and one counted field, then check the count before
+//! reading the field's elements.
+//!
+//! ```
+//! use wire::{codec_bytes, cursor::Cursor};
+//!
+//! let mut bytes = Vec::new();
+//! codec_bytes::encode_header(&mut bytes, b"EXAMPLE\0", 1);
+//! codec_bytes::push_count_u32(&mut bytes, 1);
+//! codec_bytes::push_encoded(&mut bytes, 513u16.to_le_bytes());
+//!
+//! let mut input = Cursor::new(&bytes);
+//! assert_eq!(input.take(8).unwrap(), b"EXAMPLE\0");
+//! assert_eq!(input.u32().unwrap(), 1);
+//! assert_eq!(input.counted(2).unwrap(), 1);
+//! assert_eq!(input.u16().unwrap(), 513);
+//! assert_eq!(input.remaining(), 0);
+//! ```
 
 #![forbid(unsafe_code)]
 

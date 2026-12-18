@@ -1,3 +1,5 @@
+// Unit tests for `record_storage` covering shared identity, budgets, canonical collection order, varints, and generation remapping.
+
 use crate::{Record, RecordLimits, decode, encode};
 use std::sync::Arc;
 

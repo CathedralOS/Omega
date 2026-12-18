@@ -1,4 +1,5 @@
-//! Dense numeric-keyed tables and bitsets, independent of any language IDs.
+// Dense numeric-keyed tables (`IdTable`) and bounded-density bitsets (`IdSet`)
+// parameterized over caller-defined `NumericId` types.
 
 use std::marker::PhantomData;
 
@@ -9,8 +10,8 @@ pub trait NumericId: Copy + Eq + Ord + std::hash::Hash {
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct IdTable<Id, T> {
-    first: u64,
-    values: Vec<T>,
+    first: u64,     // Numeric identity of `values[0]`; defaults to `1` when empty.
+    values: Vec<T>, // Contiguous values for `first..first + values.len()`.
     identity: PhantomData<Id>,
 }
 
@@ -260,11 +261,13 @@ const DENSE_BIT_LIMIT: u64 = 1 << 20;
 
 #[derive(Debug, Clone)]
 pub struct IdSet<Id> {
-    words: Vec<u64>,
-    overflow: Vec<u64>,
+    words: Vec<u64>, // Dense bitset for IDs `< DENSE_BIT_LIMIT`; may retain trailing zero words after removals.
+    overflow: Vec<u64>, // Sorted unique IDs `>= DENSE_BIT_LIMIT`.
     identity: PhantomData<Id>,
 }
 
+// Removing a high bit leaves trailing zero words in `words`, so equality trims
+// both dense slices before comparing.
 impl<Id> PartialEq for IdSet<Id> {
     #[inline]
     fn eq(&self, other: &Self) -> bool {
@@ -308,10 +311,10 @@ impl<Id> IdSet<Id> {
 
 pub struct IdSetIter<'a, Id> {
     words: &'a [u64],
-    word_index: usize,
-    current_word: u64,
+    word_index: usize, // Next word to load from `words` once `current_word` is drained.
+    current_word: u64, // Remaining set bits from `words[word_index - 1]`.
     overflow: &'a [u64],
-    overflow_index: usize,
+    overflow_index: usize, // Next cursor in `overflow` after all dense words are exhausted.
     identity: PhantomData<Id>,
 }
 
@@ -330,6 +333,7 @@ impl<Id: NumericId> Iterator for IdSetIter<'_, Id> {
             self.word_index += 1;
         }
         let bit = u64::from(self.current_word.trailing_zeros());
+        // Clear the lowest set bit so the next iteration advances directly to the next member.
         self.current_word &= self.current_word - 1;
         let base = ((self.word_index - 1) as u64) * 64;
         Some(Id::new(base + bit).expect("set member identity is valid"))

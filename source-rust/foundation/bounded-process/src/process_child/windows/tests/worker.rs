@@ -1,6 +1,5 @@
-// Subprocess test worker entry point (`job_limit_worker`) exercising process
-// fanout, memory commit, aggregate descendant memory commit, and CPU spin under
-// a Windows Job Object.
+// Self-re-exec test worker (`job_limit_worker`) driving process fanout, memory
+// commit, CPU spin, exit-code, and fault workloads inside Windows Job Objects.
 
 use std::hint::black_box;
 use std::time::{Duration, Instant};
@@ -38,6 +37,7 @@ fn wait_for_all(children: &mut [std::process::Child]) -> bool {
 
 #[test]
 fn job_limit_worker() {
+    // No-op when invoked directly by the test runner without a worker mode.
     let Ok(mode) = std::env::var(WORKER_MODE) else {
         return;
     };

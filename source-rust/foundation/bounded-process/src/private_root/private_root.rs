@@ -1,27 +1,27 @@
-/*
-Run a native test executable over a private filesystem created for that invocation
-(wiki/spec/build/testing.md#group-configuration-and-authority).
+// Linux private tmpfs root setup for isolated native test and reviewed-program
+// invocations.
+//
+// On Linux, the kernel supplies the private filesystem: inside the low-RSS
+// trampoline's forked child, we enter a new user and mount namespace, mount an
+// empty tmpfs (`size=64m`, root `0755`) and `chroot` into it, materialize any
+// declared initial directories and files (bind-remounting protected inputs
+// read-only for reviewed programs), hand a `O_PATH` root descriptor back over
+// a Unix datagram socket when declared outputs are requested, drop all
+// capabilities (`SECBIT_*`, `NO_NEW_PRIVS`, bounding set, `capset`), optionally
+// install the classic BPF seccomp allowlist (`program_syscalls::filter`), and
+// execute the pre-opened target binary via `execveat(..., AT_EMPTY_PATH)`.
+// Every step between fork and exec uses raw syscalls on memory prepared here
+// before spawn so `wait4` `ru_maxrss` never inherits the parent's RSS.
 
-On Linux the kernel supplies it: the child enters a new user and mount
-namespace, mounts an empty tmpfs (`size=64m`, root `0755`) and makes it its
-root, installs any declared initial files, then executes the test from a descriptor
-opened beforehand. A private descriptor retains the mount for declared output reads. The test's
-ordinary filesystem calls therefore reach only that tmpfs, which disappears
-with the namespace, and no host path, absolute or relative, is reachable.
+// Scope boundary: this module never falls back to the host filesystem. A host
+// that is not Linux, lacks unprivileged user namespaces, or runs an
+// unsupported seccomp architecture reports `Unsupported` and fails closed.
 
-The child is root only inside its namespace, and gives up every capability
-before it executes the test, so owner permission bits bind it as they bind an
-ordinary user; umask is 022. The interpreter's private namespace
-(`native_provider_runtime::PrivateLinuxFilesystem`) follows the same rules, so
-both engines observe one filesystem behavior.
-
-On Linux, the bounded trampoline executes this setup inside the low-RSS forked
-child right before `execveat` so `wait4` `ru_maxrss` never inherits the parent's
-RSS. Everything between fork and exec uses raw system calls on memory prepared
-before the fork. A host that cannot create the namespace (no unprivileged user
-namespaces, or not Linux) reports the native engine unavailable; it never falls
-back to the host's filesystem.
-*/
+// Provenance: governed by
+// `wiki/spec/build/testing.md#group-configuration-and-authority`. The
+// interpreter's private namespace (`native_provider_runtime::PrivateLinuxFilesystem`)
+// mirrors these same mount, umask (`022`), and capability-drop rules so native
+// and Psi executions observe identical filesystem behavior.
 
 mod observations;
 #[cfg(target_os = "linux")]

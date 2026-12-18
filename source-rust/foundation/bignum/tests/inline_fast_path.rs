@@ -1,3 +1,6 @@
+// Integration tests verifying zero heap allocations on the <=1024-bit inline fast path
+// (via a counting global allocator) plus an ignored throughput comparison harness.
+
 use bignum::{BigInt, BigRational, ExactFloat, IeeeRounding, IntegerBitwiseOperation};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::hint::black_box;
@@ -5,6 +8,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 
+// Serializes allocation-counting regions because `ALLOC_COUNT`/`ALLOC_BYTES` are process-global.
 static TEST_SERIALIZE: Mutex<()> = Mutex::new(());
 
 struct CountingAllocator;

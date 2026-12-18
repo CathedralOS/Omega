@@ -1,4 +1,5 @@
-//! Fixed-width encoding, count fields and versioned wire headers.
+// Fixed-width little-endian encoders, counted-field writers, random-access
+// readers, and 12-byte magic+version header helpers for `wire`.
 
 #[inline]
 pub fn push_encoded<const BYTE_COUNT: usize>(
@@ -102,6 +103,8 @@ pub fn decode_header<E>(
 where
     E: From<crate::cursor::Truncated> + From<crate::cursor::TakeError>,
 {
+    // Check magic before version so a non-matching file reports wrong magic
+    // rather than an arbitrary version mismatch.
     if cursor.take(magic.len())? != magic.as_slice() {
         return Err(wrong_magic());
     }

@@ -1,3 +1,6 @@
+// Known-answer, streaming-split, and SHA-MBLES collision-detection tests for
+// `wire::crypto` (`sha256`, `blake3`, `sha1_checked`).
+
 use super::blake3;
 use super::sha1_checked::Sha1;
 use super::sha256::Sha256;

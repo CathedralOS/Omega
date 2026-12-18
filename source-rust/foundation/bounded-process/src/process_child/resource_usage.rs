@@ -1,19 +1,13 @@
-// Opt-in kernel resource-usage observations (`ProcessResourceUsage`) collected
-// before a child's native process handle closes.
-//
-// On Unix, `try_wait_with_usage` reaps the child via `wait4(..., WNOHANG, ...)`
-// and scales `ru_maxrss` by 1 on macOS (bytes) and 1,024 on Linux/BSD (KiB).
-// On Windows, `windows_usage` queries `GetProcessTimes`,
-// `GetProcessMemoryInfo`, and `QueryProcessCycleTime` on the live process
-// handle before the `WindowsJobChild` drops.
+// Opt-in kernel resource-usage collection (`wait4` on Unix, Win32 process
+// counters on Windows) for `process_child`.
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProcessResourceUsage {
     pub provider: &'static str,
     pub scope: &'static str,
-    pub user_cpu_ns: Option<u64>,
-    pub system_cpu_ns: Option<u64>,
-    pub peak_resident_bytes: Option<u64>,
+    pub user_cpu_ns: Option<u64>,   // Nanoseconds of user-mode CPU time.
+    pub system_cpu_ns: Option<u64>, // Nanoseconds of kernel-mode CPU time.
+    pub peak_resident_bytes: Option<u64>, // Peak RSS (Unix `ru_maxrss`, normalized to bytes) or Windows peak working set.
     pub minor_page_faults: Option<u64>,
     pub major_page_faults: Option<u64>,
     pub total_page_faults: Option<u64>,
@@ -67,6 +61,8 @@ pub(super) fn try_wait_with_usage(
     )))
 }
 
+// @Volatile: the 144-byte `rusage` buffer size is hardcoded in
+// `src/linux_trampoline/main.rs` and `src/process_child/linux_spawn.rs`.
 #[cfg(target_os = "linux")]
 const _: () = assert!(std::mem::size_of::<libc::rusage>() == 144);
 
@@ -86,6 +82,7 @@ pub(super) fn from_rusage(usage: libc::rusage) -> ProcessResourceUsage {
             .checked_mul(1_000_000_000)?
             .checked_add(u64::try_from(time.tv_usec).ok()?.checked_mul(1000)?)
     };
+    // macOS reports `ru_maxrss` in bytes; Linux and BSD report KiB.
     #[cfg(target_os = "macos")]
     let rss_multiplier = 1;
     #[cfg(not(target_os = "macos"))]
@@ -127,6 +124,7 @@ pub(super) fn windows_usage(
     // SAFETY: the child owns a live process handle through completion. Each
     // API receives writable, correctly sized output storage and no aliases.
     if unsafe { GetProcessTimes(process, &mut creation, &mut exit, &mut kernel, &mut user) } != 0 {
+        // Win32 `FILETIME` counts 100-nanosecond intervals.
         let ns = |time: FILETIME| {
             ((u64::from(time.dwHighDateTime) << 32) | u64::from(time.dwLowDateTime))
                 .checked_mul(100)

@@ -1,6 +1,5 @@
-// Private per-invocation scratch directory (`TemporaryDirectory`) under the
-// host temporary root, named `omega-<purpose>-<pid>-<seq>` so kept or
-// interrupted directories are attributable to the operation that created them.
+// Private per-invocation scratch directories (`TemporaryDirectory`) under the
+// host temporary root for `filesystem`, named `omega-<purpose>-<pid>-<seq>`.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -25,12 +24,13 @@ fn push_u64_decimal(output: &mut String, mut value: u64) {
 
 pub struct TemporaryDirectory {
     path: PathBuf,
-    keep: bool,
+    keep: bool, // When true, `Drop` leaves the directory on disk for post-mortem inspection.
 }
 
 impl TemporaryDirectory {
     pub fn create(purpose: &str, keep: bool) -> io::Result<Self> {
         let directory_builder = &mut std::fs::DirBuilder::new();
+        // Restrict scratch directories to the owning user on Unix.
         #[cfg(unix)]
         std::os::unix::fs::DirBuilderExt::mode(directory_builder, 0o700);
         let temporary_root = std::env::temp_dir();
@@ -41,6 +41,8 @@ impl TemporaryDirectory {
         push_u64_decimal(&mut candidate_name, u64::from(std::process::id()));
         candidate_name.push('-');
         let prefix_length = candidate_name.len();
+        // Advance the sequence counter on `AlreadyExists` so leftover kept
+        // directories from an earlier process that reused this PID do not fail creation.
         loop {
             let candidate_sequence = NEXT_DIRECTORY.fetch_add(1, Ordering::Relaxed);
             candidate_name.truncate(prefix_length);

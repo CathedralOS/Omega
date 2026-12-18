@@ -1,4 +1,5 @@
-//! Slice-like logical row views and iterators over a `RootedArena`.
+// Slice-like read-only logical row views (`RootRows`) and iterators
+// (`RootRowsIter`) for the `rooted` module.
 
 use std::fmt;
 use std::ops::{Index, Range};
@@ -6,10 +7,10 @@ use std::ops::{Index, Range};
 use super::{HandleSpan, RootedArena};
 
 pub struct RootRows<'arena, T> {
-    source: RowSource<'arena, T>,
+    source: RowSource<'arena, T>, // Either a pre-validated span in a `RootedArena` or a borrowed `&[T]`.
 }
 enum RowSource<'arena, T> {
-    Retained(&'arena RootedArena<T>, HandleSpan<T>),
+    Retained(&'arena RootedArena<T>, HandleSpan<T>), // Span already validated by `RootedArena::span`.
     Slice(&'arena [T]),
 }
 impl<T> Copy for RowSource<'_, T> {}
@@ -170,6 +171,9 @@ impl<'arena, T> RootRows<'arena, T> {
             if std::ptr::eq(left_arena, right_arena) && left_start_slot == right_start_slot {
                 return true;
             }
+            // When both spans start at the same slot and one arena's batches
+            // cover the other's prefix, identical `Arc` association pages are
+            // guaranteed to resolve to identical records and can be skipped whole.
             if left_start_slot == right_start_slot
                 && (left_arena.batches_prefix_covers(right_arena)
                     || right_arena.batches_prefix_covers(left_arena))
@@ -241,7 +245,7 @@ impl<T> Index<usize> for RootRows<'_, T> {
 }
 pub struct RootRowsIter<'arena, T> {
     rows: RootRows<'arena, T>,
-    row_indexes: Range<usize>,
+    row_indexes: Range<usize>, // Remaining 0-based logical offsets within `rows`.
 }
 impl<'arena, T> Iterator for RootRowsIter<'arena, T> {
     type Item = &'arena T;

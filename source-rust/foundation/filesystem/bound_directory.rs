@@ -1,4 +1,5 @@
-//! File operations rooted at a directory handle issued by the caller.
+// Handle-anchored directory operations (`BoundDirectory`) for `filesystem`,
+// walking relative paths component-by-component without following symlinks.
 
 use crate::capability::ambient_authority;
 use crate::capability::fs::{Dir, File as CapabilityFile, FollowSymlinks, OpenOptions};
@@ -35,10 +36,11 @@ impl BoundParentDir<'_> {
 
 #[derive(Debug, Clone)]
 pub struct BoundDirectory {
-    dir: Arc<Dir>,
-    host_root: Arc<PathBuf>,
+    dir: Arc<Dir>, // Retained directory handle; immune to host-side renames after bind.
+    host_root: Arc<PathBuf>, // Canonical host path at bind time; used to verify `resolve_regular_file_path` stays inside the grant.
 }
 
+// Equality compares grant identity (the shared directory handle), not path spelling.
 impl PartialEq for BoundDirectory {
     fn eq(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.dir, &other.dir)
@@ -148,6 +150,8 @@ impl BoundDirectory {
                 "Build directory reads require a regular file",
             ));
         }
+        // `nonblock(true)` prevents hanging if a FIFO is raced into place
+        // between `symlink_metadata` and `open_with`, before the post-open `is_file` check.
         let mut options = OpenOptions::new();
         options.read(true).follow(FollowSymlinks::No).nonblock(true);
         let file = directory.open_with(name, &options)?;
@@ -173,6 +177,8 @@ impl BoundDirectory {
                 "resolved host path escapes bound directory",
             ));
         }
+        // Reopen the canonical host path and compare OS file identities so a
+        // host-side rename after `bind()` cannot silently redirect the returned path.
         let reopened = std::fs::File::open(&canonical)?;
         if crate::filesystem_handle_identity(&file)?
             != crate::filesystem_handle_identity(&reopened)?
@@ -194,6 +200,8 @@ impl BoundDirectory {
             Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
             _ => {}
         }
+        // Open without `O_TRUNC` and verify `is_file()` on the opened handle
+        // before calling `set_len(0)` so a raced non-regular target cannot be truncated.
         let mut options = OpenOptions::new();
         options
             .write(true)

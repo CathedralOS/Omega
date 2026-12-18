@@ -1,11 +1,10 @@
-//! Canonical finite sets over ordered caller-owned identities.
-//!
-//! Backed by a sorted, deduplicated contiguous `Vec<Id>` so empty sets perform
-//! zero heap allocation, unions and subset checks run as O(n + m) linear
-//! merges, and equality reduces to a flat slice comparison.
+// Canonical finite sets over ordered caller-owned identities, stored as a
+// sorted, deduplicated `Vec<Id>` so empty sets allocate nothing and unions or
+// subset checks run as linear merges.
 
 use std::cmp::Ordering;
 
+// Always strictly ascending (sorted and deduplicated).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NormalizedIdentitySet<Id>(Vec<Id>);
 
@@ -37,6 +36,8 @@ impl<Id: Copy + Ord> NormalizedIdentitySet<Id> {
         &self.0
     }
 
+    // Check both endpoints first to reject out-of-range queries and hit
+    // boundary elements before binary-searching the interior.
     #[inline]
     pub fn contains_id(&self, identity: Id) -> bool {
         let Some(&first) = self.0.first() else {
@@ -60,6 +61,7 @@ impl<Id: Copy + Ord> NormalizedIdentitySet<Id> {
         }
     }
 
+    // Scan once before sorting so already-ordered inputs skip `sort_unstable`.
     pub fn from_normalized_identities(identities: impl IntoIterator<Item = Id>) -> Self {
         let mut items: Vec<Id> = identities.into_iter().collect();
         if items.len() > 1 {

@@ -1,5 +1,5 @@
 // Declarative `Display` and `std::error::Error` macros (`invalid_error_display!`,
-// `fixed_error_display!`) for leaf validation and decode error types.
+// `fixed_error_display!`) for leaf validation and decode error types in `wire`.
 
 #[macro_export]
 macro_rules! invalid_error_display {

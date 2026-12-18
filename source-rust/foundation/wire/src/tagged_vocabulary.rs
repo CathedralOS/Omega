@@ -1,9 +1,10 @@
-// Closed wire-tagged enum macros (`tagged_vocabulary!`, `tag_from_all!`).
+// Closed `#[repr(u8)]` wire-tagged enum macros (`tagged_vocabulary!`,
+// `tag_from_all!`) that keep variant declarations, `ALL`, and `from_tag` in sync.
 //
-// `tagged_vocabulary!` declares a `#[repr(u8)]` enum alongside its canonical
-// declaration-order `ALL` array (and optional `name(self) -> &'static str`
-// projection) from one variant list so `ALL` can never omit a declared variant.
-// `tag_from_all!` generates `from_tag(u8)` by scanning `Self::ALL`.
+// We take `$variant_count` explicitly so the array length in `pub const ALL:
+// [Self; $variant_count]` fails to compile if a variant is added or dropped
+// without updating the count. `tag_from_all!` scans `Self::ALL` linearly so
+// decoding cannot drift from the declared tags.
 
 #[macro_export]
 macro_rules! tagged_vocabulary {

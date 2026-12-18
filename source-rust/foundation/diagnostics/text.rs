@@ -1,4 +1,5 @@
-//! Text forms used by subsystem errors and callers that display individual diagnostics.
+// Plain and bounded/escaped text renderers for diagnostics, plus Windows verbatim path stripping.
+
 use crate::{Diagnostic, DiagnosticSeverity};
 use std::borrow::Cow;
 use std::fmt;
@@ -22,6 +23,7 @@ pub fn display_diagnostic_path(path: &Path) -> Cow<'_, str> {
         }
         Cow::Owned(mut text) => {
             if text.starts_with(r"\\?\UNC\") {
+                // Drop `?\UNC\` so `\\?\UNC\server\share` becomes `\\server\share`.
                 text.drain(2..8);
             } else if text.starts_with(r"\\?\") {
                 text.drain(..4);
@@ -60,6 +62,8 @@ pub fn write_full_diagnostic(
     write_diagnostic(formatter, diagnostic, diagnostic.message.len())
 }
 
+// Flush maximal runs of printable unescaped ASCII in one `write_str` call and escape
+// control/non-ASCII bytes so terminal reports stay single-line and free of raw control sequences.
 fn write_escaped_literal_bytes(formatter: &mut impl fmt::Write, bytes: &[u8]) -> fmt::Result {
     const HEX: &[u8; 16] = b"0123456789abcdef";
     let mut plain_run_start_offset = 0usize;

@@ -1,13 +1,5 @@
-// Exclusive OS lock guard (`RecordFileLock`) for persistent record files
-// beneath a `RecordFileRoot`.
-//
-// `try_lock` opens or creates the lock file without truncation or symlink
-// following, verifies that the open descriptor and directory entry share the
-// same regular-file identity both before and after acquiring the non-blocking
-// OS lock, and returns `Ok(None)` on contention (`TryLockError::WouldBlock`).
-// `Drop` explicitly calls `file.unlock()` before closing the descriptor because
-// a concurrent child spawn could briefly inherit the open file description
-// prior to `CLOEXEC` and otherwise delay lock release.
+// Exclusive non-blocking OS lock guard (`RecordFileLock`) for persistent
+// record files beneath a `RecordFileRoot`.
 
 use super::{
     CapabilityDirectory, OsString, Path, PathBuf, RecordFileError, RecordFileRoot, io_at, io_error,
@@ -17,7 +9,7 @@ use crate::lock_file::open_or_create_lock_file;
 use std::fs::{File, TryLockError};
 
 pub struct RecordFileLock {
-    directory: CapabilityDirectory,
+    directory: CapabilityDirectory, // Cloned directory handle so `verify_current` outlives the originating `RecordFileRoot` borrow.
     file: File,
     file_name: OsString,
     display_path: PathBuf,
@@ -48,6 +40,8 @@ impl RecordFileRoot {
             file_name: file_name.to_os_string(),
             display_path,
         };
+        // Re-verify regular-file identity both before and after acquiring the
+        // lock so we never hold a lock on an unlinked or replaced inode.
         guard.verify_current()?;
         match guard.file.try_lock() {
             Ok(()) => {
@@ -75,6 +69,9 @@ impl RecordFileLock {
 
 impl Drop for RecordFileLock {
     fn drop(&mut self) {
+        // Explicitly unlock before closing the descriptor because a concurrent
+        // child spawn can briefly inherit the open file description prior to
+        // `CLOEXEC` and otherwise delay lock release.
         let _ = self.file.unlock();
     }
 }

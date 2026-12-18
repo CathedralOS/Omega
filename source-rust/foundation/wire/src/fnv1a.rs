@@ -1,4 +1,5 @@
-//! Incremental FNV-1a over caller-supplied bytes and field framing.
+// Incremental 64-bit FNV-1a non-cryptographic hasher with framed and
+// terminator-delimited field helpers for `wire`.
 
 #[derive(Clone, Copy)]
 pub struct Fnv1a(u64);
@@ -72,6 +73,7 @@ impl Fnv1a {
         self.bytes(value.as_bytes());
     }
 
+    // Widen to `u64` so 32-bit and 64-bit hosts hash identical lengths to the same digest.
     #[inline]
     pub fn usize(&mut self, value: usize) {
         self.u64(value as u64);
@@ -82,6 +84,8 @@ impl Fnv1a {
         self.0
     }
 
+    // Remaps an accidental zero digest so callers that reserve `0` as an empty
+    // or unhashed sentinel never collide with a valid hash.
     #[inline]
     pub const fn finish_or(self, fallback: u64) -> u64 {
         if self.0 == 0 { fallback } else { self.0 }

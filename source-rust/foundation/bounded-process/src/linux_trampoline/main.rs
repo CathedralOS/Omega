@@ -1,18 +1,35 @@
-// Tiny standalone Linux spawn trampoline compiled by `build.rs`.
+// Standalone Linux spawn trampoline compiled by `build.rs` and embedded into
+// `bounded-process` via `include_bytes!`.
 //
-// Why this exists:
-// On Linux, `fork()`+`execve()` and even `posix_spawn` (`CLONE_VM | CLONE_VFORK`
-// -> `execve`) copy the parent's `mm->hiwater_rss` into `signal->maxrss` during
-// `exec_mmap`. When a large parent (such as `omega` at 650+ MiB RSS) spawns a
-// bounded child, `wait4` `ru_maxrss` reports the parent's RSS instead of the
-// child's.
-//
-// `bounded-process` spawns this tiny (~2 MiB RSS) helper via `posix_spawn`,
-// sends the launch specification and retained/private-root descriptors over
-// control socket fd 3, and lets this helper `fork()` the target child, apply
-// `setpgid` / descriptors / `umask` / `setrlimit` / `chdir` / `private_root`,
-// `execve` the target, reap it via `wait4`, and return its exit status and
-// `rusage` back to the parent.
+// `process_child::linux_spawn` launches this binary via `posix_spawn` from a
+// sealed `memfd` with the target child's stdio on fds `0..=2` and a Unix
+// control socket on fd `3` (`CTRL_FD`). We read the binary launch request and
+// `SCM_RIGHTS` descriptors from `CTRL_FD`, pre-allocate every buffer before
+// calling `fork()`, and in the forked child call `setpgid(0, 0)`, relocate and
+// restore retained descriptors while marking everything else `CLOEXEC`, apply
+// `umask`, `setrlimit`, `chdir`, and optional `private_root` setup, and then
+// `execve` (or `execveat`) the target. The trampoline parent immediately
+// redirects its own `0..=2` to `/dev/null` so pipe EOF belongs solely to the
+// target process group, reports startup errors or the target PID over
+// `CTRL_FD`, and waits on both a `SIGCHLD` self-pipe and `CTRL_FD` hangup via
+// `poll`. When the target exits, we reap it with `wait4` and send its raw exit
+// status and 144-byte `rusage` back; if the parent drops `CTRL_FD` or dies
+// first, we `killpg(target_pid, SIGKILL)` and reap the group ourselves.
+
+// Why route Linux spawns through a separate trampoline binary instead of
+// calling `fork()`+`execve()` or `posix_spawn` directly from the parent?
+// On Linux, both `fork()`+`execve()` and `posix_spawn` (`CLONE_VM |
+// CLONE_VFORK` -> `execve`) copy the parent's `mm->hiwater_rss` into
+// `signal->maxrss` during `exec_mmap`. When a large parent (such as `omega` at
+// 650+ MiB RSS) spawns a bounded child, `wait4` `ru_maxrss` reports the
+// parent's high-water mark instead of the child's. Because this helper has its
+// own ~2 MiB address space before it forks the target, the child's `ru_maxrss`
+// reflects the child rather than the parent.
+
+// Provenance: built by `build.rs` with `opt-level=z`, `strip=symbols`,
+// `panic=abort`, and `debuginfo=0`; wire protocol peer is
+// `src/process_child/linux_spawn.rs` and `rusage` decoder is
+// `src/process_child/resource_usage.rs`.
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
@@ -20,6 +37,9 @@ use std::ffi::{CString, c_char, c_int, c_long, c_uint, c_ulong, c_void};
 use std::io::{self, Read};
 use std::sync::atomic::{AtomicI32, Ordering};
 
+// @Volatile: wire protocol constants (`MAGIC`, `CTRL_FD`, `FLAG_*`,
+// `PURPOSE_*`) and the 144-byte `rusage` completion frame must stay in sync
+// with `src/process_child/linux_spawn.rs` and `src/process_child/resource_usage.rs`.
 const MAGIC: u32 = 0x4F4D_4250; // "OMBP"
 const CTRL_FD: c_int = 3;
 
@@ -314,14 +334,14 @@ struct PrivateRootSpec {
     purpose: u8,
     o_tmpfile_flags: c_int,
     o_path_dir_flags: c_int,
-    image_fd: c_int,
-    sender_fd: c_int,
+    image_fd: c_int, // Pre-opened executable fd passed via `SCM_RIGHTS` for `execveat`.
+    sender_fd: c_int, // Unix datagram socket for root-fd handoff, or `-1` if no outputs are declared.
     mount_point: CString,
     uid_map: CString,
     gid_map: CString,
     directories: Vec<CString>,
     files: Vec<PrivateFile>,
-    seccomp_filter: Vec<u64>,
+    seccomp_filter: Vec<u64>, // Raw 8-byte `sock_filter` instructions; empty for `PURPOSE_NATIVE_TEST`.
 }
 
 struct LaunchRequest {
@@ -806,6 +826,9 @@ unsafe fn enter_private_root(
             close(output);
         }
 
+        // Lock all five SECBIT_* bits (NOROOT, NOROOT_LOCKED, NO_SETUID_FIXUP,
+        // NO_SETUID_FIXUP_LOCKED, KEEP_CAPS_LOCKED) before dropping capabilities
+        // so UID 0 inside the user namespace cannot regain root privileges.
         let securebits: c_ulong = (1 << 0) | (1 << 1) | (1 << 2) | (1 << 3) | (1 << 5);
         check!(prctl(PR_SET_SECUREBITS, securebits, 0, 0, 0));
         check!(prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0));

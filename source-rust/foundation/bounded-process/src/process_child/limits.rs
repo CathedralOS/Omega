@@ -1,7 +1,4 @@
-// Configures Unix `setrlimit` ceilings (`Core = 0`, `Cpu`, `As` on Linux,
-// `Fsize`, `Nofile`), intersecting each requested ceiling with the parent's
-// inherited soft/hard `Rlimit` so a child never loosens an already-stricter
-// host limit.
+// Unix `setrlimit` ceiling calculation and `pre_exec` installation for bounded children.
 
 #[cfg(not(target_os = "linux"))]
 use std::io;
@@ -68,6 +65,9 @@ fn set_limit(resource: rustix::process::Resource, value: u64) -> io::Result<()> 
     rustix::process::setrlimit(resource, limit).map_err(io::Error::from)
 }
 
+// Intersect both hard and soft limits with the parent's inherited `Rlimit` so
+// a child never attempts to raise a hard limit (which fails with `EPERM`) and
+// never loosens an already-stricter host ceiling.
 #[cfg(unix)]
 pub(crate) fn intersect_limit(
     inherited: rustix::process::Rlimit,

@@ -1,25 +1,34 @@
-/*
-Bounded, symlink-safe record persistence under retained directory custody
-(`RecordFileRoot`, `RootRecordRead`, `RecordFileLimits`, `RecordFileError`).
+// Bounded, symlink-safe record persistence under retained directory custody
+// (`RecordFileRoot`, `RootRecordRead`, `RecordFileLimits`, `RecordFileError`).
+//
+// We restrict record operations to single-component relative filenames beneath
+// an open `CapabilityDirectory`, refusing symlinks and non-regular files on
+// every read, creation, replacement, and removal. Every read or staged write
+// verifies that the open file handle and the directory pathname still denote
+// the same regular-file identity (`dev`/`ino` on Unix,
+// `volume_serial_number`/`file_index` on Windows) and replays the exact
+// expected bytes before and after publication.
+//
+// Publication modes:
+// - `write_new` / `write_new_in`: stages and fsyncs a temporary record, links
+//   it into place with `hard_link` so an occupied destination fails with
+//   `DestinationExists`, unlinks the stage, syncs the parent directories, and
+//   re-verifies identity.
+// - `replace_existing` and `RootRecordRead::replace` / `replace_in`: stages and
+//   fsyncs replacement bytes, verifies the observed record is still current,
+//   atomically renames the stage over the destination, syncs directories, and
+//   replays the open stage handle. Post-publication verification failures
+//   return `PublishedButUnconfirmed` so callers know the mutation already happened.
+//
+// Submodules:
+// - `lock`: exclusive non-blocking OS lock guard (`RecordFileLock`).
+// - `output`: digest-checked replacement (`publish_output`) for large outputs.
+// - `stage`: exclusive stage creation (`PendingCapabilityRecord`) and atomic rename.
 
-We restrict record operations to single-component relative filenames beneath an
-open `CapabilityDirectory`, refusing symlinks and non-regular files on every
-read, creation, replacement, and removal. Every read or staged write verifies
-that the open file handle and the directory pathname still denote the same
-regular file identity (`dev`/`ino` on Unix, `volume_serial_number`/`file_index`
-on Windows) and replays the exact expected bytes before and after publication.
-
-Publication modes:
-- `write_new` / `write_new_in`: stages and fsyncs a temporary record, links it
-  into place with `hard_link` so an occupied destination fails with
-  `DestinationExists`, unlinks the stage, syncs the parent directories, and
-  re-verifies identity.
-- `replace_existing` and `RootRecordRead::replace` / `replace_in`: stages and
-  fsyncs replacement bytes, verifies the observed record is still current,
-  atomically renames the stage over the destination, syncs directories, and
-  replays the open stage handle. Post-publication verification failures return
-  `PublishedButUnconfirmed` so callers know the mutation has already occurred.
-*/
+// Scope boundary: operates only on single-component filenames directly inside
+// one `RecordFileRoot` (no subdirectory traversal or multi-file transactions).
+// Identity comparison fails closed (`false`) on platforms other than Unix and
+// Windows.
 
 use crate::capability::ambient_authority;
 use crate::capability::fs::{
@@ -56,8 +65,8 @@ pub enum RecordFileError {
 
 #[derive(Debug)]
 pub struct RecordFileRoot {
-    display_path: PathBuf,
-    directory: CapabilityDirectory,
+    display_path: PathBuf, // Host path used only for diagnostics; never reopened by operations.
+    directory: CapabilityDirectory, // Retained directory handle anchoring all single-component operations.
 }
 
 impl RecordFileRoot {
@@ -247,8 +256,8 @@ fn synchronize_directory(
 
 pub struct RootRecordRead<'root> {
     bytes: Vec<u8>,
-    permissions: Permissions,
-    file: CapabilityFile,
+    permissions: Permissions, // Captured at read time so `replace` / `replace_in` preserves file mode.
+    file: CapabilityFile, // Kept open so `verify_current` can replay bytes and re-check OS identity.
     root: &'root RecordFileRoot,
     file_name: OsString,
     display_path: PathBuf,
@@ -339,6 +348,7 @@ fn verify_regular_identity(
     Ok(())
 }
 
+// @Cleanup: duplicates `capability::fs::Metadata::same_identity`.
 #[cfg(unix)]
 fn same_capability_file_identity(left: &Metadata, right: &Metadata) -> bool {
     left.dev() == right.dev() && left.ino() == right.ino()

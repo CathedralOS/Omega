@@ -1,3 +1,5 @@
+// Encodes bounded compiler records with `Arc` deduplication, external-value references, and canonical interner renumbering.
+
 use crate::{Record, RecordError, RecordLimits};
 use std::any::TypeId;
 use std::borrow::Cow;
@@ -13,6 +15,8 @@ fn empty_shared_key() -> SharedValueKey {
     (TypeId::of::<()>(), 0, 0)
 }
 
+// FxHash-style rotate-xor-multiply mixer; table keys are local pointers and
+// `TypeId`s rather than untrusted inputs.
 struct SharedKeyHasher(u64);
 
 impl SharedKeyHasher {
@@ -137,6 +141,7 @@ impl SharedValues {
             }
             Self::Inline { .. } => unreachable!("fresh writer always fits external entry inline"),
             Self::Table { slots, len } => {
+                // Keep load factor <= 70% without division or floating point.
                 if (*len + 1) * 10 > slots.len() * 7 {
                     Self::grow_table(slots);
                 }
@@ -163,12 +168,10 @@ impl SharedValues {
     }
 }
 
-/*
-    We reserve shared object 1 for `external` and write only references to
-    it. An invocation can then supply its own source map without changing
-    the encoded graph. A second allocation of the same shared type is an
-    error because the reader supplies exactly one object of that type.
-*/
+// We reserve shared object 1 for `external` and write only references to it.
+// An invocation can then supply its own source map without changing the
+// encoded graph. A second allocation of the same shared type is an error
+// because the reader supplies exactly one object of that type.
 pub fn encode_beside<T: Record, External: 'static>(
     value: &T,
     external: &std::sync::Arc<External>,
@@ -177,10 +180,8 @@ pub fn encode_beside<T: Record, External: 'static>(
     encode_beside_with(value, external, limits, |_| {})
 }
 
-/*
-    `encode_beside`, after `configure` prepares the writer, which is how an
-    owner installs a `renumber`ing before any of its numbers are written.
-*/
+// `encode_beside`, after `configure` prepares the writer (for example, to
+// install a renumbering before any interned numbers are written).
 pub fn encode_beside_with<T: Record, External: 'static>(
     value: &T,
     external: &std::sync::Arc<External>,
@@ -198,9 +199,7 @@ pub fn encode_beside_with<T: Record, External: 'static>(
     Ok(writer.finish())
 }
 
-/*
-    `encode`, after `configure` prepares the writer; see `encode_beside_with`.
-*/
+// `encode`, after `configure` prepares the writer; see `encode_beside_with`.
 pub fn encode_with<T: Record>(
     value: &T,
     limits: RecordLimits,
@@ -215,33 +214,31 @@ pub fn encode_with<T: Record>(
 pub struct RecordWriter {
     bytes: Vec<u8>,
     limits: RecordLimits,
-    remaining_elements: usize,
-    remaining_depth: usize,
-    shared_values: SharedValues,
+    remaining_elements: usize, // Remaining budget across sequences and shared object definitions.
+    remaining_depth: usize,    // Decremented on entering `record(...)` and restored on exit.
+    shared_values: SharedValues, // Maps `(TypeId, pointer, length)` to 1-based shared identity.
     external: Option<(TypeId, usize)>, // The one value of its type the reader supplies instead of the bytes.
-    renumberings: Vec<Renumbering>,
+    renumberings: Vec<Renumbering>,    // Active per-type canonical slot remappings.
 }
 
-/*
-    The numbers one interning table hands out, written by their place in a
-    canonical order instead of the order they were minted in.
-
-    A table shared by parallel checking passes mints a number for a text the
-    first time any thread asks for it, so the same program gets different
-    numbers from one run to the next. Written as minted, equal programs gave
-    different bytes and a key over them never matched again. The table's
-    owner installs its canonical order (`renumber`) before writing, writes its
-    own texts in that order, and writes every number through `renumbered`.
-    The numbers then depend only on the table's texts; a reader rebuilds the
-    table in that order and needs no change. `owner` names the one table the
-    numbering belongs to, so a second table of the same kind in one record is
-    refused rather than written under another table's numbering.
-*/
+// The numbers one interning table hands out, written by their place in a
+// canonical order instead of the order they were minted in.
+//
+// A table shared by parallel checking passes mints a number for a text the
+// first time any thread asks for it, so the same program gets different
+// numbers from one run to the next. Written as minted, equal programs gave
+// different bytes and a key over them never matched again. The table's owner
+// installs its canonical order (`renumber`) before writing, writes its own
+// texts in that order, and writes every number through `renumbered`. The
+// numbers then depend only on the table's texts; a reader rebuilds the table
+// in that order and needs no change. `owner` names the one table the numbering
+// belongs to, so a second table of the same kind in one record is refused
+// rather than written under another table's numbering.
 #[derive(Clone)]
 pub struct Renumbering {
     value_type: TypeId,
-    owner: usize,
-    numbers: std::sync::Arc<[u32]>,
+    owner: usize, // Address of the owning interning table, used to reject a second table of the same type.
+    numbers: std::sync::Arc<[u32]>, // Indexed by minted slot -> canonical number to write.
 }
 
 impl RecordWriter {
@@ -257,11 +254,9 @@ impl RecordWriter {
         }
     }
 
-    /*
-        A writer for one value's bytes on their own, such as a key whose
-        encoding orders a collection. It writes numbers under this writer's
-        renumberings, so the order it gives is the order of what is written.
-    */
+    // A writer for one value's bytes on their own, such as a key whose
+    // encoding orders a collection. It writes numbers under this writer's
+    // renumberings, so the order it gives matches what is written.
     pub fn scratch(&self) -> Self {
         let mut scratch = Self::new(self.limits);
         scratch.renumberings = self.renumberings.clone();
@@ -280,10 +275,8 @@ impl RecordWriter {
         &self.bytes
     }
 
-    /*
-        Writes every number of `T` that `owner` minted as `numbers[slot]`; see
-        `Renumbering`. The last installation for `T` wins.
-    */
+    // Writes every number of `T` that `owner` minted as `numbers[slot]`; see
+    // `Renumbering`. The last installation for `T` wins.
     pub fn renumber<T: ?Sized + 'static>(
         &mut self,
         owner: *const (),
@@ -306,10 +299,8 @@ impl RecordWriter {
         });
     }
 
-    /*
-        Removes the renumbering of `T`, for a value that writes its own
-        numbers under another table and then `restore_renumbering`s this one.
-    */
+    // Removes the renumbering of `T`, for a value that writes its own numbers
+    // under another table and then restores this one via `restore_renumbering`.
     pub fn take_renumbering<T: ?Sized + 'static>(&mut self) -> Option<Renumbering> {
         let position = self
             .renumberings
@@ -318,7 +309,7 @@ impl RecordWriter {
         Some(self.renumberings.swap_remove(position))
     }
 
-    /* Puts back what `take_renumbering::<T>` removed. */
+    // Puts back what `take_renumbering::<T>` removed.
     pub fn restore_renumbering<T: ?Sized + 'static>(&mut self, renumbering: Option<Renumbering>) {
         let value_type = TypeId::of::<T>();
         self.renumberings
@@ -326,7 +317,7 @@ impl RecordWriter {
         self.renumberings.extend(renumbering);
     }
 
-    /* The table whose numbering `T` is written under, if any. */
+    // The table whose numbering `T` is written under, if any.
     #[inline]
     pub fn renumbering_owner<T: ?Sized + 'static>(&self) -> Option<(*const (), &[u32])> {
         if self.renumberings.is_empty() {
@@ -339,11 +330,9 @@ impl RecordWriter {
             .map(|renumbering| (renumbering.owner as *const (), &*renumbering.numbers))
     }
 
-    /*
-        The number to write for `slot` of `T`. A slot the installed numbering
-        does not cover was minted after it was taken, or by another table, and
-        is refused.
-    */
+    // The number to write for `slot` of `T`. A slot the installed numbering
+    // does not cover was minted after it was taken, or by another table, and
+    // is refused.
     #[inline]
     pub fn renumbered<T: ?Sized + 'static>(&self, slot: usize) -> Result<usize, RecordError> {
         if self.renumberings.is_empty() {
@@ -358,8 +347,8 @@ impl RecordWriter {
         }
     }
 
-    /* Whether any numbers are written renumbered; ordered collections then
-    write in the order of their keys' bytes, not of the minted numbers. */
+    // Whether any numbers are written renumbered; ordered collections then
+    // write in the order of their keys' bytes, not of the minted numbers.
     #[inline]
     pub fn is_renumbering(&self) -> bool {
         !self.renumberings.is_empty()
@@ -538,6 +527,7 @@ impl RecordWriter {
                     .ok()
                     .and_then(|value| value.checked_add(1))
                     .ok_or_else(|| make_error("shared object identity overflow"))?;
+                // Keep load factor <= 70% without division or floating point.
                 if (*len + 1) * 10 > slots.len() * 7 {
                     SharedValues::grow_table(slots);
                     SharedValues::insert_into_slots(slots, shared_value_key, new_identity);

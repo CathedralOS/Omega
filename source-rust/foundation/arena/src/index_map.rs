@@ -1,4 +1,5 @@
-//! Hash storage for integer keys, arena handles and tuples of those coordinates.
+// Fast non-cryptographic integer hasher and `HandleKeyMap` alias for internal
+// handle and coordinate keys.
 
 use core::hash::{BuildHasher, Hasher};
 
@@ -8,6 +9,8 @@ const SEED: u64 = 0x51_7c_c1_b7_27_22_0a_95;
 pub struct IndexHasher(u64);
 
 impl IndexHasher {
+    // FxHash-style rotate-xor-multiply mixer; intended for trusted compiler
+    // handles and integer coordinates, not adversarial external keys.
     #[inline]
     fn add(&mut self, value: u64) {
         self.0 = (self.0.rotate_left(5) ^ value).wrapping_mul(SEED);

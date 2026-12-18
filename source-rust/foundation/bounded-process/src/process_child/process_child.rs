@@ -1,28 +1,29 @@
-/*
-Native process-container lifecycle (`BoundedProcessChild`) from spawn through
-container termination, reaping, and completion.
+// Native process-container lifecycle (`BoundedProcessChild`, `ToolCommandChild`)
+// from spawn through container termination, reaping, and completion.
+//
+// We place every spawned child inside an OS process container before any child
+// instruction runs: a sealed `memfd` trampoline + process group on Linux
+// (`linux_spawn::LinuxTrampolineChild`), a direct Unix process group via
+// `process_group(0)` on other Unix targets (`UnixGroupChild`), or a
+// suspended-start Windows Job Object (`windows::WindowsJobChild`). `finish`
+// refuses to return a `BoundedProcessCompletion` until both `terminate`
+// (`container_closed == true`) and `try_wait` (`status.is_some()`) have
+// succeeded; dropping an unfinished `BoundedProcessChild` kills and reaps the
+// container as a fallback. `ToolCommandChild` reuses the same native owner for
+// trusted build tools without runtime resource caps, exposing primary exit
+// separately so tool wrappers can tear down lingering workers before `finish`.
 
-We place every spawned child inside an OS process container before any child
-instruction runs (a Unix process group via `process_group(0)` / `setpgid(0, 0)`
-or a suspended-start Windows Job Object via `windows::WindowsJobChild`). On
-Linux, `BoundedProcessChild::spawn` routes through a lightweight sealed `memfd`
-spawn trampoline so `wait4` `ru_maxrss` measures the child's own RSS rather than
-inheriting the parent's `mm->hiwater_rss`. `finish` refuses to return a
-`BoundedProcessCompletion` until both `terminate` (`container_closed == true`)
-and `try_wait` (`status.is_some()`) have succeeded; dropping an unfinished
-`BoundedProcessChild` kills and reaps the container as a fallback.
-
-Why does `terminate` reap and retry once when `kill_group` returns POSIX `EPERM`
-(`group_signal_refused`)?
-- POSIX `ESRCH` (errno 3) alone proves that no process group exists
-  (`native_container_already_absent`).
-- On macOS, `killpg` returns `EPERM` (errno 1) instead of `ESRCH` when every
-  remaining member of the process group is an unreaped zombie. When the primary
-  child exits before `terminate` is called, reaping it with `self.try_wait()?`
-  and retrying `kill_group()` once either signals any surviving descendants
-  (`Ok(())`), sees an empty group (`ESRCH` -> `Ok(())`), or preserves `EPERM` if
-  a primary is still mid-exit so the caller's cleanup loop can poll and retry.
-*/
+// Why does `terminate` reap and retry once when `kill_group` returns POSIX
+// `EPERM` (`group_signal_refused`)?
+// POSIX `ESRCH` (errno 3) alone proves that no process group exists
+// (`native_container_already_absent`). On macOS, however, `killpg` returns
+// `EPERM` (errno 1) instead of `ESRCH` when every remaining member of the
+// process group is an unreaped zombie. When the primary child exits before
+// `terminate` is called, reaping it with `self.try_wait()?` and retrying
+// `kill_native_container()` once either signals any surviving descendants
+// (`Ok(())`), observes an empty group (`ESRCH` -> `Ok(())`), or preserves
+// `EPERM` if the primary is still mid-exit so the caller's cleanup loop can
+// poll and retry.
 
 mod completion;
 mod resource_usage;
@@ -120,6 +121,7 @@ impl LinuxContainer {
 }
 
 pub struct BoundedProcessChild {
+    // Platform-specific native process container handle.
     #[cfg(target_os = "linux")]
     child: LinuxContainer,
     #[cfg(all(unix, not(target_os = "linux")))]
@@ -128,9 +130,11 @@ pub struct BoundedProcessChild {
     child: windows::WindowsJobChild,
     #[cfg(not(any(unix, windows)))]
     child: std::process::Child,
-    container_closed: bool,
-    status: Option<ExitStatus>,
-    finished: bool,
+
+    // Lifecycle state gating `finish()` and `Drop` fallback cleanup.
+    container_closed: bool, // True only after `terminate()` confirms the container was signalled or already absent.
+    status: Option<ExitStatus>, // Latched on first reap so repeated `try_wait()` calls stay idempotent.
+    finished: bool, // Suppresses fallback kill/wait in `Drop` once `finish()` has consumed the lifecycle.
     observe_resources: bool,
     resource_usage: Option<ProcessResourceUsage>,
 }

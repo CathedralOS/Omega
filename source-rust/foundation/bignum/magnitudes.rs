@@ -1,3 +1,6 @@
+// Stack-first unsigned little-endian limb storage (`Magnitude`, `ScratchLimbs`) and
+// multi-limb arithmetic kernels (including Knuth Algorithm D division) backing `bignum.rs`.
+
 use std::cmp::Ordering;
 use std::hash::{Hash, Hasher};
 use std::ops::{Deref, DerefMut};
@@ -8,6 +11,7 @@ use std::ops::{Deref, DerefMut};
 pub(crate) const INLINE_LIMBS: usize = 16;
 
 const INLINE_DIVISOR_LIMBS: usize = INLINE_LIMBS;
+// Extra limb covers Knuth D1 dividend normalization carry and two's-complement sign extension.
 const INLINE_SCRATCH_LIMBS: usize = INLINE_LIMBS + 1;
 
 /// Canonical little-endian unsigned magnitude with an inline 16-limb (1024-bit)
@@ -18,8 +22,11 @@ const INLINE_SCRATCH_LIMBS: usize = INLINE_LIMBS + 1;
 /// is always stored as `Magnitude::Heap`, with no trailing zero limbs.
 #[derive(Debug, Clone)]
 pub(crate) enum Magnitude {
-    Inline { limbs: [u64; INLINE_LIMBS], len: u8 },
-    Heap(Vec<u64>),
+    Inline {
+        limbs: [u64; INLINE_LIMBS], // Unused trailing slots above `len` stay zeroed.
+        len: u8,                    // Active limb count, always <= INLINE_LIMBS.
+    },
+    Heap(Vec<u64>), // After normalize(), always has len > INLINE_LIMBS and no trailing zeros.
 }
 
 impl Default for Magnitude {
@@ -363,7 +370,7 @@ impl DerefMut for ScratchLimbs {
 }
 
 enum NormalizedDivisor<'a> {
-    Borrowed(&'a [u64]),
+    Borrowed(&'a [u64]), // Already normalized (`shift == 0`), zero copy.
     Inline {
         limbs: [u64; INLINE_DIVISOR_LIMBS],
         len: usize,

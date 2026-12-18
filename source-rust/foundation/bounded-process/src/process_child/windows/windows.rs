@@ -1,11 +1,30 @@
-// Windows Job Object resource limits and process-tree containment
-// (`WindowsJobChild`).
+// Windows Job Object containment and lifecycle management (`WindowsJobChild`).
 //
-// We create and configure an anonymous Job Object + I/O Completion Port, spawn
-// the child with `CREATE_SUSPENDED`, assign the suspended process to the job,
-// and resume its initial threads. `try_wait` only reports completion once the
-// job posts `JOB_OBJECT_MSG_ACTIVE_PROCESS_ZERO` on the completion port,
-// guaranteeing that the entire descendant process tree has exited.
+// We wrap every spawned child process in an anonymous Windows Job Object paired
+// with a single-concurrency I/O Completion Port (`job.rs`). To prevent a newly
+// spawned process from forking descendants or allocating before containment is
+// attached, we spawn with `CREATE_SUSPENDED`, assign the process to the job,
+// and resume its initial threads (`launch.rs`). When `observe_abnormal_exit` is
+// requested, we delegate spawn and resumption to a dedicated debug observer
+// thread (`debug.rs`) because Win32 delivers debug events only to the thread
+// that called `CreateProcess`. During polling, `try_wait` drains all queued
+// completion-port notifications (`GetQueuedCompletionStatus` with timeout `0`),
+// records deduplicated limit breaches, and reports `Some(ExitStatus)` only once
+// both the primary child has exited (`primary_status.is_some()`) and the job
+// has posted `JOB_OBJECT_MSG_ACTIVE_PROCESS_ZERO` (`active_processes_zero`).
+// That dual condition guarantees no descendant process outlives the wait.
+// Dropping `WindowsJobChild` terminates the job, reaps the primary child, and
+// joins the debug observer thread.
+
+// Scope boundary: `spawn_for_tool` intentionally configures only
+// `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` (no memory, CPU, or active-process caps)
+// so build tools inherit the host's resource policy while still guaranteeing
+// process-tree cleanup on drop or kill. `WindowsJobChild` never blocks inside
+// `try_wait`; callers drive their own polling loop and timeout budget.
+
+// Provenance: end-to-end lifecycle and resource-limit tests live in `tests/`
+// (`lifecycle.rs`, `resource_limits.rs`), and suspended-startup cleanup is
+// covered by `startup_tests` at the bottom of this file.
 
 mod debug;
 mod job;
@@ -16,16 +35,6 @@ mod termination;
 
 #[cfg(test)]
 mod tests;
-
-// `WindowsJobChild`: lifecycle owner for a child process and its Windows Job
-// Object.
-//
-// `try_wait` returns `Some(ExitStatus)` only after both the primary child
-// process has exited (`primary_status.is_some()`) and the job's completion port
-// has delivered `JOB_OBJECT_MSG_ACTIVE_PROCESS_ZERO`
-// (`active_processes_zero == true`), guaranteeing no descendant processes
-// outlive the wait. Dropping `WindowsJobChild` terminates the job and reaps
-// the primary process handle.
 
 use std::io;
 use std::os::windows::process::CommandExt;
@@ -54,13 +63,16 @@ use crate::{BoundedProcessLimits, ProcessLimit};
 
 #[derive(Debug)]
 pub(crate) struct WindowsJobChild {
-    child: Child,                       // Primary child process handle.
-    job: KernelHandle, // Compiler-created Windows Job Object owning the process tree.
+    // Owned OS handles.
+    child: Child,                  // Primary child process handle.
+    job: KernelHandle,             // Anonymous Windows Job Object owning the process tree.
     completion_port: KernelHandle, // I/O completion port receiving job notifications.
+
+    // Latched wait and observation state.
     primary_status: Option<ExitStatus>, // Latched exit status of the primary child once reaped.
-    active_processes_zero: bool, // True once `JOB_OBJECT_MSG_ACTIVE_PROCESS_ZERO` arrives.
-    limit_events: Vec<ProcessLimit>,
-    debug_observer: Option<WindowsDebugObserver>,
+    active_processes_zero: bool,        // True once `JOB_OBJECT_MSG_ACTIVE_PROCESS_ZERO` arrives.
+    limit_events: Vec<ProcessLimit>,    // Deduplicated limit breaches seen on the completion port.
+    debug_observer: Option<WindowsDebugObserver>, // Present only when `observe_abnormal_exit` is set.
 }
 
 impl WindowsJobChild {
@@ -144,6 +156,10 @@ impl WindowsJobChild {
     ) -> io::Result<Self> {
         associate_completion_port(&job, &completion_port)?;
 
+        // :SuspendedAssignResume — we spawn with `CREATE_SUSPENDED` so the
+        // child cannot run or fork before it belongs to the job. If assignment
+        // or resumption fails, we must terminate and reap immediately so the
+        // suspended process cannot leak outside the job.
         command.creation_flags(CREATE_SUSPENDED);
         let mut child = command.spawn()?;
 
@@ -214,12 +230,18 @@ impl WindowsJobChild {
 
             if result == FALSE {
                 let error = io::Error::last_os_error();
+                // A 0ms poll on an empty completion port fails with
+                // `WAIT_TIMEOUT` and leaves `overlapped` null; a non-null
+                // `overlapped` would mean a dequeued failed I/O packet instead.
                 if raw_os_error_is(&error, WAIT_TIMEOUT) && overlapped.is_null() {
                     return Ok(());
                 }
                 return Err(error);
             }
 
+            // :CompletionKeyIsJobHandle — we key the completion port with
+            // `job.raw()` when associating it, so any other key indicates a
+            // corrupted or mismatched notification.
             if completion_key != self.job.raw() as usize {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidData,
@@ -251,6 +273,9 @@ fn job_limit_event(message: u32) -> Option<ProcessLimit> {
 
 impl Drop for WindowsJobChild {
     fn drop(&mut self) {
+        // Terminate and reap before joining the debug observer: the observer
+        // loop only exits once the child process terminates, so joining first
+        // would deadlock if the child is still running.
         terminate_and_reap_child(&mut self.child, &self.job);
         let _ = self.join_debug_observer();
     }

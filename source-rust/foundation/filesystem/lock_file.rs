@@ -1,7 +1,11 @@
-// Opens or creates a persistent lock file directly beneath a retained
-// `CapabilityDirectory` without following symlinks or truncating existing
-// content.
-//
+// Capability-relative lock-file creation and reopening for `filesystem`,
+// avoiding symlink following, truncation, and the Darwin APFS `openat` race.
+
+use crate::capability::fs::{
+    Dir as CapabilityDirectory, File as CapabilityFile, FollowSymlinks, OpenOptions,
+};
+use std::{io, path::Path};
+
 // Why split `create_new(true)` from a fallback non-creating `open_with` instead
 // of a single `create(true)` call? On Darwin 24.6 with APFS, when two processes
 // race to create the same filename via `openat` relative to a directory
@@ -12,12 +16,6 @@
 // returns `AlreadyExists`; the second `open_with` (without `O_CREAT` and with
 // `FollowSymlinks::No`) then opens the winner's regular file or rejects a
 // symlink at that name.
-
-use crate::capability::fs::{
-    Dir as CapabilityDirectory, File as CapabilityFile, FollowSymlinks, OpenOptions,
-};
-use std::{io, path::Path};
-
 pub fn open_or_create_lock_file(
     directory: &CapabilityDirectory,
     name: impl AsRef<Path>,

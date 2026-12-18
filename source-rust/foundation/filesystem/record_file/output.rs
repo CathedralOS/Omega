@@ -1,5 +1,5 @@
-//! Replace a caller-selected output while keeping the old file intact until
-//! the staged bytes are verified. The caller already owns the bytes to write.
+// Digest-checked output replacement (`RecordFileRoot::publish_output`) for
+// `record_file`, keeping any existing file intact until staged bytes verify.
 use super::{
     CapabilityFile, RecordFileError, RecordFileLimits, RecordFileRoot, io_at, single_file_name,
     stage,
@@ -55,6 +55,8 @@ fn digest_file_contents(
 ) -> Result<[u8; 32], RecordFileError> {
     io_at(file.rewind(), path)?;
     let mut hasher = wire::crypto::blake3::Hasher::new();
+    // Read up to `expected_byte_count + 1` bytes so concurrent growth beyond
+    // the observed length is caught without streaming an unbounded file.
     let digested_byte_count = io_at(
         std::io::copy(
             &mut file.take(expected_byte_count.saturating_add(1)),

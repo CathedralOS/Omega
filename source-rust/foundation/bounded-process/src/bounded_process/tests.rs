@@ -1,7 +1,5 @@
-// Unix integration tests for `run_bounded_process`: duplex stdin/stdout/stderr
-// transfer, per-stream and aggregate output overflow rejection, timeout
-// process-group termination, descendant pipe closure, and overflow reporting on
-// an already-exited zombie group.
+// Unix integration tests for `bounded_process`: duplex I/O, capture ceilings,
+// timeout process-group cleanup, Linux trampoline RSS isolation, and descriptor retention.
 
 #![cfg(unix)]
 

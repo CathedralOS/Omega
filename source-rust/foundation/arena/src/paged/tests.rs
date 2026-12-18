@@ -1,3 +1,5 @@
+// Unit tests for `PagedArenaSet`, `OwnedInterner`, and `OwnedTextInterner`.
+
 use std::sync::Arc;
 
 use super::{FIRST_INDEX_WORDS, FIRST_TEXT_PAGE, OwnedInterner, OwnedTextInterner, PagedArenaSet};

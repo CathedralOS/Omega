@@ -1,5 +1,6 @@
-// `record_views!`: generates read-only field accessors (and optional `const fn new`)
-// for encapsulated record structs from a single grouped field list.
+// Declarative accessor macro (`record_views!`) for encapsulated `wire` record
+// structs, generating read-only getters and optional `const fn new` from one
+// grouped field list.
 //
 // Accessor groups:
 // - `copied`: takes `self` by value on a `Copy` record and returns the field by value.

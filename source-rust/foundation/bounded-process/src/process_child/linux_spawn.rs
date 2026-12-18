@@ -1,12 +1,4 @@
-// Linux low-RSS spawn via a sealed `memfd` trampoline helper.
-//
-// On Linux, `fork()`+`execve()` and `posix_spawn` (`CLONE_VM | CLONE_VFORK`)
-// both record the parent's `mm->hiwater_rss` into `signal->maxrss` during
-// `exec_mmap`. To measure the child's own peak RSS without inheriting the
-// parent's high-water mark, we `posix_spawn` a tiny sealed trampoline from a
-// shared `memfd`, pass the launch spec and descriptors over a control socket,
-// and let the trampoline `fork()` the target child, apply limits/descriptors/
-// private-root, `execve` the target, and report `wait4` status and `rusage`.
+// Parent-side launcher and wire client for the sealed `memfd` Linux spawn trampoline.
 
 use crate::private_root::{LinuxPrivateRoot, PrivateFilesystemPurpose};
 use crate::process_child::ProcessResourceUsage;
@@ -23,6 +15,9 @@ use std::os::unix::process::ExitStatusExt;
 use std::process::{ChildStderr, ChildStdin, ChildStdout, ExitStatus};
 use std::sync::OnceLock;
 
+// @Volatile: wire protocol constants and the 152-byte completion frame
+// (`status: i32`, reserved `0i32`, `rusage: [u8; 144]`) must stay in sync with
+// `src/linux_trampoline/main.rs`.
 const MAGIC: u32 = 0x4F4D_4250; // "OMBP"
 const FLAG_CREATE_PRIVATE_FILES: u32 = 1 << 0;
 const FLAG_HAS_CURRENT_DIR: u32 = 1 << 1;
@@ -281,14 +276,14 @@ impl Drop for SpawnAttrGuard {
 }
 
 pub(crate) struct LinuxTrampolineChild {
-    helper_pid: libc::pid_t,
-    target_pid: libc::pid_t,
-    ctrl: Option<UnixStream>,
+    helper_pid: libc::pid_t, // Direct child PID of the trampoline helper process.
+    target_pid: libc::pid_t, // Grandchild PID and process-group leader (`pgid == target_pid`).
+    ctrl: Option<UnixStream>, // Non-blocking control socket; closing it signals the helper to killpg & reap.
     stdin: Option<ChildStdin>,
     stdout: Option<ChildStdout>,
     stderr: Option<ChildStderr>,
-    helper_reaped: bool,
-    completion_buf: [u8; 152],
+    helper_reaped: bool, // Guards `waitpid(helper_pid)` so we never reap the helper twice.
+    completion_buf: [u8; 152], // Incremental read buffer for the 8-byte status header + 144-byte `rusage`.
     completion_len: usize,
     resource_usage: Option<ProcessResourceUsage>,
 }

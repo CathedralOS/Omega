@@ -1,7 +1,5 @@
-//! Windows handle-anchored capability filesystem implementation using native
-//! NT handle-relative `NtCreateFile(RootDirectory = parent)` plus Win32
-//! `GetFileInformationByHandle`, `SetFileInformationByHandle`,
-//! `NtQueryDirectoryFile`, and `DeviceIoControl(FSCTL_GET_REPARSE_POINT)`.
+// Windows handle-relative backend for `capability::fs`, walking components via
+// `NtCreateFile(RootDirectory = parent)` and running leaf NT/Win32 handle calls.
 
 use super::fs::{DirBuilder, FollowSymlinks, OpenOptions, ValidatedPath, validate_relative_path};
 use std::ffi::{OsStr, OsString, c_void};
@@ -14,6 +12,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+// @Volatile: NT/Win32 status codes, access masks, info classes, and `#[repr(C)]`
+// layouts below must stay in sync with `winternl.h`, `ntifs.h`, and `fileapi.h`.
 type NtStatus = i32;
 
 const INVALID_HANDLE_VALUE: RawHandle = -1isize as RawHandle;
@@ -441,6 +441,9 @@ fn set_readonly_on_handle(handle: RawHandle, readonly: bool) -> io::Result<()> {
     Ok(())
 }
 
+// Prefer `FILE_DISPOSITION_INFO_EX` with POSIX semantics so unlinked names
+// disappear immediately even while handles remain open; fall back to legacy
+// `FILE_DISPOSITION_INFO` on filesystems that do not support the Ex class.
 fn delete_handle(handle: RawHandle) -> io::Result<()> {
     let ex = FileDispositionInfoEx {
         flags: FILE_DISPOSITION_DELETE
@@ -534,6 +537,8 @@ pub(super) struct FileTypeInner {
 
 impl FileTypeInner {
     fn from_attributes(attrs: u32) -> Self {
+        // Treat every reparse point as a symlink (not a directory) even when
+        // `FILE_ATTRIBUTE_DIRECTORY` is also set (directory symlinks / junctions).
         let is_symlink = attrs & FILE_ATTRIBUTE_REPARSE_POINT != 0;
         let is_dir = !is_symlink && (attrs & FILE_ATTRIBUTE_DIRECTORY != 0);
         Self { is_dir, is_symlink }
@@ -573,8 +578,8 @@ pub(super) struct MetadataInner {
     len: u64,
     attributes: u32,
     modified: Option<SystemTime>,
-    volume_serial_number: Option<u32>,
-    file_index: Option<u64>,
+    volume_serial_number: Option<u32>, // `None` only when constructed via `from_just_metadata` (causes `same_identity` to fail closed).
+    file_index: Option<u64>,           // `None` only when constructed via `from_just_metadata`.
     number_of_links: Option<u32>,
 }
 
@@ -1229,6 +1234,8 @@ impl DirInner {
                 self.remove_file(Path::new(&name))?;
             }
         }
+        // Reopen this directory handle with an empty relative name and `DELETE`
+        // access so we can unlink the directory itself without scanning its parent.
         let del = nt_create_relative(
             self.handle.as_raw_handle(),
             &[],
@@ -1263,6 +1270,8 @@ impl DirInner {
             FILE_OPEN,
             FILE_OPEN_REPARSE_POINT | FILE_SYNCHRONOUS_IO_NONALERT,
         )?;
+        // Prefer POSIX rename semantics (atomic replace even over open or
+        // read-only targets); fall back to `NT_FILE_RENAME_INFORMATION` if unsupported.
         let posix_flags = FILE_RENAME_REPLACE_IF_EXISTS
             | FILE_RENAME_POSIX_SEMANTICS
             | FILE_RENAME_IGNORE_READONLY_ATTRIBUTE;
@@ -1395,12 +1404,17 @@ impl DirInner {
             .iter()
             .map(|pair| u16::from_le_bytes(*pair))
             .collect();
+        // Strip the NT object-manager `\??\` prefix when present so callers see
+        // a normal Win32/relative link target.
         let trimmed = words
             .strip_prefix(&[b'\\' as u16, b'?' as u16, b'?' as u16, b'\\' as u16])
             .unwrap_or(&words);
         Ok(PathBuf::from(OsString::from_wide(trimmed)))
     }
 
+    // Win32 has no handle-relative symlink creation API, so we resolve the
+    // already-walked parent handle via `GetFinalPathNameByHandleW` right before
+    // creating the link.
     pub(super) fn symlink_file(&self, original: &Path, link: &Path) -> io::Result<()> {
         let (parent, leaf) = match validate_relative_path(link)? {
             ValidatedPath::Dot => return Err(io::Error::from(io::ErrorKind::InvalidInput)),

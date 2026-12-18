@@ -1,64 +1,61 @@
-/*!
-We store compiler graphs between invocations so we can recover them with their
-sharing intact. In a self-contained record, the first visit to an `Arc`
-assigns the next one-based number and writes a definition with its payload.
-Later occurrences carry the same number and a reference tag. The writer uses
-the allocation's address for the local lookup. The reader reserves the numbered
-slot before decoding the payload and fills it once the value is complete. A
-reference must find a filled slot of the expected type, which rules out forward
-references and cycles.
-
-The writer and reader bound record size, element counts, and nesting depth.
-Before reserving a sequence's storage, the reader charges its element count
-times its element size against the allocation budget. Owners of process-local
-generations can register their domain and pair each stored generation with a
-fresh number and its payload. Later references in that domain must use a
-generation the reader has already restored. Without a remapping domain, the
-reader preserves the stored number.
-*/
-
-/*!
-
-The derive writes fields in declaration order and tags enum variants with
-their zero-based position as a `u32`. Reordering fields or variants can change
-the meaning of existing bytes. The source, checking, or realization owner
-matches the producer and input digests and applies current admission rules
-before reusing the decoded candidate. The tests at the end of this file cover
-shared identity, allocation limits, and malformed records.
-*/
-
-/*!
-
-We can drop a graph after encoding it and recover two references to the same
-allocation when we need it again.
-
-```
-use record_storage::{Record, RecordError, RecordLimits, decode, encode};
-use std::sync::Arc;
-
-#[derive(Record)]
-struct Graph {
-    declaration: Arc<str>,
-    reference: Arc<str>,
-}
-
-# fn main() -> Result<(), RecordError> {
-let name: Arc<str> = Arc::from("entry");
-let graph = Graph {
-    declaration: Arc::clone(&name),
-    reference: name,
-};
-let limits = RecordLimits::default();
-let bytes = encode(&graph, limits)?;
-drop(graph);
-
-let restored: Graph = decode(&bytes, limits)?;
-assert_eq!(restored.declaration.as_ref(), "entry");
-assert!(Arc::ptr_eq(&restored.declaration, &restored.reference));
-# Ok(())
-# }
-```
-*/
+//! We store compiler graphs between invocations so we can recover them with
+//! their sharing intact. In a self-contained record, the first visit to an
+//! `Arc` assigns the next one-based number and writes a definition with its
+//! payload. Later occurrences carry the same number and a reference tag. The
+//! writer uses the allocation's address (paired with its `TypeId` and length
+//! for slices) for the local lookup. The reader reserves the numbered slot
+//! before decoding the payload and fills it once the value is complete. A
+//! reference must find a filled slot of the expected type, which rules out
+//! forward references and cycles.
+//!
+//! Both writer and reader bound encoded byte length, element counts, and
+//! nesting depth. Before reserving a sequence's storage, the reader charges its
+//! element count times its element size against the allocation budget. Owners
+//! of process-local generations can register their domain and pair each stored
+//! generation with a fresh number and its payload. Later references in that
+//! domain must use a generation the reader has already restored; without a
+//! remapping domain, the reader preserves the stored number.
+//!
+//! The derive writes struct fields in declaration order and tags enum variants
+//! with their zero-based position as a varint `u32`. Reordering fields or
+//! variants changes the meaning of existing bytes, so this crate does not
+//! attempt schema evolution: the source, checking, or realization owner matches
+//! producer and input digests and applies current admission rules before
+//! reusing any decoded candidate.
+//!
+//! The encoder lives in `writer.rs`, the decoder in `reader.rs`, standard-library
+//! `Record` implementations in `values.rs`, the `#[derive(Record)]` proc-macro
+//! in `derive/derive.rs`, and the unit tests in `tests.rs`.
+//!
+//! We can drop a graph after encoding it and recover two references to the same
+//! allocation when we need it again:
+//!
+//! ```
+//! use record_storage::{Record, RecordError, RecordLimits, decode, encode};
+//! use std::sync::Arc;
+//!
+//! #[derive(Record)]
+//! struct Graph {
+//!     declaration: Arc<str>,
+//!     reference: Arc<str>,
+//! }
+//!
+//! # fn main() -> Result<(), RecordError> {
+//! let name: Arc<str> = Arc::from("entry");
+//! let graph = Graph {
+//!     declaration: Arc::clone(&name),
+//!     reference: name,
+//! };
+//! let limits = RecordLimits::default();
+//! let bytes = encode(&graph, limits)?;
+//! drop(graph);
+//!
+//! let restored: Graph = decode(&bytes, limits)?;
+//! assert_eq!(restored.declaration.as_ref(), "entry");
+//! assert!(Arc::ptr_eq(&restored.declaration, &restored.reference));
+//! # Ok(())
+//! # }
+//! ```
 
 #![forbid(unsafe_code)]
 
@@ -156,10 +153,10 @@ pub fn decode<T: Record>(bytes: &[u8], mut limits: RecordLimits) -> Result<T, Re
 
 #[derive(Clone, Copy)]
 pub struct RecordLimits {
-    pub bytes: usize,
-    pub allocation: usize,
-    pub elements: usize,
-    pub depth: usize,
+    pub bytes: usize,      // Max encoded record size in bytes.
+    pub allocation: usize, // Max decoded heap bytes charged before allocating.
+    pub elements: usize,   // Max total sequence elements, shared objects, and remapped generations.
+    pub depth: usize,      // Max nested `record(...)` calls on both write and read.
 }
 
 impl Default for RecordLimits {
@@ -175,7 +172,7 @@ impl Default for RecordLimits {
 
 #[derive(Debug)]
 pub struct RecordError {
-    pub position: usize,
+    pub position: usize, // Byte offset in the encoded stream where encoding or decoding failed.
     pub reason: Cow<'static, str>,
 }
 

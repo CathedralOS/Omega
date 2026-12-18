@@ -1,28 +1,25 @@
-/*
-We implement the `#[derive(Record)]` procedural macro for `record_storage::Record`,
-generating structural `write` and `read` implementations across structs and
-enums. Struct fields serialize in declaration order, enums serialize their
-variant declaration index as a `u32` tag followed by variant fields, and fields
-annotated with `#[record(skip)]` are omitted on write and reconstructed via
-`Default::default()` on read. A type annotated with
-`#[record(write_scope = path)]` writes its fields inside
-`path(self, output, |output| ...)`, which lets it prepare the writer for its
-own fields, such as installing its own renumbering, and restore it after.
-An optional format prefix identifies an incompatible layout before reading its fields.
-*/
+// We implement the `#[derive(Record)]` procedural macro for
+// `record_storage::Record`, generating structural `write` and `read`
+// implementations across structs and enums. Struct fields serialize in
+// declaration order, enums serialize their zero-based variant index as a varint
+// `u32` tag followed by variant fields, and fields annotated with
+// `#[record(skip)]` are omitted on write and reconstructed via
+// `Default::default()` on read. A type annotated with
+// `#[record(write_scope = path)]` writes its fields inside
+// `path(self, output, |output| ...)`, which lets it prepare the writer for its
+// own fields (such as installing a renumbering) and restore it afterward. An
+// optional `#[record(format = b"...")]` prefix identifies an incompatible layout
+// before reading its fields.
 
-/*
-The producer identity guards this compiler-private format because field and
-variant order affect the stored bytes. Each generated read and write enters
-the enclosing record's nesting budget. Reading a field delegates to that
-field's `Record` implementation, which charges any decoded allocation.
-*/
+// This wire format is compiler-private and guarded by producer identity because
+// field and variant order directly determine the stored bytes. Each generated
+// `write` and `read` enters the enclosing record's nesting budget via
+// `output.record` / `input.record`, and each field delegates to its own
+// `Record` implementation to charge decoded allocations.
 
-/*
-Every generic type parameter on a derived type automatically receives a
-`::record_storage::Record` bound, and Rust `union` declarations are rejected
-at compile time because compiler records never store untagged unions.
-*/
+// Every generic type parameter on a derived type automatically receives a
+// `::record_storage::Record` bound. Rust `union` declarations are rejected at
+// compile time because compiler records never store untagged unions.
 
 use proc_macro::TokenStream;
 use quote::{format_ident, quote};
@@ -56,8 +53,8 @@ fn skipped(field: &syn::Field) -> syn::Result<bool> {
 
 #[derive(Default)]
 struct RecordOptions {
-    write_scope: Option<syn::Path>,
-    format: Option<syn::LitByteStr>,
+    write_scope: Option<syn::Path>, // Optional wrapper called around field writes to scope writer state.
+    format: Option<syn::LitByteStr>, // Optional nonempty magic byte prefix checked before decoding fields.
 }
 
 fn options(input: &DeriveInput) -> syn::Result<RecordOptions> {

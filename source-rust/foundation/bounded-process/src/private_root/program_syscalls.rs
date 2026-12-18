@@ -1,8 +1,8 @@
-//! Kernel entry points available to a reviewed, self-contained static image.
-//! The filesystem namespace mediates path operations. The PID namespace
-//! bounds process and signal targets. Devices, socket creation, keyrings,
-//! namespace management, privileged kernel interfaces and async I/O have no
-//! grant. Unknown ABIs and operations receive no access.
+// Static classic-BPF seccomp syscall allowlist for reviewed static Linux images.
+//
+// Devices, socket creation, keyrings, namespace management, privileged kernel
+// interfaces, and async I/O have no grant; unknown ABIs kill the process and
+// unlisted syscalls fail with `ENOSYS`.
 #[cfg(all(
     any(target_arch = "x86_64", target_arch = "aarch64"),
     not(target_os = "linux")
@@ -22,6 +22,10 @@ pub(crate) fn filter() -> &'static [libc::sock_filter] {
     const fn op(code: u16, jt: u8, jf: u8, k: u32) -> libc::sock_filter {
         libc::sock_filter { code, jt, jf, k }
     }
+    // Check `seccomp_data.arch` first and kill on mismatch so a guest cannot
+    // invoke compat/x32 syscall numbers that alias allowed native numbers.
+    // Unlisted syscalls on the native ABI return `ENOSYS` rather than killing
+    // so standard library feature probes degrade cleanly.
     macro_rules! profile {
         ($($number:ident),+ $(,)?) => {
             [

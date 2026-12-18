@@ -1,13 +1,14 @@
-//! Typed slot-and-generation arena handles, contiguous handle spans, and span iterators.
+// Typed slot-and-generation handles, contiguous handle spans, and span iterators
+// for the `arena` module.
 
 use std::fmt;
 use std::hash::{Hash, Hasher};
 use std::marker::PhantomData;
 
 pub struct Handle<T> {
-    arena_index: u32,
-    generation: u32,
-    marker: PhantomData<fn() -> T>,
+    arena_index: u32, // 1-based slot coordinate; 0 is the absence sentinel.
+    generation: u32,  // Nonzero for live rows; 0 only on `Handle::invalid()`.
+    marker: PhantomData<fn() -> T>, // Function-pointer phantom so `Handle<T>` is `Copy`/`Send`/`Sync` for any `T`.
 }
 
 impl<T> Handle<T> {
@@ -53,6 +54,7 @@ impl<T> Handle<T> {
         self.arena_index != 0
     }
 
+    // Pack both 32-bit coordinates into one word so equality and hashing touch a single u64.
     #[inline]
     const fn packed(self) -> u64 {
         (self.generation as u64) << 32 | (self.arena_index as u64)
@@ -116,6 +118,7 @@ impl<T: 'static> record_storage::Record for Handle<T> {
     ) -> Result<Self, record_storage::RecordError> {
         let arena_index = input.read_var_u32()?;
         let generation = input.read_var_u32()?;
+        // Remap nonzero generations through the reader context; leave handle zero untouched.
         let generation = if arena_index == 0 {
             generation
         } else {
@@ -125,19 +128,17 @@ impl<T: 'static> record_storage::Record for Handle<T> {
     }
 }
 
-/*
-The infallible lookups (`get`, `get_mut`, `span_or_empty`, `span_mut_or_empty`)
-keep handle zero and the empty span as the deliberate names of absence, which
-answer with the arena's shared default or with no rows. Any other handle that
-does not resolve is stale (its slot was retired or rewound, or its page was
-dropped) or was minted for a different arena generation. Answering it with the
-default would let a consumer read a dangling reference as a missing
-declaration, and a write would change the default every absent lookup shares,
-so these lookups refuse it as a broken invariant. A consumer that can meet such
-a handle legitimately validates it first with `try_get`, `span` or `is_valid`.
-Generation checks still cannot tell apart two arenas minted with the same
-generation; that ownership stays with the arena's owning context.
-*/
+// The infallible lookups (`get`, `get_mut`, `span_or_empty`, `span_mut_or_empty`)
+// keep handle zero and the empty span as the deliberate names of absence, which
+// answer with the arena's shared default or with no rows. Any other handle that
+// does not resolve is stale (its slot was retired or rewound, or its page was
+// dropped) or was minted for a different arena generation. Answering it with the
+// default would let a consumer read a dangling reference as a missing
+// declaration, and a write would change the default every absent lookup shares,
+// so these lookups refuse it as a broken invariant. A consumer that can meet such
+// a handle legitimately validates it first with `try_get`, `span` or `is_valid`.
+// Generation checks still cannot tell apart two arenas minted with the same
+// generation; that ownership stays with the arena's owning context.
 #[cold]
 #[inline(never)]
 #[track_caller]
@@ -162,9 +163,9 @@ pub(crate) fn refuse_unresolved_span<T>(operation: &str, span: HandleSpan<T>) ->
 }
 
 pub struct HandleSpan<T> {
-    start: Handle<T>,
-    count: u32,
-    marker: PhantomData<fn() -> T>,
+    start: Handle<T>, // First handle in the contiguous range, or `Handle::invalid()` when empty.
+    count: u32,       // Number of consecutive rows in the same generation starting at `start`.
+    marker: PhantomData<fn() -> T>, // Function-pointer phantom so `HandleSpan<T>` is `Copy` for any `T`.
 }
 
 impl<T> HandleSpan<T> {
@@ -300,8 +301,8 @@ impl<T> HandleSpan<T> {
 #[derive(Debug)]
 pub struct SpanHandles<T> {
     span: HandleSpan<T>,
-    next_row_offset: u32,
-    end_row_offset: u32,
+    next_row_offset: u32, // Inclusive front cursor within `0..=span.count()`.
+    end_row_offset: u32,  // Exclusive back cursor within `next_row_offset..=span.count()`.
 }
 
 impl<T> SpanHandles<T> {

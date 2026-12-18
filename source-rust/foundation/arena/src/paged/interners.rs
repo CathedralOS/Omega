@@ -1,4 +1,5 @@
-//! Owned value and text interners backed by paged arenas.
+// Thread-safe mutex-wrapped `OwnedInterner` and lock-free-read, forkable
+// `OwnedTextInterner` for the `paged` module.
 
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -67,24 +68,24 @@ impl<T> OwnedInterner<T> {
 }
 
 pub struct OwnedTextInterner {
-    pub(super) prefixes: Vec<TextPrefix>,
-    prefix_len: usize,
-    pub(super) local: Arc<TextInternerStorage>,
+    pub(super) prefixes: Vec<TextPrefix>, // Frozen ancestor prefixes shared across forks; disjoint ascending `[start, end)`.
+    prefix_len: usize, // Total slots owned by `prefixes`; local slots start at `prefix_len`.
+    pub(super) local: Arc<TextInternerStorage>, // Private append-only storage for texts minted after the last clone.
 }
 
 #[derive(Clone)]
 pub(super) struct TextPrefix {
-    start: usize,
-    end: usize,
+    start: usize, // Inclusive logical slot offset in the owning `OwnedTextInterner`.
+    end: usize, // Exclusive logical slot offset; caps visibility into `storage` even if the parent keeps appending.
     pub(super) storage: Arc<TextInternerStorage>,
 }
 
 pub(super) struct TextInternerStorage {
-    texts: [OnceLock<Box<[OnceLock<Box<str>>]>>; TEXT_PAGES],
-    pub(super) indexes: [OnceLock<TextIndex>; INDEX_GENERATIONS],
-    generation: AtomicUsize,
-    minted_count: AtomicUsize,
-    minted: Mutex<usize>,
+    texts: [OnceLock<Box<[OnceLock<Box<str>>]>>; TEXT_PAGES], // Geometric pages of size `FIRST_TEXT_PAGE << page`.
+    pub(super) indexes: [OnceLock<TextIndex>; INDEX_GENERATIONS], // Doubling open-addressed tables; old generations stay valid for concurrent readers.
+    generation: AtomicUsize, // Active index in `indexes`, published with Release after the table is populated.
+    minted_count: AtomicUsize, // Published slot count readable without taking `minted`.
+    minted: Mutex<usize>,    // Serializes minting new slots and growing `indexes`.
 }
 
 pub(super) const FIRST_TEXT_PAGE: usize = 256;
@@ -93,6 +94,7 @@ pub(super) const FIRST_INDEX_WORDS: usize = 1024;
 const INDEX_GENERATIONS: usize = 24;
 
 pub(super) struct TextIndex {
+    // Open-addressed table; `0` = empty, nonzero = `(tag << 32) | (text_slot + 1)`.
     pub(super) words: Box<[AtomicU64]>,
 }
 
@@ -215,6 +217,10 @@ impl TextInternerStorage {
         self.intern_with_tag(text, text_tag(text), capacity)
     }
 
+    // Fast-path lock-free probe on the current index before serializing on
+    // `minted`. When growth is needed, we populate `indexes[generation + 1]`
+    // completely before advancing `generation` with Release ordering so
+    // concurrent readers never observe a half-built table.
     pub(super) fn intern_with_tag(&self, text: &str, tag: u32, capacity: usize) -> usize {
         if let Probe::Found(text_slot) = self.current_index().probe(tag, text, self) {
             return text_slot;
@@ -277,6 +283,8 @@ impl TextInternerStorage {
         self.slot_with_tag(text, text_tag(text))
     }
 
+    // Retry if `generation` advanced during the probe so a concurrent resize
+    // moving a newly minted entry to the next table cannot cause a false miss.
     pub(super) fn slot_with_tag(&self, text: &str, tag: u32) -> Option<usize> {
         if self.len() == 0 {
             return None;
@@ -367,6 +375,7 @@ impl TextIndex {
     }
 }
 
+// Pack `(tag, text_slot + 1)` into one u64 so `0` unambiguously marks an empty bucket.
 fn encode_index_entry(tag: u32, text_slot: usize) -> u64 {
     (u64::from(tag) << 32) | (text_slot as u64 + 1)
 }
@@ -375,6 +384,8 @@ fn index_start(tag: u32, index_mask: usize) -> usize {
     (u64::from(tag).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 32) as usize & index_mask
 }
 
+// Map a 0-based slot to `(page, offset)` across geometric pages of size
+// `FIRST_TEXT_PAGE << page` (256, 512, 1024, ...) in O(1) via `ilog2`.
 fn text_position(slot: usize) -> (usize, usize) {
     let biased = slot + FIRST_TEXT_PAGE;
     let page = (biased.ilog2() - FIRST_TEXT_PAGE.ilog2()) as usize;
@@ -492,11 +503,9 @@ fn write_storage_prefix(
 }
 
 impl OwnedTextInterner {
-    /*
-        Each minted slot's place when the texts are sorted. Slots minted by
-        parallel passes race for their numbers; these places depend only on
-        the texts.
-    */
+    // Each minted slot's place when the texts are sorted. Slots minted by
+    // parallel passes race for their numbers; these places depend only on
+    // the texts.
     pub fn sorted_numbering(&self) -> Vec<u32> {
         let length = self.len();
         if length <= 1 {
@@ -526,12 +535,10 @@ impl OwnedTextInterner {
         numbers
     }
 
-    /*
-        Writes the texts as the ordinary record does, each at `numbers[slot]`.
-        A reader rebuilds the interner in that order, so reading back gives
-        every text the number written for it. `numbers` must be a numbering
-        of exactly these slots, such as `sorted_numbering`.
-    */
+    // Writes the texts as the ordinary record does, each at `numbers[slot]`.
+    // A reader rebuilds the interner in that order, so reading back gives
+    // every text the number written for it. `numbers` must be a numbering
+    // of exactly these slots, such as `sorted_numbering`.
     pub fn write_renumbered(
         &self,
         output: &mut record_storage::RecordWriter,

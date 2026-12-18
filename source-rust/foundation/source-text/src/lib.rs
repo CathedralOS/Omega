@@ -1,31 +1,28 @@
-/*!
-We keep source locations as byte offsets so the parser can point into its
-original input and recover the exact spelling. When we render a location,
-`SourcePosition::of` scans the UTF-8 characters whose starting byte is before
-the offset. Lines and columns start at one. A newline starts a new line and
-each other Unicode scalar advances the column by one.
-*/
-
-/*!
-
-A `SourceBytes` view keeps the original allocation alive with an `Arc`, so
-taking a range needs no copy. Equality and hashing use the bytes in the range.
-The test below compares a shared view with the same bytes in a separate
-allocation.
-
-```
-use source_text::{SourceBytes, SourcePosition};
-use std::sync::Arc;
-
-let text = "é\nx";
-let bytes = Arc::new(text.as_bytes().to_vec());
-let spelling = SourceBytes::from_shared(Arc::clone(&bytes), 0..2);
-drop(bytes);
-assert_eq!(spelling.as_ref(), "é".as_bytes());
-assert_eq!(SourcePosition::of(text, 2).column, 2);
-assert_eq!(SourcePosition::of(text, 3).line, 2);
-```
-*/
+//! We keep source locations as byte offsets (`Span` and `SourceSpan`) so the
+//! parser can point into its original input and recover exact spellings without
+//! copying. When we render a location for diagnostics, `SourcePosition::of`
+//! scans the UTF-8 prefix before the byte offset: lines and columns are
+//! one-based, `\n` starts a new line, and every other Unicode scalar advances
+//! the column by one.
+//!
+//! A `SourceBytes` view keeps the original `Arc<Vec<u8>>` allocation alive so
+//! slicing a range needs no copy, while equality and hashing operate strictly
+//! on the sliced bytes. Empty views (`Default`, empty `Vec`, or empty slice)
+//! share a single `OnceLock`-backed `Arc<Vec<u8>>` so constructing an empty
+//! `SourceBytes` never allocates.
+//!
+//! ```
+//! use source_text::{SourceBytes, SourcePosition};
+//! use std::sync::Arc;
+//!
+//! let text = "é\nx";
+//! let bytes = Arc::new(text.as_bytes().to_vec());
+//! let spelling = SourceBytes::from_shared(Arc::clone(&bytes), 0..2);
+//! drop(bytes);
+//! assert_eq!(spelling.as_ref(), "é".as_bytes());
+//! assert_eq!(SourcePosition::of(text, 2).column, 2);
+//! assert_eq!(SourcePosition::of(text, 3).line, 2);
+//! ```
 
 #![forbid(unsafe_code)]
 
@@ -35,8 +32,8 @@ use std::sync::{Arc, OnceLock};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, record_storage::Record)]
 pub struct Span {
-    pub start: usize,
-    pub end: usize,
+    pub start: usize, // Inclusive byte offset into the source buffer.
+    pub end: usize,   // Exclusive byte offset; `end <= start` represents an empty span.
 }
 
 impl Span {
@@ -74,8 +71,8 @@ impl SourceSpan {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SourcePosition {
-    pub line: usize,
-    pub column: usize,
+    pub line: usize,   // 1-based line number.
+    pub column: usize, // 1-based Unicode scalar column on `line`.
 }
 
 impl SourcePosition {
@@ -121,9 +118,9 @@ impl SourcePosition {
 
 #[derive(Clone, record_storage::Record)]
 pub struct SourceBytes {
-    storage: Arc<Vec<u8>>,
-    start: usize,
-    end: usize,
+    storage: Arc<Vec<u8>>, // Backing buffer kept alive across views; empty views share one static Arc.
+    start: usize,          // Inclusive byte offset within `storage`; always `<= end`.
+    end: usize,            // Exclusive byte offset within `storage`; always `<= storage.len()`.
 }
 
 impl SourceBytes {
@@ -205,6 +202,7 @@ impl fmt::Debug for SourceBytes {
 impl PartialEq for SourceBytes {
     #[inline]
     fn eq(&self, other: &Self) -> bool {
+        // Short-circuit identical slices of the same backing buffer before comparing bytes.
         (Arc::ptr_eq(&self.storage, &other.storage)
             && self.start == other.start
             && self.end == other.end)
@@ -228,6 +226,8 @@ pub fn display_literal_bytes(bytes: &[u8]) -> String {
     const HEX: &[u8; 16] = b"0123456789abcdef";
     let mut escaped_bytes = Vec::with_capacity(bytes.len().saturating_add(2));
     escaped_bytes.push(b'"');
+    // Copy contiguous runs of printable unescaped ASCII as whole slices instead
+    // of pushing one byte at a time.
     let mut plain_run_start_offset = 0usize;
     for (byte_index, &byte) in bytes.iter().enumerate() {
         let is_unescaped_ascii = (0x20..=0x7e).contains(&byte) && byte != b'\\' && byte != b'"';

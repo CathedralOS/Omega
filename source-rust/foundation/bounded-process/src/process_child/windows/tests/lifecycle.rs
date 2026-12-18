@@ -1,7 +1,4 @@
-// Tests verifying that `WindowsJobChild` reaches `JOB_OBJECT_MSG_ACTIVE_PROCESS_ZERO`
-// on both normal exit and forced job termination, and that `observe_abnormal_exit`
-// distinguishes normal `ExitProcess` codes (including `0xC000_0005`) from
-// unhandled exceptions.
+// Lifecycle and `observe_abnormal_exit` tests for `WindowsJobChild`.
 
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -67,6 +64,8 @@ fn run_observed_worker(mode: &str, value: &str) -> crate::BoundedProcessCompleti
 
 #[test]
 fn observed_normal_exit_preserves_full_u32_status_including_ntstatus_values() {
+    // `0xC000_0005` equals `STATUS_ACCESS_VIOLATION`; passing it to
+    // `ExitProcess` must still be classified as normal exit rather than a crash.
     for expected in [0xC000_0005_u32, u32::MAX] {
         let completed = run_observed_worker("exit-u32", &format!("0x{expected:08X}"));
         assert!(completed.limits_reached().is_empty());
