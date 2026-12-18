@@ -302,6 +302,14 @@ public machine ev_dir_writer_new(
     |dir_ecc|::writer_new(byte_limit, max_nesting_depth)
 }
 
+public machine ev_dir_writer_push_raw_slice(
+    writer: @mutable |dir_ecc|::PolicyBinaryWriter,
+    output_buffer: @mutable [u8],
+    source_bytes: @[u8]
+) -> u8 {
+    |dir_ecc|::writer_push_raw_slice(writer, output_buffer, source_bytes)
+}
+
 public machine ev_dir_selected_provider_policy_magic(
 ) -> @[u8] {
     |dir_epv|::selected_provider_policy_magic()
@@ -326,6 +334,62 @@ public machine ev_dir_primitive_is_integer(
     |dir_rce|::primitive_is_integer(primitive_type)
 }
 
+public machine ev_dir_validate_structural_scalar_with_scratch(
+    scalar_nodes: @[|dir_rce|::StructuralScalarNode],
+    path_segments: @[|dir_rce|::StructuralPathSegmentRecord],
+    root_index: u64,
+    parameter_count: u64,
+    initial_depth: u64,
+    work_nodes: @mutable [u64],
+    work_depths: @mutable [u64],
+    step_budget: u64
+) -> u8
+    requires initial_depth <= |dir_rce|::MAX_STRUCTURAL_NESTING
+{
+    |dir_rce|::validate_structural_scalar_with_scratch(
+        scalar_nodes,
+        path_segments,
+        root_index,
+        parameter_count,
+        initial_depth,
+        work_nodes,
+        work_depths,
+        step_budget
+    )
+}
+
+public machine ev_dir_validate_structural_boolean_with_scratch(
+    boolean_nodes: @[|dir_rce|::StructuralBooleanNode],
+    scalar_nodes: @[|dir_rce|::StructuralScalarNode],
+    path_segments: @[|dir_rce|::StructuralPathSegmentRecord],
+    root_index: u64,
+    parameter_count: u64,
+    initial_depth: u64,
+    bool_work_nodes: @mutable [u64],
+    bool_work_depths: @mutable [u64],
+    scalar_work_nodes: @mutable [u64],
+    scalar_work_depths: @mutable [u64],
+    bool_step_budget: u64,
+    scalar_step_budget: u64
+) -> u8
+    requires initial_depth <= |dir_rce|::MAX_STRUCTURAL_NESTING
+{
+    |dir_rce|::validate_structural_boolean_with_scratch(
+        boolean_nodes,
+        scalar_nodes,
+        path_segments,
+        root_index,
+        parameter_count,
+        initial_depth,
+        bool_work_nodes,
+        bool_work_depths,
+        scalar_work_nodes,
+        scalar_work_depths,
+        bool_step_budget,
+        scalar_step_budget
+    )
+}
+
 public machine ev_dir_is_power_of_two_u32(
     value: u32
 ) -> bool {
@@ -336,6 +400,24 @@ public machine ev_dir_label_is_valid(
     value: @[u8]
 ) -> bool {
     |dir_tem|::label_is_valid(value)
+}
+
+public machine ev_dir_validate_framed_name_with_scratch(
+    st: @mutable |dir_tem|::MembershipState,
+    allowed: @[[u8; 32]],
+    name: @[u8],
+    stack: @mutable [|dir_tem|::WorkFrame]
+) -> u8 {
+    |dir_tem|::validate_framed_name_with_scratch(st, allowed, name, stack)
+}
+
+public machine ev_dir_validate_topology_with_scratch(
+    st: @mutable |dir_tem|::MembershipState,
+    allowed: @[[u8; 32]],
+    topology: @[u8],
+    stack: @mutable [|dir_tem|::WorkFrame]
+) -> u8 {
+    |dir_tem|::validate_topology_with_scratch(st, allowed, topology, stack)
 }
 
 public machine ev_dir_recover_nominal_owner(

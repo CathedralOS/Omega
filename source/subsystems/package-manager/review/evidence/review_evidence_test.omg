@@ -12,6 +12,7 @@ use validation/public_and_callable_validation.omg as pcv;
 use encoding/framing_and_operator_policy.omg as fop;
 use encoding/text_encoder_and_membership.omg as tem;
 use recovery/recovery_reader_and_intrinsics.omg as rri;
+use evidence_entrypoints.omg as ee;
 
 public data ReviewEvidenceTestBufs {
     accepted: [|pa|::AcceptedPermissionRow; 8];
@@ -2153,7 +2154,7 @@ public machine test_membership_worklist_with_scratch_exceeds_128_frames(
         depth: 0u64
     };
     mutable big_stack: [|tem|::WorkFrame; 136];
-    assert_true(|tem|::validate_topology_with_scratch(@mutable st_ok, @allowed[..], @buf[topo_start..2560], @mutable big_stack[..]) == |tem|::MEM_OK);
+    assert_true(|ee|::ev_dir_validate_topology_with_scratch(@mutable st_ok, @allowed[..], @buf[topo_start..2560], @mutable big_stack[..]) == |tem|::MEM_OK);
 
     // Legacy 128-frame wrapper and empty scratch fail closed with MEM_ERR_NESTING_LIMIT.
     mutable st_legacy: |tem|::MembershipState = |tem|::MembershipState {
@@ -2171,7 +2172,12 @@ public machine test_membership_worklist_with_scratch_exceeds_128_frames(
         depth: 0u64
     };
     mutable empty_stack: [|tem|::WorkFrame; 0];
-    assert_true(|tem|::validate_topology_with_scratch(@mutable st_empty, @allowed[..], "named", @mutable empty_stack[..]) == |tem|::MEM_ERR_NESTING_LIMIT);
-    assert_true(|tem|::validate_framed_name_with_scratch(@mutable st_empty, @allowed[..], "25:callback-static-parameter4:Host1:0", @mutable empty_stack[..]) == |tem|::MEM_ERR_NESTING_LIMIT);
-    assert_true(|tem|::validate_framed_name_with_scratch(@mutable st_empty, @allowed[..], "25:callback-static-parameter4:Host1:0", @mutable big_stack[..]) == |tem|::MEM_OK);
+    assert_true(|ee|::ev_dir_validate_topology_with_scratch(@mutable st_empty, @allowed[..], "named", @mutable empty_stack[..]) == |tem|::MEM_ERR_NESTING_LIMIT);
+    assert_true(|ee|::ev_dir_validate_framed_name_with_scratch(
+        @mutable st_empty,
+        @allowed[..],
+        "25:callback-static-parameter4:Host1:0",
+        @mutable empty_stack[..]
+    ) == |tem|::MEM_ERR_NESTING_LIMIT);
+    assert_true(|ee|::ev_dir_validate_framed_name_with_scratch(@mutable st_empty, @allowed[..], "25:callback-static-parameter4:Host1:0", @mutable big_stack[..]) == |tem|::MEM_OK);
 }
