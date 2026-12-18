@@ -31,6 +31,60 @@ public machine mprov_empty_transported_table(
     |lc|::empty_transported_table()
 }
 
+public machine mprov_domain_slice_insert_sorted(
+    domains: @mutable [u64],
+    count: u64,
+    new_domain: u64
+) -> |lc|::SliceCountOutcome {
+    |lc|::domain_slice_insert_sorted(domains, count, new_domain)
+}
+
+public machine mprov_domain_slice_remove(
+    domains: @mutable [u64],
+    count: u64,
+    target_domain: u64
+) -> u64 {
+    |lc|::domain_slice_remove(domains, count, target_domain)
+}
+
+public machine mprov_reject_access_transfer_plan_with_scratch(
+    has_loan_completions: bool,
+    result_place_in_use: bool,
+    has_result_establishments: bool,
+    rejection_tag: u8,
+    extent_operand: |lc|::RejectionOperandInput,
+    value_operand: |lc|::RejectionOperandInput,
+    transported_inputs: @[|lc|::TransportedClaim],
+    transported_input_count: u64,
+    result_claim_path_hashes: @[u64],
+    result_claim_active: @[bool],
+    result_claim_count: u64,
+    completion_receipt_count: u64,
+    transported_scratch: @mutable [|lc|::TransportedClaim],
+    received_scratch: @mutable [u64]
+) -> |lc|::RejectionCheckOutcome
+    requires transported_input_count <= transported_inputs.length
+    requires result_claim_count <= result_claim_path_hashes.length
+    requires result_claim_count <= result_claim_active.length
+{
+    |lc|::reject_access_transfer_plan_with_scratch(
+        has_loan_completions,
+        result_place_in_use,
+        has_result_establishments,
+        rejection_tag,
+        extent_operand,
+        value_operand,
+        transported_inputs,
+        transported_input_count,
+        result_claim_path_hashes,
+        result_claim_active,
+        result_claim_count,
+        completion_receipt_count,
+        transported_scratch,
+        received_scratch
+    )
+}
+
 public machine mprov_bindings_equal(
     left: |ps|::ProviderStorageBinding,
     right: |ps|::ProviderStorageBinding
