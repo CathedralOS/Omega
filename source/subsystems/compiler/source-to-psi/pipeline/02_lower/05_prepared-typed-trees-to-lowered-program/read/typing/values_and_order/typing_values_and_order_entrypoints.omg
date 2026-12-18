@@ -133,6 +133,15 @@ public machine storage_carrier(
     |vt|::storage_carrier(refs, purpose, handle)
 }
 
+public machine storage_carrier_into(
+    refs: @[|vt|::TypeRefRow],
+    purpose: u64,
+    handle: u64,
+    visited: @mutable [bool]
+) -> |vt|::CarrierResult {
+    |vt|::storage_carrier_into(refs, purpose, handle, visited)
+}
+
 public machine scalar_type(
     refs: @[|vt|::TypeRefRow],
     arg_pool: @[u64],

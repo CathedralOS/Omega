@@ -1333,6 +1333,28 @@ machine eval_arena_loop(
     }
 }
 
+// Slice-backed counterpart to `eval_prop` without the 512-node cap.
+// Fails closed to `false` when `vals` is shorter than `node_count` or indices are out of bounds.
+public machine eval_prop_into(
+    nodes: @[PropNode],
+    node_count: u64,
+    children: @[u64],
+    prop_id: u64,
+    bytes: @[u64],
+    byte_len: u64,
+    vals: @mutable [bool]
+) -> bool
+    requires byte_len <= bytes.length
+{
+    match prop_id < node_count && node_count <= nodes.length && node_count <= vals.length {
+        false -> false,
+        true -> {
+            let _: bool = eval_arena_loop(nodes, node_count, children, bytes, byte_len, vals, 0u64);
+            vals[prop_id]
+        }
+    }
+}
+
 public machine eval_prop(
     nodes: @[PropNode],
     node_count: u64,
@@ -1344,13 +1366,7 @@ public machine eval_prop(
     requires byte_len <= bytes.length
 {
     mutable vals: [bool; 512];
-    match prop_id < node_count && node_count <= nodes.length && node_count <= vals.length {
-        false -> false,
-        true -> {
-            let _: bool = eval_arena_loop(nodes, node_count, children, bytes, byte_len, @mutable vals[..], 0u64);
-            vals[prop_id]
-        }
-    }
+    eval_prop_into(nodes, node_count, children, prop_id, bytes, byte_len, @mutable vals[..])
 }
 
 // Reference oracle for `ByteSequencePredicate::holds_for` on `bytes[0..byte_len]`.
