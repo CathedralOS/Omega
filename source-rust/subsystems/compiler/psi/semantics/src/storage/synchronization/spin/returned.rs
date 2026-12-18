@@ -423,14 +423,35 @@ fn calls_may_spin(states: &mut [SpinState], callee_offsets: &[usize], callees: &
 /// Ordinary scalar calls in loops are common. Only visit the caller's wait
 /// state if a reachable scalar helper can actually observe an atomic word.
 pub(super) fn may_observe(module: &TerminalModule, entry: TargetMachineCallable) -> bool {
+    may_observe_with_boundary(module, entry, &|_| None)
+}
+
+pub(super) fn may_observe_with_boundary(
+    module: &TerminalModule,
+    entry: TargetMachineCallable,
+    boundary: super::super::selected::BoundaryResolver<'_>,
+) -> bool {
     use crate::slot_worklist::SlotWorklist;
 
-    // Boundaries have no local body to schedule. For a machine, reserve its
-    // catalog bit before following another edge to the same body.
+    // Boundaries have no local body to schedule unless `boundary` binds them
+    // to a concrete local machine. For a machine, reserve its catalog bit
+    // before following another edge to the same body.
     let observe_or_enqueue = |pending: &mut SlotWorklist, target| match target {
         TargetMachineCallable::Boundary(identity) => {
-            !is_inert_compiler_boundary(module, identity)
-                && !is_non_atomic_external_boundary(module, identity)
+            if is_inert_compiler_boundary(module, identity)
+                || is_non_atomic_external_boundary(module, identity)
+            {
+                return false;
+            }
+            if let Some(super::super::selected::SelectedCall::Local(local_machine)) =
+                boundary(identity)
+            {
+                if let Some(slot) = module.machine_position(local_machine) {
+                    pending.enqueue_slot(slot);
+                }
+                return false;
+            }
+            true
         }
         TargetMachineCallable::Machine(identity) => {
             if let Some(slot) = module.machine_position(identity) {
@@ -477,6 +498,104 @@ pub(super) fn may_observe(module: &TerminalModule, entry: TargetMachineCallable)
         }
     }
     false
+}
+
+/// Returns `true` when every observation reachable from `entry` comes solely
+/// from `PendingProvider` boundaries with external service reach (no local
+/// non-store atomic accesses, no indirect callbacks, and no non-pending or
+/// service-free observing boundaries), and at least one such pending-provider
+/// boundary is reached.
+pub(super) fn only_observes_pending_service_providers(
+    module: &TerminalModule,
+    entry: TargetMachineCallable,
+    boundary: super::super::selected::BoundaryResolver<'_>,
+) -> bool {
+    use crate::slot_worklist::SlotWorklist;
+
+    let mut pending = SlotWorklist::default();
+    let mut saw_pending_provider = false;
+    let mut classify_or_enqueue = |pending: &mut SlotWorklist, target| -> bool {
+        match target {
+            TargetMachineCallable::Boundary(identity) => {
+                if is_inert_compiler_boundary(module, identity)
+                    || is_non_atomic_external_boundary(module, identity)
+                {
+                    return true;
+                }
+                match boundary(identity) {
+                    Some(super::super::selected::SelectedCall::Local(local_machine)) => {
+                        if let Some(slot) = module.machine_position(local_machine) {
+                            pending.enqueue_slot(slot);
+                            return true;
+                        }
+                        false
+                    }
+                    Some(super::super::selected::SelectedCall::PendingProvider) => {
+                        let has_service_reach =
+                            module.boundary_machine(identity).is_some_and(|row| {
+                                !row.fixed_service_reach.is_empty()
+                                    || !row.published_service_ceiling.is_empty()
+                            });
+                        if has_service_reach {
+                            saw_pending_provider = true;
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    _ => false,
+                }
+            }
+            TargetMachineCallable::Machine(identity) => {
+                if let Some(slot) = module.machine_position(identity) {
+                    pending.enqueue_slot(slot);
+                    return true;
+                }
+                false
+            }
+        }
+    };
+    if !classify_or_enqueue(&mut pending, entry) {
+        return false;
+    }
+    while let Some(slot) = pending.pop() {
+        for block in &module.machines[slot].blocks {
+            for operation in &block.operations {
+                if matches!(
+                    operation.kind,
+                    terminal_psi::OperationKind::AtomicAccess { event, .. }
+                        if !matches!(event, terminal_psi::AtomicAccessEvent::Store { .. })
+                ) || operation.kind.callable_invocation().is_some()
+                {
+                    return false;
+                }
+                if let Some(call) = operation.declared_invocation()
+                    && !classify_or_enqueue(&mut pending, call.callee)
+                {
+                    return false;
+                }
+            }
+            if let Some((_, call)) = block.terminator.declared_invocation()
+                && !classify_or_enqueue(&mut pending, call.callee)
+            {
+                return false;
+            }
+            for (_, roster) in block.terminator.cleanup_rosters() {
+                for action in roster {
+                    if let terminal_psi::TerminalAffineCleanupAction::InvokeOwned(invocation) =
+                        action
+                        && !classify_or_enqueue(
+                            &mut pending,
+                            TargetMachineCallable::Machine(invocation.cleanup_machine),
+                        )
+                    {
+                        return false;
+                    }
+                }
+            }
+        }
+    }
+    saw_pending_provider
 }
 
 fn returns_result(terminator: &Terminator, op: &terminal_psi::Operation) -> bool {
@@ -1184,6 +1303,216 @@ mod tests {
         assert!(may_observe(
             &module,
             TargetMachineCallable::Boundary(b_provider)
+        ));
+    }
+
+    #[test]
+    fn boundary_aware_observation_and_pending_service_provider_helpers() {
+        use super::super::super::selected::SelectedCall;
+        use language_core::atomic::MemoryOrdering;
+        use semantic_vocabulary::{
+            BlockId, BoundaryMachineId, ContractId, EdgeId, MachineId, OperationId, PlaceId,
+            ServiceId,
+        };
+        use terminal_psi::{
+            AtomicAccessEvent, Block, CheckedBoundaryExecution, MachineContract, Operation,
+            OperationKind, OperationResult, TerminalMachine, TerminalModule, Terminator,
+        };
+
+        let entry = BlockId::new(1).unwrap();
+        let make_machine = |id_num: u64, operations: Vec<Operation>| {
+            let mut block = Block::plain(
+                entry,
+                vec![],
+                Terminator::ReturnUnit {
+                    edge: EdgeId::new(1).unwrap(),
+                    cleanup_actions: vec![],
+                },
+            );
+            block.operations = operations;
+            TerminalMachine {
+                id: MachineId::new(id_num).unwrap(),
+                assembly_target_requirement: terminal_psi::RegisterTargetApplicability::Any,
+                entry,
+                blocks: vec![block],
+                contract: MachineContract::empty(ContractId::new(id_num).unwrap()),
+                attachment: None,
+                ranked_scc: None,
+                structural_places: vec![],
+                block_entry_claims: vec![],
+                call_formations: vec![],
+                loan_completions: vec![],
+                content_identity_reshuffles: vec![],
+                content_partition_compositions: vec![],
+            }
+        };
+        let boundary_call = |op_num: u64, boundary: BoundaryMachineId| {
+            Operation::unsuspended(
+                OperationId::new(op_num).unwrap(),
+                OperationResult::Unit,
+                OperationKind::BoundaryCall {
+                    boundary,
+                    arguments: vec![],
+                    structural_arguments: vec![],
+                    completion_receipts: vec![],
+                    requirement_obligations: vec![],
+                },
+            )
+        };
+        let local_call = |op_num: u64, callee: MachineId| {
+            Operation::unsuspended(
+                OperationId::new(op_num).unwrap(),
+                OperationResult::Unit,
+                OperationKind::CallUnit {
+                    callee,
+                    arguments: vec![],
+                    erased_arguments: vec![],
+                    erased_proof_arguments: vec![],
+                    structural_arguments: vec![],
+                    claim_transfers: vec![],
+                    requirement_obligations: vec![],
+                    crash_continuations: vec![],
+                },
+            )
+        };
+
+        let mut module = TerminalModule::declarations();
+
+        // Boundary 1: HostedPrimitive (non-atomic external).
+        // Boundary 2: Provider with external service reach (e.g., Filesystem::read_at).
+        // Boundary 3: Provider with no service reach.
+        let b_hosted = BoundaryMachineId::new(1).unwrap();
+        let b_service_provider = BoundaryMachineId::new(2).unwrap();
+        let b_no_service_provider = BoundaryMachineId::new(3).unwrap();
+        let mut service_decl = boundary_decl(2, CheckedBoundaryExecution::Provider, vec![]);
+        service_decl
+            .fixed_service_reach
+            .push(ServiceId::new(1).unwrap());
+        module.interfaces.boundary_machines = vec![
+            boundary_decl(
+                1,
+                CheckedBoundaryExecution::HostedPrimitive {
+                    operation: language_core::sealed_intrinsics::HostedOperation::ConsoleWriteByte,
+                    requirement: b_hosted,
+                },
+                vec![],
+            ),
+            service_decl,
+            boundary_decl(3, CheckedBoundaryExecution::Provider, vec![]),
+        ];
+
+        // Machine 1: pure local wrapper calling b_service_provider (like io::read_exact_at).
+        // Machine 2: installed non-atomic provider body calling b_hosted (like posix::read_at).
+        // Machine 3: wrapper doing a real AtomicAccess Load alongside b_service_provider.
+        // Machine 4: pure local machine calling only b_hosted (no pending provider).
+        // Machine 5: wrapper calling b_no_service_provider.
+        let wrapper_service = MachineId::new(1).unwrap();
+        let installed_plain = MachineId::new(2).unwrap();
+        let wrapper_with_atomic = MachineId::new(3).unwrap();
+        let pure_local = MachineId::new(4).unwrap();
+        let wrapper_no_service = MachineId::new(5).unwrap();
+        module.machines = vec![
+            make_machine(1, vec![boundary_call(1, b_service_provider)]),
+            make_machine(2, vec![boundary_call(1, b_hosted)]),
+            make_machine(
+                3,
+                vec![
+                    boundary_call(1, b_service_provider),
+                    Operation::unsuspended(
+                        OperationId::new(2).unwrap(),
+                        OperationResult::Unit,
+                        OperationKind::AtomicAccess {
+                            place: PlaceId::new(1).unwrap(),
+                            path: vec![],
+                            event: AtomicAccessEvent::Load {
+                                ordering: MemoryOrdering::Receive,
+                            },
+                            resident_obligation: None,
+                        },
+                    ),
+                ],
+            ),
+            make_machine(4, vec![boundary_call(1, b_hosted)]),
+            make_machine(
+                5,
+                vec![
+                    local_call(1, wrapper_service),
+                    boundary_call(2, b_no_service_provider),
+                ],
+            ),
+        ];
+
+        // Stage 06 resolver: providers are PendingProvider.
+        let pending_resolver = |slot: BoundaryMachineId| {
+            if slot == b_service_provider || slot == b_no_service_provider {
+                Some(SelectedCall::PendingProvider)
+            } else {
+                None
+            }
+        };
+        assert!(only_observes_pending_service_providers(
+            &module,
+            TargetMachineCallable::Boundary(b_service_provider),
+            &pending_resolver,
+        ));
+        assert!(only_observes_pending_service_providers(
+            &module,
+            TargetMachineCallable::Machine(wrapper_service),
+            &pending_resolver,
+        ));
+        // Negative twins: no service reach, mixed local atomic access, pure helper, mixed no-service.
+        assert!(!only_observes_pending_service_providers(
+            &module,
+            TargetMachineCallable::Boundary(b_no_service_provider),
+            &pending_resolver,
+        ));
+        assert!(!only_observes_pending_service_providers(
+            &module,
+            TargetMachineCallable::Machine(wrapper_with_atomic),
+            &pending_resolver,
+        ));
+        assert!(!only_observes_pending_service_providers(
+            &module,
+            TargetMachineCallable::Machine(pure_local),
+            &pending_resolver,
+        ));
+        assert!(!only_observes_pending_service_providers(
+            &module,
+            TargetMachineCallable::Machine(wrapper_no_service),
+            &pending_resolver,
+        ));
+
+        // Stage 01 resolver: b_service_provider is bound to installed_plain (non-atomic).
+        let installed_plain_resolver = |slot: BoundaryMachineId| {
+            if slot == b_service_provider {
+                Some(SelectedCall::Local(installed_plain))
+            } else {
+                None
+            }
+        };
+        assert!(!may_observe_with_boundary(
+            &module,
+            TargetMachineCallable::Machine(wrapper_service),
+            &installed_plain_resolver,
+        ));
+        // Negative twin: when bound to a body with an AtomicAccess, observation is preserved.
+        let installed_atomic_resolver = |slot: BoundaryMachineId| {
+            if slot == b_service_provider {
+                Some(SelectedCall::Local(wrapper_with_atomic))
+            } else {
+                None
+            }
+        };
+        assert!(may_observe_with_boundary(
+            &module,
+            TargetMachineCallable::Machine(wrapper_service),
+            &installed_atomic_resolver,
+        ));
+        // Negative twin: unresolved provider stays conservative.
+        assert!(may_observe_with_boundary(
+            &module,
+            TargetMachineCallable::Machine(wrapper_service),
+            &pending_resolver,
         ));
     }
 }

@@ -1434,24 +1434,14 @@ fn cycle_deferred_to_pending_provider(
         return false;
     }
     let block_defers = |block: &terminal_psi::Block| -> bool {
-        block.operations.iter().any(|op| {
-            let Some(call) = op.declared_invocation() else {
+        block.operations.iter().any(|operation| {
+            let Some(call) = operation.declared_invocation() else {
                 return false;
             };
-            let TargetMachineCallable::Boundary(slot) = call.callee else {
-                return false;
-            };
-            let has_service_reach = module.boundary_machine(slot).is_some_and(|row| {
-                !row.fixed_service_reach.is_empty() || !row.published_service_ceiling.is_empty()
-            });
-            has_service_reach
-                && matches!(
-                    super::selected::SelectedCall::resolve(call.callee, boundary),
-                    Some(super::selected::SelectedCall::PendingProvider)
-                )
-                && call.structural_arguments.iter().any(|arg| {
+            returned::only_observes_pending_service_providers(module, call.callee, boundary)
+                && call.structural_arguments.iter().any(|argument| {
                     place_roots
-                        .get(&arg.place)
+                        .get(&argument.place)
                         .is_some_and(|origin| origin.shares_root_with(branch_origin))
                 })
         })
@@ -1535,12 +1525,19 @@ pub(in crate::storage::synchronization) fn atomic_dependent_cycle_status(
         {
             return false;
         }
+        if returned::only_observes_pending_service_providers(module, callee, boundary) {
+            return false;
+        }
         match super::selected::SelectedCall::resolve(callee, boundary) {
             Some(super::selected::SelectedCall::Local(id)) => {
                 if let Some(&known) = observed_callees.get(&id) {
                     return known;
                 }
-                let observed = returned::may_observe(module, TargetMachineCallable::Machine(id));
+                let observed = returned::may_observe_with_boundary(
+                    module,
+                    TargetMachineCallable::Machine(id),
+                    boundary,
+                );
                 observed_callees.insert(id, observed);
                 observed
             }
