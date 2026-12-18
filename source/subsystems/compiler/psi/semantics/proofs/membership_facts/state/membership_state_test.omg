@@ -206,3 +206,123 @@ public machine test_fact_meet_invalidation_and_domain_supply()
     require_true(!|ms|::domain_supplies(@edges[..], |ms|::DOM_SCALAR, 3u32, |ms|::DOM_SCALAR, 1u32));
     require_true(!|ms|::domain_supplies(@edges[..], |ms|::DOM_SCALAR, 1u32, |ms|::DOM_STRUCTURAL, 2u32));
 }
+
+public machine test_membership_state_unbounded_slices()
+    satisfies MembershipStateTests::run
+    crashes? Trap
+{
+    // 1. Unbounded 12-segment paths (> 4 MAX_PATH):
+    // Pool layout:
+    // - [0..12]: 12-segment path with SEG_REFERENT at offset 7 (root 10)
+    // - [12..18]: 6-segment dest prefix (root 20)
+    mutable segs: [|ms|::PathSeg; 18] = zero_value::<[|ms|::PathSeg; 18]>();
+    init_18_segs(@mutable segs[..], 0u64);
+
+    let src_prefix: |ms|::LocSpan = |ms|::LocSpan { root: 10u32, start: 0u64, len: 4u64 };
+    let carrier_dst: |ms|::LocSpan = |ms|::LocSpan { root: 10u32, start: 0u64, len: 6u64 };
+    let referent_12: |ms|::LocSpan = |ms|::LocSpan { root: 10u32, start: 0u64, len: 12u64 };
+    let pointee_10: |ms|::LocSpan = |ms|::LocSpan { root: 10u32, start: 0u64, len: 10u64 };
+    let dest_6: |ms|::LocSpan = |ms|::LocSpan { root: 20u32, start: 12u64, len: 6u64 };
+
+    require_true(|ms|::loc_span_contains(@segs[..], carrier_dst, referent_12));
+    require_true(|ms|::loc_span_overlaps(@segs[..], carrier_dst, referent_12));
+    require_true(|ms|::first_referent_crossing_span(@segs[..], referent_12) == 7u64);
+    require_true(|ms|::rewrites_only_own_carrier_span(@segs[..], carrier_dst, referent_12, carrier_dst));
+    require_true(!|ms|::rewrites_only_own_carrier_span(@segs[..], carrier_dst, referent_12, pointee_10));
+
+    // Transport 12-seg referent (with 4-seg source prefix -> 8-seg suffix) onto 6-seg dest -> 14 segments!
+    mutable out16: [|ms|::PathSeg; 16] = zero_value::<[|ms|::PathSeg; 16]>();
+    let dep_ref12: |ms|::DepSpan = |ms|::DepSpan {
+        kind: |ms|::DEP_REFERENT,
+        loc: referent_12,
+        is_private: false
+    };
+    let tr_ok: |ms|::TransportedLocSpan = |ms|::dep_span_transported_into(@segs[..], dep_ref12, src_prefix, dest_6, @mutable out16[..]);
+    require_true(tr_ok.ok && tr_ok.root == 20u32 && tr_ok.len == 14u64);
+    require_true(out16[0u64].id == 200u32 && out16[5u64].id == 205u32 && out16[9u64].kind == |ms|::SEG_REFERENT && out16[13u64].id == 11u32);
+
+    // Undersized output buffer (8 < 14) fails closed (!ok).
+    mutable out8: [|ms|::PathSeg; 8] = zero_value::<[|ms|::PathSeg; 8]>();
+    let tr_oom: |ms|::TransportedLocSpan = |ms|::dep_span_transported_into(@segs[..], dep_ref12, src_prefix, dest_6, @mutable out8[..]);
+    require_true(!tr_oom.ok);
+
+    // 2. Unbounded dependency pool (72 deps > 64 bitmask cap) with index 70 (> 63):
+    mutable dep_pool: [|ms|::DepSpan; 72] = zero_value::<[|ms|::DepSpan; 72]>();
+    dep_pool[70u64] = dep_ref12;
+    dep_pool[71u64] = |ms|::DepSpan { kind: |ms|::DEP_VALUE_IMAGE, loc: dest_6, is_private: true };
+    let idx_ref70: [u64; 1] = [70u64];
+    let idx_priv71: [u64; 1] = [71u64];
+    let idx_oob: [u64; 1] = [72u64];
+    let w_carrier: [|ms|::LocSpan; 1] = [carrier_dst];
+    let w_pointee: [|ms|::LocSpan; 1] = [pointee_10];
+    let no_writes: [|ms|::LocSpan; 0] = [];
+
+    require_true(|ms|::accept_transfer_survives_slice(@segs[..], carrier_dst, true, @idx_ref70[..], @dep_pool[..], true, @w_carrier[..]));
+    require_true(!|ms|::accept_transfer_survives_slice(@segs[..], carrier_dst, true, @idx_ref70[..], @dep_pool[..], true, @w_pointee[..]));
+    require_true(!|ms|::accept_transfer_survives_slice(@segs[..], carrier_dst, true, @idx_oob[..], @dep_pool[..], true, @w_carrier[..]));
+
+    require_true(|ms|::fact_survives_invalidation_slice(@segs[..], |ms|::SUBJ_STORAGE_CURRENT, true, @idx_priv71[..], @dep_pool[..], true, @no_writes[..]));
+    require_true(!|ms|::fact_survives_invalidation_slice(@segs[..], |ms|::SUBJ_STORAGE_CURRENT, true, @idx_ref70[..], @dep_pool[..], true, @no_writes[..]));
+    require_true(!|ms|::fact_survives_invalidation_slice(@segs[..], |ms|::SUBJ_STORAGE_CURRENT, true, @idx_oob[..], @dep_pool[..], false, @w_carrier[..]));
+
+    // 3. domain_supplies_into over 80-hop chain with IDs 1000..1080 (> 64 IDs and > 64 hops):
+    mutable edges: [|ms|::DomainEdge; 80] = zero_value::<[|ms|::DomainEdge; 80]>();
+    init_80_edges(@mutable edges[..], 0u64);
+
+    mutable visited96: [u32; 96] = zero_value::<[u32; 96]>();
+    let d_ok: |ms|::DomainSupplyResult = |ms|::domain_supplies_into(@edges[..], |ms|::DOM_SCALAR, 1000u32, |ms|::DOM_SCALAR, 1080u32, @mutable visited96[..]);
+    require_true(d_ok.ok && d_ok.supplies);
+    let d_miss: |ms|::DomainSupplyResult = |ms|::domain_supplies_into(@edges[..], |ms|::DOM_SCALAR, 1000u32, |ms|::DOM_SCALAR, 9999u32, @mutable visited96[..]);
+    require_true(d_miss.ok && !d_miss.supplies);
+
+    mutable visited32: [u32; 32] = zero_value::<[u32; 32]>();
+    let d_oom: |ms|::DomainSupplyResult = |ms|::domain_supplies_into(@edges[..], |ms|::DOM_SCALAR, 1000u32, |ms|::DOM_SCALAR, 1080u32, @mutable visited32[..]);
+    require_true(!d_oom.ok && !d_oom.supplies);
+
+    machine init_18_segs(
+        segs: @mutable [|ms|::PathSeg],
+        i: u64
+    )
+        requires segs.length == 18u64 && i <= 18u64
+        terminates by 18u64 - i
+    {
+        transition i < 18u64 {
+            true -> {
+                match i < 12u64 {
+                    true -> {
+                        let k: u8 = match i == 7u64 {
+                            true -> |ms|::SEG_REFERENT,
+                            _ -> |ms|::SEG_FIELD
+                        };
+                        segs[i] = |ms|::PathSeg { kind: k, id: i as u32 };
+                    },
+                    false -> {
+                        segs[i] = |ms|::PathSeg { kind: |ms|::SEG_FIELD, id: (200u64 + (i - 12u64)) as u32 };
+                    }
+                };
+                init_18_segs(segs, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine init_80_edges(
+        edges: @mutable [|ms|::DomainEdge],
+        i: u64
+    )
+        requires edges.length == 80u64 && i <= 80u64
+        terminates by 80u64 - i
+    {
+        transition i < 80u64 {
+            true -> {
+                edges[i] = |ms|::DomainEdge {
+                    domain_kind: |ms|::DOM_SCALAR,
+                    from_id: (1000u64 + i) as u32,
+                    req_id: (1001u64 + i) as u32
+                };
+                init_80_edges(edges, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+}

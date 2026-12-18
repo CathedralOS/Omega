@@ -72,6 +72,379 @@ public data IntersectSummary [copy] {
     changed: bool;
 }
 
+public data LocSpan [copy] {
+    root: u32;
+    start: u64;
+    len: u64;
+}
+
+public data TransportedLocSpan [copy] {
+    ok: bool;
+    root: u32;
+    len: u64;
+}
+
+public data DepSpan [copy] {
+    kind: u8;
+    loc: LocSpan;
+    is_private: bool;
+}
+
+public data DomainSupplyResult [copy] {
+    ok: bool;
+    supplies: bool;
+}
+
+/// Unbounded flat-slice variant of `loc_contains` over caller-owned `segments`.
+public machine loc_span_contains(
+    segments: @[PathSeg],
+    parent: LocSpan,
+    child: LocSpan
+) -> bool {
+    match parent.root != child.root || parent.len > child.len || parent.start > segments.length || parent.len > segments.length - parent.start
+            || child.start > segments.length || parent.len > segments.length - child.start || child.len > segments.length - child.start {
+        true -> false,
+        _ -> prefix_eq(segments, parent.start, child.start, parent.len, 0u64)
+    }
+
+    machine prefix_eq(
+        segments: @[PathSeg],
+        p_start: u64,
+        c_start: u64,
+        len: u64,
+        idx: u64
+    ) -> bool
+        requires p_start <= segments.length && len <= segments.length - p_start && c_start <= segments.length && len <= segments.length - c_start && idx <= len
+        terminates by len - idx
+    {
+        transition idx < len {
+            false -> true,
+            true ->
+                match seg_eq(segments[p_start + idx], segments[c_start + idx]) {
+                    true -> prefix_eq(segments, p_start, c_start, len, idx + 1u64),
+                    _ -> false
+                }
+        }
+    }
+}
+
+/// Unbounded flat-slice variant of `loc_overlaps` over caller-owned `segments`.
+public machine loc_span_overlaps(
+    segments: @[PathSeg],
+    a: LocSpan,
+    b: LocSpan
+) -> bool {
+    match a.root != b.root || a.start > segments.length || a.len > segments.length - a.start || b.start > segments.length || b.len > segments.length - b.start {
+        true -> false,
+        _ -> check_prefix(segments, a.start, a.len, b.start, b.len, 0u64)
+    }
+
+    machine check_prefix(
+        segments: @[PathSeg],
+        a_start: u64,
+        a_len: u64,
+        b_start: u64,
+        b_len: u64,
+        idx: u64
+    ) -> bool
+        requires a_start <= segments.length
+            && a_len <= segments.length - a_start
+            && b_start <= segments.length
+            && b_len <= segments.length - b_start
+            && idx <= a_len
+            && idx <= b_len
+        terminates by a_len - idx
+    {
+        transition idx < a_len && idx < b_len {
+            false -> true,
+            true ->
+                match seg_eq(segments[a_start + idx], segments[b_start + idx]) {
+                    true -> check_prefix(segments, a_start, a_len, b_start, b_len, idx + 1u64),
+                    _ -> false
+                }
+        }
+    }
+}
+
+/// Unbounded flat-slice variant of `loc_transported` writing the transported
+/// path segments into caller-owned `out_segments`. Fails closed (`ok == false`)
+/// if `source` does not contain `loc`, spans are out of bounds, or `out_segments`
+/// is too small.
+public machine loc_span_transported_into(
+    segments: @[PathSeg],
+    loc: LocSpan,
+    source: LocSpan,
+    dest: LocSpan,
+    out_segments: @mutable [PathSeg]
+) -> TransportedLocSpan {
+    let fail: TransportedLocSpan = TransportedLocSpan { ok: false, root: loc.root, len: 0u64 };
+    match !loc_span_contains(segments, source, loc) || source.len > loc.len || loc.start > segments.length || loc.len > segments.length - loc.start
+            || dest.start > segments.length || dest.len > segments.length - dest.start {
+        true -> fail,
+        _ -> {
+            let suffix_len: u64 = loc.len - source.len;
+            let suffix_start: u64 = loc.start + source.len;
+            match suffix_start <= segments.length && suffix_len <= segments.length - suffix_start && dest.len <= out_segments.length && suffix_len <= out_segments.length - dest.len
+                    && dest.len <= 18446744073709551615u64 - suffix_len {
+                false -> fail,
+                true -> {
+                    copy_segs(segments, dest.start, out_segments, 0u64, dest.len, 0u64);
+                    copy_segs(segments, suffix_start, out_segments, dest.len, suffix_len, 0u64);
+                    TransportedLocSpan { ok: true, root: dest.root, len: dest.len + suffix_len }
+                }
+            }
+        }
+    }
+
+    machine copy_segs(
+        src: @[PathSeg],
+        src_start: u64,
+        dst: @mutable [PathSeg],
+        dst_start: u64,
+        len: u64,
+        idx: u64
+    )
+        requires src_start <= src.length && len <= src.length - src_start && dst_start <= dst.length && len <= dst.length - dst_start && idx <= len
+        terminates by len - idx
+    {
+        transition idx < len {
+            false -> {},
+            true -> {
+                dst[dst_start + idx] = src[src_start + idx];
+                copy_segs(src, src_start, dst, dst_start, len, idx + 1u64)
+            }
+        }
+    }
+}
+
+/// Unbounded flat-slice variant of `first_referent_crossing`.
+/// Returns index `< loc.len` of the first `SEG_REFERENT`, or `loc.len` if absent.
+public machine first_referent_crossing_span(
+    segments: @[PathSeg],
+    loc: LocSpan
+) -> u64
+    ensures result <= loc.len
+{
+    match loc.start <= segments.length && loc.len <= segments.length - loc.start {
+        false -> loc.len,
+        _ -> scan(segments, loc.start, loc.len, 0u64)
+    }
+
+    machine scan(
+        segments: @[PathSeg],
+        start: u64,
+        len: u64,
+        idx: u64
+    ) -> u64
+        requires start <= segments.length && len <= segments.length - start && idx <= len
+        ensures result <= len
+        terminates by len - idx
+    {
+        transition idx < len {
+            false -> len,
+            true ->
+                match segments[start + idx].kind == SEG_REFERENT {
+                    true -> idx,
+                    _ -> scan(segments, start, len, idx + 1u64)
+                }
+        }
+    }
+}
+
+/// Unbounded flat-slice variant of `rewrites_only_own_carrier`.
+public machine rewrites_only_own_carrier_span(
+    segments: @[PathSeg],
+    destination: LocSpan,
+    referent: LocSpan,
+    written: LocSpan
+) -> bool {
+    let crossing: u64 = first_referent_crossing_span(segments, referent);
+    match crossing >= referent.len {
+        true -> false,
+        _ ->
+            destination.len <= crossing && written.len <= crossing && loc_span_contains(segments, destination, referent) && loc_span_contains(
+                segments,
+                written,
+                referent
+            )
+    }
+}
+
+/// Unbounded flat-slice variant of `dep_transported`. Returns `ok == true` with
+/// the transported path written into `out_segments` iff the dependency transports
+/// along `source -> dest` and fits in `out_segments`.
+public machine dep_span_transported_into(
+    segments: @[PathSeg],
+    dep: DepSpan,
+    source: LocSpan,
+    dest: LocSpan,
+    out_segments: @mutable [PathSeg]
+) -> TransportedLocSpan {
+    match dep.kind == DEP_VALUE_IMAGE {
+        true -> loc_span_transported_into(segments, dep.loc, source, dest, out_segments),
+        _ ->
+            match first_referent_crossing_span(segments, dep.loc) < dep.loc.len {
+                true -> loc_span_transported_into(segments, dep.loc, source, dest, out_segments),
+                _ -> TransportedLocSpan { ok: false, root: dep.loc.root, len: 0u64 }
+            }
+    }
+}
+
+/// Unbounded slice variant of `accept_transfer_survives` lifting both the
+/// 4-segment `LocPath` cap and the 64-dependency bitmask cap. Fails closed
+/// (`false`) if any dependency index is out of bounds.
+public machine accept_transfer_survives_slice(
+    segments: @[PathSeg],
+    destination: LocSpan,
+    deps_known: bool,
+    dep_indices: @[u64],
+    dep_pool: @[DepSpan],
+    has_known_writes: bool,
+    writes: @[LocSpan]
+) -> bool {
+    match has_known_writes && writes.length == 0u64 {
+        true -> true,
+        _ ->
+            match !deps_known || !has_known_writes {
+                true -> false,
+                _ -> check_deps(segments, destination, dep_indices, dep_pool, writes, 0u64)
+            }
+    }
+
+    machine referent_safe_against_writes(
+        segments: @[PathSeg],
+        destination: LocSpan,
+        referent: LocSpan,
+        writes: @[LocSpan],
+        wi: u64
+    ) -> bool
+        requires wi <= writes.length
+        terminates by writes.length - wi
+    {
+        transition wi < writes.length {
+            false -> true,
+            true -> {
+                let w: LocSpan = writes[wi];
+                match !loc_span_overlaps(segments, referent, w) || rewrites_only_own_carrier_span(segments, destination, referent, w) {
+                    true -> referent_safe_against_writes(segments, destination, referent, writes, wi + 1u64),
+                    _ -> false
+                }
+            }
+        }
+    }
+
+    machine check_deps(
+        segments: @[PathSeg],
+        destination: LocSpan,
+        dep_indices: @[u64],
+        dep_pool: @[DepSpan],
+        writes: @[LocSpan],
+        idx: u64
+    ) -> bool
+        requires idx <= dep_indices.length
+        terminates by dep_indices.length - idx
+    {
+        transition idx < dep_indices.length {
+            false -> true,
+            true -> {
+                let di: u64 = dep_indices[idx];
+                match di < dep_pool.length {
+                    false -> false,
+                    true -> {
+                        let d: DepSpan = dep_pool[di];
+                        match d.kind == DEP_VALUE_IMAGE {
+                            true -> check_deps(segments, destination, dep_indices, dep_pool, writes, idx + 1u64),
+                            _ ->
+                                match referent_safe_against_writes(segments, destination, d.loc, writes, 0u64) {
+                                    true -> check_deps(segments, destination, dep_indices, dep_pool, writes, idx + 1u64),
+                                    _ -> false
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Unbounded slice variant of `fact_survives_invalidation` lifting both the
+/// 4-segment `LocPath` cap and the 64-dependency bitmask cap. Fails closed
+/// (`false`) if any dependency index is out of bounds.
+public machine fact_survives_invalidation_slice(
+    segments: @[PathSeg],
+    subj_kind: u8,
+    deps_known: bool,
+    dep_indices: @[u64],
+    dep_pool: @[DepSpan],
+    unknown_writes: bool,
+    writes: @[LocSpan]
+) -> bool {
+    match subj_kind != SUBJ_STORAGE_CURRENT {
+        true -> true,
+        _ ->
+            match !unknown_writes && writes.length == 0u64 {
+                true -> true,
+                _ ->
+                    match !deps_known {
+                        true -> false,
+                        _ -> check_pool(segments, dep_indices, dep_pool, unknown_writes, writes, 0u64)
+                    }
+            }
+    }
+
+    machine disjoint_from_writes(
+        segments: @[PathSeg],
+        loc: LocSpan,
+        writes: @[LocSpan],
+        wi: u64
+    ) -> bool
+        requires wi <= writes.length
+        terminates by writes.length - wi
+    {
+        transition wi < writes.length {
+            false -> true,
+            true ->
+                match loc_span_overlaps(segments, loc, writes[wi]) {
+                    true -> false,
+                    _ -> disjoint_from_writes(segments, loc, writes, wi + 1u64)
+                }
+        }
+    }
+
+    machine check_pool(
+        segments: @[PathSeg],
+        dep_indices: @[u64],
+        dep_pool: @[DepSpan],
+        unknown_writes: bool,
+        writes: @[LocSpan],
+        idx: u64
+    ) -> bool
+        requires idx <= dep_indices.length
+        terminates by dep_indices.length - idx
+    {
+        transition idx < dep_indices.length {
+            false -> true,
+            true -> {
+                let di: u64 = dep_indices[idx];
+                match di < dep_pool.length {
+                    false -> false,
+                    true -> {
+                        let d: DepSpan = dep_pool[di];
+                        let ok: bool = match unknown_writes {
+                            true -> d.kind == DEP_VALUE_IMAGE && d.is_private,
+                            _ -> disjoint_from_writes(segments, d.loc, writes, 0u64)
+                        };
+                        match ok {
+                            true -> check_pool(segments, dep_indices, dep_pool, unknown_writes, writes, idx + 1u64),
+                            _ -> false
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 public machine bit_u64(
     idx: u64
 ) -> u64 {
@@ -557,6 +930,127 @@ public machine intersect_fact_sets(
     }
 }
 
+data DomainEdgeScanRes [copy] {
+    found: bool;
+    overflow: bool;
+    count: u64;
+}
+
+/// Caller-owned slice variant of `domain_supplies` supporting arbitrary `u32`
+/// domain IDs and unbounded prerequisite graphs without a 64-ID bitmask limit.
+/// Fails closed (`ok == false`) if `visited` is empty or overflows during BFS.
+public machine domain_supplies_into(
+    edges: @[DomainEdge],
+    actual_kind: u8,
+    actual_id: u32,
+    required_kind: u8,
+    required_id: u32,
+    visited: @mutable [u32]
+) -> DomainSupplyResult {
+    match actual_kind != required_kind {
+        true -> DomainSupplyResult { ok: true, supplies: false },
+        _ ->
+            match actual_id == required_id {
+                true -> DomainSupplyResult { ok: true, supplies: true },
+                _ ->
+                    match visited.length == 0u64 {
+                        true -> DomainSupplyResult { ok: false, supplies: false },
+                        _ -> {
+                            visited[0u64] = actual_id;
+                            bfs_domains(edges, actual_kind, required_id, visited, 0u64, 1u64)
+                        }
+                    }
+            }
+    }
+
+    machine contains_u32_prefix(
+        arr: @[u32],
+        len: u64,
+        target: u32,
+        idx: u64
+    ) -> bool
+        requires len <= arr.length && idx <= len
+        terminates by len - idx
+    {
+        transition idx < len {
+            false -> false,
+            true ->
+                match arr[idx] == target {
+                    true -> true,
+                    _ -> contains_u32_prefix(arr, len, target, idx + 1u64)
+                }
+        }
+    }
+
+    machine scan_edges(
+        edges: @[DomainEdge],
+        kind: u8,
+        cur: u32,
+        required: u32,
+        visited: @mutable [u32],
+        count: u64,
+        idx: u64
+    ) -> DomainEdgeScanRes
+        requires idx <= edges.length && count <= visited.length
+        ensures result.count <= visited.length
+        terminates by edges.length - idx
+    {
+        transition idx < edges.length {
+            false -> DomainEdgeScanRes { found: false, overflow: false, count: count },
+            true -> {
+                let e: DomainEdge = edges[idx];
+                match e.domain_kind == kind && e.from_id == cur {
+                    true ->
+                        match e.req_id == required {
+                            true -> DomainEdgeScanRes { found: true, overflow: false, count: count },
+                            _ ->
+                                match contains_u32_prefix(@visited[..], count, e.req_id, 0u64) {
+                                    true -> scan_edges(edges, kind, cur, required, visited, count, idx + 1u64),
+                                    _ ->
+                                        match count < visited.length {
+                                            true -> {
+                                                visited[count] = e.req_id;
+                                                scan_edges(edges, kind, cur, required, visited, count + 1u64, idx + 1u64)
+                                            },
+                                            _ -> DomainEdgeScanRes { found: false, overflow: true, count: count }
+                                        }
+                                }
+                        },
+                    _ -> scan_edges(edges, kind, cur, required, visited, count, idx + 1u64)
+                }
+            }
+        }
+    }
+
+    machine bfs_domains(
+        edges: @[DomainEdge],
+        kind: u8,
+        required: u32,
+        visited: @mutable [u32],
+        q_idx: u64,
+        count: u64
+    ) -> DomainSupplyResult
+        requires q_idx <= visited.length && count <= visited.length
+        terminates by visited.length - q_idx
+    {
+        transition q_idx < count && q_idx < visited.length {
+            false -> DomainSupplyResult { ok: true, supplies: false },
+            true -> {
+                let cur: u32 = visited[q_idx];
+                let res: DomainEdgeScanRes = scan_edges(edges, kind, cur, required, visited, count, 0u64);
+                match res.found {
+                    true -> DomainSupplyResult { ok: true, supplies: true },
+                    _ ->
+                        match res.overflow || res.count > visited.length {
+                            true -> DomainSupplyResult { ok: false, supplies: false },
+                            _ -> bfs_domains(edges, kind, required, visited, q_idx + 1u64, res.count)
+                        }
+                }
+            }
+        }
+    }
+}
+
 /// 1:1 port of `domains::domain_supplies`: rejects cross-kind queries in O(1),
 /// otherwise checks transitive required-domain reachability within the kind.
 public machine domain_supplies(
@@ -566,87 +1060,7 @@ public machine domain_supplies(
     required_kind: u8,
     required_id: u32
 ) -> bool {
-    match actual_kind != required_kind {
-        true -> false,
-        _ ->
-            match actual_id == required_id {
-                true -> true,
-                _ -> {
-                    let init_mask: u64 = bit_u64(actual_id as u64);
-                    let init_bits: u64 = popcount_reached_mask(init_mask, 0u64, 0u64);
-                    reach(edges, actual_kind, init_mask, required_id, init_bits)
-                }
-            }
-    }
-
-    machine popcount_reached_mask(
-        mask: u64,
-        bit: u64,
-        acc: u64
-    ) -> u64
-        requires bit <= 64u64 && acc <= bit
-        ensures result <= 64u64
-        terminates by 64u64 - bit
-    {
-        transition bit < 64u64 {
-            false -> acc,
-            true -> {
-                let inc: u64 = match (mask & (1u64 << bit)) != 0u64 {
-                    true -> 1u64,
-                    _ -> 0u64
-                };
-                popcount_reached_mask(mask, bit + 1u64, acc + inc)
-            }
-        }
-    }
-
-    machine step_edges(
-        edges: @[DomainEdge],
-        kind: u8,
-        reached_mask: u64,
-        ei: u64,
-        acc: u64
-    ) -> u64
-        requires ei <= edges.length
-        terminates by edges.length - ei
-    {
-        transition ei < edges.length {
-            false -> acc,
-            true -> {
-                let e: DomainEdge = edges[ei];
-                let next_acc: u64 = match e.domain_kind == kind && (reached_mask & bit_u64(e.from_id as u64)) != 0u64 {
-                    true -> acc | bit_u64(e.req_id as u64),
-                    _ -> acc
-                };
-                step_edges(edges, kind, reached_mask, ei + 1u64, next_acc)
-            }
-        }
-    }
-
-    machine reach(
-        edges: @[DomainEdge],
-        kind: u8,
-        reached_mask: u64,
-        target_id: u32,
-        prev_bits: u64
-    ) -> bool
-        requires prev_bits <= 64u64
-        terminates by 64u64 - prev_bits
-    {
-        let next_mask: u64 = step_edges(edges, kind, reached_mask, 0u64, reached_mask);
-        match (next_mask & bit_u64(target_id as u64)) != 0u64 {
-            true -> true,
-            _ ->
-                match next_mask == reached_mask {
-                    true -> false,
-                    _ -> {
-                        let next_bits: u64 = popcount_reached_mask(next_mask, 0u64, 0u64);
-                        match next_bits > prev_bits && 64u64 - next_bits < 64u64 - prev_bits {
-                            true -> reach(edges, kind, next_mask, target_id, next_bits),
-                            _ -> (next_mask & bit_u64(target_id as u64)) != 0u64
-                        }
-                    }
-                }
-        }
-    }
+    mutable visited: [u32; 64] = zero_value::<[u32; 64]>();
+    let res: DomainSupplyResult = domain_supplies_into(edges, actual_kind, actual_id, required_kind, required_id, @mutable visited[..]);
+    res.ok && res.supplies
 }
