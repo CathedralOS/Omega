@@ -2169,3 +2169,274 @@ public machine test_direct_call_relocation(
     require_ok(|ie|::resolve_direct_call(|target_profile|::ARCH_AARCH64, @mutable arm[..], 0, 4));
     require_ok(arm[0] == 1 && arm[3] == 0x94);
 }
+
+machine fill_unbounded_chain_sorted(
+    roster: @mutable [|cs|::CallbackBody],
+    edges: @mutable [u64],
+    idx: u64
+)
+    requires roster.length == 96u64 && edges.length == 95u64 && idx <= 95u64
+    terminates by 95u64 - idx
+{
+    transition idx < 95u64 {
+        true -> {
+            let has_edge: u64 = match idx < 94u64 {
+                true -> 1u64,
+                false -> 0u64
+            };
+            roster[idx] = |cs|::CallbackBody {
+                identity: 1000u64 + idx,
+                entry_machine: (idx + 1u64) as u32,
+                local_peak_bytes: 16u64,
+                stack_alignment: 16u64,
+                entry_cost: 16u64,
+                callback_start: idx,
+                callback_count: has_edge
+            };
+            match idx < 94u64 {
+                true -> {
+                    edges[idx] = 1000u64 + idx + 1u64;
+                },
+                false -> {}
+            };
+            fill_unbounded_chain_sorted(roster, edges, idx + 1u64)
+        },
+        false -> {}
+    }
+}
+
+machine fill_unbounded_chain_reversed(
+    roster: @mutable [|cs|::CallbackBody],
+    edges: @mutable [u64],
+    idx: u64
+)
+    requires roster.length == 96u64 && edges.length == 95u64 && idx <= 95u64
+    terminates by 95u64 - idx
+{
+    transition idx < 95u64 {
+        true -> {
+            let logical: u64 = 94u64 - idx;
+            let has_edge: u64 = match logical < 94u64 {
+                true -> 1u64,
+                false -> 0u64
+            };
+            roster[idx] = |cs|::CallbackBody {
+                identity: 1000u64 + logical,
+                entry_machine: (logical + 1u64) as u32,
+                local_peak_bytes: 16u64,
+                stack_alignment: 16u64,
+                entry_cost: 16u64,
+                callback_start: logical,
+                callback_count: has_edge
+            };
+            match logical < 94u64 {
+                true -> {
+                    edges[logical] = 1000u64 + logical + 1u64;
+                },
+                false -> {}
+            };
+            fill_unbounded_chain_reversed(roster, edges, idx + 1u64)
+        },
+        false -> {}
+    }
+}
+
+machine fill_dedup_inputs(
+    raw: @mutable [u64],
+    idx: u64
+)
+    requires raw.length == 40u64 && idx <= 40u64
+    terminates by 40u64 - idx
+{
+    transition idx < 40u64 {
+        true -> {
+            let val: u64 = match idx < 24u64 {
+                true -> (23u64 - idx) * 7u64,
+                false -> (23u64 - (idx - 24u64)) * 7u64
+            };
+            raw[idx] = val;
+            fill_dedup_inputs(raw, idx + 1u64)
+        },
+        false -> {}
+    }
+}
+
+machine verify_dedup_order(
+    out: @[u64],
+    idx: u64
+)
+    requires out.length >= 24u64 && idx <= 24u64
+    terminates by 24u64 - idx
+    crashes? Trap
+{
+    transition idx < 24u64 {
+        true -> {
+            require_ok(out[idx] == (23u64 - idx) * 7u64);
+            verify_dedup_order(out, idx + 1u64)
+        },
+        false -> {}
+    }
+}
+
+public machine test_callback_stack_unbounded_96_nodes_hash_dedup_and_fail_closed(
+    bufs: @mutable IeTestBufs
+)
+    satisfies ImageEmissionTests::run
+    crashes? Trap
+{
+    // 1. O(1) open-addressed dedup_callbacks_unbounded over 40 entries (24 unique incl. 0u64)
+    mutable raw_ids: [u64; 40];
+    mutable dedup_out: [u64; 40];
+    mutable buckets: [u64; 128];
+    fill_dedup_inputs(@mutable raw_ids[..], 0u64);
+    let unique_count: u64 = |ieep|::dedup_callbacks_unbounded(@raw_ids[..], @mutable dedup_out[..], @mutable buckets[..]);
+    require_ok(unique_count == 24u64);
+    verify_dedup_order(@dedup_out[..], 0u64);
+
+    // 2. 96-node (> MAX_ROSTER_NODES = 64) non-decreasing sorted roster with trailing duplicate
+    // identity: zero-scratch sorted_index path (length 0), first retained row wins.
+    mutable roster: [|cs|::CallbackBody; 96];
+    mutable edges: [u64; 95];
+    fill_unbounded_chain_sorted(@mutable roster[..], @mutable edges[..], 0u64);
+    roster[95u64] = |cs|::CallbackBody {
+        identity: 1094u64,
+        entry_machine: 999u32,
+        local_peak_bytes: 4096u64,
+        stack_alignment: 16u64,
+        entry_cost: 4096u64,
+        callback_start: 0u64,
+        callback_count: 0u64
+    };
+    mutable states: [u8; 96];
+    mutable stack_node: [u64; 96];
+    mutable stack_edge: [u64; 96];
+    mutable post_order: [u64; 96];
+    mutable node_bytes: [u64; 96];
+    mutable node_align: [u64; 96];
+    mutable sorted_index: [u64; 96];
+    let sorted_res: |cs|::CallbackStackUnboundedResult = |ieep|::derive_callback_stack_demand_unbounded(
+        @roster[..],
+        @edges[..],
+        0u64,
+        @mutable states[..],
+        @mutable stack_node[..],
+        @mutable stack_edge[..],
+        @mutable post_order[..],
+        @mutable node_bytes[..],
+        @mutable node_align[..],
+        @mutable sorted_index[0u64..0u64]
+    );
+    // Root local 16 + 94 descendants * (16 local + 16 entry_cost) = 16 + 3008 = 3024.
+    require_ok(sorted_res.status == |cs|::STATUS_OK && sorted_res.total_bytes == 3024u64 && sorted_res.stack_alignment == 16u64);
+
+    // 3. Fail-closed: undersized states slice returns STATUS_CAPACITY.
+    let small_states: |cs|::CallbackStackUnboundedResult = |ieep|::derive_callback_stack_demand_unbounded(
+        @roster[..],
+        @edges[..],
+        0u64,
+        @mutable states[0u64..64u64],
+        @mutable stack_node[..],
+        @mutable stack_edge[..],
+        @mutable post_order[..],
+        @mutable node_bytes[..],
+        @mutable node_align[..],
+        @mutable sorted_index[..]
+    );
+    require_ok(small_states.status == |cs|::STATUS_CAPACITY);
+
+    // 4. 96-node reversed/unsorted roster with duplicate identity placed after its first row:
+    // exercises O(V log V) heapsort + lower-bound indexed binary search.
+    fill_unbounded_chain_reversed(@mutable roster[..], @mutable edges[..], 0u64);
+    roster[95u64] = |cs|::CallbackBody {
+        identity: 1094u64,
+        entry_machine: 999u32,
+        local_peak_bytes: 4096u64,
+        stack_alignment: 16u64,
+        entry_cost: 4096u64,
+        callback_start: 0u64,
+        callback_count: 0u64
+    };
+    // Fail-closed when sorted_index is omitted on an unsorted >8 roster.
+    let no_idx_unsorted: |cs|::CallbackStackUnboundedResult = |ieep|::derive_callback_stack_demand_unbounded(
+        @roster[..],
+        @edges[..],
+        94u64,
+        @mutable states[..],
+        @mutable stack_node[..],
+        @mutable stack_edge[..],
+        @mutable post_order[..],
+        @mutable node_bytes[..],
+        @mutable node_align[..],
+        @mutable sorted_index[0u64..0u64]
+    );
+    require_ok(no_idx_unsorted.status == |cs|::STATUS_CAPACITY);
+
+    let unsorted_res: |cs|::CallbackStackUnboundedResult = |ieep|::derive_callback_stack_demand_unbounded(
+        @roster[..],
+        @edges[..],
+        94u64,
+        @mutable states[..],
+        @mutable stack_node[..],
+        @mutable stack_edge[..],
+        @mutable post_order[..],
+        @mutable node_bytes[..],
+        @mutable node_align[..],
+        @mutable sorted_index[..]
+    );
+    require_ok(unsorted_res.status == |cs|::STATUS_OK && unsorted_res.total_bytes == 3024u64 && unsorted_res.stack_alignment == 16u64);
+
+    // 5. Fail-closed: cycle at depth 95 (leaf 1094 -> root 1000) reports STATUS_CYCLE and root entry_machine (1).
+    edges[94u64] = 1000u64;
+    roster[0u64].callback_start = 94u64;
+    roster[0u64].callback_count = 1u64;
+    let cyc_res: |cs|::CallbackStackUnboundedResult = |ieep|::derive_callback_stack_demand_unbounded(
+        @roster[..],
+        @edges[..],
+        94u64,
+        @mutable states[..],
+        @mutable stack_node[..],
+        @mutable stack_edge[..],
+        @mutable post_order[..],
+        @mutable node_bytes[..],
+        @mutable node_align[..],
+        @mutable sorted_index[..]
+    );
+    require_ok(cyc_res.status == |cs|::STATUS_CYCLE && cyc_res.cycle_machine == 1u32);
+
+    // 6. Fail-closed: missing target identity reports STATUS_MISSING_BODY.
+    edges[94u64] = 999999u64;
+    let miss_res: |cs|::CallbackStackUnboundedResult = |ieep|::derive_callback_stack_demand_unbounded(
+        @roster[..],
+        @edges[..],
+        94u64,
+        @mutable states[..],
+        @mutable stack_node[..],
+        @mutable stack_edge[..],
+        @mutable post_order[..],
+        @mutable node_bytes[..],
+        @mutable node_align[..],
+        @mutable sorted_index[..]
+    );
+    require_ok(miss_res.status == |cs|::STATUS_MISSING_BODY);
+
+    // 7. Fail-closed: invalid non-power-of-two alignment reports STATUS_INVALID_ALIGNMENT.
+    roster[0u64].callback_count = 0u64;
+    roster[0u64].stack_alignment = 12u64;
+    let bad_align: |cs|::CallbackStackUnboundedResult = |ieep|::derive_callback_stack_demand_unbounded(
+        @roster[..],
+        @edges[..],
+        94u64,
+        @mutable states[..],
+        @mutable stack_node[..],
+        @mutable stack_edge[..],
+        @mutable post_order[..],
+        @mutable node_bytes[..],
+        @mutable node_align[..],
+        @mutable sorted_index[..]
+    );
+    require_ok(bad_align.status == |cs|::STATUS_INVALID_ALIGNMENT);
+
+    // Touch shared test buffer parameter.
+    let _touch_cb: u64 = bufs.dedup_out.length;
+    require_ok(_touch_cb > 0u64);
+}

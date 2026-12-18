@@ -32,16 +32,25 @@ enum State {
 struct Frame<'a> {
     body: CallbackStackBody<'a>,
     row: Option<usize>,
-    children: Vec<usize>,
+    child_start: usize,
+    child_len: usize,
 }
 
 impl<'a> Frame<'a> {
-    fn new(mut body: CallbackStackBody<'a>, row: Option<usize>) -> Self {
-        dedup_preserve_order(&mut body.callbacks);
+    fn new(
+        mut body: CallbackStackBody<'a>,
+        row: Option<usize>,
+        dedup_buckets: &mut Vec<usize>,
+        resolved_children: &mut Vec<usize>,
+    ) -> Self {
+        dedup_preserve_order(&mut body.callbacks, dedup_buckets);
+        let child_start = resolved_children.len();
+        resolved_children.resize(child_start + body.callbacks.len(), 0);
         Self {
             body,
             row,
-            children: Vec::new(),
+            child_start,
+            child_len: 0,
         }
     }
 }
@@ -55,7 +64,7 @@ fn hash_identity_bytes(bytes: &[u8]) -> usize {
     hash as usize
 }
 
-fn dedup_preserve_order(values: &mut Vec<MachineFunctionIdentity>) {
+fn dedup_preserve_order(values: &mut Vec<MachineFunctionIdentity>, buckets: &mut Vec<usize>) {
     if values.len() <= 1 {
         return;
     }
@@ -73,7 +82,8 @@ fn dedup_preserve_order(values: &mut Vec<MachineFunctionIdentity>) {
     }
     let bucket_count = (values.len() * 2).next_power_of_two();
     let mask = bucket_count - 1;
-    let mut buckets = vec![0usize; bucket_count];
+    buckets.clear();
+    buckets.resize(bucket_count, 0);
     let mut write = 0usize;
     for read in 0..values.len() {
         let candidate = values[read];
@@ -98,6 +108,70 @@ fn dedup_preserve_order(values: &mut Vec<MachineFunctionIdentity>) {
         }
     }
     values.truncate(write);
+}
+
+const ROSTER_LINEAR_THRESHOLD: usize = 8;
+
+enum RosterLookup<'a, T> {
+    Linear(&'a [T]),
+    DirectSorted(&'a [T]),
+    Indexed(Vec<([u8; function_identity::ENCODED_LEN], usize)>),
+}
+
+impl<'a, T> RosterLookup<'a, T> {
+    fn new(roster: &'a [T], identity: &impl Fn(&T) -> MachineFunctionIdentity) -> Self {
+        if roster.len() <= ROSTER_LINEAR_THRESHOLD {
+            return Self::Linear(roster);
+        }
+        let mut is_sorted = true;
+        let mut prev = identity(&roster[0]).to_bytes();
+        for body in &roster[1..] {
+            let next = identity(body).to_bytes();
+            if next < prev {
+                is_sorted = false;
+                break;
+            }
+            prev = next;
+        }
+        if is_sorted {
+            return Self::DirectSorted(roster);
+        }
+        // Include the row in the sort so duplicate identities resolve to their
+        // first retained body, just as an ordered roster lookup does.
+        let mut index: Vec<_> = roster
+            .iter()
+            .enumerate()
+            .map(|(row, body)| (identity(body).to_bytes(), row))
+            .collect();
+        index.sort_unstable();
+        Self::Indexed(index)
+    }
+
+    fn find(
+        &self,
+        key: [u8; function_identity::ENCODED_LEN],
+        identity: &impl Fn(&T) -> MachineFunctionIdentity,
+    ) -> Option<usize> {
+        match self {
+            Self::Linear(roster) => roster
+                .iter()
+                .position(|body| identity(body).to_bytes() == key),
+            Self::DirectSorted(roster) => {
+                let pos = roster.partition_point(|body| identity(body).to_bytes() < key);
+                roster
+                    .get(pos)
+                    .filter(|body| identity(body).to_bytes() == key)
+                    .map(|_| pos)
+            }
+            Self::Indexed(index) => {
+                let pos = index.partition_point(|(candidate, _)| *candidate < key);
+                index
+                    .get(pos)
+                    .filter(|(candidate, _)| *candidate == key)
+                    .map(|&(_, row)| row)
+            }
+        }
+    }
 }
 
 type ChildDemands = Vec<(MachineFunctionIdentity, StackDemand)>;
@@ -171,27 +245,25 @@ fn compose<'a, T>(
     if root.callbacks.is_empty() {
         return measure(&root, None, Vec::new());
     }
-    // Include the row in the sort so duplicate identities resolve to their
-    // first retained body, just as an ordered roster lookup does.
-    let mut index: Vec<_> = roster
-        .iter()
-        .enumerate()
-        .map(|(row, body)| (identity(body).to_bytes(), row))
-        .collect();
-    if !index.is_sorted() {
-        index.sort_unstable();
-    }
+    let lookup = RosterLookup::new(roster, &identity);
     let mut states = vec![State::Unseen; roster.len()];
     let mut callers = vec![0usize; roster.len()];
     let mut order = Vec::new();
-    let mut pending = vec![Frame::new(root, None)];
+    let mut dedup_buckets = Vec::new();
+    let mut resolved_children = Vec::with_capacity(root.callbacks.len());
+    let mut pending = vec![Frame::new(
+        root,
+        None,
+        &mut dedup_buckets,
+        &mut resolved_children,
+    )];
     // Keep the successful prefix even on a bad edge. An earlier child's
     // physical stack or bridge may be the first refusal in call order.
     let graph_result: Result<(), Error> = loop {
         let Some(frame) = pending.last_mut() else {
             break Ok(());
         };
-        let Some(callback) = frame.body.callbacks.get(frame.children.len()) else {
+        let Some(callback) = frame.body.callbacks.get(frame.child_len) else {
             let finished = pending.pop().expect("current body");
             if let Some(row) = finished.row {
                 states[row] = State::Finished;
@@ -200,21 +272,23 @@ fn compose<'a, T>(
             continue;
         };
         let key = callback.to_bytes();
-        let position = index.partition_point(|(candidate, _)| *candidate < key);
-        let Some(&(_, row)) = index
-            .get(position)
-            .filter(|(candidate, _)| *candidate == key)
-        else {
+        let Some(row) = lookup.find(key, &identity) else {
             break Err(Error::MissingBody);
         };
-        frame.children.push(row);
+        resolved_children[frame.child_start + frame.child_len] = row;
+        frame.child_len += 1;
         callers[row] += 1;
         match states[row] {
             State::Visiting(entry) => break Err(Error::Cycle(entry)),
             State::Unseen => {
                 let body = describe(&roster[row]);
                 states[row] = State::Visiting(body.entry);
-                pending.push(Frame::new(body, Some(row)));
+                pending.push(Frame::new(
+                    body,
+                    Some(row),
+                    &mut dedup_buckets,
+                    &mut resolved_children,
+                ));
             }
             State::Finished => {}
         }
@@ -222,26 +296,25 @@ fn compose<'a, T>(
 
     let mut completed: Vec<Option<StackDemand>> = vec![None; roster.len()];
     for frame in order {
-        let demands = frame
-            .children
-            .into_iter()
-            .map(|row| {
-                callers[row] -= 1;
-                // Move a child's owned evidence to its last caller. Only callers
-                // that share a child need a copy in the returned demand tree.
-                let demand = if callers[row] == 0 {
-                    completed[row]
-                        .take()
-                        .expect("child completed before caller")
-                } else {
-                    completed[row]
-                        .as_ref()
-                        .expect("child completed before caller")
-                        .clone()
-                };
-                (identity(&roster[row]), demand)
-            })
-            .collect();
+        let children_slice =
+            &resolved_children[frame.child_start..frame.child_start + frame.child_len];
+        let mut demands = Vec::with_capacity(children_slice.len());
+        for &row in children_slice {
+            callers[row] -= 1;
+            // Move a child's owned evidence to its last caller. Only callers
+            // that share a child need a copy in the returned demand tree.
+            let demand = if callers[row] == 0 {
+                completed[row]
+                    .take()
+                    .expect("child completed before caller")
+            } else {
+                completed[row]
+                    .as_ref()
+                    .expect("child completed before caller")
+                    .clone()
+            };
+            demands.push((identity(&roster[row]), demand));
+        }
         let demand = measure(
             &frame.body,
             frame.row.map(|row| identity(&roster[row])),

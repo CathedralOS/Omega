@@ -107,3 +107,138 @@ fn first_body_or_bridge_failure_precedes_a_later_missing_or_cyclic_edge() {
     assert!(matches!(run(&program, vec![child, missing], vec![], 0),
         Err(Error::Body(StackDemandError::UnaccountedTerminalStack(machine))) if machine == entry));
 }
+
+#[test]
+fn roster_lookup_and_flat_children_preserve_order_and_first_duplicate_row() {
+    let program = leaf_program();
+    let psi = program.psi;
+    let entry = program.functions[0].machine;
+    let id = |slot| MachineFunctionIdentity::callback_thunk(psi, slot).unwrap();
+
+    // 1. Small roster (<= 8, Linear path) with duplicate identity picks first row (cost 16, not 992).
+    let small_roster: Vec<(usize, u64)> = vec![(0, 16), (1, 32), (0, 992), (2, 48)];
+    assert!(matches!(
+        RosterLookup::new(&small_roster, &|(slot, _)| id(*slot)),
+        RosterLookup::Linear(_)
+    ));
+    let mut small_costs = Vec::new();
+    let mut small_root_children = Vec::new();
+    compose(
+        CallbackStackBody {
+            program: &program,
+            entry,
+            callbacks: vec![id(0), id(2), id(0)],
+            entry_cost: 0,
+        },
+        &small_roster,
+        |(slot, _)| id(*slot),
+        |&(_, cost)| CallbackStackBody {
+            program: &program,
+            entry,
+            callbacks: vec![],
+            entry_cost: cost,
+        },
+        |body, callback, children| {
+            if let Some(cb) = callback {
+                small_costs.push((cb, body.entry_cost));
+            } else {
+                small_root_children = children.iter().map(|(cid, _)| *cid).collect();
+            }
+            measure(body, callback, children)
+        },
+    )
+    .unwrap();
+    assert_eq!(small_costs, vec![(id(0), 16), (id(2), 48)]);
+    assert_eq!(small_root_children, vec![id(0), id(2)]);
+
+    // 2. Large sorted roster (> 8, DirectSorted zero-alloc path) with duplicate identity
+    // and > 16 root callbacks exercising reusable open-addressed dedup buckets.
+    let mut sorted_roster: Vec<(usize, u64)> = Vec::new();
+    for slot in 0..24 {
+        sorted_roster.push((slot, 16));
+    }
+    // Duplicate slot 23 with huge cost after the first entry; must stay non-decreasing and pick first row.
+    sorted_roster.push((23, 4096));
+    assert!(matches!(
+        RosterLookup::new(&sorted_roster, &|(slot, _)| id(*slot)),
+        RosterLookup::DirectSorted(_)
+    ));
+    let mut wide_callbacks: Vec<MachineFunctionIdentity> = (0..24).map(&id).collect();
+    wide_callbacks.extend((0..12).map(&id));
+    let mut sorted_root_children = Vec::new();
+    let mut sorted_slot0_children = Vec::new();
+    compose(
+        CallbackStackBody {
+            program: &program,
+            entry,
+            callbacks: wide_callbacks.clone(),
+            entry_cost: 0,
+        },
+        &sorted_roster,
+        |(slot, _)| id(*slot),
+        |&(slot, cost)| CallbackStackBody {
+            program: &program,
+            entry,
+            callbacks: if slot == 0 {
+                (1..20).map(&id).chain((1..6).map(&id)).collect()
+            } else {
+                vec![]
+            },
+            entry_cost: cost,
+        },
+        |body, callback, children| {
+            if callback.is_some() {
+                assert_eq!(body.entry_cost, 16, "duplicate row 4096 must not be chosen");
+            }
+            if callback == Some(id(0)) {
+                sorted_slot0_children = children.iter().map(|(cid, _)| *cid).collect();
+            } else if callback.is_none() {
+                sorted_root_children = children.iter().map(|(cid, _)| *cid).collect();
+            }
+            measure(body, callback, children)
+        },
+    )
+    .unwrap();
+    assert_eq!(sorted_root_children, (0..24).map(&id).collect::<Vec<_>>());
+    assert_eq!(sorted_slot0_children, (1..20).map(&id).collect::<Vec<_>>());
+
+    // 3. Large unsorted roster (> 8, Indexed path) with duplicate identity picks first row.
+    let mut unsorted_roster: Vec<(usize, u64)> = (0..24).rev().map(|slot| (slot, 16)).collect();
+    unsorted_roster.push((0, 4096));
+    assert!(matches!(
+        RosterLookup::new(&unsorted_roster, &|(slot, _)| id(*slot)),
+        RosterLookup::Indexed(_)
+    ));
+    let mut unsorted_root_children = Vec::new();
+    compose(
+        CallbackStackBody {
+            program: &program,
+            entry,
+            callbacks: wide_callbacks,
+            entry_cost: 0,
+        },
+        &unsorted_roster,
+        |(slot, _)| id(*slot),
+        |&(slot, cost)| CallbackStackBody {
+            program: &program,
+            entry,
+            callbacks: if slot == 0 {
+                (1..20).map(&id).chain((1..6).map(&id)).collect()
+            } else {
+                vec![]
+            },
+            entry_cost: cost,
+        },
+        |body, callback, children| {
+            if callback.is_some() {
+                assert_eq!(body.entry_cost, 16, "duplicate row 4096 must not be chosen");
+            }
+            if callback.is_none() {
+                unsorted_root_children = children.iter().map(|(cid, _)| *cid).collect();
+            }
+            measure(body, callback, children)
+        },
+    )
+    .unwrap();
+    assert_eq!(unsorted_root_children, (0..24).map(&id).collect::<Vec<_>>());
+}

@@ -28,6 +28,32 @@ public machine dedup_callbacks(
     |cs|::dedup_callbacks(input, out)
 }
 
+public machine dedup_callbacks_unbounded(
+    input: @[u64],
+    out: @mutable [u64],
+    buckets: @mutable [u64]
+) -> u64
+    requires out.length >= input.length
+    ensures result <= input.length
+{
+    |cs|::dedup_callbacks_unbounded(input, out, buckets)
+}
+
+public machine derive_callback_stack_demand_unbounded(
+    roster: @[|cs|::CallbackBody],
+    edges: @[u64],
+    root_idx: u64,
+    states: @mutable [u8],
+    stack_node: @mutable [u64],
+    stack_edge: @mutable [u64],
+    post_order: @mutable [u64],
+    node_bytes: @mutable [u64],
+    node_align: @mutable [u64],
+    sorted_index: @mutable [u64]
+) -> |cs|::CallbackStackUnboundedResult {
+    |cs|::derive_callback_stack_demand_unbounded(roster, edges, root_idx, states, stack_node, stack_edge, post_order, node_bytes, node_align, sorted_index)
+}
+
 public machine macho_referenced_import_data_len(
     object_format: u8,
     base_data_len: u64,
