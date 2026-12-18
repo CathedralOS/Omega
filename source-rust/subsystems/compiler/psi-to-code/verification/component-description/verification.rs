@@ -9,8 +9,8 @@ use crate::inventory::{
 use crate::records::{
     ComponentDescription, ComponentEntry, CustodyConstraint, CustodyEvidence, CustodyKind,
     DescriptionDecodeRejection, DescriptionFrontier, EntryEvidence, ExportSurface, ImportSlot,
-    InstallationObligation, InstallationServiceBound, MAX_COMPONENT_DESCRIPTION_BYTES,
-    ObligationKind, OutgoingAuthority, OutgoingAuthorityClass, OutgoingEvidence, RetainedProvider,
+    InstallationObligation, MAX_COMPONENT_DESCRIPTION_BYTES, ObligationKind, OutgoingAuthority,
+    OutgoingAuthorityClass, OutgoingEvidence, RetainedProvider,
 };
 use crate::retained_plan::{ProviderPlanInput, ProviderPlanInputRow};
 use crate::wire_format::decode_component_description_with_artifact;
@@ -44,28 +44,45 @@ pub enum AcceptedComponentAssumptions {
 
 impl ComponentVerificationRequest {
     fn profile_identity(&self, roster: &[[u8; 32]]) -> [u8; 32] {
+        use std::borrow::Cow;
         let mut digest = digest_encoder::DomainDigestEncoder::new(VERIFICATION_PROFILE_DOMAIN);
         digest.raw(&self.expected_subject.vocabulary_marker.get().to_le_bytes());
         digest.raw(self.expected_subject.program_fingerprint.as_bytes());
-        let mut schemas = self.accepted_schemas.clone();
-        if schemas.len() > 1 && !schemas.is_sorted() {
-            schemas.sort_unstable();
-        }
-        schemas.dedup();
+        let schemas: Cow<'_, [u32]> = if self
+            .accepted_schemas
+            .windows(2)
+            .all(|pair| pair[0] < pair[1])
+        {
+            Cow::Borrowed(&self.accepted_schemas)
+        } else {
+            let mut owned = self.accepted_schemas.clone();
+            if owned.len() > 1 && !owned.is_sorted() {
+                owned.sort_unstable();
+            }
+            owned.dedup();
+            Cow::Owned(owned)
+        };
         digest.u64(schemas.len() as u64);
-        for schema in &schemas {
+        for schema in schemas.as_ref() {
             digest.raw(&schema.to_le_bytes());
         }
-        let mut accepted: Vec<[u8; 32]> = match &self.accepted_assumptions {
-            AcceptedComponentAssumptions::Exact(accepted) => accepted.clone(),
-            AcceptedComponentAssumptions::PendingConsumerAcceptance => roster.to_vec(),
+        let accepted_source: &[[u8; 32]] = match &self.accepted_assumptions {
+            AcceptedComponentAssumptions::Exact(accepted) => accepted.as_slice(),
+            AcceptedComponentAssumptions::PendingConsumerAcceptance => roster,
         };
-        if accepted.len() > 1 && !accepted.is_sorted() {
-            accepted.sort_unstable();
-        }
-        accepted.dedup();
+        let accepted: Cow<'_, [[u8; 32]]> =
+            if accepted_source.windows(2).all(|pair| pair[0] < pair[1]) {
+                Cow::Borrowed(accepted_source)
+            } else {
+                let mut owned = accepted_source.to_vec();
+                if owned.len() > 1 && !owned.is_sorted() {
+                    owned.sort_unstable();
+                }
+                owned.dedup();
+                Cow::Owned(owned)
+            };
         digest.u64(accepted.len() as u64);
-        for assumption in &accepted {
+        for assumption in accepted.as_ref() {
             digest.raw(assumption);
         }
         digest.finish()
@@ -499,26 +516,47 @@ pub fn verify_component(
     })
 }
 
+enum SortedKeySet<'a, T, K> {
+    Direct(&'a [T]),
+    Owned(Vec<K>),
+}
+
+impl<'a, T, K: Ord> SortedKeySet<'a, T, K> {
+    fn from_slice(items: &'a [T], key: impl Fn(&'a T) -> K) -> Self {
+        let strictly_sorted = items.windows(2).all(|pair| key(&pair[0]) < key(&pair[1]));
+        if strictly_sorted {
+            return Self::Direct(items);
+        }
+        let mut owned: Vec<K> = items.iter().map(key).collect();
+        if owned.len() > 1 && !owned.is_sorted() {
+            owned.sort_unstable();
+        }
+        owned.dedup();
+        Self::Owned(owned)
+    }
+
+    #[inline]
+    fn contains(&self, target: &K, key: impl Fn(&'a T) -> K) -> bool {
+        match self {
+            Self::Direct(items) => items.binary_search_by(|item| key(item).cmp(target)).is_ok(),
+            Self::Owned(keys) => keys.binary_search(target).is_ok(),
+        }
+    }
+}
+
 macro_rules! check_derived_roster {
     ($description:expr, $inventory:expr, $assumptions:expr, $rows:ident, $evidence:ident, $unexpected:ident, $missing:ident) => {{
         if $inventory.$rows.is_empty() && $description.$rows.is_empty() {
             return Ok(());
         }
-        let mut derived: Vec<(u8, &str)> = $inventory
-            .$rows
-            .iter()
-            .map(|row| (row.kind.tag(), row.identity.as_str()))
-            .collect();
-        if derived.len() > 1 && !derived.is_sorted() {
-            derived.sort_unstable();
-        }
-        derived.dedup();
-        let mut seen = Vec::with_capacity($description.$rows.len());
+        let derived = SortedKeySet::from_slice(&$inventory.$rows, |row| {
+            (row.kind.tag(), row.identity.as_str())
+        });
         for row in &$description.$rows {
             let key = (row.kind.tag(), row.identity.as_str());
             match row.evidence {
                 $evidence::ModuleDerived => {
-                    if derived.binary_search(&key).is_err() {
+                    if !derived.contains(&key, |item| (item.kind.tag(), item.identity.as_str())) {
                         return Err(ComponentVerificationRejection::$unexpected(
                             row.identity.clone(),
                         ));
@@ -528,17 +566,31 @@ macro_rules! check_derived_roster {
                     $assumptions.require_bound(digest)?;
                 }
             }
-            seen.push(key);
         }
-        if seen.len() > 1 && !seen.is_sorted() {
-            seen.sort_unstable();
-        }
-        seen.dedup();
-        for (tag, identity) in derived {
-            if seen.binary_search(&(tag, identity)).is_err() {
-                return Err(ComponentVerificationRejection::$missing(
-                    identity.to_string(),
-                ));
+        let seen = SortedKeySet::from_slice(&$description.$rows, |row| {
+            (row.kind.tag(), row.identity.as_str())
+        });
+        match derived {
+            SortedKeySet::Direct(rows) => {
+                for row in rows {
+                    let key = (row.kind.tag(), row.identity.as_str());
+                    if !seen.contains(&key, |item| (item.kind.tag(), item.identity.as_str())) {
+                        return Err(ComponentVerificationRejection::$missing(
+                            row.identity.clone(),
+                        ));
+                    }
+                }
+            }
+            SortedKeySet::Owned(keys) => {
+                for (tag, identity) in keys {
+                    if !seen.contains(&(tag, identity), |item| {
+                        (item.kind.tag(), item.identity.as_str())
+                    }) {
+                        return Err(ComponentVerificationRejection::$missing(
+                            identity.to_string(),
+                        ));
+                    }
+                }
             }
         }
         Ok(())
@@ -568,36 +620,40 @@ fn check_exports(
     if inventory.export_contracts.is_empty() && description.exports.is_empty() {
         return Ok(());
     }
-    let mut derived: Vec<&str> = inventory
-        .export_contracts
-        .iter()
-        .map(|contract| contract.identity.as_str())
-        .collect();
-    if derived.len() > 1 && !derived.is_sorted() {
-        derived.sort_unstable();
-    }
-    derived.dedup();
+    let derived = SortedKeySet::from_slice(&inventory.export_contracts, |contract| {
+        contract.identity.as_str()
+    });
     for export in &description.exports {
-        if derived.binary_search(&export.identity.as_str()).is_err() {
+        if !derived.contains(&export.identity.as_str(), |contract| {
+            contract.identity.as_str()
+        }) {
             return Err(ComponentVerificationRejection::UnexpectedDerivedExport(
                 export.identity.clone(),
             ));
         }
     }
-    let mut described: Vec<&str> = description
-        .exports
-        .iter()
-        .map(|export| export.identity.as_str())
-        .collect();
-    if described.len() > 1 && !described.is_sorted() {
-        described.sort_unstable();
-    }
-    described.dedup();
-    for identity in derived {
-        if described.binary_search(&identity).is_err() {
-            return Err(ComponentVerificationRejection::MissingExport(
-                identity.to_string(),
-            ));
+    let described =
+        SortedKeySet::from_slice(&description.exports, |export| export.identity.as_str());
+    match derived {
+        SortedKeySet::Direct(contracts) => {
+            for contract in contracts {
+                if !described.contains(&contract.identity.as_str(), |export| {
+                    export.identity.as_str()
+                }) {
+                    return Err(ComponentVerificationRejection::MissingExport(
+                        contract.identity.clone(),
+                    ));
+                }
+            }
+        }
+        SortedKeySet::Owned(identities) => {
+            for identity in identities {
+                if !described.contains(&identity, |export| export.identity.as_str()) {
+                    return Err(ComponentVerificationRejection::MissingExport(
+                        identity.to_string(),
+                    ));
+                }
+            }
         }
     }
     Ok(())
@@ -874,16 +930,9 @@ fn check_providers(
     inventory: &DerivedInventory,
     sealed: &[(String, [u8; 32])],
 ) -> Result<(), ComponentVerificationRejection> {
-    let mut called: Vec<&str> = inventory
-        .called_requirement_identities
-        .iter()
-        .map(String::as_str)
-        .collect();
-    if called.len() > 1 && !called.is_sorted() {
-        called.sort_unstable();
-    }
-    called.dedup();
-    let mut claimed_requirements: FlatUniqueSet<&str> = FlatUniqueSet::with_capacity(called.len());
+    let called = SortedKeySet::from_slice(&inventory.called_requirement_identities, String::as_str);
+    let mut claimed_requirements: FlatUniqueSet<&str> =
+        FlatUniqueSet::with_capacity(inventory.called_requirement_identities.len());
     let mut seen_plan_digests: FlatUniqueSet<[u8; 32]> =
         FlatUniqueSet::with_capacity(description.providers.len());
     let mut export_index: Option<CheckedExportIndex<'_>> = None;
@@ -932,7 +981,7 @@ fn check_providers(
                 .is_ok()
         }) {
             let requirement = row.requirement;
-            if called.binary_search(&requirement).is_ok() {
+            if called.contains(&requirement, String::as_str) {
                 let sealed_digest = sealed
                     .binary_search_by(|(id, _)| id.as_str().cmp(requirement))
                     .ok()
@@ -1208,28 +1257,46 @@ fn check_service_bounds(
     if inventory.service_bounds.is_empty() && description.service_bounds.is_empty() {
         return Ok(());
     }
-    let mut derived: Vec<&InstallationServiceBound> = inventory.service_bounds.iter().collect();
-    if derived.len() > 1 && !derived.is_sorted() {
-        derived.sort_unstable();
-    }
-    derived.dedup();
-    let mut declared: Vec<&InstallationServiceBound> = description.service_bounds.iter().collect();
-    if declared.len() > 1 && !declared.is_sorted() {
-        declared.sort_unstable();
-    }
-    declared.dedup();
-    for row in &derived {
-        if declared.binary_search(row).is_err() {
-            return Err(ComponentVerificationRejection::MissingServiceBound(
-                row.requirement_identity.clone(),
-            ));
+    let derived = SortedKeySet::from_slice(&inventory.service_bounds, |row| row);
+    let declared = SortedKeySet::from_slice(&description.service_bounds, |row| row);
+    match &derived {
+        SortedKeySet::Direct(rows) => {
+            for row in *rows {
+                if !declared.contains(&row, |item| item) {
+                    return Err(ComponentVerificationRejection::MissingServiceBound(
+                        row.requirement_identity.clone(),
+                    ));
+                }
+            }
+        }
+        SortedKeySet::Owned(rows) => {
+            for row in rows {
+                if !declared.contains(row, |item| item) {
+                    return Err(ComponentVerificationRejection::MissingServiceBound(
+                        row.requirement_identity.clone(),
+                    ));
+                }
+            }
         }
     }
-    for row in &declared {
-        if derived.binary_search(row).is_err() {
-            return Err(ComponentVerificationRejection::UnexpectedServiceBound(
-                row.requirement_identity.clone(),
-            ));
+    match &declared {
+        SortedKeySet::Direct(rows) => {
+            for row in *rows {
+                if !derived.contains(&row, |item| item) {
+                    return Err(ComponentVerificationRejection::UnexpectedServiceBound(
+                        row.requirement_identity.clone(),
+                    ));
+                }
+            }
+        }
+        SortedKeySet::Owned(rows) => {
+            for row in rows {
+                if !derived.contains(row, |item| item) {
+                    return Err(ComponentVerificationRejection::UnexpectedServiceBound(
+                        row.requirement_identity.clone(),
+                    ));
+                }
+            }
         }
     }
     Ok(())
@@ -1295,17 +1362,13 @@ fn check_obligations(
     {
         return Ok(());
     }
-    let mut present: Vec<(u8, &str)> = description
-        .obligations
-        .iter()
-        .map(|obligation| (obligation.kind.tag(), obligation.identity.as_str()))
-        .collect();
-    if present.len() > 1 && !present.is_sorted() {
-        present.sort_unstable();
-    }
-    present.dedup();
+    let present = SortedKeySet::from_slice(&description.obligations, |obligation| {
+        (obligation.kind.tag(), obligation.identity.as_str())
+    });
     let require = |kind: ObligationKind, identity: &str| {
-        if present.binary_search(&(kind.tag(), identity)).is_err() {
+        if !present.contains(&(kind.tag(), identity), |obligation| {
+            (obligation.kind.tag(), obligation.identity.as_str())
+        }) {
             return Err(ComponentVerificationRejection::MissingObligation(
                 identity.to_owned(),
             ));
@@ -1484,5 +1547,21 @@ mod outgoing_premises {
         assert!(unsorted_roster.contains([1; 32]));
         assert!(unsorted_roster.contains([12; 32]));
         assert!(!unsorted_roster.contains([99; 32]));
+    }
+
+    #[test]
+    fn sorted_key_set_handles_direct_and_owned_modes() {
+        let sorted = [(1u8, "a"), (1u8, "b"), (2u8, "a")];
+        let direct = SortedKeySet::from_slice(&sorted, |row| *row);
+        assert!(matches!(direct, SortedKeySet::Direct(_)));
+        assert!(direct.contains(&(1u8, "b"), |row| *row));
+        assert!(!direct.contains(&(2u8, "b"), |row| *row));
+
+        let unsorted_dup = [(2u8, "a"), (1u8, "b"), (1u8, "a"), (1u8, "b")];
+        let owned = SortedKeySet::from_slice(&unsorted_dup, |row| *row);
+        assert!(matches!(owned, SortedKeySet::Owned(_)));
+        assert!(owned.contains(&(1u8, "a"), |row| *row));
+        assert!(owned.contains(&(2u8, "a"), |row| *row));
+        assert!(!owned.contains(&(3u8, "a"), |row| *row));
     }
 }

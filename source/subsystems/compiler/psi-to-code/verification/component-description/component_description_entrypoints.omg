@@ -3,6 +3,7 @@
 
 use permission_and_assumption_index.omg as pai;
 use records.omg as r;
+use {component_description_retained_plan}/retained_plan.omg as rp;
 use verification.omg as ver;
 use wire_format.omg as wf;
 
@@ -36,6 +37,28 @@ public machine cd_digest32_is_zero(
     requires d.length == 32u64
 {
     |ver|::digest32_is_zero(d)
+}
+
+public machine cd_verify_retained_provider_plan_closure_unbounded(
+    plan: @|rp|::ProviderPlanSummary,
+    plan_rows: @[|rp|::RetainedPlanRow],
+    provider_plan_digest: @[u8],
+    claimed_requirements: @[u64],
+    called_sealed: @[|ver|::SealedRequirementRow],
+    checked_exports: @[|ver|::CheckedExportCandidate],
+    plan_req_scratch: @mutable [u64]
+) -> u8
+    requires provider_plan_digest.length == 32u64
+{
+    |ver|::verify_retained_provider_plan_closure_unbounded(
+        plan,
+        plan_rows,
+        provider_plan_digest,
+        claimed_requirements,
+        called_sealed,
+        checked_exports,
+        plan_req_scratch
+    )
 }
 
 // 4. wire_format.omg
