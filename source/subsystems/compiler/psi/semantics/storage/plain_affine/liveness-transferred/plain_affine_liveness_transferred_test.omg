@@ -311,3 +311,73 @@ public machine test_worklist_live_entries_and_binary_last_use()
     require_true(|palt|::borrowed_address_is_live(6u64, @sorted_uses[..], 21u64, 6u64) == |palt|::LIVE_TRUE);
     require_true(|palt|::borrowed_address_is_live(6u64, @sorted_uses[..], 10u64, 0u64) == |palt|::LIVE_FALSE);
 }
+
+public machine test_move_buckets_intrusive_chain_and_fail_closed()
+    satisfies PlainAffineLivenessTransferredTests::run
+    crashes? Trap
+{
+    let move_slots: [u32; 6] = [4u32, 1u32, 4u32, 1u32, 4u32, 3u32];
+    mutable heads: [u32; 6] = zero_value::<[u32; 6]>();
+    mutable tails: [u32; 6] = zero_value::<[u32; 6]>();
+    mutable next_links: [u32; 6] = zero_value::<[u32; 6]>();
+    mutable multi_slots: [u32; 6] = zero_value::<[u32; 6]>();
+    mutable out_indices: [u32; 6] = zero_value::<[u32; 6]>();
+
+    // Zero moves fast path succeeds with multi_count == 0 without touching heads.
+    let z: |palt|::MoveBucketsOutcome = |palt|::build_move_buckets(
+        @move_slots[..],
+        0u64,
+        6u64,
+        @mutable heads[..],
+        @mutable tails[..],
+        @mutable next_links[..],
+        @mutable multi_slots[..]
+    );
+    require_true(z.ok && z.multi_count == 0u64);
+
+    // 6 moves across slots {4, 1, 4, 1, 4, 3}: multi_slots == [4, 1] in first-second-move order.
+    let res: |palt|::MoveBucketsOutcome = |palt|::build_move_buckets(
+        @move_slots[..],
+        6u64,
+        6u64,
+        @mutable heads[..],
+        @mutable tails[..],
+        @mutable next_links[..],
+        @mutable multi_slots[..]
+    );
+    require_true(res.ok && res.multi_count == 2u64);
+    require_true(multi_slots[0u64] == 4u32 && multi_slots[1u64] == 1u32);
+
+    // Forward insertion order preserved per slot.
+    let n4: u64 = |palt|::collect_move_bucket_indices(@heads[..], @next_links[..], 6u64, 4u64, @mutable out_indices[..]);
+    require_true(n4 == 3u64 && out_indices[0u64] == 0u32 && out_indices[1u64] == 2u32 && out_indices[2u64] == 4u32);
+    let n1: u64 = |palt|::collect_move_bucket_indices(@heads[..], @next_links[..], 6u64, 1u64, @mutable out_indices[..]);
+    require_true(n1 == 2u64 && out_indices[0u64] == 1u32 && out_indices[1u64] == 3u32);
+    let n3: u64 = |palt|::collect_move_bucket_indices(@heads[..], @next_links[..], 6u64, 3u64, @mutable out_indices[..]);
+    require_true(n3 == 1u64 && out_indices[0u64] == 5u32);
+    let n0: u64 = |palt|::collect_move_bucket_indices(@heads[..], @next_links[..], 6u64, 0u64, @mutable out_indices[..]);
+    require_true(n0 == 0u64);
+
+    // Fail-closed twins: OOB move slot and undersized heads buffer.
+    let bad_slots: [u32; 2] = [1u32, 9u32];
+    let bad_slot_res: |palt|::MoveBucketsOutcome = |palt|::build_move_buckets(
+        @bad_slots[..],
+        2u64,
+        6u64,
+        @mutable heads[..],
+        @mutable tails[..],
+        @mutable next_links[..],
+        @mutable multi_slots[..]
+    );
+    require_true(!bad_slot_res.ok && bad_slot_res.multi_count == 0u64);
+    let bad_cap_res: |palt|::MoveBucketsOutcome = |palt|::build_move_buckets(
+        @move_slots[..],
+        6u64,
+        6u64,
+        @mutable heads[0u64..4u64],
+        @mutable tails[..],
+        @mutable next_links[..],
+        @mutable multi_slots[..]
+    );
+    require_true(!bad_cap_res.ok);
+}

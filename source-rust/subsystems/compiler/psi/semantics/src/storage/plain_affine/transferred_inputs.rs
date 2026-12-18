@@ -10,11 +10,80 @@ use terminal_psi::{
 
 type Position = (BlockId, usize);
 
+#[derive(Clone, Copy)]
 struct Move<'a> {
     at: Position,
     operation: OperationId,
     input: &'a StructuralArgument,
     output: PlaceId,
+}
+
+const MOVE_BUCKET_EMPTY: u32 = u32::MAX;
+
+/// Lazy intrusive `u32` bucket chain indexed by structural-place slot,
+/// replacing `Vec<Vec<Move>>`. Allocates nothing when no moves exist and
+/// tracks only slots that receive two or more moves (`multi_slots`).
+struct MoveBuckets<T> {
+    slot_count: usize,
+    heads: Vec<u32>,
+    tails: Vec<u32>,
+    nodes: Vec<(T, u32)>,
+    multi_slots: Vec<u32>,
+}
+
+impl<T: Copy> MoveBuckets<T> {
+    fn new(slot_count: usize) -> Self {
+        Self {
+            slot_count,
+            heads: Vec::new(),
+            tails: Vec::new(),
+            nodes: Vec::new(),
+            multi_slots: Vec::new(),
+        }
+    }
+
+    fn push(&mut self, slot: usize, item: T) -> bool {
+        if slot >= self.slot_count {
+            return false;
+        }
+        if self.heads.is_empty() {
+            self.heads.resize(self.slot_count, MOVE_BUCKET_EMPTY);
+            self.tails.resize(self.slot_count, MOVE_BUCKET_EMPTY);
+        }
+        let Ok(node_idx) = u32::try_from(self.nodes.len()) else {
+            return false;
+        };
+        if node_idx == MOVE_BUCKET_EMPTY {
+            return false;
+        }
+        self.nodes.push((item, MOVE_BUCKET_EMPTY));
+        let head = self.heads[slot];
+        if head == MOVE_BUCKET_EMPTY {
+            self.heads[slot] = node_idx;
+            self.tails[slot] = node_idx;
+        } else {
+            let tail = self.tails[slot];
+            if head == tail {
+                self.multi_slots.push(slot as u32);
+            }
+            self.nodes[tail as usize].1 = node_idx;
+            self.tails[slot] = node_idx;
+        }
+        true
+    }
+
+    fn collect_slot_into(&self, slot: usize, out: &mut Vec<T>) {
+        out.clear();
+        if self.heads.is_empty() || slot >= self.slot_count {
+            return;
+        }
+        let mut cursor = self.heads[slot];
+        while cursor != MOVE_BUCKET_EMPTY {
+            let (item, next) = self.nodes[cursor as usize];
+            out.push(item);
+            cursor = next;
+        }
+    }
 }
 
 fn before(dominators: &DominatorTree, earlier: Position, later: Position) -> bool {
@@ -131,9 +200,7 @@ pub fn transferred_input_at(
         Some(op) => Some(machine.operation(op)?),
         None => None,
     };
-    let mut moves = (0..machine.structural_places.len())
-        .map(|_| Vec::new())
-        .collect::<Vec<_>>();
+    let mut moves: MoveBuckets<Move<'_>> = MoveBuckets::new(machine.structural_places.len());
     let types = std::cell::LazyCell::new(|| {
         crate::descriptor_lifetimes::StructuralTypeIndex::new(&module.types.structural_types)
     });
@@ -163,24 +230,29 @@ pub fn transferred_input_at(
                 continue;
             };
             if ty.id == result.structural_type && !ty.is_copyable() {
-                moves.get_mut(index(source.place.get()).ok()?)?.push(Move {
-                    at: (block.id, position),
-                    operation: op.id,
-                    input: source,
-                    output: result.place,
-                });
+                let slot = index(source.place.get()).ok()?;
+                if !moves.push(
+                    slot,
+                    Move {
+                        at: (block.id, position),
+                        operation: op.id,
+                        input: source,
+                        output: result.place,
+                    },
+                ) {
+                    return None;
+                }
             }
         }
     }
-    let mut dominators: Option<DominatorTree> = None;
-    for uses in moves {
-        if uses.len() < 2 {
-            continue;
-        }
-        let dom = match dominators.as_ref() {
-            Some(dom) => dom,
-            None => dominators.insert(checked_dominators(machine).ok()?),
-        };
+    if moves.multi_slots.is_empty() {
+        return None;
+    }
+    moves.multi_slots.sort_unstable();
+    let dom = checked_dominators(machine).ok()?;
+    let mut uses: Vec<Move<'_>> = Vec::new();
+    for &slot in &moves.multi_slots {
+        moves.collect_slot_into(slot as usize, &mut uses);
         for later in &uses {
             if let Some(op) = consumer
                 && op.id != later.operation
@@ -199,8 +271,8 @@ pub fn transferred_input_at(
             if uses.iter().any(|first| {
                 (first.input.path.starts_with(&later.input.path)
                     || later.input.path.starts_with(&first.input.path))
-                    && before(dom, first.at, later.at)
-                    && stays_moved(machine, root, kind, first.at, dom)
+                    && before(&dom, first.at, later.at)
+                    && stays_moved(machine, root, kind, first.at, &dom)
             }) {
                 return Some(Unavailable {
                     site: Site::Operation(later.operation),
@@ -211,4 +283,42 @@ pub fn transferred_input_at(
         }
     }
     None
+}
+
+#[cfg(test)]
+mod move_buckets_tests {
+    use super::MoveBuckets;
+
+    #[test]
+    fn move_buckets_lazy_order_multi_slots_and_fail_closed() {
+        let mut buckets: MoveBuckets<u32> = MoveBuckets::new(6);
+        assert!(buckets.heads.is_empty());
+        assert!(buckets.multi_slots.is_empty());
+
+        // Out-of-bounds slot fails closed without allocating.
+        assert!(!buckets.push(6, 99));
+        assert!(buckets.heads.is_empty());
+
+        // Single moves do not enter multi_slots; 2nd+ moves enter exactly once.
+        assert!(buckets.push(4, 10));
+        assert!(buckets.push(1, 20));
+        assert!(buckets.push(4, 11));
+        assert!(buckets.push(1, 21));
+        assert!(buckets.push(4, 12));
+        assert!(buckets.push(3, 30));
+
+        assert_eq!(buckets.multi_slots, vec![4, 1]);
+        buckets.multi_slots.sort_unstable();
+        assert_eq!(buckets.multi_slots, vec![1, 4]);
+
+        let mut scratch = Vec::new();
+        buckets.collect_slot_into(1, &mut scratch);
+        assert_eq!(scratch, vec![20, 21]);
+        buckets.collect_slot_into(4, &mut scratch);
+        assert_eq!(scratch, vec![10, 11, 12]);
+        buckets.collect_slot_into(3, &mut scratch);
+        assert_eq!(scratch, vec![30]);
+        buckets.collect_slot_into(0, &mut scratch);
+        assert!(scratch.is_empty());
+    }
 }

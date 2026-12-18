@@ -766,3 +766,167 @@ public machine live_entries_worklist(
         }
     }
 }
+
+// ---------------------------------------------------------------------------
+// 1:1 port of Rust `MoveBuckets` intrusive `u32` bucket chain in
+// `plain_affine/transferred_inputs.rs` (zero per-place allocation, tracks
+// only multi-move slots, preserves exact forward insertion order).
+// ---------------------------------------------------------------------------
+
+public const MOVE_BUCKET_EMPTY: u32 = 4294967295u32;
+
+public data MoveBucketsOutcome [copy] {
+    ok: bool;
+    multi_count: u64;
+}
+
+public machine build_move_buckets(
+    move_slots: @[u32],
+    move_count: u64,
+    slot_count: u64,
+    heads: @mutable [u32],
+    tails: @mutable [u32],
+    next_links: @mutable [u32],
+    multi_slots: @mutable [u32]
+) -> MoveBucketsOutcome {
+    transition move_count > move_slots.length || move_count > next_links.length || move_count >= 4294967295u64 || slot_count > heads.length || slot_count > tails.length
+            || slot_count > multi_slots.length || slot_count > 4294967295u64 {
+        true -> MoveBucketsOutcome { ok: false, multi_count: 0u64 },
+        false -> {
+            transition move_count == 0u64 {
+                true -> MoveBucketsOutcome { ok: true, multi_count: 0u64 },
+                false -> {
+                    init_empty_u32(heads, slot_count, 0u64);
+                    init_empty_u32(tails, slot_count, 0u64);
+                    link_moves(move_slots, move_count, slot_count, heads, tails, next_links, multi_slots, 0u64, 0u64)
+                }
+            }
+        }
+    }
+
+    machine init_empty_u32(
+        buf: @mutable [u32],
+        count: u64,
+        idx: u64
+    )
+        requires count <= buf.length && idx <= count
+        terminates by count - idx
+    {
+        transition idx < count {
+            false -> {},
+            true -> {
+                buf[idx] = MOVE_BUCKET_EMPTY;
+                init_empty_u32(buf, count, idx + 1u64)
+            }
+        }
+    }
+
+    machine link_moves(
+        move_slots: @[u32],
+        move_count: u64,
+        slot_count: u64,
+        heads: @mutable [u32],
+        tails: @mutable [u32],
+        next_links: @mutable [u32],
+        multi_slots: @mutable [u32],
+        idx: u64,
+        multi_count: u64
+    ) -> MoveBucketsOutcome
+        requires move_count <= move_slots.length && move_count <= next_links.length && move_count < 4294967295u64
+        requires slot_count <= heads.length && slot_count <= tails.length && slot_count <= multi_slots.length && slot_count <= 4294967295u64
+        requires idx <= move_count && multi_count <= slot_count
+        terminates by move_count - idx
+    {
+        transition idx < move_count {
+            false -> MoveBucketsOutcome { ok: true, multi_count: multi_count },
+            true -> {
+                let slot_u32: u32 = move_slots[idx];
+                let slot: u64 = slot_u32 as u64;
+                transition slot < slot_count {
+                    false -> MoveBucketsOutcome { ok: false, multi_count: 0u64 },
+                    true -> {
+                        let node_id: u32 = idx as u32;
+                        next_links[idx] = MOVE_BUCKET_EMPTY;
+                        let head: u32 = heads[slot];
+                        transition head == MOVE_BUCKET_EMPTY {
+                            true -> {
+                                heads[slot] = node_id;
+                                tails[slot] = node_id;
+                                link_moves(move_slots, move_count, slot_count, heads, tails, next_links, multi_slots, idx + 1u64, multi_count)
+                            },
+                            false -> {
+                                let tail: u32 = tails[slot];
+                                let tail_idx: u64 = tail as u64;
+                                transition tail_idx < move_count {
+                                    false -> MoveBucketsOutcome { ok: false, multi_count: 0u64 },
+                                    true -> {
+                                        next_links[tail_idx] = node_id;
+                                        tails[slot] = node_id;
+                                        transition head == tail && multi_count < slot_count {
+                                            true -> {
+                                                multi_slots[multi_count] = slot_u32;
+                                                link_moves(
+                                                    move_slots,
+                                                    move_count,
+                                                    slot_count,
+                                                    heads,
+                                                    tails,
+                                                    next_links,
+                                                    multi_slots,
+                                                    idx + 1u64,
+                                                    multi_count + 1u64
+                                                )
+                                            },
+                                            false ->
+                                                link_moves(move_slots, move_count, slot_count, heads, tails, next_links, multi_slots, idx + 1u64, multi_count)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine collect_move_bucket_indices(
+    heads: @[u32],
+    next_links: @[u32],
+    move_count: u64,
+    slot: u64,
+    out_indices: @mutable [u32]
+) -> u64 {
+    transition slot >= heads.length || move_count > next_links.length || move_count > out_indices.length {
+        true -> 0u64,
+        false -> walk(next_links, move_count, heads[slot], out_indices, 0u64, move_count)
+    }
+
+    machine walk(
+        next_links: @[u32],
+        move_count: u64,
+        cursor: u32,
+        out_indices: @mutable [u32],
+        written: u64,
+        budget: u64
+    ) -> u64
+        requires move_count <= next_links.length && move_count <= out_indices.length
+        requires written <= out_indices.length
+        terminates by budget
+    {
+        transition cursor == MOVE_BUCKET_EMPTY || budget == 0u64 || written >= out_indices.length {
+            true -> written,
+            false -> {
+                let c_idx: u64 = cursor as u64;
+                transition c_idx < move_count {
+                    false -> written,
+                    true -> {
+                        out_indices[written] = cursor;
+                        walk(next_links, move_count, next_links[c_idx], out_indices, written + 1u64, budget - 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
