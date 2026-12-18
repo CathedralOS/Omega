@@ -101,6 +101,23 @@ public machine el_gpr_or_sp_mask(
     |pas|::gpr_or_sp_mask(reg)
 }
 
+public machine el_schedule_region_slice(
+    architecture: u8,
+    insns: @[|pas|::DecodedInsn],
+    succ_offsets: @mutable [u64],
+    edges: @mutable [|pas|::SchedEdge],
+    in_degree: @mutable [u32],
+    height: @mutable [u32],
+    earliest: @mutable [u32],
+    ready: @mutable [u32],
+    order_out: @mutable [u32]
+) -> |pas|::ScheduleSliceResult
+    ensures result.count <= insns.length
+    reaches none
+{
+    |pas|::schedule_region_slice(architecture, insns, succ_offsets, edges, in_degree, height, earliest, ready, order_out)
+}
+
 public machine el_aarch64_word_escapes_sp_extended(
     word: u32
 ) -> bool {

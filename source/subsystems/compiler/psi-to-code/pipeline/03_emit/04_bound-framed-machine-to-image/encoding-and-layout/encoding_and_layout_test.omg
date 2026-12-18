@@ -3530,6 +3530,26 @@ public machine test_wired_all_encoding_and_layout_entrypoints()
     require_true(!|el_ep|::el_aarch64_may_alias_loc(loc1, loc2));
     require_true(|el_ep|::el_gpr_bit_u16(0u8) == 1u16);
     require_true(|el_ep|::el_gpr_or_sp_mask(0u8) == 1u64);
+    let empty_sched_insns: [|pas|::DecodedInsn; 0] = [];
+    mutable empty_sched_offs: [u64; 1] = [0u64];
+    mutable empty_sched_edges: [|pas|::SchedEdge; 0] = [];
+    mutable empty_sched_deg: [u32; 0] = [];
+    mutable empty_sched_ht: [u32; 0] = [];
+    mutable empty_sched_earl: [u32; 0] = [];
+    mutable empty_sched_rdy: [u32; 0] = [];
+    mutable empty_sched_ord: [u32; 0] = [];
+    let sched_empty: |pas|::ScheduleSliceResult = |el_ep|::el_schedule_region_slice(
+        |tp|::ARCH_X86_64,
+        @empty_sched_insns[..],
+        @mutable empty_sched_offs[..],
+        @mutable empty_sched_edges[..],
+        @mutable empty_sched_deg[..],
+        @mutable empty_sched_ht[..],
+        @mutable empty_sched_earl[..],
+        @mutable empty_sched_rdy[..],
+        @mutable empty_sched_ord[..]
+    );
+    require_true(sched_empty.ok && !sched_empty.changed && !sched_empty.overflowed && sched_empty.count == 0u64);
     require_true(|el_ep|::el_aarch64_word_escapes_sp_extended(0x8b29_63e8u32));
     require_true(!|el_ep|::el_aarch64_word_escapes_sp_extended(0xd280_0409u32));
     let sealed_bad: |resolve_views|::SealedRouteResult = |el_ep|::el_admit_sealed_bound_form(999u64, false);
@@ -3705,6 +3725,241 @@ public machine test_jump_threading_heapsort_and_in_place_path_compression()
                 verify_chain_redirected(insts, idx + 1u64)
             },
             false -> {}
+        }
+    }
+}
+
+public machine test_post_alloc_scheduler_unbounded_slices()
+    satisfies EncodingAndLayoutTests::run
+    crashes? Trap
+{
+    // 73-instruction region (> legacy MAX_SCHED_REGION = 64):
+    //   0..63: RAW chain on r0 (in-order [0..63])
+    //   64:    barrier serializing prefix and suffix
+    //   65..67: load-use stall pair + independent add -> reorders to [65, 67, 66] past index 64!
+    //   68:    barrier
+    //   69..71: aliasing store -> load -> use -> remains [69, 70, 71]
+    //   72:    trailing writes_flags instruction pinned at index 72
+    let loc_a: |pas|::MemLoc = |pas|::MemLoc {
+        kind: |pas|::LOC_BASE_OFFSET,
+        base: 1u8,
+        offset: 0i64,
+        size: 8u8
+    };
+    let loc_ov: |pas|::MemLoc = |pas|::MemLoc {
+        kind: |pas|::LOC_BASE_OFFSET,
+        base: 1u8,
+        offset: 4i64,
+        size: 8u8
+    };
+    let loc_unk: |pas|::MemLoc = |pas|::MemLoc { kind: |pas|::LOC_UNKNOWN, base: 0u8, offset: 0i64, size: 0u8 };
+    mutable insns: [|pas|::DecodedInsn; 73];
+    fill_prefix_chain(@mutable insns[..], 0u64, loc_unk);
+    insns[64u64] = |pas|::DecodedInsn {
+        reads_lo: 0u64,
+        reads_flags: false,
+        writes_lo: 0u64,
+        writes_flags: false,
+        mem_kind: |pas|::MEM_NONE,
+        mem_loc: loc_unk,
+        latency: 1u16,
+        is_barrier: true
+    };
+    insns[65u64] = |pas|::DecodedInsn {
+        reads_lo: |pas|::gpr_or_sp_mask(1u8),
+        reads_flags: false,
+        writes_lo: |pas|::gpr_or_sp_mask(0u8),
+        writes_flags: false,
+        mem_kind: |pas|::MEM_LOAD,
+        mem_loc: loc_a,
+        latency: 4u16,
+        is_barrier: false
+    };
+    insns[66u64] = |pas|::DecodedInsn {
+        reads_lo: |pas|::gpr_or_sp_mask(0u8),
+        reads_flags: false,
+        writes_lo: |pas|::gpr_or_sp_mask(2u8),
+        writes_flags: false,
+        mem_kind: |pas|::MEM_NONE,
+        mem_loc: loc_unk,
+        latency: 1u16,
+        is_barrier: false
+    };
+    insns[67u64] = |pas|::DecodedInsn {
+        reads_lo: |pas|::gpr_or_sp_mask(4u8),
+        reads_flags: false,
+        writes_lo: |pas|::gpr_or_sp_mask(3u8),
+        writes_flags: false,
+        mem_kind: |pas|::MEM_NONE,
+        mem_loc: loc_unk,
+        latency: 1u16,
+        is_barrier: false
+    };
+    insns[68u64] = insns[64u64];
+    insns[69u64] = |pas|::DecodedInsn {
+        reads_lo: |pas|::gpr_or_sp_mask(1u8) | |pas|::gpr_or_sp_mask(5u8),
+        reads_flags: false,
+        writes_lo: 0u64,
+        writes_flags: false,
+        mem_kind: |pas|::MEM_STORE,
+        mem_loc: loc_a,
+        latency: 1u16,
+        is_barrier: false
+    };
+    insns[70u64] = |pas|::DecodedInsn {
+        reads_lo: |pas|::gpr_or_sp_mask(1u8),
+        reads_flags: false,
+        writes_lo: |pas|::gpr_or_sp_mask(6u8),
+        writes_flags: false,
+        mem_kind: |pas|::MEM_LOAD,
+        mem_loc: loc_ov,
+        latency: 4u16,
+        is_barrier: false
+    };
+    insns[71u64] = |pas|::DecodedInsn {
+        reads_lo: |pas|::gpr_or_sp_mask(6u8),
+        reads_flags: false,
+        writes_lo: |pas|::gpr_or_sp_mask(7u8),
+        writes_flags: false,
+        mem_kind: |pas|::MEM_NONE,
+        mem_loc: loc_unk,
+        latency: 1u16,
+        is_barrier: false
+    };
+    insns[72u64] = |pas|::DecodedInsn {
+        reads_lo: |pas|::gpr_or_sp_mask(7u8),
+        reads_flags: false,
+        writes_lo: 0u64,
+        writes_flags: true,
+        mem_kind: |pas|::MEM_NONE,
+        mem_loc: loc_unk,
+        latency: 1u16,
+        is_barrier: false
+    };
+
+    mutable succ_offsets: [u64; 73];
+    mutable edges: [|pas|::SchedEdge; 2600];
+    mutable in_degree: [u32; 73];
+    mutable height: [u32; 73];
+    mutable earliest: [u32; 73];
+    mutable ready: [u32; 73];
+    mutable order_out: [u32; 73];
+
+    let res: |pas|::ScheduleSliceResult = |el_ep|::el_schedule_region_slice(
+        |tp|::ARCH_X86_64,
+        @insns[..],
+        @mutable succ_offsets[..],
+        @mutable edges[..],
+        @mutable in_degree[..],
+        @mutable height[..],
+        @mutable earliest[..],
+        @mutable ready[..],
+        @mutable order_out[..]
+    );
+    require_true(res.ok && res.changed && !res.overflowed && res.count == 73u64 && res.edge_count > 2000u64);
+    verify_identity_prefix(@order_out[..], 0u64, 65u64);
+    require_true(order_out[65u64] == 65u32 && order_out[66u64] == 67u32 && order_out[67u64] == 66u32);
+    require_true(order_out[68u64] == 68u32 && order_out[69u64] == 69u32 && order_out[70u64] == 70u32);
+    require_true(order_out[71u64] == 71u32 && order_out[72u64] == 72u32);
+
+    // Non-x86 passthrough > 64 instructions stays identity with zero CSR edges.
+    let a64: |pas|::ScheduleSliceResult = |pas|::schedule_region_slice(
+        |tp|::ARCH_AARCH64,
+        @insns[..],
+        @mutable succ_offsets[..],
+        @mutable edges[..],
+        @mutable in_degree[..],
+        @mutable height[..],
+        @mutable earliest[..],
+        @mutable ready[..],
+        @mutable order_out[..]
+    );
+    require_true(a64.ok && !a64.changed && !a64.overflowed && a64.count == 73u64 && a64.edge_count == 0u64);
+    verify_identity_prefix(@order_out[..], 0u64, 73u64);
+
+    // Fail-closed edge pool overflow (< needed CSR edges).
+    let edge_ovf: |pas|::ScheduleSliceResult = |pas|::schedule_region_slice(
+        |tp|::ARCH_X86_64,
+        @insns[..],
+        @mutable succ_offsets[..],
+        @mutable edges[0u64..100u64],
+        @mutable in_degree[..],
+        @mutable height[..],
+        @mutable earliest[..],
+        @mutable ready[..],
+        @mutable order_out[..]
+    );
+    require_true(!edge_ovf.ok && !edge_ovf.changed && edge_ovf.overflowed && edge_ovf.count == 0u64 && edge_ovf.edge_count == 100u64);
+
+    // Fail-closed succ_offsets overflow (needs n + 1 = 73, supplied 72).
+    let off_ovf: |pas|::ScheduleSliceResult = |pas|::schedule_region_slice(
+        |tp|::ARCH_X86_64,
+        @insns[..],
+        @mutable succ_offsets[0u64..72u64],
+        @mutable edges[..],
+        @mutable in_degree[..],
+        @mutable height[..],
+        @mutable earliest[..],
+        @mutable ready[..],
+        @mutable order_out[..]
+    );
+    require_true(!off_ovf.ok && off_ovf.overflowed && off_ovf.count == 0u64);
+
+    // Fail-closed order_out overflow (needs count = 73, supplied 72).
+    let ord_ovf: |pas|::ScheduleSliceResult = |pas|::schedule_region_slice(
+        |tp|::ARCH_X86_64,
+        @insns[..],
+        @mutable succ_offsets[..],
+        @mutable edges[..],
+        @mutable in_degree[..],
+        @mutable height[..],
+        @mutable earliest[..],
+        @mutable ready[..],
+        @mutable order_out[0u64..72u64]
+    );
+    require_true(!ord_ovf.ok && ord_ovf.overflowed && ord_ovf.count == 0u64);
+
+    machine fill_prefix_chain(
+        out: @mutable [|pas|::DecodedInsn],
+        idx: u64,
+        loc_unk: |pas|::MemLoc
+    )
+        requires out.length == 73u64 && idx <= 64u64
+        terminates by 64u64 - idx
+    {
+        transition idx < 64u64 {
+            false -> {},
+            true -> {
+                out[idx] = |pas|::DecodedInsn {
+                    reads_lo: |pas|::gpr_or_sp_mask(0u8),
+                    reads_flags: false,
+                    writes_lo: |pas|::gpr_or_sp_mask(0u8),
+                    writes_flags: false,
+                    mem_kind: |pas|::MEM_NONE,
+                    mem_loc: loc_unk,
+                    latency: 1u16,
+                    is_barrier: false
+                };
+                fill_prefix_chain(out, idx + 1u64, loc_unk)
+            }
+        }
+    }
+
+    machine verify_identity_prefix(
+        order_out: @[u32],
+        idx: u64,
+        limit: u64
+    )
+        requires order_out.length == 73u64 && limit <= 73u64 && idx <= limit
+        terminates by limit - idx
+        crashes? Trap
+    {
+        transition idx < limit {
+            false -> {},
+            true -> {
+                require_true((order_out[idx] as u64) == idx);
+                verify_identity_prefix(order_out, idx + 1u64, limit)
+            }
         }
     }
 }
