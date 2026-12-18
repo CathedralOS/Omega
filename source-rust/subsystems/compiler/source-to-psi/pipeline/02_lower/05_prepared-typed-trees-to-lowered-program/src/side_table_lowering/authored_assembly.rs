@@ -69,21 +69,46 @@ pub(super) fn lower_authored_assembly(
     // 1. Bind any explicit register initializers.
     for (reg_ident, reg_expr_handle) in &authored.registers {
         if reg_expr_handle.is_valid() {
+            let reg_source = SourceOrigin::of(reg_ident.source_span());
+            let reg_name = reg_ident.as_str(lowerer.context.syntax).to_owned();
+            let Some((scratch_idx, target, _)) = scratch_register(&reg_name) else {
+                return Err(reject(
+                    lowerer.machine_id,
+                    reg_source,
+                    format!(
+                        "assembly `registers` binding `{reg_name}` must name a modeled hardware register"
+                    ),
+                ));
+            };
+            let Some(view) = AsmRegisterView::from_scratch_slot(scratch_idx) else {
+                return Err(reject(
+                    lowerer.machine_id,
+                    reg_source,
+                    format!(
+                        "assembly `registers` binding `{reg_name}` must name a modeled hardware register"
+                    ),
+                ));
+            };
+            if register_slots
+                .iter()
+                .any(|(existing, _, _, _)| existing == &reg_name)
+            {
+                return Err(reject(
+                    lowerer.machine_id,
+                    reg_source,
+                    format!("assembly `registers` binds `{reg_name}` more than once"),
+                ));
+            }
             let reg_val = lowerer.lower_expression(*reg_expr_handle)?;
             if let Some(val_type) = reg_val.result {
-                let reg_name = reg_ident.as_str(lowerer.context.syntax).to_owned();
                 let slot = lowerer.scope.push_local(val_type, None, reg_name.clone());
                 out.push(Statement::Bind {
                     slot,
                     value: reg_val,
                 });
-                if let Some((scratch_idx, target, _)) = scratch_register(&reg_name)
-                    && let Some(view) = AsmRegisterView::from_scratch_slot(scratch_idx)
-                {
-                    scratch_slots.push(slot);
-                    hardware_registers.push((slot, view));
-                    register_slots.push((reg_name, slot, target, view));
-                }
+                scratch_slots.push(slot);
+                hardware_registers.push((slot, view));
+                register_slots.push((reg_name, slot, target, view));
             }
         }
     }
@@ -359,12 +384,27 @@ pub(super) fn lower_authored_assembly(
             &mut pending_exit,
         )?;
 
-        if matches!(pending_exit, PendingExit::Fallthrough)
-            && let Some(ref adj) = block.adjacent
-        {
+        if let Some(ref adj) = block.adjacent {
             let adj_name = adj.as_str(lowerer.context.syntax);
             if let Some(target_idx) = raw_labels.iter().position(|label| label == adj_name) {
-                pending_exit = PendingExit::JumpRaw(target_idx);
+                match pending_exit {
+                    PendingExit::Fallthrough => {
+                        pending_exit = PendingExit::JumpRaw(target_idx);
+                    }
+                    PendingExit::ZeroFlagRaw {
+                        zf_slot,
+                        target_raw,
+                        when_set,
+                    } => {
+                        pending_exit = PendingExit::ZeroFlagWithFallthrough {
+                            zf_slot,
+                            target_raw,
+                            when_set,
+                            fallthrough_raw: target_idx,
+                        };
+                    }
+                    _ => {}
+                }
             }
         }
 
@@ -415,16 +455,12 @@ pub(super) fn lower_authored_assembly(
                 lowered_blocks[lowered_idx].exit =
                     AssemblyGraphExit::Jump(block_raw_to_lowered[target_raw]);
             }
-            PendingExit::ZeroFlagRaw {
-                zf_slot,
-                target_raw,
-                when_set,
-            } => {
-                lowered_blocks[lowered_idx].exit = AssemblyGraphExit::ZeroFlag {
-                    zf_slot,
-                    target: block_raw_to_lowered[target_raw],
-                    when_set,
-                };
+            PendingExit::ZeroFlagRaw { .. } => {
+                return Err(reject(
+                    lowerer.machine_id,
+                    lowered_blocks[lowered_idx].source,
+                    "a conditional branch requires a complete explicit terminator followed by `transition -> next;`",
+                ));
             }
             PendingExit::ZeroFlagWithFallthrough {
                 zf_slot,
@@ -782,14 +818,21 @@ fn lower_block_instructions(
                         u32_ty,
                         instr_source,
                     ),
-                    FlagProducer::BitwiseAnd => strict_bin(
-                        Strict::BitwiseAnd,
-                        None,
-                        left_expr,
-                        right_expr,
-                        u32_ty,
-                        instr_source,
-                    ),
+                    FlagProducer::BitwiseAnd => match (&left_expr.kind, &right_expr.kind) {
+                        (ExpressionKind::Slot(left_slot), ExpressionKind::Slot(right_slot))
+                            if left_slot == right_slot =>
+                        {
+                            left_expr
+                        }
+                        _ => strict_bin(
+                            Strict::BitwiseAnd,
+                            None,
+                            left_expr,
+                            right_expr,
+                            u32_ty,
+                            instr_source,
+                        ),
+                    },
                 };
 
                 let result_slot = if matches!(
@@ -898,6 +941,44 @@ fn lower_block_instructions(
                     service: None,
                     source: instr_source,
                 });
+            }
+            AsmInstructionShape::SchedulingHint(_) => {
+                if !operand_handles.is_empty() {
+                    return Err(reject(
+                        lowerer.machine_id,
+                        instr_source,
+                        format!("assembly `{mnemonic}` takes no operands"),
+                    ));
+                }
+            }
+            AsmInstructionShape::TimeStampCounterRead => {
+                let [dst_handle] = operand_handles.as_ref() else {
+                    return Err(reject(
+                        lowerer.machine_id,
+                        instr_source,
+                        "assembly `rdtsc` requires a single destination operand",
+                    ));
+                };
+                let Some(operation) = AsmRegisterOperation::from_intrinsic_name("asm#rdtsc") else {
+                    return Err(refuse(
+                        lowerer.machine_id,
+                        Construct::Machine,
+                        Unserved::Statement("missing asm#rdtsc register operation"),
+                    ));
+                };
+                let raw_tsc = Expression {
+                    call_context: None,
+                    kind: ExpressionKind::RegisterAccess {
+                        operation,
+                        inputs: Vec::new(),
+                        source_service: None,
+                        service: None,
+                    },
+                    result: Some(u64_ty),
+                    source: instr_source,
+                };
+                let dst_expr = lowerer.lower_expression(*dst_handle)?;
+                emit_assignment(lowerer, dst_expr, raw_tsc, instr_source, out);
             }
             AsmInstructionShape::FlagsSnapshot => {
                 let [dst_handle] = operand_handles.as_ref() else {

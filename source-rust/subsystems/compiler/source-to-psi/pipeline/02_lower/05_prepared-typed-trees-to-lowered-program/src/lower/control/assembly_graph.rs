@@ -182,6 +182,7 @@ fn mark_cyclic_reachable_blocks_scc(
 fn solve_assembly_must_init_worklist(
     block_count: usize,
     word_count: usize,
+    entry_init: &[u64],
     all_scratch: &[u64],
     reachable: &[bool],
     block_gen: &[u64],
@@ -201,7 +202,9 @@ fn solve_assembly_must_init_worklist(
             continue;
         }
         let base = block_index * word_count;
-        if block_index > 0 {
+        if block_index == 0 {
+            in_init[base..base + word_count].copy_from_slice(entry_init);
+        } else {
             in_init[base..base + word_count].copy_from_slice(all_scratch);
         }
         for word in 0..word_count {
@@ -352,11 +355,17 @@ impl Lowering<'_> {
                 *entry = Some(bit);
             }
         }
+        let entry_slots = self.slots.clone();
         let scratch_index = |slot: usize| scratch_bit_by_slot.get(slot).copied().flatten();
         let in_init = if word_count > 0 {
             let mut all_scratch = vec![0u64; word_count];
-            for bit in 0..sorted_scratch.len() {
-                all_scratch[bit / 64] |= 1u64 << (bit % 64);
+            let mut entry_init = vec![0u64; word_count];
+            for (bit, &slot) in sorted_scratch.iter().enumerate() {
+                let mask = 1u64 << (bit % 64);
+                all_scratch[bit / 64] |= mask;
+                if matches!(entry_slots.get(slot), Some(Some(Bound::Scalar(_)))) {
+                    entry_init[bit / 64] |= mask;
+                }
             }
             let mut block_gen = vec![0u64; count * word_count];
             let mut block_kill = vec![0u64; count * word_count];
@@ -388,6 +397,7 @@ impl Lowering<'_> {
             solve_assembly_must_init_worklist(
                 count,
                 word_count,
+                &entry_init,
                 &all_scratch,
                 &reachable,
                 &block_gen,
@@ -402,7 +412,6 @@ impl Lowering<'_> {
         };
 
         // 3. Collect outer scalar slots written inside any reachable block.
-        let entry_slots = self.slots.clone();
         let mut written_outer_scalars = Vec::new();
         let mut written_outer_seen = vec![false; slot_count];
         for (index, block) in blocks.iter().enumerate() {
@@ -1291,6 +1300,7 @@ mod tests {
         let in_init = solve_assembly_must_init_worklist(
             5,
             1,
+            &[0u64],
             &[7u64],
             &reachable,
             &[3u64, 0u64, 4u64, 0u64, 7u64],
@@ -1301,6 +1311,21 @@ mod tests {
             &pred_sources,
         );
         assert_eq!(in_init, vec![0u64, 1u64, 1u64, 1u64, 0u64]);
+
+        let in_init_seeded = solve_assembly_must_init_worklist(
+            5,
+            1,
+            &[4u64],
+            &[7u64],
+            &reachable,
+            &[3u64, 0u64, 4u64, 0u64, 7u64],
+            &[0u64, 2u64, 0u64, 0u64, 0u64],
+            &succ_offsets,
+            &succ_targets,
+            &pred_offsets,
+            &pred_sources,
+        );
+        assert_eq!(in_init_seeded, vec![4u64, 5u64, 5u64, 5u64, 0u64]);
     }
 
     #[test]
