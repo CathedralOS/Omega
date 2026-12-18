@@ -1364,30 +1364,115 @@ public machine validate_provider_execution_reports(
 // Sort & dedup helper for required_scratch
 // ---------------------------------------------------------------------------
 
-machine shift_insert_key_loop(
+// O(N) non-decreasing fast-path + O(N log N) in-place max-heapsort for `ProviderExecutionReportKey`.
+machine report_keys_is_sorted_loop(
+    buf: @[ProviderExecutionReportKey],
+    req_bytes: @[u8],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= buf.length && idx > 0u64 && idx <= count
+    terminates by count - idx
+{
+    match idx < count {
+        false -> true,
+        true -> {
+            let prev: ProviderExecutionReportKey = buf[idx - 1u64];
+            let cur: ProviderExecutionReportKey = buf[idx];
+            match cmp_report_keys(@prev, @cur, req_bytes) == CMP_GT {
+                true -> false,
+                false -> report_keys_is_sorted_loop(buf, req_bytes, count, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine report_keys_sift_down(
     buf: @mutable [ProviderExecutionReportKey],
     req_bytes: @[u8],
-    key: ProviderExecutionReportKey,
-    pos: u64
+    heap_len: u64,
+    root: u64,
+    steps_remaining: u64
 )
-    requires pos < buf.length
-    terminates by pos
+    requires heap_len <= buf.length && root < heap_len
+    terminates by steps_remaining
 {
-    transition pos > 0u64 {
-        false -> {
-            buf[0u64] = key;
-        },
+    match steps_remaining > 0u64 && root < 4611686018427387903u64 {
+        false -> {},
         true -> {
-            let prev: ProviderExecutionReportKey = buf[pos - 1u64];
-            match cmp_report_keys(@prev, @key, req_bytes) == CMP_GT {
-                false -> {
-                    buf[pos] = key;
-                },
+            let left: u64 = root * 2u64 + 1u64;
+            match left < heap_len && left < buf.length {
+                false -> {},
                 true -> {
-                    buf[pos] = prev;
-                    shift_insert_key_loop(buf, req_bytes, key, pos - 1u64)
+                    let right: u64 = left + 1u64;
+                    let r_key: ProviderExecutionReportKey = buf[root];
+                    let l_key: ProviderExecutionReportKey = buf[left];
+                    let best_left: u64 = match cmp_report_keys(@r_key, @l_key, req_bytes) == CMP_LT {
+                        true -> left,
+                        false -> root
+                    };
+                    let best: u64 = match right < heap_len && right < buf.length {
+                        true -> {
+                            let b_key: ProviderExecutionReportKey = buf[best_left];
+                            let ri_key: ProviderExecutionReportKey = buf[right];
+                            match cmp_report_keys(@b_key, @ri_key, req_bytes) == CMP_LT {
+                                true -> right,
+                                false -> best_left
+                            }
+                        },
+                        false -> best_left
+                    };
+                    match best == root {
+                        true -> {},
+                        false -> {
+                            let saved: ProviderExecutionReportKey = buf[root];
+                            buf[root] = buf[best];
+                            buf[best] = saved;
+                            report_keys_sift_down(buf, req_bytes, heap_len, best, steps_remaining - 1u64)
+                        }
+                    }
                 }
             }
+        }
+    }
+}
+
+machine report_keys_heapify_loop(
+    buf: @mutable [ProviderExecutionReportKey],
+    req_bytes: @[u8],
+    heap_len: u64,
+    next_root: u64
+)
+    requires heap_len <= buf.length && next_root <= heap_len
+    terminates by next_root
+{
+    match next_root == 0u64 {
+        true -> {},
+        false -> {
+            let root: u64 = next_root - 1u64;
+            report_keys_sift_down(buf, req_bytes, heap_len, root, 64u64);
+            report_keys_heapify_loop(buf, req_bytes, heap_len, root)
+        }
+    }
+}
+
+machine report_keys_extract_loop(
+    buf: @mutable [ProviderExecutionReportKey],
+    req_bytes: @[u8],
+    heap_len: u64
+)
+    requires heap_len <= buf.length
+    terminates by heap_len
+{
+    match heap_len <= 1u64 {
+        true -> {},
+        false -> {
+            let last: u64 = heap_len - 1u64;
+            let top: ProviderExecutionReportKey = buf[0u64];
+            buf[0u64] = buf[last];
+            buf[last] = top;
+            report_keys_sift_down(buf, req_bytes, last, 0u64, 64u64);
+            report_keys_extract_loop(buf, req_bytes, last)
         }
     }
 }
@@ -1399,15 +1484,17 @@ machine sort_report_keys_loop(
     count: u64
 )
     requires idx <= count && count <= buf.length
-    terminates by count - idx
 {
-    transition idx < count {
-        false -> {},
-        true -> {
-            let key: ProviderExecutionReportKey = buf[idx];
-            shift_insert_key_loop(buf, req_bytes, key, idx);
-            sort_report_keys_loop(buf, req_bytes, idx + 1u64, count)
-        }
+    match count <= 1u64 {
+        true -> {},
+        false ->
+            match report_keys_is_sorted_loop(@buf[..], req_bytes, count, 1u64) {
+                true -> {},
+                false -> {
+                    report_keys_heapify_loop(buf, req_bytes, count, count / 2u64);
+                    report_keys_extract_loop(buf, req_bytes, count);
+                }
+            }
     }
 }
 

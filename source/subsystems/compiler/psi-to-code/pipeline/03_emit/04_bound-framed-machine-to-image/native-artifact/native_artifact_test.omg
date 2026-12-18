@@ -3949,3 +3949,31 @@ public machine test_component_description_heapsort_large_tables(
     require_ok(res.assumption_count == 20u64);
     require_ok(out_assumps[0u64] == 5u64 && out_assumps[19u64] == 100u64);
 }
+
+public machine test_sealed_provider_table_stable_heapsort_with_scratch(
+    bufs: @mutable NaTestBufs
+)
+    satisfies NativeArtifactTests::run
+    crashes? Trap
+{
+    let src: [|pi|::SealedProviderEntry; 6] = [
+        |pi|::SealedProviderEntry { req_hash: 300u64, plan_digest: pe_digest(0x31u8) },
+        |pi|::SealedProviderEntry { req_hash: 100u64, plan_digest: pe_digest(0x11u8) },
+        |pi|::SealedProviderEntry { req_hash: 300u64, plan_digest: pe_digest(0x32u8) },
+        |pi|::SealedProviderEntry { req_hash: 200u64, plan_digest: pe_digest(0x21u8) },
+        |pi|::SealedProviderEntry { req_hash: 100u64, plan_digest: pe_digest(0x12u8) },
+        |pi|::SealedProviderEntry { req_hash: 200u64, plan_digest: pe_digest(0x22u8) }
+    ];
+    mutable dst: [|pi|::SealedProviderEntry; 6];
+    mutable small_order: [u64; 3];
+    let bad: |pi|::SealedTableBuildResult = |pi|::build_sealed_provider_table_slice_with_scratch(@src[..], @mutable dst[..], @mutable small_order[..]);
+    require_ok(!bad.ok && bad.count == 0u64);
+
+    mutable order: [u64; 6];
+    let ok_res: |pi|::SealedTableBuildResult = |pi|::build_sealed_provider_table_slice_with_scratch(@src[..], @mutable dst[..], @mutable order[..]);
+    require_ok(ok_res.ok && ok_res.count == 3u64);
+    // First-wins stability: 100->0x11, 200->0x21, 300->0x31.
+    require_ok(dst[0u64].req_hash == 100u64 && dst[0u64].plan_digest[0u64] == 0x11u8);
+    require_ok(dst[1u64].req_hash == 200u64 && dst[1u64].plan_digest[0u64] == 0x21u8);
+    require_ok(dst[2u64].req_hash == 300u64 && dst[2u64].plan_digest[0u64] == 0x31u8);
+}
