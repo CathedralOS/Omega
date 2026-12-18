@@ -285,30 +285,44 @@ machine find_deferred_refusal_position_slice(
     requires row_count <= rows.length
     ensures result <= row_count
 {
-    search_range(rows, 0u64, row_count, declaration, request, row_count)
+    search_range(rows, 0u64, row_count, row_count, declaration, request)
 
     machine search_range(
         rows: @[DeferredRefusalRow],
         low_index: u64,
-        high_index: u64,
+        upper_bound: u64,
+        remaining_span: u64,
         declaration: |demand_types|::SymbolKey,
-        request: u8,
-        remaining_steps: u64
+        request: u8
     ) -> u64
         reaches none
-        requires high_index <= rows.length
-        requires low_index <= high_index
-        ensures result <= high_index
-        terminates by remaining_steps
+        requires upper_bound <= rows.length
+        requires low_index <= upper_bound
+        requires remaining_span <= upper_bound - low_index
+        ensures result <= upper_bound
+        terminates by remaining_span
     {
-        transition low_index < high_index && remaining_steps > 0u64 {
-            false -> low_index,
-            true -> {
-                let midpoint: u64 = low_index + ((high_index - low_index) / 2u64);
-                let row: DeferredRefusalRow = rows[midpoint];
-                match deferred_row_key_less(row.declaration, row.request, declaration, request) {
-                    true -> search_range(rows, midpoint + 1u64, high_index, declaration, request, remaining_steps - 1u64),
-                    false -> search_range(rows, low_index, midpoint, declaration, request, remaining_steps - 1u64)
+        transition remaining_span == 0u64 {
+            true -> low_index,
+            false -> {
+                let half_span: u64 = remaining_span / 2u64;
+                transition half_span < remaining_span && half_span < upper_bound - low_index {
+                    false -> low_index,
+                    true -> {
+                        let midpoint: u64 = low_index + half_span;
+                        let row: DeferredRefusalRow = rows[midpoint];
+                        match deferred_row_key_less(row.declaration, row.request, declaration, request) {
+                            true -> {
+                                let next_low: u64 = midpoint + 1u64;
+                                let next_span: u64 = remaining_span - half_span - 1u64;
+                                transition next_low <= upper_bound && next_span <= upper_bound - next_low && next_span < remaining_span {
+                                    true -> search_range(rows, next_low, upper_bound, next_span, declaration, request),
+                                    false -> low_index
+                                }
+                            },
+                            false -> search_range(rows, low_index, upper_bound, half_span, declaration, request)
+                        }
+                    }
                 }
             }
         }

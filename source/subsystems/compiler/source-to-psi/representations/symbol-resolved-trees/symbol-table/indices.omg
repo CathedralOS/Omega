@@ -159,14 +159,13 @@ machine mcr_merge_pass_scratch(
     scratch: @mutable [ModuleMemberPair],
     count: u64,
     width: u64,
-    lo: u64,
-    fuel: u64
+    lo: u64
 )
     requires count <= pairs.length && count <= scratch.length && lo <= count && width >= 1u64
-    terminates by fuel
+    terminates by count - lo
 {
     let rem: u64 = count - lo;
-    transition fuel > 0u64 && rem > width {
+    transition rem > width {
         false -> {},
         true -> {
             let right_rem: u64 = rem - width;
@@ -178,7 +177,7 @@ machine mcr_merge_pass_scratch(
                         true -> {
                             let tail_after: u64 = right_rem - width;
                             let hi: u64 = count - tail_after;
-                            match lo <= hi && mid < hi && hi <= count {
+                            match lo < hi && mid < hi && hi <= count && count - hi < count - lo {
                                 false -> {},
                                 true -> {
                                     match |osr|::owner_key_lt(pairs[mid].module_key, pairs[mid - 1u64].module_key) {
@@ -188,7 +187,7 @@ machine mcr_merge_pass_scratch(
                                             mcr_copy_slice(pairs, @scratch[..], lo, hi);
                                         }
                                     };
-                                    mcr_merge_pass_scratch(pairs, scratch, count, width, hi, fuel - 1u64)
+                                    mcr_merge_pass_scratch(pairs, scratch, count, width, hi)
                                 }
                             }
                         },
@@ -210,21 +209,23 @@ machine mcr_width_loop_scratch(
     pairs: @mutable [ModuleMemberPair],
     scratch: @mutable [ModuleMemberPair],
     count: u64,
-    width: u64,
-    fuel: u64
+    width: u64
 )
-    requires count <= pairs.length && count <= scratch.length && width >= 1u64
-    terminates by fuel
+    requires count <= pairs.length && count <= scratch.length && width >= 1u64 && width <= count
+    terminates by count - width
 {
-    transition fuel > 0u64 && width < count {
+    transition width < count {
         false -> {},
         true -> {
-            mcr_merge_pass_scratch(pairs, scratch, count, width, 0u64, count);
+            mcr_merge_pass_scratch(pairs, scratch, count, width, 0u64);
             let next_width: u64 = match width <= count - width {
                 true -> width + width,
                 false -> count
             };
-            mcr_width_loop_scratch(pairs, scratch, count, next_width, fuel - 1u64)
+            match next_width <= count && count - next_width < count - width {
+                true -> mcr_width_loop_scratch(pairs, scratch, count, next_width),
+                false -> {}
+            }
         }
     }
 }
@@ -276,22 +277,35 @@ machine mcr_rotate_ranges(
 
 machine mcr_bound_lower(
     pairs: @[ModuleMemberPair],
-    lo: u64,
-    hi: u64,
-    key: |osr|::OwnerKey,
-    fuel: u64
+    low_index: u64,
+    upper_bound: u64,
+    remaining_span: u64,
+    key: |osr|::OwnerKey
 ) -> u64
-    requires lo <= hi && hi <= pairs.length
-    ensures result >= lo && result <= hi
-    terminates by fuel
+    requires upper_bound <= pairs.length && low_index <= upper_bound && remaining_span <= upper_bound - low_index
+    ensures result >= low_index && result <= upper_bound
+    terminates by remaining_span
 {
-    transition fuel > 0u64 && lo < hi {
-        false -> lo,
-        true -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
-            match |osr|::owner_key_lt(pairs[mid].module_key, key) {
-                true -> mcr_bound_lower(pairs, mid + 1u64, hi, key, fuel - 1u64),
-                false -> mcr_bound_lower(pairs, lo, mid, key, fuel - 1u64)
+    transition remaining_span == 0u64 {
+        true -> low_index,
+        false -> {
+            let half_span: u64 = remaining_span / 2u64;
+            transition half_span < remaining_span && half_span < upper_bound - low_index {
+                false -> low_index,
+                true -> {
+                    let mid: u64 = low_index + half_span;
+                    match |osr|::owner_key_lt(pairs[mid].module_key, key) {
+                        true -> {
+                            let next_low: u64 = mid + 1u64;
+                            let next_span: u64 = remaining_span - half_span - 1u64;
+                            transition next_low <= upper_bound && next_span <= upper_bound - next_low && next_span < remaining_span {
+                                true -> mcr_bound_lower(pairs, next_low, upper_bound, next_span, key),
+                                false -> low_index
+                            }
+                        },
+                        false -> mcr_bound_lower(pairs, low_index, upper_bound, half_span, key)
+                    }
+                }
             }
         }
     }
@@ -299,22 +313,35 @@ machine mcr_bound_lower(
 
 machine mcr_bound_upper(
     pairs: @[ModuleMemberPair],
-    lo: u64,
-    hi: u64,
-    key: |osr|::OwnerKey,
-    fuel: u64
+    low_index: u64,
+    upper_bound: u64,
+    remaining_span: u64,
+    key: |osr|::OwnerKey
 ) -> u64
-    requires lo <= hi && hi <= pairs.length
-    ensures result >= lo && result <= hi
-    terminates by fuel
+    requires upper_bound <= pairs.length && low_index <= upper_bound && remaining_span <= upper_bound - low_index
+    ensures result >= low_index && result <= upper_bound
+    terminates by remaining_span
 {
-    transition fuel > 0u64 && lo < hi {
-        false -> lo,
-        true -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
-            match |osr|::owner_key_lt(key, pairs[mid].module_key) {
-                true -> mcr_bound_upper(pairs, lo, mid, key, fuel - 1u64),
-                false -> mcr_bound_upper(pairs, mid + 1u64, hi, key, fuel - 1u64)
+    transition remaining_span == 0u64 {
+        true -> low_index,
+        false -> {
+            let half_span: u64 = remaining_span / 2u64;
+            transition half_span < remaining_span && half_span < upper_bound - low_index {
+                false -> low_index,
+                true -> {
+                    let mid: u64 = low_index + half_span;
+                    match |osr|::owner_key_lt(key, pairs[mid].module_key) {
+                        true -> mcr_bound_upper(pairs, low_index, upper_bound, half_span, key),
+                        false -> {
+                            let next_low: u64 = mid + 1u64;
+                            let next_span: u64 = remaining_span - half_span - 1u64;
+                            transition next_low <= upper_bound && next_span <= upper_bound - next_low && next_span < remaining_span {
+                                true -> mcr_bound_upper(pairs, next_low, upper_bound, next_span, key),
+                                false -> low_index
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -350,7 +377,7 @@ machine mcr_merge_in_place_step(
                                 true -> {
                                     let m1: u64 = lo + left_len / 2u64;
                                     let pivot: |osr|::OwnerKey = pairs[m1].module_key;
-                                    let m2: u64 = mcr_bound_lower(@pairs[..], mid, hi, pivot, 64u64);
+                                    let m2: u64 = mcr_bound_lower(@pairs[..], mid, hi, hi - mid, pivot);
                                     mcr_rotate_ranges(pairs, m1, mid, m2);
                                     let left_gap: u64 = mid - m1;
                                     match left_gap <= m2 {
@@ -385,7 +412,7 @@ machine mcr_merge_in_place_step(
                                         false -> mcr_merge_in_place_step(pairs, lo_stk, mid_stk, hi_stk, top, fuel - 1u64),
                                         true -> {
                                             let pivot: |osr|::OwnerKey = pairs[m2].module_key;
-                                            let m1: u64 = mcr_bound_upper(@pairs[..], lo, mid, pivot, 64u64);
+                                            let m1: u64 = mcr_bound_upper(@pairs[..], lo, mid, mid - lo, pivot);
                                             let m2_next: u64 = m2 + 1u64;
                                             mcr_rotate_ranges(pairs, m1, mid, m2_next);
                                             let left_gap: u64 = mid - m1;
@@ -446,14 +473,13 @@ machine mcr_merge_pass_in_place(
     pairs: @mutable [ModuleMemberPair],
     count: u64,
     width: u64,
-    lo: u64,
-    fuel: u64
+    lo: u64
 )
     requires count <= pairs.length && lo <= count && width >= 1u64
-    terminates by fuel
+    terminates by count - lo
 {
     let rem: u64 = count - lo;
-    transition fuel > 0u64 && rem > width {
+    transition rem > width {
         false -> {},
         true -> {
             let right_rem: u64 = rem - width;
@@ -465,11 +491,11 @@ machine mcr_merge_pass_in_place(
                         true -> {
                             let tail_after: u64 = right_rem - width;
                             let hi: u64 = count - tail_after;
-                            match lo <= hi && mid < hi && hi <= count {
+                            match lo < hi && mid < hi && hi <= count && count - hi < count - lo {
                                 false -> {},
                                 true -> {
                                     mcr_merge_in_place(pairs, lo, mid, hi);
-                                    mcr_merge_pass_in_place(pairs, count, width, hi, fuel - 1u64)
+                                    mcr_merge_pass_in_place(pairs, count, width, hi)
                                 }
                             }
                         },
@@ -483,21 +509,23 @@ machine mcr_merge_pass_in_place(
 machine mcr_width_loop_in_place(
     pairs: @mutable [ModuleMemberPair],
     count: u64,
-    width: u64,
-    fuel: u64
+    width: u64
 )
-    requires count <= pairs.length && width >= 1u64
-    terminates by fuel
+    requires count <= pairs.length && width >= 1u64 && width <= count
+    terminates by count - width
 {
-    transition fuel > 0u64 && width < count {
+    transition width < count {
         false -> {},
         true -> {
-            mcr_merge_pass_in_place(pairs, count, width, 0u64, count);
+            mcr_merge_pass_in_place(pairs, count, width, 0u64);
             let next_width: u64 = match width <= count - width {
                 true -> width + width,
                 false -> count
             };
-            mcr_width_loop_in_place(pairs, count, next_width, fuel - 1u64)
+            match next_width <= count && count - next_width < count - width {
+                true -> mcr_width_loop_in_place(pairs, count, next_width),
+                false -> {}
+            }
         }
     }
 }
@@ -516,14 +544,14 @@ machine mcr_stable_sort(
                 true -> {},
                 false ->
                     match lim <= sort_scratch.length {
-                        true -> mcr_width_loop_scratch(pairs, sort_scratch, lim, 1u64, 64u64),
+                        true -> mcr_width_loop_scratch(pairs, sort_scratch, lim, 1u64),
                         false ->
                             match lim <= 64u64 {
                                 true -> {
                                     mutable local_scratch: [ModuleMemberPair; 64];
-                                    mcr_width_loop_scratch(pairs, @mutable local_scratch[..], lim, 1u64, 64u64)
+                                    mcr_width_loop_scratch(pairs, @mutable local_scratch[..], lim, 1u64)
                                 },
-                                false -> mcr_width_loop_in_place(pairs, lim, 1u64, 64u64)
+                                false -> mcr_width_loop_in_place(pairs, lim, 1u64)
                             }
                     }
             }

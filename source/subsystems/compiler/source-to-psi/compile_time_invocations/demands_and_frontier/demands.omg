@@ -80,28 +80,42 @@ machine find_symbol_insert_position(
     requires symbol_count <= symbols.length
     ensures result <= symbol_count
 {
-    search_range(symbols, 0u64, symbol_count, target_symbol, symbol_count)
+    search_range(symbols, 0u64, symbol_count, symbol_count, target_symbol)
 
     machine search_range(
         symbols: @[SymbolKey],
         low_index: u64,
-        high_index: u64,
-        target_symbol: SymbolKey,
-        remaining_steps: u64
+        upper_bound: u64,
+        remaining_span: u64,
+        target_symbol: SymbolKey
     ) -> u64
         reaches none
-        requires high_index <= symbols.length
-        requires low_index <= high_index
-        ensures result <= high_index
-        terminates by remaining_steps
+        requires upper_bound <= symbols.length
+        requires low_index <= upper_bound
+        requires remaining_span <= upper_bound - low_index
+        ensures result <= upper_bound
+        terminates by remaining_span
     {
-        transition low_index < high_index && remaining_steps > 0u64 {
-            false -> low_index,
-            true -> {
-                let midpoint: u64 = low_index + ((high_index - low_index) / 2u64);
-                match symbol_key_less(symbols[midpoint], target_symbol) {
-                    true -> search_range(symbols, midpoint + 1u64, high_index, target_symbol, remaining_steps - 1u64),
-                    false -> search_range(symbols, low_index, midpoint, target_symbol, remaining_steps - 1u64)
+        transition remaining_span == 0u64 {
+            true -> low_index,
+            false -> {
+                let half_span: u64 = remaining_span / 2u64;
+                transition half_span < remaining_span && half_span < upper_bound - low_index {
+                    false -> low_index,
+                    true -> {
+                        let midpoint: u64 = low_index + half_span;
+                        match symbol_key_less(symbols[midpoint], target_symbol) {
+                            true -> {
+                                let next_low: u64 = midpoint + 1u64;
+                                let next_span: u64 = remaining_span - half_span - 1u64;
+                                transition next_low <= upper_bound && next_span <= upper_bound - next_low && next_span < remaining_span {
+                                    true -> search_range(symbols, next_low, upper_bound, next_span, target_symbol),
+                                    false -> low_index
+                                }
+                            },
+                            false -> search_range(symbols, low_index, upper_bound, half_span, target_symbol)
+                        }
+                    }
                 }
             }
         }

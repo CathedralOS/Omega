@@ -106,28 +106,36 @@ public machine receive_target_provider_demand(
 machine find_sorted_u32_slot(
     buf: @[u32],
     low_index: u64,
-    high_index: u64,
-    val: u32,
-    steps_remaining: u64
+    upper_bound: u64,
+    remaining_span: u64,
+    val: u32
 ) -> u64
-    requires low_index <= high_index && high_index <= buf.length
-    ensures result <= high_index
-    terminates by steps_remaining
+    requires upper_bound <= buf.length && low_index <= upper_bound && remaining_span <= upper_bound - low_index
+    ensures result <= upper_bound
+    terminates by remaining_span
 {
-    transition (low_index < high_index && steps_remaining > 0u64) {
-        true -> {
-            let mid_index: u64 = low_index + (high_index - low_index) / 2u64;
-            transition (mid_index < high_index && mid_index < buf.length) {
+    transition remaining_span == 0u64 {
+        true -> low_index,
+        false -> {
+            let half_span: u64 = remaining_span / 2u64;
+            transition half_span < remaining_span && half_span < upper_bound - low_index {
+                false -> low_index,
                 true -> {
-                    transition (buf[mid_index] < val) {
-                        true -> find_sorted_u32_slot(buf, mid_index + 1u64, high_index, val, steps_remaining - 1u64),
-                        false -> find_sorted_u32_slot(buf, low_index, mid_index, val, steps_remaining - 1u64)
+                    let mid_index: u64 = low_index + half_span;
+                    transition buf[mid_index] < val {
+                        true -> {
+                            let next_low: u64 = mid_index + 1u64;
+                            let next_span: u64 = remaining_span - half_span - 1u64;
+                            transition next_low <= upper_bound && next_span <= upper_bound - next_low && next_span < remaining_span {
+                                true -> find_sorted_u32_slot(buf, next_low, upper_bound, next_span, val),
+                                false -> low_index
+                            }
+                        },
+                        false -> find_sorted_u32_slot(buf, low_index, upper_bound, half_span, val)
                     }
-                },
-                false -> low_index
+                }
             }
-        },
-        false -> low_index
+        }
     }
 }
 
@@ -317,7 +325,7 @@ machine push_buffered_u32(
                             IndependentPackagesOutcome { status: PUB_OK, count: compacted + 1u64 }
                         },
                         false -> {
-                            let slot_index: u64 = find_sorted_u32_slot(@buf[..], 0u64, compacted, val, 64u64);
+                            let slot_index: u64 = find_sorted_u32_slot(@buf[..], 0u64, compacted, compacted, val);
                             match slot_index < compacted && buf[slot_index] == val {
                                 true -> IndependentPackagesOutcome { status: PUB_OK, count: compacted },
                                 false -> IndependentPackagesOutcome { status: PUB_ERR_CAPACITY, count: compacted }

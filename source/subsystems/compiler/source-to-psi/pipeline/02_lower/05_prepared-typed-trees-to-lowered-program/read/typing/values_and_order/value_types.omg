@@ -123,29 +123,39 @@ public data QualificationState [copy] {
 public machine scope_find_loop(
     scope: @[ScopeEntry],
     symbol: u64,
-    lo: u64,
-    hi: u64,
-    steps: u64
+    low_index: u64,
+    remaining_span: u64
 ) -> u64
-    requires lo <= hi
-    requires hi <= scope.length
-    terminates by steps
+    requires low_index <= scope.length
+    requires remaining_span <= scope.length - low_index
+    terminates by remaining_span
     ensures result <= scope.length
 {
-    match steps == 0u64 || lo >= hi {
+    match remaining_span == 0u64 {
         true -> scope.length,
         false -> {
-            let span: u64 = hi - lo;
-            let half: u64 = span / 2u64;
-            let mid: u64 = lo + half;
-            let entry: ScopeEntry = scope[mid];
-            match entry.symbol == symbol {
-                true -> mid,
-                false ->
-                    match entry.symbol < symbol {
-                        true -> scope_find_loop(scope, symbol, mid + 1u64, hi, steps - 1u64),
-                        false -> scope_find_loop(scope, symbol, lo, mid, steps - 1u64)
+            let half_span: u64 = remaining_span / 2u64;
+            match half_span < remaining_span && half_span < scope.length - low_index {
+                false -> scope.length,
+                true -> {
+                    let mid: u64 = low_index + half_span;
+                    let entry: ScopeEntry = scope[mid];
+                    match entry.symbol == symbol {
+                        true -> mid,
+                        false ->
+                            match entry.symbol < symbol {
+                                true -> {
+                                    let next_low: u64 = mid + 1u64;
+                                    let next_span: u64 = remaining_span - half_span - 1u64;
+                                    match next_low <= scope.length && next_span <= scope.length - next_low && next_span < remaining_span {
+                                        true -> scope_find_loop(scope, symbol, next_low, next_span),
+                                        false -> scope.length
+                                    }
+                                },
+                                false -> scope_find_loop(scope, symbol, low_index, half_span)
+                            }
                     }
+                }
             }
         }
     }
@@ -159,36 +169,46 @@ public machine scope_find(
 {
     match scope.length == 0u64 {
         true -> 0u64,
-        false -> scope_find_loop(scope, symbol, 0u64, scope.length, scope.length)
+        false -> scope_find_loop(scope, symbol, 0u64, scope.length)
     }
 }
 
 public machine const_scope_find_loop(
     const_scope: @[ConstScopeEntry],
     symbol: u64,
-    lo: u64,
-    hi: u64,
-    steps: u64
+    low_index: u64,
+    remaining_span: u64
 ) -> u64
-    requires lo <= hi
-    requires hi <= const_scope.length
-    terminates by steps
+    requires low_index <= const_scope.length
+    requires remaining_span <= const_scope.length - low_index
+    terminates by remaining_span
     ensures result <= const_scope.length
 {
-    match steps == 0u64 || lo >= hi {
+    match remaining_span == 0u64 {
         true -> const_scope.length,
         false -> {
-            let span: u64 = hi - lo;
-            let half: u64 = span / 2u64;
-            let mid: u64 = lo + half;
-            let entry: ConstScopeEntry = const_scope[mid];
-            match entry.symbol == symbol {
-                true -> mid,
-                false ->
-                    match entry.symbol < symbol {
-                        true -> const_scope_find_loop(const_scope, symbol, mid + 1u64, hi, steps - 1u64),
-                        false -> const_scope_find_loop(const_scope, symbol, lo, mid, steps - 1u64)
+            let half_span: u64 = remaining_span / 2u64;
+            match half_span < remaining_span && half_span < const_scope.length - low_index {
+                false -> const_scope.length,
+                true -> {
+                    let mid: u64 = low_index + half_span;
+                    let entry: ConstScopeEntry = const_scope[mid];
+                    match entry.symbol == symbol {
+                        true -> mid,
+                        false ->
+                            match entry.symbol < symbol {
+                                true -> {
+                                    let next_low: u64 = mid + 1u64;
+                                    let next_span: u64 = remaining_span - half_span - 1u64;
+                                    match next_low <= const_scope.length && next_span <= const_scope.length - next_low && next_span < remaining_span {
+                                        true -> const_scope_find_loop(const_scope, symbol, next_low, next_span),
+                                        false -> const_scope.length
+                                    }
+                                },
+                                false -> const_scope_find_loop(const_scope, symbol, low_index, half_span)
+                            }
                     }
+                }
             }
         }
     }
@@ -202,7 +222,7 @@ public machine const_scope_find(
 {
     match const_scope.length == 0u64 {
         true -> 0u64,
-        false -> const_scope_find_loop(const_scope, symbol, 0u64, const_scope.length, const_scope.length)
+        false -> const_scope_find_loop(const_scope, symbol, 0u64, const_scope.length)
     }
 }
 

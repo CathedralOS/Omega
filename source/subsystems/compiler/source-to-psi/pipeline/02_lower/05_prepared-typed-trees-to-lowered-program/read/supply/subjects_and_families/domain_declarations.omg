@@ -641,25 +641,37 @@ public machine subject_domain_with_slices(
     machine lookup_schema_slice(
         schemas: @[DomainSchemaRow],
         target_pos: u64,
-        lo: u64,
-        hi: u64,
-        steps_remaining: u64
+        low_index: u64,
+        remaining_span: u64
     ) -> u64
-        requires lo <= hi && hi <= schemas.length
-        terminates by steps_remaining
+        requires low_index <= schemas.length && remaining_span <= schemas.length - low_index
+        terminates by remaining_span
     {
-        match lo >= hi || steps_remaining == 0u64 {
+        match remaining_span == 0u64 {
             true -> 0u64,
             false -> {
-                let mid: u64 = lo + ((hi - lo) / 2u64);
-                let row: DomainSchemaRow = schemas[mid];
-                match row.domain_position == target_pos {
-                    true -> row.schema_id,
-                    false ->
-                        match row.domain_position < target_pos {
-                            true -> lookup_schema_slice(schemas, target_pos, mid + 1u64, hi, steps_remaining - 1u64),
-                            false -> lookup_schema_slice(schemas, target_pos, lo, mid, steps_remaining - 1u64)
+                let half_span: u64 = remaining_span / 2u64;
+                match half_span < remaining_span && half_span < schemas.length - low_index {
+                    false -> 0u64,
+                    true -> {
+                        let mid: u64 = low_index + half_span;
+                        let row: DomainSchemaRow = schemas[mid];
+                        match row.domain_position == target_pos {
+                            true -> row.schema_id,
+                            false ->
+                                match row.domain_position < target_pos {
+                                    true -> {
+                                        let next_low: u64 = mid + 1u64;
+                                        let next_span: u64 = remaining_span - half_span - 1u64;
+                                        match next_low <= schemas.length && next_span <= schemas.length - next_low && next_span < remaining_span {
+                                            true -> lookup_schema_slice(schemas, target_pos, next_low, next_span),
+                                            false -> 0u64
+                                        }
+                                    },
+                                    false -> lookup_schema_slice(schemas, target_pos, low_index, half_span)
+                                }
                         }
+                    }
                 }
             }
         }
@@ -684,7 +696,7 @@ public machine subject_domain_with_slices(
                     true -> {
                         let schema_id: u64 = match d.type_param_count == 0u64 || schemas.length == 0u64 {
                             true -> 0u64,
-                            false -> lookup_schema_slice(schemas, idx, 0u64, schemas.length, schemas.length)
+                            false -> lookup_schema_slice(schemas, idx, 0u64, schemas.length)
                         };
                         counters.last_schema_id = schema_id;
                         admitted[idx] = true;
