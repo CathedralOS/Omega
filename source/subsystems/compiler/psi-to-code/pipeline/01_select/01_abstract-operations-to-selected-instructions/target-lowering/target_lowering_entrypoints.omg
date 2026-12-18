@@ -5,6 +5,8 @@ use target_lowering.omg as tl;
 use target_lowering_pipeline_orchestration.omg as tlo;
 use calls/boundaries_and_callbacks.omg as bc;
 use calls/coordination_and_signatures.omg as cs;
+use descriptor_input.omg as di;
+use storage/descriptor_coverage.omg as dc;
 
 public machine stage01_target_lowering_ready(
 ) -> bool {
@@ -37,4 +39,75 @@ public machine abi_shape_eq(
     b: |cs|::AbiShape
 ) -> bool {
     |cs|::shape_eq(a, b)
+}
+
+public machine tl_descriptor_scalar_prefix_byte_width(
+    spec: |di|::ClosedScalarSpec
+) -> |di|::ScalarWidthResult {
+    |di|::descriptor_scalar_prefix_byte_width(spec)
+}
+
+public machine tl_descriptor_compute_scalar_prefix(
+    layout_byte_size: u32,
+    opaque_regions: @[|di|::OpaqueRegionSpec],
+    discriminators: @[|di|::DiscriminatorSpec],
+    fields: @[|di|::LayoutFieldSpec],
+    rep_dims: @[|di|::RepetitionDimSpec],
+    active_scratch: @mutable [u32],
+    interval_scratch: @mutable [|dc|::ByteInterval],
+    frame_scratch: @mutable [|di|::CoverageFrame]
+) -> |di|::ScalarPrefixResult {
+    |di|::descriptor_compute_scalar_prefix(layout_byte_size, opaque_regions, discriminators, fields, rep_dims, active_scratch, interval_scratch, frame_scratch)
+}
+
+public machine tl_descriptor_derive_input_guard_for_decl(
+    decl: @|di|::DescriptorDeclSpec,
+    binding: @|di|::DescriptorBindingSpec,
+    layout_byte_size: u32,
+    opaque_regions: @[|di|::OpaqueRegionSpec],
+    discriminators: @[|di|::DiscriminatorSpec],
+    fields: @[|di|::LayoutFieldSpec],
+    rep_dims: @[|di|::RepetitionDimSpec],
+    active_scratch: @mutable [u32],
+    interval_scratch: @mutable [|dc|::ByteInterval],
+    frame_scratch: @mutable [|di|::CoverageFrame]
+) -> |di|::DescriptorInputGuardResult {
+    |di|::descriptor_derive_input_guard_for_decl(
+        decl,
+        binding,
+        layout_byte_size,
+        opaque_regions,
+        discriminators,
+        fields,
+        rep_dims,
+        active_scratch,
+        interval_scratch,
+        frame_scratch
+    )
+}
+
+public machine tl_descriptor_derive_input_guard_for_call(
+    call_spec: @|di|::DescriptorCallSpec,
+    binding: @|di|::DescriptorBindingSpec,
+    layout_byte_size: u32,
+    opaque_regions: @[|di|::OpaqueRegionSpec],
+    discriminators: @[|di|::DiscriminatorSpec],
+    fields: @[|di|::LayoutFieldSpec],
+    rep_dims: @[|di|::RepetitionDimSpec],
+    active_scratch: @mutable [u32],
+    interval_scratch: @mutable [|dc|::ByteInterval],
+    frame_scratch: @mutable [|di|::CoverageFrame]
+) -> |di|::DescriptorInputGuardResult {
+    |di|::descriptor_derive_input_guard_for_call(
+        call_spec,
+        binding,
+        layout_byte_size,
+        opaque_regions,
+        discriminators,
+        fields,
+        rep_dims,
+        active_scratch,
+        interval_scratch,
+        frame_scratch
+    )
 }

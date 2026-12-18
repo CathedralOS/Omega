@@ -1,0 +1,1192 @@
+// 1:1 port of target-lowering/src/descriptor_input.rs:
+// Descriptor-reading foreign input guards, closed scalar byte-width validation,
+// prefix limit derivation, and multi-depth stride-grouped repetition coverage
+// composing with storage/descriptor_coverage.omg via an iterative 64-byte frame stack.
+
+use storage/descriptor_coverage.omg as dc;
+
+public const DESC_ABI_NONE: u32 = 0u32;
+public const DESC_ABI_POSIX: u32 = 1u32;
+public const DESC_ABI_WINDOWS_CRT: u32 = 2u32;
+
+public const DESC_OP_NONE: u32 = 0u32;
+public const DESC_OP_READ: u32 = 1u32;
+public const DESC_OP_WRITE: u32 = 2u32;
+
+public const SCALAR_KIND_BOOL: u32 = 1u32;
+public const SCALAR_KIND_IEEE_FLOAT: u32 = 2u32;
+public const SCALAR_KIND_INT: u32 = 3u32;
+public const SCALAR_KIND_SYMBOLIC_INT: u32 = 4u32;
+
+public const INT_SIGN_UNSIGNED: u32 = 0u32;
+public const INT_SIGN_SIGNED: u32 = 1u32;
+
+public const COMPLETION_NORMAL_RETURN: u32 = 1u32;
+
+public const PARAM_KIND_SCALAR: u32 = 1u32;
+public const PARAM_KIND_STRUCTURAL: u32 = 2u32;
+
+public const ACCESS_SHARED_BORROW: u32 = 1u32;
+public const ACCESS_MUTABLE_BORROW: u32 = 2u32;
+
+public const RESULT_UNIT: u32 = 0u32;
+public const RESULT_SCALAR: u32 = 1u32;
+public const RESULT_OTHER: u32 = 2u32;
+
+public const GUARD_STATUS_NONE: u32 = 0u32;
+public const GUARD_STATUS_SOME: u32 = 1u32;
+public const GUARD_STATUS_ERR_ABI: u32 = 2u32;
+public const GUARD_STATUS_ERR_SCALAR: u32 = 3u32;
+public const GUARD_STATUS_ERR_OVERFLOW: u32 = 4u32;
+public const GUARD_STATUS_ERR_SCRATCH: u32 = 5u32;
+public const GUARD_STATUS_ERR_PATH_TIP: u32 = 6u32;
+
+const FRAME_PHASE_ENTER: u32 = 0u32;
+const FRAME_PHASE_SCAN: u32 = 1u32;
+const FRAME_PHASE_POST_CHILD: u32 = 2u32;
+
+public data ClosedScalarSpec [copy] {
+    kind: u32;
+    sign: u32;
+    bits: u32;
+    is_address: u32;
+    closure_present: u32;
+    closure_matches: u32;
+}
+
+public data ScalarWidthResult [copy] {
+    status: u32;
+    byte_width: u32;
+}
+
+public data OpaqueRegionSpec [copy] {
+    byte_offset: u32;
+    byte_size: u32;
+    has_zero_repetition: u32;
+}
+
+public data DiscriminatorSpec [copy] {
+    byte_offset: u32;
+    has_zero_repetition: u32;
+}
+
+public data LayoutFieldSpec [copy] {
+    byte_offset: u32;
+    has_zero_repetition: u32;
+    is_unrestricted: u32;
+    logical_matches_stored: u32;
+    stored_scalar: ClosedScalarSpec;
+    rep_start: u32;
+    rep_count: u32;
+}
+
+public data RepetitionDimSpec [copy] {
+    path_hash: u64;
+    rep_length: u64;
+    byte_stride: u32;
+    path_valid: u32;
+}
+
+// 64-byte (1 cache line, zero padding) explicit stack frame for iterative
+// multi-depth stride-grouped repetition coverage.
+public data CoverageFrame [copy] {
+    lo: u64;
+    hi: u64;
+    idx: u64;
+    depth: u64;
+    out_base: u64;
+    expand_start: u64;
+    expand_rep_len: u64;
+    expand_stride: u32;
+    phase: u32;
+}
+
+public data ScalarPrefixResult [copy] {
+    status: u32;
+    prefix_bytes: u32;
+}
+
+public data DescriptorBindingSpec [copy] {
+    provider_plan_report_identity: u64;
+    abi_kind: u32;
+    operation_kind: u32;
+    has_valid_entry_mechanism: u32;
+    has_native_binding_receipt: u32;
+    callback_materialization_count: u32;
+    entry_plan_param_count: u32;
+    entry_plan_param0_size: u32;
+    entry_plan_param1_size: u32;
+    entry_plan_param2_size: u32;
+    entry_plan_result_valid: u32;
+}
+
+public data DescriptorDeclSpec [copy] {
+    structural_param_count: u32;
+    content_guarantee_count: u32;
+    completion_kind: u32;
+    param_order0: u32;
+    param_order1: u32;
+    param_order2: u32;
+    param_order_len: u32;
+    access_kind: u32;
+    scalar_param_count: u32;
+    scalar0_kind: u32;
+    scalar0_sign: u32;
+    scalar0_bits: u32;
+    scalar1_kind: u32;
+    scalar1_sign: u32;
+    scalar1_bits: u32;
+    result_kind: u32;
+    result_scalar_kind: u32;
+    result_scalar_sign: u32;
+    result_scalar_bits: u32;
+    has_layout: u32;
+}
+
+public data DescriptorCallSpec [copy] {
+    structural_arg_count: u32;
+    scalar_arg_count: u32;
+    scalar0_param_index: u32;
+    scalar1_param_index: u32;
+    has_exact_structural_type: u32;
+    access_kind: u32;
+    scalar0_kind: u32;
+    scalar0_sign: u32;
+    scalar0_bits: u32;
+    scalar1_kind: u32;
+    scalar1_sign: u32;
+    scalar1_bits: u32;
+    result_kind: u32;
+    result_scalar_kind: u32;
+    result_scalar_sign: u32;
+    result_scalar_bits: u32;
+    has_layout: u32;
+}
+
+public data DescriptorInputGuardResult [copy] {
+    max_bytes: u64;
+    status: u32;
+    count_scalar_argument: u32;
+    structural_argument: u32;
+    count_width_bits: u32;
+}
+
+data ActiveCollectResult [copy] {
+    active_count: u64;
+    total_field_depths: u64;
+    status: u64;
+}
+
+data IntervalRangeResult [copy] {
+    out_end: u64;
+    status: u64;
+}
+
+machine min_u32(
+    a: u32,
+    b: u32
+) -> u32 {
+    match a <= b {
+        true -> a,
+        false -> b
+    }
+}
+
+machine max_u32(
+    a: u32,
+    b: u32
+) -> u32 {
+    match a >= b {
+        true -> a,
+        false -> b
+    }
+}
+
+// Mirror of descriptor_input.rs::scalar_prefix_byte_width.
+public machine descriptor_scalar_prefix_byte_width(
+    spec: ClosedScalarSpec
+) -> ScalarWidthResult {
+    match spec.closure_present == 0u32 || spec.closure_matches == 0u32 {
+        true -> ScalarWidthResult { status: GUARD_STATUS_ERR_SCALAR, byte_width: 0u32 },
+        false ->
+            match spec.kind == SCALAR_KIND_BOOL {
+                true -> ScalarWidthResult { status: GUARD_STATUS_SOME, byte_width: 1u32 },
+                false ->
+                    match spec.kind == SCALAR_KIND_IEEE_FLOAT {
+                        true ->
+                            match spec.bits {
+                                16u32 -> ScalarWidthResult { status: GUARD_STATUS_SOME, byte_width: 2u32 },
+                                32u32 -> ScalarWidthResult { status: GUARD_STATUS_SOME, byte_width: 4u32 },
+                                64u32 -> ScalarWidthResult { status: GUARD_STATUS_SOME, byte_width: 8u32 },
+                                _ -> ScalarWidthResult { status: GUARD_STATUS_ERR_SCALAR, byte_width: 0u32 }
+                            },
+                        false ->
+                            match spec.kind == SCALAR_KIND_INT && spec.is_address == 0u32 && spec.bits > 0u32 && (spec.bits % 8u32) == 0u32 {
+                                true -> ScalarWidthResult { status: GUARD_STATUS_SOME, byte_width: spec.bits / 8u32 },
+                                false -> ScalarWidthResult { status: GUARD_STATUS_ERR_SCALAR, byte_width: 0u32 }
+                            }
+                    }
+            }
+    }
+}
+
+machine limit_from_opaque_regions(
+    regions: @[OpaqueRegionSpec],
+    idx: u64,
+    limit: u32
+) -> u32
+    requires idx <= regions.length
+    terminates by regions.length - idx
+{
+    transition idx < regions.length {
+        true -> {
+            let r: OpaqueRegionSpec = regions[idx];
+            match r.byte_size != 0u32 && r.has_zero_repetition == 0u32 {
+                true -> limit_from_opaque_regions(regions, idx + 1u64, min_u32(limit, r.byte_offset)),
+                false -> limit_from_opaque_regions(regions, idx + 1u64, limit)
+            }
+        },
+        false -> limit
+    }
+}
+
+machine limit_from_discriminators(
+    discriminators: @[DiscriminatorSpec],
+    idx: u64,
+    limit: u32
+) -> u32
+    requires idx <= discriminators.length
+    terminates by discriminators.length - idx
+{
+    transition idx < discriminators.length {
+        true -> {
+            let d: DiscriminatorSpec = discriminators[idx];
+            match d.has_zero_repetition == 0u32 {
+                true -> limit_from_discriminators(discriminators, idx + 1u64, min_u32(limit, d.byte_offset)),
+                false -> limit_from_discriminators(discriminators, idx + 1u64, limit)
+            }
+        },
+        false -> limit
+    }
+}
+
+machine limit_from_fields(
+    fields: @[LayoutFieldSpec],
+    idx: u64,
+    limit: u32
+) -> u32
+    requires idx <= fields.length
+    terminates by fields.length - idx
+{
+    transition idx < fields.length {
+        true -> {
+            let f: LayoutFieldSpec = fields[idx];
+            match f.has_zero_repetition == 0u32 && (f.is_unrestricted == 0u32 || f.logical_matches_stored == 0u32) {
+                true -> limit_from_fields(fields, idx + 1u64, min_u32(limit, f.byte_offset)),
+                false -> limit_from_fields(fields, idx + 1u64, limit)
+            }
+        },
+        false -> limit
+    }
+}
+
+// Compute the upper byte limit before any opaque interval, sum discriminator,
+// restricted scalar field, or logical/stored mismatch.
+public machine descriptor_compute_prefix_limit(
+    layout_byte_size: u32,
+    opaque_regions: @[OpaqueRegionSpec],
+    discriminators: @[DiscriminatorSpec],
+    fields: @[LayoutFieldSpec]
+) -> u32 {
+    let after_opaque: u32 = limit_from_opaque_regions(opaque_regions, 0u64, layout_byte_size);
+    let after_disc: u32 = limit_from_discriminators(discriminators, 0u64, after_opaque);
+    limit_from_fields(fields, 0u64, after_disc)
+}
+
+machine collect_active_fields_loop(
+    fields: @[LayoutFieldSpec],
+    rep_dims_len: u64,
+    limit: u32,
+    idx: u64,
+    active: @mutable [u32],
+    active_count: u64,
+    total_field_depths: u64
+) -> ActiveCollectResult
+    requires idx <= fields.length && active_count <= active.length
+    ensures result.active_count <= active.length && result.status <= 6u64
+    terminates by fields.length - idx
+{
+    transition idx < fields.length {
+        true -> {
+            let f: LayoutFieldSpec = fields[idx];
+            let w: ScalarWidthResult = descriptor_scalar_prefix_byte_width(f.stored_scalar);
+            match w.status != GUARD_STATUS_SOME {
+                true -> ActiveCollectResult {
+                        active_count: active_count,
+                        total_field_depths: total_field_depths,
+                        status: GUARD_STATUS_ERR_SCALAR as u64
+                    },
+                false -> {
+                    let r_start: u64 = f.rep_start as u64;
+                    let r_count: u64 = f.rep_count as u64;
+                    match r_start > rep_dims_len || r_count > rep_dims_len - r_start {
+                        true ->
+                            ActiveCollectResult {
+                                active_count: active_count,
+                                total_field_depths: total_field_depths,
+                                status: GUARD_STATUS_ERR_OVERFLOW as u64
+                            },
+                        false ->
+                            match f.byte_offset < limit {
+                                true -> {
+                                    let depth_add: u64 = r_count + 1u64;
+                                    match active_count < active.length && idx <= 4294967295u64 && total_field_depths <= 1099511627775u64 - depth_add {
+                                        true -> {
+                                            active[active_count] = idx as u32;
+                                            collect_active_fields_loop(
+                                                fields,
+                                                rep_dims_len,
+                                                limit,
+                                                idx + 1u64,
+                                                active,
+                                                active_count + 1u64,
+                                                total_field_depths + depth_add
+                                            )
+                                        },
+                                        false ->
+                                            ActiveCollectResult {
+                                                active_count: active_count,
+                                                total_field_depths: total_field_depths,
+                                                status: GUARD_STATUS_ERR_SCRATCH as u64
+                                            }
+                                    }
+                                },
+                                false -> collect_active_fields_loop(fields, rep_dims_len, limit, idx + 1u64, active, active_count, total_field_depths)
+                            }
+                    }
+                }
+            }
+        },
+        false -> ActiveCollectResult {
+                active_count: active_count,
+                total_field_depths: total_field_depths,
+                status: GUARD_STATUS_SOME as u64
+            }
+    }
+}
+
+machine dim_at_depth(
+    fields: @[LayoutFieldSpec],
+    rep_dims: @[RepetitionDimSpec],
+    field_idx: u32,
+    depth: u64
+) -> RepetitionDimSpec {
+    let fi: u64 = field_idx as u64;
+    match fi < fields.length {
+        true -> {
+            let f: LayoutFieldSpec = fields[fi];
+            let r_start: u64 = f.rep_start as u64;
+            let r_count: u64 = f.rep_count as u64;
+            match depth < r_count && r_start <= rep_dims.length && depth < rep_dims.length - r_start {
+                true -> rep_dims[r_start + depth],
+                false -> RepetitionDimSpec {
+                        path_hash: 0u64,
+                        rep_length: 0u64,
+                        byte_stride: 0u32,
+                        path_valid: 0u32
+                    }
+            }
+        },
+        false -> RepetitionDimSpec {
+                path_hash: 0u64,
+                rep_length: 0u64,
+                byte_stride: 0u32,
+                path_valid: 0u32
+            }
+    }
+}
+
+machine dim_key_lt(
+    a: RepetitionDimSpec,
+    b: RepetitionDimSpec
+) -> bool {
+    match a.path_hash != b.path_hash {
+        true -> a.path_hash < b.path_hash,
+        false ->
+            match a.byte_stride != b.byte_stride {
+                true -> a.byte_stride < b.byte_stride,
+                false -> a.rep_length < b.rep_length
+            }
+    }
+}
+
+machine dim_key_eq(
+    a: RepetitionDimSpec,
+    b: RepetitionDimSpec
+) -> bool {
+    a.path_hash == b.path_hash && a.byte_stride == b.byte_stride && a.rep_length == b.rep_length
+}
+
+machine partition_leaves_loop(
+    fields: @[LayoutFieldSpec],
+    active: @mutable [u32],
+    hi: u64,
+    depth: u64,
+    write_leaf: u64,
+    idx: u64
+) -> u64
+    requires hi <= active.length && write_leaf <= idx && idx <= hi
+    ensures result >= write_leaf && result <= hi
+    terminates by hi - idx
+{
+    transition idx < hi {
+        true -> {
+            let fi_u32: u32 = active[idx];
+            let fi: u64 = fi_u32 as u64;
+            let is_leaf: bool = match fi < fields.length {
+                true -> (fields[fi].rep_count as u64) <= depth,
+                false -> true
+            };
+            match is_leaf {
+                true -> {
+                    let saved: u32 = active[write_leaf];
+                    active[write_leaf] = fi_u32;
+                    active[idx] = saved;
+                    partition_leaves_loop(fields, active, hi, depth, write_leaf + 1u64, idx + 1u64)
+                },
+                false -> partition_leaves_loop(fields, active, hi, depth, write_leaf, idx + 1u64)
+            }
+        },
+        false -> write_leaf
+    }
+}
+
+machine emit_leaf_intervals_loop(
+    fields: @[LayoutFieldSpec],
+    active: @[u32],
+    leaf_end: u64,
+    idx: u64,
+    out_intervals: @mutable [|dc|::ByteInterval],
+    out_cur: u64
+) -> IntervalRangeResult
+    requires leaf_end <= active.length && idx <= leaf_end && out_cur <= out_intervals.length
+    ensures result.out_end <= out_intervals.length && result.status <= 6u64
+    terminates by leaf_end - idx
+{
+    transition idx < leaf_end {
+        true -> {
+            let fi: u64 = active[idx] as u64;
+            match fi < fields.length {
+                false -> IntervalRangeResult { out_end: out_cur, status: GUARD_STATUS_ERR_OVERFLOW as u64 },
+                true -> {
+                    let f: LayoutFieldSpec = fields[fi];
+                    let w: ScalarWidthResult = descriptor_scalar_prefix_byte_width(f.stored_scalar);
+                    match w.status != GUARD_STATUS_SOME {
+                        true -> IntervalRangeResult { out_end: out_cur, status: GUARD_STATUS_ERR_SCALAR as u64 },
+                        false ->
+                            match f.byte_offset <= 4294967295u32 - w.byte_width {
+                                false -> IntervalRangeResult { out_end: out_cur, status: GUARD_STATUS_ERR_OVERFLOW as u64 },
+                                true ->
+                                    match out_cur < out_intervals.length {
+                                        false -> IntervalRangeResult { out_end: out_cur, status: GUARD_STATUS_ERR_SCRATCH as u64 },
+                                        true -> {
+                                            out_intervals[out_cur] = |dc|::ByteInterval { start: f.byte_offset, end: f.byte_offset + w.byte_width };
+                                            emit_leaf_intervals_loop(fields, active, leaf_end, idx + 1u64, out_intervals, out_cur + 1u64)
+                                        }
+                                    }
+                            }
+                    }
+                }
+            }
+        },
+        false -> IntervalRangeResult { out_end: out_cur, status: GUARD_STATUS_SOME as u64 }
+    }
+}
+
+machine is_active_slice_sorted_by_depth(
+    fields: @[LayoutFieldSpec],
+    rep_dims: @[RepetitionDimSpec],
+    active: @[u32],
+    depth: u64,
+    idx: u64
+) -> bool
+    requires idx <= active.length
+    terminates by active.length - idx
+{
+    transition active.length > 1u64 && idx < active.length - 1u64 {
+        true -> {
+            let a: RepetitionDimSpec = dim_at_depth(fields, rep_dims, active[idx], depth);
+            let b: RepetitionDimSpec = dim_at_depth(fields, rep_dims, active[idx + 1u64], depth);
+            match dim_key_lt(b, a) {
+                true -> false,
+                false -> is_active_slice_sorted_by_depth(fields, rep_dims, active, depth, idx + 1u64)
+            }
+        },
+        false -> true
+    }
+}
+
+machine sift_down_active_by_depth(
+    fields: @[LayoutFieldSpec],
+    rep_dims: @[RepetitionDimSpec],
+    active: @mutable [u32],
+    depth: u64,
+    root: u64,
+    heap_count: u64,
+    steps_remaining: u64
+)
+    requires heap_count <= active.length && root < heap_count
+    terminates by steps_remaining
+{
+    match steps_remaining > 0u64 && root < 1073741824u64 {
+        false -> {},
+        true -> {
+            let left: u64 = root * 2u64 + 1u64;
+            match left < heap_count && left < active.length {
+                false -> {},
+                true -> {
+                    let right: u64 = left + 1u64;
+                    let best: u64 = match right < heap_count && right < active.length {
+                        true ->
+                            match dim_key_lt(dim_at_depth(fields, rep_dims, active[left], depth), dim_at_depth(fields, rep_dims, active[right], depth)) {
+                                true -> right,
+                                false -> left
+                            },
+                        false -> left
+                    };
+                    match dim_key_lt(dim_at_depth(fields, rep_dims, active[root], depth), dim_at_depth(fields, rep_dims, active[best], depth)) {
+                        false -> {},
+                        true -> {
+                            let saved: u32 = active[root];
+                            active[root] = active[best];
+                            active[best] = saved;
+                            sift_down_active_by_depth(fields, rep_dims, active, depth, best, heap_count, steps_remaining - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine build_active_heap(
+    fields: @[LayoutFieldSpec],
+    rep_dims: @[RepetitionDimSpec],
+    active: @mutable [u32],
+    depth: u64,
+    remaining_roots: u64,
+    count: u64
+)
+    requires count <= active.length && remaining_roots <= count
+    terminates by remaining_roots
+{
+    match remaining_roots == 0u64 {
+        true -> {},
+        false -> {
+            let root: u64 = remaining_roots - 1u64;
+            sift_down_active_by_depth(fields, rep_dims, active, depth, root, count, 64u64);
+            build_active_heap(fields, rep_dims, active, depth, root, count)
+        }
+    }
+}
+
+machine drain_active_heap(
+    fields: @[LayoutFieldSpec],
+    rep_dims: @[RepetitionDimSpec],
+    active: @mutable [u32],
+    depth: u64,
+    heap_count: u64
+)
+    requires heap_count <= active.length
+    terminates by heap_count
+{
+    match heap_count <= 1u64 {
+        true -> {},
+        false -> {
+            let last: u64 = heap_count - 1u64;
+            let top: u32 = active[0u64];
+            active[0u64] = active[last];
+            active[last] = top;
+            sift_down_active_by_depth(fields, rep_dims, active, depth, 0u64, last, 64u64);
+            drain_active_heap(fields, rep_dims, active, depth, last)
+        }
+    }
+}
+
+machine sort_active_slice_by_depth(
+    fields: @[LayoutFieldSpec],
+    rep_dims: @[RepetitionDimSpec],
+    active: @mutable [u32],
+    depth: u64
+) {
+    let count: u64 = active.length;
+    match count <= 1u64 {
+        true -> {},
+        false ->
+            match is_active_slice_sorted_by_depth(fields, rep_dims, @active[..], depth, 0u64) {
+                true -> {},
+                false -> {
+                    build_active_heap(fields, rep_dims, active, depth, count / 2u64, count);
+                    drain_active_heap(fields, rep_dims, active, depth, count)
+                }
+            }
+    }
+}
+
+machine find_depth_group_end(
+    fields: @[LayoutFieldSpec],
+    rep_dims: @[RepetitionDimSpec],
+    active: @[u32],
+    hi: u64,
+    depth: u64,
+    head_dim: RepetitionDimSpec,
+    idx: u64
+) -> u64
+    requires hi <= active.length && idx <= hi
+    ensures result >= idx && result <= hi
+    terminates by hi - idx
+{
+    transition idx < hi {
+        true -> {
+            let cur_dim: RepetitionDimSpec = dim_at_depth(fields, rep_dims, active[idx], depth);
+            match dim_key_eq(head_dim, cur_dim) {
+                true -> find_depth_group_end(fields, rep_dims, active, hi, depth, head_dim, idx + 1u64),
+                false -> idx
+            }
+        },
+        false -> idx
+    }
+}
+
+machine check_group_paths_valid(
+    fields: @[LayoutFieldSpec],
+    rep_dims: @[RepetitionDimSpec],
+    active: @[u32],
+    g_end: u64,
+    depth: u64,
+    idx: u64
+) -> bool
+    requires g_end <= active.length && idx <= g_end
+    terminates by g_end - idx
+{
+    transition idx < g_end {
+        true -> {
+            let d: RepetitionDimSpec = dim_at_depth(fields, rep_dims, active[idx], depth);
+            match d.path_valid == 0u32 {
+                true -> false,
+                false -> check_group_paths_valid(fields, rep_dims, active, g_end, depth, idx + 1u64)
+            }
+        },
+        false -> true
+    }
+}
+
+machine expand_intervals_in_place(
+    out_intervals: @mutable [|dc|::ByteInterval],
+    end_idx: u64,
+    idx: u64,
+    byte_stride: u32,
+    rep_length: u64
+) -> bool
+    requires end_idx <= out_intervals.length && idx <= end_idx
+    terminates by end_idx - idx
+{
+    transition idx < end_idx {
+        true -> {
+            let exp: |dc|::ByteInterval = |dc|::expand_repetition_interval(out_intervals[idx], byte_stride, rep_length);
+            match exp.start <= exp.end {
+                true -> {
+                    out_intervals[idx] = exp;
+                    expand_intervals_in_place(out_intervals, end_idx, idx + 1u64, byte_stride, rep_length)
+                },
+                false -> false
+            }
+        },
+        false -> true
+    }
+}
+
+machine coverage_iterative_step(
+    fields: @[LayoutFieldSpec],
+    rep_dims: @[RepetitionDimSpec],
+    active: @mutable [u32],
+    frames: @mutable [CoverageFrame],
+    sp: u64,
+    out_intervals: @mutable [|dc|::ByteInterval],
+    out_cur: u64,
+    budget: u64
+) -> IntervalRangeResult
+    requires sp <= frames.length && out_cur <= out_intervals.length
+    ensures result.out_end <= out_intervals.length && result.status <= 6u64
+    terminates by budget
+{
+    transition sp > 0u64 && budget > 0u64 {
+        true -> {
+            let top: u64 = sp - 1u64;
+            let f: CoverageFrame = frames[top];
+            match f.phase == FRAME_PHASE_ENTER {
+                true ->
+                    match f.lo <= f.hi && f.hi <= active.length && f.out_base <= out_cur {
+                        false -> IntervalRangeResult { out_end: out_cur, status: GUARD_STATUS_ERR_OVERFLOW as u64 },
+                        true -> {
+                            let leaf_end: u64 = partition_leaves_loop(fields, active, f.hi, f.depth, f.lo, f.lo);
+                            let leaf_res: IntervalRangeResult = emit_leaf_intervals_loop(fields, @active[..], leaf_end, f.lo, out_intervals, out_cur);
+                            match leaf_res.status != (GUARD_STATUS_SOME as u64) {
+                                true -> leaf_res,
+                                false -> {
+                                    sort_active_slice_by_depth(fields, rep_dims, @mutable active[leaf_end..f.hi], f.depth);
+                                    frames[top] = CoverageFrame {
+                                        lo: f.lo,
+                                        hi: f.hi,
+                                        idx: leaf_end,
+                                        depth: f.depth,
+                                        out_base: f.out_base,
+                                        expand_start: 0u64,
+                                        expand_rep_len: 0u64,
+                                        expand_stride: 0u32,
+                                        phase: FRAME_PHASE_SCAN
+                                    };
+                                    coverage_iterative_step(fields, rep_dims, active, frames, sp, out_intervals, leaf_res.out_end, budget - 1u64)
+                                }
+                            }
+                        }
+                    },
+                false ->
+                    match f.phase == FRAME_PHASE_POST_CHILD {
+                        true ->
+                            match f.expand_start <= out_cur {
+                                false -> IntervalRangeResult { out_end: out_cur, status: GUARD_STATUS_ERR_OVERFLOW as u64 },
+                                true ->
+                                    match expand_intervals_in_place(out_intervals, out_cur, f.expand_start, f.expand_stride, f.expand_rep_len) {
+                                        false -> IntervalRangeResult { out_end: out_cur, status: GUARD_STATUS_ERR_OVERFLOW as u64 },
+                                        true -> {
+                                            frames[top] = CoverageFrame {
+                                                lo: f.lo,
+                                                hi: f.hi,
+                                                idx: f.idx,
+                                                depth: f.depth,
+                                                out_base: f.out_base,
+                                                expand_start: 0u64,
+                                                expand_rep_len: 0u64,
+                                                expand_stride: 0u32,
+                                                phase: FRAME_PHASE_SCAN
+                                            };
+                                            coverage_iterative_step(fields, rep_dims, active, frames, sp, out_intervals, out_cur, budget - 1u64)
+                                        }
+                                    }
+                            },
+                        false ->
+                            match f.idx < f.hi && f.hi <= active.length {
+                                true -> {
+                                    let head_dim: RepetitionDimSpec = dim_at_depth(fields, rep_dims, active[f.idx], f.depth);
+                                    let g_end: u64 = find_depth_group_end(fields, rep_dims, @active[..], f.hi, f.depth, head_dim, f.idx + 1u64);
+                                    match head_dim.rep_length == 0u64 {
+                                        true -> {
+                                            frames[top] = CoverageFrame {
+                                                lo: f.lo,
+                                                hi: f.hi,
+                                                idx: g_end,
+                                                depth: f.depth,
+                                                out_base: f.out_base,
+                                                expand_start: 0u64,
+                                                expand_rep_len: 0u64,
+                                                expand_stride: 0u32,
+                                                phase: FRAME_PHASE_SCAN
+                                            };
+                                            coverage_iterative_step(fields, rep_dims, active, frames, sp, out_intervals, out_cur, budget - 1u64)
+                                        },
+                                        false ->
+                                            match check_group_paths_valid(fields, rep_dims, @active[..], g_end, f.depth, f.idx) {
+                                                false -> IntervalRangeResult { out_end: out_cur, status: GUARD_STATUS_ERR_OVERFLOW as u64 },
+                                                true ->
+                                                    match sp < frames.length && f.depth < 4294967295u64 {
+                                                        false -> IntervalRangeResult { out_end: out_cur, status: GUARD_STATUS_ERR_SCRATCH as u64 },
+                                                        true -> {
+                                                            frames[top] = CoverageFrame {
+                                                                lo: f.lo,
+                                                                hi: f.hi,
+                                                                idx: g_end,
+                                                                depth: f.depth,
+                                                                out_base: f.out_base,
+                                                                expand_start: out_cur,
+                                                                expand_rep_len: head_dim.rep_length,
+                                                                expand_stride: head_dim.byte_stride,
+                                                                phase: FRAME_PHASE_POST_CHILD
+                                                            };
+                                                            frames[sp] = CoverageFrame {
+                                                                lo: f.idx,
+                                                                hi: g_end,
+                                                                idx: f.idx,
+                                                                depth: f.depth + 1u64,
+                                                                out_base: out_cur,
+                                                                expand_start: 0u64,
+                                                                expand_rep_len: 0u64,
+                                                                expand_stride: 0u32,
+                                                                phase: FRAME_PHASE_ENTER
+                                                            };
+                                                            coverage_iterative_step(
+                                                                fields,
+                                                                rep_dims,
+                                                                active,
+                                                                frames,
+                                                                sp + 1u64,
+                                                                out_intervals,
+                                                                out_cur,
+                                                                budget - 1u64
+                                                            )
+                                                        }
+                                                    }
+                                            }
+                                    }
+                                },
+                                false ->
+                                    match f.out_base <= out_cur {
+                                        false -> IntervalRangeResult { out_end: out_cur, status: GUARD_STATUS_ERR_OVERFLOW as u64 },
+                                        true -> {
+                                            let span_len: u64 = out_cur - f.out_base;
+                                            let merged_len: u64 = |dc|::merge_byte_intervals(@mutable out_intervals[f.out_base..out_cur], span_len);
+                                            coverage_iterative_step(
+                                                fields,
+                                                rep_dims,
+                                                active,
+                                                frames,
+                                                top,
+                                                out_intervals,
+                                                f.out_base + merged_len,
+                                                budget - 1u64
+                                            )
+                                        }
+                                    }
+                            }
+                    }
+            }
+        },
+        false ->
+            match sp == 0u64 {
+                true -> IntervalRangeResult { out_end: out_cur, status: GUARD_STATUS_SOME as u64 },
+                false -> IntervalRangeResult { out_end: out_cur, status: GUARD_STATUS_ERR_OVERFLOW as u64 }
+            }
+    }
+}
+
+machine accumulate_contiguous_prefix_loop(
+    intervals: @[|dc|::ByteInterval],
+    count: u64,
+    idx: u64,
+    limit: u32,
+    end: u32
+) -> u32
+    requires count <= intervals.length && idx <= count
+    terminates by count - idx
+{
+    transition idx < count {
+        true -> {
+            let iv: |dc|::ByteInterval = intervals[idx];
+            match iv.start > end {
+                true -> end,
+                false -> {
+                    let next_end: u32 = min_u32(max_u32(end, iv.end), limit);
+                    match next_end == limit {
+                        true -> limit,
+                        false -> accumulate_contiguous_prefix_loop(intervals, count, idx + 1u64, limit, next_end)
+                    }
+                }
+            }
+        },
+        false -> end
+    }
+}
+
+// Compute contiguous writable scalar prefix byte count before any opaque region,
+// discriminator, or restricted/re-encoded scalar field across arbitrary nested
+// repetition dimensions using caller-supplied scratch slices.
+public machine descriptor_compute_scalar_prefix(
+    layout_byte_size: u32,
+    opaque_regions: @[OpaqueRegionSpec],
+    discriminators: @[DiscriminatorSpec],
+    fields: @[LayoutFieldSpec],
+    rep_dims: @[RepetitionDimSpec],
+    active_scratch: @mutable [u32],
+    interval_scratch: @mutable [|dc|::ByteInterval],
+    frame_scratch: @mutable [CoverageFrame]
+) -> ScalarPrefixResult {
+    let limit: u32 = descriptor_compute_prefix_limit(layout_byte_size, opaque_regions, discriminators, fields);
+    let collected: ActiveCollectResult = collect_active_fields_loop(fields, rep_dims.length, limit, 0u64, active_scratch, 0u64, 0u64);
+    match collected.status != (GUARD_STATUS_SOME as u64) {
+        true -> ScalarPrefixResult { status: collected.status as u32, prefix_bytes: 0u32 },
+        false ->
+            match collected.active_count == 0u64 {
+                true -> ScalarPrefixResult { status: GUARD_STATUS_SOME, prefix_bytes: 0u32 },
+                false ->
+                    match frame_scratch.length == 0u64 {
+                        true -> ScalarPrefixResult { status: GUARD_STATUS_ERR_SCRATCH, prefix_bytes: 0u32 },
+                        false -> {
+                            frame_scratch[0u64] = CoverageFrame {
+                                lo: 0u64,
+                                hi: collected.active_count,
+                                idx: 0u64,
+                                depth: 0u64,
+                                out_base: 0u64,
+                                expand_start: 0u64,
+                                expand_rep_len: 0u64,
+                                expand_stride: 0u32,
+                                phase: FRAME_PHASE_ENTER
+                            };
+                            let step_budget: u64 = match collected.total_field_depths <= 1099511627775u64 {
+                                true -> collected.total_field_depths * 4u64 + 4u64,
+                                false -> 4398046511104u64
+                            };
+                            let cov: IntervalRangeResult = coverage_iterative_step(
+                                fields,
+                                rep_dims,
+                                active_scratch,
+                                frame_scratch,
+                                1u64,
+                                interval_scratch,
+                                0u64,
+                                step_budget
+                            );
+                            match cov.status != (GUARD_STATUS_SOME as u64) {
+                                true -> ScalarPrefixResult { status: cov.status as u32, prefix_bytes: 0u32 },
+                                false -> {
+                                    let prefix_end: u32 = accumulate_contiguous_prefix_loop(@interval_scratch[..], cov.out_end, 0u64, limit, 0u32);
+                                    ScalarPrefixResult { status: GUARD_STATUS_SOME, prefix_bytes: prefix_end }
+                                }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+machine derive_descriptor_guard_core(
+    binding: @DescriptorBindingSpec,
+    has_layout: u32,
+    access_kind: u32,
+    scalar0_kind: u32,
+    scalar0_sign: u32,
+    scalar0_bits: u32,
+    scalar1_kind: u32,
+    scalar1_sign: u32,
+    scalar1_bits: u32,
+    result_kind: u32,
+    result_scalar_kind: u32,
+    result_scalar_sign: u32,
+    result_scalar_bits: u32,
+    layout_byte_size: u32,
+    opaque_regions: @[OpaqueRegionSpec],
+    discriminators: @[DiscriminatorSpec],
+    fields: @[LayoutFieldSpec],
+    rep_dims: @[RepetitionDimSpec],
+    active_scratch: @mutable [u32],
+    interval_scratch: @mutable [|dc|::ByteInterval],
+    frame_scratch: @mutable [CoverageFrame]
+) -> DescriptorInputGuardResult {
+    let none_res: DescriptorInputGuardResult = DescriptorInputGuardResult {
+        max_bytes: 0u64,
+        status: GUARD_STATUS_NONE,
+        count_scalar_argument: 0u32,
+        structural_argument: 0u32,
+        count_width_bits: 0u32
+    };
+    let err_abi: DescriptorInputGuardResult = DescriptorInputGuardResult {
+        max_bytes: 0u64,
+        status: GUARD_STATUS_ERR_ABI,
+        count_scalar_argument: 0u32,
+        structural_argument: 0u32,
+        count_width_bits: 0u32
+    };
+    match binding.abi_kind == DESC_ABI_NONE || binding.operation_kind != DESC_OP_READ {
+        true -> none_res,
+        false ->
+            match access_kind != ACCESS_MUTABLE_BORROW || has_layout == 0u32 || opaque_regions.length == 0u64 {
+                true -> none_res,
+                false -> {
+                    let width: u32 = match binding.abi_kind == DESC_ABI_WINDOWS_CRT {
+                        true -> 32u32,
+                        false -> 64u32
+                    };
+                    let width_bytes: u32 = width / 8u32;
+                    let scalars_ok: bool = scalar0_kind == SCALAR_KIND_INT && scalar0_sign == INT_SIGN_SIGNED && scalar0_bits == 32u32 && scalar1_kind == SCALAR_KIND_INT
+                        && scalar1_sign == INT_SIGN_UNSIGNED && scalar1_bits == width;
+                    let result_ok: bool = match result_kind == RESULT_SCALAR {
+                        true -> result_scalar_kind == SCALAR_KIND_INT && result_scalar_sign == INT_SIGN_SIGNED && result_scalar_bits == width,
+                        false -> true
+                    };
+                    let binding_ok: bool = binding.has_valid_entry_mechanism != 0u32 && (binding.provider_plan_report_identity != 0u64 || binding.has_native_binding_receipt != 0u32)
+                        && binding.callback_materialization_count == 0u32;
+                    let entry_plan_ok: bool = binding.entry_plan_param_count == 3u32 && binding.entry_plan_param0_size == 4u32 && binding.entry_plan_param1_size == 8u32
+                        && binding.entry_plan_param2_size == width_bytes && binding.entry_plan_result_valid != 0u32;
+                    match scalars_ok && result_ok && binding_ok && entry_plan_ok {
+                        false -> err_abi,
+                        true -> {
+                            let prefix: ScalarPrefixResult = descriptor_compute_scalar_prefix(
+                                layout_byte_size,
+                                opaque_regions,
+                                discriminators,
+                                fields,
+                                rep_dims,
+                                active_scratch,
+                                interval_scratch,
+                                frame_scratch
+                            );
+                            match prefix.status != GUARD_STATUS_SOME {
+                                true ->
+                                    DescriptorInputGuardResult {
+                                        max_bytes: 0u64,
+                                        status: prefix.status,
+                                        count_scalar_argument: 0u32,
+                                        structural_argument: 0u32,
+                                        count_width_bits: 0u32
+                                    },
+                                false ->
+                                    DescriptorInputGuardResult {
+                                        max_bytes: prefix.prefix_bytes as u64,
+                                        status: GUARD_STATUS_SOME,
+                                        count_scalar_argument: 1u32,
+                                        structural_argument: 0u32,
+                                        count_width_bits: width
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+// Mirror of descriptor_input.rs::descriptor_input_guard_with_closed_scalars.
+public machine descriptor_derive_input_guard_for_decl(
+    decl: @DescriptorDeclSpec,
+    binding: @DescriptorBindingSpec,
+    layout_byte_size: u32,
+    opaque_regions: @[OpaqueRegionSpec],
+    discriminators: @[DiscriminatorSpec],
+    fields: @[LayoutFieldSpec],
+    rep_dims: @[RepetitionDimSpec],
+    active_scratch: @mutable [u32],
+    interval_scratch: @mutable [|dc|::ByteInterval],
+    frame_scratch: @mutable [CoverageFrame]
+) -> DescriptorInputGuardResult {
+    let none_res: DescriptorInputGuardResult = DescriptorInputGuardResult {
+        max_bytes: 0u64,
+        status: GUARD_STATUS_NONE,
+        count_scalar_argument: 0u32,
+        structural_argument: 0u32,
+        count_width_bits: 0u32
+    };
+    let shape_ok: bool = decl.structural_param_count == 1u32 && decl.content_guarantee_count == 0u32 && decl.completion_kind == COMPLETION_NORMAL_RETURN
+        && decl.param_order_len == 3u32 && decl.param_order0 == PARAM_KIND_SCALAR && decl.param_order1 == PARAM_KIND_STRUCTURAL && decl.param_order2 == PARAM_KIND_SCALAR
+        && (decl.result_kind == RESULT_UNIT || decl.result_kind == RESULT_SCALAR);
+    match shape_ok {
+        false -> none_res,
+        true ->
+            match decl.scalar_param_count == 2u32 {
+                false ->
+                    match binding.abi_kind != DESC_ABI_NONE && binding.operation_kind == DESC_OP_READ && decl.access_kind == ACCESS_MUTABLE_BORROW
+                            && decl.has_layout != 0u32 && opaque_regions.length > 0u64 {
+                        true ->
+                            DescriptorInputGuardResult {
+                                max_bytes: 0u64,
+                                status: GUARD_STATUS_ERR_ABI,
+                                count_scalar_argument: 0u32,
+                                structural_argument: 0u32,
+                                count_width_bits: 0u32
+                            },
+                        false -> none_res
+                    },
+                true ->
+                    derive_descriptor_guard_core(
+                        binding,
+                        decl.has_layout,
+                        decl.access_kind,
+                        decl.scalar0_kind,
+                        decl.scalar0_sign,
+                        decl.scalar0_bits,
+                        decl.scalar1_kind,
+                        decl.scalar1_sign,
+                        decl.scalar1_bits,
+                        decl.result_kind,
+                        decl.result_scalar_kind,
+                        decl.result_scalar_sign,
+                        decl.result_scalar_bits,
+                        layout_byte_size,
+                        opaque_regions,
+                        discriminators,
+                        fields,
+                        rep_dims,
+                        active_scratch,
+                        interval_scratch,
+                        frame_scratch
+                    )
+            }
+    }
+}
+
+// Mirror of descriptor_input.rs::descriptor_input_guard_for_call_with_closed_scalars.
+public machine descriptor_derive_input_guard_for_call(
+    call_spec: @DescriptorCallSpec,
+    binding: @DescriptorBindingSpec,
+    layout_byte_size: u32,
+    opaque_regions: @[OpaqueRegionSpec],
+    discriminators: @[DiscriminatorSpec],
+    fields: @[LayoutFieldSpec],
+    rep_dims: @[RepetitionDimSpec],
+    active_scratch: @mutable [u32],
+    interval_scratch: @mutable [|dc|::ByteInterval],
+    frame_scratch: @mutable [CoverageFrame]
+) -> DescriptorInputGuardResult {
+    let none_res: DescriptorInputGuardResult = DescriptorInputGuardResult {
+        max_bytes: 0u64,
+        status: GUARD_STATUS_NONE,
+        count_scalar_argument: 0u32,
+        structural_argument: 0u32,
+        count_width_bits: 0u32
+    };
+    match binding.abi_kind == DESC_ABI_NONE || binding.operation_kind != DESC_OP_READ {
+        true -> none_res,
+        false ->
+            match call_spec.structural_arg_count != 1u32 || call_spec.scalar_arg_count != 2u32 || call_spec.scalar0_param_index != 0u32 || call_spec.scalar1_param_index != 2u32 {
+                true -> none_res,
+                false ->
+                    match call_spec.has_exact_structural_type == 0u32 {
+                        true ->
+                            DescriptorInputGuardResult {
+                                max_bytes: 0u64,
+                                status: GUARD_STATUS_ERR_PATH_TIP,
+                                count_scalar_argument: 0u32,
+                                structural_argument: 0u32,
+                                count_width_bits: 0u32
+                            },
+                        false ->
+                            match call_spec.result_kind == RESULT_UNIT || call_spec.result_kind == RESULT_SCALAR {
+                                false -> none_res,
+                                true ->
+                                    derive_descriptor_guard_core(
+                                        binding,
+                                        call_spec.has_layout,
+                                        call_spec.access_kind,
+                                        call_spec.scalar0_kind,
+                                        call_spec.scalar0_sign,
+                                        call_spec.scalar0_bits,
+                                        call_spec.scalar1_kind,
+                                        call_spec.scalar1_sign,
+                                        call_spec.scalar1_bits,
+                                        call_spec.result_kind,
+                                        call_spec.result_scalar_kind,
+                                        call_spec.result_scalar_sign,
+                                        call_spec.result_scalar_bits,
+                                        layout_byte_size,
+                                        opaque_regions,
+                                        discriminators,
+                                        fields,
+                                        rep_dims,
+                                        active_scratch,
+                                        interval_scratch,
+                                        frame_scratch
+                                    )
+                            }
+                    }
+            }
+    }
+}
