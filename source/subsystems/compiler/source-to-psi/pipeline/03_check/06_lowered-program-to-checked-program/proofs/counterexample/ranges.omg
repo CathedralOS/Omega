@@ -508,31 +508,31 @@ public data ExcludedEntry [copy] {
 // Binary search over a lexicographically sorted `(var_slot, literal)` exclusion table.
 // 1:1 mirror of the sorted `excluded` partition lookup in `ranges.rs`.
 machine is_excluded_sorted_step(
-    lo: u64,
-    hi: u64,
-    steps_left: u64,
+    low_index: u64,
+    remaining_span: u64,
     var_slot: u64,
     candidate: u64,
     entries: @[ExcludedEntry]
 ) -> bool
-    requires hi <= entries.length
-    requires lo <= hi
-    terminates by steps_left
+    requires low_index <= entries.length
+    requires remaining_span <= entries.length - low_index
+    terminates by remaining_span
 {
-    match lo >= hi || steps_left == 0u64 {
+    transition remaining_span == 0u64 {
         true -> false,
         false -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
-            match mid >= lo && mid < hi {
+            let half_span: u64 = remaining_span / 2u64;
+            transition half_span < remaining_span && half_span <= entries.length - low_index {
                 false -> false,
                 true -> {
-                    let entry: ExcludedEntry = entries[mid];
+                    let mid_index: u64 = low_index + half_span;
+                    let entry: ExcludedEntry = entries[mid_index];
                     match entry.var_slot == var_slot && entry.literal == candidate {
                         true -> true,
                         false ->
                             match entry.var_slot < var_slot || (entry.var_slot == var_slot && entry.literal < candidate) {
-                                true -> is_excluded_sorted_step(mid + 1u64, hi, steps_left - 1u64, var_slot, candidate, entries),
-                                false -> is_excluded_sorted_step(lo, mid, steps_left - 1u64, var_slot, candidate, entries)
+                                true -> is_excluded_sorted_step(mid_index + 1u64, (remaining_span - half_span) - 1u64, var_slot, candidate, entries),
+                                false -> is_excluded_sorted_step(low_index, half_span, var_slot, candidate, entries)
                             }
                     }
                 }
@@ -549,7 +549,7 @@ public machine is_literal_excluded_sorted(
 ) -> bool
     requires entry_count <= entries.length
 {
-    is_excluded_sorted_step(0u64, entry_count, entry_count, var_slot, candidate, entries)
+    is_excluded_sorted_step(0u64, entry_count, var_slot, candidate, entries)
 }
 
 machine seed_csr_worklist_vars(

@@ -160,38 +160,35 @@ public machine lpt_comes_before(
 machine sift_down_lpt_jobs(
     jobs: @mutable [BatchJobRow],
     heap_count: u64,
-    root: u64,
-    fuel: u64
+    root_index: u64
 )
-    requires heap_count <= jobs.length
-    terminates by fuel
+    requires heap_count <= jobs.length && root_index < heap_count
+    terminates by heap_count - root_index
 {
-    transition fuel > 0u64 && root < heap_count && root < 1073741824u64 {
+    let remaining_after_root: u64 = (heap_count - root_index) - 1u64;
+    transition root_index < remaining_after_root {
         false -> {},
         true -> {
-            let left: u64 = (root * 2u64) + 1u64;
-            match left < heap_count && left < jobs.length {
-                false -> {},
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = heap_count - tail_count;
+            let largest_child: u64 = match tail_count > 1u64 {
                 true -> {
-                    let right: u64 = left + 1u64;
-                    let best: u64 = match right < heap_count && right < jobs.length {
-                        true ->
-                            match lpt_comes_before(jobs[left], jobs[right]) {
-                                true -> right,
-                                false -> left
-                            },
-                        false -> left
-                    };
-                    match best < jobs.length && lpt_comes_before(jobs[root], jobs[best]) {
-                        true -> {
-                            let tmp: BatchJobRow = jobs[root];
-                            jobs[root] = jobs[best];
-                            jobs[best] = tmp;
-                            sift_down_lpt_jobs(jobs, heap_count, best, fuel - 1u64)
-                        },
-                        false -> {}
+                    let right_child: u64 = heap_count - (tail_count - 1u64);
+                    match lpt_comes_before(jobs[left_child], jobs[right_child]) {
+                        true -> right_child,
+                        false -> left_child
                     }
-                }
+                },
+                false -> left_child
+            };
+            transition heap_count - largest_child < heap_count - root_index && lpt_comes_before(jobs[root_index], jobs[largest_child]) {
+                true -> {
+                    let saved_root: BatchJobRow = jobs[root_index];
+                    jobs[root_index] = jobs[largest_child];
+                    jobs[largest_child] = saved_root;
+                    sift_down_lpt_jobs(jobs, heap_count, largest_child)
+                },
+                false -> {}
             }
         }
     }
@@ -210,7 +207,7 @@ machine build_lpt_jobs_heap(
         false -> {},
         true -> {
             let root: u64 = remaining - 1u64;
-            sift_down_lpt_jobs(jobs, heap_count, root, 64u64);
+            sift_down_lpt_jobs(jobs, heap_count, root);
             build_lpt_jobs_heap(jobs, heap_count, root)
         }
     }
@@ -230,7 +227,7 @@ machine drain_lpt_jobs_heap(
             let top: BatchJobRow = jobs[0u64];
             jobs[0u64] = jobs[last];
             jobs[last] = top;
-            sift_down_lpt_jobs(jobs, last, 0u64, 64u64);
+            sift_down_lpt_jobs(jobs, last, 0u64);
             drain_lpt_jobs_heap(jobs, last)
         }
     }
@@ -357,38 +354,35 @@ machine verdicts_by_id_sorted(
 machine sift_down_verdicts(
     verdicts: @mutable [BatchVerdictRow],
     heap_count: u64,
-    root: u64,
-    fuel: u64
+    root_index: u64
 )
-    requires heap_count <= verdicts.length
-    terminates by fuel
+    requires heap_count <= verdicts.length && root_index < heap_count
+    terminates by heap_count - root_index
 {
-    transition fuel > 0u64 && root < heap_count && root < 1073741824u64 {
+    let remaining_after_root: u64 = (heap_count - root_index) - 1u64;
+    transition root_index < remaining_after_root {
         false -> {},
         true -> {
-            let left: u64 = (root * 2u64) + 1u64;
-            match left < heap_count && left < verdicts.length {
-                false -> {},
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = heap_count - tail_count;
+            let largest_child: u64 = match tail_count > 1u64 {
                 true -> {
-                    let right: u64 = left + 1u64;
-                    let best: u64 = match right < heap_count && right < verdicts.length {
-                        true ->
-                            match verdicts[left].machine_id < verdicts[right].machine_id {
-                                true -> right,
-                                false -> left
-                            },
-                        false -> left
-                    };
-                    match best < verdicts.length && verdicts[root].machine_id < verdicts[best].machine_id {
-                        true -> {
-                            let tmp: BatchVerdictRow = verdicts[root];
-                            verdicts[root] = verdicts[best];
-                            verdicts[best] = tmp;
-                            sift_down_verdicts(verdicts, heap_count, best, fuel - 1u64)
-                        },
-                        false -> {}
+                    let right_child: u64 = heap_count - (tail_count - 1u64);
+                    match verdicts[left_child].machine_id < verdicts[right_child].machine_id {
+                        true -> right_child,
+                        false -> left_child
                     }
-                }
+                },
+                false -> left_child
+            };
+            transition heap_count - largest_child < heap_count - root_index && verdicts[root_index].machine_id < verdicts[largest_child].machine_id {
+                true -> {
+                    let saved_root: BatchVerdictRow = verdicts[root_index];
+                    verdicts[root_index] = verdicts[largest_child];
+                    verdicts[largest_child] = saved_root;
+                    sift_down_verdicts(verdicts, heap_count, largest_child)
+                },
+                false -> {}
             }
         }
     }
@@ -407,7 +401,7 @@ machine build_verdicts_heap(
         false -> {},
         true -> {
             let root: u64 = remaining - 1u64;
-            sift_down_verdicts(verdicts, heap_count, root, 64u64);
+            sift_down_verdicts(verdicts, heap_count, root);
             build_verdicts_heap(verdicts, heap_count, root)
         }
     }
@@ -427,7 +421,7 @@ machine drain_verdicts_heap(
             let top: BatchVerdictRow = verdicts[0u64];
             verdicts[0u64] = verdicts[last];
             verdicts[last] = top;
-            sift_down_verdicts(verdicts, last, 0u64, 64u64);
+            sift_down_verdicts(verdicts, last, 0u64);
             drain_verdicts_heap(verdicts, last)
         }
     }

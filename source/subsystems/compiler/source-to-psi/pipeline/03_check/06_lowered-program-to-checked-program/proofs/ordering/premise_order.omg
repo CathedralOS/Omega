@@ -4014,21 +4014,31 @@ machine merge_overflow_edges_pass(
     width: u64,
     pos: u64
 )
-    requires len <= src.length && len <= dst.length && len <= 4611686018427387903u64
+    requires len <= src.length && len <= dst.length
     requires width > 0u64 && width <= len && pos <= len
     terminates by len - pos
 {
-    transition len - pos <= width {
+    let remaining_after_pos: u64 = len - pos;
+    transition remaining_after_pos <= width {
         true -> copy_overflow_edges_range(src, dst, pos, len),
         false -> {
-            let mid: u64 = pos + width;
-            transition len - mid <= width {
-                true -> merge_overflow_edges_run(src, dst, mid, len, pos, mid, pos),
+            let tail_after_mid: u64 = remaining_after_pos - width;
+            let mid: u64 = len - tail_after_mid;
+            transition tail_after_mid <= width {
+                true -> {
+                    transition pos <= mid && mid <= len {
+                        true -> merge_overflow_edges_run(src, dst, mid, len, pos, mid, pos),
+                        false -> {}
+                    }
+                },
                 false -> {
-                    let right: u64 = mid + width;
-                    merge_overflow_edges_run(src, dst, mid, right, pos, mid, pos);
-                    match right <= len && len - right < len - pos {
-                        true -> merge_overflow_edges_pass(src, dst, len, width, right),
+                    let tail_after_right: u64 = tail_after_mid - width;
+                    let right: u64 = len - tail_after_right;
+                    transition pos <= mid && mid <= right && right <= len && len - right < len - pos {
+                        true -> {
+                            merge_overflow_edges_run(src, dst, mid, right, pos, mid, pos);
+                            merge_overflow_edges_pass(src, dst, len, width, right)
+                        },
                         false -> {}
                     }
                 }
@@ -4042,14 +4052,13 @@ machine mergesort_overflow_edges_rounds(
     b: @mutable [OverflowDirEdgeRow],
     len: u64,
     width: u64,
-    in_b: bool,
-    rounds_left: u64
+    in_b: bool
 )
-    requires len <= a.length && len <= b.length && len <= 4611686018427387903u64
+    requires len <= a.length && len <= b.length
     requires width > 0u64 && width <= len
-    terminates by rounds_left
+    terminates by len - width
 {
-    transition width >= len || rounds_left == 0u64 {
+    transition width >= len {
         true ->
             match in_b {
                 true -> copy_overflow_edges_range(@b[..], a, 0u64, len),
@@ -4060,11 +4069,15 @@ machine mergesort_overflow_edges_rounds(
                 true -> merge_overflow_edges_pass(@b[..], a, len, width, 0u64),
                 false -> merge_overflow_edges_pass(@a[..], b, len, width, 0u64)
             };
-            let next_width: u64 = match width <= len - width {
-                true -> width + width,
+            let remaining_width: u64 = len - width;
+            let next_width: u64 = match width <= remaining_width {
+                true -> len - (remaining_width - width),
                 false -> len
             };
-            mergesort_overflow_edges_rounds(a, b, len, next_width, !in_b, rounds_left - 1u64)
+            transition next_width > 0u64 && next_width <= len && len - next_width < len - width {
+                true -> mergesort_overflow_edges_rounds(a, b, len, next_width, !in_b),
+                false -> {}
+            }
         }
     }
 }
@@ -4093,11 +4106,7 @@ public machine build_overflow_dir_edges_csr_with_scratch(
         },
         false -> {
             match row_count > 1u64 && !overflow_dir_edges_sorted_loop(@rows[..], row_count, 1u64) {
-                true ->
-                    match row_count <= 4611686018427387903u64 {
-                        true -> mergesort_overflow_edges_rounds(rows, scratch, row_count, 1u64, false, 64u64),
-                        false -> sort_overflow_dir_edges_loop(rows, row_count, 1u64)
-                    },
+                true -> mergesort_overflow_edges_rounds(rows, scratch, row_count, 1u64, false),
                 false -> {}
             };
             pack_overflow_dir_edges_loop(rows, row_count, 0u64, overflow_keys, overflow_offsets, overflow_edges, 0u64, 0u64)
@@ -4109,27 +4118,28 @@ machine find_overflow_dir_edge_key_loop(
     overflow_keys: @[u64],
     key_count: u64,
     target_value: u64,
-    lo: u64,
-    hi: u64,
-    remaining: u64
+    low_index: u64,
+    remaining_span: u64
 ) -> u64
     requires key_count <= overflow_keys.length
-    requires lo <= hi
-    requires hi <= key_count
+    requires low_index <= key_count
+    requires remaining_span <= key_count - low_index
     ensures result <= key_count
-    terminates by remaining
+    terminates by remaining_span
 {
-    match remaining == 0u64 || lo >= hi {
-        true -> lo,
+    transition remaining_span == 0u64 {
+        true -> low_index,
         false -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
-            match mid >= lo && mid < hi {
-                false -> lo,
-                true ->
-                    match overflow_keys[mid] < target_value {
-                        true -> find_overflow_dir_edge_key_loop(overflow_keys, key_count, target_value, mid + 1u64, hi, remaining - 1u64),
-                        false -> find_overflow_dir_edge_key_loop(overflow_keys, key_count, target_value, lo, mid, remaining - 1u64)
+            let half_span: u64 = remaining_span / 2u64;
+            transition half_span < remaining_span && half_span <= key_count - low_index {
+                false -> low_index,
+                true -> {
+                    let mid_index: u64 = low_index + half_span;
+                    match overflow_keys[mid_index] < target_value {
+                        true -> find_overflow_dir_edge_key_loop(overflow_keys, key_count, target_value, mid_index + 1u64, (remaining_span - half_span) - 1u64),
+                        false -> find_overflow_dir_edge_key_loop(overflow_keys, key_count, target_value, low_index, half_span)
                     }
+                }
             }
         }
     }
@@ -4144,7 +4154,7 @@ public machine lookup_overflow_dir_edges_range(
     requires key_count <= overflow_keys.length
     requires key_count < overflow_offsets.length
 {
-    let key_index: u64 = find_overflow_dir_edge_key_loop(overflow_keys, key_count, target_value, 0u64, key_count, key_count);
+    let key_index: u64 = find_overflow_dir_edge_key_loop(overflow_keys, key_count, target_value, 0u64, key_count);
     match key_index < key_count && overflow_keys[key_index] == target_value {
         true -> SliceRangeU64 {
                 start: overflow_offsets[key_index],
