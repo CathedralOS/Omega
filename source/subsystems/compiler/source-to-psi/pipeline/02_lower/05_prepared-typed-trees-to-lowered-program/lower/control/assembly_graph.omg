@@ -1249,3 +1249,100 @@ public machine group_case_arms_csr(
         }
     }
 }
+
+// ---------------------------------------------------------------------------
+// Flat 2-allocation per-block parameter slice pool (`assembly_graph.rs::BlockSlicePool`)
+// ---------------------------------------------------------------------------
+
+public data BlockParamRange [copy] {
+    start: u32;
+    end: u32;
+}
+
+public data BlockParamCommitOutcome [copy] {
+    ok: bool;
+    next_pool_len: u64;
+}
+
+public machine block_param_ranges_init(
+    ranges: @mutable [BlockParamRange],
+    block_count: u64
+) -> bool {
+    transition block_count <= ranges.length {
+        false -> false,
+        true -> {
+            zero_ranges(ranges, block_count, 0u64);
+            true
+        }
+    }
+
+    machine zero_ranges(
+        ranges: @mutable [BlockParamRange],
+        count: u64,
+        i: u64
+    )
+        requires count <= ranges.length && i <= count
+        terminates by count - i
+    {
+        transition i < count {
+            true -> {
+                ranges[i] = BlockParamRange { start: 0u32, end: 0u32 };
+                zero_ranges(ranges, count, i + 1u64)
+            },
+            false -> {}
+        }
+    }
+}
+
+public machine block_param_ranges_commit_u64(
+    ranges: @mutable [BlockParamRange],
+    pool: @mutable [u64],
+    pool_len: u64,
+    block_index: u64,
+    items: @[u64],
+    item_count: u64
+) -> BlockParamCommitOutcome
+    requires pool_len <= pool.length && item_count <= items.length
+    ensures result.next_pool_len <= pool.length
+{
+    transition block_index < ranges.length && item_count <= pool.length - pool_len && pool_len + item_count <= 4294967295u64 {
+        false -> BlockParamCommitOutcome { ok: false, next_pool_len: pool_len },
+        true -> {
+            copy_items(pool, pool_len, items, item_count, 0u64);
+            let end_pos: u64 = pool_len + item_count;
+            ranges[block_index] = BlockParamRange { start: pool_len as u32, end: end_pos as u32 };
+            BlockParamCommitOutcome { ok: true, next_pool_len: end_pos }
+        }
+    }
+
+    machine copy_items(
+        pool: @mutable [u64],
+        base: u64,
+        src: @[u64],
+        count: u64,
+        i: u64
+    )
+        requires base <= pool.length && count <= pool.length - base
+        requires count <= src.length && i <= count
+        terminates by count - i
+    {
+        transition i < count {
+            true -> {
+                pool[base + i] = src[i];
+                copy_items(pool, base, src, count, i + 1u64)
+            },
+            false -> {}
+        }
+    }
+}
+
+public machine block_param_ranges_get(
+    ranges: @[BlockParamRange],
+    block_count: u64,
+    block_index: u64
+) -> BlockParamRange {
+    transition block_count <= ranges.length && block_index < block_count {
+        false -> BlockParamRange { start: 0u32, end: 0u32 },
+        true -> ranges[block_index]
+    }
+}
