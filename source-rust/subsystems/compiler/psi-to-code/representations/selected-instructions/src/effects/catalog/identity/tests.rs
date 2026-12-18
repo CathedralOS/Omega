@@ -151,6 +151,7 @@ fn keys() -> SelectedConstraintKeys {
             store_float64_frame: Some(instruction(1260)),
             packed_load32_indexed: Some(instruction(1235)),
             packed_store32_indexed: Some(instruction(1236)),
+            packed_store64_indexed: Some(instruction(1236)),
             load64_pair: Some(instruction(1261)),
             store64_pair: Some(instruction(1262)),
             packed_load128_pair: Some(instruction(1263)),
@@ -224,6 +225,7 @@ fn keys() -> SelectedConstraintKeys {
             packed_shift_right_i32x4_reg: Some(instruction(988)),
             packed_widen_i16x4_to_i32x4_reg: Some(instruction(989)),
             packed_narrow_i32x4_to_i16x4_saturating_reg: Some(instruction(990)),
+            packed_narrow_i32x4_to_i16x4_wrapping_reg: Some(instruction(990)),
             packed_sub_i32x4: Some(instruction(991)),
             packed_pack_i32x4_pair_to_i16x8_saturating: Some(instruction(992)),
             packed_deinterleave3_u8x16: Some(instruction(993)),
@@ -1138,7 +1140,7 @@ macro_rules! row {
     };
 }
 
-const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 634] = [
+const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 636] = [
     (MachineAlternativeFamily::InterruptControl, 256),
     (MachineAlternativeFamily::MemoryFence, 257),
     (MachineAlternativeFamily::CpuPause, 1902),
@@ -1312,6 +1314,10 @@ const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 634] = [
     (
         MachineAlternativeFamily::PackedNarrowI32x4ToI16x4SaturatingReg,
         344,
+    ),
+    (
+        MachineAlternativeFamily::PackedNarrowI32x4ToI16x4WrappingReg,
+        1954,
     ),
     (MachineAlternativeFamily::PackedSubI32x4Reg, 351),
     (
@@ -1722,6 +1728,7 @@ const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 634] = [
     (MachineAlternativeFamily::PackedStore32Indexed, 603),
     (MachineAlternativeFamily::PackedLoad128Indexed, 633),
     (MachineAlternativeFamily::PackedStore128Indexed, 634),
+    (MachineAlternativeFamily::PackedStore64Indexed, 1953),
     (MachineAlternativeFamily::Load64Pair, 647),
     (MachineAlternativeFamily::Store64Pair, 648),
     (MachineAlternativeFamily::PackedLoad128Pair, 649),

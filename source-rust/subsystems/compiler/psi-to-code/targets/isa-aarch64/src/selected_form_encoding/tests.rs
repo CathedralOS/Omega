@@ -2019,6 +2019,30 @@ fn u8x16_byte_compare_bit_and_movemask_neon_words_match_golden() {
             &[0xbc22_7820],
         ),
         (
+            Kind::PackedNarrowI32x4ToI16x4WrappingReg,
+            Fam::PackedNarrowI32x4ToI16x4WrappingReg,
+            &["q1", "q0"],
+            &[0x0e61_2820],
+        ),
+        (
+            Kind::PackedStore64Indexed {
+                byte_offset: 0,
+                scale: 1,
+            },
+            Fam::PackedStore64Indexed,
+            &["x1", "x2", "q0"],
+            &[0xfc22_6820],
+        ),
+        (
+            Kind::PackedStore64Indexed {
+                byte_offset: 0,
+                scale: 8,
+            },
+            Fam::PackedStore64Indexed,
+            &["x1", "x2", "q0"],
+            &[0xfc22_7820],
+        ),
+        (
             Kind::PackedLoad128Indexed {
                 byte_offset: 0,
                 scale: 1,
@@ -2447,6 +2471,18 @@ fn packed_memory_offsets_match_aarch64_scaled_and_unscaled_boundaries() {
     ] {
         let encoded = encode_aarch64_selected_form(p, kind, key(family), &operands).unwrap();
         assert_eq!(encoded.bytes(), word.to_le_bytes(), "{kind:?}");
+    }
+
+    for (byte_offset, scale) in [(8, 1), (0, 2), (0, 4), (0, 16)] {
+        assert_eq!(
+            encode_aarch64_selected_form(
+                p,
+                Kind::PackedStore64Indexed { byte_offset, scale },
+                key(Fam::PackedStore64Indexed),
+                &vs(p, &["x1", "x2", "q0"]),
+            ),
+            Err(Aarch64SelectedFormEncodingError::EncodedFormMismatch),
+        );
     }
 
     for offset in [257, 65536] {

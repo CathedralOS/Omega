@@ -229,16 +229,24 @@ pub(super) fn encode(
             ))
         }
         Kind::PackedLoad128Indexed { byte_offset, scale }
-        | Kind::PackedStore128Indexed { byte_offset, scale } => {
-            if byte_offset != 0 || !matches!(scale, 1 | 16) {
+        | Kind::PackedStore128Indexed { byte_offset, scale }
+        | Kind::PackedStore64Indexed { byte_offset, scale } => {
+            // Register offsets are unscaled or shifted by log2(access bytes).
+            let (family, byte_count, opcode) = match kind {
+                Kind::PackedLoad128Indexed { .. } => {
+                    (Fam::PackedLoad128Indexed, 16, 0x3ce0_6800_u32)
+                }
+                Kind::PackedStore128Indexed { .. } => {
+                    (Fam::PackedStore128Indexed, 16, 0x3ca0_6800_u32)
+                }
+                Kind::PackedStore64Indexed { .. } => {
+                    (Fam::PackedStore64Indexed, 8, 0xfc20_6800_u32)
+                }
+                _ => unreachable!(),
+            };
+            if byte_offset != 0 || (scale != 1 && scale != byte_count) {
                 return Err(Error::EncodedFormMismatch);
             }
-            let is_load = matches!(kind, Kind::PackedLoad128Indexed { .. });
-            let family = if is_load {
-                Fam::PackedLoad128Indexed
-            } else {
-                Fam::PackedStore128Indexed
-            };
             check_alt(physical, alternative, family)?;
             let &[base_id, idx_id, vec_id] = operands else {
                 return Err(Error::OperandCountMismatch);
@@ -246,23 +254,19 @@ pub(super) fn encode(
             let base = resolve_gpr(physical, base_id)?;
             let idx = resolve_gpr(physical, idx_id)?;
             let vec = resolve_vec(physical, vec_id)?;
-            // LDR Qt, [Xn, Xm{, LSL #4}] = 0x3ce0_6800 (S=0) / 0x3ce0_7800 (S=1)
-            // STR Qt, [Xn, Xm{, LSL #4}] = 0x3ca0_6800 (S=0) / 0x3ca0_7800 (S=1)
-            let s_bit = if scale == 16 { 1u32 << 12 } else { 0 };
-            let base_op = if is_load {
-                0x3ce0_6800_u32
-            } else {
-                0x3ca0_6800_u32
-            };
-            let word =
-                base_op | s_bit | (u32::from(idx) << 16) | (u32::from(base) << 5) | u32::from(vec);
-            let (reads, writes, mem) = if is_load {
+            let scale_bit = u32::from(scale == byte_count) << 12;
+            let word = opcode
+                | scale_bit
+                | (u32::from(idx) << 16)
+                | (u32::from(base) << 5)
+                | u32::from(vec);
+            let (reads, writes, mem) = if matches!(kind, Kind::PackedLoad128Indexed { .. }) {
                 (
                     vec![0, 1],
                     vec![2],
                     MemEff::PackedVectorLoadBytesV1 {
                         pointer_operand: 0,
-                        byte_count: 16,
+                        byte_count: byte_count.into(),
                     },
                 )
             } else {
@@ -271,7 +275,7 @@ pub(super) fn encode(
                     Vec::new(),
                     MemEff::PackedVectorStoreBytesV1 {
                         pointer_operand: 0,
-                        byte_count: 16,
+                        byte_count: byte_count.into(),
                     },
                 )
             };
@@ -1728,7 +1732,8 @@ pub(super) fn encode(
         | Kind::PackedAbsF32x4Reg
         | Kind::PackedAbsF64x2Reg
         | Kind::PackedNegF64x2Reg
-        | Kind::PackedNarrowI32x4ToI16x4SaturatingReg => {
+        | Kind::PackedNarrowI32x4ToI16x4SaturatingReg
+        | Kind::PackedNarrowI32x4ToI16x4WrappingReg => {
             let family = match kind {
                 Kind::PackedAbsI16x8Reg => Fam::PackedAbsI16x8Reg,
                 Kind::PackedAbsI8x16Reg => Fam::PackedAbsI8x16Reg,
@@ -1780,6 +1785,9 @@ pub(super) fn encode(
                 Kind::PackedAbsF32x4Reg => Fam::PackedAbsF32x4Reg,
                 Kind::PackedAbsF64x2Reg => Fam::PackedAbsF64x2Reg,
                 Kind::PackedNegF64x2Reg => Fam::PackedNegF64x2Reg,
+                Kind::PackedNarrowI32x4ToI16x4WrappingReg => {
+                    Fam::PackedNarrowI32x4ToI16x4WrappingReg
+                }
                 _ => Fam::PackedNarrowI32x4ToI16x4SaturatingReg,
             };
             check_alt(physical, alternative, family)?;
@@ -1969,6 +1977,8 @@ pub(super) fn encode(
                 // fneg v(d).2d, v(s).2d
                 Kind::PackedNegF64x2Reg => neon_rr(0x6ee0_f800, d, s),
                 Kind::PackedNarrowI32x4ToI16x4SaturatingReg => neon_rr(0x0e61_4800, d, s),
+                // XTN copies the low half of each word without clamping.
+                Kind::PackedNarrowI32x4ToI16x4WrappingReg => neon_rr(0x0e61_2800, d, s),
                 _ => unreachable!(),
             };
             Ok(make_encoded(

@@ -4,7 +4,9 @@
 //! (`u8`, `i16`/`u16`, `i32`/`u32`, `f32`) into a 16-byte SIMD main loop
 //! followed by the original scalar tail. NEON can share one byte offset
 //! across all vector accesses. Entry guards and scalar cleanup always use
-//! element indices.
+//! element indices. A narrowing word-to-halfword map instead indexes
+//! full groups from zero. Its two bases absorb the starting element and
+//! any proved source offset once, leaving scales 16 and 8 in the loop.
 //!
 //! Every transformation is strictly fail-closed on four Stage-03 proof
 //! guarantees:
@@ -428,6 +430,22 @@ impl LoopLimit {
     }
 }
 
+/// The scalar shift count may have been masked before the loop or in its
+/// body. Preserve the word mask even though the final lanes are halfwords.
+#[derive(Debug, Clone, Copy)]
+enum WordShift {
+    Masked(VirtualRegisterId),
+    LowFiveBits(VirtualRegisterId),
+}
+
+#[derive(Debug, Clone, Copy)]
+struct NarrowStore {
+    source: BasePointerSource,
+    source_displacement: u32,
+    source_offset: Option<VirtualRegisterId>,
+    shift: Option<WordShift>,
+}
+
 struct VectorizableLoop {
     header_block: SelectedBlockId,
     header_src_block: semantic_vocabulary::BlockId,
@@ -440,6 +458,7 @@ struct VectorizableLoop {
     store_instruction: SelectedInstructionId,
     dag: Vec<VecDagNode>,
     store_root: usize,
+    narrow: Option<NarrowStore>,
 }
 
 /// Selection handles ordinary maps. Inlining and packed promotion can expose
@@ -526,7 +545,83 @@ impl LoopCfgIndex {
     }
 }
 
+/// Inlined memory rows can still refer to a callee's places. Only the
+/// caller's structural parameters can prove disjointness here. Track each
+/// scalar copy or field projection with a single definition, regardless
+/// of how many helper calls separate the access from the parameter.
+#[derive(Clone, Copy)]
+enum PointerOrigin {
+    Undefined,
+    Parameter(PlaceId),
+    Projection(VirtualRegisterId, u32),
+    Unknown,
+}
+
+impl PointerOrigin {
+    fn index(function: &SelectedFunction) -> Vec<Self> {
+        use selected_instructions::{SelectedCasePayloadTransport, SelectedValueTransport};
+        let mut origins: Vec<_> = function
+            .virtual_registers
+            .iter()
+            .map(|register| match register.origin {
+                VirtualRegisterOrigin::StructuralParameter { place, .. }
+                    if register.definition_site.is_none() =>
+                {
+                    Self::Parameter(place)
+                }
+                _ => Self::Undefined,
+            })
+            .collect();
+        for block in &function.blocks {
+            for instruction in block
+                .instructions
+                .iter()
+                .chain(std::iter::once(terminator_instruction(&block.terminator)))
+            {
+                for defined in instruction.vreg_defs() {
+                    let slot = &mut origins[defined.0 as usize];
+                    *slot = match (*slot, instruction.kind, instruction.operands.as_slice()) {
+                        (Self::Undefined, SelectedInstructionKind::CopyI64, [input, result])
+                            if result.virtual_register == defined =>
+                        {
+                            Self::Projection(input.virtual_register, 0)
+                        }
+                        (
+                            Self::Undefined,
+                            SelectedInstructionKind::AddressOffset { byte_offset },
+                            [input, result],
+                        ) if result.virtual_register == defined => {
+                            Self::Projection(input.virtual_register, byte_offset)
+                        }
+                        _ => Self::Unknown,
+                    };
+                }
+            }
+            for edge in terminator_successors(&block.terminator) {
+                for binding in &edge.bindings {
+                    if let SelectedValueTransport::Registers { parameter, .. } = binding.transport {
+                        origins[parameter.0 as usize] = Self::Unknown;
+                    }
+                }
+                if let Some(case) = &edge.structural_case {
+                    for payload in &case.payloads {
+                        match payload.transport {
+                            SelectedCasePayloadTransport::Registers { parameter, .. }
+                            | SelectedCasePayloadTransport::Unmaterialized { parameter } => {
+                                origins[parameter.0 as usize] = Self::Unknown;
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+            }
+        }
+        origins
+    }
+}
+
 struct MemoryPlaceIndex {
+    pointer_origins: std::cell::OnceCell<Vec<PointerOrigin>>,
     // Memory rows are appended during emission, so their dense indices
     // remain stable while the function's access table grows.
     access_by_inst: Vec<u32>,
@@ -568,9 +663,33 @@ impl MemoryPlaceIndex {
             }
         }
         Self {
+            pointer_origins: std::cell::OnceCell::new(),
             access_by_inst,
             copy_or_load0_def_by_vreg,
         }
+    }
+
+    fn projected_parameter(
+        &self,
+        function: &SelectedFunction,
+        mut register: VirtualRegisterId,
+    ) -> Option<(PlaceId, u32)> {
+        let origins = self
+            .pointer_origins
+            .get_or_init(|| PointerOrigin::index(function));
+        let mut byte_offset = 0u32;
+        // A chain longer than the register table contains a cycle.
+        for _ in 0..origins.len() {
+            match *origins.get(register.0 as usize)? {
+                PointerOrigin::Parameter(place) => return Some((place, byte_offset)),
+                PointerOrigin::Projection(input, displacement) => {
+                    byte_offset = byte_offset.checked_add(displacement)?;
+                    register = input;
+                }
+                PointerOrigin::Undefined | PointerOrigin::Unknown => return None,
+            }
+        }
+        None
     }
 
     fn access<'a>(
@@ -670,9 +789,9 @@ pub fn vectorize_scalar_loops(
     };
     if pass == LoopPass::PromotedConversions
         && (!memory.indexed
-            || !function
-                .instructions()
-                .any(|instruction| signed_lane_width(instruction.kind).is_some()))
+            || !function.instructions().any(|instruction| {
+                signed_lane_width(instruction.kind).is_some() || is_halfword_store(instruction.kind)
+            }))
     {
         return Ok(());
     }
@@ -911,6 +1030,17 @@ fn resolve_memory_place(
     None
 }
 
+fn is_halfword_store(kind: SelectedInstructionKind) -> bool {
+    matches!(
+        kind,
+        SelectedInstructionKind::StoreIndexed {
+            byte_offset: 0,
+            byte_size: 2,
+            scale: 2
+        }
+    )
+}
+
 fn signed_lane_width(kind: SelectedInstructionKind) -> Option<u8> {
     match kind {
         SelectedInstructionKind::SignExtendI8 => Some(8),
@@ -1099,6 +1229,7 @@ fn analyze_loop_at_header(
     // tables, and detect which optional auxiliary tracking tables are needed.
     let promoted = pass == LoopPass::PromotedConversions;
     let mut has_conversion = false;
+    let mut has_halfword_store = false;
     let mut has_unit_stride_store = false;
     let mut has_unit_stride_load = false;
     let mut has_local_slot_op = false;
@@ -1109,6 +1240,7 @@ fn analyze_loop_at_header(
         let block = cfg_index.block(function, bid).ok_or("missing_body_blk")?;
         for inst in &block.instructions {
             has_conversion |= promoted && signed_lane_width(inst.kind).is_some();
+            has_halfword_store |= promoted && is_halfword_store(inst.kind);
             match inst.kind {
                 SelectedInstructionKind::Store {
                     byte_offset,
@@ -1161,7 +1293,13 @@ fn analyze_loop_at_header(
             }
         }
     }
-    if promoted && !has_conversion {
+    let can_narrow = has_halfword_store
+        && constraints.keys.packed_store64_indexed.is_some()
+        && constraints
+            .keys
+            .packed_narrow_i32x4_to_i16x4_wrapping_reg
+            .is_some();
+    if promoted && !has_conversion && !can_narrow {
         return Err("no_new_conversion");
     }
     if !has_unit_stride_store {
@@ -1314,6 +1452,11 @@ fn analyze_loop_at_header(
         None;
     let mut iv_incremented_to: Option<VirtualRegisterId> = None;
     let mut iv_updated_in_place = false;
+    let mut offset_index = None;
+    let mut source_offset = None;
+    let mut masked_count = None;
+    let mut shifted_word = None;
+    let mut narrow = None;
 
     let resolve_base = |vreg: VirtualRegisterId,
                         desc_loads: &VregTable<(BasePointerSource, Option<PlaceId>)>|
@@ -1663,7 +1806,11 @@ fn analyze_loop_at_header(
                         let idx_reg = inst.operands[1].virtual_register;
                         let dst = inst.operands[2].virtual_register;
                         if !iv_aliases.contains(&idx_reg) {
-                            return None;
+                            let (index, offset) = offset_index?;
+                            if index != idx_reg || byte_size != 4 {
+                                return None;
+                            }
+                            source_offset = Some(offset);
                         }
                         let (base, desc_place) = resolve_base(base_reg, &desc_loads)?;
                         let place = desc_place.or_else(|| {
@@ -1765,6 +1912,48 @@ fn analyze_loop_at_header(
                         dag_of.insert(dst, node);
                     }
 
+                    SelectedInstructionKind::BitwiseAndI64Mask { width: 5 } if can_narrow => {
+                        let [input, result] = inst.operands.as_slice() else {
+                            return None;
+                        };
+                        masked_count =
+                            Some((result.virtual_register, live_in(input.virtual_register)?));
+                    }
+                    SelectedInstructionKind::WrappingShiftLeftI64 if can_narrow => {
+                        let [input, amount, output] = inst.operands.as_slice() else {
+                            return None;
+                        };
+                        let count = amount.virtual_register;
+                        let shift = if let Some((masked, source)) = masked_count
+                            && masked == count
+                        {
+                            WordShift::LowFiveBits(source)
+                        } else {
+                            let register = live_in(count)?;
+                            let definition = entry?
+                                .instructions
+                                .iter()
+                                .rev()
+                                .find(|inst| inst.vreg_defs().any(|id| id == register))?;
+                            if !matches!(
+                                definition.kind,
+                                SelectedInstructionKind::BitwiseAndI64Mask { width: 5 }
+                            ) {
+                                return None;
+                            }
+                            WordShift::Masked(register)
+                        };
+                        constraints.keys.packed_shift_lanes_i16x8_reg?;
+                        constraints.keys.packed_broadcast_gpr?;
+                        let input_node = *dag_of.get(&input.virtual_register)?;
+                        if shifted_word
+                            .replace((output.virtual_register, input_node, shift))
+                            .is_some()
+                        {
+                            return None;
+                        }
+                    }
+
                     // Separate induction and address arithmetic before resolving
                     // element inputs. A uniform value cannot establish a lane width.
                     SelectedInstructionKind::WrappingAddI64
@@ -1801,6 +1990,18 @@ fn analyze_loop_at_header(
                                 } else if iv_incremented_to.is_none() {
                                     iv_incremented_to = Some(dst);
                                 } else {
+                                    return None;
+                                }
+                                continue;
+                            }
+                            // Only an exact addition proves contiguous source indices
+                            // across the group. A wrapping offset could cross zero.
+                            if can_narrow
+                                && matches!(inst.kind, SelectedInstructionKind::ExactAddI64 { .. })
+                                && (iv_aliases.contains(&lhs) || iv_aliases.contains(&rhs))
+                            {
+                                let offset = if iv_aliases.contains(&lhs) { rhs } else { lhs };
+                                if offset_index.replace((dst, live_in(offset)?)).is_some() {
                                     return None;
                                 }
                                 continue;
@@ -1912,9 +2113,6 @@ fn analyze_loop_at_header(
                         if store_info.is_some() || inst.operands.len() != 3 {
                             return None;
                         }
-                        if !check_elem_size(&mut inferred_elem_size, byte_size) {
-                            return None;
-                        }
                         let base_reg = inst.operands[0].virtual_register;
                         let idx_reg = inst.operands[1].virtual_register;
                         let val_reg = inst.operands[2].virtual_register;
@@ -1925,7 +2123,41 @@ fn analyze_loop_at_header(
                         let place = desc_place.or_else(|| {
                             resolve_memory_place(function, place_index, inst.id, base)
                         })?;
-                        let val_node = *dag_of.get(&val_reg)?;
+                        let val_node =
+                            if can_narrow && byte_size == 2 && inferred_elem_size == Some(4) {
+                                let (node, shift) = match shifted_word {
+                                    Some((result, node, shift)) if result == val_reg => {
+                                        (node, Some(shift))
+                                    }
+                                    None => (*dag_of.get(&val_reg)?, None),
+                                    _ => return None,
+                                };
+                                let [
+                                    VecDagNode::Load {
+                                        base: source,
+                                        place: source_place,
+                                        ..
+                                    },
+                                ] = dag.as_mut_slice()
+                                else {
+                                    return None;
+                                };
+                                let (origin, source_displacement) = place_index
+                                    .projected_parameter(function, source.root_vreg())?;
+                                *source_place = origin;
+                                narrow = Some(NarrowStore {
+                                    source: *source,
+                                    source_displacement,
+                                    source_offset,
+                                    shift,
+                                });
+                                node
+                            } else {
+                                if !check_elem_size(&mut inferred_elem_size, byte_size) {
+                                    return None;
+                                }
+                                *dag_of.get(&val_reg)?
+                            };
                         store_info = Some((base, place, val_node, byte_size, inst.id));
                     }
                     SelectedInstructionKind::Store {
@@ -1998,8 +2230,23 @@ fn analyze_loop_at_header(
     if !iv_updated_in_place {
         return Err("iv_not_updated_in_place");
     }
-    let (dst_base, dst_place, store_root, elem_size, store_instruction) =
+    let (dst_base, mut dst_place, store_root, store_size, store_instruction) =
         store_info.ok_or("no_store")?;
+    if narrow.is_none()
+        && (offset_index.is_some() || masked_count.is_some() || shifted_word.is_some())
+    {
+        return Err("requires_narrow_store");
+    }
+    if narrow.is_some() {
+        let (destination, displacement) = place_index
+            .projected_parameter(function, dst_base.root_vreg())
+            .ok_or("unknown_destination")?;
+        if displacement != 0 || dag.len() != 1 || store_root != 0 {
+            return Err("unproved_narrow_store");
+        }
+        dst_place = destination;
+    }
+    let elem_size = if narrow.is_some() { 4 } else { store_size };
     if saw_float_op && saw_int_op {
         return Err("mixed_float_int");
     }
@@ -2028,6 +2275,9 @@ fn analyze_loop_at_header(
                 place,
                 instruction,
             } => {
+                if narrow.is_some() && *place == dst_place {
+                    return Err("overlapping_narrow_store");
+                }
                 if promoted && *place == dst_place {
                     let load = place_index
                         .access(function, *instruction)
@@ -2059,7 +2309,7 @@ fn analyze_loop_at_header(
             }
         }
     }
-    if promoted && !has_signed_map {
+    if promoted && !has_signed_map && narrow.is_none() {
         return Err("no_signed_map");
     }
     if !has_binary_op && !has_signed_map && !matches!(dag.as_slice(), [VecDagNode::Load { .. }]) {
@@ -2111,6 +2361,7 @@ fn analyze_loop_at_header(
         store_instruction,
         dag,
         store_root,
+        narrow,
     })
 }
 
@@ -2222,11 +2473,17 @@ fn transform_loop(
     // without ever forming a possibly overflowing index + lanes in the guard.
     // A dynamic bound still needs the initial index < end test before subtraction.
     let needs_remaining = matches!(lp.limit, LoopLimit::Register(_));
-    let single_vector = matches!(lp.limit, LoopLimit::Constant(end) if end < 2 * vl);
+    // A narrowing map uses four-word groups. Base pointers absorb the
+    // (possibly unaligned) initial index, so one group counter indexes
+    // both the 16-byte read and 8-byte write at their native scales.
+    let group_index = lp.narrow.is_some();
+    let single_vector =
+        !group_index && matches!(lp.limit, LoopLimit::Constant(end) if end < 2 * vl);
     // AArch64's Q-register addressing can scale an index by 1 or 16, never
     // by 2 or 4. Keep the offset in bytes so every address is base + offset.
     // Even the final increment must fit before we can recover the tail index.
-    let byte_index = memory.indexed
+    let byte_index = !group_index
+        && memory.indexed
         && shift != 0
         && !matches!(lp.limit, LoopLimit::Constant(end) if end > u64::MAX >> shift);
     let advance_bytes = byte_index && !single_vector;
@@ -2242,7 +2499,7 @@ fn transform_loop(
     let scale_guard_id = SelectedBlockId(vec_guard_id.0 + u32::from(needs_remaining));
     let vec_preheader_id = SelectedBlockId(scale_guard_id.0 + u32::from(guard_scale));
     let vec_body_id = SelectedBlockId(vec_preheader_id.0 + 1);
-    let vector_exit = if advance_bytes {
+    let vector_exit = if advance_bytes || group_index {
         SelectedBlockId(vec_body_id.0 + 1)
     } else {
         scalar_header_id
@@ -2342,7 +2599,7 @@ fn transform_loop(
                              instructions: &mut Vec<SelectedInstruction>,
                              limit: VirtualRegisterId,
                              next_inst_id: &mut u32|
-     -> Result<(), VectorizationError> {
+     -> Result<VirtualRegisterId, VectorizationError> {
         let subtract = alloc_inst(next_inst_id);
         let remaining = push_vreg(function, gpr_class, u64_ty, subtract, 2)?;
         instructions.push(build_inst(
@@ -2363,11 +2620,17 @@ fn transform_loop(
             catalog,
             op_prov.clone(),
         )?);
-        Ok(())
+        Ok(remaining)
     };
+    let mut remaining_register = None;
     if let LoopLimit::Register(limit) = lp.limit {
         let mut instructions = Vec::new();
-        compare_remaining(function, &mut instructions, limit, next_inst_id)?;
+        remaining_register = Some(compare_remaining(
+            function,
+            &mut instructions,
+            limit,
+            next_inst_id,
+        )?);
         let instruction = build_inst(
             alloc_inst(next_inst_id),
             SelectedInstructionKind::ConditionalBranchU64LessThan,
@@ -2439,14 +2702,67 @@ fn transform_loop(
         )?);
         Ok(offset)
     };
-    let initial_offset = if byte_index {
+    let materialize = |function: &mut SelectedFunction,
+                       instructions: &mut Vec<SelectedInstruction>,
+                       value: u64,
+                       next_inst_id: &mut u32| {
+        let instruction = alloc_inst(next_inst_id);
+        let register = push_vreg(function, gpr_class, u64_ty, instruction, 0)?;
+        instructions.push(build_inst(
+            instruction,
+            SelectedInstructionKind::MaterializeI64 {
+                value: IntegerValue::Unsigned(u128::from(value)),
+            },
+            constraints.keys.materialize_i64,
+            &[register],
+            catalog,
+            op_prov.clone(),
+        )?);
+        Ok::<_, VectorizationError>(register)
+    };
+    let initial_offset = if group_index {
+        materialize(function, &mut preheader_insts, 0, next_inst_id)?
+    } else if byte_index {
         to_bytes(function, &mut preheader_insts, lp.iv, next_inst_id)?
     } else {
         lp.iv
     };
     // Compare against the first *invalid* vector start. The incoming index
     // need not be a multiple of the lane count, even for a fixed-size array.
-    let backedge_cutoff = if advance_bytes {
+    let backedge_cutoff = if group_index {
+        // The entry test proved at least four elements remain. Subtract
+        // before dividing so that a nonzero start preserves the tail.
+        let remaining = match lp.limit {
+            LoopLimit::Register(_) => {
+                remaining_register.ok_or(VectorizationError::MalformedLoop)?
+            }
+            LoopLimit::Constant(end) => {
+                let end = materialize(function, &mut preheader_insts, end, next_inst_id)?;
+                let subtract = alloc_inst(next_inst_id);
+                let remaining = push_vreg(function, gpr_class, u64_ty, subtract, 2)?;
+                preheader_insts.push(build_inst(
+                    subtract,
+                    SelectedInstructionKind::WrappingSubtractI64,
+                    constraints.keys.subtract_i64,
+                    &[end, lp.iv, remaining],
+                    catalog,
+                    op_prov.clone(),
+                )?);
+                remaining
+            }
+        };
+        let instruction = alloc_inst(next_inst_id);
+        let groups = push_vreg(function, gpr_class, u64_ty, instruction, 1)?;
+        preheader_insts.push(build_inst(
+            instruction,
+            SelectedInstructionKind::ShiftRightU64Immediate { shift: 2 },
+            constraints.keys.extend_integer_word,
+            &[remaining, groups],
+            catalog,
+            op_prov.clone(),
+        )?);
+        LoopLimit::Register(groups)
+    } else if advance_bytes {
         match lp.limit {
             LoopLimit::Constant(end) => constant_limit(
                 function,
@@ -2478,20 +2794,14 @@ fn transform_loop(
     } else {
         cutoff
     };
-    let step = if advance_bytes { 16 } else { vl };
-    let step_id = alloc_inst(next_inst_id);
-    let step_register = push_vreg(function, gpr_class, u64_ty, step_id, 0)?;
-    let step_inst = build_inst(
-        step_id,
-        SelectedInstructionKind::MaterializeI64 {
-            value: IntegerValue::Unsigned(u128::from(step)),
-        },
-        constraints.keys.materialize_i64,
-        &[step_register],
-        catalog,
-        op_prov.clone(),
-    )?;
-    preheader_insts.push(step_inst);
+    let step = if group_index {
+        1
+    } else if advance_bytes {
+        16
+    } else {
+        vl
+    };
+    let step_register = materialize(function, &mut preheader_insts, step, next_inst_id)?;
     let mut base_ptr_map: SmallMap<BasePointerSource, VirtualRegisterId> = SmallMap::new();
     let mut needed_bases: Vec<BasePointerSource> = Vec::new();
     for node in &lp.dag {
@@ -2545,6 +2855,36 @@ fn transform_loop(
             }
         }
     }
+    if let Some(narrow) = lp.narrow {
+        for base in [lp.dst_base, narrow.source] {
+            let destination = base == lp.dst_base;
+            let address_shift = if destination { 1 } else { 2 };
+            let mut address = *base_ptr_map
+                .get(&base)
+                .ok_or(VectorizationError::MalformedLoop)?;
+            let offset = if destination {
+                None
+            } else {
+                narrow.source_offset
+            };
+            for index in offset.into_iter().chain(std::iter::once(lp.iv)) {
+                let instruction = alloc_inst(next_inst_id);
+                let adjusted = push_vreg(function, gpr_class, u64_ty, instruction, 2)?;
+                preheader_insts.push(build_inst(
+                    instruction,
+                    SelectedInstructionKind::AddShiftedLeftI64 {
+                        shift: address_shift,
+                    },
+                    constraints.keys.add_i64,
+                    &[address, index, adjusted],
+                    catalog,
+                    op_prov.clone(),
+                )?);
+                address = adjusted;
+            }
+            base_ptr_map.insert(base, address);
+        }
+    }
     let preheader_jmp_id = alloc_inst(next_inst_id);
     let preheader_jmp = build_inst(
         preheader_jmp_id,
@@ -2567,7 +2907,7 @@ fn transform_loop(
     // Wider offsets that cannot be advanced safely in bytes still share a
     // single element-to-byte conversion per iteration.
     let mut body_insts = Vec::new();
-    let byte_off_vreg = if byte_index || shift == 0 {
+    let byte_off_vreg = if group_index || byte_index || shift == 0 {
         initial_offset
     } else {
         to_bytes(function, &mut body_insts, lp.iv, next_inst_id)?
@@ -2609,7 +2949,7 @@ fn transform_loop(
                 let kind = if memory.indexed {
                     SelectedInstructionKind::PackedLoad128Indexed {
                         byte_offset: 0,
-                        scale: 1,
+                        scale: if group_index { 16 } else { 1 },
                     }
                 } else {
                     SelectedInstructionKind::PackedLoad128 { byte_offset: 0 }
@@ -2621,6 +2961,18 @@ fn transform_loop(
                     kind,
                 )
             }
+            Some(value) if group_index => (
+                value,
+                SelectedMemoryAccessRole::WritePlace,
+                constraints
+                    .keys
+                    .packed_store64_indexed
+                    .ok_or(VectorizationError::MalformedLoop)?,
+                SelectedInstructionKind::PackedStore64Indexed {
+                    byte_offset: 0,
+                    scale: 8,
+                },
+            ),
             Some(value) => {
                 let kind = if memory.indexed {
                     SelectedInstructionKind::PackedStore128Indexed {
@@ -2648,15 +3000,23 @@ fn transform_loop(
             catalog,
             op_prov.clone(),
         )?);
-        let byte_offset = place_index
-            .access(function, original)
-            .map_or(0, |access| access.byte_offset);
+        let byte_offset = match lp.narrow {
+            Some(narrow) if store_value.is_none() => narrow.source_displacement,
+            Some(_) => 0,
+            None => place_index
+                .access(function, original)
+                .map_or(0, |access| access.byte_offset),
+        };
         function.memory_accesses.push(SelectedMemoryAccess {
             instruction,
             origin: SelectedMemoryAccessOrigin::Operation(lp.owner_op),
             place,
             byte_offset,
-            byte_count: 16,
+            byte_count: if group_index && store_value.is_some() {
+                8
+            } else {
+                16
+            },
             role,
         });
         Ok(value)
@@ -2768,17 +3128,88 @@ fn transform_loop(
         }
     }
 
+    let mut stored = dag_vregs[lp.store_root];
+    if let Some(narrow) = lp.narrow {
+        // Low16(value << count) equals Low16(Low16(value) << count).
+        // SSHL zeros a halfword for counts 16..31. Masking to four
+        // bits here would incorrectly turn those into shifts 0..15.
+        let instruction = alloc_inst(next_inst_id);
+        let packed = push_vreg(function, vec128_class, vec128_ty, instruction, 1)?;
+        body_insts.push(build_inst(
+            instruction,
+            SelectedInstructionKind::PackedNarrowI32x4ToI16x4WrappingReg,
+            constraints
+                .keys
+                .packed_narrow_i32x4_to_i16x4_wrapping_reg
+                .ok_or(VectorizationError::MalformedLoop)?,
+            &[stored, packed],
+            catalog,
+            op_prov.clone(),
+        )?);
+        stored = packed;
+        if let Some(shift) = narrow.shift {
+            let amount = match shift {
+                WordShift::Masked(register) => register,
+                WordShift::LowFiveBits(source) => {
+                    let instruction = alloc_inst(next_inst_id);
+                    let masked = push_vreg(function, gpr_class, u64_ty, instruction, 1)?;
+                    vec_preheader.instructions.push(build_inst(
+                        instruction,
+                        SelectedInstructionKind::BitwiseAndI64Mask { width: 5 },
+                        constraints.keys.extend_integer_word,
+                        &[source, masked],
+                        catalog,
+                        op_prov.clone(),
+                    )?);
+                    masked
+                }
+            };
+            let instruction = alloc_inst(next_inst_id);
+            let broadcast = push_vreg(function, vec128_class, vec128_ty, instruction, 1)?;
+            vec_preheader.instructions.push(build_inst(
+                instruction,
+                SelectedInstructionKind::PackedBroadcastGpr {
+                    lane_bytes: 2,
+                    half_width: false,
+                },
+                constraints
+                    .keys
+                    .packed_broadcast_gpr
+                    .ok_or(VectorizationError::MalformedLoop)?,
+                &[amount, broadcast],
+                catalog,
+                op_prov.clone(),
+            )?);
+            let instruction = alloc_inst(next_inst_id);
+            stored = push_vreg(function, vec128_class, vec128_ty, instruction, 2)?;
+            body_insts.push(build_inst(
+                instruction,
+                SelectedInstructionKind::PackedShiftLanesI16x8Reg,
+                constraints
+                    .keys
+                    .packed_shift_lanes_i16x8_reg
+                    .ok_or(VectorizationError::MalformedLoop)?,
+                &[packed, broadcast, stored],
+                catalog,
+                op_prov.clone(),
+            )?);
+        }
+    }
     emit_access(
         function,
         &mut body_insts,
         lp.dst_base,
         lp.dst_place,
         lp.store_instruction,
-        Some(dag_vregs[lp.store_root]),
+        Some(stored),
         next_inst_id,
     )?;
 
-    let counter = if advance_bytes { initial_offset } else { lp.iv };
+    let counter = if group_index || advance_bytes {
+        initial_offset
+    } else {
+        lp.iv
+    };
     let iv_add_id = alloc_inst(next_inst_id);
     let iv_next_vreg = push_vreg(function, gpr_class, u64_ty, iv_add_id, 2)?;
     let iv_add_inst = build_inst(
@@ -2830,6 +3261,7 @@ fn transform_loop(
         };
         if let LoopLimit::Register(limit) = lp.limit
             && !advance_bytes
+            && !group_index
         {
             compare_remaining(function, &mut body_insts, limit, next_inst_id)?;
             SelectedTerminator::ConditionalBranchU64GreaterOrEqual {
@@ -2863,20 +3295,32 @@ fn transform_loop(
         instructions: body_insts,
         terminator,
     });
-    if advance_bytes {
-        // Only the vector exit carries a byte offset. The skip edges still
-        // carry the original element index, including very large starts.
-        function.blocks.push(SelectedBlock {
-            id: vector_exit,
-            origin: op_origin,
-            instructions: vec![build_inst(
+    if advance_bytes || group_index {
+        // Recover the first unprocessed element only on the vector exit.
+        // Skip edges still carry the original index, even for huge starts.
+        let recover = if group_index {
+            build_inst(
+                alloc_inst(next_inst_id),
+                SelectedInstructionKind::AddShiftedLeftI64 { shift: 2 },
+                constraints.keys.add_i64,
+                &[lp.iv, counter, lp.iv],
+                catalog,
+                op_prov.clone(),
+            )?
+        } else {
+            build_inst(
                 alloc_inst(next_inst_id),
                 SelectedInstructionKind::ShiftRightU64Immediate { shift },
                 constraints.keys.extend_integer_word,
                 &[counter, lp.iv],
                 catalog,
                 op_prov.clone(),
-            )?],
+            )?
+        };
+        function.blocks.push(SelectedBlock {
+            id: vector_exit,
+            origin: op_origin,
+            instructions: vec![recover],
             terminator: SelectedTerminator::Jump {
                 instruction: build_inst(
                     alloc_inst(next_inst_id),
@@ -4384,6 +4828,231 @@ mod tests {
         )
         .unwrap();
         assert_eq!(function, before);
+    }
+
+    #[test]
+    fn narrowing_uses_one_group_index_and_requires_a_proved_shift_and_distinct_parameters() {
+        use SelectedInstructionKind as Kind;
+        let (mut original, structural, constraints, catalog) =
+            build_loop_fixture(NativeTarget::macos_arm64(), TestLoopKind::TruncatedCopy);
+        let keys = &constraints.keys;
+        let destination = VirtualRegisterId(0);
+        let source = VirtualRegisterId(1);
+        let limit = VirtualRegisterId(3);
+        let index = VirtualRegisterId(4);
+        let count = VirtualRegisterId(5);
+        let loaded = VirtualRegisterId(6);
+        let shifted = VirtualRegisterId(7);
+        let next = VirtualRegisterId(8);
+        let provenance = original.blocks[0].instructions[0].provenance.clone();
+        let make = |id, kind, key, operands: &[VirtualRegisterId]| {
+            build_inst(
+                SelectedInstructionId(id),
+                kind,
+                key,
+                operands,
+                &catalog,
+                provenance.clone(),
+            )
+            .unwrap()
+        };
+        let mut entry = original.blocks[1].clone();
+        entry.id = SelectedBlockId(3);
+        let SelectedTerminator::Jump {
+            instruction,
+            successor,
+        } = &mut entry.terminator
+        else {
+            unreachable!()
+        };
+        successor.bindings.clear();
+        instruction.id = SelectedInstructionId(100);
+        entry.instructions = vec![make(
+            101,
+            Kind::BitwiseAndI64Mask { width: 5 },
+            keys.extend_integer_word,
+            &[limit, count],
+        )];
+        original.entry_block = entry.id;
+        original.blocks.push(entry);
+        original.virtual_registers.truncate(9);
+        for (register, instruction, operand) in [
+            (count, 101, 1),
+            (loaded, 102, 2),
+            (shifted, 103, 2),
+            (next, 105, 1),
+        ] {
+            original.virtual_registers[register.0 as usize].origin =
+                VirtualRegisterOrigin::InstructionScratch {
+                    instruction: SelectedInstructionId(instruction),
+                    operand,
+                };
+        }
+        let body = &mut original.blocks[1];
+        body.instructions = vec![
+            make(
+                102,
+                Kind::LoadIndexed {
+                    byte_offset: 0,
+                    byte_size: 4,
+                    scale: 4,
+                    signed: true,
+                },
+                keys.load_indexed.unwrap(),
+                &[source, index, loaded],
+            ),
+            make(
+                103,
+                Kind::WrappingShiftLeftI64,
+                keys.shift_i64,
+                &[loaded, count, shifted],
+            ),
+            make(
+                104,
+                Kind::StoreIndexed {
+                    byte_offset: 0,
+                    byte_size: 2,
+                    scale: 2,
+                },
+                keys.store_indexed.unwrap(),
+                &[destination, index, shifted],
+            ),
+            make(
+                105,
+                Kind::WrappingAddI64Immediate { offset: 1 },
+                keys.add_i64_immediate,
+                &[index, next],
+            ),
+        ];
+        let SelectedTerminator::Jump { successor, .. } = &mut body.terminator else {
+            unreachable!()
+        };
+        successor.bindings[0].transport = SelectedValueTransport::Registers {
+            parameter: index,
+            argument: next,
+        };
+        original.memory_accesses[0].instruction = SelectedInstructionId(102);
+        original.memory_accesses[1].instruction = SelectedInstructionId(104);
+        original.memory_accesses[1].byte_count = 2;
+        // Deliberately stale inlined place numbers cannot prove alias freedom.
+        original.memory_accesses[0].place = PlaceId::new(1).unwrap();
+        original.memory_accesses[1].place = PlaceId::new(2).unwrap();
+
+        let run = |function: &mut SelectedFunction, available: &SelectedSelectionConstraints| {
+            vectorize_scalar_loops(
+                function,
+                Some(&structural),
+                LoopPass::PromotedConversions,
+                available,
+                &catalog,
+            )
+            .unwrap();
+        };
+        let mut packed = original.clone();
+        run(&mut packed, &constraints);
+        verify_selected_function_invariants_with_scratch(
+            &packed,
+            &mut SelectedInvariantScratch::new(),
+        )
+        .unwrap();
+        let body = packed
+            .blocks
+            .iter()
+            .find(|block| {
+                block
+                    .instructions
+                    .iter()
+                    .any(|inst| matches!(inst.kind, Kind::PackedStore64Indexed { .. }))
+            })
+            .unwrap();
+        let load = &body.instructions[0];
+        let store = &body.instructions[3];
+        assert_eq!(
+            load.kind,
+            Kind::PackedLoad128Indexed {
+                byte_offset: 0,
+                scale: 16
+            }
+        );
+        assert_eq!(
+            body.instructions[1].kind,
+            Kind::PackedNarrowI32x4ToI16x4WrappingReg
+        );
+        assert_eq!(body.instructions[2].kind, Kind::PackedShiftLanesI16x8Reg);
+        assert_eq!(
+            store.kind,
+            Kind::PackedStore64Indexed {
+                byte_offset: 0,
+                scale: 8
+            }
+        );
+        assert_eq!(
+            load.operands[1].virtual_register,
+            store.operands[1].virtual_register
+        );
+        for (instruction, place, width) in [(load, 2, 16), (store, 1, 8)] {
+            let access = packed
+                .memory_accesses
+                .iter()
+                .find(|access| access.instruction == instruction.id)
+                .unwrap();
+            assert_eq!(
+                (access.place, access.byte_count),
+                (PlaceId::new(place).unwrap(), width)
+            );
+        }
+        let unchanged = |mut function: SelectedFunction,
+                         available: &SelectedSelectionConstraints| {
+            let before = function.clone();
+            run(&mut function, available);
+            assert_eq!(function, before);
+        };
+        let mut alias = original.clone();
+        alias.blocks[1].instructions[0].operands[0].virtual_register = destination;
+        unchanged(alias, &constraints);
+        let mut stale = original.clone();
+        // A second assignment outside the loop means the declared parameter
+        // alone no longer justifies independent read and write addresses.
+        stale.blocks[2].instructions.push(make(
+            106,
+            Kind::CopyI64,
+            keys.copy_i64,
+            &[destination, source],
+        ));
+        unchanged(stale, &constraints);
+        let mut transferred = original.clone();
+        let SelectedTerminator::Jump { successor, .. } = &mut transferred.blocks[1].terminator
+        else {
+            unreachable!()
+        };
+        let mut binding = successor.bindings[0].clone();
+        binding.transport = SelectedValueTransport::Registers {
+            parameter: source,
+            argument: destination,
+        };
+        successor.bindings.push(binding);
+        unchanged(transferred, &constraints);
+
+        let mut body_mask = original.clone();
+        let mask = body_mask.blocks[3].instructions.remove(0);
+        body_mask.blocks[1].instructions.insert(1, mask);
+        run(&mut body_mask, &constraints);
+        assert!(has_instruction(&body_mask, |kind| matches!(
+            kind,
+            Kind::PackedShiftLanesI16x8Reg
+        )));
+        let mut varying = original.clone();
+        varying.blocks[1].instructions[1].operands[1].virtual_register = index;
+        unchanged(varying, &constraints);
+        let mut unmasked = original.clone();
+        unmasked.blocks[1].instructions[1].operands[1].virtual_register = limit;
+        unchanged(unmasked, &constraints);
+        let mut unavailable = constraints.clone();
+        unavailable.keys.packed_store64_indexed = None;
+        unchanged(original.clone(), &unavailable);
+        let mut unavailable = constraints.clone();
+        unavailable.keys.packed_narrow_i32x4_to_i16x4_wrapping_reg = None;
+        unchanged(original, &unavailable);
     }
 
     #[test]

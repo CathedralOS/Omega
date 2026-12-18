@@ -163,6 +163,7 @@ machine_semantic_kinds! {
     { fixed PackedStore32Indexed },
     { fixed PackedLoad128Indexed },
     { fixed PackedStore128Indexed },
+    { fixed PackedStore64Indexed },
     { fixed PackedLoad128Pair },
     { fixed PackedStore128Pair },
     { fixed PackedMaterializeZero },
@@ -341,6 +342,7 @@ machine_semantic_kinds! {
     { fixed PackedShiftRightArithmeticI32x4Reg },
     { fixed PackedWidenI16x4ToI32x4Reg },
     { fixed PackedNarrowI32x4ToI16x4SaturatingReg },
+    { fixed PackedNarrowI32x4ToI16x4WrappingReg },
     { fixed PackedSubI32x4Reg },
     { fixed PackedPackI32x4PairToI16x8SaturatingReg },
     { fixed PackedNarrowPairI16x8ToU8x16SaturatingReg },
@@ -885,6 +887,7 @@ pub enum MachineAlternativeFamily {
     PackedStore32Indexed,
     PackedLoad128Indexed,
     PackedStore128Indexed,
+    PackedStore64Indexed,
     PackedLoad128Pair,
     PackedStore128Pair,
     PackedMaterializeZero,
@@ -1123,6 +1126,7 @@ pub enum MachineAlternativeFamily {
     PackedShiftRightArithmeticI32x4Reg,
     PackedWidenI16x4ToI32x4Reg,
     PackedNarrowI32x4ToI16x4SaturatingReg,
+    PackedNarrowI32x4ToI16x4WrappingReg,
     PackedSubI32x4Reg,
     PackedPackI32x4PairToI16x8SaturatingReg,
     PackedNarrowPairI16x8ToU8x16SaturatingReg,
@@ -1515,6 +1519,7 @@ impl From<MachineSemanticKind> for MachineAlternativeFamily {
             MachineSemanticKind::PackedStore32Indexed => Self::PackedStore32Indexed,
             MachineSemanticKind::PackedLoad128Indexed => Self::PackedLoad128Indexed,
             MachineSemanticKind::PackedStore128Indexed => Self::PackedStore128Indexed,
+            MachineSemanticKind::PackedStore64Indexed => Self::PackedStore64Indexed,
             MachineSemanticKind::PackedLoad128Pair => Self::PackedLoad128Pair,
             MachineSemanticKind::PackedStore128Pair => Self::PackedStore128Pair,
             MachineSemanticKind::PackedMaterializeZero => Self::PackedMaterializeZero,
@@ -1798,6 +1803,9 @@ impl From<MachineSemanticKind> for MachineAlternativeFamily {
             MachineSemanticKind::PackedWidenI16x4ToI32x4Reg => Self::PackedWidenI16x4ToI32x4Reg,
             MachineSemanticKind::PackedNarrowI32x4ToI16x4SaturatingReg => {
                 Self::PackedNarrowI32x4ToI16x4SaturatingReg
+            }
+            MachineSemanticKind::PackedNarrowI32x4ToI16x4WrappingReg => {
+                Self::PackedNarrowI32x4ToI16x4WrappingReg
             }
             MachineSemanticKind::PackedSubI32x4Reg => Self::PackedSubI32x4Reg,
             MachineSemanticKind::PackedPackI32x4PairToI16x8SaturatingReg => {

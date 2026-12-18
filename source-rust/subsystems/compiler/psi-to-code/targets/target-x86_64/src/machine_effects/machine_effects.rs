@@ -1005,6 +1005,8 @@ fn encoded_effects(
         | Semantic::Store64Pair
         | Semantic::PackedLoad128Pair
         | Semantic::PackedStore128Pair
+        | Semantic::PackedStore64Indexed
+        | Semantic::PackedNarrowI32x4ToI16x4WrappingReg
         | Semantic::PackedLoad128FramePair
         | Semantic::PackedStore128FramePair
         | memory::declared_semantics!() => {
@@ -1446,6 +1448,8 @@ fn size(semantic: Semantic) -> Size {
         | Semantic::Store64Pair
         | Semantic::PackedLoad128Pair
         | Semantic::PackedStore128Pair
+        | Semantic::PackedStore64Indexed
+        | Semantic::PackedNarrowI32x4ToI16x4WrappingReg
         | Semantic::PackedLoad128FramePair
         | Semantic::PackedStore128FramePair
         | memory::declared_semantics!() => {

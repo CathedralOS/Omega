@@ -540,6 +540,7 @@ pub(super) fn matches_hosted_packed_or_byte_memory(
             (declaration.semantic, byte_count),
             (MachineSemanticKind::PackedStore32Indexed, 4)
                 | (MachineSemanticKind::PackedStore128Indexed, 16)
+                | (MachineSemanticKind::PackedStore64Indexed, 8)
                 | (MachineSemanticKind::PackedStore128Pair, 32)
         ) && declaration.memory == crate::MachineMemoryEffect::PackedVectorStoreBytesV1
             && declaration.trap == MayArchitecturalFaultV1
