@@ -1,6 +1,7 @@
 // Canonical facade entrypoints for the synchronization adapter package.
 // Wires all 4 sibling modules (kernel, masked_cycles, orbit, predicates).
 
+use {sync_model}/sync_model.omg as sm;
 use kernel.omg as kr;
 use masked_cycles.omg as mc;
 use orbit.omg as orb;
@@ -50,6 +51,18 @@ public machine sync_adapter_masked_subgraph_is_acyclic_with_scratch(
     |mc|::masked_subgraph_is_acyclic_with_scratch(block_count, reachable, edges, succ_offsets, succ_targets, color, stack_node, stack_cursor)
 }
 
+public machine sync_adapter_csr_graph_is_acyclic_with_scratch(
+    node_count: u64,
+    active: @[bool],
+    succ_offsets: @[u64],
+    succ_targets: @[u64],
+    color: @mutable [u8],
+    stack_node: @mutable [u64],
+    stack_cursor: @mutable [u64]
+) -> bool {
+    |mc|::csr_graph_is_acyclic_with_scratch(node_count, active, succ_offsets, succ_targets, color, stack_node, stack_cursor)
+}
+
 public machine sync_adapter_check_lock_order_acyclic_csr_with_scratch(
     node_count: u64,
     conflict_offsets: @[u64],
@@ -86,4 +99,32 @@ public machine sync_adapter_check_wait_discharge_with_scratch(
     unblocked_scratch: @mutable [bool]
 ) -> u32 {
     |kr|::check_wait_discharge_with_scratch(participant_count, flags, exact_resources, initial_writes, part_writes, waits, unblocked_scratch)
+}
+
+public machine sync_adapter_check_protocol_progress_with_scratch(
+    initial_signals: u64,
+    pool_caps: @mutable [u64],
+    pool_count: u64,
+    steps: @[|kr|::ProtocolStep],
+    participants: @[|kr|::ParticipantSlice],
+    part_count: u64,
+    rows_scratch: @mutable [|sm|::ProtocolStepRow],
+    slices_scratch: @mutable [|sm|::ParticipantProtocolRow],
+    pc_scratch: @mutable [u64],
+    enabled_scratch: @mutable [bool],
+    caps_scratch: @mutable [u64]
+) -> u32 {
+    |kr|::check_protocol_progress_with_scratch(
+        initial_signals,
+        pool_caps,
+        pool_count,
+        steps,
+        participants,
+        part_count,
+        rows_scratch,
+        slices_scratch,
+        pc_scratch,
+        enabled_scratch,
+        caps_scratch
+    )
 }
