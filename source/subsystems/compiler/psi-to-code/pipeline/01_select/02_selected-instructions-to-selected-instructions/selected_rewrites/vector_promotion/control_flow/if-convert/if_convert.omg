@@ -1106,3 +1106,64 @@ public machine direct_local_ranges_disjoint(
             }
     }
 }
+
+// Unbounded slice variant of `collect_resolved_subst_targets_mask`: marks every
+// resolved chain endpoint in `out_is_target` without the 64-register bitmask ceiling.
+// Returns `false` (fail closed) if any resolved target exceeds `out_is_target.length`.
+public machine collect_resolved_subst_targets_slice(
+    subst_targets: @[u32],
+    vreg_count: u64,
+    out_is_target: @mutable [bool]
+) -> bool
+    requires vreg_count <= subst_targets.length
+{
+    clear_out(out_is_target, 0u64);
+    scan_subst(subst_targets, vreg_count, 0u64, out_is_target)
+
+    machine clear_out(
+        buf: @mutable [bool],
+        i: u64
+    )
+        requires i <= buf.length
+        terminates by buf.length - i
+    {
+        transition i < buf.length {
+            true -> {
+                buf[i] = false;
+                clear_out(buf, i + 1u64)
+            },
+            false -> {}
+        }
+    }
+
+    machine scan_subst(
+        targets: @[u32],
+        limit_count: u64,
+        vreg_index: u64,
+        out_flags: @mutable [bool]
+    ) -> bool
+        requires limit_count <= targets.length && vreg_index <= limit_count
+        terminates by limit_count - vreg_index
+    {
+        transition vreg_index < limit_count {
+            false -> true,
+            true -> {
+                let raw_target: u32 = targets[vreg_index];
+                match raw_target == NO_SUBST_VREG {
+                    true -> scan_subst(targets, limit_count, vreg_index + 1u64, out_flags),
+                    false -> {
+                        let resolved: u32 = resolve_subst_vreg(targets, raw_target);
+                        let resolved_idx: u64 = resolved as u64;
+                        match resolved_idx < out_flags.length {
+                            false -> false,
+                            true -> {
+                                out_flags[resolved_idx] = true;
+                                scan_subst(targets, limit_count, vreg_index + 1u64, out_flags)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -7,6 +7,14 @@ public trait IfConvertTests {
         crashes? Trap;
 }
 
+public data IfConvertTestFn = machine() crashes? Trap;
+
+public machine run_if_convert_test<const Test: IfConvertTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine require_true(
     cond: bool
 )
@@ -558,4 +566,226 @@ public machine test_if_convert_entrypoints_wiring()
     require_true(|entry|::materialize_boolean_for_select(|ic|::COND_EQ) == |al|::MAT_BOOL_EQ);
     let orig: |al|::InstOriginVregs = |entry|::record_origin_vreg(|al|::InstOriginVregs { state: |al|::ORIGIN_EMPTY, single_vreg: 0u32 }, 7u32);
     require_true((orig.state == |al|::ORIGIN_SINGLE) && (orig.single_vreg == 7u32));
+}
+
+public machine test_unbounded_subst_targets_and_arm_lowering_slices()
+    satisfies IfConvertTests::run
+    crashes? Trap
+{
+    // 1. Unbounded substitution target collection with vreg IDs > 64 (10 -> 70 -> 120, 80 -> 95).
+    mutable subst: [u32; 128];
+    init_no_subst(@mutable subst[..], 0u64);
+    subst[10u64] = 70u32;
+    subst[70u64] = 120u32;
+    subst[80u64] = 95u32;
+    mutable target_flags: [bool; 128];
+    let ok_targets: bool = |ic|::collect_resolved_subst_targets_slice(@subst[..], 128u64, @mutable target_flags[..]);
+    require_true(ok_targets);
+    require_true(target_flags[120u64] && target_flags[95u64]);
+    require_true(!target_flags[10u64] && !target_flags[70u64] && !target_flags[80u64]);
+
+    // Fail-closed twin: undersized out_is_target buffer (< 121) returns false.
+    let small_ok: bool = |ic|::collect_resolved_subst_targets_slice(@subst[..], 128u64, @mutable target_flags[0..100]);
+    require_true(!small_ok);
+
+    // 2. Unbounded arm shared-def lowering over 20 instructions (> MAX_ARM_INSTS=16) and vregs > MAX_VREGS=32.
+    mutable insts: [|al|::LowerArmInstruction; 20];
+    mutable origins: [|al|::InstOriginVregs; 20];
+    fill_arm_insts(@mutable insts[..], @mutable origins[..], 0u64);
+
+    // inst 0: CopyI64(42 -> 500), prov=0x10 -> elided, remap[500]=42
+    insts[0u64] = |al|::LowerArmInstruction {
+        instruction_id: 0u32,
+        kind_tag: |al|::ARM_OP_COPY_I64,
+        use_0: 42u32,
+        has_use_0: true,
+        use_1: 0u32,
+        has_use_1: false,
+        def_vreg: 500u32,
+        has_def: true,
+        provenance_mask: 16u64
+    };
+    // inst 1: ALU(500, 42 -> 1000) -> use_0 remapped to 42, def 1000 rewritten to fresh 3000
+    insts[1u64] = |al|::LowerArmInstruction {
+        instruction_id: 1u32,
+        kind_tag: |al|::ARM_OP_OTHER,
+        use_0: 500u32,
+        has_use_0: true,
+        use_1: 42u32,
+        has_use_1: true,
+        def_vreg: 1000u32,
+        has_def: true,
+        provenance_mask: 32u64
+    };
+    // inst 2: CopyI64(1000 -> 500) with another origin depending on inst 2 -> NOT elided, use_0 remapped to 3000, def rewritten to 3001
+    insts[2u64] = |al|::LowerArmInstruction {
+        instruction_id: 2u32,
+        kind_tag: |al|::ARM_OP_COPY_I64,
+        use_0: 1000u32,
+        has_use_0: true,
+        use_1: 0u32,
+        has_use_1: false,
+        def_vreg: 500u32,
+        has_def: true,
+        provenance_mask: 64u64
+    };
+    origins[2u64] = |al|::InstOriginVregs { state: |al|::ORIGIN_MULTIPLE, single_vreg: 500u32 };
+    // inst 19: ALU(500, 1000 -> 2000) -> non-shared def, uses remapped to (3001, 3000)
+    insts[19u64] = |al|::LowerArmInstruction {
+        instruction_id: 19u32,
+        kind_tag: |al|::ARM_OP_OTHER,
+        use_0: 500u32,
+        has_use_0: true,
+        use_1: 1000u32,
+        has_use_1: true,
+        def_vreg: 2000u32,
+        has_def: true,
+        provenance_mask: 0u64
+    };
+
+    mutable out_insts: [|al|::LowerArmInstruction; 20];
+    mutable out_remaps: [|al|::VregRemapEntry; 4];
+    mutable out_elided: [u32; 20];
+
+    // 2a. Empty shared_mdefs fast path copies all 20 instructions untouched.
+    let empty_mdefs: [u32; 1] = [0u32];
+    let fast_sum: |al|::LowerArmSharedDefsSummary = |al|::lower_arm_shared_defs_slice(
+        @insts[..],
+        20u64,
+        @empty_mdefs[..],
+        0u64,
+        @origins[..],
+        1u64,
+        3000u32,
+        @mutable out_insts[..],
+        @mutable out_remaps[..],
+        @mutable out_elided[..]
+    );
+    require_true(fast_sum.overflow_flag == 0u32 && fast_sum.out_count == 20u64 && fast_sum.elided_count == 0u64 && fast_sum.remap_count == 0u64);
+    require_true(out_insts[0u64].def_vreg == 500u32 && out_insts[19u64].use_0 == 500u32);
+
+    // 2b. Full lowering with sorted shared_mdefs = [500, 1000].
+    let shared_mdefs: [u32; 2] = [500u32, 1000u32];
+    let sum: |al|::LowerArmSharedDefsSummary = |al|::lower_arm_shared_defs_slice(
+        @insts[..],
+        20u64,
+        @shared_mdefs[..],
+        2u64,
+        @origins[..],
+        1u64,
+        3000u32,
+        @mutable out_insts[..],
+        @mutable out_remaps[..],
+        @mutable out_elided[..]
+    );
+    require_true(sum.overflow_flag == 0u32 && sum.out_count == 19u64 && sum.elided_count == 3u64 && sum.remap_count == 2u64);
+    require_true(sum.merged_provenance_mask == 17u64 && sum.next_vreg_id == 3002u32);
+    require_true(out_insts[0u64].instruction_id == 1u32 && out_insts[0u64].use_0 == 42u32 && out_insts[0u64].def_vreg == 3000u32);
+    require_true(out_insts[1u64].instruction_id == 2u32 && out_insts[1u64].use_0 == 3000u32 && out_insts[1u64].def_vreg == 3001u32);
+    require_true(out_insts[18u64].instruction_id == 19u32 && out_insts[18u64].use_0 == 3001u32 && out_insts[18u64].use_1 == 3000u32);
+    require_true(|al|::lookup_remap_entry(@out_remaps[..], sum.remap_count, 500u32) == 3001u32);
+    require_true(|al|::lookup_remap_entry(@out_remaps[..], sum.remap_count, 1000u32) == 3000u32);
+    require_true(|al|::lookup_remap_entry(@out_remaps[..], sum.remap_count, 777u32) == 777u32);
+
+    // 2c. Fail-closed twins: unsorted shared_mdefs, undersized out_remaps, undersized out_insts, next_vreg_id == u32::MAX.
+    let unsorted_mdefs: [u32; 2] = [1000u32, 500u32];
+    let bad_sort: |al|::LowerArmSharedDefsSummary = |al|::lower_arm_shared_defs_slice(
+        @insts[..],
+        20u64,
+        @unsorted_mdefs[..],
+        2u64,
+        @origins[..],
+        1u64,
+        3000u32,
+        @mutable out_insts[..],
+        @mutable out_remaps[..],
+        @mutable out_elided[..]
+    );
+    require_true(bad_sort.overflow_flag == 1u32);
+
+    let bad_remap_cap: |al|::LowerArmSharedDefsSummary = |al|::lower_arm_shared_defs_slice(
+        @insts[..],
+        20u64,
+        @shared_mdefs[..],
+        2u64,
+        @origins[..],
+        1u64,
+        3000u32,
+        @mutable out_insts[..],
+        @mutable out_remaps[0..1],
+        @mutable out_elided[..]
+    );
+    require_true(bad_remap_cap.overflow_flag == 1u32);
+
+    let bad_out_cap: |al|::LowerArmSharedDefsSummary = |al|::lower_arm_shared_defs_slice(
+        @insts[..],
+        20u64,
+        @shared_mdefs[..],
+        2u64,
+        @origins[..],
+        1u64,
+        3000u32,
+        @mutable out_insts[0..19],
+        @mutable out_remaps[..],
+        @mutable out_elided[..]
+    );
+    require_true(bad_out_cap.overflow_flag == 1u32);
+
+    let bad_vreg_max: |al|::LowerArmSharedDefsSummary = |al|::lower_arm_shared_defs_slice(
+        @insts[..],
+        20u64,
+        @shared_mdefs[..],
+        2u64,
+        @origins[..],
+        1u64,
+        4294967295u32,
+        @mutable out_insts[..],
+        @mutable out_remaps[..],
+        @mutable out_elided[..]
+    );
+    require_true(bad_vreg_max.overflow_flag == 1u32);
+
+    machine init_no_subst(
+        buf: @mutable [u32],
+        i: u64
+    )
+        requires i <= buf.length
+        terminates by buf.length - i
+    {
+        transition i < buf.length {
+            true -> {
+                buf[i] = |ic|::NO_SUBST_VREG;
+                init_no_subst(buf, i + 1u64)
+            },
+            false -> {}
+        }
+    }
+
+    machine fill_arm_insts(
+        dst: @mutable [|al|::LowerArmInstruction],
+        orig: @mutable [|al|::InstOriginVregs],
+        i: u64
+    )
+        requires dst.length == 20u64 && i <= dst.length && dst.length == orig.length
+        terminates by dst.length - i
+    {
+        transition i < dst.length {
+            true -> {
+                dst[i] = |al|::LowerArmInstruction {
+                    instruction_id: i as u32,
+                    kind_tag: |al|::ARM_OP_OTHER,
+                    use_0: 10u32,
+                    has_use_0: true,
+                    use_1: 0u32,
+                    has_use_1: false,
+                    def_vreg: (100u64 + i) as u32,
+                    has_def: true,
+                    provenance_mask: 0u64
+                };
+                orig[i] = |al|::InstOriginVregs { state: |al|::ORIGIN_EMPTY, single_vreg: 0u32 };
+                fill_arm_insts(dst, orig, i + 1u64)
+            },
+            false -> {}
+        }
+    }
 }
