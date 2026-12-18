@@ -93,3 +93,184 @@ public machine test_must_execute_completion_effect()
     assert_true(no_eff == 0u64);
     assert_true(|paw|::compute_must_execute_effect_mask(diamond, 9u64, 1u64, 6u64) == 0u64);
 }
+
+public machine test_plain_affine_walk_unbounded_csr_slices()
+    satisfies PlainAffineWalkTests::run
+    crashes? Trap
+{
+    // 1. Straight-line CFG beyond the 8-block legacy cap (32 blocks).
+    mutable jumps32: [bool; 32] = zero_value::<[bool; 32]>();
+    mutable no_succs32: [bool; 32] = zero_value::<[bool; 32]>();
+    fill_bool_range(@mutable jumps32[..], 0u64, 31u64, true);
+    no_succs32[31u64] = true;
+    assert_true(|paw|::is_straight_line_cfg_slice(true, false, @jumps32[..], @no_succs32[..]));
+    assert_true(!|paw|::is_straight_line_cfg_slice(true, false, @jumps32[..31u64], @no_succs32[..]));
+
+    jumps32[20u64] = false;
+    assert_true(!|paw|::is_straight_line_cfg_slice(true, false, @jumps32[..], @no_succs32[..]));
+
+    // 2. O(V + E) CSR must-execute completion effect on a 32-block CFG with diamond, back-edge, and unreachable island:
+    //    - 0->1->...->9 (9 edges)
+    //    - 9->{10, 11}, 10->12->14, 11->13->14 (6 edges)
+    //    - 14->15->...->27->9 (14 edges, back-edge 27->9)
+    //    - Unreachable island: 28->29->30->31 (3 edges)
+    //    Total = 32 edges.
+    mutable offsets: [u64; 33] = zero_value::<[u64; 33]>();
+    mutable targets: [u64; 32] = zero_value::<[u64; 32]>();
+    build_chain_edges(@mutable offsets[..], @mutable targets[..], 0u64, 9u64, 0u64);
+    // Block 9 -> {10, 11}
+    offsets[9u64] = 9u64;
+    targets[9u64] = 10u64;
+    targets[10u64] = 11u64;
+    // Block 10 -> 12
+    offsets[10u64] = 11u64;
+    targets[11u64] = 12u64;
+    // Block 11 -> 13
+    offsets[11u64] = 12u64;
+    targets[12u64] = 13u64;
+    // Block 12 -> 14
+    offsets[12u64] = 13u64;
+    targets[13u64] = 14u64;
+    // Block 13 -> 14
+    offsets[13u64] = 14u64;
+    targets[14u64] = 14u64;
+    // Blocks 14..26 -> next (13 edges at targets[15..28])
+    build_chain_edges(@mutable offsets[..], @mutable targets[..], 14u64, 27u64, 15u64);
+    // Block 27 -> 9 (back-edge at targets[28])
+    offsets[27u64] = 28u64;
+    targets[28u64] = 9u64;
+    // Unreachable island: 28->29->30->31 (3 edges at targets[29..32])
+    build_chain_edges(@mutable offsets[..], @mutable targets[..], 28u64, 31u64, 29u64);
+    offsets[31u64] = 32u64;
+    offsets[32u64] = 32u64;
+
+    mutable has_effect: [bool; 32] = zero_value::<[bool; 32]>();
+    has_effect[12u64] = true;
+    has_effect[13u64] = true;
+    has_effect[28u64] = true; // unreachable effect must not leak
+
+    // Dirty out_must_out buffer pre-filled with true.
+    mutable out_must: [bool; 32] = zero_value::<[bool; 32]>();
+    mutable worklist: [u64; 32] = zero_value::<[u64; 32]>();
+    fill_bool_range(@mutable out_must[..], 0u64, 32u64, true);
+
+    assert_true(|paw|::compute_must_execute_effect_slice(32u64, @offsets[..], @targets[..], 0u64, @has_effect[..], @mutable out_must[..], @mutable worklist[..]) == |paw|::WALK_OK);
+    // 0..11 must be false (entry prefix and pre-effect arms; back-edge 27->9 cannot override effect-free 0..9).
+    assert_bool_range(@out_must[..], 0u64, 12u64, false);
+    // 12..27 must be true (both arms executed the effect before merge at 14 and through loop tail 27).
+    assert_bool_range(@out_must[..], 12u64, 28u64, true);
+    // 28..31 must be false (unreachable island).
+    assert_bool_range(@out_must[..], 28u64, 32u64, false);
+
+    // Removing effect on arm B (block 13) clears merge block 14 and tail 15..27, leaving only block 12 true.
+    has_effect[13u64] = false;
+    assert_true(|paw|::compute_must_execute_effect_slice(32u64, @offsets[..], @targets[..], 0u64, @has_effect[..], @mutable out_must[..], @mutable worklist[..]) == |paw|::WALK_OK);
+    assert_bool_range(@out_must[..], 0u64, 12u64, false);
+    assert_true(out_must[12u64]);
+    assert_bool_range(@out_must[..], 13u64, 32u64, false);
+
+    // Fail-closed checks: undersized worklist, invalid entry, and invalid CSR target/offset.
+    assert_true(|paw|::compute_must_execute_effect_slice(
+        32u64,
+        @offsets[..],
+        @targets[..],
+        0u64,
+        @has_effect[..],
+        @mutable out_must[..],
+        @mutable worklist[..31u64]
+    ) == |paw|::WALK_ERR_CAPACITY);
+
+    fill_bool_range(@mutable out_must[..], 0u64, 32u64, true);
+    assert_true(|paw|::compute_must_execute_effect_slice(
+        32u64,
+        @offsets[..],
+        @targets[..],
+        32u64,
+        @has_effect[..],
+        @mutable out_must[..],
+        @mutable worklist[..]
+    ) == |paw|::WALK_ERR_INVALID_ENTRY);
+    assert_bool_range(@out_must[..], 0u64, 32u64, false);
+
+    mutable bad_targets: [u64; 32] = targets;
+    bad_targets[0u64] = 32u64;
+    assert_true(|paw|::compute_must_execute_effect_slice(
+        32u64,
+        @offsets[..],
+        @bad_targets[..],
+        0u64,
+        @has_effect[..],
+        @mutable out_must[..],
+        @mutable worklist[..]
+    ) == |paw|::WALK_ERR_INVALID_CSR);
+
+    mutable bad_offsets: [u64; 33] = offsets;
+    bad_offsets[5u64] = 10u64;
+    bad_offsets[6u64] = 5u64;
+    assert_true(|paw|::compute_must_execute_effect_slice(
+        32u64,
+        @bad_offsets[..],
+        @targets[..],
+        0u64,
+        @has_effect[..],
+        @mutable out_must[..],
+        @mutable worklist[..]
+    ) == |paw|::WALK_ERR_INVALID_CSR);
+
+    machine fill_bool_range(
+        buf: @mutable [bool],
+        idx: u64,
+        end: u64,
+        val: bool
+    )
+        requires end <= buf.length && idx <= end
+        terminates by end - idx
+    {
+        match idx >= end {
+            true -> {},
+            false -> {
+                buf[idx] = val;
+                fill_bool_range(buf, idx + 1u64, end, val)
+            }
+        }
+    }
+
+    machine assert_bool_range(
+        buf: @[bool],
+        idx: u64,
+        end: u64,
+        expected: bool
+    )
+        crashes? Trap
+        requires end <= buf.length && idx <= end
+        terminates by end - idx
+    {
+        match idx >= end {
+            true -> {},
+            false -> {
+                assert_true(buf[idx] == expected);
+                assert_bool_range(buf, idx + 1u64, end, expected)
+            }
+        }
+    }
+
+    machine build_chain_edges(
+        offsets: @mutable [u64],
+        targets: @mutable [u64],
+        cur: u64,
+        end: u64,
+        edge_pos: u64
+    )
+        requires cur <= end && end <= 1000u64 && end < offsets.length && edge_pos <= 1000u64
+        terminates by end - cur
+    {
+        match cur >= end || edge_pos >= targets.length || edge_pos >= 1000u64 {
+            true -> {},
+            false -> {
+                offsets[cur] = edge_pos;
+                targets[edge_pos] = cur + 1u64;
+                build_chain_edges(offsets, targets, cur + 1u64, end, edge_pos + 1u64)
+            }
+        }
+    }
+}
