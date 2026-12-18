@@ -181,7 +181,7 @@ public machine test_machine_index_and_bottom_up_tarjan_order()
     call_counts[19u64] = 77u64;
     has_self_loop[0u64] = true;
 
-    let wide_summary: |bsp|::BottomUpOrderSliceSummary = |bsp|::compute_bottom_up_order_into(
+    let wide_summary: |bsp|::BottomUpOrderSliceSummary = |cie|::ci_compute_bottom_up_order_into(
         @wide_funcs[..],
         @mutable entries[..],
         @mutable edge_offsets[..],
@@ -199,10 +199,14 @@ public machine test_machine_index_and_bottom_up_tarjan_order()
     require_true(!wide_summary.overflow && wide_summary.function_count == 20u64);
     // Leaf fn 19 emitted first, root fn 0 emitted last; no cycles; fn 19 called once.
     require_true(order[0u64] == 19u64 && order[19u64] == 0u64 && !in_cycle[0u64] && !in_cycle[19u64] && call_counts[19u64] == 1u64);
+    let idx_cnt: u64 = |cie|::ci_build_machine_index_into(@wide_funcs[..], @mutable entries[..]);
+    require_true(idx_cnt == 20u64);
+    require_true(|cie|::ci_lookup_machine_function_in_slice(@entries[..], 20u64, wide_funcs[19u64].machine_id) == 19u64);
+    require_true(|cie|::ci_lookup_machine_function_in_slice(@entries[..], 20u64, 999999u64) == 20u64);
 
     // Undersized edge_offsets fails closed with overflow = true.
     mutable tiny_offsets: [u64; 4];
-    let ovf_summary: |bsp|::BottomUpOrderSliceSummary = |bsp|::compute_bottom_up_order_into(
+    let ovf_summary: |bsp|::BottomUpOrderSliceSummary = |cie|::ci_compute_bottom_up_order_into(
         @wide_funcs[..],
         @mutable entries[..],
         @mutable tiny_offsets[..],
@@ -222,7 +226,7 @@ public machine test_machine_index_and_bottom_up_tarjan_order()
     // Undersized edge_targets fails closed with overflow = true and marks every function cyclic
     // instead of silently dropping mutual-recursion call-graph edges.
     mutable tiny_targets: [u64; 1];
-    let edge_ovf: |bsp|::BottomUpOrderSliceSummary = |bsp|::compute_bottom_up_order_into(
+    let edge_ovf: |bsp|::BottomUpOrderSliceSummary = |cie|::ci_compute_bottom_up_order_into(
         @funcs[0u64..6u64],
         @mutable entries[..],
         @mutable edge_offsets[..],
@@ -432,7 +436,7 @@ public machine test_split_call_site_provenance()
     mutable out_edges: [u64; 10];
     mutable out_entry_work: [|bsp|::WorkSettlementRow; 2];
     mutable out_tail_work: [|bsp|::WorkSettlementRow; 2];
-    let wide_split: |bsp|::SplitCallProvenanceSliceSummary = |bsp|::split_call_site_provenance_into(
+    let wide_split: |bsp|::SplitCallProvenanceSliceSummary = |cie|::ci_split_call_site_provenance_into(
         7u64,
         true,
         99u64,
@@ -449,7 +453,7 @@ public machine test_split_call_site_provenance()
 
     // Undersized output edge slice fails closed with overflow = true.
     mutable tiny_edges: [u64; 4];
-    let ovf_split: |bsp|::SplitCallProvenanceSliceSummary = |bsp|::split_call_site_provenance_into(
+    let ovf_split: |bsp|::SplitCallProvenanceSliceSummary = |cie|::ci_split_call_site_provenance_into(
         7u64,
         true,
         99u64,
@@ -762,7 +766,7 @@ public machine test_cfg_cleanup_merge_minmax_and_roundtrips()
     mutable vb64: [u64; 40];
     mutable alias_dst: [u64; 2];
     mutable alias_tgt: [u64; 2];
-    let wide_rt: |cfg|::RoundtripSliceResult = |cfg|::cancel_float_bit_roundtrips_block_into(
+    let wide_rt: |cfg|::RoundtripSliceResult = |cie|::ci_cancel_float_bit_roundtrips_block_into(
         @wide_insts[..],
         @defs40[..],
         @classes40[..],
@@ -957,30 +961,30 @@ public machine test_callee_cycles_csr_and_sparse_block_params()
     let single_offsets: [u64; 2] = [0u64, 0u64];
     let single_targets: [u64; 0] = [];
     mutable single_preds: [u64; 1] = [9u64];
-    let single_cycles: u64 = |elig|::compute_callee_cycles_csr(1u64, @single_offsets[..], @single_targets[..], @mutable single_preds[..]);
+    let single_cycles: u64 = |cie|::ci_compute_callee_cycles_csr(1u64, @single_offsets[..], @single_targets[..], @mutable single_preds[..]);
     require_true(single_cycles == 0u64 && single_preds[0u64] == 0u64);
 
     // 2. Single-block self-loop callee: pred_counts = [1], cycle_mask = 1.
     let self_offsets: [u64; 2] = [0u64, 1u64];
     let self_targets: [u64; 1] = [0u64];
-    let self_cycles: u64 = |elig|::compute_callee_cycles_csr(1u64, @self_offsets[..], @self_targets[..], @mutable single_preds[..]);
+    let self_cycles: u64 = |cie|::ci_compute_callee_cycles_csr(1u64, @self_offsets[..], @self_targets[..], @mutable single_preds[..]);
     require_true(self_cycles == 1u64 && single_preds[0u64] == 1u64);
 
     // 3. 4-block CFG: B0 -> B1 -> {B2, B3}; B2 -> B1 (2-block cycle {B1, B2}); B3 exit.
     let cfg_offsets: [u64; 5] = [0u64, 1u64, 3u64, 4u64, 4u64];
     let cfg_targets: [u64; 4] = [1u64, 2u64, 3u64, 1u64];
     mutable cfg_preds: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
-    let cfg_cycles: u64 = |elig|::compute_callee_cycles_csr(4u64, @cfg_offsets[..], @cfg_targets[..], @mutable cfg_preds[..]);
+    let cfg_cycles: u64 = |cie|::ci_compute_callee_cycles_csr(4u64, @cfg_offsets[..], @cfg_targets[..], @mutable cfg_preds[..]);
     require_true(cfg_cycles == ((1u64 << 1u64) | (1u64 << 2u64)));
     require_true(cfg_preds[0u64] == 0u64 && cfg_preds[1u64] == 2u64 && cfg_preds[2u64] == 1u64 && cfg_preds[3u64] == 1u64);
 
     // Negative twins: corrupted CSR span and OOB target fail closed (all blocks in-cycle) without mutating preds.
     cfg_preds[0u64] = 77u64;
     let bad_span_offsets: [u64; 5] = [0u64, 3u64, 1u64, 4u64, 4u64];
-    require_true(|elig|::compute_callee_cycles_csr(4u64, @bad_span_offsets[..], @cfg_targets[..], @mutable cfg_preds[..]) == 15u64);
+    require_true(|cie|::ci_compute_callee_cycles_csr(4u64, @bad_span_offsets[..], @cfg_targets[..], @mutable cfg_preds[..]) == 15u64);
     require_true(cfg_preds[0u64] == 77u64);
     let oob_targets: [u64; 4] = [1u64, 2u64, 9u64, 1u64];
-    require_true(|elig|::compute_callee_cycles_csr(4u64, @cfg_offsets[..], @oob_targets[..], @mutable cfg_preds[..]) == 15u64);
+    require_true(|cie|::ci_compute_callee_cycles_csr(4u64, @cfg_offsets[..], @oob_targets[..], @mutable cfg_preds[..]) == 15u64);
     require_true(cfg_preds[0u64] == 77u64);
 
     // 4. Sparse sorted (block_index, register_index) block-parameter counts.
@@ -1022,7 +1026,7 @@ public machine test_slices_above_caps_dirty_scratch_and_fail_closed()
     mutable visited: [bool; 20];
     mutable queue: [u64; 20];
     poison_buffers(@mutable preds[..], @mutable in_cycle[..], @mutable visited[..], @mutable queue[..], 0u64);
-    let ok20: bool = |ip|::analyze_callee_cycles_with_scratch(
+    let ok20: bool = |cie|::ci_analyze_callee_cycles_with_scratch(
         @blocks[..],
         20u64,
         @mutable preds[..],
@@ -1039,7 +1043,7 @@ public machine test_slices_above_caps_dirty_scratch_and_fail_closed()
     in_cycle[0u64] = true;
     mutable short_visited: [bool; 19];
     mutable short_queue: [u64; 19];
-    require_true(!|ip|::analyze_callee_cycles_with_scratch(
+    require_true(!|cie|::ci_analyze_callee_cycles_with_scratch(
         @blocks[..],
         20u64,
         @mutable preds[..],
@@ -1048,7 +1052,7 @@ public machine test_slices_above_caps_dirty_scratch_and_fail_closed()
         @mutable queue[..]
     ));
     require_true(preds[0u64] == 77u64 && in_cycle[0u64]);
-    require_true(!|ip|::analyze_callee_cycles_with_scratch(
+    require_true(!|cie|::ci_analyze_callee_cycles_with_scratch(
         @blocks[..],
         20u64,
         @mutable preds[..],
@@ -2054,6 +2058,9 @@ public machine test_unbounded_bottom_up_order_and_baseline_simd()
     let pos0: u64 = find_in_order(@order[..], 0u64, 0u64);
     let pos12: u64 = find_in_order(@order[..], 12u64, 0u64);
     require_true(pos12 < pos0 && pos0 < 20u64);
+    let flat_idx_cnt: u64 = |cie|::ci_build_machine_index_flat_into(@funcs[..], @mutable entries[..]);
+    require_true(flat_idx_cnt == 20u64);
+    require_true(|cie|::ci_lookup_machine_function_in_slice(@entries[..], 20u64, funcs[18u64].machine_id) == 18u64);
 
     // Negative twin: out-of-bounds body_call_pool span fails closed with overflow=true and all in_cycle=true.
     funcs[0].body_call_count = 30u64;
