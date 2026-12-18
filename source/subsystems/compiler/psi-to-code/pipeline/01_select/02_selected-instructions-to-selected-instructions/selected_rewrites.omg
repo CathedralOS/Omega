@@ -31,10 +31,10 @@ use {selected_aegraph_dp_extract}/oracles/dag_oracle_and_calibrator.omg as s2_ad
 use {selected_aegraph_dp_extract}/passes/bounded.omg as s2_adp;
 use {selected_aegraph_egraph}/egraph.omg as s2_aeg;
 use {selected_aegraph_rewrites}/capabilities.omg as s2_arw;
-use {selected_aegraph_trial}/trial.omg as s2_atr;
-use {selected_aegraph_trial}/chain.omg as s2_ach;
-use {selected_aegraph_trial}/screen.omg as s2_asc;
-use {selected_aegraph_trial}/context.omg as s2_actx;
+use {selected_aegraph_trial}/model/trial_model.omg as s2_atr;
+use {selected_aegraph_trial}/passes/chain.omg as s2_ach;
+use {selected_aegraph_trial}/passes/screen.omg as s2_asc;
+use {selected_aegraph_trial}/model/context.omg as s2_actx;
 use {block_promotion}/block_promotion.omg as s2_bp;
 use {block_state}/block_state.omg as s2_bs;
 use {call_inlining}/policy/baseline_simd_and_provenance.omg as s2_ci;

@@ -5,7 +5,7 @@
 // outcomes (widest region, best copy-reducing sites, and optional diversified
 // leading-literal slot).
 
-use trial.omg as tr;
+use model/trial_model.omg as tr;
 
 public const SCREEN_SHORTLIST_LIMIT: u64 = 3u64;
 
