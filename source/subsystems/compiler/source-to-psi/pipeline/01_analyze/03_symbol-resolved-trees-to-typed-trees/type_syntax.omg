@@ -850,44 +850,62 @@ machine push_expr_handle_span(
     }
 }
 
-machine push_struct_field_exprs(
+machine literal_field(
+    source: @[u8],
     tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    owner: u32,
+    field_init: |exprs|::TableStructLiteralField
+) -> u32 {
+    let fname_id: u32 = lookup_identifier_name_id(source, @tables.expressions.path_text, resolved, field_init.name);
+    let direct_field_sym: u32 = |rside|::find_child_by_name_and_kind(resolved, owner, fname_id, |rside|::KIND_FIELD);
+    match direct_field_sym != 0 || |type_declarations|::lookup_symbol_kind(resolved, owner) != |rside|::KIND_TRAIT {
+        true -> direct_field_sym,
+        false -> |rside|::find_child_by_name_and_kind(resolved, owner, fname_id, |rside|::KIND_STATE)
+    }
+}
+
+machine literal_owner(
+    typed: @|tside|::TypedSyntaxSideTable,
+    symbol: u32,
+    receiver: u32
+) -> u32 {
+    match |tside|::is_variant(typed, symbol) {
+        true -> symbol,
+        false -> |tside|::type_data_a(@typed.pool, receiver)
+    }
+}
+
+machine push_struct_field_exprs(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    owner: u32,
+    receiver: u32,
     span: |rel|::PageHandleSpan,
+    remaining: u32,
     stack: @mutable ExprWorkStack,
     typed: @mutable |tside|::TypedSyntaxSideTable
-) {
-    transition span.count == 0u32 || span.start.arena_index == 0u32 {
-        true -> {},
-        false -> {
-            let base: u64 = (span.start.arena_index - 1u32) as u64;
-            let count: u64 = span.count as u64;
-            transition base <= tables.expressions.fields.length && count <= tables.expressions.fields.length - base {
-                true -> loop (tables, base, 0u64, count, stack, typed),
-                false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32)
-            }
-        }
-    }
-
-    machine loop(
-        tables: @|trees|::SyntaxTreeTables,
-        base: u64,
-        offset: u64,
-        count: u64,
-        stack: @mutable ExprWorkStack,
-        typed: @mutable |tside|::TypedSyntaxSideTable
-    )
-        requires offset <= count && base <= tables.expressions.fields.length && count <= tables.expressions.fields.length - base
-        terminates by count - offset
-    {
-        transition offset < count && |tside|::is_ok(typed) {
-            true -> {
-                // A record cast is accounted once the receiving field is known.
-                let field: |rel|::PageHandle = tables.expressions.fields[base + offset].value;
-                let operand: |rel|::PageHandle = |record_casts|::byte_operand(@tables.expressions, |record_casts|::operand(@tables.expressions, field));
-                push_expr_work(stack, WORK_EXPR_EXPAND, operand, 0u32, 0u32, typed);
-                loop (tables, base, offset + 1u64, count, stack, typed)
-            },
-            false -> {}
+)
+    terminates by remaining
+{
+    let at: u64 = (span.start.arena_index as u64) + ((span.count -| remaining) as u64);
+    let slot: u64 = at -| 1;
+    transition {
+        remaining == 0 || !|tside|::is_ok(typed) -> {},
+        remaining > span.count || span.start.arena_index == 0 || slot >= tables.expressions.fields.length ->
+            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
+        _ -> {
+            let init: |exprs|::TableStructLiteralField = tables.expressions.fields[slot];
+            let symbol: u32 = literal_field(source, tables, resolved, owner, init);
+            let expected: u32 = match symbol == 0 {
+                true -> |tside|::TYPE_NONE,
+                false -> field_type(resolved, typed, receiver, symbol)
+            };
+            // The finishing pass checks the cast at its receiving field.
+            let operand: |rel|::PageHandle = |record_casts|::byte_operand(@tables.expressions, |record_casts|::operand(@tables.expressions, init.value));
+            push_expr_work(stack, WORK_EXPR_EXPAND, operand, expected, 0u32, typed);
+            push_struct_field_exprs(source, tables, resolved, owner, receiver, span, remaining - 1, stack, typed)
         }
     }
 }
@@ -3320,12 +3338,7 @@ machine check_struct_literal_fields(
         transition offset < count && offset < fields.length && |tside|::is_ok(typed) {
             true -> {
                 let field_init: |exprs|::TableStructLiteralField = tables.expressions.fields[base + offset];
-                let fname_id: u32 = lookup_identifier_name_id(source, @tables.expressions.path_text, resolved, field_init.name);
-                let direct_field_sym: u32 = |rside|::find_child_by_name_and_kind(resolved, owner, fname_id, |rside|::KIND_FIELD);
-                let field_sym: u32 = match direct_field_sym != 0 || |type_declarations|::lookup_symbol_kind(resolved, owner) != |rside|::KIND_TRAIT {
-                    true -> direct_field_sym,
-                    false -> |rside|::find_child_by_name_and_kind(resolved, owner, fname_id, |rside|::KIND_STATE)
-                };
+                let field_sym: u32 = literal_field(source, tables, resolved, owner, field_init);
                 let field_slot: u64 = field_sym as u64;
                 match field_slot == 0 || field_slot > seen.length || seen[field_slot - 1] || (field_init.qualifier.kind != |ids|::IDENT_KIND_MISSING
                         && |tside|::is_variant(typed, owner)) {
@@ -5437,20 +5450,14 @@ machine finish_expression_type(
                         },
                         |exprs|::ExpressionNode::StructLiteral { value } -> {
                             let ctor_sym: u32 = resolved.expr_syms[slot];
-                            let ctor_ty: u32 = match value.application_type.arena_index == 0 {
-                                true -> record_destination(resolved, typed, ctor_sym, expected_type),
-                                false -> |type_declarations|::lower_type_reference(tables, resolved, value.application_type, typed)
-                            };
+                            let ctor_ty: u32 = expected_type;
                             let kind: u8 = |tside|::type_kind(@typed.pool, ctor_ty);
                             match kind == |tside|::TY_KIND_DATA || kind == |tside|::TY_KIND_GENERIC_INSTANCE {
                                 true -> {
-                                    let data_sym: u32 = |tside|::type_data_a(@typed.pool, ctor_ty);
-                                    let owner: u32 = match |tside|::is_variant(typed, ctor_sym) {
-                                        true -> {
-                                            check_case_arity(ctor_sym, value.fields.count, value.zero_omitted_fields, span_start, span_end, typed);
-                                            ctor_sym
-                                        },
-                                        false -> data_sym
+                                    let owner: u32 = literal_owner(typed, ctor_sym, ctor_ty);
+                                    match |tside|::is_variant(typed, ctor_sym) {
+                                        true -> check_case_arity(ctor_sym, value.fields.count, value.zero_omitted_fields, span_start, span_end, typed),
+                                        false -> {}
                                     };
                                     check_struct_literal_fields(
                                         source,
@@ -5636,17 +5643,30 @@ machine drain_expr_worklist(
                                     match slot < tables.expressions.count && slot < tables.expressions.nodes.length {
                                         false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32),
                                         true -> {
-                                            let expected: u32 = argument_destination(resolved, typed, work);
+                                            let destination: u32 = argument_destination(resolved, typed, work);
+                                            let node: |exprs|::ExpressionNode = tables.expressions.nodes[slot];
+                                            // Resolve a constructor once before its children. Both the
+                                            // field destinations and the final check need this receiver.
+                                            let expected: u32 = match node {
+                                                |exprs|::ExpressionNode::StructLiteral { value } ->
+                                                    match {
+                                                        slot >= resolved.expr_syms.length -> |tside|::TYPE_NONE,
+                                                        value.application_type.arena_index == 0 ->
+                                                            record_destination(resolved, typed, resolved.expr_syms[slot], destination),
+                                                        _ -> |type_declarations|::lower_type_reference(tables, resolved, value.application_type, typed)
+                                                    },
+                                                _ -> destination
+                                            };
                                             push_expected_work(
                                                 stack,
                                                 WORK_EXPR_FINISH,
                                                 work.handle,
                                                 expected,
-                                                argument_dispatch(resolved, typed, work, expected),
+                                                argument_dispatch(resolved, typed, work, destination),
                                                 work.index,
                                                 typed
                                             );
-                                            let node: |exprs|::ExpressionNode = tables.expressions.nodes[slot];
+
                                             match node {
                                                 |exprs|::ExpressionNode::Name { .. } ->
                                                     match pending.length > 0 && slot < resolved.expr_syms.length {
@@ -5736,7 +5756,22 @@ machine drain_expr_worklist(
                                                 },
                                                 |exprs|::ExpressionNode::Member { value } ->
                                                     push_expr_work(stack, WORK_EXPR_EXPAND, value.receiver, 0u32, 0u32, typed),
-                                                |exprs|::ExpressionNode::StructLiteral { value } -> push_struct_field_exprs(tables, value.fields, stack, typed),
+                                                |exprs|::ExpressionNode::StructLiteral { value } ->
+                                                    match slot < resolved.expr_syms.length {
+                                                        true ->
+                                                            push_struct_field_exprs(
+                                                                source,
+                                                                tables,
+                                                                resolved,
+                                                                literal_owner(typed, resolved.expr_syms[slot], expected),
+                                                                expected,
+                                                                value.fields,
+                                                                value.fields.count,
+                                                                stack,
+                                                                typed
+                                                            ),
+                                                        false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0)
+                                                    },
                                                 |exprs|::ExpressionNode::Indexed { expression } -> {
                                                     push_expr_work(stack, WORK_EXPR_EXPAND, expression.index, 0u32, 0u32, typed);
                                                     push_expr_work(stack, WORK_EXPR_EXPAND, expression.collection, 0u32, 0u32, typed);
@@ -6792,7 +6827,7 @@ machine type_ranking_list(
                 true -> {
                     let term: |rel|::PageHandle = tables.expressions.expression_handles[at - 1];
                     match term.generation == generation {
-                        true -> type_declaration_expression(source, tables, resolved, parameters, term, false, stack, typed),
+                        true -> type_declaration_expression(source, tables, resolved, parameters, term, |rside|::SYMBOL_NONE, stack, typed),
                         false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0)
                     };
                     match span.count == 1 {
@@ -6838,16 +6873,17 @@ machine type_declaration_expression(
     resolved: @|rside|::ResolvedSyntaxSideTable,
     parameters: @[|machines|::StateParameterNode],
     term: |rel|::PageHandle,
-    in_const: bool,
+    constant: u32,
     stack: @mutable ExprWorkStack,
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) {
     mutable local_ctx: LocalTypeContext;
     init_local_type_context(@mutable local_ctx);
-    local_ctx.in_const_declaration = in_const;
+    local_ctx.in_const_declaration = constant != |rside|::SYMBOL_NONE;
+    let expected: u32 = |type_declarations|::get_sym_type(typed, constant);
     mutable expr_index_ctx: LoweredExprIndexContext;
     init_lowered_expr_index_context(@mutable expr_index_ctx);
-    push_expr_work(stack, WORK_EXPR_EXPAND, term, 0u32, 0u32, typed);
+    push_expr_work(stack, WORK_EXPR_EXPAND, term, expected, 0u32, typed);
     mutable pending: [PendingConstant; 0];
     drain_expr_worklist(
         source,
@@ -6947,7 +6983,7 @@ public machine type_const_declaration(
                         true -> push_expr_work(@mutable stack, WORK_CHECK_RETURN, initializer, declared_type, 0, typed),
                         false -> {}
                     };
-                    type_declaration_expression(source, tables, resolved, @parameters[..], initializer, true, @mutable stack, typed);
+                    type_declaration_expression(source, tables, resolved, @parameters[..], initializer, constant_symbol, @mutable stack, typed);
                     match infer && |tside|::is_ok(typed) {
                         true -> publish_inferred_type(tables, resolved, initializer, constant_symbol, typed),
                         false -> {}
@@ -7219,7 +7255,7 @@ public machine type_machine_body(
                     bounds.arena_index == 0 || !|tside|::is_ok(typed) -> {},
                     bounds.generation != tables.text.sources[0].generation || bounds.generation == 0 ->
                         |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
-                    _ -> type_declaration_expression(source, tables, resolved, parameters, bounds, false, @mutable stack, typed)
+                    _ -> type_declaration_expression(source, tables, resolved, parameters, bounds, |rside|::SYMBOL_NONE, @mutable stack, typed)
                 };
                 let owner: u64 = machine_sym as u64;
                 match {
