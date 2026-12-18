@@ -827,3 +827,142 @@ public machine test_arithmetic_result_carrier_unbounded_depth_and_visited_twins(
     );
     assert_equal_bool(cyc_res.is_numeric_carrier, false);
 }
+
+machine init_index_slots_4200(
+    slots: @mutable [|const_argument_normalization|::IndexSlot],
+    needs_admit_odd: bool,
+    idx: u64
+)
+    requires slots.length == 4200u64 && idx <= 4200u64
+    terminates by 4200u64 - idx
+{
+    transition idx < 4200u64 {
+        false -> {},
+        true -> {
+            slots[idx] = |const_argument_normalization|::IndexSlot {
+                arena_index: (idx + 1u64) as u32,
+                needs_admission: needs_admit_odd && ((idx % 2u64) == 1u64)
+            };
+            init_index_slots_4200(slots, needs_admit_odd, idx + 1u64)
+        }
+    }
+}
+
+machine init_holders_4200_unsorted(
+    holders: @mutable [u32],
+    idx: u64
+)
+    requires holders.length == 4200u64 && idx <= 4200u64
+    terminates by 4200u64 - idx
+{
+    transition idx < 4200u64 {
+        false -> {},
+        true -> {
+            // 1,400 zeros, plus 2,800 descending duplicates across 1,400 unique values [10..1409].
+            let rem: u64 = idx % 3u64;
+            holders[idx] = match rem {
+                0u64 -> 0u32,
+                _ -> (1409u64 - (idx / 3u64)) as u32
+            };
+            init_holders_4200_unsorted(holders, idx + 1u64)
+        }
+    }
+}
+
+machine init_holders_4200_sorted(
+    holders: @mutable [u32],
+    idx: u64
+)
+    requires holders.length == 4200u64 && idx <= 4200u64
+    terminates by 4200u64 - idx
+{
+    transition idx < 4200u64 {
+        false -> {},
+        true -> {
+            holders[idx] = ((idx / 2u64) + 1u64) as u32;
+            init_holders_4200_sorted(holders, idx + 1u64)
+        }
+    }
+}
+
+machine init_holders_4200_zeros(
+    holders: @mutable [u32],
+    idx: u64
+)
+    requires holders.length == 4200u64 && idx <= 4200u64
+    terminates by 4200u64 - idx
+{
+    transition idx < 4200u64 {
+        false -> {},
+        true -> {
+            holders[idx] = 0u32;
+            init_holders_4200_zeros(holders, idx + 1u64)
+        }
+    }
+}
+
+public machine test_const_argument_normalization_above_4096_and_dedup()
+    satisfies Stage03TypeReferenceLoweringTests::run
+    crashes? Trap
+{
+    // 1. `plan_domain_index_normalization` & `plan_arity_mismatch_demand` beyond old 4,096 cap.
+    mutable slots: [|const_argument_normalization|::IndexSlot; 4200];
+    init_index_slots_4200(@mutable slots[..], false, 0u64);
+    let borrow_plan: |const_argument_normalization|::DomainNormalizationPlan = |trle|::trl_plan_domain_index_normalization(@slots[..], true);
+    assert_equal_u32(borrow_plan.strategy as u32, |const_argument_normalization|::DOMAIN_NORM_BORROW_NO_ADMISSION as u32);
+    assert_equal_bool(borrow_plan.admission_count == 0u64, true);
+
+    init_index_slots_4200(@mutable slots[..], true, 0u64);
+    let direct_plan: |const_argument_normalization|::DomainNormalizationPlan = |trle|::trl_plan_domain_index_normalization(@slots[..], false);
+    assert_equal_u32(direct_plan.strategy as u32, |const_argument_normalization|::DOMAIN_NORM_DIRECT_BORROW_INDICES as u32);
+    assert_equal_bool(direct_plan.admission_count == 2100u64 && !direct_plan.needs_domain_clone, true);
+
+    let carrier_plan: |const_argument_normalization|::DomainNormalizationPlan = |trle|::trl_plan_domain_index_normalization(@slots[..], true);
+    assert_equal_u32(carrier_plan.strategy as u32, |const_argument_normalization|::DOMAIN_NORM_EXTRACT_IMPLICIT_CARRIER as u32);
+    assert_equal_bool(carrier_plan.admission_count == 2100u64 && carrier_plan.needs_domain_clone && carrier_plan.needs_complete_vec, true);
+
+    // Frontier negative twin (frontier >= max arena_index 4200 -> skip) then positive twin (frontier 2000 -> 1,100 odd slots in [2001..4200]).
+    let skip_plan: |const_argument_normalization|::ArityMismatchDemandPlan = |trle|::trl_plan_arity_mismatch_demand(@slots[..], 4200u32);
+    assert_equal_u32(skip_plan.action as u32, |const_argument_normalization|::MISMATCH_ACTION_SKIP as u32);
+    assert_equal_bool(skip_plan.demanded_count == 0u64, true);
+
+    let defer_plan: |const_argument_normalization|::ArityMismatchDemandPlan = |trle|::trl_plan_arity_mismatch_demand(@slots[..], 2000u32);
+    assert_equal_u32(defer_plan.action as u32, |const_argument_normalization|::MISMATCH_ACTION_DEFER as u32);
+    assert_equal_bool(defer_plan.demanded_count == 1100u64, true);
+
+    // 2. `dedup_deferred_holders` beyond old 4,096 cap (unsorted heapsort path, sorted fast path, and all-zero negative twin).
+    mutable raw_holders: [u32; 4200];
+    mutable unique_out: [u32; 4200];
+    init_holders_4200_unsorted(@mutable raw_holders[..], 0u64);
+    let unsorted_sum: |const_argument_normalization|::HolderDedupSummary = |trle|::trl_dedup_deferred_holders(@raw_holders[..], @mutable unique_out[..]);
+    assert_equal_u32(unsorted_sum.action as u32, |const_argument_normalization|::HOLDER_ACTION_RECORD_REFUSALS as u32);
+    assert_equal_bool(unsorted_sum.unique_count == 1400u64 && !unsorted_sum.was_already_sorted, true);
+    assert_equal_u32(unique_out[0u64], 10u32);
+    assert_equal_u32(unique_out[699u64], 709u32);
+    assert_equal_u32(unique_out[1399u64], 1409u32);
+
+    init_holders_4200_sorted(@mutable raw_holders[..], 0u64);
+    let sorted_sum: |const_argument_normalization|::HolderDedupSummary = |trle|::trl_dedup_deferred_holders(@raw_holders[..], @mutable unique_out[..]);
+    assert_equal_u32(sorted_sum.action as u32, |const_argument_normalization|::HOLDER_ACTION_RECORD_REFUSALS as u32);
+    assert_equal_bool(sorted_sum.unique_count == 2100u64 && sorted_sum.was_already_sorted, true);
+    assert_equal_u32(unique_out[0u64], 1u32);
+    assert_equal_u32(unique_out[2099u64], 2100u32);
+
+    init_holders_4200_zeros(@mutable raw_holders[..], 0u64);
+    let empty_sum: |const_argument_normalization|::HolderDedupSummary = |trle|::trl_dedup_deferred_holders(@raw_holders[..], @mutable unique_out[..]);
+    assert_equal_u32(empty_sum.action as u32, |const_argument_normalization|::HOLDER_ACTION_REFUSE_UNHELD as u32);
+    assert_equal_bool(empty_sum.unique_count == 0u64, true);
+
+    // 3. Verify newly wired facade helpers.
+    assert_equal_u32(
+        |trle|::trl_classify_application_arg_storage(|const_argument_normalization|::APP_SOURCE_GENERIC_TYPE) as u32,
+        |const_argument_normalization|::ARG_STORAGE_BORROW_HANDLE_SPAN as u32
+    );
+    assert_equal_u32(
+        |trle|::trl_classify_application_arg_storage(|const_argument_normalization|::APP_SOURCE_SERVICE_REACH) as u32,
+        |const_argument_normalization|::ARG_STORAGE_OWNED_VEC as u32
+    );
+    let param_flags: [bool; 2] = [false, true];
+    assert_equal_bool(|trle|::trl_should_enter_const_arg_normalization_loop(@param_flags[..], 2u64), true);
+    assert_equal_bool(|trle|::trl_should_enter_const_arg_normalization_loop(@param_flags[..], 0u64), false);
+}
