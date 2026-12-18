@@ -40,6 +40,26 @@ public machine budget_entries(
     |lab|::budget_entries(b, count, elem_size)
 }
 
+public machine validate_acceptance_rows_stream_in_slice(
+    schema_version: u64,
+    text_len: u64,
+    rows: @[|lab|::AcceptanceStreamRow],
+    row_count: u64,
+    maximum_rows: u64,
+    maximum_owned: u64
+) -> |lab|::AcceptanceReadOutcome {
+    |lab|::validate_acceptance_rows_stream_in_slice(schema_version, text_len, rows, row_count, maximum_rows, maximum_owned)
+}
+
+public machine match_occurrences_to_packages_in_slice(
+    pkg_ids: @[u64],
+    pkg_count: u64,
+    occ_pkg_ids: @[u64],
+    occ_count: u64
+) -> |lab|::OccurrenceMatchOutcome {
+    |lab|::match_occurrences_to_packages_in_slice(pkg_ids, pkg_count, occ_pkg_ids, occ_count)
+}
+
 public machine writer_new(
     maximum: u64,
     section_terminator: bool
