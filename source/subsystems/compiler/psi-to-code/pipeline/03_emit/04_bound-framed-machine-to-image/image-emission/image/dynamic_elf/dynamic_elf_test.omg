@@ -1,8 +1,16 @@
 use dynamic_elf.omg as delf;
 
+public data DynamicElfTestFn = machine() crashes? Trap;
+
 public trait DynamicElfTests {
     machine run()
         crashes? Trap;
+}
+
+public machine run_dynamic_elf_test<const Test: DynamicElfTestFn>()
+    crashes? Trap
+{
+    Test();
 }
 
 machine assert_true(

@@ -4,5 +4,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "image_emission_dynamic_elf" };
-    _ = builder.tests.group::<|delftest|::DynamicElfTests::run>();
+    _ = builder.tests.group::<|delftest|::DynamicElfTests::run, |delftest|::run_dynamic_elf_test>();
 }

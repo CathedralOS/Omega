@@ -1,8 +1,16 @@
 use layout_selections.omg as ls;
 
+public data LayoutSelectionsTestFn = machine() crashes? Trap;
+
 public trait LayoutSelectionsTests {
     machine run()
         crashes? Trap;
+}
+
+public machine run_layout_selections_test<const Test: LayoutSelectionsTestFn>()
+    crashes? Trap
+{
+    Test();
 }
 
 machine assert_true(

@@ -1,8 +1,16 @@
 use hosted_boundary_settlements.omg as hbs;
 
+public data HostedBoundarySettlementsTestFn = machine() crashes? Trap;
+
 public trait HostedBoundarySettlementsTests {
     machine run()
         crashes? Trap;
+}
+
+public machine run_hosted_boundary_settlements_test<const Test: HostedBoundarySettlementsTestFn>()
+    crashes? Trap
+{
+    Test();
 }
 
 machine assert_true(
