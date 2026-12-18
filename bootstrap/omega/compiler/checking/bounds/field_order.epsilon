@@ -1,3 +1,24 @@
+// Resolve explicit initializers by declaration, independent of source order.
+// A nested projection or an omitted member supplies no scalar expression.
+machine OmegaScalarCompiler::order_initializer(@mutable self, record: i32, offset: i32, field: i32) -> i32 {
+    transition self.value_kinds[record] {
+        OmegaCheckedValueKind::RecordLiteral -> scan(self.parser.struct_literals[self.parser.expressions[record].payload0], 0)
+        _ -> -1
+    }
+    machine scan(row: OmegaStructLiteralSyntax, index: i32) {
+        transition (offset == self.field_offsets[field]) && (index < row.field_count) {
+            true -> member(row, index, row.first_field + index)
+            _ -> -1
+        }
+    }
+    machine member(row: OmegaStructLiteralSyntax, index: i32, slot: i32) {
+        transition self.struct_field_slots[slot] == field {
+            true -> self.parser.struct_literal_fields[slot].value
+            _ -> scan(row, index + 1)
+        }
+    }
+}
+
 // An order against a shared record field compares the actual referent and
 // field selected at this call. An equal byte offset on another record, or
 // the length of a slice descriptor, cannot discharge the obligation.
@@ -20,21 +41,14 @@ machine OmegaScalarCompiler::prove_field_order(@mutable self, source: @[u8], sta
             OmegaCheckedValueKind::ForwardedReference -> base(self.value_payloads[right], bound.right_offset)
             OmegaCheckedValueKind::Borrow -> borrowed(self.value_payloads[right])
             OmegaCheckedValueKind::Place -> direct_place()
-            OmegaCheckedValueKind::RecordLiteral -> struct_scan(self.parser.struct_literals[self.parser.expressions[right].payload0], 0)
+            OmegaCheckedValueKind::RecordLiteral -> initializer(self.order_initializer(right, bound.right_offset, bound.right_field))
             _ -> 0
         }
     }
-    machine struct_scan(row: OmegaStructLiteralSyntax, offset: i32) {
-        transition offset < row.field_count {
-            true -> struct_check(row, offset)
+    machine initializer(value: i32) {
+        transition value >= 0 {
+            true -> self.prove_actual_scalar_order(source, state, before, left, value, guard, truth, strict)
             _ -> 0
-        }
-    }
-    machine struct_check(row: OmegaStructLiteralSyntax, offset: i32) {
-        transition self.struct_field_slots[row.first_field + offset] == bound.right_field {
-            true -> self.prove_actual_scalar_order(source, state, before, left,
-                self.parser.struct_literal_fields[row.first_field + offset].value, guard, truth, strict)
-            _ -> struct_scan(row, offset + 1)
         }
     }
     machine direct_place() {
@@ -60,7 +74,18 @@ machine OmegaScalarCompiler::prove_record_field_pair_order(@mutable self, source
         OmegaCheckedValueKind::ForwardedReference -> right_side(self.value_payloads[left], bound.offset)
         OmegaCheckedValueKind::Borrow -> left_borrow(self.value_payloads[left])
         OmegaCheckedValueKind::Place -> left_place()
+        OmegaCheckedValueKind::RecordLiteral -> initializers(
+            self.order_initializer(left, bound.offset, bound.field),
+            self.order_initializer(right, bound.right_offset, bound.right_field))
         _ -> 0
+    }
+    machine initializers(lower: i32, upper: i32) {
+        transition (lower >= 0) && (upper >= 0) &&
+            (self.stable_bound_argument(state, lower) == 1) &&
+            (self.stable_bound_argument(state, upper) == 1) {
+            true -> self.prove_actual_scalar_order(source, state, before, lower, upper, guard, truth, strict)
+            _ -> 0
+        }
     }
     machine left_place() {
         transition (self.place_indirect[left] == 0) && (self.place_offsets[left] >= 0) {

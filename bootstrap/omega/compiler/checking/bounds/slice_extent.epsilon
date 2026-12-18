@@ -606,7 +606,52 @@ machine OmegaScalarCompiler::slice_length_operand(@mutable self, expression: i32
 
 machine OmegaScalarCompiler::slice_term_proves_index(@mutable self, source: @[u8], state: i32, before: i32,
     slot: i32, expression: i32, strict: i32) -> i32 {
-    return self.slice_term_proves_order(source, state, before, slot, 8, expression, strict);
+    transition self.slice_term_proves_order(source, state, before, slot, 8, expression, strict) {
+        1 -> 1
+        _ -> field_index(self.unsigned_place_read(expression))
+    }
+    // Compose an entry order between immutable fields with the guard on
+    // the upper field. A strict index needs a strict step on either edge.
+    machine field_index(place: i32) {
+        transition (place >= 0) && (self.index_plans[place].schema == 0) &&
+            (self.immutable_record_field_cell(state, self.place_roots[place], self.place_offsets[place],
+                self.place_fields[place], self.place_types[place]) == 1) &&
+            (self.immutable_slice_length_cell(state, slot, 8, -1) == 1) {
+            true -> scan(place, 0)
+            _ -> 0
+        }
+    }
+    machine scan(place: i32, cursor: i32) {
+        transition cursor < self.bound_count[state] {
+            true -> inspect(place, cursor, self.entry_bounds[self.bound_first[state] + cursor])
+            _ -> 0
+        }
+    }
+    machine inspect(place: i32, cursor: i32, fact: OmegaEntryBound) {
+        transition fact.kind {
+            OmegaEntryBoundKind::StrictOrder -> link(place, cursor, fact, 0)
+            OmegaEntryBoundKind::InclusiveOrder -> link(place, cursor, fact, strict)
+            _ -> scan(place, cursor + 1)
+        }
+    }
+    machine link(place: i32, cursor: i32, fact: OmegaEntryBound, needed: i32) {
+        transition (fact.root == self.place_roots[place]) && (fact.offset == self.place_offsets[place]) &&
+            (fact.field == self.place_fields[place]) && (fact.right_field >= 0) &&
+            (self.immutable_record_field_cell(state, fact.right, fact.right_offset, fact.right_field,
+                self.field_types[fact.right_field]) == 1) {
+            true -> guarded(place, cursor, OmegaGuardGoal::PlaceOrder(
+                fact.right, fact.right_offset, fact.right_field, slot, 8, -1, needed))
+            _ -> scan(place, cursor + 1)
+        }
+    }
+    machine guarded(place: i32, cursor: i32, goal: OmegaGuardGoal) {
+        transition ((self.value_guard.condition >= 0) &&
+            (self.guard_implies(goal, self.value_guard.condition, self.value_guard.truth) == 1)) ||
+            (self.statement_arm_stable_goal(state, before, goal) == 1) {
+            true -> 1
+            _ -> scan(place, cursor + 1)
+        }
+    }
 }
 
 machine OmegaScalarCompiler::slice_term_proves_order(@mutable self, source: @[u8], state: i32, before: i32,
