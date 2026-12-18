@@ -3460,3 +3460,110 @@ fn const_generic_machine_call_and_contract_diagnostics_twins() {
         typed_cb_invalid.refusal_messages
     );
 }
+
+#[test]
+fn conformance_member_requires_violation_reports_implementation_clause() {
+    let valid_source = "
+        data Callback<Value> = machine(argument: @Value, count: u64) -> bool reaches none requires count <= 64;
+        boundary trait Choosing {
+            machine choose<Value, const Action: Callback<Value>>(value: @Value, number: u64) -> bool reaches none
+            requires number <= 64;
+        }
+        ArmChoice satisfies Choosing {
+            machine choose<Value, const Selected: Callback<Value>>(value: @Value, number: u64) -> bool
+            requires number <= 64
+            { Selected(value, number) }
+        }
+    ";
+    let valid_program = parse_resolve_and_type(valid_source);
+    assert!(
+        valid_program.typed.is_ok(),
+        "matching conformance requires clause must pass, got {:?}",
+        valid_program.typed.refusals()
+    );
+
+    let invalid_source = "
+        data Callback<Value> = machine(argument: @Value, count: u64) -> bool reaches none requires count <= 512;
+        boundary trait Choosing {
+            machine choose<Value, const Action: Callback<Value>>(value: @Value, number: u64) -> bool reaches none
+            requires number <= 64;
+        }
+        WindowsChoice satisfies Choosing {
+            machine choose<Datum, const Action: Callback<Datum>>(datum: @Datum, input: u64) -> bool
+            requires input <= 41
+            { Action(datum, input) }
+        }
+    ";
+    let invalid_program = parse_resolve_and_type(invalid_source);
+    assert!(
+        invalid_program
+            .typed
+            .refusals()
+            .iter()
+            .any(|refusal| refusal.kind == TypeRefusalKind::ContractMismatch),
+        "tightened conformance requires clause must refuse with ContractMismatch, got {:?}",
+        invalid_program.typed.refusals()
+    );
+    assert!(
+        invalid_program.refusal_messages.iter().any(|message| {
+            message.contains(
+                "cannot prove that requirement `choose` implies `input <= 41` required by implementation `WindowsChoice::choose`",
+            )
+        }),
+        "expected detailed conformance requires diagnostic, got {:?}",
+        invalid_program.refusal_messages
+    );
+}
+
+#[test]
+fn conformance_member_callback_binder_checks_invocation_lifetime_result() {
+    let valid_source = "
+        data ContextItemApply<Context [copy]> = machine<'fresh>(environment: Context, value: @'fresh u64) -> @'fresh u64 reaches none;
+        boundary trait SelectedApply {
+            machine apply<'item, Context [copy], const Selected: ContextItemApply<Context>>(context: Context, item: @'item u64) -> @'item u64
+            reaches none;
+        }
+        LinuxX8664Apply satisfies SelectedApply {
+            machine apply<'borrow, Environment [copy], const Callback: ContextItemApply<Environment>>(environment: Environment, value: @'borrow u64) -> @'borrow u64
+            { Callback(environment, value) }
+        }
+    ";
+    let valid_program = parse_resolve_and_type(valid_source);
+    assert!(
+        valid_program.typed.is_ok(),
+        "alpha-equivalent callback binder must pass, got {:?}",
+        valid_program.typed.refusals()
+    );
+
+    let invalid_source = "
+        data ContextItemApplyWrong<'item, Context [copy]> = machine<'fresh>(environment: Context, value: @'fresh u64) -> @'item u64 reaches none;
+        data ContextItemApply<Context [copy]> = machine<'fresh>(environment: Context, value: @'fresh u64) -> @'fresh u64 reaches none;
+        boundary trait SelectedApply {
+            machine apply<'item, Context [copy], const Selected: ContextItemApply<Context>>(context: Context, item: @'item u64) -> @'item u64
+            reaches none;
+        }
+        LinuxArm64Apply satisfies SelectedApply {
+            machine apply<'item, Context [copy], const Selected: ContextItemApplyWrong<'item, Context>>(context: Context, item: @'item u64) -> @'item u64
+            { Selected(context, item) }
+        }
+    ";
+    let invalid_program = parse_resolve_and_type(invalid_source);
+    assert!(
+        invalid_program
+            .typed
+            .refusals()
+            .iter()
+            .any(|refusal| refusal.kind == TypeRefusalKind::ContractMismatch),
+        "mismatched callback binder result lifetime must refuse with ContractMismatch, got {:?}",
+        invalid_program.typed.refusals()
+    );
+    assert!(
+        invalid_program.refusal_messages.iter().any(|message| {
+            message.contains(
+                "does not satisfy the callback binder of `LinuxArm64Apply::apply::Selected`: its result type is not the binder's",
+            )
+        }),
+        "expected callback binder result diagnostic, got {:?}",
+        invalid_program.refusal_messages
+    );
+}
