@@ -518,3 +518,218 @@ public machine test_wired_all_namespace_resolution_entrypoints()
     let ms: |path_and_constructor_lookup|::MembershipSelectionResult = |entry|::namespace_resolution_combine_membership_selection(dom, 2u32, 1u32, 10u32, 20u32);
     assert_equal_u32(ms.outcome, |path_and_constructor_lookup|::MEMBERSHIP_OUTCOME_AMBIGUOUS);
 }
+
+// 8. Indexed O(L + O) scope merge, O(1) attached target lookup, and O(H) self-chain walk with prime 100%-load dirty scratch and fail-closed twins.
+public machine test_indexed_scope_merge_attached_targets_and_self_chain_scaling()
+    satisfies Stage02NamespaceResolutionTests::run
+    crashes? Trap
+{
+    // 1. Scope merge: 61 local type params + 61 owner params (31 shadowed, 30 unshadowed = 91 total), prime 61-slot dirty hash table (100% load).
+    mutable locals: [|declaration_and_trait_scopes|::ScopedTypeParameterRow; 61];
+    mutable owners: [|declaration_and_trait_scopes|::ScopedTypeParameterRow; 61];
+    fill_scope_params(@mutable locals[..], @mutable owners[..], 0u64);
+
+    mutable ref_merged: [|declaration_and_trait_scopes|::ScopedTypeParameterRow; 91];
+    mutable idx_merged: [|declaration_and_trait_scopes|::ScopedTypeParameterRow; 91];
+    mutable local_slots: [u64; 61];
+    dirty_fill_u64(@mutable local_slots[..], 0u64);
+
+    let ref_count: u32 = |entry|::namespace_resolution_merge_declaration_type_scope(@locals[..], @owners[..], @mutable ref_merged[..]);
+    let idx_res: |declaration_and_trait_scopes|::ScopeMergeResult = |entry|::namespace_resolution_merge_declaration_type_scope_indexed(
+        @locals[..],
+        @owners[..],
+        @mutable idx_merged[..],
+        @mutable local_slots[..]
+    );
+    assert_equal_u32(ref_count, 91u32);
+    assert_true(!idx_res.overflow);
+    assert_equal_u32(idx_res.count, 91u32);
+    verify_scope_parity(@ref_merged[..], @idx_merged[..], 0u64);
+
+    // Negative twins: undersized hash table (60 < 61) and undersized output (90 < 91) both fail closed.
+    let short_hash: |declaration_and_trait_scopes|::ScopeMergeResult = |entry|::namespace_resolution_merge_declaration_type_scope_indexed(
+        @locals[..],
+        @owners[..],
+        @mutable idx_merged[..],
+        @mutable local_slots[0u64..60u64]
+    );
+    assert_true(short_hash.overflow);
+    let short_out: |declaration_and_trait_scopes|::ScopeMergeResult = |entry|::namespace_resolution_merge_declaration_type_scope_indexed(
+        @locals[..],
+        @owners[..],
+        @mutable idx_merged[0u64..90u64],
+        @mutable local_slots[..]
+    );
+    assert_true(short_out.overflow);
+
+    // 2. Attached call target index: 122 candidates (61 hidden distractors + 61 visible targets + duplicate precedence), prime 61-slot dirty index (100% load).
+    mutable cands: [|declaration_and_trait_scopes|::AttachedMachineCandidate; 122];
+    fill_attached_candidates(@mutable cands[..], 0u64);
+    mutable cand_slots: [u64; 61];
+    dirty_fill_u64(@mutable cand_slots[..], 0u64);
+    assert_true(|entry|::namespace_resolution_build_attached_call_target_index(@cands[..], @mutable cand_slots[..]));
+    verify_attached_targets(@cands[..], @cand_slots[..], 0u64);
+    // Missing key returns SCOPE_ABSENT.
+    assert_equal_u32(
+        |entry|::namespace_resolution_select_first_visible_attached_call_target_with_index(@cands[..], @cand_slots[..], 999u32, 999u64),
+        |declaration_and_trait_scopes|::SCOPE_ABSENT
+    );
+    // Negative twin: undersized 60-slot index fails closed on 61 distinct visible keys.
+    assert_true(!|entry|::namespace_resolution_build_attached_call_target_index(@cands[..], @mutable cand_slots[0u64..60u64]));
+
+    // 3. Nested self-chain index: 61-hop chain through 61 field rows at prime 100% load with dirty scratch.
+    mutable fields: [|declaration_and_trait_scopes|::DataFieldTypeRow; 61];
+    mutable hops: [u64; 61];
+    fill_chain(@mutable fields[..], @mutable hops[..], 0u64);
+    mutable field_slots: [u64; 61];
+    dirty_fill_u64(@mutable field_slots[..], 0u64);
+    assert_true(|entry|::namespace_resolution_build_data_field_type_index(@fields[..], @mutable field_slots[..]));
+    let ref_end: u32 = |entry|::namespace_resolution_walk_nested_self_chain_type(100u32, @fields[..], @hops[..]);
+    let idx_end: u32 = |entry|::namespace_resolution_walk_nested_self_chain_type_with_index(100u32, @fields[..], @field_slots[..], @hops[..]);
+    assert_equal_u32(ref_end, 161u32);
+    assert_equal_u32(idx_end, 161u32);
+    // Negative twins: broken hop returns SCOPE_ABSENT, and undersized 60-slot index fails closed.
+    hops[30u64] = 999999u64;
+    assert_equal_u32(
+        |entry|::namespace_resolution_walk_nested_self_chain_type_with_index(100u32, @fields[..], @field_slots[..], @hops[..]),
+        |declaration_and_trait_scopes|::SCOPE_ABSENT
+    );
+    assert_true(!|entry|::namespace_resolution_build_data_field_type_index(@fields[..], @mutable field_slots[0u64..60u64]));
+
+    machine dirty_fill_u64(
+        buf: @mutable [u64],
+        idx: u64
+    )
+        requires idx <= buf.length
+        terminates by buf.length - idx
+    {
+        transition idx < buf.length {
+            false -> {},
+            true -> {
+                buf[idx] = 55555u64;
+                dirty_fill_u64(buf, idx + 1u64)
+            }
+        }
+    }
+
+    machine fill_scope_params(
+        locs: @mutable [|declaration_and_trait_scopes|::ScopedTypeParameterRow],
+        owns: @mutable [|declaration_and_trait_scopes|::ScopedTypeParameterRow],
+        idx: u64
+    )
+        requires locs.length == 61u64 && owns.length == 61u64 && idx <= 61u64
+        terminates by 61u64 - idx
+    {
+        transition idx < 61u64 {
+            false -> {},
+            true -> {
+                let id_u32: u32 = idx as u32;
+                locs[idx] = |declaration_and_trait_scopes|::ScopedTypeParameterRow { symbol: 100u32 + id_u32, name_hash: 1000u64 + idx };
+                let owner_hash: u64 = match idx < 31u64 {
+                    true -> 1000u64 + idx * 2u64,
+                    false -> 2000u64 + idx
+                };
+                owns [idx] = |declaration_and_trait_scopes|::ScopedTypeParameterRow { symbol: 500u32 + id_u32, name_hash: owner_hash };
+                fill_scope_params(locs, owns, idx + 1u64)
+            }
+        }
+    }
+
+    machine verify_scope_parity(
+        a: @[|declaration_and_trait_scopes|::ScopedTypeParameterRow],
+        b: @[|declaration_and_trait_scopes|::ScopedTypeParameterRow],
+        idx: u64
+    )
+        crashes? Trap
+        requires a.length == 91u64 && b.length == 91u64 && idx <= 91u64
+        terminates by 91u64 - idx
+    {
+        transition idx < 91u64 {
+            false -> {},
+            true -> {
+                assert_equal_u32(a[idx].symbol, b[idx].symbol);
+                assert_true(a[idx].name_hash == b[idx].name_hash);
+                verify_scope_parity(a, b, idx + 1u64)
+            }
+        }
+    }
+
+    machine fill_attached_candidates(
+        cands: @mutable [|declaration_and_trait_scopes|::AttachedMachineCandidate],
+        idx: u64
+    )
+        requires cands.length == 122u64 && idx <= 61u64
+        terminates by 61u64 - idx
+    {
+        transition idx < 61u64 {
+            false -> {},
+            true -> {
+                let id_u32: u32 = idx as u32;
+                let owner_sym: u32 = 10u32 + (id_u32 % 5u32);
+                let name_h: u64 = 7000u64 + idx;
+                // Even indices put a hidden distractor first, odd indices put a duplicate visible second.
+                cands[idx] = |declaration_and_trait_scopes|::AttachedMachineCandidate {
+                    owner_data_symbol: owner_sym,
+                    entry_state_symbol: 3000u32 + id_u32,
+                    entry_name_hash: name_h,
+                    is_visible_from_source: (idx % 2u64) == 1u64
+                };
+                cands[idx + 61u64] = |declaration_and_trait_scopes|::AttachedMachineCandidate {
+                    owner_data_symbol: owner_sym,
+                    entry_state_symbol: 4000u32 + id_u32,
+                    entry_name_hash: name_h,
+                    is_visible_from_source: true
+                };
+                fill_attached_candidates(cands, idx + 1u64)
+            }
+        }
+    }
+
+    machine verify_attached_targets(
+        cands: @[|declaration_and_trait_scopes|::AttachedMachineCandidate],
+        slots: @[u64],
+        idx: u64
+    )
+        crashes? Trap
+        requires idx <= 61u64
+        terminates by 61u64 - idx
+    {
+        transition idx < 61u64 {
+            false -> {},
+            true -> {
+                let id_u32: u32 = idx as u32;
+                let owner_sym: u32 = 10u32 + (id_u32 % 5u32);
+                let name_h: u64 = 7000u64 + idx;
+                let expected: u32 = |entry|::namespace_resolution_select_first_visible_attached_call_target(cands, owner_sym, name_h);
+                let actual: u32 = |entry|::namespace_resolution_select_first_visible_attached_call_target_with_index(cands, slots, owner_sym, name_h);
+                assert_equal_u32(actual, expected);
+                verify_attached_targets(cands, slots, idx + 1u64)
+            }
+        }
+    }
+
+    machine fill_chain(
+        fields: @mutable [|declaration_and_trait_scopes|::DataFieldTypeRow],
+        hops: @mutable [u64],
+        idx: u64
+    )
+        requires fields.length == 61u64 && hops.length == 61u64 && idx <= 61u64
+        terminates by 61u64 - idx
+    {
+        transition idx < 61u64 {
+            false -> {},
+            true -> {
+                let id_u32: u32 = idx as u32;
+                let h: u64 = 8000u64 + idx * 13u64;
+                // Store fields in reverse order to stress index lookup vs linear scan.
+                fields[60u64 - idx] = |declaration_and_trait_scopes|::DataFieldTypeRow {
+                    owner_data_symbol: 100u32 + id_u32,
+                    field_name_hash: h,
+                    plain_named_type_symbol: 101u32 + id_u32
+                };
+                hops[idx] = h;
+                fill_chain(fields, hops, idx + 1u64)
+            }
+        }
+    }
+}
