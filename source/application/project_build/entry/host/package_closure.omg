@@ -4,6 +4,7 @@
 use {pm_staged_handoff_and_publication}/handoff_and_publication.omg as staged;
 use host/staged_children.omg as children;
 use host/dependency_requests.omg as requests;
+use {build_evaluation_host_results}/binding_tickets.omg as tickets;
 use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
 use {build_inputs}/dependency_graph.omg as graph;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
@@ -27,6 +28,8 @@ public data Status [copy] {
 public data Closure {
     status: Status;
     requires_admission: bool;
+    // Accounted root selections may enter declaration checking only.
+    pending_providers: u64;
     root: |graph|::PackageKeyDigest;
     count: u64;
     packages: [|graph|::PackageKeyDigest; |acquisition|::MAX_CLOSURE_PACKAGES];
@@ -41,6 +44,7 @@ public machine reset(
 ) {
     result.status = Status::Pending;
     result.requires_admission = false;
+    result.pending_providers = 0;
     result.count = 0;
     result.length = 0;
     result.used = 0;
@@ -56,12 +60,23 @@ public machine retain_requests(
 ) {
     let committed: u64 = host.roots.committed;
     let count: u64 = host.registrations.count;
-    result.requires_admission = result.requires_admission || (!application && committed != 0) || host.roots.issued != committed || host.roots.consumed != committed
-        || host.roots.service_count != 0 || host.roots.deferred_count != 0 || host.roots.option_count != 0 || host.roots.provider_count != 0 || host.roots.native_count != 0
-        || host.roots.group_count != 0 || host.roots.enabled_unsafe_atoms.bits != 0 || count > host.dependencies.length || !ordinary(
-        @host.dependencies[..count],
-        0
-    );
+    // Only the final Application retains its provider declarations. A
+    // child request would lose its issuer when its workspace is reused.
+    let providers: u64 = host.roots.provider_count;
+    let consumed: u64 = host.roots.consumed;
+    let pending: bool = application && committed != 0 && providers != 0 && providers <= host.roots.providers.length && host.roots.owner.invocation != 0
+        && host.roots.owner.invocation == host.registrations.owner.activation_id && |tickets|::returned_to(@host.roots, host.roots.owner);
+    result.requires_admission = result.requires_admission || result.pending_providers != 0 || (!application && committed != 0) || (providers != 0 && !pending)
+        || host.roots.issued != consumed || consumed < committed || consumed -| committed != providers || host.roots.service_count != 0 || host.roots.deferred_count != 0
+        || host.roots.option_count != 0 || host.roots.native_count != 0 || host.roots.group_count != 0 || host.roots.enabled_unsafe_atoms.bits != 0
+        || count > host.dependencies.length || !ordinary(@host.dependencies[..count], 0);
+
+    match pending && !result.requires_admission {
+        true -> {
+            result.pending_providers = providers;
+        },
+        false -> {}
+    };
 
     machine ordinary(
         rows: @[|requests|::Dependency],

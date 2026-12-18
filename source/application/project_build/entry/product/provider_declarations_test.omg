@@ -1,5 +1,8 @@
 use product/imported_member_test.omg as fixture;
 use product/provider_declarations.omg as declarations;
+use activation/returned_providers.omg as providers;
+use {build_evaluation_host_results}/binding_tickets.omg as tickets;
+use {compiler_foundation}/semantic-records/source/source_selections.omg as catalog;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 
@@ -70,4 +73,38 @@ public machine test_provider_selection_uses_the_issued_page_and_resolved_trait(
     request.provider.applied = false;
     names.bytes[0] = 1;
     |fixture|::check(|declarations|::resolve(build, 7, "app", request, @names, product, 3, |symbols|::ROOT_SYMBOL, @roots[..]) in |declarations|::Resolution::InvalidSubject);
+}
+
+public machine test_only_matching_fused_providers_contribute_a_unique_choice(
+    product: @mutable |symbols|::ResolvedSyntaxSideTable
+)
+    satisfies ProviderDeclarationTests::run
+    crashes? Trap
+{
+    let target: u8 = |catalog|::TARGET_LINUX_X86_64;
+    mutable choices: |declarations|::Choices;
+    mutable row: |providers|::Selection = |providers|::Selection {
+        scope: |tickets|::ProviderScope::Product,
+        target: |catalog|::TARGET_MACOS_X86_64,
+        mode: |catalog|::COMP_MODE_FUSED,
+        ..
+    };
+    let selected: |declarations|::Resolution = |declarations|::Resolution::Selected { subject: 2, provider: 3 };
+    let other: |declarations|::Resolution = |declarations|::Resolution::Selected { subject: 2, provider: 4 };
+    |fixture|::check(!|declarations|::include(@mutable choices, target, row, |declarations|::Resolution::Mismatch));
+    |fixture|::check(|declarations|::include(@mutable choices, target, row, other) && choices.count == 0);
+    row.target = target;
+    |fixture|::check(|declarations|::include(@mutable choices, target, row, selected));
+    row.target = |catalog|::TARGET_NONE;
+    |fixture|::check(|declarations|::include(@mutable choices, target, row, selected));
+    |fixture|::check(!|declarations|::include(@mutable choices, target, row, other));
+    row.mode = |catalog|::COMP_MODE_INDEPENDENT;
+    |fixture|::check(!|declarations|::include(@mutable choices, target, row, selected));
+    row.mode = |catalog|::COMP_MODE_FUSED;
+    row.scope = |tickets|::ProviderScope::Group { registration: 0 };
+    |fixture|::check(!|declarations|::include(@mutable choices, target, row, selected));
+    row.scope = |tickets|::ProviderScope::Product;
+    row.target = |catalog|::TARGET_COUNT;
+    |fixture|::check(!|declarations|::include(@mutable choices, target, row, other));
+    |fixture|::check(choices.count == 1 && choices.rows[0].subject == 2 && choices.rows[0].provider == 3);
 }

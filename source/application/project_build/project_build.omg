@@ -3230,7 +3230,7 @@ public machine prepare_application(
             // checking. The source reader still has only its original grants.
             let planned: |local|::PlanResult = match closure_status in |packages|::Status::Closed && !child.scopes.packages.requires_admission
                     && execution.dependencies.query_serial == 0 && child.library_count == 0 {
-                true -> |local|::PlanResult::Planned,
+                true -> |local|::after_packages(@child.scopes.packages, @execution.dependencies.host, @product.planning.providers, target),
                 false -> manifest
             };
             // Keep the diagnostic borrow tied to a single source. The root
@@ -3277,6 +3277,10 @@ public machine prepare_application(
                     let used: u64 = product.files.used;
                     transition {
                         !ready -> false,
+                        execution.dependencies.host.roots.provider_count != 0 || product.planning.providers.requests.count != 0 || product.checked.lowered.boundary_provider_selection_count != 0 -> {
+                            product.machine_id = 0;
+                            fail_child(command, root_display, "Build inputs still require Product provider admission")
+                        },
                         child.library_count != 0 && (used == 0 || used > product.pool.length || !|build_sources|::frozen_product(inputs, product.files.files[0], @product.pool[..used])) -> {
                             product.machine_id = 0;
                             fail_child(command, root_display, "successor Product differs from captured package")
@@ -3343,7 +3347,7 @@ machine prepare_bound_member(
                             match loaded in SourceCheck::Pending && !|providers|::bind(
                                     inputs,
                                     roots,
-                                    @product.planning.providers,
+                                    @product.planning,
                                     pages,
                                     @product.checked.resolved,
                                     @product.checked.typed,
@@ -3400,6 +3404,9 @@ machine finish_application(
             // caller. Target supply is still required before publication.
             let prepared: |bound|::Preparation = blocks? prepare_bound_member(inputs, @parsed.roots, inventory, prefix, target, pages, frozen, product);
             product.machine_id = 0;
+            // This verdict depends on target-specific edges. A subsequent
+            // target without a selection must check its own program.
+            product.checked.verdict.admitted = false;
             match prepared {
                 |bound|::Preparation::CheckFailed { outcome as refusal } -> report_member_check(command, prefix, product, refusal),
                 |bound|::Preparation::Ready -> fail_child(command, display_path, "Build inputs still require Product provider admission"),
