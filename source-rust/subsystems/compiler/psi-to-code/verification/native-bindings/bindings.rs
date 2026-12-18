@@ -110,21 +110,8 @@ impl RetainedNativeBindings {
         if inputs.is_empty() {
             return Ok(Self::default());
         }
-        if inputs.len() > 1
-            && !inputs
-                .windows(2)
-                .all(|pair| pair[0].boundary < pair[1].boundary)
-        {
-            let mut boundaries = inputs
-                .iter()
-                .map(|input| input.boundary)
-                .collect::<Vec<_>>();
-            if !boundaries.is_sorted() {
-                boundaries.sort_unstable();
-            }
-            if boundaries.windows(2).any(|rows| rows[0] == rows[1]) {
-                return Err("native Build bindings repeat one exact boundary".into());
-            }
+        if has_duplicate_boundaries(inputs) {
+            return Err("native Build bindings repeat one exact boundary".into());
         }
         let mut identities = TerminalIdentityTableBuilder::default();
         let mut schemas = RetainedSchemaTable::with_capacity(inputs.len());
@@ -1033,6 +1020,60 @@ fn opaque_application_key(
     )
 }
 
+fn has_duplicate_boundaries(inputs: &[NativeBindingInput<'_>]) -> bool {
+    const LINEAR_LIMIT: usize = 16;
+    if inputs.len() <= 1
+        || inputs
+            .windows(2)
+            .all(|pair| pair[0].boundary < pair[1].boundary)
+    {
+        return false;
+    }
+    if inputs.len() <= LINEAR_LIMIT {
+        for (index, left) in inputs.iter().enumerate() {
+            for right in &inputs[index + 1..] {
+                if left.boundary == right.boundary {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+    let mut boundaries: Vec<_> = inputs.iter().map(|input| input.boundary).collect();
+    if !boundaries.is_sorted() {
+        boundaries.sort_unstable();
+    }
+    boundaries.windows(2).any(|rows| rows[0] == rows[1])
+}
+
+enum SeenOpaqueSlots {
+    Inline(u64),
+    Heap(Vec<bool>),
+}
+
+impl SeenOpaqueSlots {
+    fn new(len: usize) -> Self {
+        if len <= 64 {
+            Self::Inline(0)
+        } else {
+            Self::Heap(vec![false; len])
+        }
+    }
+
+    #[inline]
+    fn mark(&mut self, index: usize) -> bool {
+        match self {
+            Self::Inline(mask) => {
+                let bit = 1u64 << index;
+                let was_seen = (*mask & bit) != 0;
+                *mask |= bit;
+                was_seen
+            }
+            Self::Heap(seen) => std::mem::replace(&mut seen[index], true),
+        }
+    }
+}
+
 fn check_opaque_application_sets(
     expected: &[calling_conventions::BoundaryOpaqueApplication],
     actual: &[calling_conventions::BoundaryOpaqueApplication],
@@ -1046,20 +1087,22 @@ fn check_opaque_application_sets(
         return Ok(());
     }
     if expected.len() > 8 {
+        let mut seen = SeenOpaqueSlots::new(actual.len());
+        let mut saw_expected_dup = false;
         if actual
             .windows(2)
             .all(|pair| opaque_application_key(&pair[0]) <= opaque_application_key(&pair[1]))
         {
             for row in expected {
                 let key = opaque_application_key(row);
-                if actual
-                    .binary_search_by_key(&key, opaque_application_key)
-                    .is_err()
-                {
+                let Ok(index) = actual.binary_search_by_key(&key, opaque_application_key) else {
                     return Err(
                         "native owned aggregate needs admitted opaque representation custody"
                             .into(),
                     );
+                };
+                if seen.mark(index) {
+                    saw_expected_dup = true;
                 }
             }
             if actual.windows(2).any(|pair| pair[0] == pair[1]) {
@@ -1074,14 +1117,16 @@ fn check_opaque_application_sets(
             sorted_actual.sort_unstable_by_key(|row| opaque_application_key(row));
             for row in expected {
                 let key = opaque_application_key(row);
-                if sorted_actual
+                let Ok(index) = sorted_actual
                     .binary_search_by_key(&key, |candidate| opaque_application_key(candidate))
-                    .is_err()
-                {
+                else {
                     return Err(
                         "native owned aggregate needs admitted opaque representation custody"
                             .into(),
                     );
+                };
+                if seen.mark(index) {
+                    saw_expected_dup = true;
                 }
             }
             if sorted_actual.windows(2).any(|pair| pair[0] == pair[1]) {
@@ -1091,25 +1136,11 @@ fn check_opaque_application_sets(
                 );
             }
         }
-        if actual.len() != expected.len() {
+        if actual.len() != expected.len() || saw_expected_dup {
             return Err(
                 "native calling application has duplicate or unmatched opaque representation custody"
                     .into(),
             );
-        }
-        if !expected
-            .windows(2)
-            .all(|pair| opaque_application_key(&pair[0]) < opaque_application_key(&pair[1]))
-        {
-            let mut sorted_expected: Vec<&calling_conventions::BoundaryOpaqueApplication> =
-                expected.iter().collect();
-            sorted_expected.sort_unstable_by_key(|row| opaque_application_key(row));
-            if sorted_expected.windows(2).any(|pair| pair[0] == pair[1]) {
-                return Err(
-                    "native calling application has duplicate or unmatched opaque representation custody"
-                        .into(),
-                );
-            }
         }
         return Ok(());
     }
@@ -1133,3 +1164,64 @@ fn check_opaque_application_sets(
 
 #[cfg(test)]
 mod unit_tests;
+
+#[cfg(test)]
+mod set_tests {
+    use super::check_opaque_application_sets;
+
+    fn sample_opaque(root: u16) -> calling_conventions::BoundaryOpaqueApplication {
+        calling_conventions::BoundaryOpaqueApplication {
+            shape_root: root,
+            application_report_fingerprint: u64::from(root) + 10,
+            selected_application_commitment: [root as u8; 32],
+            conformance_application_commitment: [(root as u8).wrapping_add(1); 32],
+            representation_schema_version: 1,
+            checked_semantic_copy: false,
+        }
+    }
+
+    #[test]
+    fn check_opaque_application_sets_handles_sorted_reversed_missing_and_dups() {
+        let sorted: Vec<_> = (1u16..=48).map(sample_opaque).collect();
+        assert!(check_opaque_application_sets(&sorted, &sorted).is_ok());
+
+        let mut reversed = sorted.clone();
+        reversed.reverse();
+        assert!(check_opaque_application_sets(&sorted, &reversed).is_ok());
+        assert!(check_opaque_application_sets(&reversed, &sorted).is_ok());
+
+        // Missing custody takes precedence over duplicate check.
+        let mut missing = reversed.clone();
+        missing[10] = sample_opaque(99);
+        assert!(
+            check_opaque_application_sets(&sorted, &missing)
+                .unwrap_err()
+                .contains("needs admitted opaque representation custody")
+        );
+
+        // Duplicate in actual is refused.
+        let mut dup_actual = sorted.clone();
+        dup_actual[20] = dup_actual[5].clone();
+        let mut subset_expected = sorted.clone();
+        subset_expected[20] = subset_expected[5].clone();
+        assert!(
+            check_opaque_application_sets(&subset_expected, &dup_actual)
+                .unwrap_err()
+                .contains("duplicate or unmatched")
+        );
+
+        // Duplicate in expected against distinct actual of equal length is refused.
+        let mut dup_expected = sorted.clone();
+        dup_expected[30] = dup_expected[2].clone();
+        assert!(
+            check_opaque_application_sets(&dup_expected, &sorted)
+                .unwrap_err()
+                .contains("duplicate or unmatched")
+        );
+        assert!(
+            check_opaque_application_sets(&dup_expected, &reversed)
+                .unwrap_err()
+                .contains("duplicate or unmatched")
+        );
+    }
+}
