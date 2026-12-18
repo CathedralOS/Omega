@@ -2535,9 +2535,12 @@ machine block_requirements(
                 true -> {
                     let row: PublishedStructOp = input.struct_ops[op.constant];
                     let tag: u8 = row.op_tag;
-                    (tag == |sop_enc|::OP_PRIMITIVE_SCALAR_READ_PROJECTED && indexed(input, row.first_a as u64, row.count_a as u64)) || (is_struct_direct_call_tag(tag)
-                        && (row.count_b != 0 || row.sub_tag != 0 || (tag != |sop_enc|::OP_CALL_SCALAR && has_loan(input, row.first_a as u64, row.count_a as u64))))
-                        || tag == |sop_enc|::OP_TRAPPING_INTEGER || (tag >= |sop_enc|::OP_INTEGER_EXACT_CAST && tag <= |sop_enc|::OP_SATURATING_INTEGER_REMAINDER)
+                    measured_access(tag) || (tag == |sop_enc|::OP_PRIMITIVE_SCALAR_READ_PROJECTED && indexed(input, row.first_a as u64, row.count_a as u64))
+                        || (is_struct_direct_call_tag(tag) && (row.count_b != 0 || row.sub_tag != 0 || (tag != |sop_enc|::OP_CALL_SCALAR && has_loan(
+                        input,
+                        row.first_a as u64,
+                        row.count_a as u64
+                    )))) || tag == |sop_enc|::OP_TRAPPING_INTEGER || (tag >= |sop_enc|::OP_INTEGER_EXACT_CAST && tag <= |sop_enc|::OP_SATURATING_INTEGER_REMAINDER)
                 },
                 false -> scalar_call_obligations(input, op)
             };
@@ -2547,6 +2550,15 @@ machine block_requirements(
                     block_requirements(input, first_op, count, offset + 1, extended || structural || op.result.scalar_type.tag == |places|::SCALAR_IEEE_FLOAT)
             }
         }
+    }
+
+    // The obligation is an explicit operand on a measured access.
+    // Fixed-array projections carry it in the runtime path segment.
+    machine measured_access(
+        tag: u8
+    ) -> bool {
+        tag == |sop_enc|::OP_BYTE_SEQUENCE_READ || tag == |storage_ops|::OP_ELEMENT_VIEW_READ || tag == |storage_ops|::OP_ELEMENT_VIEW_READ_PROJECTED
+            || tag == |sop_enc|::OP_ELEMENT_VIEW_WRITE || tag == |sop_enc|::OP_BYTE_SEQUENCE_SUBSLICE || tag == |sop_enc|::OP_ELEMENT_VIEW_SUBSLICE
     }
 
     machine indexed(

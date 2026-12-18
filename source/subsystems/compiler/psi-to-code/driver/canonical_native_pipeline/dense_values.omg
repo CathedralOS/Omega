@@ -435,10 +435,16 @@ machine operands(
                 true -> 0,
                 false -> lookup(map, op.runtime_index.value)
             };
+            let measurement: u64 = match op.runtime_index.measurement == 0 {
+                true -> 0,
+                false -> lookup(map, op.runtime_index.measurement)
+            };
+            ops[i].runtime_index.measurement = measurement;
             ops[i].runtime_index.value = index;
             ops[i].left = left;
             ops[i].right = right;
-            transition (op.runtime_index.value != 0 && index == 0) || (use_left && left == 0) || (use_right && right == 0) {
+            transition (op.runtime_index.measurement != 0 && measurement == 0) || (op.runtime_index.value != 0 && index == 0) || (use_left && left == 0)
+                    || (use_right && right == 0) {
                 true -> false,
                 false -> operands(map, ops, i + 1)
             }

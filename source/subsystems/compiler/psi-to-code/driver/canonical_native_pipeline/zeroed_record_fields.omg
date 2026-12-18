@@ -22,6 +22,7 @@ public data LocalField [copy] {
     address: u64;
     byte_offset: u32;
     byte_size: u32;
+    shared: bool;
     written: bool;
 }
 
@@ -86,6 +87,7 @@ machine field_at(
                         address: locals.homes[place - 1].address,
                         byte_offset: locals.fields[index].byte_offset,
                         byte_size: locals.fields[index].byte_size,
+                        shared: false,
                         written: locals.homes[place - 1].written[position]
                     }
             }
@@ -908,7 +910,8 @@ machine access_field(
     let bytes: u32 = field.byte_size;
     let store: bool = source != 0;
     transition {
-        at >= operations.length || field.address == 0 || store == (destination != 0) || bytes == 0 || bytes > 8 -> FieldStep { next_dest: at, .. },
+        at >= operations.length || field.address == 0 || (store && field.shared) || store == (destination != 0) || bytes == 0 || bytes > 8 ->
+            FieldStep { next_dest: at, .. },
         _ -> {
             operations[at] = |ir|::AdmittedOpInput {
                 operation_kind: match store {
@@ -923,7 +926,10 @@ machine access_field(
                     true -> 2,
                     false -> 1
                 },
-                storage_actual_access: 2,
+                storage_actual_access: match field.shared {
+                    true -> 1,
+                    false -> 2
+                },
                 storage_has_unique_decl: true,
                 storage_byte_offset: field.byte_offset,
                 storage_access_bytes: bytes as u8,
@@ -1341,8 +1347,8 @@ machine address_math(
     }
 }
 
-// Inspection matched the seal to this declared index and extent before
-// register assignment. The resulting byte offset fits the array frame.
+// Inspection bound the index to this array extent or view measurement
+// before register assignment. Views already carry their backing pointer.
 machine indexed_read(
     locals: @mutable LocalFields,
     op: |body|::ScalarOperation,
@@ -1353,7 +1359,11 @@ machine indexed_read(
     let rejected: FieldStep = FieldStep { next_dest: dest, .. };
     let index: |body|::RuntimeIndex = op.runtime_index;
     let place: u64 = op.left;
-    let stride: u64 = location(locals, place, 0).stride;
+    let measured: bool = op.kind == |structural|::OP_BYTE_SEQUENCE_READ;
+    let stride: u64 = match measured {
+        true -> 1,
+        false -> location(locals, place, 0).stride
+    };
     let reg: u64 = locals.next_register;
     let pointer: u64 = match stride == 1 {
         true -> reg,
@@ -1363,11 +1373,23 @@ machine indexed_read(
     transition {
         dest >= operations.length || (stride != 1 && dest +| 1 >= operations.length) -> rejected,
         stride == 0 || place == 0 || place > locals.homes.length || place > locals.arrays.length -> rejected,
+        measured != (index.measurement != 0) || (measured && (index.extent != 0 || !|body|::same_type(op.result.scalar_type, |body|::unsigned_type(8)))) ->
+            rejected,
         index.extent != (locals.arrays[place - 1].extent as u64) || index.obligation == 0 || index.value == 0 || index.value >= |ir|::MAX_ABSTRACT_VREGS ->
             rejected,
         op.result.id == 0 || op.result.id >= |ir|::MAX_ABSTRACT_VREGS || reg == 0 || pointer >= |ir|::MAX_ABSTRACT_VREGS || at >= operations.length -> rejected,
         _ -> {
-            let base: u64 = locals.homes[place - 1].address;
+            let base: u64 = match measured {
+                false -> locals.homes[place - 1].address,
+                true -> {
+                    let field: LocalField = field_at(locals, place, 0);
+                    let pointer_value: |forwarding|::ForwardLookupResult = reaching_value(locals, field);
+                    match field.written && pointer_value.found && |body|::same_type(|body|::local_field_type(@locals.layout, place, 0), |body|::address_type()) {
+                        true -> pointer_value.value_register as u64,
+                        false -> 0
+                    }
+                }
+            };
             let offset: u64 = match stride == 1 {
                 true -> index.value,
                 false -> {
@@ -1379,6 +1401,7 @@ machine indexed_read(
             let scalar: |body|::ScalarType = op.result.scalar_type;
             let field: LocalField = LocalField {
                 address: pointer,
+                shared: measured,
                 byte_size: field_geometry(scalar).byte_size,
                 ..
             };
@@ -1473,11 +1496,11 @@ public machine lower(
                 next_dest: dest
             }
         },
-        !in_entry_chain && op.kind != |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE && op.kind != |structural|::OP_ESTABLISH_RECORD && op.kind != |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL && !|body|::scalar_array_constructor(@op) && !|body|::case_constructor(op.kind) && op.kind != |structural|::OP_SCALAR_STRUCTURAL_FIELD && op.kind != |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED && !|body|::storage_observation(op.kind) ->
+        !in_entry_chain && op.kind != |structural|::OP_BYTE_SEQUENCE_READ && op.kind != |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE && op.kind != |structural|::OP_ESTABLISH_RECORD && op.kind != |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL && !|body|::scalar_array_constructor(@op) && !|body|::case_constructor(op.kind) && op.kind != |structural|::OP_SCALAR_STRUCTURAL_FIELD && op.kind != |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED && !|body|::storage_observation(op.kind) ->
             rejected,
         op.left == 0 || (op.argument_count != 0 && !|body|::local_constructor(op.kind)) || op.callee != 0 -> rejected,
         op.left > locals.arrays.length -> rejected,
-        op.kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED && op.runtime_index.value != 0 ->
+        op.kind == |structural|::OP_BYTE_SEQUENCE_READ || (op.kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED && op.runtime_index.value != 0) ->
             indexed_read(locals, op, result_type, dest, @mutable out_input.operations[..]),
         op.kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED -> {
             let array: ArrayHome = locals.arrays[op.left - 1];

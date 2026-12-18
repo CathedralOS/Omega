@@ -1394,6 +1394,74 @@ public machine test_shared_view_forwards_backing_address_and_count_until_release
     ).ok);
 }
 
+public machine test_measured_read_uses_the_shared_pointer_and_loads_one_byte(
+    bufs: @mutable RecordFieldTestBufs
+)
+    satisfies RecordFieldTests::run
+    crashes? Trap
+{
+    mutable locals: |places|::LocalFields;
+    locals.layout.fields[0] = |scalar_body|::address_type();
+    locals.layout.fields[1] = |scalar_body|::unsigned_type(64);
+    locals.next_register = 5;
+    bufs.publish_input.blocks.records.count = 0;
+    let descriptor: |inputs|::Input = |inputs|::Input {
+        place: 1,
+        storage: 1,
+        count: 2,
+        access: |selectors|::ACCESS_SHARED_BORROW,
+        ..
+    };
+    require_ok(|inputs|::append(@mutable bufs.publish_input.blocks.records, @mutable locals.layout.parameters.span, descriptor));
+    mutable blocks: [|inputs|::BlockInputs; 0];
+    require_ok(|places|::bind_parameters(@mutable locals, @bufs.publish_input.blocks.records, @blocks[..]));
+    mutable args: [u64; 0];
+    mutable read: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+        id: 7,
+        kind: |structural|::OP_BYTE_SEQUENCE_READ,
+        result: |scalar_body|::ScalarValue { id: 4, scalar_type: |scalar_body|::unsigned_type(8) },
+        left: 1,
+        runtime_index: |scalar_body|::RuntimeIndex {
+            value: 3,
+            carrier: |scalar_body|::unsigned_type(64),
+            obligation: 11,
+            ..
+        },
+        ..
+    };
+    require_ok(!|places|::lower(
+        @bufs.publish_input.blocks.records,
+        @args[..],
+        @mutable locals,
+        read,
+        |abstract_ir|::SCALAR_TYPE_U8,
+        false,
+        0,
+        @mutable bufs.bridge_workspace.input_program
+    ).ok);
+    read.runtime_index.measurement = 2;
+    let step: |places|::FieldStep = |places|::lower(
+        @bufs.publish_input.blocks.records,
+        @args[..],
+        @mutable locals,
+        read,
+        |abstract_ir|::SCALAR_TYPE_U8,
+        false,
+        0,
+        @mutable bufs.bridge_workspace.input_program
+    );
+    require_ok(step.ok && step.next_dest == 3);
+    let address: |abstract_ir|::AdmittedOpInput = bufs.bridge_workspace.input_program.operations[0];
+    let load: |abstract_ir|::AdmittedOpInput = bufs.bridge_workspace.input_program.operations[1];
+    let result: |abstract_ir|::AdmittedOpInput = bufs.bridge_workspace.input_program.operations[2];
+    require_ok(address.operation_kind == |abstract_ir|::ADMIT_OP_ADD && address.left_value_id == 1 && address.right_value_id == 3);
+    require_ok(load.operation_kind == |abstract_ir|::ADMIT_OP_LOAD_FIELD && load.left_value_id == address.result_value_id);
+    // Stage 00 numbers shared access from 1. The wire access tag
+    // used for the input descriptor belongs to a different encoding.
+    require_ok(load.storage_access_bytes == 1 && load.storage_required_access == 1 && load.storage_actual_access == load.storage_required_access);
+    require_ok(result.operation_kind == |abstract_ir|::ADMIT_OP_ZEXT && result.immediate_magnitude == 8 && result.result_value_id == 4);
+}
+
 public machine test_runtime_array_read_binds_the_declared_index_and_extent(
     bufs: @mutable RecordFieldTestBufs
 )
