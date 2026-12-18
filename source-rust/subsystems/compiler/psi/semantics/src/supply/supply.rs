@@ -1,4 +1,9 @@
-//! Body services, domain issuance, logical providers, module analyses, packages, and provider candidates.
+// Supply-side semantic services shared across checking and native admission.
+// We group six concerns under one roof here: per-body service queries
+// (`body_services`), domain issuance (`domain_issuance`), fixed logical
+// provider selection (`logical_providers`), lazily shared per-module caches
+// (`module_analyses`), existential package verification (`packages`), and
+// declaration-level provider candidate matching (`provider_candidates`).
 
 pub mod body_services;
 pub(crate) mod domain_issuance;

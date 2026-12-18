@@ -1,4 +1,5 @@
-//! Two structurally distinct package subjects share one public declaration.
+// Tests for existential package openings, projections, stores, and opened
+// callbacks where structurally distinct subjects share one public declaration.
 mod copies;
 
 use super::*;

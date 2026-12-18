@@ -1,3 +1,6 @@
+// Unit tests for crash-gated `guaranteed_writes`, `cycle_wait_atomics`
+// isolation and post-wait async backing, and `MaskState` join/return precision.
+
 use super::*;
 use language_core::atomic::MemoryOrdering;
 use semantic_vocabulary::{

@@ -1,5 +1,6 @@
-//! Evaluate the integer that an atomic read-modify-write installs. Both
-//! execution and private-wait admission use the resident's declared width.
+// Evaluates the next integer installed by an atomic read-modify-write,
+// shared by Psi execution and private-wait admission.
+
 use crate::entry_values::TerminalScalarValue;
 use terminal_psi::AtomicReadModifyWrite;
 
@@ -21,6 +22,8 @@ pub fn atomic_read_modify_write(
     else {
         return None;
     };
+    // Address-typed integers have target-dependent width and are not valid
+    // arithmetic RMW operands in portable Psi.
     if scalar_type != operand_type || scalar_type.is_address() {
         return None;
     }

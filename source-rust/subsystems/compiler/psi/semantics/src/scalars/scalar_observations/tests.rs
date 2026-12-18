@@ -1,3 +1,5 @@
+// Tests for `scalar_observations`: catalog read equations, readable-crossing extent checks, alignment bounds on live vs. erased storage, and symbolic layout detection.
+
 use super::*;
 use terminal_psi::TerminalIdentityIndex;
 

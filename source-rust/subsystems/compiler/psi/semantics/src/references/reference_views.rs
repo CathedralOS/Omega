@@ -1,3 +1,6 @@
+// Checks reference and view-descriptor compatibility, reborrow access
+// ceilings, scalar view admission, and projection accessibility.
+
 use crate::descriptors::descriptor_results::descriptor_value_access_in;
 use crate::runtime_structural_path_tip;
 use semantic_vocabulary::IntegerSign;
@@ -418,6 +421,10 @@ pub fn reference_source_projection_accessible<'types>(
         return false;
     }
     let path = reference_source_storage_path(types.clone(), root, path);
+    // Track where the current storage region begins so we can distinguish a
+    // direct parameter view (at `region_start`, whose permission comes from
+    // `authority`) from a nested view field (past `region_start`, which has no
+    // outer parameter authority and defaults to shared-only when undeclared).
     let mut region_start = 0;
     for (position, segment) in path.iter().enumerate() {
         let prefix = &path[..position];
@@ -591,6 +598,9 @@ pub fn reference_storage_export_byte_width(
     if access == StructuralAccess::MutableBorrow {
         return Some(width);
     }
+    // A shared scalar reference may arrive backed by any compatible stored
+    // scalar codec. Only export a fixed byte width when every compatible
+    // stored scalar has the exact same byte footprint as `logical`.
     let same_width = |stored| {
         !reference_storage_view_is_compatible(stored, logical)
             || reference_storage_byte_width(stored) == Some(width)

@@ -1,3 +1,5 @@
+// Collects normal-return membership obligations across machines, declaration contracts, providers, and callable descriptors, and verifies normal-return contract refinement.
+
 use super::*;
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]

@@ -1,9 +1,22 @@
 #![forbid(unsafe_code)]
 
-//! Shared judgments over Terminal Psi. Source checking, native lowering and the
-//! interpreter use these rules for operation meaning, storage, calls and references.
-//! The operation catalog is in `operations.rs`. Descriptor result and lifetime
-//! queries share the dataflow engine under `descriptors/dataflow/`.
+// Shared semantic judgments over Terminal Psi, consumed by source checking,
+// native lowering, and the Psi interpreter so all three agree on operation
+// meaning, storage layout, call closures, proof obligations, and reference
+// lifetimes.
+//
+// We group the rules into domain subsystems (`access`, `descriptors`,
+// `execution`, `invocations`, `proofs`, `references`, `scalars`, `storage`,
+// `structural`, `supply`) and re-export their public queries here. The
+// operation catalog lives in `execution::operations`, while descriptor result
+// and lifetime queries share the dataflow engine under `descriptors/dataflow/`
+// and cache per-module analyses in `supply::module_analyses::ModuleAnalyses`.
+
+// This crate is strictly read-only analysis over already-formed Terminal Psi:
+// we never mutate IR, emit machine code, or issue the compiler's final
+// publication verdict (that belongs to the lowered-form checker in
+// `source-to-psi`). When a judgment needs target-specific ABI or object-file
+// lowering, it belongs in `psi-to-code`, not here.
 
 #[path = "access/access.rs"]
 pub(crate) mod access;

@@ -1,3 +1,6 @@
+// Resolves the scalar leaf type and optional scalar restriction at a projection path inside an
+// element view.
+
 use semantic_vocabulary::{ScalarType, StructuralTypeId};
 use terminal_psi::{StructuralPathSegment, StructuralTypeDeclaration, StructuralTypeShape};
 
@@ -5,8 +8,8 @@ use terminal_psi::StructuralFieldType;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ElementViewLeaf {
-    pub scalar_type: ScalarType,
-    pub restriction: Option<StructuralFieldType>,
+    pub scalar_type: ScalarType, // Underlying carrier scalar type of the selected leaf.
+    pub restriction: Option<StructuralFieldType>, // Bounded-integer or refined-scalar restriction, if declared.
 }
 pub(crate) fn element_view_leaf(
     types: &[StructuralTypeDeclaration],

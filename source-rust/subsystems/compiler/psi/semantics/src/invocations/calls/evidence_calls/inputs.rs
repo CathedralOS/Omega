@@ -1,3 +1,5 @@
+// Borrowed view types adapting a module's machines, call sites, and proof tables for runtime evidence validation in `evidence_calls`.
+
 use crate::descriptors::descriptor_lifetimes::DescriptorPosition;
 use crate::descriptors::descriptor_results::{DescriptorMachine, PayloadMembershipContract};
 use semantic_vocabulary::{BlockId, InvocationSite, MachineId, PlaceId, ScalarTerm, ValueId};
@@ -35,7 +37,7 @@ impl RuntimeEvidenceResult {
 
 pub(crate) struct RuntimeEvidenceOperation {
     pub site: InvocationSite,
-    pub position: DescriptorPosition,
+    pub position: DescriptorPosition, // `(block, op_index)` within the owning `RuntimeEvidenceBody`; `block.operations.len()` for `InvokeNoNormal` terminators.
     pub target: EvidenceCallableTarget,
     pub role: DirectCallRole,
     pub arguments: Vec<ValueId>,
@@ -71,8 +73,8 @@ pub(crate) struct RuntimeEvidenceBody {
     pub structural_parameters: Vec<StructuralParameterDeclaration>,
     pub outcome_specific_ensures: Vec<OutcomeSpecificEnsure>,
     pub calls: Vec<RuntimeEvidenceOperation>,
-    pub scalar_expressions: Vec<(ValueId, ScalarTerm)>,
-    pub payload_contracts: Vec<(PlaceId, PayloadMembershipContract)>,
+    pub scalar_expressions: Vec<(ValueId, ScalarTerm)>, // Populated only for machines that observe runtime evidence snapshots.
+    pub payload_contracts: Vec<(PlaceId, PayloadMembershipContract)>, // Populated only for machines that observe runtime evidence snapshots.
 }
 impl RuntimeEvidenceBody {
     pub fn operations(&self) -> impl Iterator<Item = &RuntimeEvidenceOperation> {

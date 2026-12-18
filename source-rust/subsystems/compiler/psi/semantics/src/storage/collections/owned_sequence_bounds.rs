@@ -1,3 +1,6 @@
+// Computes the maximum literal element count constructed for each owned
+// ElementView type across a caller-selected subset of machines.
+
 use semantic_vocabulary::StructuralTypeId;
 
 /// Bound owned sequences constructed by the included Terminal machines.
@@ -32,6 +35,8 @@ pub fn closed_owned_sequence_bounds(
             let (declaration, bound) = bounds
                 .get_mut(result.structural_type)
                 .ok_or("sequence construction has no structural declaration")?;
+            // Only owned ElementViews (`access: None`) allocate fresh sequence
+            // storage whose extent is bounded by literal array constructions.
             if matches!(
                 declaration.shape,
                 terminal_psi::StructuralTypeShape::ElementView { access: None, .. }

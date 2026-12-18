@@ -1,3 +1,6 @@
+// Unit tests for build-time crash-freedom admission, covering guard formation,
+// closed scalar/float/math evaluation, malformed summaries, and entry contexts.
+
 use super::*;
 use semantic_vocabulary::compiler_evaluation::{
     CompilerEvaluationDeclaration, CompilerEvaluationEffects, DeclarationCustody,

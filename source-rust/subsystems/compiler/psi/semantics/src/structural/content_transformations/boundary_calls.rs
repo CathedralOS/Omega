@@ -1,6 +1,7 @@
-//! Instantiate a callable boundary's authored law at its normal operation result.
-//! A composition describes this call. It never selects a provider or supplies a
-//! native binding, introduces a qualification, or proves the provider's body.
+// Support module for `content_transformations`: instantiates a callable
+// boundary's authored `ContentConservation` guarantees at each normal
+// `BoundaryCall` site and verifies caller-side `content_partition_compositions`
+// against the live claim frontier.
 
 use semantic_vocabulary::{
     BoundaryCompletion, ContentConservation, ContentPlaceVersion, ContentStructuralPlace,
@@ -145,13 +146,13 @@ pub(super) fn verify_compositions_in(
 
 struct Call<'a, 'm> {
     module: &'a TerminalModule,
-    analyses: Option<&'a crate::ModuleAnalyses<'m>>,
-    types: crate::descriptor_lifetimes::locations::IndexedOrSlice<'a>,
+    analyses: Option<&'a crate::ModuleAnalyses<'m>>, // Optional shared module analyses for reusing type/affine tables.
+    types: crate::descriptor_lifetimes::locations::IndexedOrSlice<'a>, // Type lookup over either indexed analyses or raw `structural_types`.
     caller: &'a TerminalMachine,
     declaration: &'a BoundaryMachineDeclaration,
     result: &'a StructuralOperationResult,
     arguments: &'a [StructuralArgument],
-    receipts: &'a [CompletionReceipt],
+    receipts: &'a [CompletionReceipt], // Consumed-claim receipts attached to this `BoundaryCall`.
 }
 
 impl Call<'_, '_> {

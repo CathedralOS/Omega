@@ -1,4 +1,6 @@
-//! Bind symbolic code inputs through actual invocations reached from entry.
+// Reachable-invocation fixed-point solver that binds formal callable inputs
+// across actual call sites reached from authoritative entry roots
+// (`callable_values` submodule).
 
 use std::collections::VecDeque;
 use std::hash::{BuildHasher, Hash};
@@ -8,8 +10,8 @@ use arena::BuildIndexHasher;
 use super::*;
 
 struct FlatQueryMap<K, V> {
-    slots: Vec<Option<(K, V)>>,
-    occupied_slots: Vec<u32>,
+    slots: Vec<Option<(K, V)>>, // Power-of-two open-addressed table; rehashed at 70% load.
+    occupied_slots: Vec<u32>, // Tracks filled slot indices so `clear()` is O(len) instead of O(capacity).
     len: usize,
 }
 
@@ -168,9 +170,9 @@ struct FormalInputEntry {
     input: CallableFormalInput,
     hash: u64,
     value: CallableValuePossibilities,
-    dependent_site_head: u32,
-    dependent_input_head: u32,
-    in_dirty_queue: bool,
+    dependent_site_head: u32, // Head in `ReachedSolver::dependent_site_nodes`, or `NO_INCOMING_EDGE`.
+    dependent_input_head: u32, // Head in `ReachedSolver::dependent_input_nodes`, or `NO_INCOMING_EDGE`.
+    in_dirty_queue: bool,      // Prevents duplicate pushes onto `ReachedSolver::dirty_inputs`.
 }
 
 const EMPTY_FORMAL_INPUT_SLOT: u32 = u32::MAX;
@@ -979,6 +981,9 @@ pub fn reachable_callable_invocations_with_roots<'p>(
         {
             continue;
         }
+        // Once all worklists quiesce, any formal input still at bottom has no
+        // grounded descriptor (e.g., an ungrounded recursive cycle). Promote it
+        // to its contract ceiling and re-drain so dependent sites see it.
         let mut promoted_bottom = false;
         for formal_input_id in 0..solver.inputs.entries.len() {
             if solver.inputs.entries[formal_input_id].value.is_bottom() {

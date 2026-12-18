@@ -1,3 +1,5 @@
+// Type validation, `ValueTypes` lookup, and denotation/result-equation construction for goal-free scalar leaf operations.
+
 use crate::operations::OperationSemanticTag;
 use crate::{
     GoalFreeScalarLeafSchema, OperationSemanticError, ScalarLeafDenotation, ScalarLeafFactShape,
@@ -23,8 +25,8 @@ impl ValueTypes for arena::IdTable<ValueId, ScalarType> {
 /// dense: indexed in O(1) when densely 1-based, otherwise searched by
 /// binary search.
 pub struct SortedValueTypes {
-    rows: Vec<(ValueId, ScalarType)>,
-    dense: bool,
+    rows: Vec<(ValueId, ScalarType)>, // Strictly ascending by `ValueId` with no duplicate IDs.
+    dense: bool, // True iff row `i` has `ValueId == i + 1`, enabling direct O(1) indexing.
 }
 
 impl SortedValueTypes {
@@ -226,6 +228,8 @@ fn validate_operand_shape(
             let left_type = type_of(left)?;
             let right_type = type_of(right)?;
             let valid = if result_type == ScalarType::Boolean {
+                // Integer comparisons admit mixed fixed widths, but address-typed integers
+                // may only be compared against an identical address type.
                 matches!((left_type, right_type),
                     (ScalarType::Integer(left), ScalarType::Integer(right))
                         if left == right || (!left.is_address() && !right.is_address()))

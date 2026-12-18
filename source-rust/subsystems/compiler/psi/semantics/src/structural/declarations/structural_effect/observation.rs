@@ -1,3 +1,6 @@
+// Defines `StructuralEffectObservation` and lowers each validated structural-effect operation into
+// its concrete semantic observation.
+
 use super::*;
 use terminal_psi::StructuralArgument;
 
@@ -1017,6 +1020,7 @@ pub fn structural_effect_leaf_observation(
     Ok(Some(observation))
 }
 
+// Compares two descriptor coordinates while ignoring per-use obligation metadata on runtime indices.
 pub fn same_descriptor_coordinate(
     left: &terminal_psi::StructuralArgument,
     right: &terminal_psi::StructuralArgument,

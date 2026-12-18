@@ -1,5 +1,5 @@
-//! Each possible slice carries its own backing allocation and half-open window.
-//! A length check or projection must hold for every slice reaching the join.
+// Tracks slice view descriptors (`Views`) as one or more branch-guarded
+// `(backing, range)` windows so length queries and indexing stay tied to the backing allocation.
 
 use super::conditions::{BranchConditions, Witness};
 use super::contents::{Resident, Stored};
@@ -11,8 +11,8 @@ use std::{ops::Range, rc::Rc};
 
 #[derive(Clone, PartialEq, Eq)]
 pub(in super::super) struct Window {
-    backing: Location,
-    range: Range<u64>,
+    backing: Location, // Underlying array allocation this slice borrows from.
+    range: Range<u64>, // Half-open `[start, end)` element window within `backing`.
 }
 
 #[derive(Clone)]
@@ -164,6 +164,8 @@ impl Views {
                         })
                     })
                     .collect::<Option<_>>()?,
+                // Sub-slicing produces a derived descriptor whose length is no
+                // longer tied to the parent join's `length_identity`.
                 length_identity: None,
             },
         })

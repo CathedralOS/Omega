@@ -1,3 +1,6 @@
+// Tracks byte-sequence predicate sets across parameters, literals, subslices,
+// concatenations, and calls, and provides per-machine scalar constant folding.
+
 use crate::runtime_structural_path_tip;
 use semantic_vocabulary::StructuralTypeId;
 use semantic_vocabulary::{BlockId, PlaceId, StructuralPlaceKind};
@@ -1295,8 +1298,8 @@ enum ScalarConstantState {
 /// Arithmetic stays with the existing typed evaluator; cycles and unavailable
 /// inputs supply no constant.
 pub struct ScalarConstants {
-    values: Vec<(semantic_vocabulary::ValueId, ScalarConstantState)>,
-    valid: bool,
+    values: Vec<(semantic_vocabulary::ValueId, ScalarConstantState)>, // Sorted by strictly increasing `ValueId`; populated only with this owner's declared IDs.
+    valid: bool, // False if duplicate or out-of-order IDs were registered; causes all queries to fail closed with `None`.
 }
 
 impl Default for ScalarConstants {
@@ -1419,6 +1422,9 @@ impl ScalarConstants {
         // definition, in the same stack order as its marker in pending.
         let mut pending = Vec::new();
         let mut active = Vec::<(usize, ScalarConstantOrigin)>::new();
+        // Cap traversal at 8191 steps (8192 total including the root) so
+        // adversarial or deep expression DAGs fail closed instead of blowing
+        // the checker's time budget.
         let mut remaining = 8191usize;
         pending.push(Step::Complete);
         let root_fits = match &root_definition {
@@ -1629,26 +1635,26 @@ pub fn scalar_operation_literal(
 
 pub struct MachineScalarIndex<'machine> {
     machine: &'machine terminal_psi::TerminalMachine,
-    dominators: std::cell::OnceCell<Option<crate::control_graph::DominatorTree>>,
+    dominators: std::cell::OnceCell<Option<crate::control_graph::DominatorTree>>, // Lazily built only when `scalar_type_at_block_end` crosses blocks.
     definitions: Vec<(
         semantic_vocabulary::ValueId,
         &'machine terminal_psi::Block,
         usize,
-    )>,
+    )>, // Sorted by `ValueId`; retains duplicates so `scalar_definition` can reject multiply-defined values.
     parameters: Vec<(
         semantic_vocabulary::ValueId,
         semantic_vocabulary::BlockId,
         usize,
         semantic_vocabulary::ScalarType,
-    )>,
-    constants: std::cell::OnceCell<std::cell::RefCell<ScalarConstants>>,
+    )>, // Sorted by `ValueId`; combines block parameters and machine entry parameters.
+    constants: std::cell::OnceCell<std::cell::RefCell<ScalarConstants>>, // Lazily memoized constant evaluator over `definitions` and `parameters`.
     incoming: std::cell::OnceCell<
         Vec<(
             semantic_vocabulary::BlockId,
             &'machine terminal_psi::Block,
             Option<&'machine [semantic_vocabulary::ValueId]>,
         )>,
-    >,
+    >, // Lazily sorted table of forwarded scalar arguments indexed by target `BlockId`.
 }
 
 impl<'machine> MachineScalarIndex<'machine> {

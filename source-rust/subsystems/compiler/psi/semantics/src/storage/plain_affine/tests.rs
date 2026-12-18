@@ -1,3 +1,6 @@
+// Unit tests for plain_affine ownership walks, reconvergence equalization,
+// claim transport, and cleanup schedule verification.
+
 use super::*;
 use semantic_vocabulary::{StructuralFieldId, StructuralPlaceKind};
 

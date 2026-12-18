@@ -1,5 +1,6 @@
-//! A single comparison can report a mismatch, commit the proposal, or match
-//! without committing. Each case constrains both the payload and the resident.
+// Evaluate single-step `CompareExchangeOnce` outcomes by partitioning possible
+// resident values into matched/mismatched sets and recording case-specific
+// post-states.
 
 use super::activation::Bindings;
 use super::operands;
@@ -104,9 +105,9 @@ pub(super) fn evaluate(
 /// All alternatives of one instruction share an observation identity. Join the
 /// payloads and case-specific effects before the caller receives that identity.
 struct Attempt {
-    result: Stored,
-    resident: Stored,
-    effects: Vec<(StructuralCaseId, Stored)>,
+    result: Stored,                           // Joined sum value returned by the attempt.
+    resident: Stored, // Joined post-attempt cell value across all feasible outcomes.
+    effects: Vec<(StructuralCaseId, Stored)>, // Per-outcome-case resident value applied when that case is dispatched.
 }
 
 impl Attempt {

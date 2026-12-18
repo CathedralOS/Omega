@@ -1,3 +1,6 @@
+// Builds and checks scalar field range/refinement requirements, literal
+// admission, zero-initialization eligibility, and field-type entailment.
+
 use proof_admission::check_predicate_denotations_with_value_equalities;
 use semantic_vocabulary::{Proposition, PropositionContext, ScalarTerm, ScalarType, ValueId};
 use terminal_psi::StructuralFieldType;
@@ -49,6 +52,8 @@ fn integer_range_requirement(
     };
     let lower = Proposition::LessOrEqual(endpoint(bounds.minimum()), subject.clone());
     let upper = Proposition::LessOrEqual(subject, endpoint(bounds.maximum()));
+    // Keep conjuncts in canonical `Ord` order so structural proposition
+    // comparisons match without re-sorting.
     let clauses = if lower <= upper {
         vec![lower, upper]
     } else {
@@ -94,6 +99,7 @@ pub(crate) fn scalar_field_accepts_zero(field_type: &StructuralFieldType) -> boo
     let Some(carrier) = field_type.scalar_type() else {
         return false;
     };
+    // Callable function handles have no valid zero value.
     if matches!(carrier, ScalarType::Callable(_)) {
         return false;
     }

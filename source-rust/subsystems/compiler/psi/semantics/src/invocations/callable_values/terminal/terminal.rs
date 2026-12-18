@@ -1,3 +1,26 @@
+// Projects lowered `TerminalModule` operations, terminators, and cleanup
+// rosters into `CallableValueProgram` / `CallableValueRows` and computes
+// boundary-call reach.
+//
+// `project_callable_values` starts from the module's reference descriptor
+// graph, narrows conservative package-call write footprints via
+// `local_call_writes::refine_package_writes`, and then projects each machine
+// (in parallel when `worker_budget` permits) into a `CallableValueBody` holding
+// its SSA definitions, call invocations, cleanup calls, package sites, and
+// unexposed exclusive inputs. `boundary_call_reach` and `boundary_call_reach_in`
+// run `reachable_callable_invocations` over that projection to report the exact
+// reached machines and boundary demands under a set of provider bindings.
+//
+// `CallableValuePreparationError` preserves structured `DescriptorGraphError`
+// coordinates so callers can classify a missing boundary at the exact failed
+// `(block, index)` operation without searching by a possibly duplicate
+// `OperationId`.
+
+// This module adapts already-lowered `TerminalPsi` into the shared
+// `callable_values` representation and reports boundary demand. It does not
+// admit provider selections or check callable contract refinement (those live
+// in `callable_envelopes` and build admission).
+
 use super::*;
 use terminal_psi::{OperationKind as O, TerminalModule, Terminator};
 
@@ -46,8 +69,8 @@ fn check_declared_implementations(
 /// A directly invoked selected body can be reached without its boundary ID.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ReachedBoundaryCalls {
-    pub boundaries: Vec<BoundaryMachineId>,
-    pub reached_machines: Vec<MachineId>,
+    pub boundaries: Vec<BoundaryMachineId>, // Sorted deduplicated boundary requirements reached from entry.
+    pub reached_machines: Vec<MachineId>, // Sorted machine bodies reached from entry (including bound providers).
 }
 
 /// Find actual boundary invocations from an entry, including selected code,

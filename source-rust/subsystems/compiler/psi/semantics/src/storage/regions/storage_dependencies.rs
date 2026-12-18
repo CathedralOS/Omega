@@ -1,3 +1,6 @@
+// Collect structural type and array-extent dependencies reachable from
+// `StructuralStorageUse` operands and inline fields.
+
 use crate::StructuralDeclarations;
 use crate::canonical_storage_dependencies;
 use crate::descriptors::descriptor_results::FlatIdMap;
@@ -118,6 +121,8 @@ pub fn inline_storage_extent_dependencies<'a>(
     // Repeated roots and fields never occupy a second pending slot.
     let rows = declarations.declarations_by_id();
     let enqueue = |pending: &mut SlotWorklist, id: StructuralTypeId| -> Result<(), String> {
+        // Most producers assign dense 1-based IDs, so check `id - 1` in O(1)
+        // before falling back to binary search for sparse IDs.
         let slot = usize::try_from(id.get() - 1)
             .ok()
             .filter(|&slot| rows.get(slot).is_some_and(|row| row.0 == id))
@@ -209,6 +214,8 @@ pub fn storage_operand_dependencies<'a>(
                 .lookup_declaration(carrier)
                 .map(|row| &row.shape)
             {
+                // `ObservedField` projects through a reference carrier onto its
+                // referent, so we walk the canonical path from the referent type.
                 Some(terminal_psi::StructuralTypeShape::Reference { referent, .. }) => *referent,
                 _ => carrier,
             };

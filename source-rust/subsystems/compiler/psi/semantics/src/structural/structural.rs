@@ -1,7 +1,23 @@
-/*
-Semantic judgments for owned structural values, structural type layouts, primitive places, static
-paths, and affine cleanup obligations.
-*/
+// Target-neutral structural semantics for `psi-semantics`. We group the
+// structural judgments into four areas:
+// - `declarations/`: structural type/claim/effect declarations, structural
+//   domain qualifications and operation permissions, and capture-avoiding
+//   clause/place substitution (`substitution/`).
+// - `ownership/`: linear claim accounting (`owned_structure/`), nominal cleanup
+//   selection/termination/decomposition (`nominal_cleanup/`), partial-affine
+//   move residuals (`partial_affine`), and shared-borrow interior mutation
+//   classification (`shared_mutation`).
+// - `projections/`: runtime and canonical storage path walkers
+//   (`primitive_place`, `record_field`, `static_path`, `structural_window`).
+// - Direct storage/value judgments: atomic cells (`atomic_cell`), inline field
+//   carriers (`inline_carriers`), store discardability (`structural_store`),
+//   zero-initialized storage shapes (`zeroed_structural`), decoded record
+//   requirements (`decoded_record`), and content conservation transforms
+//   (`content_transformations/`).
+
+// Scope boundary: everything here operates on target-neutral `TerminalPsi`
+// declarations and paths. Physical byte offsets, ABI packing, and code
+// generation live downstream in `psi-to-code`.
 
 pub(crate) mod atomic_cell;
 pub mod decoded_record;

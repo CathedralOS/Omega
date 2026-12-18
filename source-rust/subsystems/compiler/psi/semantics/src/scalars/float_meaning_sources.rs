@@ -1,7 +1,4 @@
-//! Bind a meaning template to the caller's actual scalar producers. A bodyless
-//! declaration has no machine owner here. The caller prepares this index once;
-//! every projection then reuses exact parameter, block, operation or call
-//! membership rather than guessing a source class from a numeric ID.
+// Maps each SSA float `ValueId` in a machine to its exact `FloatMeaningSource` producer class (machine parameter, block parameter, call result, or operation result) for meaning projection and validation.
 
 use semantic_vocabulary::{ScalarTerm, ScalarType, ValueId};
 use terminal_psi::{
@@ -10,7 +7,7 @@ use terminal_psi::{
 };
 
 pub struct Sources {
-    values: Vec<(ValueId, FloatMeaningSource)>,
+    values: Vec<(ValueId, FloatMeaningSource)>, // Strictly ascending by `ValueId` with no duplicates.
 }
 
 impl Sources {
@@ -124,6 +121,8 @@ impl Sources {
         if last_index <= 1 {
             return None;
         }
+        // Probe direct 1-based and first-relative slots before falling back to binary search;
+        // dense SSA value tables hit in O(1) without touching the rest of the slice.
         if let Some(slot) = id
             .get()
             .checked_sub(1)

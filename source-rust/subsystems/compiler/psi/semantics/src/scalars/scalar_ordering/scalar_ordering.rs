@@ -1,3 +1,27 @@
+// Acyclic forward dataflow analysis (`ScalarOrdering`) over `u64` index
+// ordering relations, boolean comparison witnesses, literals, and simple
+// storage-slot constants.
+//
+// `ScalarOrdering::with_contracts` runs a topological worklist (Kahn's algorithm
+// over reachable steps) starting from `entry` with parameter types and entry
+// `requires` relations. Each step updates its `State` (killing redefined values,
+// recording comparisons/negations/literals and single-place storage constants,
+// and assuming normal-return guarantees), then propagates across outgoing edges
+// (applying branch conditions and block-parameter aliases) and intersects
+// predecessor states at joins.
+//
+// To recover a unique `u64` value in `State::known_unsigned`, we run one forward
+// BFS from the value to find the least reachable constant `min_upper` and one
+// reverse BFS to find the greatest constant `max_lower` reaching the value. A
+// value is uniquely determined iff exactly one candidate constant lies in
+// `[min_upper, max_lower]`; contradictory bounds (`max_lower > min_upper` with
+// multiple candidates, or `max_lower < min_upper`) fail closed to `None`.
+//
+// Scope boundary: this analysis only tracks `u64` ordering and constant
+// equality over acyclic control flow (steps in cycles never reach `remaining ==
+// 0` and remain `None`). General arithmetic and loop invariants belong to the
+// lowered-form checker.
+
 use semantic_vocabulary::{
     BlockId, IntegerSign, IntegerType, PlaceId, Proposition, ScalarType, ValueId,
 };
@@ -82,7 +106,7 @@ const EMPTY_VISITED_TERM_SLOT: u32 = u32::MAX;
 #[derive(Default)]
 struct VisitedTermSet {
     entries: Vec<Term>,
-    slots: Option<Box<[u32]>>,
+    slots: Option<Box<[u32]>>, // Inline linear scan up to `VISITED_TERM_INLINE_LIMIT`; open-addressed table above it.
 }
 
 impl VisitedTermSet {
@@ -184,11 +208,11 @@ impl Relation {
 
 #[derive(Clone, Default, PartialEq, Eq)]
 struct State {
-    relations: Vec<Relation>,
-    comparisons: Vec<(ValueId, Relation)>,
-    types: Vec<(ValueId, ScalarType)>,
-    literals: Vec<(ValueId, u128)>,
-    storage: Vec<(PlaceId, Option<u64>)>,
+    relations: Vec<Relation>, // Sorted, deduplicated `left <= right` (or `<` when `strict`) edges.
+    comparisons: Vec<(ValueId, Relation)>, // Sorted map from boolean SSA result to the relation it witnesses.
+    types: Vec<(ValueId, ScalarType)>,     // Sorted `(ValueId, ScalarType)` table of live values.
+    literals: Vec<(ValueId, u128)>, // Sorted `(ValueId, u128)` table of known `u64`-ranged unsigned literals.
+    storage: Vec<(PlaceId, Option<u64>)>, // Sorted by `PlaceId`; `None` marks a tracked place whose value is unknown.
 }
 
 impl State {
@@ -666,7 +690,7 @@ fn sort_dedup_if_needed<T: Ord>(items: &mut Vec<T>) {
 
 pub struct ScalarOrdering {
     steps: Vec<Step>,
-    states: Vec<Option<State>>,
+    states: Vec<Option<State>>, // Entry state for each step; `None` for unreachable, cyclic, or malformed graphs.
 }
 
 impl ScalarOrdering {

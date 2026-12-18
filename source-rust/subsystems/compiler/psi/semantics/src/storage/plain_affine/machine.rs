@@ -1,3 +1,6 @@
+// Module-aware entry facade (`MachineAffine`) and cleanup-schedule verifier
+// that share descriptor graphs, call fences, and type permissions across walks.
+
 use super::*;
 
 /// Whether the module's type permissions keep every nested ownership

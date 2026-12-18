@@ -1,9 +1,11 @@
-//! A closed callback can write through its arguments, but cannot address the
-//! inline fields of an exclusive caller input whose address it never received.
+// Tracks exclusive `MutableBorrow` entry parameters whose address has not been
+// exposed before a closed callback, so inline fields survive the call's
+// conservative invalidation (`callable_values` submodule).
+
 use super::*;
 
 #[derive(Default)]
-pub struct UnexposedCallInputs(Vec<(DescriptorPosition, PlaceId)>);
+pub struct UnexposedCallInputs(Vec<(DescriptorPosition, PlaceId)>); // Sorted unique `(call_site, unexposed_param_place)` pairs.
 
 impl UnexposedCallInputs {
     pub(super) fn preserves(&self, at: DescriptorPosition, field: &DescriptorLocation) -> bool {

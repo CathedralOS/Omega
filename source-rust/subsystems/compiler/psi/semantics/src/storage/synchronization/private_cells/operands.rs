@@ -1,6 +1,6 @@
-//! Private atomic operations and waits read a single value per operand on each
-//! execution. Evaluate branch-selected operands with the storage and other
-//! operands that can coexist on that path, then join the returning writes.
+// Splits branch-selected scalar operands across their feasible witness paths
+// when evaluating private atomic updates or waits, then joins the resulting storage.
+
 use super::activation::Bindings;
 use super::storage::{Arrivals, Location, Storage, Stored};
 use crate::synchronization::progress::{ProgressFailure, ScalarFact};
@@ -140,6 +140,8 @@ fn evaluate<T>(
                 Err(cause) => return Err(cause),
             }
             if blocked && returned.is_some() {
+                // One witness path deadlocks while another succeeds, so the wait
+                // is neither universally deadlocked nor proved to make progress.
                 return Err(ProgressFailure::Unproved);
             }
         }

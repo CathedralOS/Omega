@@ -1,3 +1,6 @@
+// Unit tests for `complete_claims`: sparse claim rosters, duplicate-claim
+// frontier refusal, and single-read sum-tag checks on components.
+
 use super::*;
 use terminal_psi::{
     BindingRelevance, StructuralFieldType, StructuralMultiplicity, StructuralRecordStorage,

@@ -1,6 +1,6 @@
-//! Follow a borrowed address back to callers that had to supply that address.
-//! A scalar can be forwarded, compared or discarded after its owner returns.
-//! Only the operation that forms a borrow imposes a live-storage requirement.
+// Walks callers backwards from a necessary borrow block to detect when a
+// scalar parameter can only receive an expired-storage address.
+
 use super::{NativeAddressOrigin, address_origin};
 use arena::IdTable;
 use semantic_vocabulary::{BlockId, InvocationSite, MachineId, ValueId};

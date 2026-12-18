@@ -1,3 +1,26 @@
+// Anchor for `content_transformations::ancestry`: authenticates content-claim
+// lineage from consumed inputs back to their entry roots across
+// `TransformContent` operations, direct calls, boundary calls, block-parameter
+// arrivals (`arrivals.rs`), and nominal retirements (`retirement.rs`).
+//
+// How it works: `validate_frontier` replays `lineage_roots` through `ancestry`
+// steps using `LiveClaimFrontier` to ensure each step replaces a complete
+// known parent roster and lands on the exact consumed inputs. `validate_producers`
+// checks that every producer dominates the consuming operation and matches its
+// actual `TransformContent` or call/retirement origins. `local_roots` walks
+// backwards to entry claims, memoizing `(MachineId, ClaimId, projection)`
+// results in `OriginTraversal` under a 65,536-visit work budget and 128-frame
+// depth cap to keep cyclic or adversarial artifacts bounded.
+
+// Scope boundary: boundary calls only relate an output claim to an input claim
+// for compiler run/access primitives or declared unchanged-projection equations
+// (`boundary_calls::compositions_with`); opaque or ungrounded calls fail closed
+// rather than inferring conservation.
+
+// Submodules: `arrivals.rs` traces block-entry claims across CFG predecessors,
+// `retirement.rs` verifies nominal retirement of unreturned inputs, and inline
+// `traversal_table_tests` cover the inline-16-to-open-addressed `TraversalTable`.
+
 use semantic_vocabulary::{
     ClaimId, ContentProjectionIdentity, ContentTerm, MachineId, OperationId,
 };
@@ -16,8 +39,8 @@ const EMPTY_SLOT: u32 = u32::MAX;
 
 /// Flat inline-16-to-open-addressed table for ancestry & retirement traversals.
 pub(super) struct TraversalTable<K, V> {
-    entries: Vec<(K, V)>,
-    slots: Option<Box<[u32]>>,
+    entries: Vec<(K, V)>, // Insertion-ordered (key, value) pairs; scanned linearly while <= 16 entries.
+    slots: Option<Box<[u32]>>, // Power-of-two linear-probing index into `entries` once > 16 entries; EMPTY_SLOT = u32::MAX.
 }
 
 impl<K, V> Default for TraversalTable<K, V> {
@@ -106,8 +129,8 @@ impl<K: Copy + Eq + std::hash::Hash, V> TraversalTable<K, V> {
 
 /// Live-claim frontier set backed by `TraversalTable` (inline-16 to open-addressed).
 struct LiveClaimFrontier {
-    states: TraversalTable<ClaimId, bool>,
-    live_count: usize,
+    states: TraversalTable<ClaimId, bool>, // Maps each seen ClaimId to whether it is currently live in the frontier.
+    live_count: usize, // Exact count of entries in `states` whose value is `true`.
 }
 
 impl LiveClaimFrontier {
@@ -153,15 +176,15 @@ impl LiveClaimFrontier {
 /// `'a` borrows the bundle whose affine walks check each callee's claims;
 /// `'m` is that bundle's module.
 pub(crate) struct OriginTraversal<'a, 'm> {
-    forwarding: bool,
+    forwarding: bool, // True when checking unchanged-content forwarding rather than arbitrary transformations.
     /// A bundle over the traversed module, so each callee's claim walk reuses
     /// its shared descriptor rows (`forwarding::validate_claims`).
     analyses: Option<&'a crate::module_analyses::ModuleAnalyses<'m>>,
-    active: Vec<OriginKey>,
-    completed: TraversalTable<OriginKey, Vec<ClaimId>>,
-    remaining: usize,
-    retirement_active: Vec<(MachineId, ClaimId)>,
-    retired: TraversalTable<(MachineId, ClaimId), bool>,
+    active: Vec<OriginKey>, // DFS recursion stack for cycle detection (capped at 128).
+    completed: TraversalTable<OriginKey, Vec<ClaimId>>, // Memoized canonical root rosters per `(machine, claim, projection)`.
+    remaining: usize, // Shared visit budget across all ancestry/arrival/retirement walks (starts at 65_536).
+    retirement_active: Vec<(MachineId, ClaimId)>, // Active stack for nominal-retirement cycle detection (capped at 128).
+    retired: TraversalTable<(MachineId, ClaimId), bool>, // Memoized retirement verdicts per `(machine, entry_claim)`.
 }
 
 impl<'a, 'm> OriginTraversal<'a, 'm> {

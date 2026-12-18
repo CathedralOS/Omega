@@ -1,7 +1,13 @@
-/*
-Semantic judgments for activation storage, arrival storage, borrowed storage projections, and
-storage dependency tracking across `TerminalMachine` blocks.
-*/
+// Semantic judgments for activation storage, arrival storage, borrowed storage
+// projections, collection backing, plain-affine ownership, and synchronization
+// progress across `TerminalMachine` blocks.
+//
+// Each concern lives in its own submodule grouped by domain: `activation/`
+// tracks stack and call-boundary storage custody; `regions/` tracks borrowed
+// projections, native borrows, and storage dependencies; `collections/` tracks
+// sequence backing and element representations; `plain_affine/` tracks plain
+// affine cleanup; and `synchronization/` checks lock order, spin waits,
+// interrupt preemption, and private-cell progress.
 
 #[path = "regions/native_borrows/native_borrows.rs"]
 pub mod native_borrows;

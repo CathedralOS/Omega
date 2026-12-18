@@ -1,5 +1,5 @@
-//! Reconstruct the selected case of an ordinary, local sum from previously
-//! observed scalars. Only whole-value copies and moves preserve this fact.
+// Reconstructs local sum values (`CaseValue`) and single-attempt CAS outcomes
+// from observed scalars so retry-loop tracing can resolve `StructuralCase` branches.
 
 use super::{Attempt, CellUpdate, Facts, Trace, Word, bind};
 use semantic_vocabulary::{PlaceId, StructuralCaseId, StructuralFieldId, ValueId};
@@ -10,8 +10,8 @@ use terminal_psi::{
 
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct CaseValue {
-    case: StructuralCaseId,
-    fields: Vec<(StructuralFieldId, Word)>,
+    case: StructuralCaseId,                 // Active sum variant tag.
+    fields: Vec<(StructuralFieldId, Word)>, // Scalar payload words tracked for this variant.
 }
 
 impl CaseValue {

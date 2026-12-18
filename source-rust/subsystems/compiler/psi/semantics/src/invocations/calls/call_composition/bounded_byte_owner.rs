@@ -1,3 +1,5 @@
+// Checks when a borrowed `BoundedOwned` byte sequence or projected field matches a callee's expected capacity and byte predicates.
+
 use crate::descriptor_lifetimes::StructuralTypeIndex;
 use terminal_psi::{
     ByteSequenceCarrier, StructuralAccess, StructuralArgument, StructuralMultiplicity,
@@ -91,6 +93,9 @@ pub(crate) fn bounded_byte_owner_capacity_in<'type_declaration, 'domain>(
         Some(predicates) => predicates,
         None => crate::byte_parameter_predicates_in(domains, actual)?,
     };
+    // Shared borrows are covariant in byte predicates (caller may offer stronger
+    // facts than callee requires); mutable borrows require equivalence so the
+    // callee cannot write bytes that violate the caller's stronger predicates.
     if !predicates.implies(required)
         || (argument.access != StructuralAccess::SharedBorrow && !required.implies(predicates))
     {

@@ -1,5 +1,4 @@
-//! Values a receiver supplies at a Psi entry. Host addresses carry their
-//! provenance, and structural inputs retain their exact path and qualifications.
+// Scalar and structural value representations supplied by a receiver at a Psi entry, preserving host-address provenance, wide integers, and path qualifications.
 
 use semantic_vocabulary::{
     IeeeFloatFormat, IeeeFloatValue, IntegerType, IntegerValue, ScalarType, StructuralDomainId,
@@ -157,9 +156,9 @@ impl TerminalScalarValue {
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
 pub struct TerminalStructuralValue {
-    pub opaque_identity: u64,
+    pub opaque_identity: u64, // Receiver-supplied identity distinguishing distinct structural roots.
     pub structural_type: StructuralTypeId,
-    pub qualifications: Vec<StructuralDomainId>,
+    pub qualifications: Vec<StructuralDomainId>, // Kept sorted and deduplicated by `absorb_qualifications`.
     pub projected_qualifications: Vec<terminal_psi::StructuralPathQualification>,
     pub path: Vec<StructuralPathSegment>,
 }

@@ -1,5 +1,4 @@
-//! An input membership travels with one argument. The declaration's formal
-//! selects the argument, while the call site's path selects the original storage.
+// Binds required input memberships and termination premises to actual call arguments (including bounded fixed-array runtime-index expansion) and checks input contract refinement.
 
 use super::*;
 use terminal_psi::{
@@ -9,8 +8,8 @@ use terminal_psi::{
 #[derive(Clone, Copy)]
 pub(super) struct Arguments<'a> {
     pub machine: &'a TerminalMachine,
-    pub values: &'a [ValueId],
-    pub places: &'a [StructuralArgument],
+    pub values: &'a [ValueId], // Actual scalar arguments in formal order.
+    pub places: &'a [StructuralArgument], // Actual structural arguments in formal order.
 }
 
 pub(super) fn of_boundary(
@@ -320,7 +319,7 @@ pub(super) struct Formals<'a> {
     pub values: &'a [ValueDeclaration],
     pub places: &'a [StructuralParameterDeclaration],
     pub rows: &'a [RuntimeDomainMembership],
-    pub scalar_domains: &'a [terminal_psi::ScalarDomainRequirement],
+    pub scalar_domains: &'a [terminal_psi::ScalarDomainRequirement], // Extra boundary-level scalar domain requirements, indexed by scalar parameter ordinal.
 }
 
 impl<'a> From<&'a MachineContract> for Formals<'a> {

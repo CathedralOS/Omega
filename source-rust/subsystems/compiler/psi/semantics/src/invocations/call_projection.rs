@@ -1,4 +1,21 @@
-//! Translate field coordinates between two already-matched argument types.
+// Translates structural field and case coordinates across two distinct
+// instantiations of the same nominal declaration at a call boundary.
+//
+// Two monomorphized or package-opened instantiations of the same declaration
+// can carry different local `StructuralFieldId` and `StructuralCaseId` values.
+// `walk` steps through `source` and `destination` in lockstep, matching fields
+// and sum cases by `declaration_identity` (and binding relevance for fields),
+// checking borrow/view access compatibility on `Reference`, `ElementView`, and
+// `ByteSequence` steps, and short-circuiting with a direct slice copy as soon
+// as both sides reach the same `StructuralTypeId`. `translate` handles
+// canonical structural paths; `translate_read` extends the same walk to
+// contract scalar reads with runtime indices and terminal extent/alignment
+// observations.
+
+// This module assumes the caller has already verified that the actual argument
+// matches the formal parameter type. It translates coordinates and checks
+// per-step compatibility only; it does not check runtime index bounds or prove
+// contract obligations.
 
 use semantic_vocabulary::{CanonicalStructuralPathSegment, ScalarReadProjection, StructuralTypeId};
 use terminal_psi::{StructuralAccess, StructuralTypeDeclaration, StructuralTypeShape};
@@ -128,6 +145,9 @@ fn walk<T: Clone>(
     };
 
     let mut translated = Vec::with_capacity(path.len());
+    // When a `Case` step enters a sum variant, `payload` holds that variant's
+    // `(left_fields, right_fields)` until the immediately following `Field`
+    // step consumes them.
     let mut payload = None;
     for (position, item) in path.iter().enumerate() {
         if source == destination && payload.is_none() {

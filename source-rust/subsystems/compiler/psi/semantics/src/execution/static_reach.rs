@@ -1,5 +1,27 @@
-//! Compose service reach from checked calls and exact static substitutions.
-//! An open callback contributes a projection, never an empty service row.
+// Static service-reach and operational-effect derivation over checked calls
+// and exact callback substitutions.
+//
+// Each machine's `StaticReachSummary` tracks concrete `ServiceId`s plus open
+// callback-parameter projections (`StaticReachTerm`) alongside five boolean
+// operational axes (`[may_suspend, may_block, may_trap, may_abort, may_diverge]`,
+// each as a `StaticOperationalTerm`). `derive` validates strict ordering of
+// machines, static parameters, and call-site applications, builds a flat CSR
+// caller graph (`pred_offsets` / `pred_callers`), and runs a worklist fixed
+// point that substitutes concrete callback actuals into callee summaries.
+//
+// We run propagation in two passes: first from body-derived contributions
+// alone so wrappers that forward a callback binder retain their symbolic binder
+// dependency, then a second pass seeded with machines that authored a
+// conservative ceiling (`suspends`, `blocks`, `crashes Cause`) without any
+// binder dependency so those ceilings publish `true` and propagate to callers.
+// `template_commitment` hashes the normalized portable interface (service
+// identities, invocations, projections, operational terms, and write-frame
+// dependencies) without allocation-local machine IDs.
+
+// This module derives and substitutes static reach over already-lowered calls
+// and static callback bindings. It does not check callback contract refinement
+// (the caller verifies refinement separately) or resolve dynamic runtime
+// `CallMachine` targets (those live in `callable_values`).
 
 use crate::body_services::union_sorted_services;
 use semantic_vocabulary::{CrashCause, InvocationSite, MachineId, ServiceId, Termination};
@@ -20,7 +42,7 @@ type Result<T> = std::result::Result<T, &'static str>;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DerivationError {
     pub reason: &'static str,
-    pub call: Option<CallContext>,
+    pub call: Option<CallContext>, // Populated when an abstract callback call lost its originating parameter.
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -28,7 +50,7 @@ pub struct CallContext {
     pub caller: MachineId,
     pub site: InvocationSite,
     pub callee: MachineId,
-    pub binding: Option<u32>,
+    pub binding: Option<u32>, // Static parameter slot recorded on the lowered invocation, if any.
     /// Actual rows naming this caller or this required callback.
     pub parameters: Vec<StaticReachParameter>,
 }
@@ -318,13 +340,16 @@ pub fn direct_machine_service_reach(
     direct_service_reach(module, machine)
 }
 
+// Hybrid dense-bitset + sparse open-addressed set for `ServiceId`s: IDs in
+// `1..=65_536` set a bit directly without hashing, while larger sparse IDs
+// spill into a linear-probing table (0 is unused because `ServiceId` is nonzero).
 const SERVICE_SET_MAX_DENSE_WORDS: usize = 1024;
 const SERVICE_SET_SPARSE_INITIAL_SLOTS: usize = 16;
 
 #[derive(Default)]
 struct SeenServiceIds {
-    dense_words: Vec<u64>,
-    sparse_slots: Vec<u64>,
+    dense_words: Vec<u64>, // Bit `id - 1` for `id <= SERVICE_SET_MAX_DENSE_WORDS * 64`.
+    sparse_slots: Vec<u64>, // Power-of-two linear-probing table for sparse IDs; 0 = empty.
     sparse_len: usize,
 }
 

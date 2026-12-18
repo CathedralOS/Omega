@@ -1,3 +1,7 @@
+// Core lock-order IR types (`LockSubject`, `LockResource`, `LockTargets`,
+// `LockOrderEdge`, `ProtocolEvent`, `LockOrderSummary`) and their conflict,
+// join, and coordinate-remapping operations.
+
 use super::*;
 
 /// A fixed-path lock subject relative to one structural parameter of a machine.
@@ -249,9 +253,9 @@ pub(super) type IncomingEdge = (usize, usize);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct BranchTargets {
-    join: (MachineId, BlockId),
-    targets: Vec<LockResource>,
-    arms: Vec<(IncomingEdge, Vec<LockResource>)>,
+    join: (MachineId, BlockId), // The single most recent join block that correlated these arms.
+    targets: Vec<LockResource>, // Sorted union of every arm's targets.
+    arms: Vec<(IncomingEdge, Vec<LockResource>)>, // Sorted by `IncomingEdge`; each arm's list is sorted.
 }
 
 /// Union of two strictly sorted sets. Each caller supplies the entire key:
@@ -647,14 +651,14 @@ impl<R> ProtocolEvent<R> {
 /// Returned owned guard whose cleanup releases one or more formal locks.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::storage::synchronization) struct ReturnedGuardLock {
-    pub(in crate::storage::synchronization) cleanup: MachineId,
-    pub(in crate::storage::synchronization) cleanup_stores: Vec<(LockSubject, Scalar)>,
+    pub(in crate::storage::synchronization) cleanup: MachineId, // Producer-local destructor machine ID.
+    pub(in crate::storage::synchronization) cleanup_stores: Vec<(LockSubject, Scalar)>, // Formal locks released by cleanup.
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::storage::synchronization) struct ReturnedLockReference {
-    pub(in crate::storage::synchronization) field: Vec<StructuralPathSegment>,
-    pub(in crate::storage::synchronization) sources: Vec<LockSubject>,
+    pub(in crate::storage::synchronization) field: Vec<StructuralPathSegment>, // Path inside the returned structural value.
+    pub(in crate::storage::synchronization) sources: Vec<LockSubject>, // Empty when no complete fixed-path origin exists.
 }
 
 /// Compact, normalized lock-order summary for one machine body.

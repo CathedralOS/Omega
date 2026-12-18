@@ -1,3 +1,5 @@
+// Classifies collection backing storage (`Inline` vs. `Borrowed`), extent representation, and view descriptor length sources for fixed arrays, element views, and byte sequences.
+
 use semantic_vocabulary::{IntegerSign, ScalarType, StructuralTypeId};
 use terminal_psi::{ByteSequenceCarrier, StructuralTypeDeclaration, StructuralTypeShape};
 
@@ -13,12 +15,12 @@ pub enum CollectionExtent {
         owner: semantic_vocabulary::MachineId,
         value: semantic_vocabulary::ValueId,
     },
-    Application(semantic_vocabulary::ScalarApplicationId),
-    Fixed(u64),
+    Application(semantic_vocabulary::ScalarApplicationId), // Target-dependent layout/application extent.
+    Fixed(u64),                                            // Compile-time constant element count.
     LiveLength {
-        capacity: u64,
+        capacity: u64, // `BoundedOwned` byte sequence: runtime length in `0..=capacity`.
     },
-    StoredLength,
+    StoredLength, // Dynamic view (`ElementView` or `BorrowedView`) carrying its length in the descriptor.
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

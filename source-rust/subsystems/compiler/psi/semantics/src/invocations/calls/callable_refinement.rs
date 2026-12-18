@@ -1,5 +1,4 @@
-//! Contract refinement is implication in one positional formal namespace.
-//! The constructor and receiving verifier derive the same ordered goals.
+// Derives ordered contract-refinement implication goals in one positional formal namespace and verifies retained proof evidence and callable result refinements.
 
 use crate::descriptors::row_source::DescriptorRowSource;
 use semantic_vocabulary::{
@@ -79,8 +78,8 @@ fn hash_proposition_id(id: PropositionId) -> u64 {
 
 #[derive(Default)]
 struct AtomCorrespondenceTable {
-    entries: Vec<(PropositionId, PropositionId)>,
-    slots: Option<Box<[u32]>>,
+    entries: Vec<(PropositionId, PropositionId)>, // `(source_atom, target_atom)` pairs; scanned linearly up to `ATOM_CORRESPONDENCE_INLINE_LIMIT`.
+    slots: Option<Box<[u32]>>, // Power-of-two open-addressed index into `entries`; `EMPTY_REFINEMENT_SLOT` marks empty slots, grows at > 70% load (`(n + 1) * 10 > slots * 7`).
 }
 
 impl AtomCorrespondenceTable {
@@ -183,8 +182,8 @@ fn hash_obligation_id(id: semantic_vocabulary::ObligationId) -> u64 {
 
 #[derive(Default)]
 struct RetainedObligationSet {
-    entries: Vec<semantic_vocabulary::ObligationId>,
-    slots: Option<Box<[u32]>>,
+    entries: Vec<semantic_vocabulary::ObligationId>, // Seen obligation IDs; scanned linearly up to `RETAINED_OBLIGATION_INLINE_LIMIT`.
+    slots: Option<Box<[u32]>>, // Power-of-two open-addressed index into `entries`; `EMPTY_REFINEMENT_SLOT` marks empty slots, grows at > 70% load.
 }
 
 impl RetainedObligationSet {
@@ -349,7 +348,7 @@ pub struct CallableContractView<'a> {
     pub structural_parameters: &'a [terminal_psi::StructuralParameterDeclaration],
     pub result: &'a TerminalMachineResult,
     pub proof: &'a terminal_psi::MachineContract,
-    pub evidence_owner: Option<EvidenceCallableOwner>,
+    pub evidence_owner: Option<EvidenceCallableOwner>, // `None` for boundary/native headers that carry no evidence-lane owner.
     pub crash_policy: CallableCrashPolicy,
 }
 

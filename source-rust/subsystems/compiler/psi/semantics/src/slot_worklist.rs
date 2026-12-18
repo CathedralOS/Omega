@@ -1,4 +1,4 @@
-//! Visit each machine, type or control-flow slot at most once per query.
+// Intrusive bitset worklist that visits each dense machine, type, or control-flow slot at most once per query without scanning empty words.
 
 use semantic_vocabulary::StructuralTypeId;
 use terminal_psi::StructuralTypeDeclaration;
@@ -7,14 +7,14 @@ use terminal_psi::StructuralTypeDeclaration;
 // long chain never has to scan the catalog to find the next declaration.
 #[derive(Clone, Copy, Default)]
 struct WorklistWord {
-    seen: u64,
-    pending: u64,
-    next: usize,
+    seen: u64, // Sticky visited bits; never cleared on pop so `contains_slot` survives draining.
+    pending: u64, // Unpopped bits; word is linked into the intrusive list iff `pending != 0`.
+    next: usize, // One-based index of the next pending word, or 0 for end-of-list.
 }
 
 #[derive(Default)]
 pub(crate) struct SlotWorklist {
-    inline: [WorklistWord; 4],
+    inline: [WorklistWord; 4], // Covers slots 0..256 without heap allocation.
     overflow: Vec<WorklistWord>,
     // One-based word handle. Zero ends the list.
     head: usize,

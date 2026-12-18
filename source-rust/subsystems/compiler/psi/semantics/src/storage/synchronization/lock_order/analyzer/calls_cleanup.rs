@@ -1,13 +1,17 @@
+// Step declared calls, async callback spawns, `OwnedActivation::Prepare`,
+// affine cleanup actions, and returned reference/guard extraction inside
+// `Analyzer`.
+
 use super::*;
 
 #[derive(Clone, Copy)]
 pub(super) struct DeclaredCallSite<'a, 'i> {
     pub(super) machine: &'a TerminalMachine,
     pub(super) operation: &'a Operation,
-    pub(super) allocation_id: usize,
+    pub(super) allocation_id: usize, // Stable per-(block, op) ID for locally owned return values.
     pub(super) call: &'a terminal_psi::ModuleInvocationInputs<'i, TargetMachineCallable>,
-    pub(super) may_have_crashed: bool,
-    pub(super) preceded_by_crash_or_wait: bool,
+    pub(super) may_have_crashed: bool, // True if an earlier op on a reaching path may trap or abort.
+    pub(super) preceded_by_crash_or_wait: bool, // True if an earlier op may crash, block, or acquire a lock.
 }
 
 pub(super) struct CallLockFlowState<'a> {

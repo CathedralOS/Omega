@@ -1,3 +1,7 @@
+// Support module for `structural`: walks runtime and static storage paths to
+// classify primitive scalar leaves, inline carriers, storage selections, and
+// runtime index bound goals.
+
 use crate::exactly_one::exactly_one;
 use crate::structural::static_path::canonical_structural_path_tip;
 use semantic_vocabulary::{
@@ -705,7 +709,7 @@ pub fn inline_descriptor_type<'a>(
 
 pub struct StructuralStorageSelection<'path> {
     path: &'path [StructuralPathSegment],
-    pub place_count: usize,
+    pub place_count: usize, // Product of literal extents across all `RuntimeIndex` steps in `path`.
 }
 
 impl<'path> StructuralStorageSelection<'path> {

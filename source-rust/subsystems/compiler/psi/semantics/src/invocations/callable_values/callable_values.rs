@@ -1,8 +1,30 @@
-//! Follow the code value that was evaluated, keeping its original storage cut.
-//!
-//! Construction retains code. Only invocation creates a call edge. This query
-//! describes possible constructed values and formal inputs; it never searches
-//! for functions with an eligible signature or calling plan.
+// Whole-program callable value provenance and reachable-invocation analysis.
+//
+// We follow each evaluated callable value back to the constructed
+// `MachineDescriptorId`s, formal inputs, or unresolved contract ceilings that
+// can reach it, preserving the exact storage cut where it was read.
+// Construction (`SelectMachine`) retains code without creating a call edge;
+// only an invocation (`CallMachine`, direct call, cleanup, or bound boundary
+// call) creates a call edge.
+//
+// `terminal/terminal.rs` projects a `TerminalModule` into a `CallableValueProgram`
+// (or reusable `CallableValueRows`). Callers that query the same module under
+// multiple boundary-provider bindings wrap a `CallableValueView` in
+// `BoundCallableValues` so the underlying program stays shared while bound
+// opaque boundary calls redirect on read. `sources.rs` extracts one-step
+// scalar/storage origins, `solver.rs` runs the demand-driven fixed point for a
+// single query, and `reachable.rs` closes call reachability and formal-input
+// bindings from authoritative entry roots. Package-opened callable sites,
+// local borrowed-call write frames, and unexposed exclusive inputs live in
+// `packages.rs`, `borrowed_call_frame.rs`, and `private_inputs.rs`.
+
+// This module never guesses targets by signature compatibility or calling
+// convention: if a value's provenance cannot be closed from constructed
+// descriptors and reached call sites, we report an explicit formal input or
+// unresolved contract ceiling instead.
+
+// End-to-end projection, boundary-binding, and package-site tests live in
+// `callable_values/tests.rs` and `callable_values/tests/package_sites.rs`.
 
 use semantic_vocabulary::{
     BlockId, BoundaryMachineId, CallableContractId, EdgeId, InvocationSite, MachineDescriptorId,
@@ -121,10 +143,10 @@ pub struct CallableValueBody {
     pub structural_parameters: Vec<(StructuralTypeId, terminal_psi::StructuralAccess)>,
     pub scalar_result: Option<ScalarType>,
     pub structural_result: Option<StructuralTypeId>,
-    pub values: Vec<CallableValueDefinition>,
-    pub invocations: Vec<CallableInvocationRecord>,
-    pub cleanup_actions: Vec<(EdgeId, Vec<terminal_psi::TerminalAffineCleanupAction>)>,
-    pub structural_results: Vec<(DescriptorPosition, PlaceId)>,
+    pub values: Vec<CallableValueDefinition>, // Sorted strictly ascending by `value`.
+    pub invocations: Vec<CallableInvocationRecord>, // Sorted strictly ascending by `site`.
+    pub cleanup_actions: Vec<(EdgeId, Vec<terminal_psi::TerminalAffineCleanupAction>)>, // Sorted by `EdgeId`.
+    pub structural_results: Vec<(DescriptorPosition, PlaceId)>, // Sorted by `DescriptorPosition`.
     pub scalar_returns: Vec<ValueId>,
     pub structural_returns: Vec<(DescriptorPosition, PlaceId)>,
 }
@@ -332,7 +354,7 @@ pub struct CallableValueProgram<'a> {
     pub catalog: &'a TerminalCallableCatalog,
     pub structural_types: &'a [StructuralTypeDeclaration],
     pub graph: Vec<DescriptorMachine>,
-    pub bodies: Vec<(MachineId, CallableValueBody)>,
+    pub bodies: Vec<(MachineId, CallableValueBody)>, // Sorted strictly ascending by `MachineId`.
 }
 
 #[derive(Clone)]
@@ -436,8 +458,8 @@ impl<'a> CallableValueProgram<'a> {
 /// structural types come from that module when a view is taken.
 pub struct CallableValueRows {
     graph: Vec<DescriptorMachine>,
-    bodies: Vec<(MachineId, CallableValueBody)>,
-    reachable_sites: Vec<std::sync::OnceLock<CallableValueResult<Vec<usize>>>>,
+    bodies: Vec<(MachineId, CallableValueBody)>, // Sorted strictly ascending by `MachineId`.
+    reachable_sites: Vec<std::sync::OnceLock<CallableValueResult<Vec<usize>>>>, // Parallel to `bodies`; caches entry-reachable invocation indices per machine.
 }
 
 impl CallableValueRows {

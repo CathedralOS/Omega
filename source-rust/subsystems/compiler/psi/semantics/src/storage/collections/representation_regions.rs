@@ -1,3 +1,7 @@
+// Classifies ElementView region geometry (whole collection, whole
+// representation reinterpretation, or byte-extent view) and derives
+// overflow-free element-count goals.
+
 use semantic_vocabulary::{
     IntegerSign, IntegerType, IntegerValue, Proposition, ScalarTerm, ScalarType, StructuralTypeId,
     ValueId,
@@ -9,15 +13,15 @@ use terminal_psi::{
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RepresentationScalarLeaf {
-    pub path: Vec<StructuralPathSegment>,
-    pub offset: u64,
-    pub scalar_type: ScalarType,
+    pub path: Vec<StructuralPathSegment>, // Path from the element root to this scalar leaf.
+    pub offset: u64,                      // Byte offset from the element root.
+    pub scalar_type: ScalarType,          // Unrestricted scalar (never Boolean or bounded integer).
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RepresentationElementLayout {
-    pub size: u64,
-    pub alignment: u64,
-    pub leaves: Vec<RepresentationScalarLeaf>,
+    pub size: u64,                             // Total byte size; nonzero.
+    pub alignment: u64,                        // Byte alignment of the element root.
+    pub leaves: Vec<RepresentationScalarLeaf>, // Sorted by ascending byte offset.
 }
 
 impl RepresentationElementLayout {
@@ -40,6 +44,9 @@ impl RepresentationElementLayout {
     }
 }
 
+// Reject booleans and bounded integers because reinterpreting arbitrary raw
+// bytes through a representation view could materialize bit patterns outside
+// their valid value sets.
 pub fn representation_element_layout<'a>(
     types: impl crate::StructuralDeclarations<'a>,
     element: StructuralTypeId,
@@ -172,6 +179,8 @@ fn literal(value: u64) -> ScalarTerm {
 fn value(value: ValueId) -> ScalarTerm {
     ScalarTerm::value(value, ScalarType::Integer(word()))
 }
+// Require `source_length <= u64::MAX / factor` so the reinterpreted element
+// count `source_length * factor` cannot wrap in u64 arithmetic.
 pub fn whole_representation_count_goal(source_length: ValueId, factor: u64) -> Option<Proposition> {
     if factor == 0 {
         return None;

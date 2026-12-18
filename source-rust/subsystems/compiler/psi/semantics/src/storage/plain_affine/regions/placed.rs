@@ -1,14 +1,15 @@
-//! A local stable field transfers custody from the schema occurrence aliased by
-//! a placed view. External reads return snapshots and do not vacate the lender.
+// Routes local stable-field boundary accessors (`Read`, `Write`, `Take`, `Swap`)
+// to their backing occurrence region or delegates remote extents to `resident.rs`.
+
 use super::*;
 use terminal_psi::{OperationKind, TerminalAccessorKind as Kind};
 
 #[derive(Clone, Copy)]
 pub(super) struct StableAccessor {
-    pub(super) kind: Kind,
-    pub(super) carrier: StructuralTypeId,
-    pub(super) schema: StructuralTypeId,
-    pub(super) field: terminal_psi::TerminalIdentityIndex,
+    pub(super) kind: Kind,                // Read, Write, Take, or Swap.
+    pub(super) carrier: StructuralTypeId, // Placed access-view carrier type.
+    pub(super) schema: StructuralTypeId,  // Underlying schema type declaring `field`.
+    pub(super) field: terminal_psi::TerminalIdentityIndex, // Schema field identity targeted by the boundary call.
 }
 
 pub(super) fn stable_accessor(

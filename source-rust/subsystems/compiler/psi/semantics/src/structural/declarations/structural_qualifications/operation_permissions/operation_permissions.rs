@@ -1,3 +1,22 @@
+// Operation-permission checking for governed structural and scalar domains.
+// We trace every memory access in a machine back to the live storage backings
+// that supply it, then walk callers through `PermissionsContext::incoming`
+// (both direct calls and `prepare`-captured activation inputs) to verify that
+// every execution path satisfies the domain's access policy: reader/writer
+// allowlists, field observation demands (Inaccessible, Stable, External,
+// Atomic), binding-private exposure, and boundary reach.
+//
+// Each rule is checked independently via `RuleJudgment` and `Permissions::route`:
+// only two Booleans (`granted`, `encountered`) travel through each `(Subject,
+// granted, encountered)` memo key. That keeps the search bounded over the
+// subject graph instead of enumerating call-string combinations across callers.
+// Setup builds one read-only `PermissionsContext` and shared `PermissionStates`,
+// then fans machine checks across workers with per-worker `Permissions` scratch.
+
+// Scope boundary: this module enforces access policies on memory operations.
+// Exact membership transfers, cast establishment routes, and whole-value routed
+// replacements are checked in the parent `structural_qualifications` module.
+
 use super::*;
 use crate::borrowed_storage::Projection;
 use crate::descriptor_lifetimes::{
@@ -18,13 +37,13 @@ use std::hash::{BuildHasher, Hash};
 const FLAT_MAP_INLINE_LIMIT: usize = 16;
 const EMPTY_SLOT: u32 = u32::MAX;
 
-/// Hash-prefiltered inline-16-to-open-addressed flat table for permission
-/// answers, callers, and visited subjects. Comparing the 64-bit hash before
-/// full `Subject` equality avoids deep path comparisons on misses and gives
-/// O(1) lookup and insertion once a table grows past the inline threshold.
+// Inline-16-to-open-addressed flat map for permission answers, callers, and
+// visited subjects. Storing the 64-bit hash beside each key lets misses skip
+// deep `Subject` path comparisons, and the linear scan stays allocation-free
+// for the small tables that dominate per-rule judgments.
 struct FlatMap<K, V> {
-    rows: Vec<(u64, K, V)>,
-    slots: Option<Box<[u32]>>,
+    rows: Vec<(u64, K, V)>, // Dense insertion-order `(hash, key, value)` entries.
+    slots: Option<Box<[u32]>>, // Power-of-two linear-probing index into `rows`; `None` while `rows.len() <= FLAT_MAP_INLINE_LIMIT`.
 }
 
 impl<K, V> Default for FlatMap<K, V> {
@@ -89,6 +108,7 @@ impl<K: Eq + Hash, V> FlatMap<K, V> {
                 if slot_value == EMPTY_SLOT {
                     let row_index = self.rows.len();
                     self.rows.push((key_hash, key, value));
+                    // 70% load factor without float math or integer division.
                     if self.rows.len() * 10 >= slots.len() * 7 {
                         let next_slot_count = slots.len() * 2;
                         self.rebuild_slots(next_slot_count);
@@ -168,6 +188,8 @@ pub(super) fn sorted_index_by_u64_id<T>(
     if last_index <= 1 {
         return None;
     }
+    // Probe dense 1-based (`target - 1`) and dense-offset (`target - first`)
+    // positions in O(1) before falling back to binary search on sparse slices.
     if let Some(slot) = target
         .checked_sub(1)
         .and_then(|slot| usize::try_from(slot).ok())
@@ -341,6 +363,7 @@ struct RuleJudgment<'a> {
     allowed: &'a [Caller],
     original: &'a Subject,
     denial: &'static str,
+    // `None` marks an in-flight DFS visit (cycle detection); `Some(res)` is a completed answer.
     answers: FlatMap<(Subject, bool, bool), Option<Judged<bool>>>,
 }
 

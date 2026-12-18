@@ -1,6 +1,6 @@
-//! Nominal scalar membership is part of a value's declared type. Source lowering,
-//! the sole lowered checker and artifact ingress share this judgment; neither
-//! an ordinary result annotation nor an unbound coercion can mint membership.
+// Validates nominal scalar domain memberships, coercions, returns, atomic
+// resident domains, and arithmetic-policy identities across a Terminal Psi
+// module, shared by source lowering, the lowered checker, and artifact ingress.
 
 use crate::domain_issuance::{DeniedEstablishment, excludes_machine, issuer_route_authorizes};
 use semantic_vocabulary::{
@@ -199,6 +199,9 @@ impl<'a> ScalarValues<'a> {
     }
 }
 
+// Probe dense 1-based (`target - 1`) and shifted (`target - first`) offsets in
+// O(1) before falling back to binary search, since published Psi catalogs
+// usually assign contiguous IDs.
 fn sorted_index_by_u64_id<T>(sorted: &[T], target: u64, key: impl Fn(&T) -> u64) -> Option<usize> {
     let first = key(sorted.first()?);
     if target <= first {
@@ -2004,13 +2007,13 @@ fn validate_bodies_into(
         })?,
     );
     struct MachineValidationView<'a> {
-        values_by_id: Vec<&'a ValueDeclaration>,
-        has_duplicate_value_ids: bool,
-        blocks_sorted: bool,
-        blocks_by_id: Vec<(semantic_vocabulary::BlockId, usize)>,
-        jump_edges: Vec<(EdgeId, usize)>,
-        return_edges: Vec<(EdgeId, ValueId)>,
-        param_blocks: Vec<(ValueId, semantic_vocabulary::BlockId)>,
+        values_by_id: Vec<&'a ValueDeclaration>, // Sorted, deduplicated scalar values for O(1)/O(log N) lookup.
+        has_duplicate_value_ids: bool, // Forces linear scan in `value_with_carrier` if duplicate ValueIds exist.
+        blocks_sorted: bool, // True when `machine.blocks` is already strictly sorted by `BlockId`.
+        blocks_by_id: Vec<(semantic_vocabulary::BlockId, usize)>, // Fallback index when `blocks_sorted` is false.
+        jump_edges: Vec<(EdgeId, usize)>, // Sorted `(edge, block_index)` pairs for `Terminator::Jump`.
+        return_edges: Vec<(EdgeId, ValueId)>, // Sorted `(edge, source_value)` pairs for `Terminator::Return`.
+        param_blocks: Vec<(ValueId, semantic_vocabulary::BlockId)>, // Sorted `(param_id, owning_block)` pairs for header-invariant lookup.
     }
 
     impl<'a> MachineValidationView<'a> {

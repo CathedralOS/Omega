@@ -1,4 +1,6 @@
-//! Check all fields against a single tuple of witnesses at record establishment.
+// Support file for `packages`: checks package record construction
+// (`EstablishRecord`) against a single witness tuple, including repacking
+// fields projected from a live opening.
 use super::*;
 
 pub(super) fn construction(

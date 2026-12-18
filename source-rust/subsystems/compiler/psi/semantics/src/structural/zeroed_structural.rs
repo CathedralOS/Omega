@@ -1,3 +1,7 @@
+// Support module for `structural`: validates zero-initialized structural
+// shapes, walks bounded zeroed leaves and sum-case selections, and checks
+// pure byte-domain predicates on default zero bytes.
+
 use crate::descriptors::descriptor_lifetimes::locations::StructuralTypeIndex;
 use crate::exactly_one::exactly_one;
 use semantic_vocabulary::{IntegerSign, ScalarType, StructuralCaseId, StructuralTypeId};
@@ -144,8 +148,8 @@ trait ZeroedDeclarations<'types>: Copy {
 #[derive(Clone, Copy)]
 struct CollectedDeclarations<'a, 'types> {
     rows: &'a [&'types StructuralTypeDeclaration],
-    dense: bool,
-    strictly_sorted: bool,
+    dense: bool, // True when `rows[i].id == i + 1` for all `i`, enabling O(1) lookup.
+    strictly_sorted: bool, // True when `rows` are strictly ascending by `id`, enabling binary search.
 }
 
 impl<'a, 'types> CollectedDeclarations<'a, 'types> {

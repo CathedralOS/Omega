@@ -1,3 +1,5 @@
+// Discovers compiler scalar-evaluation roots by jointly closing synchronous calls, proof declarations, and by-value storage types.
+
 use super::{SynchronousCallGraph, VisitedCallables, scalar_conditions::ScalarConditionDemand};
 use crate::scalar_conditions::{invocation_declarations, proof_provider_edges};
 use arena::IdSet;

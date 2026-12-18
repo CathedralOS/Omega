@@ -1,4 +1,25 @@
-//! Follow owned records and read the declared content projection on every normal return.
+// Path-sensitive custody and projection-geometry checker for content partition returns.
+//
+// `check` walks the machine's control-flow graph starting from `machine.entry`, splitting on
+// disjunctive preconditions in `machine.requires`. Along each path, `Flow` tracks integer terms
+// (`values`), branch predicates (`booleans`), structural record storage (`storage`), and ordering
+// inequalities (`bounds`). Every law input starts in `held` paired with its active projection:
+// - `DecomposeStructuralValue` moves a held record from `held` into `consumed` so its content must
+//   reappear in records constructed by the body.
+// - Direct calls either exchange held inputs for the callee's conserved output pieces (recorded as
+//   a proven-separate group in `separated_spans`/`separated_keys`) or open a parameter via a
+//   disposal wrapper (`opens_parameter`, e.g. `drop`).
+// - At every `ReturnStructural`, all `held` records must be exhausted (either opened and rebuilt or
+//   forwarded whole under the same projection), and `Measurements::conserve` verifies that original
+//   content equals the returned pieces.
+// Constructed-child `arrivals` across block edges are collected into `retained`, and any
+// `(edge, place)` that fails to land in a returned output on any path is recorded in `lost` and
+// removed at the end so casts are only licensed when every path delivers them.
+
+// Scope boundary: loops are rejected (revisiting a block requires a loop invariant), path
+// exploration is capped by a 65,536-unit work budget (`remaining`) and 128-level expression/
+// precondition nesting depth, and unexamined cleanup calls on terminators are refused.
+
 mod measurements;
 use super::intervals::Bounds;
 use measurements::Measurements;
@@ -33,7 +54,7 @@ pub(super) struct Output<'a> {
 }
 
 #[derive(Clone)]
-struct Rows<Id, T>(arena::IdTable<Id, Option<T>>);
+struct Rows<Id, T>(arena::IdTable<Id, Option<T>>); // Dense ID-indexed map capped at 65_536 slots in `insert`.
 
 impl<Id, T> Default for Rows<Id, T> {
     fn default() -> Self {
@@ -79,7 +100,7 @@ enum Fields {
     /// A record this body received whole, as a parameter or a call result.
     /// Its fields are read as observations of that place and path.
     Stored(PlaceId, Vec<Segment>),
-    Built(PlaceId, Rc<Rows<StructuralFieldId, Slot>>),
+    Built(PlaceId, Rc<Rows<StructuralFieldId, Slot>>), // Record assembled here; `PlaceId` is its construction origin.
 }
 
 /// The place and path that identify a received record through every move.
@@ -283,10 +304,10 @@ impl<K: Ord, V> SortedMap<K, V> {
 
 #[derive(Clone, Default)]
 struct Flow {
-    values: Rows<ValueId, Term>,
-    booleans: Rows<ValueId, Boolean>,
-    storage: Rows<PlaceId, Record>,
-    bounds: Bounds,
+    values: Rows<ValueId, Term>, // Known mathematical integer terms for scalar SSA values.
+    booleans: Rows<ValueId, Boolean>, // Tracked comparison predicates for branch pruning and assumption.
+    storage: Rows<PlaceId, Record>,   // Current record value held in each structural place.
+    bounds: Bounds,                   // Accumulated ordering and nonnegativity facts on this path.
     // Received records whose content this proof must still account for: the
     // law's inputs, then the pieces each conserving call returns for them,
     // each paired with its active content projection.

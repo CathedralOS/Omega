@@ -1,3 +1,6 @@
+// Unit tests for byte-sequence predicate requirements, whole-window subslice
+// authentication, `MachineScalarIndex`, and `ScalarConstants` budgeting.
+
 use super::*;
 use semantic_vocabulary::{
     BlockId, ContractId, EdgeId, IntegerSign, IntegerType, IntegerValue, MachineId, OperationId,

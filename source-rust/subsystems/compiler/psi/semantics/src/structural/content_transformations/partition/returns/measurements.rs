@@ -1,4 +1,6 @@
-//! Project the owned occurrences on either side of a conservation law.
+// Accumulates and compares content projection measurements (interval sets or counted quantities)
+// across a partition return.
+
 use super::{Bounds, Checked, Flow, Record, Term, checked};
 use crate::content_transformations::partition::{Failure, intervals::Interval};
 use semantic_vocabulary::{ContentAlgebraKind, ContentProjectionExpression, IntegerValue};
@@ -6,8 +8,8 @@ use std::cmp::Ordering;
 use terminal_psi::TerminalModule;
 
 pub(super) enum Measurements {
-    Intervals(Vec<Interval>),
-    Quantities(Vec<Term>),
+    Intervals(Vec<Interval>), // Half-open `[start, end)` coordinate pairs for `IntervalSet` algebras.
+    Quantities(Vec<Term>), // Nonnegative scalar magnitudes summed for `CountedQuantity` algebras.
 }
 
 impl Measurements {

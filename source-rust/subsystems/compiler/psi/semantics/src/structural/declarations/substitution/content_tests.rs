@@ -1,3 +1,5 @@
+// Unit tests for content-term place substitution and aliasing refusal in `substitution`.
+
 use super::{substitute_proposition_structural_places, substitute_result_place};
 use semantic_vocabulary::{
     CanonicalStructuralPathSegment as Path, ContentAlgebra, ContentAlgebraKind,

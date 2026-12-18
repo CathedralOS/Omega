@@ -1,3 +1,5 @@
+// Declarative shape enums and `ScalarLeafSchema` records describing result, operand, denotation, goal, fact, crash, work, and frontier policies for scalar leaf operations.
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ScalarLeafResultShape {
     DeclaredInteger,
@@ -94,9 +96,9 @@ pub struct ScalarLeafSchema {
     pub(crate) result: ScalarLeafResultShape,
     pub(crate) operands: ScalarLeafOperandShape,
     pub(crate) denotation: ScalarLeafDenotation,
-    pub(crate) goal: ScalarLeafGoalShape,
+    pub(crate) goal: ScalarLeafGoalShape, // `None` for goal-free leaves; exact proof obligation shape for proof-bearing leaves.
     pub(crate) fact: ScalarLeafFactShape,
-    pub(crate) crash: ScalarLeafCrashPolicy,
+    pub(crate) crash: ScalarLeafCrashPolicy, // Must be `Never` when `goal` is `None` and `CrashesUnlessGoal` otherwise.
     pub(crate) work: ScalarLeafWorkPolicy,
     pub(crate) frontier: ScalarLeafFrontierPolicy,
 }

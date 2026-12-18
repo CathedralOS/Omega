@@ -1,3 +1,6 @@
+// Support module for `structural`: validates structural window origins,
+// child-selection predicates, and admitted projection steps.
+
 use semantic_vocabulary::{PlaceId, StructuralFieldId, StructuralTypeId};
 use terminal_psi::{StructuralPathSegment, StructuralTypeShape};
 

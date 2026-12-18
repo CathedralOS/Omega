@@ -1,4 +1,7 @@
-//! Content projected from the exact owned structural claims of a callable input.
+// Support module for `content_transformations`: derives, publishes, and
+// validates `ContentEntryClaim` rows from a `MachineContract`'s owned
+// structural parameters and their domain content projections while preserving
+// independent content-only entries.
 use crate::owned_structure::{ClaimTypes, claim_catalogue};
 use semantic_vocabulary::{
     ContentAlgebraKind, ContentPlaceVersion, ContentProjectionExpression, ContentStructuralPlace,

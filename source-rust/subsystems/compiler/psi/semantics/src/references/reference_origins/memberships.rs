@@ -1,3 +1,6 @@
+// Preserves shared-referent domain memberships across reference-returning
+// calls by intersecting the memberships held across all candidate origins.
+
 use super::{ReferenceCallContract, ReferenceCallOrigin, ReferenceCallResult};
 use crate::descriptors::descriptor_lifetimes::DescriptorPosition;
 use crate::descriptors::descriptor_results::{
@@ -16,7 +19,7 @@ use terminal_psi::{
 pub struct ReferenceResultMemberships<'module, 'r> {
     module: &'module TerminalModule,
     rows: DescriptorRowSource<'r, 'module>,
-    graph: std::cell::OnceCell<Vec<DescriptorMachine>>,
+    graph: std::cell::OnceCell<Vec<DescriptorMachine>>, // Lazily built only when a call returns a projected shared referent.
 }
 
 impl<'module, 'r> ReferenceResultMemberships<'module, 'r> {
@@ -208,6 +211,10 @@ fn preserve_call_memberships_indexed<'input>(
         else {
             return Err("returned reference membership has no typed leaf");
         };
+        // Only a shared borrow can keep its referent's domain memberships
+        // intact across the call; a mutable borrow allows writes that break
+        // them, so we skip non-shared leaves without demanding the descriptor
+        // graph.
         let StructuralTypeShape::Reference {
             referent,
             access: StructuralAccess::SharedBorrow,
@@ -215,6 +222,8 @@ fn preserve_call_memberships_indexed<'input>(
         else {
             continue;
         };
+        // Intersect memberships across every candidate origin so a preserved
+        // qualification holds regardless of which branch produced the reference.
         let mut common: Option<PayloadMembershipContract> = None;
         let mut complete = !mapping.sources.is_empty();
         for candidate in &mapping.sources {

@@ -1,4 +1,6 @@
-//! Fixed-point callable value solver and public resolution entrypoints.
+// Demand-driven worklist fixed-point solver for single-query callable value
+// resolution (`resolve_callable_value` and `resolve_reached_value`)
+// (`callable_values` submodule).
 
 use std::collections::VecDeque;
 use std::hash::{Hash, Hasher};
@@ -124,9 +126,9 @@ struct CallableQueryState {
     hash: u64,
     query: CallableValueQuery,
     value: CallableValuePossibilities,
-    sources: Option<std::rc::Rc<[Source]>>,
-    dep_head: u32,
-    in_worklist: bool,
+    sources: Option<std::rc::Rc<[Source]>>, // Cached one-step origins; `Rc` lets `evaluate` iterate while mutating `Solver`.
+    dep_head: u32,                          // Head in `Solver::dep_nodes`, or `NO_DEPENDENT`.
+    in_worklist: bool,                      // Prevents duplicate pushes onto `Solver::worklist`.
 }
 
 struct Solver<'a, 'program> {
@@ -233,6 +235,8 @@ impl Solver<'_, '_> {
         hash: u64,
     ) -> CallableValueResult<CallableValuePossibilities> {
         self.program.validate_query(&query)?;
+        // Widen unboundedly growing storage projections at the same cut to the
+        // contract ceiling so recursive data structures cannot spin the solver.
         if let CallableValueQuery::Storage {
             machine,
             position,
@@ -450,6 +454,9 @@ pub fn resolve_callable_value<'p>(
         requested_inputs: Vec::new(),
     };
     solver.read(None, query)?;
+    // After the worklist quiesces, any query still at bottom (such as an
+    // ungrounded self-recursive result) widens to its contract ceiling rather
+    // than returning an empty selection, then re-drains dependents.
     loop {
         solver.drain_worklist()?;
         let mut bottoms = false;

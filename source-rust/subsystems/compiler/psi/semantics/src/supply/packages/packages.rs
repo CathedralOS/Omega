@@ -1,6 +1,22 @@
-//! Replay the per-construction type substitution and the scope of each
-//! subsequent opening. The operational record and the descriptor in it keep
-//! the same representation throughout.
+// Verifies existential package constructions, openings, projections,
+// invocations, and field stores in a `TerminalModule`, recording the checked
+// concrete types and contracts in `CheckedPackageSites`.
+//
+// A package hides one or more opaque witness types behind a record schema.
+// `check_package_sites_indexed` validates the schema and opening tables,
+// checks witness binder uniqueness and copy evidence (`witnesses.rs`), records
+// every projected descriptor/reference/owner (`opening.rs`), and then walks
+// every machine operation to verify constructions (`construction.rs`),
+// invocations (`opening.rs`), dependent field stores (`store.rs`), and that no
+// operation or terminator enters a witness-protected package field without its
+// checked opening (`fields.rs`). The operational record and its descriptors
+// keep the same runtime representation throughout.
+//
+// Scope boundary: this module checks witness substitution, opening scope,
+// storage-version preservation, and package field boundaries. Ordinary affine
+// and custody checking still validates live ownership, borrows, and
+// restoration of concrete lenders.
+
 use std::hash::{BuildHasher, Hash};
 
 use semantic_vocabulary::{
@@ -51,7 +67,7 @@ pub fn hidden_reference_referent(
 type Site = (MachineId, OperationId);
 
 struct HashIndexMap<K, V> {
-    slots: Vec<Option<(K, V)>>,
+    slots: Vec<Option<(K, V)>>, // Power-of-two open-addressed table using linear probing; empty until first insert.
     len: usize,
 }
 
@@ -111,6 +127,7 @@ impl<K: Eq + Hash, V> HashIndexMap<K, V> {
     }
 
     fn insert(&mut self, key: K, value: V) -> Option<V> {
+        // Grow at 70% load factor using integer multiply to avoid division.
         if self.slots.is_empty() || (self.len + 1) * 10 >= self.slots.len() * 7 {
             self.grow();
         }
@@ -153,13 +170,13 @@ type ProjectedOrigins = HashIndexMap<(MachineId, Projected), (u32, OperationId)>
 
 #[derive(Default, Debug)]
 pub struct CheckedPackageSites {
-    fields: HashIndexMap<(MachineId, OperationId, StructuralFieldId), StructuralFieldType>,
-    calls: HashIndexMap<Site, CallableContractId>,
-    stored: HashIndexMap<Site, StructuralFieldType>,
-    repacked_fields: HashIndexMap<(MachineId, OperationId, StructuralFieldId), OperationId>,
-    projected_fields: HashIndexMap<Site, StructuralFieldId>,
-    descriptors: HashIndexMap<Site, (u32, CallableContractId)>,
-    arguments: HashIndexMap<(MachineId, OperationId, usize), (StructuralTypeId, StructuralAccess)>,
+    fields: HashIndexMap<(MachineId, OperationId, StructuralFieldId), StructuralFieldType>, // Instantiated field type at Construct/Project sites.
+    calls: HashIndexMap<Site, CallableContractId>, // Verified callable contract at Invoke sites.
+    stored: HashIndexMap<Site, StructuralFieldType>, // Substituted destination field type at Store sites.
+    repacked_fields: HashIndexMap<(MachineId, OperationId, StructuralFieldId), OperationId>, // Projection producer supplying each repacked field.
+    projected_fields: HashIndexMap<Site, StructuralFieldId>, // Declared field ID read at each Project site.
+    descriptors: HashIndexMap<Site, (u32, CallableContractId)>, // (opening_index, abstract_contract) for projected/invoked/stored descriptors.
+    arguments: HashIndexMap<(MachineId, OperationId, usize), (StructuralTypeId, StructuralAccess)>, // Authenticated (type, access) per structural call arg.
 }
 
 impl CheckedPackageSites {
@@ -667,6 +684,8 @@ fn find_package_site_index(
         .map(|slot| 1 + slot)
 }
 
+// Probe endpoints and 1-based / first-relative direct slots before falling
+// back to binary search, since dense type IDs usually land on the first probe.
 pub(super) fn contains_type_id(sorted: &[StructuralTypeId], target: StructuralTypeId) -> bool {
     let Some(&first) = sorted.first() else {
         return false;

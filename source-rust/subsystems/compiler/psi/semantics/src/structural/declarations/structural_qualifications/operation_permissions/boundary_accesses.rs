@@ -1,11 +1,13 @@
-//! Bound the reads and writes of an open call using its public interface.
+// Bounds the memory reads and writes of boundary calls, generated access-view accessors,
+// read-only bodyless calls, and routed provider bodies.
+
 use super::*;
 use crate::descriptor_results::{DescriptorInvocationTarget, ProviderWriteEffect};
 
 pub(super) struct BoundaryAccess {
-    pub(super) operation: AccessOperation,
-    pub(super) query: DescriptorContentsQuery,
-    pub(super) bytes: Option<ByteSequenceAccess>,
+    pub(super) operation: AccessOperation, // Effective read/write/mutation mode charged to the caller.
+    pub(super) query: DescriptorContentsQuery, // Backing storage query reachable through this argument.
+    pub(super) bytes: Option<ByteSequenceAccess>, // Present when the argument is a borrowed byte view.
 }
 
 /// Ordinary scalars carry no address, storage loan, or callable handle.

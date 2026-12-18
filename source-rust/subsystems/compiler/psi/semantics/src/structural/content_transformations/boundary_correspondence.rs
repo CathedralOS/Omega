@@ -1,3 +1,9 @@
+// Support module for `content_transformations`: validates
+// `ContentTransformationCustody::Boundary` derivations by checking public-law
+// substitution (`validate_relation`), candidate and domain authority
+// (`validate_authority`), and an exact bijection over owned address-bearing
+// fields (`validate_backing`).
+
 use semantic_vocabulary::StructuralPlaceKind;
 use semantic_vocabulary::{
     ContentPlaceSegment, ContentPlaceVersion, ContentTerm, PlaceId, StructuralTypeId,
@@ -373,12 +379,12 @@ pub(crate) fn validate_backing(
 enum AddressSink<'a> {
     Expected {
         claim: semantic_vocabulary::ClaimId,
-        base: &'a semantic_vocabulary::ContentStructuralPlace,
+        base: &'a semantic_vocabulary::ContentStructuralPlace, // Prefix prepended to every collected relative address path.
         output: &'a mut Vec<ContentClaimAddress>,
-        start_len: usize,
+        start_len: usize, // Output length before this binding; used to bound growth against `declared_addresses`.
     },
     Relative {
-        offsets: &'a mut Vec<u32>,
+        offsets: &'a mut Vec<u32>, // CSR offsets into `segments` for caching one FixedArray element's relative address paths.
         segments: &'a mut Vec<ContentPlaceSegment>,
     },
 }

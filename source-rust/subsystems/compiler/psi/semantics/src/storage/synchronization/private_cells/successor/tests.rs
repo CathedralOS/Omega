@@ -1,3 +1,6 @@
+// Unit tests verifying that `successor::prepare` captures by-value edge arguments
+// before cleanup writes while letting borrowed homes observe those writes.
+
 use super::super::activation::{Bindings, Destination};
 use super::super::storage::Stored;
 use super::*;

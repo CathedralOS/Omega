@@ -1,6 +1,5 @@
-//! A conditional edge provides a necessary bound only when every route to
-//! the operation traverses that edge. Guard operands use the same checked
-//! value correspondence as the arithmetic itself, at the branch's own cut.
+// Extracts dominating conditional-branch and merge-block guards into indicator
+// steps and propositions for target-dependent scalar range and call checks.
 
 use super::*;
 use terminal_psi::Terminator;
@@ -15,8 +14,8 @@ pub(super) struct Test {
     pub(super) left: ValueId,
     pub(super) right: ValueId,
     pub(super) comparison: Comparison,
-    pub(super) positive: bool,
-    pub(super) cut: Point,
+    pub(super) positive: bool, // False when the branch requires the negation of `left <cmp> right`.
+    pub(super) cut: Point,     // `(block, op_index)` where the comparison operation lives.
 }
 
 pub(super) enum Guard {
@@ -30,9 +29,9 @@ pub(super) enum Guard {
 }
 
 pub(super) struct Branch {
-    pub(super) entered: BlockId,
+    pub(super) entered: BlockId, // Single-predecessor successor entered only when `condition == when_true`.
     pub(super) condition: ValueId,
-    pub(super) at: Point,
+    pub(super) at: Point, // Terminator cut of the branching block.
     pub(super) when_true: bool,
 }
 
@@ -63,6 +62,8 @@ pub(super) fn branches(machine: &TerminalMachine) -> Vec<Branch> {
             continue;
         };
         for (taken, edge) in [(true, when_true), (false, when_false)] {
+            // Only a single-predecessor, non-entry target guarantees that every
+            // execution reaching a dominated block traversed this exact edge.
             if edge.target == machine.entry
                 || target_has_multiple_predecessors(&targets, edge.target)
             {
@@ -274,6 +275,8 @@ impl GroundRange<'_, '_, '_> {
             OperationKind::IntegerLessThan { left, right } => {
                 (left, right, Comparison::Less, positive)
             }
+            // Normalize `left <= right` to `!(right < left)` so downstream
+            // indicator and predicate builders only handle `Equal` and `Less`.
             OperationKind::IntegerLessOrEqual { left, right } => {
                 (right, left, Comparison::Less, !positive)
             }

@@ -1,4 +1,6 @@
-//! Transfers for a retrying atomic operation, before and after call-site substitution.
+// Support module for `spin`: models one-step atomic cell transfers
+// (`CellUpdate` for idempotent ops and `AtomicWordUpdate` splitting stable vs.
+// periodic RMW orbits) before and after call-site operand substitution.
 
 use super::{Scalar, condition};
 use crate::synchronization::progress::ScalarFact;
@@ -7,11 +9,11 @@ use crate::synchronization::progress::ScalarFact;
 /// of its own update, all later iterations see those same bits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in super::super) enum CellUpdate<V = Scalar> {
-    Observe,
-    Replace(V),
-    BitwiseAnd(V),
-    BitwiseOr(V),
-    CompareExchange { expected: V, replacement: V },
+    Observe,       // Plain atomic load; cell value is unchanged.
+    Replace(V),    // Atomic swap; overwrites cell with V.
+    BitwiseAnd(V), // FetchAnd; clears bits outside mask V.
+    BitwiseOr(V),  // FetchOr; sets bits in mask V.
+    CompareExchange { expected: V, replacement: V }, // Writes replacement iff prior == expected.
 }
 
 impl CellUpdate {
@@ -91,8 +93,8 @@ impl CellUpdate<ScalarFact> {
 /// additionally needs to decide whether repetition reaches an enabled word.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in super::super) enum AtomicWordUpdate<V = super::Operand> {
-    Stable(CellUpdate<V>),
-    Periodic(super::Orbit<V>),
+    Stable(CellUpdate<V>), // Idempotent transfer; reaches a fixed point after at most one update.
+    Periodic(super::Orbit<V>), // Modular add/sub or xor; cycles through an orbit decided by `Orbit::trip`.
 }
 
 impl<V> AtomicWordUpdate<V> {

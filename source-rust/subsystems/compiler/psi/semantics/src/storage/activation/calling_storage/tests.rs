@@ -1,3 +1,5 @@
+// Tests for `calling_storage`: deep/sparse extent traversal, opaque carrier extents, target-layout scalar overrides, callback-slot memoization across parameters, and cycle detection.
+
 use super::*;
 use semantic_vocabulary::{
     AuthoredFieldStorage, AuthoredRecordStorage, ScalarType, StructuralFieldId,

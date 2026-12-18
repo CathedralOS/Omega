@@ -1,3 +1,6 @@
+// Unit tests for borrowed_storage projections, window coordinate erasure,
+// carried writable referents, and write-frame application compatibility.
+
 use super::*;
 use terminal_psi::TerminalIdentityIndex;
 

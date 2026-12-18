@@ -1,4 +1,6 @@
-//! Rejoin a selected fixed-image member to its revision-pinned Core declaration.
+// Support file for `logical_providers`: authenticates sealed fixed-image and
+// Wasm external provider conformances against their revision-pinned Core
+// catalog declarations.
 
 use application_identity::type_identity::compiler_type_identity;
 use application_identity::type_identity::encoding::{
@@ -69,6 +71,8 @@ pub(super) fn selected<'m>(
                 continue;
             }
             Some(TerminalSealedNativeIntrinsic::Wasm(operation)) => operation,
+            // Hosted intrinsics are realized by the host runtime, not as
+            // logical providers in this table, so fail closed here.
             Some(TerminalSealedNativeIntrinsic::Hosted(_)) => {
                 return Err(
                     "selected external operation has no admitted logical provider realization"
@@ -91,6 +95,9 @@ pub(super) fn selected<'m>(
     Ok(matched)
 }
 
+// Pin every declaration, service, callable coordinate, and signature field
+// against the exact bundled Core file revision so an untrusted artifact cannot
+// spoof a sealed fixed-image intrinsic under a lookalike name.
 fn verify_fixed_image_member(
     module: &TerminalModule,
     choice: &TerminalProviderSelection,
@@ -279,6 +286,9 @@ fn no_additional_obligations(boundary: &terminal_psi::BoundaryMachineDeclaration
         && !boundary.service_reach_is_installation_bound
 }
 
+// `ProgramStorageEntry` transfers between two distinct structural places
+// (image and storage) that both satisfy `ProgramStorageGrant` with no-wrap
+// preconditions and unconditional Trap/Abort crash routes.
 fn storage_transport(
     module: &TerminalModule,
     boundary: &terminal_psi::BoundaryMachineDeclaration,
@@ -317,6 +327,8 @@ fn storage_transport(
         && text(module, declared.result_type)? == "unit")
 }
 
+// Same revision-pinned Core catalog check as `verify_fixed_image_member`,
+// specialized to `CoreWasmPrimitives` signatures and blocking flags.
 fn verify_wasm_member(
     module: &TerminalModule,
     choice: &TerminalProviderSelection,

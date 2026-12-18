@@ -1,5 +1,6 @@
-//! PSISYNC v2 evidence for complete structured workers. Only the independent
-//! checker can validate the translation and decide whether the ranks suffice.
+// Support module for `synchronization`: encodes structured `PSISYNC\x02` worker
+// trees (callbacks, interrupt handlers, and try-lock branches) in prefix order
+// with a 64-expanded-node budget per worker.
 
 pub use super::sync_executable::Evidence;
 
@@ -31,10 +32,10 @@ pub enum Worker<'a> {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EncodeError {
-    WorkerCount,
-    NodeCount,
-    ResourceId,
-    HandlerEntry,
+    WorkerCount,  // Fewer than 1 or more than 16 workers.
+    NodeCount, // Expanded prefix-order node count exceeds 64 (shared subtrees count every visit).
+    ResourceId, // Lock, signal, or callback ID outside `1..=15`.
+    HandlerEntry, // An `Irq` handler does not begin by acquiring its own declared lock.
 }
 
 /// Serialize each tree in prefix order. Count every occurrence of a shared

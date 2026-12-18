@@ -1,4 +1,6 @@
-//! Compare borrowed package addresses and the historical values read by actual copies.
+// Support file for `packages`: compares package storage addresses and traces
+// whole-value copy ancestry so shared-witness openings can prove they observe
+// the same live value.
 use super::*;
 use crate::descriptor_results::{
     DescriptorAnalysis, DescriptorMachine, DescriptorPayloadTarget, ResidentValueCapture,
@@ -135,8 +137,8 @@ fn with_history(
 /// A copy observes its source immediately before the copy instruction.
 #[derive(PartialEq, Eq)]
 struct Observation {
-    home: DescriptorLocation,
-    at: DescriptorPosition,
+    home: DescriptorLocation, // Resolved static storage home backing the observed package.
+    at: DescriptorPosition,   // Instruction point at which `home` was observed.
 }
 
 struct StorageHistory<'a> {
@@ -144,7 +146,7 @@ struct StorageHistory<'a> {
     types: &'a [terminal_psi::StructuralTypeDeclaration],
     graph: &'a [DescriptorMachine],
     descriptor_analysis: DescriptorAnalysis<'a>,
-    transfers: OnceCell<Option<ResidentValueCaptures>>,
+    transfers: OnceCell<Option<ResidentValueCaptures>>, // Lazily computed resident-value copy table.
     now: DescriptorPosition,
     record: StructuralTypeId,
 }

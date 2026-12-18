@@ -1,5 +1,5 @@
-//! A shared Boolean expression for the edges that retry. Each node refers
-//! only to earlier nodes; repeated joins share their predecessors.
+// Stores and evaluates the shared Boolean DAG (`Predicate`) representing the
+// retry backedge condition of a read-only spin loop.
 
 mod stable_words;
 
@@ -10,8 +10,8 @@ use std::ops::Not;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Guard {
-    node: usize,
-    inverted: bool,
+    node: usize, // 1-based index into `Predicate::nodes`; 0 is reserved for `NEVER`/`ALWAYS`.
+    inverted: bool, // Negates the referenced node (or `NEVER` -> `ALWAYS` when `node == 0`).
 }
 
 pub(super) const NEVER: Guard = Guard {
@@ -41,9 +41,9 @@ enum Node {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in super::super::super) struct Predicate {
-    nodes: Vec<Node>,
-    pub(super) expressions: Expressions,
-    pub(super) retry: Guard,
+    nodes: Vec<Node>, // Topologically ordered DAG; node `i` only references indices < `i`.
+    pub(super) expressions: Expressions, // Flat scalar-expression steps referenced by `Node::Computed`.
+    pub(super) retry: Guard, // Root guard that evaluates to true iff the loop takes a backedge.
 }
 
 impl Predicate {
@@ -217,10 +217,10 @@ impl Predicate {
 /// Keep caller-supplied progress separate from a locally unresolved word.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in super::super::super) enum Observation {
-    Known(bool),
-    Unproved,
-    Supplied,
-    PendingProvider,
+    Known(bool),     // Exact boolean answer proved from current storage and facts.
+    Unproved,        // Local storage could not exclude the blocking outcome.
+    Supplied,        // Only caller-supplied storage can keep the wait blocked.
+    PendingProvider, // Outcome depends on a provider not yet selected for the target.
 }
 
 impl Observation {

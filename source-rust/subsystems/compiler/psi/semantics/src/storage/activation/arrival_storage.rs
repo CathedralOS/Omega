@@ -1,3 +1,5 @@
+// Classifies arriving structural parameters (view descriptors vs. borrowed storage), computes projection access authority across references and indices, and traces storage root names backward across block-parameter edges.
+
 use crate::exactly_one::exactly_one;
 use semantic_vocabulary::{BlockId, PlaceId, StructuralPlaceKind};
 use terminal_psi::StructuralTypeShape;
@@ -477,7 +479,7 @@ impl StorageNames {
 /// The incoming blocks that can forward a storage name to each destination.
 pub(crate) struct StoragePredecessors<'a> {
     machine: &'a TerminalMachine,
-    incoming: Vec<(BlockId, usize)>,
+    incoming: Vec<(BlockId, usize)>, // Sorted, deduplicated `(target_block, source_block_index)` pairs for forwarded bindings.
 }
 
 impl<'a> StoragePredecessors<'a> {
@@ -576,8 +578,8 @@ impl<'a> StoragePredecessors<'a> {
 /// visited during `StoragePredecessors::storage_names`.
 #[derive(Default)]
 struct SeenBlockRoots {
-    inline: Vec<(BlockId, PlaceId)>,
-    slots: Option<Box<[Option<(BlockId, PlaceId)>]>>,
+    inline: Vec<(BlockId, PlaceId)>, // Linear scan while `<= INLINE_LIMIT`; drained into `slots` on promotion.
+    slots: Option<Box<[Option<(BlockId, PlaceId)>]>>, // Power-of-two open-addressed table, grown at 75% load.
     occupied: usize,
 }
 

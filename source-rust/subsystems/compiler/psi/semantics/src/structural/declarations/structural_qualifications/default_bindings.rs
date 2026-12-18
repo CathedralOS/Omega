@@ -1,3 +1,6 @@
+// Resolves default domain clauses, zero-initialization support, displayed subject partitions, and
+// `Rerooted` predicate substitution bindings.
+
 use super::*;
 
 impl DefaultRequirement {
@@ -523,9 +526,9 @@ pub(super) fn validate_declared(
 /// change passes unchanged.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum DisplayedSubject {
-    Whole,
-    Referent,
-    AllElements,
+    Whole,       // Domain applies directly to the place's whole value.
+    Referent,    // Domain applies one step beneath the place (`[Referent]`).
+    AllElements, // Domain applies to every immediate element of a slice (`[AllElements]`).
 }
 
 /// The domains a cast can account for on one place: its whole-value domains,
@@ -561,9 +564,9 @@ pub(super) fn displayed(
 /// carrier, restated over the place `root` a cast establishes it on, and
 /// beneath that place's `Referent` step when `referent`.
 pub(super) struct Rerooted {
-    pub(super) subject: PlaceId,
-    pub(super) root: PlaceId,
-    pub(super) referent: bool,
+    pub(super) subject: PlaceId, // Original placeholder `self` root in the domain predicate.
+    pub(super) root: PlaceId,    // Destination place receiving the restated predicate.
+    pub(super) referent: bool,   // When true, prepends a `Referent` step to every rebased path.
 }
 
 impl Rerooted {

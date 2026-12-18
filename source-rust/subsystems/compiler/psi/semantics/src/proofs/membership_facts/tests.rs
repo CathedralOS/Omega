@@ -1,3 +1,5 @@
+// Unit tests for membership-fact dataflow meets, transfers, invalidations, loop back-edges, return capture, and contract refinement.
+
 use super::*;
 use semantic_vocabulary::StructuralFieldId;
 

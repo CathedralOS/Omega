@@ -1,6 +1,18 @@
-//! A selected wait may need a fact about the scalar written to a private
-//! cell. Ordinary scalar arguments preserve the supplying entry's identity
-//! across calls; an unrelated machine's local value number is never evidence.
+// We define the synchronization progress verdict types (`ProgressScope`,
+// `ProgressFailure`, `PrivateWaitFailure`), the symbolic scalar identity model
+// (`ScalarFact`), and the entry-contract discharge logic (`SpinCondition::failure`).
+//
+// Ordinary scalar arguments preserve the supplying entry's `ValueDeclaration`
+// identity across calls (`ScalarFact::EntryInput`), so entry `requires` clauses
+// can discharge waits deep in the call stack; an unrelated machine's local value
+// number is never treated as evidence. Runtime observations (`Observation` and
+// `BoundedUnsigned`) carry unique `occurrence` IDs so two independent reads never
+// spuriously equate, while `pending_provider` marks values awaiting target
+// provider installation.
+//
+// We discharge scalar retry conditions using only entry-contract equalities,
+// monotone bounds, and exact-pair comparisons (`comparison::decided`); we do not
+// invoke a general arithmetic solver here.
 
 pub(super) mod comparison;
 pub(super) mod condition;
@@ -74,9 +86,9 @@ impl ProgressFailure {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PrivateWaitFailure {
-    pub machine: MachineId,
-    pub operation: OperationId,
-    pub cause: ProgressFailure,
+    pub machine: MachineId, // Machine containing the failing wait or unproved continuation.
+    pub operation: OperationId, // Operation where progress could not be proved.
+    pub cause: ProgressFailure, // Specific reason the wait failed to discharge.
 }
 
 impl std::fmt::Display for PrivateWaitFailure {
@@ -108,16 +120,16 @@ pub(super) enum ScalarFact {
     /// The actual value is fixed for this observation. Two independent
     /// observations with equal bounds can still produce different numbers.
     BoundedUnsigned {
-        occurrence: usize,
+        occurrence: usize, // Unique identity for this observation so distinct reads stay separate.
         scalar_type: ScalarType,
-        min: u64,
-        max: u64,
+        min: u64, // Inclusive lower bound proved for this observation.
+        max: u64, // Inclusive upper bound proved for this observation.
     },
     /// One value returned to this activation. Distinct calls may return different bits.
     Observation {
-        occurrence: usize,
+        occurrence: usize, // Unique identity for this read or opaque call result.
         scalar_type: ScalarType,
-        pending_provider: bool,
+        pending_provider: bool, // True when the value comes from a not-yet-selected provider.
     },
 }
 

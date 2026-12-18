@@ -1,6 +1,5 @@
-//! Different paths can establish the same private word or select the same
-//! borrow. Keep each explanation until the conditions themselves show that
-//! one covers the other, or that a branch can take either arm.
+// Tracks disjunctive path-condition witnesses (`Witness`, `ActiveConditions`)
+// and simplifies subsumed or complementary branch guards across joins.
 
 use super::Assumption;
 use super::location::Home;
@@ -9,7 +8,7 @@ use std::{borrow::Cow, rc::Rc};
 #[derive(Clone)]
 pub(in super::super) struct Witness<T> {
     pub(super) value: T,
-    pub(super) when: Vec<Assumption>,
+    pub(super) when: Vec<Assumption>, // Conjunction of guards under which `value` holds; empty means unconditional.
 }
 
 impl<T: PartialEq> Witness<T> {
@@ -34,6 +33,8 @@ impl<T: PartialEq> Witness<T> {
                 continue;
             }
             if row.when.len() == when.len() {
+                // Resolution: `A ∧ g` and `A ∧ ¬g` collapse to `A`. Restart the
+                // scan from 0 so the shorter conjunction can subsume earlier rows.
                 let mut difference = when.iter().filter(|guard| !row.when.contains(guard));
                 if let Some(&guard) = difference.next()
                     && difference.next().is_none()

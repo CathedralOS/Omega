@@ -1,3 +1,31 @@
+// Drives the plain-affine ownership walk for one `TerminalMachine`.
+//
+// Setup validates type permissions, gathers every place's custody contract,
+// qualification protection, and carried-permission constraints, checks all
+// successor edge transfers, and precomputes per-type disposition flags. When
+// no root needs tracking and no destructive field move exists (and no claim
+// mode is active), we return early with only `copyable_owned_roots`.
+//
+// Otherwise we build reference-backing liveness (when references, placed
+// transfers, or component cleanup need it), compute forward must-execute
+// completion effects for any assembly-disposed linear parameters, and run the
+// CFG walk in two phases:
+//   1. Non-straight-line CFGs iterate a worklist (`FrontierPass::FindJoins`)
+//      that intersects incoming `State`s at each block via `State::meet` until
+//      frontiers converge; straight-line chains skip this phase and stream
+//      frontiers forward in one pass.
+//   2. A final settled pass (`CheckJoins` or `CheckStraightLine`) walks each
+//      reachable block to emit or verify edge cleanup rosters, store
+//      dispositions, reference ends, borrowed-header ends, diagnostics, and
+//      claim rows, while marking unreachable blocks in `claim_flow`.
+
+// Scope boundary: this file owns machine-level setup, successor-transfer
+// validation, must-execute effect analysis, and the fixpoint driver. Per-block
+// transitions, fences, and residence tracking live in `flow.rs`; per-operation
+// updates and disposal/equalization live in `operations.rs`; path/backing
+// resolution lives in `access.rs`; backward liveness lives in `liveness.rs`;
+// proof-only erased observations live in `erased.rs`.
+
 use super::*;
 
 /// Result of one ownership walk, plus whether a walk without claims stopped early.

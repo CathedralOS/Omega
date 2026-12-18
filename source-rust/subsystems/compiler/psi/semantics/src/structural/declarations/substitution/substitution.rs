@@ -1,7 +1,20 @@
-/*
-Capture-avoiding term, proposition, and contract substitution across scalar values, structural
-places, and callable boundaries.
-*/
+// Capture-avoiding substitution of scalar values and structural places across
+// propositions, scalar/mathematical terms, and content conservation clauses.
+// We expose lookup-generic entry points (`SubstitutionLookup`) so callers can
+// pass a `BTreeMap`, `FlatIdMap`, or small slice without copying into a new
+// map. When rebasing structural places, `substitute_scalar_term_places` and
+// `substitute_content_term_places` prepend the replacement prefix onto each
+// path and re-canonicalize separated `ContentTerm::Separate` terms (refusing
+// aliased actuals). `substitute_bound_scalar_term` pre-checks expanded depth
+// (`SCALAR_EXPRESSION_DEPTH`) and node count (`SCALAR_EXPRESSION_NODES`) before
+// cloning arguments, and marks substituted caller terms as non-rebindable so
+// colliding caller/callee `ValueId`s never capture.
+
+// Scope boundary: this file handles structural/value renaming where unbound
+// IDs stay untouched (except `substitute_bound_scalar_term`, which requires
+// every referenced callee value to bind). Checked, fail-closed clause
+// substitution with case-test short-circuiting and storage-boundary
+// observations lives in `clauses/`.
 
 use std::collections::BTreeMap;
 

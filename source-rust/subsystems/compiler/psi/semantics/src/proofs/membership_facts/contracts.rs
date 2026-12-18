@@ -1,3 +1,5 @@
+// Rebases contract formal and normal-result membership rows onto actual call-site values and storage locations, and builds per-operation membership events.
+
 use super::*;
 
 /// Rebase an exact formal or normal result onto one actual value or storage path.
@@ -598,11 +600,11 @@ pub(super) fn call_premises(
 
 #[derive(Default)]
 pub(super) struct Event {
-    pub(super) required: Vec<(CallSite, Fact)>,
+    pub(super) required: Vec<(CallSite, Fact)>, // Input memberships the caller must already prove at this cut.
     /// Progress premises the callee's termination promise depends on.
     pub(super) premises: Vec<(CallSite, Fact)>,
-    pub(super) produced: Vec<Fact>,
-    pub(super) declared: Vec<Fact>,
+    pub(super) produced: Vec<Fact>, // Normal-return and restored `@mutable` parameter memberships introduced on outgoing edges.
+    pub(super) declared: Vec<Fact>, // Declared result-type memberships introduced on outgoing edges.
 }
 
 pub(super) fn operation_event(

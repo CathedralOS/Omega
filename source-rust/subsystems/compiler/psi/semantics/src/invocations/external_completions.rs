@@ -1,14 +1,4 @@
-//! Checks that a machine implementing a process-exiting requirement passes the
-//! caller's arguments through unchanged.
-//!
-//! Because a process-exiting requirement never returns, it has no `ensures`
-//! clause to detect a provider substituting another exit status
-//! (`wiki/spec/terminal-psi/calls_and_outcomes.md`, `wiki/spec/language/process_exit.md`).
-//! This check inspects the body directly: every external completion must use
-//! the requirement's kind and forward the machine's parameters in order by
-//! value identity, requiring no proof search.
-//!
-//! Provider candidate rows identify which machines implement which requirements.
+// Verifies that machines implementing a non-returning external-completion requirement (such as `ProcessExit`) forward their scalar parameters unchanged to the matching `ExternalCompletion` terminator.
 
 use semantic_vocabulary::{
     BlockId, BoundaryCompletion, EdgeId, ExternalCompletionKind, MachineId, ValueId,

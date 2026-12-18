@@ -1,5 +1,5 @@
-//! Physical signature of the pure observation of an issued layout target.
-//! The field identities come from the admitted artifact and remain local to it.
+// Authenticates the sealed core `layout_target_facts` boundary declaration and extracts its local `LayoutTargetFacts` field IDs.
+
 use semantic_vocabulary::{
     IntegerSign, IntegerType, ScalarType, StructuralFieldId, StructuralTypeId,
 };
@@ -10,11 +10,11 @@ use terminal_psi::{
 };
 
 pub struct LayoutTargetSnapshotFields {
-    pub result: StructuralTypeId,
-    pub profile: StructuralFieldId,
-    pub pointer_size: StructuralFieldId,
-    pub pointer_alignment: StructuralFieldId,
-    pub little_endian: StructuralFieldId,
+    pub result: StructuralTypeId, // Artifact-local `LayoutTargetFacts` record type ID.
+    pub profile: StructuralFieldId, // Shared readable byte-view field for the target profile name.
+    pub pointer_size: StructuralFieldId, // `u64` field for pointer byte width.
+    pub pointer_alignment: StructuralFieldId, // `u64` field for pointer alignment.
+    pub little_endian: StructuralFieldId, // `bool` field for target endianness.
 }
 
 pub fn snapshot_fields(

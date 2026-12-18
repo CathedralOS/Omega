@@ -1,7 +1,5 @@
-//! Claim names follow the existing availability walk. They do not authorize
-//! backing, content issuance, a boundary implementation or opaque run cells.
-//! The producer emits rows; receiving reconstructs transport from operations
-//! and compares those rows, including empty and inactive-case catalogues.
+// Tracks logical claim custody in lockstep with the plain_affine ownership
+// walk to publish or verify claim transfers, completion receipts, and return bindings.
 
 use super::Error;
 use semantic_vocabulary::{
@@ -34,10 +32,10 @@ struct LiveClaimSlot {
 // sorted table so cloning a claim frontier copies a single contiguous buffer.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct ClaimsState {
-    claim_ids: Arc<[ClaimId]>,
-    place_ids: Arc<[PlaceId]>,
-    claims: Vec<Option<ClaimLocation>>,
-    place_claims: Vec<LiveClaimSlot>,
+    claim_ids: Arc<[ClaimId]>, // Sorted unique declared ClaimIds for this machine; defines dense claim slots.
+    place_ids: Arc<[PlaceId]>, // Sorted unique declared PlaceIds for this machine; defines dense place slots.
+    claims: Vec<Option<ClaimLocation>>, // Indexed by claim slot; `Some` iff that claim is currently live in local storage.
+    place_claims: Vec<LiveClaimSlot>, // Sorted `(place_slot, claim_slot)` pairs mirroring live entries in `claims`.
     /// Array fields vacated at a runtime index. Their claims retired with the
     /// take; the store that closes the vacancy re-issues them.
     windows: Vec<(PlaceId, Vec<Path>)>,
@@ -1065,9 +1063,9 @@ const CLAIM_SET_SPARSE_INITIAL_SLOTS: usize = 16;
 /// 65,536 IDs plus open-addressed overflow for larger sparse IDs.
 #[derive(Default)]
 struct SeenClaimIds {
-    dense_words: Vec<u64>,
-    sparse_slots: Vec<u64>,
-    sparse_len: usize,
+    dense_words: Vec<u64>, // Packed bitset for 1-based ClaimIds up to `CLAIM_SET_MAX_DENSE_WORDS * 64`.
+    sparse_slots: Vec<u64>, // Open-addressed power-of-two table for larger sparse IDs; 0 means empty.
+    sparse_len: usize,      // Count of occupied entries in `sparse_slots`.
 }
 
 impl SeenClaimIds {

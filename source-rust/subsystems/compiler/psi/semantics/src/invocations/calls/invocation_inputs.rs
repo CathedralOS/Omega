@@ -1,3 +1,5 @@
+// Rejects external invocations with empty erased-input lanes whenever the target machine declares membership, evidence, or erased proof requirements.
+
 use semantic_vocabulary::MachineId;
 use terminal_psi::{EvidenceContractLaneKind, TerminalModule};
 

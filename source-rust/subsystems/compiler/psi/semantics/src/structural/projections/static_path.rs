@@ -1,3 +1,6 @@
+// Support module for `structural`: evaluates constant/bounded runtime indices,
+// path overlap predicates, canonical path tips, and qualification carriers.
+
 use crate::exactly_one::exactly_one;
 use semantic_vocabulary::{
     CanonicalStructuralPathSegment, IntegerSign, IntegerValue, Proposition, ScalarTerm, ScalarType,

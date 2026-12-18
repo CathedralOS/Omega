@@ -1,3 +1,6 @@
+// Parses canonical callable identities and matches access-policy caller routes against a module's
+// checked machines and specializations.
+
 use super::*;
 
 /// Read caller descriptions through the canonical identity grammar. The
@@ -6,14 +9,14 @@ use super::*;
 pub(super) type CallerNominal = (OwnerForm, Option<[u8; 32]>, String);
 #[derive(Default)]
 pub(super) struct MachineCallerDescription {
-    pub(super) depth: usize,
-    pub(super) remaining: usize,
-    pub(super) applications: usize,
-    pub(super) argument: u32,
-    pub(super) root_names: Vec<Option<String>>,
-    pub(super) static_arguments: Vec<String>,
-    pub(super) machine: Vec<CallerNominal>,
-    pub(super) entry: Vec<CallerNominal>,
+    pub(super) depth: usize, // Current identity nesting depth; capped at 128 in `enter`.
+    pub(super) remaining: usize, // Byte budget for copied identity fragments.
+    pub(super) applications: usize, // Nesting depth inside static applications.
+    pub(super) argument: u32, // Ordinal of the active top-level static argument.
+    pub(super) root_names: Vec<Option<String>>, // Top-level names for slots 0..3 (machine, entry, signature).
+    pub(super) static_arguments: Vec<String>,   // Static argument identities at ordinal >= 3.
+    pub(super) machine: Vec<CallerNominal>, // Nominal owner(s) extracted for the machine declaration.
+    pub(super) entry: Vec<CallerNominal>,   // Nominal owner(s) extracted for the entry declaration.
 }
 impl TypeIdentityPackageOwnerVisitor for MachineCallerDescription {
     fn enter(&mut self) -> Result<(), TypeIdentityVisitError> {

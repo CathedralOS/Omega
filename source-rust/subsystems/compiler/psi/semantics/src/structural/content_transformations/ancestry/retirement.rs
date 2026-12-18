@@ -1,3 +1,8 @@
+// Support module for `ancestry`: verifies that an unreturned owned input claim
+// is genuinely retired along every normal-return path of a callee (via
+// `TransformContent`, sub-calls, or `InvokeOwned` nominal cleanup) rather than
+// silently discarded or leaked.
+
 use super::{OriginTraversal, call_input_origins};
 use semantic_vocabulary::{BlockId, ClaimId, ContentProjectionIdentity, PlaceId};
 use terminal_psi::{
@@ -8,9 +13,9 @@ use terminal_psi::{
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct ClaimLocation {
-    identity: ClaimId,
-    place: PlaceId,
-    path: Vec<StructuralPathSegment>,
+    identity: ClaimId, // Current live claim ID (updated on block-entry rebinding).
+    place: PlaceId,    // Structural place currently holding this claim.
+    path: Vec<StructuralPathSegment>, // Static path within `place` to the claim's carrier.
 }
 
 fn owned_call<'a>(

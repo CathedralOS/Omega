@@ -1,34 +1,30 @@
-/*
-What a call that may suspend leaves live in its caller, reconstructed from
-the lowered machine itself.
+// Reconstructs the live frontier and retained loans at every possibly suspending
+// call directly from a lowered `TerminalMachine`.
+//
+// Per `wiki/spec/terminal-psi/calls_and_outcomes.md#suspension`, a suspension
+// site binds the exact call, crossing, callee, and commitment to the ordered
+// live frontier. While the call is parked, the operation has not completed and
+// its result is not yet established, so the frontier consists of everything the
+// caller will still use after resumption plus every structural argument lent or
+// passed to the call. Lowering publishes one site and one plan per possibly
+// suspending call, and the checker reconstructs both with these same functions
+// and compares so a plan is never taken on a producer's word.
+//
+// `BlockLiveness` computes word-packed backward liveness over all blocks of a
+// machine using a CSR predecessor worklist (`solve_entering_liveness_worklist`).
+// Scalars are SSA values; structural roots follow the same single-producer rule
+// (operation result, block/machine parameter, or the establishing destination of
+// a byte literal / trivial affine local), with every later read, store, or
+// cleanup acting as a use. `MachineFrontiers` caches block liveness, sorted
+// scalar declarations, and a lazily built `LoanGraph` (`loans.rs`) so machines
+// with no live borrows skip descriptor-flow analysis altogether.
 
-calls_and_outcomes.md, "Suspension": "A suspension site binds the exact call,
-checked crossing, callee, and commitment to the complete ordered live
-frontier. Its plan retains each value/place, type, storage role, structural
-access, exact live claims, and carry requirements". While the call is parked
-"the operation is incomplete and its result is not established" and "later
-operations have not executed", so the frontier is what the caller will still
-use after the call returns, plus what it lent the call.
+// This module reconstructs call-site frontiers and loan lineages from lowered
+// `TerminalPsi` operations. It does not choose stack-frame layouts, emit
+// coroutine state machines, or decide suspension-crossing admission rules.
 
-Lowering publishes one site and one plan per possibly suspending call, and
-the checker reconstructs both with these same functions and compares: a row
-is never taken on a producer's word. Both read the module, so a plan cannot
-describe anything the canonical operations do not.
-
-Liveness is the ordinary backward dataflow over the machine's blocks. A
-scalar is an SSA value. A structural root is treated the same way: it has one
-producer (its operation's result, a block parameter or a machine parameter),
-and every later operation that names it, a store into it or a cleanup of it
-included, is a use that keeps it live. A byte literal or trivial affine
-local is defined by its establishing operation's destination even though
-that operation has a Unit result.
-
-Live loans — including incoming borrows, direct local formations, multi-hop
-reborrows, slices/views, aggregate-carried references, joined references,
-completed call outputs, and borrowed or borrow-carrying call arguments — are
-traced through descriptor flow (`loans.rs`) so every backing root stays in
-the frontier even when the caller has no later source use after resumption.
-*/
+// Companion loan-lineage tracing lives in `suspension_frontier/loans.rs`;
+// liveness worklist and bitset unit tests live at the bottom of this file.
 
 mod loans;
 
@@ -249,9 +245,9 @@ const LIVE_SET_SPARSE_INITIAL_SLOTS: usize = 16;
 
 #[derive(Default)]
 struct PackedRawIdSet {
-    dense_words: Vec<u64>,
-    touched_words: Vec<usize>,
-    sparse_slots: Vec<u64>,
+    dense_words: Vec<u64>,     // Bit `raw_id - 1` for IDs `1..=65_536`.
+    touched_words: Vec<usize>, // Indices of non-zero words so draining is O(touched), not O(max_id).
+    sparse_slots: Vec<u64>,    // Power-of-two linear-probing table for IDs > 65_536; 0 = empty.
     sparse_len: usize,
 }
 
@@ -456,9 +452,9 @@ fn live_after(block: &Block, position: usize, mut live: Vec<Name>) -> Vec<Name> 
 
 /// Word-packed backward liveness over all blocks of a machine.
 struct BlockLiveness {
-    names: Vec<Name>,
-    words: usize,
-    entering: Vec<u64>,
+    names: Vec<Name>,   // Sorted unique names across all blocks; index is bit position.
+    words: usize,       // `names.len().div_ceil(64)` `u64` words per block.
+    entering: Vec<u64>, // Flattened `block_count * words` live-in bitsets.
 }
 
 impl BlockLiveness {
@@ -632,8 +628,8 @@ pub struct MachineFrontiers<'a, 'r> {
     machine: &'a TerminalMachine,
     rows: DescriptorRowSource<'r, 'a>,
     liveness: BlockLiveness,
-    scalar_declarations: std::cell::OnceCell<Vec<(ValueId, ScalarType, TerminalSuspensionStorage)>>,
-    loan_graph: std::cell::OnceCell<LoanGraph>,
+    scalar_declarations: std::cell::OnceCell<Vec<(ValueId, ScalarType, TerminalSuspensionStorage)>>, // Sorted by `ValueId`, built lazily on first `call_plan`.
+    loan_graph: std::cell::OnceCell<LoanGraph>, // Built lazily only when a call actually has live or passed borrows.
 }
 
 impl<'a, 'r> MachineFrontiers<'a, 'r> {

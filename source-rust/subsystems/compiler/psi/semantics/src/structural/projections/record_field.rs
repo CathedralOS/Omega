@@ -1,3 +1,7 @@
+// Support module for `structural`: resolves record fields, sum case payloads,
+// and resolved storage paths across `CanonicalStructuralPathSegment` and
+// runtime `StructuralPathSegment` projections.
+
 use crate::exactly_one::exactly_one;
 use semantic_vocabulary::{CanonicalStructuralPathSegment, StructuralCaseId, StructuralTypeId};
 use terminal_psi::{

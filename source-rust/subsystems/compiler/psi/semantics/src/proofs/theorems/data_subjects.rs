@@ -1,9 +1,4 @@
-//! A logical contract's subjects are fixed scalars and sums. A plain record
-//! input is one subject for each of its scalar fields, in its declared field
-//! order, and a clause's field of that input names that subject. A sum input
-//! is one subject, a value of the sum's inductive declaration
-//! (mathematical_bindings.md, "A sum input in a logical contract denotes a
-//! single mathematical value of that sum's checked inductive declaration").
+// Flattens plain record inputs (with their nested data invariants) into scalar subjects and maps sum inputs to inductive `DataSubjectShape`s for theorem contracts.
 
 use crate::descriptor_lifetimes::StructuralTypeIndex;
 use crate::substitution::clauses::{ClauseBindings, substitute_clause};
@@ -331,8 +326,8 @@ pub(crate) fn machine_subjects(
 
 struct Renamed<'a> {
     sources: &'a [SourceSubject],
-    scalar_bases: Vec<u64>,
-    sum_places: Vec<(PlaceId, PlaceId)>,
+    scalar_bases: Vec<u64>, // Parallel to `sources`; 1-based starting `ValueId` for each source's flattened scalar(s).
+    sum_places: Vec<(PlaceId, PlaceId)>, // Maps each original sum formal `PlaceId` to its 1-based `TheoremDataSubject` place.
 }
 
 impl Renamed<'_> {

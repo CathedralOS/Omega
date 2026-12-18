@@ -1,5 +1,4 @@
-//! Resolve incoming view occurrences, provider loan access, and borrowed loan
-//! sources for reference-bearing arguments and results.
+// Resolves incoming view occurrences, provider loan access and write footprints, and immediate `BorrowedLoanSources` for reference-bearing descriptors and contents queries.
 
 use crate::descriptor_lifetimes::StructuralTypeIndex;
 use semantic_vocabulary::StructuralTypeId;

@@ -1,3 +1,21 @@
+// Foreign calling-ABI storage traversal: determines which target-dependent
+// `ScalarApplicationId` array extents a calling signature depends on and
+// whether a callback-backing record transitively holds any private callback
+// slots for a given target.
+//
+// Both walks use iterative explicit stacks (`Frame` for extent dependencies,
+// `CallbackCursorStack` with 16 inline frames for callback slots) and a
+// two-bit-per-row `StorageVisits` bitset (`entered`, `complete`) so deep
+// structural graphs never overflow the call stack and cycles are caught as
+// `Visit::Active`. In `callback_slots`, clearing `entered` while setting
+// `complete` encodes a positive `has_slots` result without allocating a third
+// bitmask per 64-row block.
+//
+// Scope boundary: this module only inspects by-value boundary storage, opaque
+// carrier selections, target-layout field overrides, and private callback
+// demands; sum/mixed/target-sum types are not yet classifiable as by-value
+// boundary arguments and are rejected here.
+
 use semantic_vocabulary::{CallingSignatureId, ScalarApplicationId, StructuralTypeId};
 use terminal_psi::{StructuralAccess, StructuralTypeShape, TerminalModule};
 
@@ -7,13 +25,13 @@ pub use terminal_psi::layouts::record_storage::{foreign_opaque_carrier, foreign_
 // remaining blocks only on the first visit outside that inline block.
 #[derive(Clone, Copy, Default)]
 struct VisitBlock {
-    entered: u64,
-    complete: u64,
+    entered: u64, // While `!complete`, bit = active on stack; once `complete`, bit == 0 encodes `has_slots = true`.
+    complete: u64, // Bit set once the catalog row's subtree has been fully checked.
 }
 
 struct StorageVisits {
-    first: VisitBlock,
-    remaining: Vec<VisitBlock>,
+    first: VisitBlock,          // Inline block for catalog slots 0..64.
+    remaining: Vec<VisitBlock>, // Lazily allocated on the first visit at slot >= 64.
     rows: usize,
 }
 

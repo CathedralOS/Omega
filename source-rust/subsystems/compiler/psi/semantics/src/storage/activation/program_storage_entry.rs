@@ -1,5 +1,4 @@
-//! Recover the granted Extent required by the bundled storage-entry declaration.
-//! A matching parameter consumes an existing grant. These checks never introduce one.
+// Recovers and verifies the bundled `Extent::Granted` linear domain and non-wrapping address-range predicate required by `ProgramStorageEntry::enter` without ever introducing a new grant.
 
 use application_identity::type_identity::encoding::{
     CoordinateTag, atom, bare, byte_atom, compound,
@@ -96,11 +95,11 @@ pub fn extent_fields<'m>(
 }
 
 pub struct ProgramStorageGrant {
-    pub declared_type: TerminalIdentityIndex,
-    carrier: StructuralTypeId,
-    domain: StructuralDomainId,
-    base: StructuralFieldId,
-    length: StructuralFieldId,
+    pub declared_type: TerminalIdentityIndex, // Interned constrained `Extent` parameter type identity.
+    carrier: StructuralTypeId, // Verified linear `toolchain::Extent` record declaration.
+    domain: StructuralDomainId, // Unique bundled `Extent::Granted` domain authorizing the boundary.
+    base: StructuralFieldId,   // 64-bit address `base` field of `Extent`.
+    length: StructuralFieldId, // 64-bit unsigned `length` field of `Extent`.
 }
 
 struct ProgramStorageGrantKeys {

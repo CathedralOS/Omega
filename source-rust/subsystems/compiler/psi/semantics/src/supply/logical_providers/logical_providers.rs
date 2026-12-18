@@ -1,5 +1,21 @@
-//! Resolves chosen provider bodies against canonical declarations so ABI
-//! planning uses fixed choices and cannot pick replacements.
+// Resolves each target's chosen provider selections against the module's
+// checked `provider_candidates` and sealed `external_providers`, producing a
+// `ClosedLogicalProviders` table bound to one `TerminalPsiIdentity`.
+//
+// For each `TerminalProviderSelection` matching `target`, we first check
+// whether any reached boundary demands its service schema. If so, we match
+// every method in `schema.surface.methods` against either a sealed external
+// supply (verified against its revision-pinned Core declaration in
+// `fixed_image.rs`) or a unique checked candidate row, rejecting mixed
+// checked/external supplies, competing realizations, cross-package adapter
+// closures, and unrepresented lifetime-family partitions. Every checked row is
+// rejoined through `selected_candidate_positions` so downstream stages hold
+// exact candidate indices rather than re-searching by name.
+//
+// Scope boundary: this module fixes logical provider choices using only
+// canonical declarations and candidate indices. ABI layout, calling
+// conventions, and native code emission live downstream and cannot substitute
+// or re-pick providers once `ClosedLogicalProviders` is built.
 
 mod fixed_image;
 
@@ -23,8 +39,8 @@ fn text(
 struct Candidate<'a> {
     provider: terminal_psi::TerminalIdentityIndex,
     owner: terminal_psi::TerminalIdentityIndex,
-    requirement: &'a str,
-    source_callable: &'a str,
+    requirement: &'a str,     // Canonical source requirement identity text.
+    source_callable: &'a str, // Canonical source candidate callable identity text.
     row: &'a terminal_psi::ProviderCandidateConformance,
 }
 
@@ -94,6 +110,10 @@ fn schema_has_requirement(schema: &TerminalServiceSchema, requirement: &str) -> 
         .any(|method| schema.surface.identity_text(method.requirement_identity) == requirement)
 }
 
+// When a schema carries no `receiver_applications` (or the boundary has no
+// owning service), any boundary matching the requirement name is accepted;
+// otherwise we restrict matching to boundaries whose owning service appears
+// in the schema's receiver applications.
 fn boundary_belongs_to_schema(
     module: &TerminalModule,
     schema: &TerminalServiceSchema,
@@ -206,8 +226,8 @@ impl ProviderSelectionError {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChosenProviderRow {
-    pub requirement: String,
-    pub machine: String,
+    pub requirement: String, // Canonical requirement identity from the service schema.
+    pub machine: String,     // Canonical callable identity of the selected realization.
     pub machine_package: Option<PackageKeyIdentity>,
     pub realization: LogicalRealization,
 }
@@ -225,8 +245,8 @@ pub struct LogicalProvider {
     pub choice: TerminalProviderSelection,
     pub schema: TerminalServiceSchema,
     pub rows: Vec<ChosenProviderRow>,
-    pub origin_package: Option<PackageKeyIdentity>,
-    pub covered: Vec<BoundaryMachineId>,
+    pub origin_package: Option<PackageKeyIdentity>, // Single package shared by all rows; mixed packages are rejected.
+    pub covered: Vec<BoundaryMachineId>, // Subset of `reached` boundaries satisfied by this provider.
 }
 
 pub fn satisfies_plan_name(target: &str, trait_name: &str, provider_type: &str) -> String {
@@ -321,6 +341,11 @@ fn selected_logical_providers(
             }) {
                 Some(found) => found,
                 None => {
+                    // Generic template methods (identified by `$T` in the
+                    // canonical requirement name) only need a checked row when
+                    // the method itself was reached or has retained instance
+                    // obligations; otherwise an uninstantiated template method
+                    // can be skipped cleanly.
                     if requirement.contains("$T") {
                         let method_reached = reached.iter().any(|&boundary| {
                             module
@@ -432,7 +457,7 @@ fn selected_logical_providers(
 /// only canonical declarations and candidate indices for native ABI planning.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClosedLogicalProviders {
-    program: terminal_psi::TerminalPsiIdentity,
+    program: terminal_psi::TerminalPsiIdentity, // Pins these choices to one accepted Terminal Psi artifact.
     target: String,
     reached: Vec<BoundaryMachineId>,
     providers: Vec<LogicalProvider>,

@@ -1,3 +1,5 @@
+// Interprocedural suspension discovery and intraprocedural state-space dataflow for `activation_storage`, tracking live activation claims, splits/merges, derived loans, peak co-live demand, and cycle lifetimes.
+
 use semantic_vocabulary::{
     ClaimId, MachineId, OperationId, PlaceId, StructuralCaseId, StructuralTypeId,
 };
@@ -14,17 +16,17 @@ struct Live {
     bound: u64,
     place: Place,
     claim: ClaimId,
-    pending: Option<(Place, StructuralCaseId)>,
-    counts_demand: bool,
-    split_origin: Option<OperationId>,
-    split_role: u8,
+    pending: Option<(Place, StructuralCaseId)>, // `Some` until the enclosing sum-case branch confirms the grant; rejected branches drop it.
+    counts_demand: bool, // False on the rejected-outcome ghost entry of a split/merge so co-live demand is not double-counted.
+    split_origin: Option<OperationId>, // Split operation that produced this child; `MergeActivationClaim` requires matching origin and roles 1/2.
+    split_role: u8,                    // 0 = unsplit, 1 = lower split child, 2 = upper split child.
 }
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 struct Loan {
-    site: OperationId,
+    site: OperationId, // Originating activation claim site that cannot split or release while this loan lives.
     place: Place,
-    origin: OperationId,
-    parents: Vec<OperationId>,
+    origin: OperationId, // Operation that formed this loan; prevents conflating two live occurrences of one formation.
+    parents: Vec<OperationId>, // Sorted ancestor loan origins; a parent loan cannot end while a derived child loan remains live.
 }
 #[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord)]
 struct State {
@@ -541,8 +543,8 @@ pub enum CycleClaimLifetime {
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct MachineActivationFlow {
     peak_demand: u64,
-    established_sites: Vec<OperationId>,
-    live_at_block_entries: Vec<(OperationId, semantic_vocabulary::BlockId)>,
+    established_sites: Vec<OperationId>, // Sorted; sites absent here were unreachable and fail closed to `Activation`.
+    live_at_block_entries: Vec<(OperationId, semantic_vocabulary::BlockId)>, // Sorted by `(site, block)` for partition-point lookup.
 }
 
 impl MachineActivationFlow {

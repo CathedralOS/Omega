@@ -1,14 +1,4 @@
-//! Pass-1 precomputed structural layout property bitmasks (`TYF_NO_PADDING`,
-//! `TYF_ALL_BITS_VALID`, `TYF_HAS_BORROWED_STORAGE`) indexed by dense
-//! declaration slot.
-//!
-//! Computed once per `TerminalModule` in [`crate::ModuleAnalyses`] so repeated
-//! recast, byte-view, and borrowed-storage queries execute in O(1) without
-//! re-walking aggregate type graphs. Any uncertain or target-dependent layout
-//! (unclosed `TargetLayout`, `TargetSum`, conventional tagged sum, symbolic
-//! array extent, address scalar, fragmented/repeated/overlay field storage, or
-//! cyclic type graph) fails closed with `no_padding = false` and
-//! `all_bits_valid = false`.
+// Precomputes dense per-module `TYF_NO_PADDING`, `TYF_ALL_BITS_VALID`, and `TYF_HAS_BORROWED_STORAGE` bitmasks in one DFS pass with cyclic borrowed-storage fixpoint propagation.
 
 use crate::descriptors::descriptor_lifetimes::StructuralTypeIndex;
 use layout_plans::{
@@ -154,12 +144,12 @@ impl StructuralLayoutProperties {
 struct PrecomputeState<'a> {
     types: &'a StructuralTypeIndex<'a>,
     declarations: &'a [StructuralTypeDeclaration],
-    qualified_fields: &'a [StructuralFieldId],
+    qualified_fields: &'a [StructuralFieldId], // Sorted, deduplicated fields with non-zero scalar qualifications.
     /// 0 = unvisited, 1 = visiting (on active DFS stack), 2 = finished.
     visit_state: Vec<u8>,
-    entries: Vec<u32>,
-    geometries: Vec<Option<StorageGeometry>>,
-    saw_borrowed_cycle: bool,
+    entries: Vec<u32>, // Parallel to `declarations`; low bits hold `LayoutPropertyFlags`, bit 31 holds `INTERNAL_MISSING_DECLARATION`.
+    geometries: Vec<Option<StorageGeometry>>, // Closed target-independent geometry per slot, or `None` when uncertain/target-dependent.
+    saw_borrowed_cycle: bool, // Set on a DFS back-edge during borrowed-storage checks, triggering `propagate_borrowed_cycles`.
 }
 
 impl<'a> PrecomputeState<'a> {

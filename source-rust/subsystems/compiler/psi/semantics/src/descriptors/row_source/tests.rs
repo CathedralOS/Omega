@@ -1,6 +1,6 @@
-//! A builder must answer the same whether it reads a caller's bundle or the
-//! bare module. Machine 4 takes a borrowed reference and calls machine 2, so
-//! the borrowed-storage builders have a closure to build.
+// Tests that descriptor row builders produce identical results from a shared
+// `ModuleAnalyses` bundle and from a bare `TerminalModule`, including failed
+// rows, duplicate-machine refusals, and shared-family pointer identity.
 
 use super::*;
 use crate::descriptors::descriptor_results::{

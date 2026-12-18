@@ -1,5 +1,6 @@
-//! Rebind a data predicate's reads of self to the same fields in a second
-//! application of the declaration. The nested storage type is unchanged.
+// Support file for `packages`: rebinds a record requirement's `self` field
+// reads from one application's field IDs to another's while keeping nested
+// storage types unchanged.
 use crate::substitution::clauses::{CaseAnswer, ClauseBindings, substitute_clause};
 use semantic_vocabulary::{
     CanonicalStructuralPathSegment as Segment, ContentPlaceVersion, PlaceId, Proposition,
@@ -48,6 +49,8 @@ struct MemberFields<'a> {
 impl MemberFields<'_> {
     fn path(&self, root: PlaceId, path: &[Segment]) -> Result<Vec<Segment>, &'static str> {
         let mut mapped = path.to_vec();
+        // Place 1 is the record's `self` receiver in type requirements; only
+        // its leading field segment needs remapping between applications.
         if root.get() == 1
             && let Some(Segment::Field(id)) = mapped.first_mut()
         {

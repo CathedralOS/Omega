@@ -1,3 +1,6 @@
+// Validates each declared quotient operation correspondence between a public wrapper machine and
+// its representative callee.
+
 use super::origins::{scalar_origin, whole_origin};
 use super::*;
 pub(crate) fn validate_operation(
@@ -80,6 +83,8 @@ pub(crate) fn validate_operation(
                         "quotient input adaptation formation differs from the correspondence",
                     );
                 }
+                // The unwrapped representative value may only feed the selected call; any other
+                // operation or terminator use would let the public body observe or leak it.
                 for operation in public.operations() {
                     if operation.id == call.id {
                         continue;

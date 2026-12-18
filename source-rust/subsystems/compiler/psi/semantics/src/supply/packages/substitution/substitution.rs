@@ -1,4 +1,20 @@
-//! Instantiate a package signature without weakening its callable contract.
+// Checks that an instantiated package field, callable contract, or domain
+// membership preserves the package's public signature under a parallel
+// `(public, actual)` witness substitution.
+//
+// `Substitution::admits` and `Substitution::callable` drive a worklist
+// (`check`) over `(Storage, Callable)` comparison pairs, deduplicated by
+// `SeenComparisonSet` so recursive or shared subtypes are verified at most
+// once. For callable contracts (`signature`), we clone the public contract,
+// substitute witness-bearing parameters, results, and domain memberships, and
+// compare the whole contract for equality so proof headers, checked effects,
+// evidence lanes, and reference regions cannot drift. Structural storage
+// comparison lives in `storage.rs`.
+//
+// Scope boundary: this module checks static type, contract, and membership
+// equivalence under witness substitution; it does not check storage liveness
+// or opening scope (`versions.rs` and `witnesses.rs`).
+
 use super::*;
 
 mod storage;
@@ -19,8 +35,8 @@ fn hash_comparison(comparison: Comparison) -> u64 {
 
 #[derive(Default)]
 struct SeenComparisonSet {
-    entries: Vec<Comparison>,
-    slots: Option<Box<[u32]>>,
+    entries: Vec<Comparison>, // Linearly scanned up to `SEEN_COMPARISON_INLINE_LIMIT` before promoting.
+    slots: Option<Box<[u32]>>, // Power-of-two open-addressed index (`EMPTY_SLOT = u32::MAX`) once promoted.
 }
 
 impl SeenComparisonSet {
@@ -74,8 +90,8 @@ impl SeenComparisonSet {
 
 pub(super) struct Substitution<'a> {
     pub(super) type_index: &'a StructuralTypeIndex<'a>,
-    pub(super) public: &'a [StructuralTypeId],
-    pub(super) actual: &'a [StructuralTypeId],
+    pub(super) public: &'a [StructuralTypeId], // Abstract witness types declared on the package schema.
+    pub(super) actual: &'a [StructuralTypeId], // Parallel concrete or opened witness types (same length as `public`).
 }
 
 impl Substitution<'_> {
@@ -107,6 +123,8 @@ impl Substitution<'_> {
         }
         for (parameter, actual) in parameters.iter_mut().zip(supplied) {
             if let Some(to) = self.witness(parameter.structural_type) {
+                // Bare witness parameters must be borrowed; an abstract type
+                // has no fixed inline size/layout for by-value ownership.
                 if parameter.access == StructuralAccess::Owned {
                     return false;
                 }

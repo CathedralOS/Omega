@@ -1,4 +1,6 @@
-//! Controls for evaluated code values, using the production Terminal projection.
+// End-to-end tests for Terminal callable-value projection, boundary bindings,
+// storage-cut precision, service-reach summaries, and shared `ModuleAnalyses`
+// parity (`callable_values` test suite).
 
 use super::*;
 use semantic_vocabulary::{ContractId, ScalarQualificationSetId, ServiceId, StructuralPlaceKind};

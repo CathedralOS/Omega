@@ -1,3 +1,21 @@
+// This module validates runtime evidence arguments and outputs attached to
+// ordinary direct and indirect calls. When a callee declares `Requires` or
+// `Ensures` evidence lanes, we match each call site against its
+// `ProofOutputCall` record, resolve both the callee's expected proposition
+// subjects and the caller's supplying witness (from an entry lane, a guarded
+// outcome-specific ensure, or an earlier call's output), and check that the
+// observed scalar snapshots and nominal application heads agree.
+//
+// `terminal_inputs` adapts a `TerminalModule` and its shared `ModuleAnalyses`
+// into the borrowed `RuntimeEvidenceInputs` view defined in `inputs`, so the
+// core checks here operate on pre-sorted flat tables (`EvidenceTables`) and
+// lazily-built `PayloadMembershipHistory` / `DescriptorAnalysis` state.
+//
+// Scope boundary: static requirement dispatches carry their own closed-
+// conformance proof path and are skipped here; this module only authenticates
+// ordinary runtime evidence calls and refuses any orphan `ProofOutputCall`
+// without a matching call operation.
+
 use crate::descriptors::descriptor_lifetimes::{
     DescriptorLocation, DescriptorPosition, StructuralTypeIndex,
 };
@@ -25,13 +43,13 @@ enum ArgumentValue {
 }
 
 struct EvidenceTables<'a> {
-    terms: Vec<(EvidenceTermId, &'a terminal_psi::EvidenceTermDeclaration)>,
+    terms: Vec<(EvidenceTermId, &'a terminal_psi::EvidenceTermDeclaration)>, // Sorted by `EvidenceTermId`; duplicates are kept so `term()` rejects ambiguous IDs.
     applications: Vec<(
         PropositionId,
         &'a terminal_psi::PropositionApplicationIdentity,
-    )>,
-    requires_lanes: Vec<&'a EvidenceContractLane>,
-    ensures_lanes: Vec<&'a EvidenceContractLane>,
+    )>, // Sorted by `PropositionId`; duplicates are kept so `application()` rejects ambiguous IDs.
+    requires_lanes: Vec<&'a EvidenceContractLane>, // Sorted by `(owner, position)` for `partition_point` slice lookup.
+    ensures_lanes: Vec<&'a EvidenceContractLane>, // Sorted by `(owner, position)` for `partition_point` slice lookup.
     type_index: StructuralTypeIndex<'a>,
 }
 

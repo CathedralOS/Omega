@@ -1,3 +1,7 @@
+// Unit tests for `boundary_correspondence`: verifies that `input_corresponds`
+// accepts only the public formal's own entry claim or a descendant forwarded
+// from it through an internal call.
+
 use super::input_corresponds;
 use semantic_vocabulary::{
     BlockId, ClaimId, ContentAlgebra, ContentAlgebraKind, ContentConservation, ContentDomainId,

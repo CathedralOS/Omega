@@ -1,7 +1,4 @@
-//! Descriptor liveness proposes disposal candidates, not permission to
-//! dispose storage. The affine storage walk checks them against its exact
-//! available owned regions, then ordinary ReleaseReference operations
-//! carry the result to the checker, interpreter and native lowering.
+// Proposes per-machine `ReleaseReference` disposal candidates from descriptor liveness, fixed-index symmetry, and child-before-parent release ordering for the affine storage walk to verify.
 
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
@@ -37,8 +34,8 @@ pub struct Candidate {
 /// exclusive end of its group, so adjacent positions share a boundary.
 #[derive(Debug, Default, PartialEq)]
 pub struct Candidates {
-    entries: Vec<(DescriptorPosition, usize)>,
-    releases: Vec<Candidate>,
+    entries: Vec<(DescriptorPosition, usize)>, // Sorted by `DescriptorPosition`; stores exclusive end offset into `releases`.
+    releases: Vec<Candidate>, // Contiguous packed groups sliced by adjacent `entries` boundaries.
 }
 
 impl Candidates {
@@ -2740,9 +2737,9 @@ struct ReleaseSlot {
 /// Scratch for one machine, reused across all its release positions.
 #[derive(Default)]
 struct ReleaseOrder {
-    slots: Vec<ReleaseSlot>,
-    parents: Vec<usize>,
-    work: Vec<Reverse<usize>>,
+    slots: Vec<ReleaseSlot>, // Parallel to `selected`; holds packed `parent_end` offsets and `remaining_children` counts.
+    parents: Vec<usize>,     // Contiguous CSR adjacency list of parent slot indices per child.
+    work: Vec<Reverse<usize>>, // Reused first for ancestor pruning, then heapified for lexicographic topological emission.
 }
 
 impl ReleaseOrder {
@@ -3099,10 +3096,10 @@ fn mix_descriptor_position(position: DescriptorPosition) -> usize {
 }
 
 struct PositionMap<T> {
-    by_pos: Vec<T>,
-    overflow_keys: Vec<Option<DescriptorPosition>>,
-    overflow_values: Vec<T>,
-    overflow_occupied: usize,
+    by_pos: Vec<T>, // Direct-indexed by `FlowPredecessors::position_index` for known flow cuts.
+    overflow_keys: Vec<Option<DescriptorPosition>>, // Open-addressed table for positions outside `predecessors`.
+    overflow_values: Vec<T>,                        // Parallel to `overflow_keys`.
+    overflow_occupied: usize, // Grows when load exceeds 75% (`(occupied + 1) * 4 > len * 3`).
 }
 
 impl<T: Default> PositionMap<T> {
@@ -3220,8 +3217,8 @@ fn push_retained_input(
 /// copying the descriptor path. Only the first edge of a child needs a mark.
 #[derive(Default)]
 struct LiveParents {
-    expanded: Vec<bool>,
-    edges: Vec<usize>,
+    expanded: Vec<bool>, // Parallel to `dependencies`; marks the first edge of each child already expanded.
+    edges: Vec<usize>, // Indices into `dependencies` for newly discovered live parents; reused across positions.
 }
 
 impl LiveParents {

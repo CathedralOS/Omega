@@ -1,3 +1,6 @@
+// Validates per-machine structural qualification edges, casts, byte establishments, operation
+// domain preservation, and provisional zero-initialization uses.
+
 use super::default_bindings::DisplayedSubject;
 use super::*;
 
@@ -427,7 +430,7 @@ pub(super) fn byte_change_judgment(
 /// Pre-sorted per-machine view of `module.types.structural_qualification_changes`
 /// built once per module validation pass (zero allocation when empty).
 pub(crate) struct MachineChangesIndex<'a> {
-    sorted: Vec<&'a terminal_psi::StructuralQualificationChange>,
+    sorted: Vec<&'a terminal_psi::StructuralQualificationChange>, // Stably sorted by `(machine, edge, argument_ordinal)`.
 }
 
 impl<'a> MachineChangesIndex<'a> {

@@ -1,4 +1,5 @@
-//! Check a record's declaration against the scalar values decoded from its backing.
+// Support module for `structural`: evaluates a record's declared `requires`
+// propositions against scalar literals decoded from its backing bytes.
 
 use crate::substitution::clauses::{ClauseBindings, substitute_clause};
 use semantic_vocabulary::{

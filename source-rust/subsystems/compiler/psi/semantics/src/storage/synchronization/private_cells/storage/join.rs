@@ -1,20 +1,19 @@
-//! Join borrows together with the storage from their own control-flow
-//! arms. If each arm clears the cell it returns, that cell is clear after
-//! the join even though either physical cell could still be held.
+// Joins borrowed `Location`s together with the storage contents from their own
+// control-flow arms so a cell cleared on every arm stays proved clear after the join.
 
 use super::{Location, Storage, Stored};
 
 pub(in super::super) struct Arrivals<'a> {
     left: &'a Storage,
     right: &'a Storage,
-    selections: Vec<Selection>,
+    selections: Vec<Selection>, // Deduplicates `(left, right)` borrow pairs joined during one merge.
 }
 
 struct Selection {
     left: Location,
     right: Location,
-    result: Location,
-    contents: Stored,
+    result: Location, // Joined choice location returned to callers.
+    contents: Stored, // Join of `left.get(left)` and `right.get(right)` under their arm guards.
 }
 
 impl<'a> Arrivals<'a> {

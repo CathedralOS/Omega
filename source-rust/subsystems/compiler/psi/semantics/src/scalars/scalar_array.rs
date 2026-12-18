@@ -1,3 +1,5 @@
+// Classifies packed SIMD integer/float fixed-array operand and result types and resolves multi-dimensional scalar-array leaf paths and shapes.
+
 use semantic_vocabulary::{ScalarType, StructuralTypeId};
 use terminal_psi::{StructuralTypeDeclaration, StructuralTypeShape};
 
@@ -841,6 +843,8 @@ pub fn scalar_array_leaf_path_with<'types>(
             ordinal,
         )]);
     }
+    // Decompose the flat row-major `ordinal` from the innermost dimension outward,
+    // then reverse to produce the outer-to-inner fixed-index path.
     let mut path = Vec::with_capacity(dimensions.len());
     for length in dimensions.into_iter().rev() {
         path.push(terminal_psi::StructuralPathSegment::FixedIndex(

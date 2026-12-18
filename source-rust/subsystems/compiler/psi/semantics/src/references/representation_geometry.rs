@@ -1,6 +1,6 @@
-//! A storage view borrows the original address. Judge its validity before
-//! geometry, then check every retained target input through one prepared
-//! layout owner. Import validation and lowered checking use this same rule.
+// Validates storage-view and byte-window reference formations across all
+// retained target realizations, including total bit-pattern validity and
+// reborrow backing chains.
 
 use crate::descriptor_results::{FlatIdMap, FlatIdSet};
 use crate::descriptors::descriptor_lifetimes::StructuralTypeIndex;
@@ -274,8 +274,8 @@ enum Definition {
 }
 
 struct ReferenceCaptures {
-    homes: FlatIdMap<PlaceId, Definition>,
-    zero_offsets: FlatIdSet<ValueId>,
+    homes: FlatIdMap<PlaceId, Definition>, // Tracks single-assignment move chains for reference-typed places in one machine.
+    zero_offsets: FlatIdSet<ValueId>, // Scalar `u64` zero constants verified by `reference_view_offset_is_zero`.
 }
 
 fn whole_move(source: &StructuralArgument) -> bool {
@@ -697,8 +697,8 @@ pub fn guaranteed_module_storage_alignment(
 }
 
 struct ViewLayouts<'a> {
-    inputs: Option<&'a [TargetLayoutInput]>,
-    applications: Vec<&'a TargetLayoutApplication>,
+    inputs: Option<&'a [TargetLayoutInput]>, // Shared target-input roster established by the outermost target-layout policies, or `None` when layout is target-independent.
+    applications: Vec<&'a TargetLayoutApplication>, // All target-layout applications reachable from `source` and `referent`.
 }
 
 /// The outermost policies on either side establish the targets for this view.

@@ -1,9 +1,4 @@
-//! Conservative emptiness of declared value domains, shared by source and Terminal types.
-//!
-//! A false requirement is positive evidence of emptiness. Otherwise an owned field
-//! can exclude a record value, and every case must be excluded to exclude a sum.
-//! Unknown contracts and cycles alone prove nothing. The reverse dependency graph
-//! propagates each exclusion once, including through cycles with a real false seed.
+// Proves conservative emptiness of declared value domains across records, sums, and owned fields using reverse-dependency propagation from false clauses.
 
 use semantic_vocabulary::{
     IntegerValue, PlaceId, Proposition, ScalarTerm, ScalarType, StructuralCaseId, StructuralTypeId,
@@ -309,8 +304,8 @@ impl LinkId {
 
 #[derive(Debug)]
 struct Link {
-    target: usize,
-    next: LinkId,
+    target: usize, // Low bits hold row index; high bit (`CASE_BIT`) distinguishes `Dependent::Case` from `Dependent::Type`.
+    next: LinkId,  // Next reverse edge in the child's singly-linked chain (`0` terminates).
 }
 
 impl Link {
@@ -360,18 +355,18 @@ impl PendingCaseOwner {
 
 #[derive(Debug)]
 struct Type {
-    empty: bool,
-    cases_left: usize,
-    first_case: usize,
+    empty: bool,       // Monotone once true; never cleared after an extension succeeds.
+    cases_left: usize, // Remaining live variants for a sum/mixed type; `0` for records and exhausted sums.
+    first_case: usize, // Start offset into `Inhabitation::cases`; end offset is the next type's `first_case`.
 }
 
 // Reverse links and the work queue belong only to the current extension.
 // Every earlier child has a final status and cannot trigger another visit.
 #[derive(Debug, Default)]
 struct Propagation {
-    heads: Vec<LinkId>,
+    heads: Vec<LinkId>, // Indexed by `child - start` for the current extension suffix only.
     links: Vec<Link>,
-    queue: Vec<LinkId>,
+    queue: Vec<LinkId>, // Chain heads of newly excluded types waiting to notify their dependents.
 }
 
 impl Propagation {
@@ -398,10 +393,10 @@ impl Propagation {
 pub struct Inhabitation {
     // Strictly increasing IDs cannot return to the dense sequence after a gap.
     // The first types.len() - sparse_ids.len() rows have implicit IDs 1..=N.
-    sparse_ids: Vec<StructuralTypeId>,
-    types: Vec<Type>,
-    cases: Vec<PendingCaseOwner>,
-    propagation: Propagation,
+    sparse_ids: Vec<StructuralTypeId>, // Strictly increasing IDs after the first gap.
+    types: Vec<Type>,                  // Parallel to the appended `TypeContracts` prefix.
+    cases: Vec<PendingCaseOwner>, // Flat storage of sum cases, sliced by adjacent `Type::first_case`.
+    propagation: Propagation,     // Transient reverse-edge scratch; cleared after every `extend`.
 }
 
 impl Inhabitation {

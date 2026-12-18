@@ -1,3 +1,6 @@
+// Unit tests for storage geometry, byte-window recasts, target-carrier
+// placement, sum layouts, and fragmented-record byte coverage.
+
 use super::*;
 use semantic_vocabulary::{AuthoredRecordStorage, IntegerSign, IntegerType, StructuralFieldId};
 use terminal_psi::{BindingRelevance, StructuralFieldType, TerminalIdentityIndex};

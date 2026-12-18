@@ -1,5 +1,5 @@
-//! A failed loan replay can hide the move that emptied an input. A second
-//! move from the same private storage is provable without rebuilding its loans.
+// Diagnoses a second move from private owned storage via dominance when a
+// failed loan replay hides the earlier move.
 
 use super::{Site, Unavailable, UnavailableReason, index};
 use crate::control_graph::{DominatorTree, checked_dominators};
@@ -24,11 +24,11 @@ const MOVE_BUCKET_EMPTY: u32 = u32::MAX;
 /// replacing `Vec<Vec<Move>>`. Allocates nothing when no moves exist and
 /// tracks only slots that receive two or more moves (`multi_slots`).
 struct MoveBuckets<T> {
-    slot_count: usize,
-    heads: Vec<u32>,
-    tails: Vec<u32>,
-    nodes: Vec<(T, u32)>,
-    multi_slots: Vec<u32>,
+    slot_count: usize, // Number of declared structural places; slots >= slot_count fail closed.
+    heads: Vec<u32>, // Lazily sized to `slot_count` on first push; `MOVE_BUCKET_EMPTY` when empty.
+    tails: Vec<u32>, // Tail node index per slot to preserve program-order append in O(1).
+    nodes: Vec<(T, u32)>, // Intrusive singly linked list nodes `(item, next_node_idx)`.
+    multi_slots: Vec<u32>, // Slots that received 2+ moves, pushed once on the 1->2 transition.
 }
 
 impl<T: Copy> MoveBuckets<T> {

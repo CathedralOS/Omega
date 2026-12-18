@@ -1,3 +1,31 @@
+// Reference origin binding, refinement, and coverage judgments for returned
+// references and borrowed views.
+//
+// When a callee returns a reference or a borrowed view, its contract records
+// one or more `ReferenceOriginSource` entries describing which input storage
+// (or invocation carrier) backs the result. Here we:
+// - `bind_reference_origin` splits each origin path at the first dynamic or
+//   fixed-index element selection (after any stored-reference dereference)
+//   into a concrete `StructuralArgument` storage prefix and a trailing
+//   `ReferenceOriginProjection` suffix.
+// - `reference_origin_refines` and `reference_origin_is_covered` decide
+//   whether an actual origin falls inside a set of advertised public regions,
+//   including expanding an `Element` wildcard across all fixed indices of a
+//   closed `FixedArray`.
+// - `reference_origin_type` and `captured_reference_origin_type` resolve the
+//   endpoint `StructuralTypeId` along a projection path.
+//
+// Submodules own the surrounding pieces: `borrowed_leaves` enumerates
+// borrowed leaves in a result carrier, `call_results` binds callee contracts
+// onto caller arguments, `descriptor_regions` validates returned view slots
+// and unknown-contents custody packets, `result_regions` inventories stored
+// references and checks input-region paths, and `memberships` preserves
+// shared-referent domain memberships across calls.
+
+// Scope boundary: this module checks origin containment and type endpoints
+// only. Lifetime graph construction and loan invalidation live in
+// `descriptors::descriptor_results`.
+
 use semantic_vocabulary::{IntegerSign, ScalarType, StructuralTypeId};
 use terminal_psi::{ReferenceOriginProjection, StructuralPathSegment, StructuralTypeShape};
 
@@ -20,10 +48,10 @@ pub(crate) use result_regions::{
 };
 
 pub struct ReferenceOriginBinding<'origin> {
-    pub source: terminal_psi::StructuralArgument,
-    pub suffix: &'origin [ReferenceOriginProjection],
-    pub endpoint: StructuralTypeId,
-    pub extent: semantic_vocabulary::ReferenceOriginExtent,
+    pub source: terminal_psi::StructuralArgument, // Concrete storage prefix before the first element selection (with any non-reference trailing `Referent` stripped).
+    pub suffix: &'origin [ReferenceOriginProjection], // Remaining projections starting at the first element selection; empty when the whole origin path is exact.
+    pub endpoint: StructuralTypeId, // Resolved structural type at the tip of the full origin path.
+    pub extent: semantic_vocabulary::ReferenceOriginExtent, // Whether the binding names the exact projected target or only an enclosing region.
 }
 
 impl ReferenceOriginBinding<'_> {
@@ -87,6 +115,10 @@ pub fn bind_reference_origin<'types, 'origin>(
             _ => {}
         }
     }
+    // Split at the first index/element selection, except we must keep every
+    // `Referent` crossing inside the concrete prefix unless an `Element`
+    // wildcard appeared earlier (since we cannot cross a stored reference
+    // through an unresolved element identity).
     let split = selection.map_or(origin.path.len(), |selection| {
         last_crossing.map_or(selection, |crossing| selection.max(crossing + 1))
     });
@@ -216,6 +248,8 @@ pub(crate) fn reference_origin_is_covered<'types>(
         if length == 0 {
             return false;
         }
+        // For arrays up to 64 elements, track covered indices in a single u64
+        // bitmask to avoid allocating and sorting an index Vec before recursing.
         if length <= 64 {
             let mut covered_mask = 0u64;
             for source in allowed {

@@ -1,5 +1,26 @@
-//! A saved program must not turn its own bodyless declaration into a park
-//! operation, or use one publication to request a different reply.
+// This module authenticates the sealed core boundary operations that drive
+// owned activations: `prepare`, `step_fixed` / `step_split` (and their
+// `_progress` variants), `park`, `resume`, and the suspension-lease family
+// (`park_shared`, `park_mutable`, `open_lease`, `lease_get`,
+// `lease_get_mutable`, `resume_lease`).
+//
+// A saved program must not turn its own bodyless declaration into a park or
+// preparation operation, or use one publication to request a different reply.
+// We therefore verify each boundary's sealed core source identity, closed
+// specialization commitment, linear ownership carriers, and exact case/field
+// shapes so both the interpreter and native emitter can trust the returned
+// `*Shape` structs without guessing tags or offsets.
+//
+// Submodules own each phase of the lifecycle: `preparation` checks the
+// `ActivationPreparation` sum, `step` checks fixed/split stepping and effect
+// coverage, `resume` checks one-shot answer delivery, `lease` checks borrowed
+// suspension leases, `demand` computes portable reachable-frame storage demand,
+// and `progress` verifies per-step termination between parks.
+
+// Scope boundary: we validate declaration authenticity, carrier shapes, and
+// portable frame demand here. Target-specific stack-frame byte sizing and
+// runtime backing-size checks happen in the execution engines.
+
 mod demand;
 mod lease;
 mod preparation;
@@ -50,9 +71,9 @@ fn source_owner(path: &str) -> String {
 /// Both engines follow this field to the exact lending place.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ParkShape {
-    pub anchor: semantic_vocabulary::StructuralFieldId,
-    pub anchor_identity: terminal_psi::TerminalIdentityIndex,
-    pub reply: terminal_psi::TerminalIdentityIndex,
+    pub anchor: semantic_vocabulary::StructuralFieldId, // Field ID of `Publication::anchor` (`&u8` slot borrow).
+    pub anchor_identity: terminal_psi::TerminalIdentityIndex, // Interned field identity of `Publication::anchor`.
+    pub reply: terminal_psi::TerminalIdentityIndex, // Closed exact reply type identity bound by the application commitment.
 }
 
 fn toolchain_name(name: &str) -> String {

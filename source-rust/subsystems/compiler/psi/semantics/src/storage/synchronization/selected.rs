@@ -1,5 +1,5 @@
-//! An unchanged call through a local wrapper has the wait predicate of its
-//! selected callee, expressed on the wrapper's own structural formals.
+// Resolves boundary invocations to `SelectedCall` targets and memoizes forwarded
+// `SpinWait` and leading-retry summaries across local wrapper chains.
 
 use super::facts::Facts;
 use super::spin::{ForwardedWait, SpinWait, forwarded_wait, spin_wait};
@@ -54,8 +54,8 @@ impl SelectedCall {
 
 #[derive(Default)]
 pub(super) struct Summaries {
-    complete: Facts<MachineId, Option<SpinWait>>,
-    leading: Facts<MachineId, Option<(semantic_vocabulary::OperationId, SpinWait)>>,
+    complete: Facts<MachineId, Option<SpinWait>>, // Whole-machine wait summaries (including forwarded wrappers).
+    leading: Facts<MachineId, Option<(semantic_vocabulary::OperationId, SpinWait)>>, // Entry-cycle retry summaries.
 }
 
 impl Summaries {
@@ -120,6 +120,8 @@ impl Summaries {
                 }
             }
         };
+        // Unwind the forwarding chain backward so every wrapper gets the leaf
+        // predicate projected onto its own formals and memoized in `complete`.
         for (caller, forward) in chain.into_iter().rev() {
             summary = summary.and_then(|wait| forward.apply(wait));
             self.complete.insert(caller, summary.clone());

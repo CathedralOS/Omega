@@ -1,4 +1,6 @@
-//! Check conservation guaranteed by forwarding an unchanged structural claim.
+// Checks content conservation laws proved by forwarding an unchanged owned structural claim from
+// entry to normal return.
+
 use super::{ancestry, declarations, entry_claims, structural_path};
 use semantic_vocabulary::{
     ClaimId, ContentConservation, ContentPlaceVersion, ContentProjectionIdentity,

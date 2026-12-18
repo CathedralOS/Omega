@@ -1,9 +1,4 @@
-//! The declared carrier of an actual normal return, independent of reachability.
-//!
-//! Both source checking and artifact reception ask this same typed question.
-//! Executable producers and input declarations supply values; result placeholders,
-//! erased inputs and provider attachments do not. An owned empty source may fit
-//! any result type, but this supplies no availability, ownership or domain proof.
+// Validates actual normal-return carriers, uninhabited-return exceptions, and whole-root affine discard custody against a machine's executable source declarations.
 
 use semantic_vocabulary::{PlaceId, ScalarType, StructuralPlaceKind, StructuralTypeId, ValueId};
 use terminal_psi::{
@@ -48,10 +43,10 @@ pub fn structural_return_carrier_matches(
 #[derive(Debug)]
 pub struct ReturnSources<'machine> {
     machine: &'machine TerminalMachine,
-    scalars: Vec<&'machine ValueDeclaration>,
-    dense_scalars: bool,
-    places: Vec<StructuralSource>,
-    dense_places: bool,
+    scalars: Vec<&'machine ValueDeclaration>, // Sorted by `ValueId`; contains only executable producers/inputs (excludes result and erased placeholders).
+    dense_scalars: bool, // `true` when `scalars[i].id == i + 1`, enabling O(1) direct indexing without binary search.
+    places: Vec<StructuralSource>, // Sorted by `PlaceId`; excludes `Result` and `ProviderAttachment` placeholders.
+    dense_places: bool, // `true` when `places[i].place == i + 1`, enabling O(1) direct indexing without binary search.
 }
 
 #[derive(Debug, Clone, Copy)]

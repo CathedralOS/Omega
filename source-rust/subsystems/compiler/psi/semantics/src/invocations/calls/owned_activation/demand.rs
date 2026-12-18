@@ -1,6 +1,5 @@
-//! Preparing a child retains its selected body and the values that can
-//! survive an actual park. These are portable storage shapes; only the
-//! target can determine the byte size of an emitted stack frame.
+// Computes a prepared worker's portable reachable-frame storage demand (`TerminalTaskActivationDemand`) across all suspension frontiers and callable alternatives.
+
 use semantic_vocabulary::MachineId;
 use terminal_psi::*;
 use wire::fnv1a::Fnv1a;

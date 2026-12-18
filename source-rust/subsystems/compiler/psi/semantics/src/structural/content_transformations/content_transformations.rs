@@ -1,7 +1,27 @@
-/*
-Shared operation semantics for content transformations, domain-membership preservation across
-mutations and transfers (`domain_preservation`), and quotient representation opacity (`quotients`).
-*/
+// Anchor for `structural::content_transformations`: owns `TransformContent`
+// validation (`validate_shape`, `validate_contract`, `validate_memberships`,
+// `validate_parent_memberships`), bidirectional `structural_path` /
+// `content_path` translation, and whole-module content-law verification
+// (`verify_module`).
+//
+// How `verify_module` checks a module: first it confirms every provider
+// candidate's declared guarantees match its boundary; then for each machine it
+// runs `forwarding::checked_returns_in` to verify return-side conservation
+// proofs and `boundary_calls::verify_compositions_in` to verify caller-side
+// `content_partition_compositions` against the live claim frontier.
+
+// Scope boundary: `TransformContent` must derive from disjoint owned parents
+// and canonical conservation equations (`qualification_establishments` must be
+// empty — it never acts as an issuance route). Domain-membership preservation
+// across mutations lives in `domain_preservation`, and quotient representation
+// opacity lives in `quotients`.
+
+// Submodules: `ancestry` (lineage, block arrivals, nominal retirement),
+// `boundary_calls` (call-site instantiation), `boundary_correspondence`
+// (boundary-body custody and backing bijection), `declarations` (contract and
+// boundary law formation), `entry_claims` (entry claim content projections),
+// `forwarding` (return proofs), `partition`, `domain_preservation`, and
+// `quotients`.
 
 use crate::exactly_one::exactly_one;
 use crate::runtime_structural_path_tip;
@@ -30,8 +50,8 @@ pub(crate) mod partition;
 /// A well-formed equation that lacks a proof names its contract obligation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ConservationRefusal {
-    pub detail: &'static str,
-    pub unproved: Option<semantic_vocabulary::ObligationId>,
+    pub detail: &'static str, // Static diagnostic explaining why conservation or ownership failed.
+    pub unproved: Option<semantic_vocabulary::ObligationId>, // Named contract obligation when the equation is well-formed but unproved.
 }
 
 impl From<&'static str> for ConservationRefusal {

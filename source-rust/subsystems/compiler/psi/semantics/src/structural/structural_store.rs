@@ -1,3 +1,7 @@
+// Support module for `structural`: verifies whether a structural store
+// destination (`Vacant` or `ReplaceDiscardable`) may safely discard its
+// overwritten value without dropping linear claims or code-requiring cleanup.
+
 use semantic_vocabulary::{OperationId, PlaceId, StructuralTypeId};
 use terminal_psi::StructuralRecordStorage;
 use terminal_psi::{

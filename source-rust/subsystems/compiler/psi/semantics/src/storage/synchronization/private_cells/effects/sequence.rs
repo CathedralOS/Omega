@@ -1,5 +1,6 @@
-//! Interpret one verified returning path symbolically. An owned guard
-//! contributes its cleanup writes only when that exact value is consumed.
+// Symbolically interprets each feasible returning path of a machine to build
+// its `NormalEffects` summary, pairing owned guards with their cleanup writes.
+
 use super::super::activation::{Bindings, Destination, Frame};
 use super::super::storage::{Location, Storage, Stored};
 use super::super::successor;
@@ -26,6 +27,8 @@ pub(super) fn effects_in_body(
     let mut results = NormalEffects::none();
     let mut pending = vec![Vec::<Decision>::new()];
     let mut constructors = Facts::<MachineId, Option<OwnedGuardLocks>>::default();
+    // Bound branch-decision exploration proportionally to program size so
+    // exponential branch nests fail closed instead of hanging summary synthesis.
     let limit = program_size.saturating_add(1).max(machine.blocks.len());
     let mut inputs_examined = 0;
     while let Some(known) = pending.pop() {
@@ -92,6 +95,8 @@ fn effects_on_path(
     let mut frame = Frame::enter(machine, bindings, Destination::Unit)?;
     let mut effects = NormalEffects::default();
     let mut observations = Some(0usize);
+    // Indexed by `Stored::Guard(id)`; entries are `.take()`n on `InvokeOwned`
+    // so each guard's cleanup writes are recorded at most once.
     let mut guards = Vec::new();
     loop {
         for op in &frame.block.operations {

@@ -1,7 +1,34 @@
-/*
-Semantic judgments for direct, indirect, and boundary call sites, argument/result binding, crash
-continuation routing, and call-graph reachability.
-*/
+// This module owns call-site matching and validation across Terminal Psi:
+// dependent array extents and nominal tail-call correspondences live here,
+// while specialized call families sit in submodules (`call_composition` for
+// byte/slice views, `callable_refinement` for contract implication goals,
+// `closed_conformances` and `closed_reach` for static specialization and
+// callback bounds, `evidence_calls` for runtime proof witnesses,
+// `owned_activation` for park/resume/lease boundaries, `layout_target` and
+// `program_launcher` for sealed/hosted boundaries, `erased_aggregates` and
+// `invocation_inputs` for proof-only inputs, and `operational_dependencies`
+// for effect separation).
+//
+// For dependent structural arguments (`const_array_argument_matches` and
+// `nominal_call_type_matches`), we walk pairs of `(actual, expected)`
+// `StructuralTypeId`s in a worklist, checking that the call's scalar actuals
+// establish every `ArrayExtent::Parameter` on the callee and, for nominal
+// applications, that record/sum fields, cases, and `requires` clauses still
+// agree after substituting the callee's const value IDs and rebinding field
+// paths into the actual type's namespace. Even when `actual == expected`, we
+// still descend into children because a recursive call can forward a different
+// scalar to the same const parameter `N`.
+//
+// `SeenStructuralTypes` and `VisitedTypePairSet` avoid heap allocation on the
+// common small graphs: `SeenStructuralTypes` covers IDs `< 256` in a 4-word
+// inline bitset before allocating an open-addressed overflow table, and
+// `VisitedTypePairSet` scans a flat `Vec` linearly up to 16 pairs before
+// building an open-addressed `u32` slot index.
+
+// Scope boundary: this module checks type, extent, and requirement matching
+// between a call site and its callee; it does not check borrow custody,
+// liveness, or storage availability, which remain in the descriptor and
+// lowered-form checker stages.
 
 pub(crate) mod call_composition;
 pub mod closed_conformances;
@@ -142,13 +169,11 @@ pub(crate) fn folded_nominal_types_match(
     false
 }
 
-/// Inline 256-bit bitset + open-addressed overflow set for `StructuralTypeId`
-/// reachability traversal without O(N^2) sorted-vector shifts.
 #[derive(Default)]
 struct SeenStructuralTypes {
-    low_words: [u64; 4],
-    overflow_keys: Option<Box<[u64]>>,
-    overflow_occupied: usize,
+    low_words: [u64; 4], // Inline 256-bit set for dense IDs `< 256`; avoids heap allocation on small modules.
+    overflow_keys: Option<Box<[u64]>>, // Power-of-two open-addressed table; `0` is the empty sentinel because `StructuralTypeId` is non-zero.
+    overflow_occupied: usize, // Count of non-zero entries in `overflow_keys`; grows at > 75% load (`(n + 1) * 4 > slots * 3`).
 }
 
 impl SeenStructuralTypes {
@@ -488,8 +513,8 @@ struct VisitedTypePairSet {
     rows: Vec<(
         semantic_vocabulary::StructuralTypeId,
         semantic_vocabulary::StructuralTypeId,
-    )>,
-    slots: Option<Box<[u32]>>,
+    )>, // Insertion-ordered pairs; scanned linearly until `rows.len() > VISITED_TYPE_PAIR_INLINE_LIMIT`.
+    slots: Option<Box<[u32]>>, // Power-of-two open-addressed index into `rows`; `EMPTY_VISITED_TYPE_PAIR_SLOT` marks empty slots and grows at >= 50% load.
 }
 
 impl VisitedTypePairSet {

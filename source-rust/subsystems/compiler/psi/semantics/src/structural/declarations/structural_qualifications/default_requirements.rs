@@ -1,3 +1,6 @@
+// Builds `DefaultRequirements` inventories, walks structural types for snapshot and restoration
+// clauses, and resolves read backings through references.
+
 use super::*;
 
 /// Routed domains that `operation`'s callee contract proves restored on its

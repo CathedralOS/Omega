@@ -1,3 +1,6 @@
+// Unit tests for `clauses`: exact substitution, IEEE float meaning templates,
+// sufficient-goal alternatives, and callback `ensures` relation binding.
+
 use super::*;
 
 #[cfg(test)]

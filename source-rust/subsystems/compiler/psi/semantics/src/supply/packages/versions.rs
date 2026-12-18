@@ -1,4 +1,6 @@
-//! Establish whether the same package storage is still live between two uses.
+// Support file for `packages`: proves whether a package's storage version
+// (and any separately materialized reference) stays live between a projection
+// and a later use, with a same-block fast path before full descriptor replay.
 use super::*;
 
 // A saved descriptor may be reused across blocks or intervening writes when
@@ -45,6 +47,9 @@ pub(super) fn same_storage_version(
     else {
         return false;
     };
+    // Same-block fast path: avoid constructing the full borrowed-storage graph
+    // when every intervening instruction is a pure scalar op or a same-opening
+    // call that only borrows the stored reference and disjoint primitive inputs.
     if read.0 == use_site.0 && read.1 < use_site.1 {
         let block = &machine.blocks[read_block_index];
         let between = &block.operations[read.1 as usize + 1..use_site.1 as usize];

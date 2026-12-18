@@ -1,3 +1,6 @@
+// Unit tests verifying that declared entry content claims bind exact owned inputs, array
+// elements, and sum case payloads.
+
 use super::*;
 use arena::NumericId;
 use semantic_vocabulary::{

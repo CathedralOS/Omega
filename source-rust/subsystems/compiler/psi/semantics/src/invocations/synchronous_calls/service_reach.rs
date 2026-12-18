@@ -1,4 +1,5 @@
-//! Collect the reached service and installation requirements, then check an explicitly supplied provider closure.
+// Collects reached service and installation-bound requirements from a synchronous call closure and validates resolved provider ceilings.
+
 use super::{SynchronousCallGraph, VisitedCallables};
 use arena::IdSet;
 use semantic_vocabulary::{BoundaryMachineId, MachineId, ServiceId};

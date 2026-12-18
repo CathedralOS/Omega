@@ -1,5 +1,5 @@
-//! Answering a parked activation either releases its original ready owner or
-//! returns the parked owner, publication and reply to the caller unchanged.
+// Validates the `resume` boundary's `ResumeAttempt` sum layout (`Ready` / `Mismatch`) and carrier identity against its originating preparation.
+
 use super::{
     ParkShape, prepare_shape, resume_permit, same_preparation, scalar_identity, stored_reply,
 };
@@ -16,16 +16,16 @@ use terminal_psi::{
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ResumeShape {
     pub selected: TerminalPreparedActivationEntry,
-    pub ready_owner: StructuralTypeId,
-    pub suspended_owner: StructuralTypeId,
-    pub result: StructuralTypeId,
+    pub ready_owner: StructuralTypeId, // Linear `ReadyActivation` returned on `Ready`.
+    pub suspended_owner: StructuralTypeId, // Consumed linear `SuspendedActivation` (and returned on `Mismatch`).
+    pub result: StructuralTypeId,          // `ResumeAttempt` sum type.
     pub ready: StructuralCaseId,
     pub ready_field: StructuralFieldId,
     pub mismatch: StructuralCaseId,
     pub mismatch_owner: StructuralFieldId,
     pub mismatch_permit: StructuralFieldId,
     pub mismatch_value: StructuralFieldId,
-    pub permit: ParkShape,
+    pub permit: ParkShape, // Checked `AnswerRole` publication anchor and reply identity.
 }
 
 fn field<'a>(

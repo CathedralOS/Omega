@@ -1,5 +1,24 @@
-//! Logical hypotheses retain their complete implication and exact subjects.
-//! Applying one changes proof knowledge only after its premises have been met.
+// Theorem contracts, logical applications, and citation verification over
+// Terminal Psi.
+//
+// Logical hypotheses retain their complete implication and exact subject
+// telescopes (`contract_subjects`, `contract_type`), with plain record inputs
+// flattened to their scalar leaves and invariants and sum inputs denoted as
+// inductive values (`data_subjects`). At a `TheoremApplication` edge,
+// `application` checks that the successor has no other incoming path and
+// `substitute` rebases the contract's clauses onto the caller's actual
+// arguments and sum places. For a citation of a named machine, we first verify
+// the machine does no runtime work (`returns_after_logical_calls` /
+// `does_no_work`), derive the three proof goals (`actual: requires ->
+// ensures`, `entry: aliases -> requires`, `refinement: aliases -> ensures ->
+// expected`), check each derivation envelope against `proof_admission`, and
+// compose them into a single `BoundedTheorem` after shifting local assumption
+// indices past the ambient premises (`weaken_closed_proof`).
+
+// We validate mathematical contract structure and check pure implications
+// through `proof_admission`; we never execute machine bodies or grant logical
+// conclusions from machines whose bodies perform runtime work or may fail to
+// return.
 
 use crate::calls::callable_refinement::conjunction;
 use crate::substitution::clauses::{ClauseBindings, substitute_clause};
@@ -587,8 +606,8 @@ pub fn application<'a>(
 
 struct Subjects<'a> {
     contract: &'a TheoremContract,
-    actuals: &'a [ScalarTerm],
-    sums: &'a [PlaceId],
+    actuals: &'a [ScalarTerm], // Parallel to `contract.parameters` (1-based `ValueId`s).
+    sums: &'a [PlaceId],       // Parallel to `contract.data_subjects` (1-based `PlaceId`s).
 }
 
 impl Subjects<'_> {

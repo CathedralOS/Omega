@@ -1,3 +1,6 @@
+// Computes byte access widths and safety-obligation propositions for
+// byte-sequence and element-view operations.
+
 use crate::{OperationSemanticError, OperationSemanticTag, ValueTypes};
 use semantic_vocabulary::{
     IntegerMathTerm, IntegerSign, IntegerType, IntegerValue, ObligationId, Proposition, ScalarTerm,
@@ -78,6 +81,8 @@ pub fn operation_safety_goal(
             let goal = if width == 1 {
                 Proposition::LessThan(index_term, length_term)
             } else {
+                // Use unbounded integer-math addition so `index + width <= length`
+                // cannot silently wrap in `u64` near `u64::MAX`.
                 let embedded_index = IntegerMathTerm::embed(index_term)
                     .ok_or(OperationSemanticError::OperandShapeMismatch(tag))?;
                 let embedded_length = IntegerMathTerm::embed(length_term)

@@ -1,3 +1,5 @@
+// Resolves scalar and structural domain implication closures, declared field domains, and storage observation dependency sets for membership facts.
+
 use super::*;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]

@@ -1,7 +1,6 @@
-//! A record with a selected cleanup may be taken apart by that cleanup or by
-//! any machine of the record's own package, and by nothing else. The
-//! carrier and the machine are compared by the package their nominal
-//! identities name.
+// Unit tests for `nominal_cleanup`: verifies that only the selected cleanup
+// machine or a machine declared in the carrier's package may decompose it.
+
 use super::nominal_cleanup::decomposition_authorized;
 use semantic_vocabulary::MachineId;
 use terminal_psi::{

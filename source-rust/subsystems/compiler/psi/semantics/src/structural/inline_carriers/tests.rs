@@ -1,3 +1,6 @@
+// Unit tests for `inline_carriers`: scalar/atomic/byte inline carrier
+// validation, restriction entailment, and pure-predicate byte establishment.
+
 use super::*;
 use semantic_vocabulary::{
     Proposition, ScalarRefinement, ScalarTerm, ScalarType, StructuralTypeId,

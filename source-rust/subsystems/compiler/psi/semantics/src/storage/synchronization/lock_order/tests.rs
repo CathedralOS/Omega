@@ -1,3 +1,6 @@
+// Unit and randomized differential tests for lock-order cycle detection,
+// record-field joins, interrupt preemption, and lock-signal protocol soundness.
+
 use super::*;
 
 fn id(n: u64) -> (MachineId, OperationId) {

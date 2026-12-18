@@ -1,5 +1,4 @@
-//! Compute retained post-call loan regions and lifetimes for call arguments
-//! that back returned references or provider outputs.
+// Computes retained post-call loan regions and lifetimes for call arguments that back returned references, views, provider outputs, or callee stored-reference effects.
 
 use super::loan_sources::borrowed_descriptor_shape;
 use terminal_psi::{StructuralAccess, StructuralPathSegment, StructuralTypeShape};
@@ -15,8 +14,8 @@ use terminal_psi::{StructuralAccess, StructuralPathSegment, StructuralTypeShape}
 pub struct RetainedCallLoan {
     /// The actual returned descriptor descends from a checked mutability upgrade.
     pub upgraded_mutability: bool,
-    pub position: usize,
-    pub path: Vec<StructuralPathSegment>,
+    pub position: usize, // Index into the call's `structural_arguments`.
+    pub path: Vec<StructuralPathSegment>, // Caller storage path under `argument.place` (may narrow past `argument.path`).
     pub lifetime: crate::descriptor_lifetimes::DescriptorLifetime,
 }
 
@@ -121,8 +120,8 @@ fn retain_call_lifetime(
 pub struct CallLifetimeIndex<'a> {
     pub predecessors: &'a crate::descriptor_lifetimes::FlowPredecessors<'a>,
     pub cutoff: Option<&'a crate::descriptor_lifetimes::DeadTailCutoff>,
-    pub at: crate::descriptor_lifetimes::DescriptorPosition,
-    pub include_surviving: bool,
+    pub at: crate::descriptor_lifetimes::DescriptorPosition, // Pre-resolved call cut `(block, ordinal)` to avoid re-scanning `caller.blocks`.
+    pub include_surviving: bool, // True when callers need full `surviving` carrier sets, not just `live`/`authorized`.
 }
 
 fn indexed_descriptor_lifetime(

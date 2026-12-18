@@ -1,6 +1,15 @@
-/*
-Semantic judgments for scalar leaf evaluation, arithmetic and comparison contracts.
-*/
+// Entry point for scalar semantic judgments in `psi-semantics`: leaf operation
+// schemas and denotations (`leaf_operations/`, `proof_bearing_scalar/`),
+// IEEE-754 float domain facts and numeric primitive contracts (`float_facts`,
+// `float_meaning_sources`, `numeric_primitives`), packed SIMD array shapes
+// (`scalar_array`), storage/layout observations (`scalar_observations`),
+// acyclic `u64` ordering (`scalar_ordering`), atomic updates (`atomic_update`),
+// byte sequences (`bytes`), and target-dependent range/qualification conditions
+// (`conditions/`).
+//
+// Each submodule owns a single target-neutral semantic contract over `TerminalPsi`
+// so Stage 06 checking, the Psi interpreter, and native lowering share the same
+// definitions rather than duplicating operation rules.
 
 pub(crate) mod atomic_update;
 #[path = "proof_bearing_scalar/proof_bearing_scalar.rs"]

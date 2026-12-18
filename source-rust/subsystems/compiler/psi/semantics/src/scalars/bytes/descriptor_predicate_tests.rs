@@ -1,6 +1,6 @@
-//! Raw source-graph queries, not an admitted terminal product. The graph is
-//! derived by the production adapter; deliberate graph damage below tests
-//! whether incoming evidence remains conservative at the observation cut.
+// Unit tests exercising incoming byte-sequence predicate recovery and
+// invalidation against raw descriptor-flow graphs, including deliberate graph
+// damage to verify conservative failure at the observation cut.
 
 use super::byte_sequence_predicates::{
     byte_sequence_source_predicates, incoming_byte_sequence_argument_predicates,

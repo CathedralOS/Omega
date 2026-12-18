@@ -1,5 +1,15 @@
-//! Bind a machine's formals to their actual storage and evaluate the checked
-//! operations that can affect the private cells or the control leading to a wait.
+// Call-frame state (`Frame`) and formal/local value maps (`Bindings`) for
+// abstract execution of private-cell progress checks.
+//
+// Each `Frame` tracks one active machine invocation: its current block,
+// operation cursor, cleanup cursor, pending `Arrival` (edge arguments captured
+// before edge cleanups run), and `Bindings` over copy-on-write `BranchFacts`.
+// `Frame::step` evaluates scalar, structural, view, aggregate, and atomic
+// operations against abstract `Storage`, delegating private scalar reads,
+// writes, and view-length queries to `scalar_access.rs`. On block re-entry,
+// `Frame::arrive` clears places/values defined by the re-entered block so prior
+// iteration facts cannot leak across loop trips, and caps revisits at 256 on
+// certain/terminating paths or 4 on forked/unproved paths.
 
 mod scalar_access;
 
@@ -23,8 +33,8 @@ use terminal_psi::{
 pub(super) struct Bindings<'m> {
     pub(super) module: &'m TerminalModule,
     pub(super) machine: &'m TerminalMachine,
-    pub(super) places: BranchFacts<PlaceId, Location>,
-    pub(super) values: BranchFacts<ValueId, Stored>,
+    pub(super) places: BranchFacts<PlaceId, Location>, // Structural places -> abstract storage locations.
+    pub(super) values: BranchFacts<ValueId, Stored>, // Scalar SSA values -> known constants, facts, or predicates.
 }
 
 pub(super) enum ScalarArguments<'a> {
@@ -199,19 +209,19 @@ pub(super) struct Arrival<'m> {
 pub(super) struct Frame<'m> {
     pub(super) machine: &'m TerminalMachine,
     pub(super) block: &'m Block,
-    pub(super) position: usize,
-    pub(super) cleanup_cursor: usize,
-    pub(super) selected_arm: Option<usize>,
-    pub(super) arrival: Option<Arrival<'m>>,
-    visited: BranchFacts<BlockId, usize>,
+    pub(super) position: usize, // Index of the next operation in `block.operations`.
+    pub(super) cleanup_cursor: usize, // Next cleanup action index in `arrival.cleanup`.
+    pub(super) selected_arm: Option<usize>, // Chosen branch/case arm when resuming a forked execution.
+    pub(super) arrival: Option<Arrival<'m>>, // Captured edge bindings awaiting cleanup completion before `arrive`.
+    visited: BranchFacts<BlockId, usize>, // Per-block visit counts enforcing the revisit cap in `arrive`.
     pub(super) bindings: Bindings<'m>,
     /// Allocation identities remembered solely for post-opaque async worker
     /// registration (`pthread_create` after an opaque call like QoS setup).
     /// Never supplies stored values or proves waits.
     pub(super) forgotten_places: BranchFacts<PlaceId, Location>,
-    pub(super) async_shared_places: Vec<PlaceId>,
+    pub(super) async_shared_places: Vec<PlaceId>, // Places whose storage was shared with an async worker.
     scalar_types: Rc<OnceCell<crate::MachineScalarIndex<'m>>>,
-    pub(super) return_to: Destination,
+    pub(super) return_to: Destination, // Where this frame writes its return value in the caller.
 }
 
 // A place ID names a definition. Re-entering the block evaluates that

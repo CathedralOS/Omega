@@ -1,3 +1,20 @@
+// Linear ownership claim accounting for structural values. We derive which
+// nominal types owe an intrinsic linear claim (`intrinsic_claim_required` /
+// `validate_intrinsic_claim_roots`), enumerate bounded claim catalogues
+// (`claim_catalogue`), check whether zero-filled storage would fabricate a
+// linear claim (`zero_establishes_linear_claim`), and verify exact claim
+// frontiers at calls (`validate_claim_transfers`) and owned-value boundaries
+// (`validate_owned_claim_frontier` / `validate_accounted_descendants`).
+//
+// `ClaimFrontier` verifies a set of live claim paths without heap allocation
+// in the common case: sorted leaves consume directly from the front of
+// `suffix`, and out-of-order leaves mark consumed slots in an inline `u64`
+// bitset (`first_word`), spilling to `other_words` only past 64 claims.
+
+// Scope boundary: this module checks claim structure, frontiers, and transfers
+// against caller-supplied active cases and held claim sets. It neither trusts
+// a publisher's case selection nor checks loans or storage lifetimes.
+
 use crate::exactly_one::exactly_one;
 use semantic_vocabulary::{StructuralCaseId, StructuralTypeId};
 use terminal_psi::{StructuralPathSegment, StructuralTypeDeclaration, StructuralTypeShape};
@@ -521,10 +538,10 @@ pub fn validate_accounted_descendants(
 /// Consume a sorted prefix directly. On the first out-of-order leaf, freeze
 /// the remaining slots and mark each one once, with the first word inline.
 struct ClaimFrontier<'a> {
-    suffix: &'a [&'a [StructuralPathSegment]],
-    matched: usize,
-    first_word: u64,
-    other_words: Box<[u64]>,
+    suffix: &'a [&'a [StructuralPathSegment]], // Sorted, deduplicated remaining claim paths.
+    matched: usize,                            // Count of out-of-order slots marked in the bitset.
+    first_word: u64,                           // Inline bitset for slots 0..64.
+    other_words: Box<[u64]>,                   // Lazily allocated overflow bitset for slots >= 64.
 }
 
 impl<'a> ClaimFrontier<'a> {

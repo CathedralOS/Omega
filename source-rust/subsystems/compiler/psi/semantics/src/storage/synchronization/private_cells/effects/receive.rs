@@ -1,4 +1,6 @@
-//! Replay every feasible returned alternative over the caller's actual cells.
+// Replays a summarized callee's `NormalEffects` over the caller's actual
+// storage cells, joining all feasible returning paths.
+
 use super::super::operands;
 use super::super::storage::Arrivals;
 use super::{
@@ -145,6 +147,8 @@ fn apply_joined_paths<'a>(
         }
     }
     if let Some(cause) = failure {
+        // Deadlock is only certain when every feasible path deadlocks; if any
+        // sibling path succeeded or was opaque, downgrade to Unproved.
         let cause = if cause == ProgressFailure::Deadlock && (joined.is_some() || opaque) {
             ProgressFailure::Unproved
         } else {
@@ -182,6 +186,8 @@ impl NormalReturn {
             let root = memory.locate(bindings, actual.place, &actual.path)?;
             memory.project(root, &subject.fixed_path()?)
         };
+        // Counts `Effect::Observe` events in sequence so `ReturnedScalar::Observation`
+        // binds to the exact displaced word (only when the cell is unshared).
         let mut ordinal = 0;
         let mut observed_result = None;
         for event in &self.events {

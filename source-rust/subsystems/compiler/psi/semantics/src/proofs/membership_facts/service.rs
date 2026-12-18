@@ -1,4 +1,4 @@
-//! Project local input and result subjects into portable service coordinates.
+// Projects local boundary input and normal-result membership rows into portable service-surface coordinates for cross-component comparison and native boundary validation.
 
 use super::*;
 

@@ -1,8 +1,13 @@
+// Map runtime and canonical structural paths to static storage regions for
+// write-invalidation and frame-crossing checks.
+
 use semantic_vocabulary::{CanonicalStructuralPathSegment, StructuralFieldId, StructuralTypeId};
 use terminal_psi::{
     StructuralPathSegment, StructuralTypeDeclaration, StructuralTypeShape, live_field_by_id,
 };
 
+// A leading `Referent` dereferences the root borrow itself; only a later
+// `Referent` crosses through a nested reference into separate storage.
 pub(crate) fn crosses_unaliased_reference(path: &[StructuralPathSegment]) -> bool {
     path.iter()
         .skip(1)

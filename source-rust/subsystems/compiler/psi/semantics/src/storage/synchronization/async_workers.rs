@@ -1,6 +1,6 @@
-//! Identify asynchronous native callback boundaries (such as OS thread
-//! spawners) whose spawned entry machines atomically mutate shared state passed
-//! from the caller.
+// Identify asynchronous native callback boundaries (such as OS thread
+// spawners) whose spawned entry machines atomically mutate shared state passed
+// from the caller.
 
 use super::facts::Facts;
 use super::selected::{BoundaryResolver, SelectedCall};
@@ -14,9 +14,9 @@ use terminal_psi::{
 /// a uniquely matched borrowed argument of the spawning boundary call.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct AsyncMutation {
-    pub arg_index: usize,
-    pub callback_param: usize,
-    pub path: Vec<terminal_psi::StructuralPathSegment>,
+    pub arg_index: usize, // Index into the spawning boundary call's `structural_arguments`.
+    pub callback_param: usize, // Index into the callback machine's `structural_parameters`.
+    pub path: Vec<terminal_psi::StructuralPathSegment>, // Normalized field/fixed-index path (referents stripped).
     /// `None` when the write is reachable from the callback entry without first
     /// traversing a non-`Terminates` control cycle or blocking call. Otherwise
     /// `Some(wait_paths)` lists the normalized field paths on `callback_param`
@@ -412,9 +412,9 @@ enum ReachState {
 /// (`0..machine.blocks.len()`), replacing three `Facts<BlockId, ...>` tables
 /// with `O(B + E)` construction and `O(1)` per-block lookups.
 struct BlockReachTable {
-    contiguous_base: Option<u64>,
-    index: Vec<(BlockId, u32)>,
-    states: Vec<Option<ReachState>>,
+    contiguous_base: Option<u64>, // `Some(base)` when block IDs are `base..base+len`; `index` is empty then.
+    index: Vec<(BlockId, u32)>,   // Sorted `(BlockId, block_idx)` fallback for sparse block IDs.
+    states: Vec<Option<ReachState>>, // Parallel to `machine.blocks`; `None` means unreachable.
 }
 
 impl BlockReachTable {
@@ -818,6 +818,9 @@ fn mutated_atomic_fields(
                 } = &op.kind
                     && let Some(origins) = place_origin.get(place)
                 {
+                    // A fetch-add/sub/or/xor with a known zero operand is a no-op
+                    // that cannot wake a waiter, so only non-zero literal operands
+                    // qualify as enabling writes.
                     let is_enabling_write = match event {
                         AtomicAccessEvent::Store { .. } | AtomicAccessEvent::Swap { .. } => true,
                         AtomicAccessEvent::ReadModifyWrite {

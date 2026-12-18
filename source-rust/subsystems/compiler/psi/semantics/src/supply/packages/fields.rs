@@ -1,4 +1,6 @@
-//! Detect reads, stores and transfers crossing a package witness boundary.
+// Support file for `packages`: detects witness reachability through types and
+// callables, and enforces that reads, stores, and transfers never enter a
+// witness-protected package field without a checked opening.
 
 use super::*;
 
@@ -28,12 +30,13 @@ struct WitnessWord {
 }
 
 // Each bit names a declaration position, with callables following structural
-// types. Only words with pending bits are linked. Handles are one-based.
+// types. Only words with pending bits are linked in the intrusive worklist
+// (`head` / `next` are one-based so 0 means empty).
 #[derive(Default)]
 struct WitnessWork {
-    head: usize,
-    inline_index: usize,
-    inline: WitnessWord,
+    head: usize,         // 1-based word index of worklist head, or 0 when empty.
+    inline_index: usize, // Word index stored in `inline` before spilling to `words`.
+    inline: WitnessWord, // Single-word inline buffer avoiding heap allocation for 1-word graphs.
     words: Box<[WitnessWord]>,
     word_count: usize,
 }
@@ -203,11 +206,11 @@ pub(super) fn field_needs_opening(
 /// The package member that owns this loan and the path to its reference
 /// within the member's concrete initializer.
 pub(super) struct HiddenReferenceField<'path> {
-    pub record: StructuralTypeId,
-    pub field: StructuralFieldId,
-    pub path: &'path [StructuralPathSegment],
-    pub access: StructuralAccess,
-    pub referent: StructuralTypeId,
+    pub record: StructuralTypeId, // Enclosing package record type.
+    pub field: StructuralFieldId, // First protected field along the path that owns the loan.
+    pub path: &'path [StructuralPathSegment], // Suffix inside `field` reaching the inline reference.
+    pub access: StructuralAccess,             // Access mode of the stored reference.
+    pub referent: StructuralTypeId,           // Abstract witness referent hidden by the package.
 }
 
 pub(super) fn hidden_reference_field<'path>(

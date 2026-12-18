@@ -1,4 +1,6 @@
-//! Prove the boundary's declared content equation from the selected machine's normal returns.
+// Support file for `provider_candidates`: verifies that a provider candidate
+// promises the boundary's declared content-conservation equations in its own
+// formal place namespace and proves them over its normal returns.
 use semantic_vocabulary::{CanonicalStructuralPathSegment, PlaceId, Proposition};
 use terminal_psi::{
     BoundaryContentGuarantee, BoundaryMachineDeclaration, ProviderCandidateConformance,

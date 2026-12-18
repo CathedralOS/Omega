@@ -1,3 +1,5 @@
+// Tests for `activation_storage::flow`: module-wide error priority, machine ordering, and `CycleClaimLifetime` distinction between in-cycle release and cycle escape.
+
 use super::{validate_machine, validate_module};
 use semantic_vocabulary::{
     BlockId, ContractId, EdgeId, MachineId, OperationId, PlaceId, StructuralCaseId,

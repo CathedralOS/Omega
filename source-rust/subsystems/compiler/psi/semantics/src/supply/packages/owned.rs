@@ -1,6 +1,6 @@
-//! Follow the complete owned field through the moves and local assignments
-//! that implement a consuming record pattern. Each link must be the reaching
-//! definition on every path to its next use.
+// Support file for `packages`: traces a complete owned package field backward
+// through whole-value moves, local stores, and mutable-borrow calls to its
+// unique reaching opening origin.
 use super::*;
 use crate::descriptor_lifetimes::{DescriptorLocation, DescriptorPosition};
 use crate::descriptor_results::{
@@ -40,6 +40,9 @@ fn write_locations(
             .into_iter()
             .collect();
     }
+    // Record whole-place mutable-borrow arguments as self-moves so the
+    // backward reaching-definition walk stays continuous across in-place calls
+    // rather than treating the call as an opaque kill.
     if let OperationKind::CallMachine {
         structural_arguments,
         ..

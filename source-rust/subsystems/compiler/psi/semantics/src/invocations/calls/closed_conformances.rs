@@ -1,3 +1,5 @@
+// Validates closed conformance applications, static requirement dispatches, sealed boundary declarations, and pure clause-operation bindings.
+
 use terminal_psi::{
     ClosedConformanceSchema, ClosedConformanceSchemaKind, ClosedReachArgument,
     ClosedReachParameter, TargetMachineCallable, TerminalIdentityIndex, TerminalModule,
@@ -1487,14 +1489,12 @@ pub fn static_application_order_key<'a>(
     })
 }
 
-/// Inline 256-bit machine/boundary bitsets + open-addressed overflow set for
-/// checking callable registry uniqueness in O(1).
 #[derive(Default)]
 struct SeenTargetCallables {
-    machines_low: [u64; 4],
-    boundaries_low: [u64; 4],
-    overflow_slots: Option<Box<[Option<TargetMachineCallable>]>>,
-    overflow_occupied: usize,
+    machines_low: [u64; 4],   // Inline 256-bit set for `MachineId < 256`.
+    boundaries_low: [u64; 4], // Inline 256-bit set for `BoundaryMachineId < 256`.
+    overflow_slots: Option<Box<[Option<TargetMachineCallable>]>>, // Power-of-two open-addressed table for IDs `>= 256`; grows at > 75% load.
+    overflow_occupied: usize, // Number of `Some` entries in `overflow_slots`.
 }
 
 impl SeenTargetCallables {

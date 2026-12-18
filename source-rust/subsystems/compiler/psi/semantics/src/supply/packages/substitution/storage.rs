@@ -1,4 +1,6 @@
-//! Check stored fields against the concrete representation of their package witness.
+// Support file for `packages::substitution`: checks structural storage types
+// (references, fixed arrays, and witness-indexed records) against a witness
+// substitution while forbidding bare inline abstract witnesses.
 use super::*;
 
 impl Substitution<'_> {

@@ -1,7 +1,19 @@
-//! Foundation types and universal (`∀`) witness-checking kernel for the
-//! Unified Synchronization Verifier.
-//!
-//! See `wiki/drafts/designs/unified_synchronization_verifier.md`.
+// Anchor for `storage::synchronization::sync_model`: re-exports the Layer 3
+// universal (`∀`) witness-checking kernel for the Unified Synchronization
+// Verifier. `predicates.rs` defines exact 64-bit `ValuePredicate` and
+// `WriteEffect` implication; `kernel.rs` checks lock-order acyclicity over
+// `ConflictCheck`, monotone fixed-point wait discharge, async-worker enabling,
+// and compositional signal/capacity-pool progress; `masked_cycles.rs` checks
+// that interrupt-masked CFG subgraphs are acyclic.
+
+// Scope boundary: this module only verifies already-extracted graphs,
+// predicates, and protocols. Extracting lock edges, wait predicates, and CFG
+// edges from `TerminalModule` belongs to the sibling `lock_order`,
+// `private_cells`, `spin`, and `composition` modules.
+
+// Design reference: `wiki/drafts/designs/unified_synchronization_verifier.md`.
+// Exhaustive unit tests live alongside each submodule (`predicates.rs`,
+// `masked_cycles.rs`, and `kernel.rs`).
 
 mod kernel;
 mod masked_cycles;

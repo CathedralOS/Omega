@@ -1,4 +1,5 @@
-//! Check only the operations still ahead of an authenticated readiness pause.
+// Reconstructs a partial-coverage `Execution` right after an authenticated
+// readiness pause so we check only the suffix operations still ahead.
 
 use super::super::progress::{PrivateWaitFailure, ProgressFailure};
 use super::activation::{Bindings, Destination, Frame};
@@ -13,9 +14,9 @@ use terminal_psi::{
 
 #[derive(Clone, Copy)]
 pub struct PausedCall {
-    pub machine: MachineId,
-    pub block: BlockId,
-    pub operation: OperationId,
+    pub machine: MachineId,     // Active machine on the paused call stack.
+    pub block: BlockId,         // Block containing the suspended invocation.
+    pub operation: OperationId, // Suspended call operation; resumption starts at position + 1.
 }
 
 pub enum ProgressStart<'a> {

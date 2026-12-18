@@ -1,3 +1,5 @@
+// Indexes scalar condition rows by subject and deduplicates visited range, predicate, and completion observations across overlapping synchronous-call roots.
+
 use crate::scalar_conditions::{
     ConditionPosition, visit_condition_applications, visit_condition_rows,
 };
@@ -8,11 +10,11 @@ use terminal_psi::{ProofDeclarationId, ScalarConditionSubject, ScalarConditions}
 // and follow each selected condition's observations once across all roots.
 pub(super) struct ScalarConditionDemand<'artifact> {
     conditions: &'artifact ScalarConditions,
-    rows: Vec<(ScalarConditionSubject, bool, ConditionPosition)>,
-    has_invocation_conditions: bool,
-    visited_ranges: Vec<bool>,
-    visited_predicates: Vec<bool>,
-    visited_completions: Vec<bool>,
+    rows: Vec<(ScalarConditionSubject, bool, ConditionPosition)>, // `(subject, is_address_model, position)`, sorted by `subject` for `partition_point` lookup.
+    has_invocation_conditions: bool, // `true` if any row targets a `ScalarConditionSubject::Declaration`.
+    visited_ranges: Vec<bool>,       // Deduplication bitmap indexed by `ConditionPosition::Range`.
+    visited_predicates: Vec<bool>, // Deduplication bitmap indexed by `ConditionPosition::Predicate`.
+    visited_completions: Vec<bool>, // Deduplication bitmap indexed by `ConditionPosition::Completion`.
 }
 
 impl<'artifact> ScalarConditionDemand<'artifact> {

@@ -1,4 +1,5 @@
-//! Apply the selected machine's retry condition to this call's borrowed storage.
+// Evaluates a `SpinWait` rule (`Cell`, `Periodic`, or `Observations`) against
+// the caller's `Storage` and `Bindings` to classify whether the wait makes progress.
 
 use super::super::progress::comparison::Evidence;
 use super::super::progress::{ProgressFailure, ProgressScope, ScalarFact};
@@ -263,6 +264,8 @@ fn observation(
     });
     let unresolved = || failure(None, evidence);
     if awaits_provider {
+        // Defer to `PendingProvider` only if no locally known witness already
+        // blocks independently of the unresolved provider.
         return if can_block {
             Observation::Unproved
         } else {

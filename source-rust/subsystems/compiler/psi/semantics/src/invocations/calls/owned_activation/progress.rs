@@ -1,11 +1,4 @@
-//! Pause-protocol inference and per-step progress verification for owned
-//! activations.
-//!
-//! A prepared worker may only park through the sealed owned-activation park
-//! boundaries (`park`, `park_shared`, `park_mutable`). Its reachable call graph
-//! therefore determines the exact set of pause protocols it can expose, and
-//! cutting that graph at every park proves whether each `step_fixed_progress`
-//! invocation reaches a stop (return, covered crash, or park) in finite steps.
+// Infers a prepared worker's reachable pause protocols and proves per-step progress by checking that every unranked CFG or call-graph cycle crosses an owned-activation park.
 
 use arena::{IdSet, IdTable};
 use language_core::sealed_intrinsics::ActivationOperation;
@@ -42,8 +35,8 @@ pub struct PauseSite {
 /// The inferred pause-protocol summary of a prepared worker.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PauseProtocolSummary {
-    pub sites: Vec<PauseSite>,
-    pub protocols: Vec<PauseProtocolKind>,
+    pub sites: Vec<PauseSite>, // Every reachable park call site across the worker's call graph.
+    pub protocols: Vec<PauseProtocolKind>, // Sorted, deduplicated set of distinct pause protocols exposed by `sites`.
 }
 
 fn park_protocol(
@@ -167,8 +160,8 @@ fn infer_pause_protocol_from_bodies(
 }
 
 enum BlockLookup {
-    Dense(IdTable<BlockId, Option<usize>>),
-    Sorted(Vec<(BlockId, usize)>),
+    Dense(IdTable<BlockId, Option<usize>>), // Used when block IDs fit within `4 * block_count` (min 64) for O(1) indexing.
+    Sorted(Vec<(BlockId, usize)>), // Fallback for sparse block IDs; queried by binary search.
 }
 
 impl BlockLookup {

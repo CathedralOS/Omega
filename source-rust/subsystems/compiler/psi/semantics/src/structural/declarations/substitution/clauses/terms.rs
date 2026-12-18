@@ -1,4 +1,5 @@
-//! Term-level clause binding, mathematical term substitution, and connective builders.
+// Support module for `clauses`: iterative scalar and mathematical term
+// substitution, parameter-width alignment, and short-circuiting connectives.
 
 use super::*;
 
@@ -60,6 +61,8 @@ pub(super) fn bound_term<Error: From<&'static str>>(
         | ScalarTerm::IeeeFloatLiteral(_) => return Ok(term.clone()),
         _ => {}
     }
+    // Use an explicit worklist instead of recursion so deeply nested clause
+    // terms cannot overflow the stack, and move each operand out once.
     enum Pending {
         Visit(ScalarTerm),
         Complete(ScalarTerm, usize),

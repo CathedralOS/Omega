@@ -1,5 +1,5 @@
-//! Frame the normal return of a provider with no escaping or interior loans.
-//! Its borrowed arguments may have changed, while disjoint cells keep their facts.
+// Models the normal return of an opaque provider call by invalidating borrowed
+// arguments and wiring pending-provider result lifetimes while preserving disjoint cells.
 
 use super::activation::Bindings;
 use super::storage::{Location, Storage, Stored};
@@ -56,9 +56,9 @@ pub(super) fn returns_without_new_authority(
 }
 
 pub(super) enum NormalReturn {
-    MayBlock,
-    Guaranteed,
-    UnknownServiceEffects,
+    MayBlock,   // Return is possible, but preconditions, crashes, or blocking may prevent it.
+    Guaranteed, // Unconditional, non-blocking, crash-free normal return.
+    UnknownServiceEffects, // Reaches other services, so all prior storage facts must be forgotten.
 }
 
 fn returns_pending_borrowed_result(
@@ -136,6 +136,8 @@ pub(super) fn bind_pending_result(
             let target = if sources.len() == 1 {
                 sources[0].clone()
             } else {
+                // Mint a pending-provider tag so each candidate home carries the
+                // exact choice condition until a concrete provider is installed.
                 let choice = memory.observation(choice_type, true);
                 Location::choice_by_provider(choice, &sources)?
             };

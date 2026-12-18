@@ -1,6 +1,7 @@
-//! Produce a closed PSISYNC v1 executable and a separate candidate certificate.
-//! The synchronization checker decides admission. The two byte streams must
-//! never be interpreted as a saved Psi module, whose opcode numbers differ.
+// Support module for `synchronization`: encodes straight-line `PSISYNC\x01`
+// worker traces and separate candidate lock-rank certificates for the
+// synchronization checker, using an opcode namespace disjoint from saved Psi
+// modules.
 
 /// One instruction in a complete, straight-line worker. Locks and latched
 /// signals each have their own identity space from 1 through 15.
@@ -15,18 +16,18 @@ pub enum Instruction {
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct Evidence {
-    pub executable: Vec<u8>,
+    pub executable: Vec<u8>, // `PSISYNC\x01` header + worker count + per-worker length-prefixed `(opcode, resource)` pairs.
     /// Byte i proposes the rank of lock i + 1. Outer locks rank higher.
     pub certificate: [u8; 15],
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EncodeError {
-    WorkerCount,
-    InstructionCount,
-    MissingReturn,
-    EarlyReturn,
-    ResourceId,
+    WorkerCount,      // Fewer than 1 or more than 16 workers.
+    InstructionCount, // A worker has 0 or more than 64 instructions (counting the final Return).
+    MissingReturn,    // A worker does not end with `Instruction::Return`.
+    EarlyReturn,      // `Instruction::Return` appears before the final slot of a worker.
+    ResourceId,       // Lock or signal ID outside `1..=15`.
 }
 
 /// Encode every instruction in worker order, including the final return.

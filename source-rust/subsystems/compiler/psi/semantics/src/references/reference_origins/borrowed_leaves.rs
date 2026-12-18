@@ -1,3 +1,6 @@
+// Enumerates borrowed reference, view, and lifetime-retainer leaves inside a
+// dynamic call result type in canonical path order.
+
 use semantic_vocabulary::StructuralTypeId;
 use terminal_psi::{
     ByteSequenceCarrier, StructuralAccess, StructuralFieldDeclaration, StructuralMultiplicity,
@@ -6,14 +9,14 @@ use terminal_psi::{
 
 #[derive(Clone, Copy)]
 pub enum BorrowedResultLeafKind {
-    Reference(StructuralTypeId),
-    View,
-    LifetimeRetainer,
+    Reference(StructuralTypeId), // Direct reference leaf carrying its referent type id.
+    View,                        // ElementView or borrowed/bounded byte-sequence view descriptor.
+    LifetimeRetainer, // Carrier with `has_erased_lifetimes`; retains shared borrow custody without exposing a direct pointer.
 }
 
 pub struct BorrowedResultLeaf {
-    pub path: Vec<StructuralPathSegment>,
-    pub access: StructuralAccess,
+    pub path: Vec<StructuralPathSegment>, // Path from the result root to this borrowed leaf.
+    pub access: StructuralAccess,         // Effective borrow access; never `Owned`.
     pub kind: BorrowedResultLeafKind,
 }
 
@@ -89,8 +92,8 @@ fn borrowed_result_leaves_with<'types>(
 struct BorrowedResultRoster<F> {
     lookup: F,
     multiplicity: StructuralMultiplicity,
-    maximum_leaves: usize,
-    active: Vec<StructuralTypeId>,
+    maximum_leaves: usize, // Upper bound from the public region count; guards against huge fixed-array expansion.
+    active: Vec<StructuralTypeId>, // Ancestor stack for cycle detection during recursive traversal.
     leaves: Vec<BorrowedResultLeaf>,
 }
 
@@ -158,6 +161,9 @@ impl<'types, F: Fn(StructuralTypeId) -> Result<&'types StructuralTypeDeclaration
         self.active.push(root);
         match &declaration.shape {
             StructuralTypeShape::FixedArray { element, length } if length.literal() != Some(0) => {
+                // Visit element 0 once, then clone its leaf templates across
+                // indices 1..length so large fixed arrays do not re-walk the
+                // element type graph `length` times.
                 let first = self.leaves.len();
                 let depth = path.len();
                 path.push(StructuralPathSegment::FixedIndex(0));

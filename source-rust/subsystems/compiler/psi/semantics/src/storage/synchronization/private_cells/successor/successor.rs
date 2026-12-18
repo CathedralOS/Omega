@@ -1,5 +1,16 @@
-//! Select the successor and capture its arguments once. Edge cleanup runs
-//! after this read and before the destination block starts.
+// We resolve a block's terminator into either `Selection::Fork` (when a
+// conditional or structural-case dispatch is not yet narrowed to one arm) or
+// `Selection::Ready` with the edge's affine cleanup actions.
+//
+// `prepare` captures the successor block's incoming scalar and structural
+// arguments into `frame.arrival` once, *before* edge cleanup runs. Because
+// `advance` invokes owned cleanups one by one and re-enters `prepare` between
+// them, returning the cached `frame.arrival` ensures that cleanup writes cannot
+// mutate already-captured by-value arguments while borrowed homes still see the
+// updated storage.
+//
+// Unit tests live in `tests.rs` and verify the capture-before-cleanup invariant
+// across re-entry.
 
 use super::activation::{Frame, ScalarArguments};
 use super::aggregate;
@@ -11,8 +22,8 @@ use std::borrow::Cow;
 use terminal_psi::{TerminalAffineCleanupAction, TerminalModule, Terminator};
 
 pub(super) enum Selection<'m> {
-    Fork(Cow<'static, [usize]>),
-    Ready(&'m [TerminalAffineCleanupAction]),
+    Fork(Cow<'static, [usize]>), // Unresolved branch; caller must fork over these arm indices.
+    Ready(&'m [TerminalAffineCleanupAction]), // Successor captured; run these cleanup actions before arriving.
 }
 
 pub(super) fn prepare<'m>(
