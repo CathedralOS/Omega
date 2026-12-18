@@ -1546,6 +1546,17 @@ impl Qualifications {
                         None => None,
                     };
                     let subject_identity = self.identities.intern(&record.identity);
+                    let identity = match self.identities.text(row.identity) {
+                        Some(family) => {
+                            let qualified =
+                                terminal_psi::StructuralDomainDeclaration::carrier_qualified_identity(
+                                    family,
+                                    &record.identity,
+                                );
+                            self.identities.intern(&qualified)
+                        }
+                        None => row.identity,
+                    };
                     self.structural.push(StructuralDomainDeclaration {
                         subject_identity,
                         access_policy: row.access_policy.clone(),
@@ -1554,7 +1565,7 @@ impl Qualifications {
                         predicate,
                         id: struct_id,
                         semantic_domain,
-                        identity: row.identity,
+                        identity,
                         carrier: carrier_id,
                         content_projection: None,
                         byte_predicate: None,
