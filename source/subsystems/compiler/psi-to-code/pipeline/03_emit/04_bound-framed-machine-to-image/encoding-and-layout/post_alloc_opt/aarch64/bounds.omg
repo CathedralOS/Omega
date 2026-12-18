@@ -4,7 +4,7 @@
 // (`CMP Xinput, Xbound` + `B.HS`/`B.HI`), and single-use physical register tracking
 // with immediate early exit on barrier or input overwrite.
 
-use post_alloc_opt/aarch64_ldpstp.omg as ldp;
+use post_alloc_opt/aarch64/ldpstp.omg as ldp;
 
 public const A64_PRED_OTHER: u8 = 0u8;
 public const A64_PRED_U64_LT: u8 = 1u8;

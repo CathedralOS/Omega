@@ -4,7 +4,7 @@
 // and identity copies, and emits each destination after the last use of its old
 // value while preserving cycles and coalesced zero-width evidence slots.
 
-use post_alloc_opt/aarch64_ldpstp.omg as ldp;
+use post_alloc_opt/aarch64/ldpstp.omg as ldp;
 
 public const A64_COPY_ZERO: u8 = 31u8;
 const A64_MOV_REG: u32 = 0xaa00_03e0u32;
