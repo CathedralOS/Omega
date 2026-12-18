@@ -124,3 +124,86 @@ public machine rw_renumbered_slice(
 {
     |writer|::rw_renumbered_slice(h, renumber_numbers, type_tag, slot)
 }
+
+public machine rr_init_beside_slice(
+    h: @mutable |reader|::RecordReaderHeader,
+    shared_slots: @mutable [|reader|::SharedSlot],
+    bytes_len: u64,
+    limits: |limits|::RecordLimits,
+    external_type_tag: u64,
+    external_value_id: u64
+) -> |limits|::RecordStatus
+    reaches none
+{
+    |reader|::rr_init_beside_slice(h, shared_slots, bytes_len, limits, external_type_tag, external_value_id)
+}
+
+public machine rr_remap_generations_slice(
+    h: @mutable |reader|::RecordReaderHeader,
+    gen_domains: @mutable [u64],
+    domain_tag: u64
+) -> |limits|::RecordStatus
+    reaches none
+{
+    |reader|::rr_remap_generations_slice(h, gen_domains, domain_tag)
+}
+
+public machine rw_init_beside_slice(
+    h: @mutable |writer|::RecordWriterHeader,
+    shared_keys: @mutable [|writer|::SharedKeyEntry],
+    limits: |limits|::RecordLimits,
+    external_type_tag: u64,
+    external_ptr_id: u64
+) -> |limits|::RecordStatus
+    reaches none
+{
+    |writer|::rw_init_beside_slice(h, shared_keys, limits, external_type_tag, external_ptr_id)
+}
+
+public machine rw_write_u32_slice(
+    w: @mutable |writer|::RecordWriter,
+    buf: @mutable [u8],
+    items: @[u32]
+) -> |limits|::RecordStatus {
+    |values|::rw_write_u32_slice(w, buf, items)
+}
+
+public machine rr_read_u32_slice(
+    r: @mutable |reader|::RecordReader,
+    bytes: @[u8],
+    out: @mutable [u32]
+) -> |values|::ReadSliceLenRes {
+    |values|::rr_read_u32_slice(r, bytes, out)
+}
+
+public machine rw_write_u64_slice(
+    w: @mutable |writer|::RecordWriter,
+    buf: @mutable [u8],
+    items: @[u64]
+) -> |limits|::RecordStatus {
+    |values|::rw_write_u64_slice(w, buf, items)
+}
+
+public machine rr_read_u64_slice(
+    r: @mutable |reader|::RecordReader,
+    bytes: @[u8],
+    out: @mutable [u64]
+) -> |values|::ReadSliceLenRes {
+    |values|::rr_read_u64_slice(r, bytes, out)
+}
+
+public machine rw_write_bool_slice(
+    w: @mutable |writer|::RecordWriter,
+    buf: @mutable [u8],
+    items: @[bool]
+) -> |limits|::RecordStatus {
+    |values|::rw_write_bool_slice(w, buf, items)
+}
+
+public machine rr_read_bool_slice(
+    r: @mutable |reader|::RecordReader,
+    bytes: @[u8],
+    out: @mutable [bool]
+) -> |values|::ReadSliceLenRes {
+    |values|::rr_read_bool_slice(r, bytes, out)
+}
