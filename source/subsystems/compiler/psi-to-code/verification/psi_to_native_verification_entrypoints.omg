@@ -3,8 +3,6 @@
 
 use psi_to_native_verification.omg as ver;
 use {native_image}/obj_verify.omg;
-use {text_placement_validation}/text_placement_validation.omg as placement;
-use {backend_target}/target_profile.omg;
 use {installation_admission}/selected.omg;
 use {installation_admission_selected_control_and_spills}/selected_control_and_spills.omg as control;
 use {installation_admission_selected_expressions}/selected_expressions.omg as expressions;
@@ -16,56 +14,6 @@ use {provider_admission_task_activations}/task_activations.omg as tasks;
 use {provider_stack_contribution}/admit_same_stack_contribution.omg as contribution;
 use {provider_cohorts}/cohorts.omg;
 use {wire}/hashes/digest_encoder.omg;
-
-// After relocation the writer may pad the image but must preserve every text byte.
-public machine verify_published_text(
-    bytes: @[u8],
-    text_offset: u64,
-    text_length: u64,
-    patched_text: @[u8]
-) -> bool {
-    mutable no_patches: [|placement|::PatchSpan; 0] = [];
-    match text_length > 0 && text_length <= patched_text.length && text_offset <= bytes.length && text_length <= bytes.length - text_offset {
-        true ->
-            |placement|::validate_unchanged_bytes(@patched_text[..text_length], @bytes[text_offset..text_offset + text_length], @mutable no_patches[..], 0) == |placement|::TPV_OK,
-        false -> false
-    }
-}
-
-// Caller supplies the exact image extent. Entry addresses follow the container
-// convention (ELF virtual address, PE RVA or Mach-O LC_MAIN file offset).
-public machine verify_native_executable(
-    bytes: @[u8],
-    profile: u8,
-    object_format: u8,
-    architecture: u8,
-    entry_address: u64
-) -> |obj_verify|::VerifiedImageResult {
-    mutable checked: |obj_verify|::VerifiedImageResult = |obj_verify|::verify_binary_image(bytes);
-    let family: u8 = |target_profile|::profile_platform_family(profile);
-    let expected: |target_profile|::NativeTarget = |target_profile|::profile_native_target(profile, |target_profile|::target_linux_x64());
-    let format_matches: bool = match family {
-        |target_profile|::FAMILY_LINUX -> checked.format == |obj_verify|::VERIFIED_FORMAT_ELF64,
-        |target_profile|::FAMILY_MACOS -> checked.format == |obj_verify|::VERIFIED_FORMAT_MACHO64,
-        |target_profile|::FAMILY_WINDOWS -> checked.format == |obj_verify|::VERIFIED_FORMAT_PE64,
-        |target_profile|::FAMILY_UEFI -> checked.format == |obj_verify|::VERIFIED_FORMAT_PE64,
-        _ -> false
-    };
-    match {
-        checked.error != |obj_verify|::VERIFY_OK -> {},
-        !format_matches || expected.object_format != object_format -> {
-            checked.error = |obj_verify|::VERIFY_ERR_INVALID_HEADER_LAYOUT;
-        },
-        expected.architecture != architecture || checked.architecture != architecture -> {
-            checked.error = |obj_verify|::VERIFY_ERR_UNSUPPORTED_MACHINE;
-        },
-        checked.entry_point == 0 || checked.entry_point != entry_address -> {
-            checked.error = |obj_verify|::VERIFY_ERR_INVALID_ENTRY_POINT;
-        },
-        _ -> {}
-    };
-    checked
-}
 
 // Installation and provider evidence is available only at these boundaries.
 public machine verify_selected_installation(
@@ -164,4 +112,23 @@ public machine verify_provider_correspondence_nominees(
     matches: @[bool]
 ) -> u8 {
     |ver|::verify_provider_correspondence_nominees(nominees, matches)
+}
+
+public machine verify_published_executable(
+    bytes: @[u8],
+    profile: u8,
+    object_format: u8,
+    architecture: u8,
+    entry_address: u64,
+    text_offset: u64,
+    text_length: u64,
+    patched_text: @[u8]
+) -> bool {
+    let checked: |obj_verify|::VerifiedImageResult = |obj_verify|::verify_native_executable(bytes, profile, object_format, architecture, entry_address);
+    checked.error == |obj_verify|::VERIFY_OK && checked.image_byte_count == bytes.length && |obj_verify|::verify_published_text(
+        bytes,
+        text_offset,
+        text_length,
+        patched_text
+    )
 }

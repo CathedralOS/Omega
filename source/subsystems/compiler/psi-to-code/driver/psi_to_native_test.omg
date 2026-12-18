@@ -1,5 +1,6 @@
 use driver/psi_to_native.omg as ptn;
 use psi_to_code_envelope.omg as env;
+use {native_image_elf}/static_executable.omg as elf;
 use {selected_instruction_operations}/atomic.omg as sel_atomic;
 use {native_driver_callback_thunks}/callback_thunks.omg as cb_thunks;
 use {native_driver_component_settlement}/component_settlement.omg as comp_settle;
@@ -251,6 +252,43 @@ public trait PsiToNativeSavedPsiTests {
         bufs: @mutable SavedPsiDriverTestBuffers
     )
         crashes? Trap;
+}
+
+public machine test_published_executable_matches_canonical_result(
+    bufs: @mutable SavedPsiDriverTestBuffers
+)
+    satisfies PsiToNativeSavedPsiTests::run
+    crashes? Trap
+{
+    let text: [u8; 2] = [0x90, 0xc3];
+    let image: |elf|::StaticEmitResult = |elf|::emit_static_elf_executable(
+        @mutable bufs.image_output[..],
+        |target_profile_mod|::ARCH_X86_64,
+        @text[..],
+        @text[..0],
+        0,
+        0,
+        16
+    );
+    require_true(image.status == |elf|::ELF_OK);
+    mutable emission: |canonical_native|::CanonicalNativeResult = |canonical_native|::CanonicalNativeResult {
+        admitted: true,
+        status_code: |canonical_native|::EMIT_OK,
+        target_profile: |target_profile_mod|::PROFILE_LINUX_X64,
+        object_format: |target_profile_mod|::FMT_ELF,
+        architecture: |target_profile_mod|::ARCH_X86_64,
+        text_byte_length: text.length,
+        text_file_offset: image.sections.text_offset,
+        entry_address: image.entry_address,
+        image_byte_length: image.total_bytes,
+        ..
+    };
+    require_true(|env|::verify_native_executable(emission, @text[..], @bufs.image_output[..]));
+    emission.admitted = false;
+    require_true(!|env|::verify_native_executable(emission, @text[..], @bufs.image_output[..]));
+    emission.admitted = true;
+    emission.image_byte_length = image.sections.text_offset;
+    require_true(!|env|::verify_native_executable(emission, @text[..], @bufs.image_output[..]));
 }
 
 public machine test_psi_to_native_compile_saved_psi_canonical_refusals(

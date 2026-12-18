@@ -3,6 +3,7 @@
 
 use psi_to_native_verification.omg as driver;
 use {provider_cohorts}/cohorts.omg;
+use {native_image}/obj_verify.omg;
 use psi_to_native_verification_entrypoints.omg as ver_ep;
 use checks/published_object_and_isa_verifier.omg as published_verifier;
 use checks/provider_and_installation_verifier.omg as admission_verifier;
@@ -1504,11 +1505,11 @@ public machine test_published_text_extent(
 {
     let text: [u8; 2] = [0x90, 0xc3];
     mutable image: [u8; 4] = [0, 0x90, 0xc3, 0];
-    require_true(|ver_ep|::verify_published_text(@image[..], 1, 2, @text[..]));
-    require_true(!|ver_ep|::verify_published_text(@image[..], 3, 2, @text[..]));
-    require_true(!|ver_ep|::verify_published_text(@image[..], 1, 3, @text[..]));
+    require_true(|obj_verify|::verify_published_text(@image[..], 1, 2, @text[..]));
+    require_true(!|obj_verify|::verify_published_text(@image[..], 3, 2, @text[..]));
+    require_true(!|obj_verify|::verify_published_text(@image[..], 1, 3, @text[..]));
     image[2] = 0;
-    require_true(!|ver_ep|::verify_published_text(@image[..], 1, 2, @text[..]));
+    require_true(!|obj_verify|::verify_published_text(@image[..], 1, 2, @text[..]));
 }
 
 public machine test_installed_interrupt_identity(

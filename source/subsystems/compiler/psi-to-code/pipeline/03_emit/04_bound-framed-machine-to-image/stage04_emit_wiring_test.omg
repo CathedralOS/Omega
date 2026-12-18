@@ -35,7 +35,6 @@ use {image_emission_structural_validation}/structural_validation.omg as struct_v
 use emit_image.omg as emit_img;
 use frame_code_emitter.omg as frame_code;
 use stage04_emit_entrypoints.omg as s04_ep;
-use {psi_to_native_verification}/psi_to_native_verification_entrypoints.omg as verification;
 
 public trait Stage04EmitWiringTests {
     machine run()
@@ -556,21 +555,21 @@ public machine test_wired_stage04_emit_and_verify_all_formats(
         },
         true -> {
             let bytes: @[u8] = @bufs.image_output[..elf_length];
-            require_ok(|verification|::verify_native_executable(
+            require_ok(|img_verify|::verify_native_executable(
                 bytes,
                 |target_profile_mod|::PROFILE_WINDOWS_X64,
                 elf_chk.emitted.object_format,
                 elf_chk.emitted.architecture,
                 elf_chk.emitted.entry_address
             ).error == |img_verify|::VERIFY_ERR_INVALID_HEADER_LAYOUT);
-            require_ok(|verification|::verify_native_executable(
+            require_ok(|img_verify|::verify_native_executable(
                 bytes,
                 |target_profile_mod|::PROFILE_LINUX_ARM64,
                 elf_chk.emitted.object_format,
                 elf_chk.emitted.architecture,
                 elf_chk.emitted.entry_address
             ).error == |img_verify|::VERIFY_ERR_UNSUPPORTED_MACHINE);
-            require_ok(|verification|::verify_native_executable(
+            require_ok(|img_verify|::verify_native_executable(
                 bytes,
                 elf_chk.emitted.target_profile,
                 elf_chk.emitted.object_format,

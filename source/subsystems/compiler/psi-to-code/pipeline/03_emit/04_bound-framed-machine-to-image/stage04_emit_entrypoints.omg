@@ -16,7 +16,6 @@ use {encoding_and_layout}/resolve_layout.omg as enc_layout;
 use {native_image}/final_image_exports_and_layout.omg as img_exports;
 use {native_image}/imports_and_thunks.omg as img_thunks;
 use {native_image}/obj_verify.omg as img_verify;
-use {psi_to_native_verification}/psi_to_native_verification_entrypoints.omg as verification;
 use {native_image}/placed_region_inventories.omg as img_inv;
 use {native_image}/region_extent.omg as img_extent;
 use {native_image}/relocations.omg as img_reloc;
@@ -182,7 +181,7 @@ public machine stage04_emit_and_verify_native_image(
                 verified: empty_verified_image_result(|img_verify|::VERIFY_ERR_TRUNCATED_HEADER)
             },
         false -> {
-            let verified: |img_verify|::VerifiedImageResult = |verification|::verify_native_executable(
+            let verified: |img_verify|::VerifiedImageResult = |img_verify|::verify_native_executable(
                 @image_output[0u64..emitted.image_byte_length],
                 selected_profile,
                 emitted.object_format,
@@ -193,13 +192,13 @@ public machine stage04_emit_and_verify_native_image(
                 verified.format != |img_verify|::VERIFIED_FORMAT_NONE && verified.architecture != emitted.architecture -> STAGE04_VERIFY_ERR_ARCH_MISMATCH,
                 verified.error != |img_verify|::VERIFY_OK -> STAGE04_VERIFY_ERR_BINARY_REJECTED,
                 verified.image_byte_count != emitted.image_byte_length -> STAGE04_VERIFY_ERR_SIZE_MISMATCH,
-                !|verification|::verify_published_text(@image_output[..emitted.image_byte_length], emitted.text_file_offset, emitted.text_byte_length, @workspace.text_bytes[..]) ->
+                !|img_verify|::verify_published_text(@image_output[..emitted.image_byte_length], emitted.text_file_offset, emitted.text_byte_length, @workspace.text_bytes[..]) ->
                     STAGE04_VERIFY_ERR_TEXT_MISMATCH,
                 _ -> STAGE04_VERIFY_OK
             };
-            let detail: u64 = match status {
-                STAGE04_VERIFY_ERR_ARCH_MISMATCH -> verified.architecture as u64,
-                STAGE04_VERIFY_ERR_SIZE_MISMATCH -> verified.image_byte_count,
+            let detail: u64 = match {
+                status == STAGE04_VERIFY_ERR_ARCH_MISMATCH -> verified.architecture as u64,
+                status == STAGE04_VERIFY_ERR_SIZE_MISMATCH -> verified.image_byte_count,
                 _ -> verified.error as u64
             };
             Stage04VerifiedImage {
