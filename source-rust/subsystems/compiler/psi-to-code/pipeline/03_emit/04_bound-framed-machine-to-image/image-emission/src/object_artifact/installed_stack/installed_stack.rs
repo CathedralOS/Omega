@@ -81,8 +81,11 @@ pub(crate) fn validate_installed_stack_requirements(
             identity.callback_thunk_placement_index(),
         )
     };
-    let objects: Vec<&PrivateFunctionObject> = if private_objects.len() <= 1 {
-        Vec::new()
+    let objects: Option<Vec<&PrivateFunctionObject>> = if private_objects
+        .windows(2)
+        .all(|pair| key(pair[0].identity) < key(pair[1].identity))
+    {
+        None
     } else {
         let mut ordered: Vec<_> = private_objects.iter().collect();
         if !ordered.is_sorted_by_key(|row| key(row.identity)) {
@@ -94,7 +97,7 @@ pub(crate) fn validate_installed_stack_requirements(
         {
             return Err(Error::Mismatch("final private identity is duplicated"));
         }
-        ordered
+        Some(ordered)
     };
     let mut actual_requirements = Vec::new();
     let mut entries = Vec::new();
@@ -114,16 +117,16 @@ pub(crate) fn validate_installed_stack_requirements(
             .ok_or(Error::Mismatch(
                 "installed stack requirement has invalid private identity",
             ))?;
-            let private = if objects.is_empty() {
-                private_objects
-                    .first()
-                    .filter(|row| key(row.identity) == key(identity))
-            } else {
-                objects
+            let private = match objects.as_deref() {
+                None => private_objects
                     .binary_search_by_key(&key(identity), |row| key(row.identity))
                     .ok()
-                    .and_then(|position| objects.get(position))
-                    .copied()
+                    .and_then(|position| private_objects.get(position)),
+                Some(ordered) => ordered
+                    .binary_search_by_key(&key(identity), |row| key(row.identity))
+                    .ok()
+                    .and_then(|position| ordered.get(position))
+                    .copied(),
             }
             .ok_or(Error::Mismatch(
                 "installed stack guard has no final private body",

@@ -2,6 +2,85 @@ use crate::{FunctionFragmentObjectArtifactError as Error, ObjectArtifact};
 use installation_conditions::InstalledBodyFaultPremises;
 use selected_instructions::MachineEncodedTrapBehavior as Trap;
 
+enum UniqueMachineLookup<'a, T> {
+    DirectSorted(&'a [T]),
+    SortedIndex {
+        rows: &'a [T],
+        order: Vec<(semantic_vocabulary::MachineId, usize)>,
+    },
+}
+
+impl<'a, T> UniqueMachineLookup<'a, T> {
+    fn new(rows: &'a [T], key: fn(&T) -> semantic_vocabulary::MachineId) -> Self {
+        if rows.is_sorted_by_key(key) {
+            Self::DirectSorted(rows)
+        } else {
+            let mut order: Vec<(semantic_vocabulary::MachineId, usize)> = rows
+                .iter()
+                .enumerate()
+                .map(|(index, row)| (key(row), index))
+                .collect();
+            order.sort_unstable();
+            Self::SortedIndex { rows, order }
+        }
+    }
+
+    fn unique(
+        &self,
+        machine: semantic_vocabulary::MachineId,
+        key: fn(&T) -> semantic_vocabulary::MachineId,
+        missing: &'static str,
+        duplicate: &'static str,
+    ) -> Result<&'a T, Error> {
+        match self {
+            Self::DirectSorted(rows) => {
+                let probe = machine.get().saturating_sub(1) as usize;
+                if let Some(row) = rows.get(probe)
+                    && key(row) == machine
+                {
+                    let has_dup = (probe > 0 && key(&rows[probe - 1]) == machine)
+                        || rows.get(probe + 1).is_some_and(|next| key(next) == machine);
+                    return if has_dup {
+                        Err(Error::Mismatch(duplicate))
+                    } else {
+                        Ok(row)
+                    };
+                }
+                let pos = rows.partition_point(|row| key(row) < machine);
+                let Some(row) = rows.get(pos) else {
+                    return Err(Error::Mismatch(missing));
+                };
+                if key(row) != machine {
+                    return Err(Error::Mismatch(missing));
+                }
+                if rows.get(pos + 1).is_some_and(|next| key(next) == machine) {
+                    return Err(Error::Mismatch(duplicate));
+                }
+                Ok(row)
+            }
+            Self::SortedIndex { rows, order } => {
+                let pos = order.partition_point(|&(candidate, _)| candidate < machine);
+                match order.get(pos) {
+                    Some(&(candidate, row_index)) if candidate == machine => {
+                        if order
+                            .get(pos + 1)
+                            .is_some_and(|&(next_machine, _)| next_machine == machine)
+                        {
+                            return Err(Error::Mismatch(duplicate));
+                        }
+                        Ok(&rows[row_index])
+                    }
+                    _ => Err(Error::Mismatch(missing)),
+                }
+            }
+        }
+    }
+}
+
+fn placed_function_machine(placed: &crate::ObjectFunction) -> semantic_vocabulary::MachineId {
+    placed.machine
+}
+
 pub(super) fn derive(body: &ObjectArtifact) -> Result<Option<InstalledBodyFaultPremises>, Error> {
     let execution = body.installed_entry_execution().ok_or(Error::Mismatch(
         "installed body stack demand has no exact execution domain",
@@ -62,47 +141,18 @@ pub(super) fn derive(body: &ObjectArtifact) -> Result<Option<InstalledBodyFaultP
         execution.entry().entry().inbound().state.preemption,
     )?
     .require_without_floating_state()?;
-    let mut placed_order: Vec<(semantic_vocabulary::MachineId, usize)> = body
-        .functions()
-        .iter()
-        .enumerate()
-        .map(|(placed_index, placed)| (placed.machine, placed_index))
-        .collect();
-    if !placed_order.is_sorted() {
-        placed_order.sort_unstable();
-    }
-    let mut layout_order: Vec<(semantic_vocabulary::MachineId, usize)> = current
-        .layout
-        .functions
-        .iter()
-        .enumerate()
-        .map(|(layout_index, laid_out)| (laid_out.machine, layout_index))
-        .collect();
-    if !layout_order.is_sorted() {
-        layout_order.sort_unstable();
-    }
+    let placed_lookup = UniqueMachineLookup::new(body.functions(), placed_function_machine);
+    let layout_lookup =
+        UniqueMachineLookup::new(&current.layout.functions, |laid_out| laid_out.machine);
     let mut encoded = current.instruction_effects.iter();
     let mut layout_rows = Vec::new();
     for function in &origins.functions {
-        let placed_pos = placed_order.partition_point(|&(machine, _)| machine < function.machine);
-        let placed = match placed_order.get(placed_pos) {
-            Some(&(machine, placed_index)) if machine == function.machine => {
-                if placed_order
-                    .get(placed_pos + 1)
-                    .is_some_and(|&(next_machine, _)| next_machine == function.machine)
-                {
-                    return Err(Error::Mismatch(
-                        "installed function has multiple object placements",
-                    ));
-                }
-                &body.functions()[placed_index]
-            }
-            _ => {
-                return Err(Error::Mismatch(
-                    "installed fault analysis has no exact placed function",
-                ));
-            }
-        };
+        let placed = placed_lookup.unique(
+            function.machine,
+            placed_function_machine,
+            "installed fault analysis has no exact placed function",
+            "installed function has multiple object placements",
+        )?;
         let function_bytes = placed
             .text_offset
             .checked_add(placed.byte_count)
@@ -119,25 +169,12 @@ pub(super) fn derive(body: &ObjectArtifact) -> Result<Option<InstalledBodyFaultP
                 machine: function.machine,
                 source,
             })?;
-        let layout_pos = layout_order.partition_point(|&(machine, _)| machine < function.machine);
-        let layout_function = match layout_order.get(layout_pos) {
-            Some(&(machine, layout_index)) if machine == function.machine => {
-                if layout_order
-                    .get(layout_pos + 1)
-                    .is_some_and(|&(next_machine, _)| next_machine == function.machine)
-                {
-                    return Err(Error::Mismatch(
-                        "installed function has multiple layout placements",
-                    ));
-                }
-                &current.layout.functions[layout_index]
-            }
-            _ => {
-                return Err(Error::Mismatch(
-                    "installed fault analysis has no exact laid-out function",
-                ));
-            }
-        };
+        let layout_function = layout_lookup.unique(
+            function.machine,
+            |laid_out| laid_out.machine,
+            "installed fault analysis has no exact laid-out function",
+            "installed function has multiple layout placements",
+        )?;
         layout_rows.clear();
         layout_rows.extend(
             layout_function
@@ -328,6 +365,63 @@ mod tests {
             Err(Error::Mismatch(
                 "installed instruction has competing encoded and branch effects"
             ))
+        ));
+    }
+
+    #[test]
+    fn unique_machine_lookup_handles_direct_probe_sparse_unsorted_and_duplicates() {
+        use super::UniqueMachineLookup;
+        use semantic_vocabulary::MachineId;
+
+        fn m(id: u64) -> MachineId {
+            MachineId::new(id).expect("nonzero machine id")
+        }
+        fn row_machine(row: &(MachineId, u32)) -> MachineId {
+            row.0
+        }
+
+        let dense = vec![(m(1), 10), (m(2), 20), (m(3), 30), (m(5), 50)];
+        let direct = UniqueMachineLookup::new(&dense, row_machine);
+        assert!(matches!(direct, UniqueMachineLookup::DirectSorted(_)));
+        assert_eq!(
+            direct.unique(m(1), row_machine, "missing", "dup").unwrap(),
+            &(m(1), 10)
+        );
+        assert_eq!(
+            direct.unique(m(5), row_machine, "missing", "dup").unwrap(),
+            &(m(5), 50)
+        );
+        assert!(matches!(
+            direct.unique(m(4), row_machine, "missing", "dup"),
+            Err(Error::Mismatch("missing"))
+        ));
+
+        let dense_dup = vec![(m(1), 10), (m(2), 20), (m(2), 21), (m(4), 40)];
+        let direct_dup = UniqueMachineLookup::new(&dense_dup, row_machine);
+        assert!(matches!(direct_dup, UniqueMachineLookup::DirectSorted(_)));
+        assert!(matches!(
+            direct_dup.unique(m(2), row_machine, "missing", "dup"),
+            Err(Error::Mismatch("dup"))
+        ));
+
+        let unsorted = vec![(m(5), 50), (m(2), 20), (m(1), 10), (m(2), 21)];
+        let indexed = UniqueMachineLookup::new(&unsorted, row_machine);
+        assert!(matches!(indexed, UniqueMachineLookup::SortedIndex { .. }));
+        assert_eq!(
+            indexed.unique(m(1), row_machine, "missing", "dup").unwrap(),
+            &(m(1), 10)
+        );
+        assert_eq!(
+            indexed.unique(m(5), row_machine, "missing", "dup").unwrap(),
+            &(m(5), 50)
+        );
+        assert!(matches!(
+            indexed.unique(m(2), row_machine, "missing", "dup"),
+            Err(Error::Mismatch("dup"))
+        ));
+        assert!(matches!(
+            indexed.unique(m(9), row_machine, "missing", "dup"),
+            Err(Error::Mismatch("missing"))
         ));
     }
 }
