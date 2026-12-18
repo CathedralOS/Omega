@@ -64,14 +64,6 @@ product. Listing them gives that variant no priority over the other routes.
   compiler for the Omega compiler sources, following specified Omega semantics
   and the [self-host subset contract](bootstrap/omega/SUBSET.md); slow interpreted execution is fine when feasible.
 
-  - Replace the old two-tag lineage text with the package manager's
-    structured lineage and shared key computation under
-    [shared package identity](wiki/spec/build/compiler_request.md#shared-package-identity).
-    Specify the encoding and update D, C, producers and vectors together; before
-    release, change the request in place with no compatibility readers. Phase 3
-    must agree on identity and order before later phases publish refusals. Cover
-    each supported origin, alias-only changes, changed lineage, and changed
-    resolution (same key, different instance).
   - Complete semantic admission for the [owner inputs](wiki/spec/build/compiler_request.md#subject-fieldtag-table)
     with **MODULE-NAMESPACE-RESOLUTION** in `TASKS.md`. Bind D's verified graph
     to the same admitted toolchain revisions and content digest as C before

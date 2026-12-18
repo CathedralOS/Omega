@@ -16,7 +16,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[4]
 sys.path.insert(0, str(ROOT / "tests/bootstrap/conformance"))
-from vectors import ocreq_lineage_cases, ocreq_provenance_cases, ocreq_request
+from vectors import ocreq_lineage_cases, ocreq_phase3_lineage_cases, ocreq_provenance_cases, ocreq_request
 
 COMPILER = ROOT / 'bootstrap/epsilon/compiler'
 FIXTURES = Path(__file__).resolve().parent
@@ -247,6 +247,26 @@ def stored_customers(work, observe, compile_delta, reference, compiler, pack):
         fields = struct.unpack('<14i', reply[5:])
         expected = (1, -1) if failure is None else (0, failure)
         assert fields[6:8] == expected, (label, fields)
+
+    lineage_source = (
+        (base / 'representations.epsilon').read_bytes()
+        + (base / 'request/request_and_utf8.epsilon').read_bytes()
+        + (base / 'packages/lineage.epsilon').read_bytes()
+        + boundary
+        + (FIXTURES / 'programs/lineage_phase3_main.epsilon').read_bytes()
+    )
+    lineage_exe, _ = program(lineage_source, 'lineage-phase3-target')
+    for label, payload, failure, expected_key in ocreq_phase3_lineage_cases():
+        reply = observe(lineage_exe, payload)
+        assert reply[:5] == b'\0' + struct.pack('<i', 42), label
+        fields = struct.unpack('<6i', reply[5:29])
+        key = reply[29:61]
+        assert fields[:2] == (1, -1), (label, fields)
+        if failure is None:
+            assert fields[2:] == (1, -1, -1, 0), (label, fields)
+            assert key == expected_key, (label, key.hex(), expected_key.hex())
+        else:
+            assert fields[2:] == (0, failure, 1, failure), (label, fields, failure)
 
     # Mutate one header byte at a time. Each failure points to its own
     # offset and clears both section spans before any contents are read.
