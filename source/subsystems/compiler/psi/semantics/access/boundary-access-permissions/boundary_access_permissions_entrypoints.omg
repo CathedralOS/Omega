@@ -21,6 +21,73 @@ public machine boundary_access_sorted_u64_contains(
     |iet|::sorted_u64_contains(xs, target)
 }
 
+public machine boundary_access_exposed_contains_slice(
+    positions: @[u64],
+    len: u64,
+    pos_id: u64
+) -> bool
+    reaches none
+{
+    |iet|::exposed_contains_slice(positions, len, pos_id)
+}
+
+public machine boundary_access_exposed_insert_slice(
+    positions: @mutable [u64],
+    len: u64,
+    pos_id: u64
+) -> |iet|::ExposedInsertSliceResult
+    reaches none
+{
+    |iet|::exposed_insert_slice(positions, len, pos_id)
+}
+
+public machine boundary_access_visit_enter_slice(
+    rows: @mutable [|iet|::SubjectVisitRow],
+    len: u64,
+    subject_id: u64,
+    completed_immediately: bool
+) -> |iet|::VisitEnterSliceResult
+    reaches none
+{
+    |iet|::visit_enter_slice(rows, len, subject_id, completed_immediately)
+}
+
+public machine boundary_access_visit_complete_slice(
+    rows: @mutable [|iet|::SubjectVisitRow],
+    len: u64,
+    subject_id: u64
+) -> bool
+    reaches none
+{
+    |iet|::visit_complete_slice(rows, len, subject_id)
+}
+
+public machine boundary_access_filter_isolated_with_scratch(
+    seeds: @[u64],
+    edges: @[|iet|::FlowEdge],
+    candidates: @mutable [|iet|::CandidateRow],
+    candidate_count: u64,
+    positions: @mutable [u64]
+) -> u64
+    requires candidate_count <= candidates.length
+    ensures result <= candidate_count
+    reaches none
+{
+    |iet|::filter_isolated_with_scratch(seeds, edges, candidates, candidate_count, positions)
+}
+
+public machine boundary_access_filter_private_helpers(
+    helpers: @mutable [u64],
+    helper_len: u64,
+    separately_callable: @[u64]
+) -> u64
+    requires helper_len <= helpers.length
+    ensures result <= helper_len
+    reaches none
+{
+    |iet|::filter_private_helpers(helpers, helper_len, separately_callable)
+}
+
 public machine boundary_access_is_entry_machine(
     module_has_entry: bool,
     is_module_entry: bool,
