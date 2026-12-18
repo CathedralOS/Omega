@@ -1,3 +1,4 @@
+use {sync_model}/sync_model.omg as sm;
 use orbit.omg as orb;
 use masked_cycles.omg as mc;
 use predicates.omg as pr;
@@ -1124,5 +1125,120 @@ public machine test_unbounded_masked_cycles_and_kernel_above_64()
         @pwrites[..],
         @pwaits[0u64..71u64],
         @mutable unblocked[..]
+    ) == |kr|::RES_UNPROVED);
+
+    // 4. Direct csr_graph_is_acyclic_with_scratch positive, cyclic, and undersized-scratch twins through entrypoint facade.
+    let dag_active: [bool; 3] = [true, true, true];
+    let dag_offs: [u64; 4] = [0u64, 1u64, 2u64, 2u64];
+    let dag_tgts: [u64; 2] = [1u64, 2u64];
+    require_true(|entry|::sync_adapter_csr_graph_is_acyclic_with_scratch(
+        3u64,
+        @dag_active[..],
+        @dag_offs[..],
+        @dag_tgts[..],
+        @mutable color[..],
+        @mutable stack_node[..],
+        @mutable stack_cursor[..]
+    ));
+    let cyc_offs: [u64; 4] = [0u64, 1u64, 2u64, 3u64];
+    let cyc_tgts: [u64; 3] = [1u64, 2u64, 0u64];
+    require_true(!|entry|::sync_adapter_csr_graph_is_acyclic_with_scratch(
+        3u64,
+        @dag_active[..],
+        @cyc_offs[..],
+        @cyc_tgts[..],
+        @mutable color[..],
+        @mutable stack_node[..],
+        @mutable stack_cursor[..]
+    ));
+    require_true(!|entry|::sync_adapter_csr_graph_is_acyclic_with_scratch(
+        3u64,
+        @dag_active[..],
+        @dag_offs[..],
+        @dag_tgts[..],
+        @mutable color[0u64..2u64],
+        @mutable stack_node[..],
+        @mutable stack_cursor[..]
+    ));
+
+    // 5. Direct check_protocol_progress_with_scratch positive, deadlock, and undersized-scratch twins through entrypoint facade.
+    let proto_steps: [|kr|::ProtocolStep; 4] = [
+        |kr|::ProtocolStep {
+            kind: |kr|::STEP_ACQUIRE_CAP,
+            signal_mask: 0u64,
+            pool: 0u64,
+            permits: 1u64
+        },
+        |kr|::ProtocolStep {
+            kind: |kr|::STEP_RELEASE_CAP,
+            signal_mask: 0u64,
+            pool: 0u64,
+            permits: 1u64
+        },
+        |kr|::ProtocolStep {
+            kind: |kr|::STEP_ACQUIRE_CAP,
+            signal_mask: 0u64,
+            pool: 0u64,
+            permits: 1u64
+        },
+        |kr|::ProtocolStep {
+            kind: |kr|::STEP_RELEASE_CAP,
+            signal_mask: 0u64,
+            pool: 0u64,
+            permits: 1u64
+        }
+    ];
+    let proto_parts: [|kr|::ParticipantSlice; 2] = [
+        |kr|::ParticipantSlice { start: 0u64, len: 2u64 },
+        |kr|::ParticipantSlice { start: 2u64, len: 2u64 }
+    ];
+    mutable proto_caps: [u64; 1] = [1u64];
+    mutable proto_rows: [|sm|::ProtocolStepRow; 4];
+    mutable proto_slices: [|sm|::ParticipantProtocolRow; 2];
+    mutable proto_pc: [u64; 2];
+    mutable proto_enabled: [bool; 64];
+    mutable proto_caps_scratch: [u64; 1];
+    require_true(|entry|::sync_adapter_check_protocol_progress_with_scratch(
+        0u64,
+        @mutable proto_caps[..],
+        1u64,
+        @proto_steps[..],
+        @proto_parts[..],
+        2u64,
+        @mutable proto_rows[..],
+        @mutable proto_slices[..],
+        @mutable proto_pc[..],
+        @mutable proto_enabled[..],
+        @mutable proto_caps_scratch[..]
+    ) == |kr|::RES_OK);
+    // Negative twin: zero pool permits exhausts capacity -> RES_CAPACITY_EXHAUSTED.
+    proto_caps[0u64] = 0u64;
+    require_true(|entry|::sync_adapter_check_protocol_progress_with_scratch(
+        0u64,
+        @mutable proto_caps[..],
+        1u64,
+        @proto_steps[..],
+        @proto_parts[..],
+        2u64,
+        @mutable proto_rows[..],
+        @mutable proto_slices[..],
+        @mutable proto_pc[..],
+        @mutable proto_enabled[..],
+        @mutable proto_caps_scratch[..]
+    ) == |kr|::RES_CAPACITY_EXHAUSTED);
+    // Negative twin: undersized rows_scratch fails closed to RES_UNPROVED.
+    proto_caps[0u64] = 1u64;
+    require_true(|entry|::sync_adapter_check_protocol_progress_with_scratch(
+        0u64,
+        @mutable proto_caps[..],
+        1u64,
+        @proto_steps[..],
+        @proto_parts[..],
+        2u64,
+        @mutable proto_rows[0u64..3u64],
+        @mutable proto_slices[..],
+        @mutable proto_pc[..],
+        @mutable proto_enabled[..],
+        @mutable proto_caps_scratch[..]
     ) == |kr|::RES_UNPROVED);
 }
