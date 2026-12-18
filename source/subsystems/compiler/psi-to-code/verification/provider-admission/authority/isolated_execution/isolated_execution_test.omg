@@ -294,3 +294,138 @@ public machine test_unbounded_isolated_execution_slices()
     table[31].locator_digest = 1300u64;
     require_true(|ie|::check_isolated_execution_grant(wasm_fs, 0u64, @leaves[..], 32u64, @table[..], 32u64) == |ie|::ERR_INVALID_INPUT);
 }
+
+machine fill_reverse_imports_48(
+    src: @mutable [|ie|::ScopedImportEntry],
+    index: u64
+)
+    requires index <= 48 && src.length >= 48
+    terminates by 48 - index
+{
+    transition index < 48 {
+        true -> {
+            // Mix targets (WASM32_WASI, WINDOWS_X64, WINDOWS_ARM64) in reverse locator order.
+            let rem: u64 = index % 3u64;
+            let tgt: u64 = match rem == 0u64 {
+                true -> |ie|::TARGET_WASM32_WASI,
+                _ ->
+                    match rem == 1u64 {
+                        true -> |ie|::TARGET_WINDOWS_X64,
+                        _ -> |ie|::TARGET_WINDOWS_ARM64
+                    }
+            };
+            let loc: u64 = 5000u64 - (index / 3u64) * 10u64;
+            src[index] = |ie|::ScopedImportEntry {
+                target: tgt,
+                locator_digest: loc,
+                requires_private_fs: 1u64,
+                disposition_mask: |ie|::CLASS_FS_METADATA_QUERY
+            };
+            fill_reverse_imports_48(src, index + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+public machine test_full_linux_private_syscalls_and_unsorted_import_prep()
+    satisfies IsolatedExecutionTests::run
+    crashes? Trap
+    reaches none
+{
+    // 1. Verify all Linux private filesystem syscall classes on x86_64 and arm64.
+    let q_dup_x64: |ie|::ScopedAuthority = |ie|::private_linux_syscall_authority_query(|ie|::TARGET_LINUX_X64, |ie|::SYS_X64_DUP);
+    require_true(q_dup_x64.found == 1u64 && q_dup_x64.classes_mask == |ie|::CLASS_NONE);
+    let q_lseek_arm: |ie|::ScopedAuthority = |ie|::private_linux_syscall_authority_query(|ie|::TARGET_LINUX_ARM64, |ie|::SYS_ARM64_LSEEK);
+    require_true(q_lseek_arm.found == 1u64 && q_lseek_arm.classes_mask == |ie|::CLASS_NONE);
+    let q_fsync_x64: |ie|::ScopedAuthority = |ie|::private_linux_syscall_authority_query(|ie|::TARGET_LINUX_X64, |ie|::SYS_X64_FSYNC);
+    require_true(q_fsync_x64.found == 1u64 && q_fsync_x64.classes_mask == |ie|::CLASS_NONE);
+    let q_flock_arm: |ie|::ScopedAuthority = |ie|::private_linux_syscall_authority_query(|ie|::TARGET_LINUX_ARM64, |ie|::SYS_ARM64_FLOCK);
+    require_true(q_flock_arm.found == 1u64 && q_flock_arm.classes_mask == |ie|::CLASS_NONE);
+
+    let q_newfstatat_x64: |ie|::ScopedAuthority = |ie|::private_linux_syscall_authority_query(|ie|::TARGET_LINUX_X64, |ie|::SYS_X64_NEWFSTATAT);
+    require_true(q_newfstatat_x64.found == 1u64 && q_newfstatat_x64.classes_mask == |ie|::CLASS_FS_METADATA_QUERY);
+    let q_readlinkat_arm: |ie|::ScopedAuthority = |ie|::private_linux_syscall_authority_query(|ie|::TARGET_LINUX_ARM64, |ie|::SYS_ARM64_READLINKAT);
+    require_true(q_readlinkat_arm.found == 1u64 && q_readlinkat_arm.classes_mask == |ie|::CLASS_FS_METADATA_QUERY);
+
+    let q_unlinkat_x64: |ie|::ScopedAuthority = |ie|::private_linux_syscall_authority_query(|ie|::TARGET_LINUX_X64, |ie|::SYS_X64_UNLINKAT);
+    require_true(q_unlinkat_x64.found == 1u64 && q_unlinkat_x64.classes_mask == |ie|::CLASS_FS_NAMESPACE_MUT);
+    let q_renameat_arm: |ie|::ScopedAuthority = |ie|::private_linux_syscall_authority_query(|ie|::TARGET_LINUX_ARM64, |ie|::SYS_ARM64_RENAMEAT);
+    require_true(q_renameat_arm.found == 1u64 && q_renameat_arm.classes_mask == |ie|::CLASS_FS_NAMESPACE_MUT);
+    let q_symlinkat_x64: |ie|::ScopedAuthority = |ie|::private_linux_syscall_authority_query(|ie|::TARGET_LINUX_X64, |ie|::SYS_X64_SYMLINKAT);
+    require_true(q_symlinkat_x64.found == 1u64 && q_symlinkat_x64.classes_mask == |ie|::CLASS_FS_NAMESPACE_MUT);
+
+    let q_fchmodat_arm: |ie|::ScopedAuthority = |ie|::private_linux_syscall_authority_query(|ie|::TARGET_LINUX_ARM64, |ie|::SYS_ARM64_FCHMODAT);
+    require_true(q_fchmodat_arm.found == 1u64 && q_fchmodat_arm.classes_mask == |ie|::CLASS_FS_METADATA_MUT);
+    let q_fchown_x64: |ie|::ScopedAuthority = |ie|::private_linux_syscall_authority_query(|ie|::TARGET_LINUX_X64, |ie|::SYS_X64_FCHOWN);
+    require_true(q_fchown_x64.found == 1u64 && q_fchown_x64.classes_mask == |ie|::CLASS_FS_METADATA_MUT);
+    let q_utimensat_arm: |ie|::ScopedAuthority = |ie|::private_linux_syscall_authority_query(|ie|::TARGET_LINUX_ARM64, |ie|::SYS_ARM64_UTIMENSAT);
+    require_true(q_utimensat_arm.found == 1u64 && q_utimensat_arm.classes_mask == |ie|::CLASS_FS_METADATA_MUT);
+
+    let q_ftruncate_x64: |ie|::ScopedAuthority = |ie|::private_linux_syscall_authority_query(|ie|::TARGET_LINUX_X64, |ie|::SYS_X64_FTRUNCATE);
+    require_true(q_ftruncate_x64.found == 1u64 && q_ftruncate_x64.classes_mask == |ie|::CLASS_FS_CONTENT_WRITE);
+    let q_ftruncate_arm: |ie|::ScopedAuthority = |ie|::private_linux_syscall_authority_query(|ie|::TARGET_LINUX_ARM64, |ie|::SYS_ARM64_FTRUNCATE);
+    require_true(q_ftruncate_arm.found == 1u64 && q_ftruncate_arm.classes_mask == |ie|::CLASS_FS_CONTENT_WRITE);
+
+    // Unknown syscall fails closed.
+    require_true(|ie|::private_linux_syscall_authority_query(|ie|::TARGET_LINUX_X64, 9999u64).found == 0u64);
+
+    // End-to-end check_isolated_execution_grant admits ftruncate + unlinkat on private_fs and rejects without it.
+    let arm_fs: |ie|::IsolatedExecutionGrant = |ie|::captured_process_grant(|ie|::TARGET_LINUX_ARM64, 0u64, 1u64);
+    let arm_in: |ie|::IsolatedExecutionGrant = |ie|::captured_process_grant(|ie|::TARGET_LINUX_ARM64, 1u64, 0u64);
+    mutable sys_leaves: [|ie|::ClosureLeaf; 2];
+    mutable empty_table: [|ie|::ScopedImportEntry; 1];
+    sys_leaves[0] = |ie|::ClosureLeaf {
+        mech_kind: |ie|::MECH_SYSCALL,
+        target: |ie|::TARGET_LINUX_ARM64,
+        contract_nonzero: 1u64,
+        syscall_number: |ie|::SYS_ARM64_FTRUNCATE,
+        locator_digest: 0u64,
+        has_exercised: 0u64,
+        exercised_mask: 0u64
+    };
+    sys_leaves[1] = |ie|::ClosureLeaf {
+        mech_kind: |ie|::MECH_SYSCALL,
+        target: |ie|::TARGET_LINUX_ARM64,
+        contract_nonzero: 1u64,
+        syscall_number: |ie|::SYS_ARM64_UNLINKAT,
+        locator_digest: 0u64,
+        has_exercised: 0u64,
+        exercised_mask: 0u64
+    };
+    require_true(|ie|::check_isolated_execution_grant(arm_fs, 0u64, @sys_leaves[..], 2u64, @empty_table[..], 0u64) == |ie|::IE_OK);
+    require_true(|ie|::check_isolated_execution_grant(arm_in, 0u64, @sys_leaves[..], 2u64, @empty_table[..], 0u64) == |ie|::ERR_UNCLASSIFIED_PHYSICAL);
+
+    // 2. Prepare 48 reverse-ordered multi-target scoped imports via O(M log M) heapsort.
+    mutable raw_imports: [|ie|::ScopedImportEntry; 48];
+    mutable sorted_imports: [|ie|::ScopedImportEntry; 48];
+    mutable small_dst: [|ie|::ScopedImportEntry; 16];
+    fill_reverse_imports_48(@mutable raw_imports[..], 0u64);
+
+    require_true(|ie|::prepare_scoped_import_table_into(@raw_imports[..], 48u64, @mutable sorted_imports[..]) == |ie|::IE_OK);
+    let win_arm_hit: |ie|::ScopedAuthority = |ie|::lookup_scoped_foreign(@sorted_imports[..], 48u64, |ie|::TARGET_WINDOWS_ARM64, 4850u64, 1u64);
+    require_true(win_arm_hit.found == 1u64 && win_arm_hit.classes_mask == |ie|::CLASS_FS_METADATA_QUERY);
+
+    // End-to-end check on TARGET_WINDOWS_ARM64 leaf using the prepared 48-entry table.
+    let win_arm_fs: |ie|::IsolatedExecutionGrant = |ie|::captured_process_grant(|ie|::TARGET_WINDOWS_ARM64, 0u64, 1u64);
+    mutable win_leaf: [|ie|::ClosureLeaf; 1];
+    win_leaf[0] = |ie|::ClosureLeaf {
+        mech_kind: |ie|::MECH_NORMALIZED_FOREIGN,
+        target: |ie|::TARGET_WINDOWS_ARM64,
+        contract_nonzero: 1u64,
+        syscall_number: 0u64,
+        locator_digest: 4850u64,
+        has_exercised: 1u64,
+        exercised_mask: |ie|::CLASS_FS_METADATA_QUERY
+    };
+    require_true(|ie|::check_isolated_execution_grant(win_arm_fs, 0u64, @win_leaf[..], 1u64, @sorted_imports[..], 48u64) == |ie|::IE_OK);
+
+    // Fail-closed twins: undersized dst, duplicate key, and invalid requires_private_fs.
+    require_true(|ie|::prepare_scoped_import_table_into(@raw_imports[..], 48u64, @mutable small_dst[..]) == |ie|::ERR_CAPACITY);
+
+    raw_imports[47] = raw_imports[0];
+    require_true(|ie|::prepare_scoped_import_table_into(@raw_imports[..], 48u64, @mutable sorted_imports[..]) == |ie|::ERR_INVALID_INPUT);
+
+    raw_imports[47].locator_digest = 9999u64;
+    raw_imports[47].requires_private_fs = 2u64;
+    require_true(|ie|::prepare_scoped_import_table_into(@raw_imports[..], 48u64, @mutable sorted_imports[..]) == |ie|::ERR_INVALID_INPUT);
+}
