@@ -27575,6 +27575,245 @@ def transitive_slice_call_multi_param_sub_monotone_and_fixed_array_len_cases():
     )
 
 
+def disj_syllogism_order_strict_ceiling_mul_floor_and_readonly_call_cases():
+    """Verify scalar-order disjunctive syllogism, strict entry-order ceiling
+    tightening, unsigned multiply/add floors, and read-only call guard/argument
+    preservation."""
+    def neg_case(name, src, expected_status, needle):
+        pkt, _, _, rows = encode([("app", 1)], [], [(0, src)], 0, b"main", paths=["main.omg"])
+        return (name, pkt, (expected_status, rows[0][1] + src.index(needle)))
+
+    pos_disj_and_strict = (
+        b"machine pick_disj(a: u64, b: u64, c: u64, d: u64, right: @[u64]) -> u64\n"
+        b"    requires d <= right.length\n"
+        b"{\n"
+        b"    match a < b || c < d {\n"
+        b"        false -> 0u64,\n"
+        b"        true -> match {\n"
+        b"            a < b -> 1u64,\n"
+        b"            _ -> right[c]\n"
+        b"        }\n"
+        b"    }\n"
+        b"}\n"
+        b"machine pick_lit_disj(a: u64, c: u64, d: u64, right: @[u64]) -> u64\n"
+        b"    requires d <= right.length\n"
+        b"{\n"
+        b"    match a < 4u64 || c < d {\n"
+        b"        false -> 0u64,\n"
+        b"        true -> match {\n"
+        b"            a < 4u64 -> 1u64,\n"
+        b"            _ -> right[c]\n"
+        b"        }\n"
+        b"    }\n"
+        b"}\n"
+        b"machine sink_u32_limit(i: u64) -> u64 requires i < 4294967295u64 { i + 1u64 }\n"
+        b"machine strict_via_ne(entries: @[u64], i: u64) -> u64\n"
+        b"    requires i <= entries.length\n"
+        b"    requires entries.length <= 4294967295u64\n"
+        b"{\n"
+        b"    match i == entries.length { true -> 0u64, false -> sink_u32_limit(i) }\n"
+        b"}\n"
+        b"machine strict_direct(entries: @[u64], i: u64) -> u64\n"
+        b"    requires i < entries.length\n"
+        b"    requires entries.length <= 4294967295u64\n"
+        b"{\n"
+        b"    sink_u32_limit(i)\n"
+        b"}\n"
+        b"machine main() -> u8 {\n"
+        b"    let arr: [u64; 3] = [10u64, 20u64, 30u64];\n"
+        b"    let r1: u64 = pick_disj(5u64, 3u64, 2u64, 3u64, @arr[..]);\n"
+        b"    let r2: u64 = pick_lit_disj(9u64, 1u64, 3u64, @arr[..]);\n"
+        b"    let r3: u64 = strict_via_ne(@arr[..], 2u64);\n"
+        b"    let r4: u64 = strict_direct(@arr[..], 1u64);\n"
+        b"    match r1 == 30u64 && r2 == 20u64 && r3 == 3u64 && r4 == 2u64 {\n"
+        b"        true -> 42u8,\n"
+        b"        false -> 1u8\n"
+        b"    }\n"
+        b"}\n"
+    )
+
+    pos_floor_and_readonly = (
+        b"machine mul_and_add_floors(n: u64, r: u64, a: u64, x: u64, y: u64) -> u64\n"
+        b"    requires n <= 1000000u64, r < n, a >= 2u64, a <= 100u64, x >= 1u64, x <= 100u64, y >= 1u64, y <= 100u64\n"
+        b"{\n"
+        b"    let u: u64 = n * 2u64 - 1u64;\n"
+        b"    let v: u64 = (a * 3u64) - 6u64;\n"
+        b"    let p: u64 = (x * y) - 1u64;\n"
+        b"    let s: u64 = (a + 3u64) - 5u64;\n"
+        b"    u + v + p + s\n"
+        b"}\n"
+        b"machine same_pair(a: u64, b: u64) -> bool { a == b }\n"
+        b"machine find_capped(idx: u64, a: u64, b: u64) -> u64\n"
+        b"    ensures result <= 64u64\n"
+        b"{\n"
+        b"    match idx < 64u64 && same_pair(a, b) {\n"
+        b"        true -> idx,\n"
+        b"        false -> 64u64\n"
+        b"    }\n"
+        b"}\n"
+        b"machine weight(idx: u32) -> u64 requires idx < 60u32 { (idx as u64) + 1u64 }\n"
+        b"machine step(buf: @mutable [u32], sp: u64, w: u64) -> u64 requires sp <= buf.length { w }\n"
+        b"machine call_with_readonly_arg(nodes: @[u64], root: u32) -> u64 {\n"
+        b"    match root >= 60u32 || (root as u64) >= nodes.length {\n"
+        b"        true -> 0u64,\n"
+        b"        false -> {\n"
+        b"            mutable stack: [u32; 4] = [0u32, 0u32, 0u32, 0u32];\n"
+        b"            stack[0u64] = root;\n"
+        b"            step(@mutable stack[..], 1u64, weight(root))\n"
+        b"        }\n"
+        b"    }\n"
+        b"}\n"
+        b"machine main() -> u8 {\n"
+        b"    let f: u64 = mul_and_add_floors(5u64, 2u64, 3u64, 2u64, 4u64);\n"
+        b"    let c1: u64 = find_capped(12u64, 7u64, 7u64);\n"
+        b"    let c2: u64 = find_capped(12u64, 7u64, 8u64);\n"
+        b"    let ns: [u64; 5] = [1u64, 2u64, 3u64, 4u64, 5u64];\n"
+        b"    let w: u64 = call_with_readonly_arg(@ns[..], 3u32);\n"
+        b"    match f == 20u64 && c1 == 12u64 && c2 == 64u64 && w == 4u64 {\n"
+        b"        true -> 42u8,\n"
+        b"        false -> 1u8\n"
+        b"    }\n"
+        b"}\n"
+    )
+
+    neg_cases = [
+        # 1. Disjunctive syllogism order negatives
+        neg_case(
+            "disj-syllogism-unmatched-negation-refused",
+            b"machine bad(a: u64, b: u64, c: u64, d: u64, right: @[u64]) -> u64 requires d <= right.length {\n"
+            b"    match a < b || c < d {\n"
+            b"        false -> 0u64,\n"
+            b"        true -> match { a < 10u64 -> 1u64, _ -> right[c] }\n"
+            b"    }\n"
+            b"}\n"
+            b"machine main() -> u8 { 42u8 }\n",
+            2,
+            b"right[c]",
+        ),
+        neg_case(
+            "disj-syllogism-inclusive-order-refused",
+            b"machine bad(a: u64, b: u64, c: u64, d: u64, right: @[u64]) -> u64 requires d <= right.length {\n"
+            b"    match a < b || c <= d {\n"
+            b"        false -> 0u64,\n"
+            b"        true -> match { a < b -> 1u64, _ -> right[c] }\n"
+            b"    }\n"
+            b"}\n"
+            b"machine main() -> u8 { 42u8 }\n",
+            2,
+            b"right[c]",
+        ),
+        neg_case(
+            "disj-syllogism-reversed-order-refused",
+            b"machine bad(a: u64, b: u64, c: u64, d: u64, right: @[u64]) -> u64 requires d <= right.length {\n"
+            b"    match a < b || d < c {\n"
+            b"        false -> 0u64,\n"
+            b"        true -> match { a < b -> 1u64, _ -> right[c] }\n"
+            b"    }\n"
+            b"}\n"
+            b"machine main() -> u8 { 42u8 }\n",
+            2,
+            b"right[c]",
+        ),
+        # 2. Strict entry-order ceiling tightening negatives
+        neg_case(
+            "strict-entry-order-ceiling-without-ne-refused",
+            b"machine sink(i: u64) -> u64 requires i < 4294967295u64 { i }\n"
+            b"machine bad(entries: @[u64], i: u64) -> u64\n"
+            b"    requires i <= entries.length, entries.length <= 4294967295u64\n"
+            b"{ sink(i) }\n"
+            b"machine main() -> u8 { 42u8 }\n",
+            2,
+            b"sink(i)",
+        ),
+        neg_case(
+            "strict-entry-order-ceiling-one-too-high-refused",
+            b"machine sink(i: u64) -> u64 requires i < 4294967295u64 { i }\n"
+            b"machine bad(entries: @[u64], i: u64) -> u64\n"
+            b"    requires i <= entries.length, entries.length <= 4294967296u64\n"
+            b"{ match i == entries.length { true -> 0u64, false -> sink(i) } }\n"
+            b"machine main() -> u8 { 42u8 }\n",
+            2,
+            b"sink(i)",
+        ),
+        neg_case(
+            "strict-entry-order-ceiling-one-too-tight-refused",
+            b"machine sink(i: u64) -> u64 requires i < 4294967294u64 { i }\n"
+            b"machine bad(entries: @[u64], i: u64) -> u64\n"
+            b"    requires i < entries.length, entries.length <= 4294967295u64\n"
+            b"{ sink(i) }\n"
+            b"machine main() -> u8 { 42u8 }\n",
+            2,
+            b"sink(i)",
+        ),
+        # 3. Unsigned multiply/add floor negatives
+        neg_case(
+            "mul-floor-zero-factor-refused",
+            b"machine bad(n: u64) -> u64 requires n <= 1000000u64 { n * 2u64 - 1u64 }\n"
+            b"machine main() -> u8 { 42u8 }\n",
+            2,
+            b"- 1u64",
+        ),
+        neg_case(
+            "mul-floor-sub-exceeds-product-refused",
+            b"machine bad(a: u64) -> u64 requires a >= 2u64, a <= 100u64 { (a * 3u64) - 7u64 }\n"
+            b"machine main() -> u8 { 42u8 }\n",
+            2,
+            b"- 7u64",
+        ),
+        neg_case(
+            "mul-floor-one-factor-unbounded-refused",
+            b"machine bad(x: u64, y: u64) -> u64 requires x >= 1u64, x <= 100u64, y <= 100u64 { (x * y) - 1u64 }\n"
+            b"machine main() -> u8 { 42u8 }\n",
+            2,
+            b"- 1u64",
+        ),
+        # 4. Read-only guard and non-mutating argument negatives
+        neg_case(
+            "readonly-guard-missing-bound-conjunct-refused",
+            b"machine same(a: u64, b: u64) -> bool { a == b }\n"
+            b"machine bad(idx: u64, a: u64, b: u64) -> u64\n"
+            b"    ensures result <= 64u64\n"
+            b"{ match same(a, b) { true -> idx, false -> 64u64 } }\n"
+            b"machine main() -> u8 { 42u8 }\n",
+            2,
+            b"ensures result <= 64u64",
+        ),
+        neg_case(
+            "mutating-call-in-guard-refused",
+            b"machine mut_check(x: @mutable u64) -> bool { $x = 100u64; true }\n"
+            b"machine bad(x: @mutable u64) -> u64\n"
+            b"    ensures result <= 64u64\n"
+            b"{ match $x < 64u64 && mut_check(x) { true -> $x, false -> 64u64 } }\n"
+            b"machine main() -> u8 { 42u8 }\n",
+            2,
+            b"ensures result <= 64u64",
+        ),
+        neg_case(
+            "mutating-call-in-args-invalidates-bound-refused",
+            b"machine bump(x: @mutable u64) -> u64 { $x = 99u64; 1u64 }\n"
+            b"machine step(buf: @mutable [u32], sp: u64, w: u64) -> u64 requires sp <= buf.length { w }\n"
+            b"machine bad() -> u64 {\n"
+            b"    mutable stack: [u32; 4] = [0u32, 0u32, 0u32, 0u32];\n"
+            b"    mutable n: u64 = 1u64;\n"
+            b"    step(@mutable stack[..], n, bump(@mutable n))\n"
+            b"}\n"
+            b"machine main() -> u8 { 42u8 }\n",
+            2,
+            b"step(@mutable stack[..], n, bump(@mutable n))",
+        ),
+    ]
+
+    return (
+        [
+            ("disj-syllogism-order-and-strict-ceiling-pos",
+             encode([("app", 1)], [], [(0, pos_disj_and_strict)], 0, b"main", paths=["main.omg"])[0], 42),
+            ("mul-add-floors-and-readonly-call-guards-pos",
+             encode([("app", 1)], [], [(0, pos_floor_and_readonly)], 0, b"main", paths=["main.omg"])[0], 42),
+        ],
+        neg_cases,
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -27989,6 +28228,9 @@ if __name__ == "__main__":
     ts_pr134_pos, ts_pr134_neg = transitive_slice_call_multi_param_sub_monotone_and_fixed_array_len_cases()
     programs.extend(ts_pr134_pos)
     refusals.extend(ts_pr134_neg)
+    ds_pr135_pos, ds_pr135_neg = disj_syllogism_order_strict_ceiling_mul_floor_and_readonly_call_cases()
+    programs.extend(ds_pr135_pos)
+    refusals.extend(ds_pr135_neg)
     run_cases(__doc__, programs, refusals)
 
 

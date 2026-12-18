@@ -1597,7 +1597,7 @@ machine OmegaScalarCompiler::match_meets_bound(
     }
     machine arm_readonly(choice: OmegaValueMatchArm) {
         transition self.read_only_value(choice.condition, 16) {
-            1 -> result(choice, -1)
+            1 -> predicate(choice)
             _ -> return 0
         }
     }
