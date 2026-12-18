@@ -592,3 +592,110 @@ public machine touch(cell: @mutable Cell) -> u64 reaches Memory {
         "expected retained requirement_lifetime_parameter_count in lock:\n{lock}"
     );
 }
+
+#[test]
+fn retains_nested_invariants_memberships_erased_and_contract_calls() {
+    let positive = project::stage(
+        "pkgrev-contracts-45-pos",
+        &[
+            ("build.omg", PACKAGE_BUILD),
+            (
+                "main.omg",
+                r#"use {omega}/language/core/proof/foundation.omg as proof;
+
+public data Cell [copy] { value: i32; }
+public data Counter [copy] requires self.cell.value <= 60 && peer <= 60 {
+    cell: Cell;
+    peer: i32;
+}
+
+public data Player [copy] { health: i32; }
+public domain Player::Alive requires self.health > 0;
+public domain Player::Alive::Ready;
+
+data Holder { player: Player; }
+machine observe_holder(holder: @Holder) -> i32
+requires holder.player in Player::Alive
+{
+    holder.player.health
+}
+
+public data Slot [copy] { case Absent; case Present(value: u64); }
+public machine read_present(slot: Slot) -> u64
+requires slot in Slot::Present
+{
+    slot.value
+}
+
+data Payload [copy] { value: u64; }
+data Word {}
+domain<T> Payload::Tagged<T>;
+machine keep_tagged(payload: Payload in Tagged<Word>) -> Payload in Tagged<Word>
+requires payload in Tagged<Word>
+ensures result in Tagged<Word>
+{
+    payload
+}
+
+machine keep_erased(witness [erased]: @i32)
+requires $witness == 7
+{}
+
+data ResultByte [copy] { case Ok(value: u8); case Err; }
+machine encode_byte(source: u8) -> ResultByte {
+    ResultByte::Ok { value: source ^ 1u8 }
+}
+
+public data Reader = machine(value: @u64) -> u64 reaches none;
+public machine forward<const Read: Reader>(first: @u64) -> u64
+ensures Read::ensures(first, result)
+reaches none
+{
+    Read(first)
+}
+
+public data Rep [copy] { value: i32; }
+public machine id_reflexive(value: Rep)
+ensures |proof|::Identity::<Rep>(value, value)
+{}
+"#,
+            ),
+        ],
+    );
+    let update = [
+        "packages",
+        "update",
+        "--offline",
+        "--target",
+        "linux_x86_64",
+    ];
+    let (accepted, diagnostic) = project::status(&project::omega(positive.path(), &update));
+    assert!(accepted, "{diagnostic}");
+
+    // Negative twin: a public contract naming a private type in `|proof|::Identity` must fail closed.
+    let negative = project::stage(
+        "pkgrev-contracts-45-neg",
+        &[
+            ("build.omg", PACKAGE_BUILD),
+            (
+                "main.omg",
+                r#"use {omega}/language/core/proof/foundation.omg as proof;
+
+data SecretRep [copy] { value: i32; }
+public machine leak_identity(value: SecretRep)
+ensures |proof|::Identity::<SecretRep>(value, value)
+{}
+"#,
+            ),
+        ],
+    );
+    let (accepted, diagnostic) = project::status(&project::omega(negative.path(), &update));
+    assert!(
+        !accepted,
+        "public contract naming a private declaration in proof::Identity must fail closed"
+    );
+    assert!(
+        diagnostic.contains("private") || diagnostic.contains("package review"),
+        "{diagnostic}"
+    );
+}

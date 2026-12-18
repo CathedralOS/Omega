@@ -387,40 +387,54 @@ impl<'a> Scope<'a> {
         let ast = &syntax.ast;
         match fact {
             ProofFact::Membership(membership) => {
-                let Scope::Callable(state, kind, files, public_owner, _, _, _) = self else {
-                    return Err(unavailable("the exact predicate membership"));
-                };
-                if !membership.domain_arguments.is_empty() {
-                    return Err(unavailable("the exact predicate membership"));
-                }
-                let ExpressionNode::Name {
-                    members,
-                    application: None,
-                } = ast.expressions.expression(membership.value)
-                else {
-                    return Err(unavailable("the exact predicate membership"));
-                };
-                let [subject] = ast.expressions.identifier_path_members(*members) else {
-                    return Err(unavailable("the exact predicate membership"));
-                };
-                let (value, reference) =
-                    comparison_binding(declarations, state, *kind, subject.as_str(ast))?;
-                let mut subject_base = reference;
-                for _ in 0..8 {
-                    match ast.type_references.type_reference(subject_base) {
-                        TypeReferenceNode::Constrained { base_type, .. } => {
-                            subject_base = *base_type;
-                        }
-                        TypeReferenceNode::Reference { referee, .. } => {
-                            subject_base = *referee;
-                        }
-                        _ => break,
+                let (files, public_owner, owner_parameters, type_parameters) = match self {
+                    Scope::Callable(_, _, files, public_owner, owner_params, type_params, _) => {
+                        (*files, *public_owner, *owner_params, *type_params)
                     }
-                }
-                let subject_type = syntax
-                    .type_reference_type(subject_base)
-                    .map(|ty| syntax.typed.type_pool.peel_references(ty))
-                    .ok_or_else(|| unavailable("the exact predicate membership"))?;
+                    Scope::Domain(domain, files) => (
+                        *files,
+                        domain.is_public.then_some(domain.name.as_str(ast)),
+                        &[][..],
+                        ast.items.type_parameters(domain.type_parameters),
+                    ),
+                    Scope::Data(identity, data, _, files) => (
+                        *files,
+                        data.is_public.then_some(identity.path.as_str()),
+                        &[][..],
+                        ast.items.type_parameters(data.type_parameters),
+                    ),
+                };
+                let is_bare_self = matches!(
+                    ast.expressions.expression(membership.value),
+                    ExpressionNode::Name { members, application: None }
+                        if matches!(
+                            ast.expressions.identifier_path_members(*members),
+                            [ident] if ident.as_str(ast) == "self"
+                        )
+                );
+                let (value, subject_type) = if matches!(self, Scope::Data(..)) && is_bare_self {
+                    (Expression::DomainSubject, None)
+                } else {
+                    let (value, reference) =
+                        self.place_expression(declarations, membership.value)?;
+                    let mut subject_base = reference;
+                    for _ in 0..8 {
+                        match ast.type_references.type_reference(subject_base) {
+                            TypeReferenceNode::Constrained { base_type, .. } => {
+                                subject_base = *base_type;
+                            }
+                            TypeReferenceNode::Reference { referee, .. } => {
+                                subject_base = *referee;
+                            }
+                            _ => break,
+                        }
+                    }
+                    let subject_type = syntax
+                        .type_reference_type(subject_base)
+                        .map(|ty| syntax.typed.type_pool.peel_references(ty))
+                        .ok_or_else(|| unavailable("the exact predicate membership"))?;
+                    (value, Some(subject_type))
+                };
                 let domain_idents = ast.items.identifier_path_members(membership.domain);
                 let last_ident = domain_idents
                     .last()
@@ -431,18 +445,74 @@ impl<'a> Scope<'a> {
                     .proof_memberships
                     .iter()
                     .filter_map(|&(span, symbol)| (span == last_span).then_some(symbol));
-                let symbol = if let (Some(symbol), None) = (matches.next(), matches.next())
+                let resolved_symbol = match (matches.next(), matches.next()) {
+                    (Some(symbol), None) => Some(symbol),
+                    _ => None,
+                };
+                if let Some(symbol) = resolved_symbol
+                    && membership.domain_arguments.is_empty()
+                    && let Some((parent, ordinal)) = syntax.resolved.variant_owner(symbol)
+                {
+                    let mut owners = ast.root_item_handles().iter().copied().filter(|&item| {
+                        syntax.resolved.item_symbol(&syntax.dense_index, item) == Some(parent)
+                    });
+                    let (Some(data_handle), None) = (owners.next(), owners.next()) else {
+                        return Err(unavailable("the exact predicate membership"));
+                    };
+                    let syntax_trees::item::Item::Data(data) = ast.root_item(data_handle) else {
+                        return Err(unavailable("the exact predicate membership"));
+                    };
+                    let data_file = files
+                        .file_at(data.name.source_span())
+                        .filter(|file| files.source_is_selected(file.source_id))
+                        .ok_or_else(|| unavailable("the exact predicate membership"))?;
+                    if public_owner.is_some() && !data.is_public && !data_file.origin.is_toolchain()
+                    {
+                        return Err(unavailable("the exact predicate membership"));
+                    }
+                    let variant = ast
+                        .items
+                        .data_members(data.members)
+                        .iter()
+                        .filter_map(|member| match member {
+                            DataMember::Variant(variant) => Some(variant),
+                            _ => None,
+                        })
+                        .nth(ordinal as usize)
+                        .ok_or_else(|| unavailable("the exact predicate membership"))?;
+                    let data_path = format!(
+                        "{}::{}",
+                        data_file.logical_filename().map_err(unavailable)?,
+                        data.name.as_str(ast)
+                    );
+                    let mut case = super::declarations::nominal_identity_from_parts(
+                        data_file,
+                        &data_path,
+                        files.toolchain_source_identities().map_err(unavailable)?,
+                    )?;
+                    case.path.push_str("::");
+                    case.path.push_str(variant.name.as_str(ast));
+                    return Ok(Fact::Expression(Expression::CaseMembership {
+                        subject: Box::new(value),
+                        case,
+                    }));
+                }
+                let symbol = if let Some(symbol) = resolved_symbol
                     && ast.root_item_handles().iter().any(|&handle| {
                         syntax.resolved.item_symbol(&syntax.dense_index, handle) == Some(symbol)
                             && matches!(
                                 ast.root_item(handle),
                                 syntax_trees::item::Item::Domain(candidate)
-                                    if syntax.type_reference_type(candidate.target_type)
-                                        == Some(subject_type)
+                                    if subject_type.is_none()
+                                        || syntax.type_reference_type(candidate.target_type)
+                                            == subject_type
                             )
                     }) {
                     symbol
                 } else {
+                    let Some(subject_type) = subject_type else {
+                        return Err(unavailable("the exact predicate membership"));
+                    };
                     let lookup_name = last_ident.as_str(ast);
                     let mut carrier_matches =
                         ast.root_item_handles()
@@ -482,10 +552,20 @@ impl<'a> Scope<'a> {
                 let syntax_trees::item::Item::Domain(domain) = ast.root_item(owner) else {
                     return Err(unavailable("the exact predicate membership"));
                 };
-                if !domain.type_parameters.is_empty()
-                    || !domain.index_arguments.is_empty()
-                    || domain.alias.is_some()
-                {
+                if domain.alias.is_some() {
+                    return Err(unavailable("the exact predicate membership"));
+                }
+                let domain_arg_handles = ast
+                    .type_references
+                    .type_reference_handles(membership.domain_arguments);
+                let expected_arity = if !domain.index_arguments.is_empty() {
+                    ast.type_references
+                        .type_reference_handles(domain.index_arguments)
+                        .len()
+                } else {
+                    ast.items.type_parameters(domain.type_parameters).len()
+                };
+                if domain_arg_handles.len() != expected_arity {
                     return Err(unavailable("the exact predicate membership"));
                 }
                 let file = files
@@ -495,11 +575,13 @@ impl<'a> Scope<'a> {
                 if public_owner.is_some() && !domain.is_public && !file.origin.is_toolchain() {
                     return Err(unavailable("the exact predicate membership"));
                 }
-                let target_type = syntax
-                    .type_reference_type(domain.target_type)
-                    .ok_or_else(|| unavailable("the exact predicate membership"))?;
-                if target_type != subject_type {
-                    return Err(unavailable("the exact predicate membership"));
+                if let Some(subject_type) = subject_type {
+                    let target_type = syntax
+                        .type_reference_type(domain.target_type)
+                        .ok_or_else(|| unavailable("the exact predicate membership"))?;
+                    if target_type != subject_type {
+                        return Err(unavailable("the exact predicate membership"));
+                    }
                 }
                 let path = format!(
                     "{}::{}",
@@ -511,7 +593,40 @@ impl<'a> Scope<'a> {
                     &path,
                     files.toolchain_source_identities().map_err(unavailable)?,
                 )?;
-                let application = domain_identity.path.clone();
+                let application = if domain_arg_handles.is_empty() {
+                    domain_identity.path.clone()
+                } else {
+                    let mut rendered_args = Vec::with_capacity(domain_arg_handles.len());
+                    let mut regions = super::traits::TraitRegions {
+                        names: &[],
+                        count: 0,
+                    };
+                    for &arg_ref in domain_arg_handles {
+                        let rendered =
+                            if !owner_parameters.is_empty() || !type_parameters.is_empty() {
+                                super::traits::trait_member_type(
+                                    declarations,
+                                    files,
+                                    owner_parameters,
+                                    type_parameters,
+                                    arg_ref,
+                                    public_owner.unwrap_or(""),
+                                    &mut regions,
+                                    false,
+                                    0,
+                                )?
+                            } else {
+                                super::callables::declared_type(
+                                    declarations,
+                                    files,
+                                    arg_ref,
+                                    public_owner,
+                                )?
+                            };
+                        rendered_args.push(rendered);
+                    }
+                    format!("{}<{}>", domain_identity.path, rendered_args.join(", "))
+                };
                 Ok(Fact::Membership {
                     value,
                     domain: domain_identity,
@@ -834,6 +949,15 @@ impl<'a> Scope<'a> {
             if let ExpressionNode::Call(call) = syntax.ast.expressions.expression(handle) {
                 match self {
                     Scope::Callable(_, _, files, public_owner, _, _, _) => {
+                        if let Some(expr) = self.proof_or_callback_predicate_call(
+                            declarations,
+                            files,
+                            handle,
+                            call,
+                            depth,
+                        )? {
+                            return Ok(expr);
+                        }
                         if let Some(expr) = self.mathematical_predicate_call(
                             declarations,
                             files,
@@ -852,6 +976,15 @@ impl<'a> Scope<'a> {
                         );
                     }
                     Scope::Domain(_, files) => {
+                        if let Some(expr) = self.proof_or_callback_predicate_call(
+                            declarations,
+                            files,
+                            handle,
+                            call,
+                            depth,
+                        )? {
+                            return Ok(expr);
+                        }
                         if let Some(expr) = self.mathematical_predicate_call(
                             declarations,
                             files,
@@ -1039,10 +1172,30 @@ impl<'a> Scope<'a> {
         else {
             return Err(incomplete());
         };
+        let is_proof_type = syntax.resolved.is_strict_type(&syntax.dense_index, *result)
+            || match ast.type_references.type_reference(*result) {
+                TypeReferenceNode::Generic { base_name, .. } => {
+                    let members = std::slice::from_ref(base_name);
+                    super::domains::library_member(
+                        declarations,
+                        files,
+                        members,
+                        &["language", "core", "proof", "foundation"],
+                        "Type",
+                    ) || super::domains::library_member(
+                        declarations,
+                        files,
+                        members,
+                        &["language", "core", "proof", "foundation"],
+                        "Strict",
+                    )
+                }
+                _ => false,
+            };
         if !matches!(
             ast.type_references.type_reference(*result),
             TypeReferenceNode::Generic { .. }
-        ) || !syntax.resolved.is_strict_type(&syntax.dense_index, *result)
+        ) || !is_proof_type
         {
             return Err(incomplete());
         }
@@ -1123,8 +1276,7 @@ impl<'a> Scope<'a> {
             else {
                 return Err(incomplete());
             };
-            let (value, carrier) = self.operand(declarations, argument)?;
-            let expected = match ast.type_references.type_reference(*reference) {
+            let expected_scalar = match ast.type_references.type_reference(*reference) {
                 TypeReferenceNode::Named(name) => {
                     if let Some(type_param_index) = type_parameters.iter().position(|tp| {
                         matches!(tp.kind, TypeParameterKind::Type)
@@ -1132,24 +1284,28 @@ impl<'a> Scope<'a> {
                     }) {
                         let static_arg = &call_static_arguments[type_param_index];
                         if static_arg.type_reference.is_valid() {
-                            comparison_scalar(declarations, static_arg.type_reference)?
-                        } else if let [ident] = static_arg.path.as_ref()
-                            && let Some(scalar) = primitive_operand_type(ident.as_str(ast))
-                        {
-                            scalar
+                            comparison_scalar(declarations, static_arg.type_reference).ok()
+                        } else if let [ident] = static_arg.path.as_ref() {
+                            primitive_operand_type(ident.as_str(ast))
                         } else {
-                            return Err(incomplete());
+                            None
                         }
                     } else {
-                        comparison_scalar(declarations, *reference)?
+                        comparison_scalar(declarations, *reference).ok()
                     }
                 }
-                _ => comparison_scalar(declarations, *reference)?,
+                _ => comparison_scalar(declarations, *reference).ok(),
             };
-            if !carrier.compatible(expected) {
-                return Err(unavailable("a predicate whose clause operand types differ"));
+            if let Some(expected) = expected_scalar {
+                let (value, carrier) = self.operand(declarations, argument)?;
+                if !carrier.compatible(expected) {
+                    return Err(unavailable("a predicate whose clause operand types differ"));
+                }
+                arguments.push(value);
+            } else {
+                let value = self.contract_argument(declarations, files, argument, 0)?;
+                arguments.push(value);
             }
-            arguments.push(value);
         }
         let path = format!(
             "{}::{}",
@@ -1208,6 +1364,489 @@ impl<'a> Scope<'a> {
         Ok(expr)
     }
 
+    fn proof_or_callback_predicate_call(
+        &self,
+        declarations: &PackageDeclarations,
+        files: &SourceMap,
+        handle: ExpressionHandle,
+        call: &syntax_trees::expression::TableCallExpression,
+        depth: usize,
+    ) -> Result<Option<Expression>, Vec<Diagnostic>> {
+        use review_evidence::record::{
+            PackageReviewContractCallTarget, PackageReviewContractStaticArgument,
+        };
+        use syntax_trees::item::TypeParameterKind;
+        let syntax = &declarations.syntax;
+        let ast = &syntax.ast;
+        let incomplete = || unavailable("the checked named target of a contract call");
+
+        // 1. Callback result relation: `Read::ensures(args...)` where `Read` is a const machine binder.
+        if let Scope::Callable(_, _, _, _, owner_parameters, type_parameters, _) = self
+            && syntax
+                .resolved
+                .call_route_for_expression(&syntax.dense_index, handle)
+                .is_some()
+        {
+            let binder_name = if call.target_is_static
+                && call.target.as_str(ast) == "ensures"
+                && call.receiver.is_valid()
+                && let ExpressionNode::Name {
+                    members,
+                    application: None,
+                } = ast.expressions.expression(call.receiver)
+                && let [binder_ident] = ast.expressions.identifier_path_members(*members)
+            {
+                Some(binder_ident.as_str(ast))
+            } else if !call.receiver.is_valid()
+                && call.callee.is_valid()
+                && let ExpressionNode::Name {
+                    members,
+                    application: None,
+                } = ast.expressions.expression(call.callee)
+                && let [binder_ident, method_ident] =
+                    ast.expressions.identifier_path_members(*members)
+                && method_ident.as_str(ast) == "ensures"
+            {
+                Some(binder_ident.as_str(ast))
+            } else {
+                None
+            };
+            if let Some(binder_name) = binder_name {
+                if !call.lifetime_arguments.is_empty()
+                    || !call.machine_arguments.is_empty()
+                    || !call.evidence_arguments.is_empty()
+                {
+                    return Err(incomplete());
+                }
+                let binder_ordinal = owner_parameters
+                    .iter()
+                    .chain(type_parameters.iter())
+                    .position(|param| {
+                        matches!(param.kind, TypeParameterKind::Const { .. })
+                            && param.name.as_str(ast) == binder_name
+                    })
+                    .ok_or_else(incomplete)?;
+                let mut arguments = Vec::new();
+                for &arg in ast.expressions.expression_handles(call.arguments) {
+                    arguments.push(self.contract_argument(declarations, files, arg, depth + 1)?);
+                }
+                return Ok(Some(Expression::CallbackResultRelation {
+                    binder: u32::try_from(binder_ordinal).map_err(|_| incomplete())?,
+                    arguments,
+                }));
+            }
+        }
+
+        // 2. Compiler-owned proof kernel atoms: `|proof|::Identity::<T>(lhs, rhs)` and `|relation|::IsMere(prop)`.
+        if call.callee.is_valid()
+            && let ExpressionNode::Name {
+                members,
+                application,
+            } = ast.expressions.expression(call.callee)
+        {
+            let path = ast.expressions.identifier_path_members(*members);
+            if super::domains::library_member(
+                declarations,
+                files,
+                path,
+                &["language", "core", "proof", "foundation"],
+                "Identity",
+            ) {
+                if call.receiver.is_valid()
+                    || !call.lifetime_arguments.is_empty()
+                    || !call.evidence_arguments.is_empty()
+                {
+                    return Err(incomplete());
+                }
+                let static_args_slice: &[syntax_trees::expression::StaticMachineArgument] =
+                    if call.machine_arguments.is_empty()
+                        && let Some(app) = application
+                    {
+                        &app.arguments
+                    } else {
+                        &call.machine_arguments
+                    };
+                let [type_arg] = static_args_slice else {
+                    return Err(incomplete());
+                };
+                let canonical = self.render_contract_static_type(declarations, files, type_arg)?;
+                let actual = ast.expressions.expression_handles(call.arguments);
+                if actual.len() != 2 {
+                    return Err(incomplete());
+                }
+                let lhs = self.contract_argument(declarations, files, actual[0], depth + 1)?;
+                let rhs = self.contract_argument(declarations, files, actual[1], depth + 1)?;
+                return Ok(Some(Expression::Call {
+                    receiver: None,
+                    target: PackageReviewContractCallTarget::ProofView {
+                        name: "proof::Identity".to_owned(),
+                    },
+                    static_arguments: vec![PackageReviewContractStaticArgument::Type(
+                        PackageReviewTypeIdentity { canonical },
+                    )],
+                    evidence_arguments: Vec::new(),
+                    arguments: vec![lhs, rhs],
+                }));
+            }
+            if super::domains::library_member(
+                declarations,
+                files,
+                path,
+                &["language", "core", "proof", "relation"],
+                "IsMere",
+            ) {
+                if call.receiver.is_valid()
+                    || !call.lifetime_arguments.is_empty()
+                    || !call.machine_arguments.is_empty()
+                    || !call.evidence_arguments.is_empty()
+                {
+                    return Err(incomplete());
+                }
+                let [inner] = ast.expressions.expression_handles(call.arguments) else {
+                    return Err(incomplete());
+                };
+                let inner_expr = self.predicate(declarations, *inner, depth + 1)?;
+                return Ok(Some(Expression::Call {
+                    receiver: None,
+                    target: PackageReviewContractCallTarget::ProofView {
+                        name: "relation::IsMere".to_owned(),
+                    },
+                    static_arguments: Vec::new(),
+                    evidence_arguments: Vec::new(),
+                    arguments: vec![inner_expr],
+                }));
+            }
+        }
+        Ok(None)
+    }
+
+    fn render_contract_static_type(
+        &self,
+        declarations: &PackageDeclarations,
+        files: &SourceMap,
+        argument: &syntax_trees::expression::StaticMachineArgument,
+    ) -> Result<String, Vec<Diagnostic>> {
+        use application_identity::type_identity::{
+            encoding::{atom, byte_atom, compound},
+            vocabulary::{Label, NameForm, OwnerForm, TypeForm},
+        };
+        use review_evidence::record::PackageReviewNominalOwner;
+        use syntax_trees::item::Item;
+        let syntax = &declarations.syntax;
+        let ast = &syntax.ast;
+        let incomplete = || unavailable("the checked named target of a contract call");
+        if argument.type_reference.is_valid() {
+            if let Scope::Callable(_, _, _, public_owner, owner_params, type_params, _) = self
+                && (!owner_params.is_empty() || !type_params.is_empty())
+            {
+                let mut regions = super::traits::TraitRegions {
+                    names: &[],
+                    count: 0,
+                };
+                return super::traits::trait_member_type(
+                    declarations,
+                    files,
+                    owner_params,
+                    type_params,
+                    argument.type_reference,
+                    public_owner.unwrap_or(""),
+                    &mut regions,
+                    false,
+                    0,
+                );
+            }
+            return super::callables::declared_type(
+                declarations,
+                files,
+                argument.type_reference,
+                self.public_owner(),
+            );
+        }
+        if argument.const_literal.is_some() || argument.evidence_projection.is_some() {
+            return Err(incomplete());
+        }
+        let last = argument.path.last().ok_or_else(incomplete)?;
+        if argument.application.is_none()
+            && argument.path.len() == 1
+            && primitive_operand_type(last.as_str(ast)).is_some()
+        {
+            return Ok(application_identity::type_identity::compiler_type_identity(
+                last.as_str(ast),
+            ));
+        }
+        let symbol = syntax
+            .resolved
+            .static_argument_symbol(&syntax.dense_index, argument)
+            .or_else(|| syntax.resolved.static_machine_argument(last.source_span()))
+            .ok_or_else(incomplete)?;
+        let mut owners = ast.root_item_handles().iter().copied().filter(|&owner| {
+            syntax.resolved.item_symbol(&syntax.dense_index, owner) == Some(symbol)
+        });
+        let (Some(owner), None) = (owners.next(), owners.next()) else {
+            return Err(incomplete());
+        };
+        let (name, is_public) = match ast.root_item(owner) {
+            Item::Data(data) => (&data.name, data.is_public),
+            Item::Domain(domain) => (&domain.name, domain.is_public),
+            Item::TypeAlias(alias) => (&alias.name, alias.is_public),
+            _ => return Err(incomplete()),
+        };
+        let file = files
+            .file_at(name.source_span())
+            .filter(|file| {
+                files.source_is_selected(file.source_id)
+                    && (file.origin.is_toolchain() || file.package_identity.is_some())
+            })
+            .ok_or_else(incomplete)?;
+        if self.public_owner().is_some() && !is_public && !file.origin.is_toolchain() {
+            return Err(incomplete());
+        }
+        let path = format!(
+            "{}::{}",
+            file.logical_filename().map_err(unavailable)?,
+            name.as_str(ast)
+        );
+        let identity = super::declarations::nominal_identity_from_parts(
+            file,
+            &path,
+            files.toolchain_source_identities().map_err(unavailable)?,
+        )?;
+        let owner_atom = match &identity.owner {
+            PackageReviewNominalOwner::Package(package) => {
+                byte_atom(OwnerForm::Package, &package.digest())
+            }
+            PackageReviewNominalOwner::ToolchainSource(source) => {
+                byte_atom(OwnerForm::ToolchainSource, &source.digest)
+            }
+            PackageReviewNominalOwner::Unresolved => return Err(incomplete()),
+        };
+        let nominal = compound(
+            NameForm::Nominal,
+            [owner_atom, atom(Label::Path, &identity.path)],
+        );
+        if let Some(app) = argument.application.as_ref() {
+            if app.member.is_valid() || !app.lifetime_arguments.is_empty() {
+                return Err(incomplete());
+            }
+            let mut parts = Vec::with_capacity(1 + app.arguments.len());
+            parts.push(atom(Label::Name, &nominal));
+            for sub in app.arguments.iter() {
+                parts.push(self.render_contract_static_type(declarations, files, sub)?);
+            }
+            Ok(compound(TypeForm::Generic, parts))
+        } else {
+            Ok(compound(TypeForm::Named, [atom(Label::Name, &nominal)]))
+        }
+    }
+
+    fn contract_argument(
+        &self,
+        declarations: &PackageDeclarations,
+        files: &SourceMap,
+        handle: ExpressionHandle,
+        depth: usize,
+    ) -> Result<Expression, Vec<Diagnostic>> {
+        use language_core::ReferenceAccess;
+        use numeric_literals::FloatFormat;
+        use review_evidence::record::{
+            PackageReviewContractCallTarget, PackageReviewFloatLiteral,
+            PackageReviewReferenceAccess,
+        };
+        if depth > 32 {
+            return Err(unavailable("the checked named target of a contract call"));
+        }
+        let syntax = &declarations.syntax;
+        let ast = &syntax.ast;
+        let incomplete = || unavailable("the checked named target of a contract call");
+        match ast.expressions.expression(handle) {
+            ExpressionNode::Borrow(borrow) => {
+                let access = match borrow.access {
+                    ReferenceAccess::Shared => PackageReviewReferenceAccess::Shared,
+                    ReferenceAccess::Mutable => PackageReviewReferenceAccess::Mutable,
+                    ReferenceAccess::WriteOnly => PackageReviewReferenceAccess::WriteOnly,
+                };
+                let target =
+                    self.contract_argument(declarations, files, borrow.target, depth + 1)?;
+                Ok(Expression::Reference {
+                    access,
+                    target: Box::new(target),
+                })
+            }
+            ExpressionNode::Indexed(indexed) => {
+                let collection =
+                    self.contract_argument(declarations, files, indexed.collection, depth + 1)?;
+                let (index_expr, index_carrier) =
+                    self.arithmetic_operand(declarations, indexed.index, depth + 1)?;
+                if !matches!(
+                    index_carrier,
+                    OperandType::Integer(_) | OperandType::Literal(_)
+                ) {
+                    return Err(unavailable("an integer collection index"));
+                }
+                Ok(Expression::Indexed {
+                    meaning: PackageReviewContractOperatorMeaning::Builtin,
+                    collection: Box::new(collection),
+                    index: Box::new(index_expr),
+                })
+            }
+            ExpressionNode::Float(spelling) => {
+                let literal = spelling
+                    .literal(ast)
+                    .ok_or_else(|| unavailable("the floating comparison literal"))?;
+                let format = literal.landing().unwrap_or(FloatFormat::F64);
+                let value = match format {
+                    FloatFormat::F32 => PackageReviewFloatLiteral::F32(literal.f32_bits()),
+                    FloatFormat::F64 => {
+                        PackageReviewFloatLiteral::F64(literal.value_f64().to_bits())
+                    }
+                };
+                Ok(Expression::Float(value))
+            }
+            ExpressionNode::StructLiteral(literal) => {
+                let (parent, ordinal) = syntax
+                    .resolved
+                    .expression_symbol(&syntax.dense_index, handle)
+                    .and_then(|sym| {
+                        syntax
+                            .resolved
+                            .variant_owner(sym)
+                            .map(|(p, o)| (p, Some(o)))
+                            .or(Some((sym, None)))
+                    })
+                    .ok_or_else(incomplete)?;
+                let mut owners = ast.root_item_handles().iter().copied().filter(|&item| {
+                    syntax.resolved.item_symbol(&syntax.dense_index, item) == Some(parent)
+                });
+                let (Some(data_handle), None) = (owners.next(), owners.next()) else {
+                    return Err(incomplete());
+                };
+                let syntax_trees::item::Item::Data(data) = ast.root_item(data_handle) else {
+                    return Err(incomplete());
+                };
+                let data_file = files
+                    .file_at(data.name.source_span())
+                    .filter(|f| files.source_is_selected(f.source_id))
+                    .ok_or_else(incomplete)?;
+                if self.public_owner().is_some()
+                    && !data.is_public
+                    && !data_file.origin.is_toolchain()
+                {
+                    return Err(incomplete());
+                }
+                let data_path = format!(
+                    "{}::{}",
+                    data_file.logical_filename().map_err(unavailable)?,
+                    data.name.as_str(ast)
+                );
+                let data_identity = super::declarations::nominal_identity_from_parts(
+                    data_file,
+                    &data_path,
+                    files.toolchain_source_identities().map_err(unavailable)?,
+                )?;
+                let case_identity = if let Some(ord) = ordinal {
+                    let variant = ast
+                        .items
+                        .data_members(data.members)
+                        .iter()
+                        .filter_map(|m| match m {
+                            DataMember::Variant(v) => Some(v),
+                            _ => None,
+                        })
+                        .nth(ord as usize)
+                        .ok_or_else(incomplete)?;
+                    let mut c = data_identity.clone();
+                    c.path.push_str("::");
+                    c.path.push_str(variant.name.as_str(ast));
+                    Some(c)
+                } else {
+                    None
+                };
+                let mut fields = Vec::new();
+                for field in ast.expressions.struct_fields(literal.fields) {
+                    let mut f_id = case_identity.as_ref().unwrap_or(&data_identity).clone();
+                    f_id.path.push_str("::");
+                    f_id.path.push_str(field.name.as_str(ast));
+                    let value =
+                        self.contract_argument(declarations, files, field.value, depth + 1)?;
+                    fields.push(review_evidence::record::PackageReviewConstructorField {
+                        field: f_id,
+                        value,
+                    });
+                }
+                fields.sort_by(|left, right| left.field.cmp(&right.field));
+                Ok(Expression::Constructor {
+                    data: data_identity,
+                    case: case_identity,
+                    fields,
+                })
+            }
+            ExpressionNode::Call(call) => {
+                // Content proof builtins: `old(@place)` and `separate(a, b, ...)`.
+                if call.callee.is_valid()
+                    && !call.receiver.is_valid()
+                    && call.lifetime_arguments.is_empty()
+                    && call.machine_arguments.is_empty()
+                    && call.evidence_arguments.is_empty()
+                    && let ExpressionNode::Name {
+                        members,
+                        application: None,
+                    } = ast.expressions.expression(call.callee)
+                    && let [ident] = ast.expressions.identifier_path_members(*members)
+                {
+                    let builtin = match ident.as_str(ast) {
+                        "old" => Some(symbols::BuiltinFunction::ContentOld),
+                        "separate" => Some(symbols::BuiltinFunction::ContentSeparate),
+                        _ => None,
+                    };
+                    if let Some(builtin) = builtin {
+                        let mut arguments = Vec::new();
+                        for &arg in ast.expressions.expression_handles(call.arguments) {
+                            arguments.push(self.contract_argument(
+                                declarations,
+                                files,
+                                arg,
+                                depth + 1,
+                            )?);
+                        }
+                        return Ok(Expression::Call {
+                            receiver: None,
+                            target: PackageReviewContractCallTarget::BuiltinFunction(builtin),
+                            static_arguments: Vec::new(),
+                            evidence_arguments: Vec::new(),
+                            arguments,
+                        });
+                    }
+                }
+                if let Some(expr) = self.mathematical_predicate_call(
+                    declarations,
+                    files,
+                    self.public_owner().is_some(),
+                    handle,
+                    call,
+                )? {
+                    return Ok(expr);
+                }
+                let (expr, _) = self.machine_call_inner(
+                    declarations,
+                    files,
+                    self.public_owner().is_some(),
+                    handle,
+                    call,
+                    depth + 1,
+                    true,
+                )?;
+                Ok(expr)
+            }
+            _ => {
+                if let Ok((expr, _)) = self.arithmetic_operand(declarations, handle, depth + 1) {
+                    return Ok(expr);
+                }
+                let (expr, _) = self.place_expression(declarations, handle)?;
+                Ok(expr)
+            }
+        }
+    }
+
     fn machine_value_call(
         &self,
         declarations: &PackageDeclarations,
@@ -1217,6 +1856,32 @@ impl<'a> Scope<'a> {
         call: &syntax_trees::expression::TableCallExpression,
         depth: usize,
     ) -> Result<(Expression, OperandType), Vec<Diagnostic>> {
+        let (expr, carrier) = self.machine_call_inner(
+            declarations,
+            files,
+            public_contract,
+            handle,
+            call,
+            depth,
+            false,
+        )?;
+        Ok((
+            expr,
+            carrier.ok_or_else(|| unavailable("the checked named target of a contract call"))?,
+        ))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn machine_call_inner(
+        &self,
+        declarations: &PackageDeclarations,
+        files: &SourceMap,
+        public_contract: bool,
+        handle: ExpressionHandle,
+        call: &syntax_trees::expression::TableCallExpression,
+        depth: usize,
+        allow_proof_result: bool,
+    ) -> Result<(Expression, Option<OperandType>), Vec<Diagnostic>> {
         use language_core::data_layout_queries::DataLayoutQueryKind;
         use review_evidence::record::{
             PackageReviewContractCallTarget, PackageReviewLayoutQueryKind,
@@ -1252,11 +1917,11 @@ impl<'a> Scope<'a> {
             };
             return Ok((
                 Expression::LayoutQuery { kind, operand },
-                OperandType::Integer(LandedIntegerType::U64),
+                Some(OperandType::Integer(LandedIntegerType::U64)),
             ));
         }
 
-        if call.receiver.is_valid()
+        if (call.receiver.is_valid() && !call.target_is_static)
             || !call.lifetime_arguments.is_empty()
             || !call.machine_arguments.is_empty()
             || !call.evidence_arguments.is_empty()
@@ -1275,12 +1940,209 @@ impl<'a> Scope<'a> {
         let mut owners = ast.root_item_handles().iter().copied().filter(|&owner| {
             syntax.resolved.item_symbol(&syntax.dense_index, owner) == Some(symbol)
         });
-        let (Some(owner), None) = (owners.next(), owners.next()) else {
-            return Err(incomplete());
+        let root_machine = match (owners.next(), owners.next()) {
+            (Some(owner), None) => match ast.root_item(owner) {
+                syntax_trees::item::Item::Machine(callee) => Some(callee),
+                _ => None,
+            },
+            _ => None,
         };
-        let syntax_trees::item::Item::Machine(callee) = ast.root_item(owner) else {
+        if root_machine.is_none() {
+            // Check conformance methods (`Canonical::multiply`) and trait requirements (`IndexSemiring::multiply`).
+            if let Some(conf_symbol) = syntax.resolved.conformance_member_owner(symbol) {
+                let mut conf_owners = ast.root_item_handles().iter().copied().filter(|&item| {
+                    syntax.resolved.item_symbol(&syntax.dense_index, item) == Some(conf_symbol)
+                });
+                let (Some(conf_handle), None) = (conf_owners.next(), conf_owners.next()) else {
+                    return Err(incomplete());
+                };
+                let syntax_trees::item::Item::Conformance(conformance) = ast.root_item(conf_handle)
+                else {
+                    return Err(incomplete());
+                };
+                let members = ast.items.conformance_members(conformance.members);
+                let callee = members
+                    .iter()
+                    .enumerate()
+                    .find_map(|(ordinal, member)| {
+                        if syntax
+                            .resolved
+                            .conformance_member_symbol(conf_symbol.raw(), ordinal)
+                            == Some(symbol)
+                        {
+                            match member {
+                                syntax_trees::item::ConformanceMember::Machine(m)
+                                | syntax_trees::item::ConformanceMember::Synthesized(m) => Some(m),
+                                _ => None,
+                            }
+                        } else {
+                            None
+                        }
+                    })
+                    .ok_or_else(incomplete)?;
+                let file = files
+                    .file_at(callee.name.source_span())
+                    .filter(|file| {
+                        files.source_is_selected(file.source_id)
+                            && (file.origin.is_toolchain() || file.package_identity.is_some())
+                    })
+                    .ok_or_else(incomplete)?;
+                if public_contract && !conformance.is_public && !file.origin.is_toolchain() {
+                    return Err(incomplete());
+                }
+                let state = ast
+                    .items
+                    .state_handles(callee.states)
+                    .first()
+                    .map(|&s| ast.items.state(s))
+                    .ok_or_else(incomplete)?;
+                if !state.return_type.is_valid() {
+                    return Err(incomplete());
+                }
+                let return_carrier = if allow_proof_result {
+                    comparison_scalar(declarations, state.return_type).ok()
+                } else {
+                    Some(comparison_scalar(declarations, state.return_type)?)
+                };
+                let parameters = ast.items.state_parameters(state.parameters);
+                let actual = ast.expressions.expression_handles(call.arguments);
+                if actual.len() != parameters.len() {
+                    return Err(incomplete());
+                }
+                let mut arguments = Vec::with_capacity(actual.len());
+                for (&argument, &parameter) in actual.iter().zip(parameters) {
+                    let parameter = ast.items.state_parameter(parameter);
+                    if let Ok(expected) = comparison_scalar(declarations, parameter.type_reference)
+                    {
+                        let (value, carrier) =
+                            self.arithmetic_operand(declarations, argument, depth + 1)?;
+                        if !carrier.compatible(expected) {
+                            return Err(unavailable(
+                                "a predicate whose clause operand types differ",
+                            ));
+                        }
+                        arguments.push(value);
+                    } else {
+                        arguments.push(self.contract_argument(
+                            declarations,
+                            files,
+                            argument,
+                            depth + 1,
+                        )?);
+                    }
+                }
+                let conf_name = conformance
+                    .alias
+                    .as_ref()
+                    .map(|id| id.as_str(ast))
+                    .unwrap_or_else(|| conformance.trait_name.as_str(ast));
+                let path = format!(
+                    "{}::{conf_name}::{}",
+                    file.logical_filename().map_err(unavailable)?,
+                    callee.name.as_str(ast)
+                );
+                let identity = super::declarations::nominal_identity_from_parts(
+                    file,
+                    &path,
+                    files.toolchain_source_identities().map_err(unavailable)?,
+                )?;
+                return Ok((
+                    Expression::Call {
+                        receiver: None,
+                        target: PackageReviewContractCallTarget::Nominal(identity),
+                        static_arguments: Vec::new(),
+                        evidence_arguments: Vec::new(),
+                        arguments,
+                    },
+                    return_carrier,
+                ));
+            }
+            if let Some((trait_symbol, ordinal)) = syntax.resolved.trait_method(symbol) {
+                let mut trait_owners = ast.root_item_handles().iter().copied().filter(|&item| {
+                    syntax.resolved.item_symbol(&syntax.dense_index, item) == Some(trait_symbol)
+                });
+                let (Some(trait_handle), None) = (trait_owners.next(), trait_owners.next()) else {
+                    return Err(incomplete());
+                };
+                let syntax_trees::item::Item::Trait(trait_def) = ast.root_item(trait_handle) else {
+                    return Err(incomplete());
+                };
+                let sig_handle = *ast
+                    .items
+                    .state_signatures(trait_def.machines)
+                    .get(ordinal as usize)
+                    .ok_or_else(incomplete)?;
+                let sig = ast.items.state_signature(sig_handle);
+                let file = files
+                    .file_at(trait_def.name.source_span())
+                    .filter(|file| {
+                        files.source_is_selected(file.source_id)
+                            && (file.origin.is_toolchain() || file.package_identity.is_some())
+                    })
+                    .ok_or_else(incomplete)?;
+                if public_contract && !trait_def.is_public && !file.origin.is_toolchain() {
+                    return Err(incomplete());
+                }
+                if !sig.return_type.is_valid() {
+                    return Err(incomplete());
+                }
+                let return_carrier = if allow_proof_result {
+                    comparison_scalar(declarations, sig.return_type).ok()
+                } else {
+                    Some(comparison_scalar(declarations, sig.return_type)?)
+                };
+                let parameters = ast.items.state_parameters(sig.parameters);
+                let actual = ast.expressions.expression_handles(call.arguments);
+                if actual.len() != parameters.len() {
+                    return Err(incomplete());
+                }
+                let mut arguments = Vec::with_capacity(actual.len());
+                for (&argument, &parameter) in actual.iter().zip(parameters) {
+                    let parameter = ast.items.state_parameter(parameter);
+                    if let Ok(expected) = comparison_scalar(declarations, parameter.type_reference)
+                    {
+                        let (value, carrier) =
+                            self.arithmetic_operand(declarations, argument, depth + 1)?;
+                        if !carrier.compatible(expected) {
+                            return Err(unavailable(
+                                "a predicate whose clause operand types differ",
+                            ));
+                        }
+                        arguments.push(value);
+                    } else {
+                        arguments.push(self.contract_argument(
+                            declarations,
+                            files,
+                            argument,
+                            depth + 1,
+                        )?);
+                    }
+                }
+                let path = format!(
+                    "{}::{}::{}",
+                    file.logical_filename().map_err(unavailable)?,
+                    trait_def.name.as_str(ast),
+                    sig.name.as_str(ast)
+                );
+                let identity = super::declarations::nominal_identity_from_parts(
+                    file,
+                    &path,
+                    files.toolchain_source_identities().map_err(unavailable)?,
+                )?;
+                return Ok((
+                    Expression::Call {
+                        receiver: None,
+                        target: PackageReviewContractCallTarget::Nominal(identity),
+                        static_arguments: Vec::new(),
+                        evidence_arguments: Vec::new(),
+                        arguments,
+                    },
+                    return_carrier,
+                ));
+            }
             return Err(incomplete());
-        };
+        }
+        let callee = root_machine.unwrap();
         let file = files
             .file_at(callee.name.source_span())
             .filter(|file| {
@@ -1363,7 +2225,7 @@ impl<'a> Scope<'a> {
                         fields: Vec::new(),
                     }],
                 },
-                OperandType::Boolean,
+                Some(OperandType::Boolean),
             ));
         }
         if callee.bodyless
@@ -1391,16 +2253,16 @@ impl<'a> Scope<'a> {
                     evidence_arguments: Vec::new(),
                     arguments: vec![arg_expr],
                 },
-                OperandType::Boolean,
+                Some(OperandType::Boolean),
             ));
         }
-        if callee.bodyless
+        if (callee.bodyless && !(allow_proof_result && file.origin.is_toolchain()))
             || callee.boundary
             || !callee.type_parameters.is_empty()
             || !callee.lifetime_parameters.is_empty()
-            || !callee.satisfies.is_empty()
+            || (!callee.satisfies.is_empty() && !allow_proof_result)
             || !callee.conformance_bounds.is_empty()
-            || (public_contract && !callee.is_public)
+            || (public_contract && !callee.is_public && !file.origin.is_toolchain())
         {
             return Err(incomplete());
         }
@@ -1413,7 +2275,11 @@ impl<'a> Scope<'a> {
         if !state.return_type.is_valid() {
             return Err(incomplete());
         }
-        let return_carrier = comparison_scalar(declarations, state.return_type)?;
+        let return_carrier = if allow_proof_result {
+            comparison_scalar(declarations, state.return_type).ok()
+        } else {
+            Some(comparison_scalar(declarations, state.return_type)?)
+        };
         let parameters = ast.items.state_parameters(state.parameters);
         let actual = ast.expressions.expression_handles(call.arguments);
         if actual.len() != parameters.len() {
@@ -1426,12 +2292,23 @@ impl<'a> Scope<'a> {
                 return Err(incomplete());
             }
             if let Ok(expected) = comparison_scalar(declarations, parameter.type_reference) {
-                let (value, carrier) =
-                    self.arithmetic_operand(declarations, argument, depth + 1)?;
+                let (value, carrier) = if allow_proof_result {
+                    match self.arithmetic_operand(declarations, argument, depth + 1) {
+                        Ok(pair) => pair,
+                        Err(_) => (
+                            self.contract_argument(declarations, files, argument, depth + 1)?,
+                            expected,
+                        ),
+                    }
+                } else {
+                    self.arithmetic_operand(declarations, argument, depth + 1)?
+                };
                 if !carrier.compatible(expected) {
                     return Err(unavailable("a predicate whose clause operand types differ"));
                 }
                 arguments.push(value);
+            } else if allow_proof_result {
+                arguments.push(self.contract_argument(declarations, files, argument, depth + 1)?);
             } else {
                 let value = self.non_scalar_argument(
                     declarations,
@@ -2095,51 +2972,9 @@ impl<'a> Scope<'a> {
             _ => return Err(unavailable("a checked predicate operand")),
         };
         match self {
-            Scope::Data(identity, data, _, _) => {
-                let field_name = match member {
-                    Some((Some("self"), field)) => Some(field),
-                    None => name(handle),
-                    _ => None,
-                }
-                .ok_or_else(|| unavailable("the invariant receiver"))?;
-                // An unqualified field needs one owner across the entire sum.
-                // A repeated payload name requires separate refinement evidence.
-                let mut fields = ast
-                    .items
-                    .data_members(data.members)
-                    .iter()
-                    .flat_map(|declaration| {
-                        let (case, fields) = match declaration {
-                            DataMember::Field(field) => (None, std::slice::from_ref(field)),
-                            DataMember::Variant(variant) => (
-                                Some(variant.name.as_str(ast)),
-                                ast.items.data_payload_fields(variant.payload),
-                            ),
-                            DataMember::Retired(_) => (None, &[][..]),
-                        };
-                        fields.iter().map(move |field| (case, field))
-                    })
-                    .filter(|(_, field)| field.name.as_str(ast) == field_name);
-                let (Some((case, field)), None) = (fields.next(), fields.next()) else {
-                    return Err(unavailable("the invariant field on its exact owner"));
-                };
-                let case_variant = case.map(|name| {
-                    let mut variant = (*identity).clone();
-                    variant.path.push_str("::");
-                    variant.path.push_str(name);
-                    variant
-                });
-                let mut member = case_variant.as_ref().unwrap_or(identity).clone();
-                member.path.push_str("::");
-                member.path.push_str(field_name);
-                Ok((
-                    Expression::Member {
-                        receiver: Box::new(Expression::DomainSubject),
-                        member,
-                        case_variant,
-                    },
-                    comparison_scalar(declarations, field.type_reference)?,
-                ))
+            Scope::Data(..) => {
+                let (expression, reference) = self.place_expression(declarations, handle)?;
+                Ok((expression, comparison_scalar(declarations, reference)?))
             }
             Scope::Domain(domain, files) => {
                 if member.is_none()

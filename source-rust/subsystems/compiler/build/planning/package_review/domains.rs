@@ -118,7 +118,7 @@ fn argument_value(
     }
 }
 
-fn library_member(
+pub(super) fn library_member(
     declarations: &PackageDeclarations,
     files: &SourceMap,
     path: &[Identifier],
