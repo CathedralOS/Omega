@@ -98,6 +98,24 @@ public data ExpectedFormationRow [copy] {
     judgment_hash: u64;
 }
 
+public data FlatIdentityFormationRow [copy] {
+    declaration: u64;
+    source_owner: u64;
+    source_carrier: u64;
+    subject_start: u32;
+    subject_count: u32;
+    origin_start: u32;
+    origin_count: u32;
+}
+
+public data FlatExpectedFormationRow [copy] {
+    source_owner: u64;
+    source_carrier: u64;
+    judgment_hash: u64;
+    subject_start: u32;
+    subject_count: u32;
+}
+
 public data IdentityCatalogHeader [copy] {
     proof_evidence_present: u64;
     level_arity: u64;
@@ -646,6 +664,75 @@ public machine verify_identity_formations(
 // mathematical_proof_actual/applications.rs: prepare_mathematical_application
 // =========================================================================
 
+machine carriers_are_sorted(
+    carriers: @[CarrierRow]
+) -> bool {
+    match carriers.length <= 8u64 {
+        true -> false,
+        false -> walk(carriers, 1u64)
+    }
+
+    machine walk(
+        carriers: @[CarrierRow],
+        i: u64
+    ) -> bool
+        requires i >= 1u64 && i <= carriers.length
+        terminates by carriers.length - i
+    {
+        transition i < carriers.length {
+            true ->
+                match carriers[i - 1u64].type_identity <= carriers[i].type_identity {
+                    true -> walk(carriers, i + 1u64),
+                    false -> false
+                },
+            false -> true
+        }
+    }
+}
+
+machine find_carrier_key_fast(
+    carriers: @[CarrierRow],
+    sorted: bool,
+    type_id: u64
+) -> u64 {
+    match sorted {
+        true -> {
+            let pos: u64 = pp(carriers, 0u64, carriers.length, type_id);
+            match pos < carriers.length && carriers[pos].type_identity == type_id {
+                true -> carriers[pos].carrier_key,
+                false -> 0u64
+            }
+        },
+        false -> find_carrier_key(carriers, carriers.length, type_id, 0u64)
+    }
+
+    machine pp(
+        carriers: @[CarrierRow],
+        lo: u64,
+        hi: u64,
+        target: u64
+    ) -> u64
+        requires hi <= carriers.length && lo <= hi
+        ensures result <= hi
+        terminates by hi - lo
+    {
+        transition lo < hi {
+            true -> {
+                let mid: u64 = lo + (hi - lo) / 2u64;
+                match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
+                    true ->
+                        match carriers[mid].type_identity < target {
+                            true -> pp(carriers, mid + 1u64, hi, target),
+                            false -> pp(carriers, lo, mid, target)
+                        },
+                    false -> lo
+                }
+            },
+            false -> lo
+        }
+    }
+}
+
 machine find_carrier_key(
     carriers: @[CarrierRow],
     count: u64,
@@ -697,7 +784,9 @@ machine resolve_arg_carrier_key_slice(
     slot_params: @[ScalarParam],
     trusted_slot_params: @[ScalarParam],
     actual_carriers: @[CarrierRow],
-    expected_carriers: @[CarrierRow]
+    actual_sorted: bool,
+    expected_carriers: @[CarrierRow],
+    expected_sorted: bool
 ) -> u64 {
     match arg.kind == ARG_FORMAL {
         true ->
@@ -709,8 +798,8 @@ machine resolve_arg_carrier_key_slice(
                     match exp_id == 0u64 || src_id != exp_id {
                         true -> 0u64,
                         _ -> {
-                            let exp_key: u64 = find_carrier_key(expected_carriers, expected_carriers.length, exp_id, 0u64);
-                            let act_key: u64 = find_carrier_key(actual_carriers, actual_carriers.length, src_id, 0u64);
+                            let exp_key: u64 = find_carrier_key_fast(expected_carriers, expected_sorted, exp_id);
+                            let act_key: u64 = find_carrier_key_fast(actual_carriers, actual_sorted, src_id);
                             match exp_key == 0u64 || act_key != exp_key {
                                 true -> 0u64,
                                 _ -> exp_key
@@ -732,8 +821,8 @@ machine resolve_arg_carrier_key_slice(
                         ) {
                         true -> 0u64,
                         _ -> {
-                            let exp_key: u64 = find_carrier_key(expected_carriers, expected_carriers.length, arg.scalar_type_identity, 0u64);
-                            let act_key: u64 = find_carrier_key(actual_carriers, actual_carriers.length, arg.scalar_type_identity, 0u64);
+                            let exp_key: u64 = find_carrier_key_fast(expected_carriers, expected_sorted, arg.scalar_type_identity);
+                            let act_key: u64 = find_carrier_key_fast(actual_carriers, actual_sorted, arg.scalar_type_identity);
                             match exp_key == 0u64 || act_key != exp_key {
                                 true -> 0u64,
                                 _ -> exp_key
@@ -753,7 +842,9 @@ machine prepare_args_loop_slice(
     slot_params: @[ScalarParam],
     trusted_slot_params: @[ScalarParam],
     actual_carriers: @[CarrierRow],
+    actual_sorted: bool,
     expected_carriers: @[CarrierRow],
+    expected_sorted: bool,
     terms: @[TermNode],
     idx: u64,
     result_term: u64
@@ -771,7 +862,9 @@ machine prepare_args_loop_slice(
                 slot_params,
                 trusted_slot_params,
                 actual_carriers,
-                expected_carriers
+                actual_sorted,
+                expected_carriers,
+                expected_sorted
             );
             match carrier_key == 0u64 {
                 true -> ERR_APP_KERNEL_CARRIER_MISMATCH,
@@ -798,7 +891,9 @@ machine prepare_args_loop_slice(
                                                         slot_params,
                                                         trusted_slot_params,
                                                         actual_carriers,
+                                                        actual_sorted,
                                                         expected_carriers,
+                                                        expected_sorted,
                                                         terms,
                                                         idx + 1u64,
                                                         fn_node.body_or_codomain
@@ -845,7 +940,9 @@ public machine prepare_mathematical_application_slice(
         _ ->
             match header.level_arity != 0u64 || header.context_len != 0u64 {
                 true -> ERR_APP_OPEN_CONTEXT,
-                _ ->
+                _ -> {
+                    let actual_sorted: bool = carriers_are_sorted(actual_carriers);
+                    let expected_sorted: bool = carriers_are_sorted(expected_carriers);
                     prepare_args_loop_slice(
                         header.expected_result_key,
                         args,
@@ -854,11 +951,14 @@ public machine prepare_mathematical_application_slice(
                         slot_params,
                         trusted_slot_params,
                         actual_carriers,
+                        actual_sorted,
                         expected_carriers,
+                        expected_sorted,
                         terms,
                         0u64,
                         header.expected_root_term
                     )
+                }
             }
     }
 }
@@ -888,6 +988,453 @@ public machine prepare_mathematical_application(
                 @input.expected_carriers[0u64..input.expected_carrier_count],
                 @input.terms[0u64..input.term_count]
             )
+        }
+    }
+}
+
+// =========================================================================
+// Unbounded flat-CSR identity formations (lifts MAX_SUBJECTS = 4)
+// =========================================================================
+
+machine peel_lambda_binders_unbounded(
+    terms: @[TermNode],
+    body_term: u64,
+    remaining: u64
+) -> u64
+    ensures result <= terms.length
+    terminates by remaining
+{
+    transition remaining > 0u64 {
+        true ->
+            match body_term < terms.length {
+                true -> {
+                    let node: TermNode = terms[body_term];
+                    match node.kind == TERM_LAMBDA {
+                        true -> peel_lambda_binders_unbounded(terms, node.body_or_codomain, remaining - 1u64),
+                        false -> terms.length
+                    }
+                },
+                false -> terms.length
+            },
+        false ->
+            match body_term < terms.length {
+                true -> body_term,
+                false -> terms.length
+            }
+    }
+}
+
+machine peel_lambda_pi_telescope_unbounded(
+    terms: @[TermNode],
+    term_id: u64,
+    ty_id: u64,
+    remaining: u64,
+    ctx_hash: u64
+) -> TelescopeResult
+    terminates by remaining
+{
+    transition remaining > 0u64 {
+        true ->
+            match term_id >= terms.length || ty_id >= terms.length {
+                true -> TelescopeResult {
+                        status: ERR_TELESCOPE_TYPE_MISMATCH,
+                        term_id: 0u64,
+                        ty_id: 0u64,
+                        context_hash: 0u64
+                    },
+                false -> {
+                    let tnode: TermNode = terms[term_id];
+                    let ynode: TermNode = terms[ty_id];
+                    match tnode.kind != TERM_LAMBDA || ynode.kind != TERM_PI {
+                        true -> TelescopeResult {
+                                status: ERR_TELESCOPE_TYPE_MISMATCH,
+                                term_id: 0u64,
+                                ty_id: 0u64,
+                                context_hash: 0u64
+                            },
+                        false ->
+                            match tnode.domain_term >= terms.length || ynode.domain_term >= terms.length {
+                                true -> TelescopeResult {
+                                        status: ERR_SUBJECT_DOMAIN_CHANGED,
+                                        term_id: 0u64,
+                                        ty_id: 0u64,
+                                        context_hash: 0u64
+                                    },
+                                false -> {
+                                    let dom_t: TermNode = terms[tnode.domain_term];
+                                    let dom_y: TermNode = terms[ynode.domain_term];
+                                    match dom_t.structural_hash != dom_y.structural_hash {
+                                        true -> TelescopeResult {
+                                                status: ERR_SUBJECT_DOMAIN_CHANGED,
+                                                term_id: 0u64,
+                                                ty_id: 0u64,
+                                                context_hash: 0u64
+                                            },
+                                        false ->
+                                            peel_lambda_pi_telescope_unbounded(
+                                                terms,
+                                                tnode.body_or_codomain,
+                                                ynode.body_or_codomain,
+                                                remaining - 1u64,
+                                                ctx_hash ^ dom_t.structural_hash
+                                            )
+                                    }
+                                }
+                            }
+                    }
+                }
+            },
+        false ->
+            match term_id >= terms.length || ty_id >= terms.length {
+                true -> TelescopeResult {
+                        status: ERR_TELESCOPE_TYPE_MISMATCH,
+                        term_id: 0u64,
+                        ty_id: 0u64,
+                        context_hash: 0u64
+                    },
+                false -> TelescopeResult {
+                        status: ID_OK,
+                        term_id: term_id,
+                        ty_id: ty_id,
+                        context_hash: ctx_hash
+                    }
+            }
+    }
+}
+
+machine check_flat_subject_origins(
+    origins: @[SubjectOrigin],
+    base: u64,
+    n: u64,
+    i: u64
+) -> bool
+    requires base <= origins.length && n <= origins.length - base && i <= n
+    terminates by n - i
+{
+    transition i < n {
+        true ->
+            match origins[base + i].start > origins[base + i].end {
+                true -> false,
+                false -> check_flat_subject_origins(origins, base, n, i + 1u64)
+            },
+        false -> true
+    }
+}
+
+machine check_flat_subject_carriers(
+    carriers: @[u64],
+    base: u64,
+    n: u64,
+    i: u64
+) -> bool
+    requires base <= carriers.length && n <= carriers.length - base && i <= n
+    terminates by n - i
+{
+    transition i < n {
+        true ->
+            match carriers[base + i] == 0u64 {
+                true -> false,
+                false -> check_flat_subject_carriers(carriers, base, n, i + 1u64)
+            },
+        false -> true
+    }
+}
+
+machine receive_catalog_rows_flat(
+    rows: @[FlatIdentityFormationRow],
+    subject_carriers: @[u64],
+    subject_origins: @[SubjectOrigin],
+    signature: @[KernelDeclaration],
+    terms: @[TermNode],
+    replay_kernel: u64,
+    idx: u64
+) -> u64
+    requires idx <= rows.length
+    terminates by rows.length - idx
+{
+    transition idx < rows.length {
+        true -> {
+            let row: FlatIdentityFormationRow = rows[idx];
+            let ordered: bool = match idx > 0u64 {
+                true -> rows[idx - 1u64].declaration < row.declaration,
+                false -> true
+            };
+            match !ordered {
+                true -> ERR_DECL_NOT_STRICTLY_ORDERED,
+                false -> {
+                    let s_base: u64 = row.subject_start as u64;
+                    let s_count: u64 = row.subject_count as u64;
+                    let o_base: u64 = row.origin_start as u64;
+                    let o_count: u64 = row.origin_count as u64;
+                    match o_count != s_count {
+                        true -> ERR_SUBJECT_ORIGINS_INVALID,
+                        false ->
+                            match s_base <= subject_carriers.length && s_count <= subject_carriers.length - s_base && o_base <= subject_origins.length
+                                    && o_count <= subject_origins.length - o_base {
+                                false -> ERR_CAPACITY_EXCEEDED,
+                                true ->
+                                    match !check_flat_subject_origins(subject_origins, o_base, o_count, 0u64) {
+                                        true -> ERR_SUBJECT_ORIGINS_INVALID,
+                                        false ->
+                                            match row.source_owner == 0u64 || row.source_carrier == 0u64 || !check_flat_subject_carriers(
+                                                    subject_carriers,
+                                                    s_base,
+                                                    s_count,
+                                                    0u64
+                                                ) {
+                                                true -> ERR_MISSING_SOURCE_CARRIER,
+                                                false ->
+                                                    match row.declaration >= signature.length {
+                                                        true -> ERR_DECL_ABSENT,
+                                                        false -> {
+                                                            let decl: KernelDeclaration = signature[row.declaration];
+                                                            match decl.has_body == 0u64 {
+                                                                true -> ERR_DECL_ASSUMPTION,
+                                                                false -> {
+                                                                    let peeled: u64 = peel_lambda_binders_unbounded(terms, decl.body_term, s_count);
+                                                                    match peeled >= terms.length {
+                                                                        true -> ERR_LOST_SUBJECT_BINDER,
+                                                                        false ->
+                                                                            match replay_kernel == 1u64 && terms[peeled].kind != TERM_ID {
+                                                                                true -> ERR_NOT_KERNEL_ID,
+                                                                                false ->
+                                                                                    receive_catalog_rows_flat(
+                                                                                        rows,
+                                                                                        subject_carriers,
+                                                                                        subject_origins,
+                                                                                        signature,
+                                                                                        terms,
+                                                                                        replay_kernel,
+                                                                                        idx + 1u64
+                                                                                    )
+                                                                            }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+                }
+            }
+        },
+        false -> ID_OK
+    }
+}
+
+public machine receive_catalog_flat(
+    header: @IdentityCatalogHeader,
+    rows: @[FlatIdentityFormationRow],
+    subject_carriers: @[u64],
+    subject_origins: @[SubjectOrigin],
+    signature: @[KernelDeclaration],
+    terms: @[TermNode],
+    replay_kernel: u64
+) -> u64 {
+    match rows.length == 0u64 {
+        true ->
+            match header.proof_evidence_present == 0u64 {
+                true -> ID_OK_EMPTY,
+                false -> ERR_EMPTY_ROSTER_WITH_PROOF
+            },
+        false ->
+            match header.proof_evidence_present == 0u64 || header.level_arity != 0u64 || header.context_len != 0u64 || header.root_term >= terms.length
+                    || header.root_expected >= terms.length {
+                true -> ERR_NOT_CLOSED_SIGNATURE,
+                false ->
+                    match terms[header.root_term].kind != TERM_TWO_ZERO || terms[header.root_expected].kind != TERM_TWO {
+                        true -> ERR_NOT_CLOSED_SIGNATURE,
+                        false ->
+                            match replay_kernel == 1u64 && header.kernel_check_ok == 0u64 {
+                                true -> ERR_KERNEL_CHECK_FAILED,
+                                false -> receive_catalog_rows_flat(rows, subject_carriers, subject_origins, signature, terms, replay_kernel, 0u64)
+                            }
+                    }
+            }
+    }
+}
+
+public machine validate_identity_formations_flat(
+    header: @IdentityCatalogHeader,
+    rows: @[FlatIdentityFormationRow],
+    subject_carriers: @[u64],
+    subject_origins: @[SubjectOrigin],
+    signature: @[KernelDeclaration],
+    terms: @[TermNode]
+) -> u64 {
+    let rc: u64 = receive_catalog_flat(header, rows, subject_carriers, subject_origins, signature, terms, 0u64);
+    match rc == ID_OK_EMPTY {
+        true -> ID_OK,
+        false -> rc
+    }
+}
+
+machine flat_subjects_match(
+    actual_carriers: @[u64],
+    a_cbase: u64,
+    actual_origins: @[SubjectOrigin],
+    a_obase: u64,
+    expected_carriers: @[u64],
+    e_base: u64,
+    expected_origins: @[SubjectOrigin],
+    n: u64,
+    i: u64
+) -> bool
+    requires a_cbase <= actual_carriers.length && n <= actual_carriers.length - a_cbase
+    requires a_obase <= actual_origins.length && n <= actual_origins.length - a_obase
+    requires e_base <= expected_carriers.length && n <= expected_carriers.length - e_base
+    requires e_base <= expected_origins.length && n <= expected_origins.length - e_base
+    requires i <= n
+    terminates by n - i
+{
+    transition i < n {
+        true -> {
+            let ao: SubjectOrigin = actual_origins[a_obase + i];
+            let eo: SubjectOrigin = expected_origins[e_base + i];
+            match actual_carriers[a_cbase + i] != expected_carriers[e_base + i] || ao.start != eo.start || ao.end != eo.end {
+                true -> false,
+                false -> flat_subjects_match(actual_carriers, a_cbase, actual_origins, a_obase, expected_carriers, e_base, expected_origins, n, i + 1u64)
+            }
+        },
+        false -> true
+    }
+}
+
+machine verify_rows_against_expected_flat(
+    rows: @[FlatIdentityFormationRow],
+    subject_carriers: @[u64],
+    subject_origins: @[SubjectOrigin],
+    expected_rows: @[FlatExpectedFormationRow],
+    expected_carriers: @[u64],
+    expected_origins: @[SubjectOrigin],
+    signature: @[KernelDeclaration],
+    terms: @[TermNode],
+    prefix: u64,
+    pos: u64
+) -> u64
+    requires rows.length == expected_rows.length
+    requires prefix <= signature.length
+    requires rows.length == signature.length - prefix
+    requires pos <= rows.length
+    terminates by rows.length - pos
+{
+    transition pos < rows.length {
+        true -> {
+            let row: FlatIdentityFormationRow = rows[pos];
+            let trusted: FlatExpectedFormationRow = expected_rows[pos];
+            let s_base: u64 = row.subject_start as u64;
+            let o_base: u64 = row.origin_start as u64;
+            let e_base: u64 = trusted.subject_start as u64;
+            let sc: u64 = row.subject_count as u64;
+            let esc: u64 = trusted.subject_count as u64;
+            match row.declaration != prefix + pos || row.source_owner != trusted.source_owner || row.source_carrier != trusted.source_carrier
+                    || sc != esc {
+                true -> ERR_CARRIER_OR_SUBJECT_MISMATCH,
+                false ->
+                    match s_base <= subject_carriers.length && sc <= subject_carriers.length - s_base && o_base <= subject_origins.length && sc <= subject_origins.length - o_base
+                            && e_base <= expected_carriers.length && sc <= expected_carriers.length - e_base && e_base <= expected_origins.length
+                            && sc <= expected_origins.length - e_base {
+                        false -> ERR_CAPACITY_EXCEEDED,
+                        true ->
+                            match !flat_subjects_match(subject_carriers, s_base, subject_origins, o_base, expected_carriers, e_base, expected_origins, sc, 0u64) {
+                                true -> ERR_CARRIER_OR_SUBJECT_MISMATCH,
+                                false -> {
+                                    let decl: KernelDeclaration = signature[row.declaration];
+                                    match decl.has_body == 0u64 {
+                                        true -> ERR_DECL_ASSUMPTION,
+                                        false -> {
+                                            let tel: TelescopeResult = peel_lambda_pi_telescope_unbounded(terms, decl.body_term, decl.ty_term, sc, 0u64);
+                                            match tel.status != ID_OK {
+                                                true -> tel.status,
+                                                false ->
+                                                    match tel.term_id >= terms.length || tel.ty_id >= terms.length {
+                                                        true -> ERR_TELESCOPE_TYPE_MISMATCH,
+                                                        false -> {
+                                                            let actual_judgment: u64 = decl.level_arity ^ tel.context_hash ^ terms[tel.term_id].structural_hash ^ terms[tel.ty_id].structural_hash;
+                                                            match actual_judgment != trusted.judgment_hash {
+                                                                true -> ERR_JUDGMENT_MISMATCH,
+                                                                false ->
+                                                                    verify_rows_against_expected_flat(
+                                                                        rows,
+                                                                        subject_carriers,
+                                                                        subject_origins,
+                                                                        expected_rows,
+                                                                        expected_carriers,
+                                                                        expected_origins,
+                                                                        signature,
+                                                                        terms,
+                                                                        prefix,
+                                                                        pos + 1u64
+                                                                    )
+                                                            }
+                                                        }
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+            }
+        },
+        false -> ID_OK
+    }
+}
+
+public machine verify_identity_formations_flat(
+    header: @IdentityCatalogHeader,
+    rows: @[FlatIdentityFormationRow],
+    subject_carriers: @[u64],
+    subject_origins: @[SubjectOrigin],
+    signature: @[KernelDeclaration],
+    terms: @[TermNode],
+    expected_signature_hash: u64,
+    expected_rows: @[FlatExpectedFormationRow],
+    expected_carriers: @[u64],
+    expected_origins: @[SubjectOrigin]
+) -> u64 {
+    match rows.length != expected_rows.length {
+        true -> ERR_ROSTER_LEN_MISMATCH,
+        false -> {
+            let rc: u64 = receive_catalog_flat(header, rows, subject_carriers, subject_origins, signature, terms, 1u64);
+            match rc == ID_OK_EMPTY {
+                true -> ID_OK,
+                false ->
+                    match rc != ID_OK {
+                        true -> rc,
+                        false ->
+                            match rows.length == 0u64 {
+                                true -> ID_OK,
+                                false -> {
+                                    let prefix: u64 = rows[0u64].declaration;
+                                    match prefix > signature.length || signature.length - prefix != rows.length {
+                                        true -> ERR_UNASSOCIATED_DECLS,
+                                        false -> {
+                                            let shared_hash: u64 = hash_prefix_signature(signature, prefix, 0u64, 0u64);
+                                            match shared_hash != expected_signature_hash {
+                                                true -> ERR_SHARED_SIGNATURE_MISMATCH,
+                                                false ->
+                                                    verify_rows_against_expected_flat(
+                                                        rows,
+                                                        subject_carriers,
+                                                        subject_origins,
+                                                        expected_rows,
+                                                        expected_carriers,
+                                                        expected_origins,
+                                                        signature,
+                                                        terms,
+                                                        prefix,
+                                                        0u64
+                                                    )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+            }
         }
     }
 }

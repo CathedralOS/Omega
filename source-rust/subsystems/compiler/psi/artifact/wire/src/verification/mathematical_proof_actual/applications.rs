@@ -1,8 +1,27 @@
 use mathematical_kernel::{Budget, Context, Signature, Term, infer_sort, weak_head_normalize};
 use semantic_vocabulary::{MathematicalArgument, ScalarTerm};
-use terminal_psi::{ErasedProofFormal, TerminalModule};
+use terminal_psi::{
+    ErasedProofFormal, TerminalIdentityIndex, TerminalMathematicalCarrier, TerminalModule,
+};
 
 use super::{MathematicalProofActualError as Error, mathematical_carrier_key};
+
+fn find_carrier_by_type_identity(
+    carriers: &[TerminalMathematicalCarrier],
+    sorted: bool,
+    type_identity: TerminalIdentityIndex,
+) -> Option<&TerminalMathematicalCarrier> {
+    if sorted {
+        let pos = carriers.partition_point(|row| row.type_identity < type_identity);
+        carriers
+            .get(pos)
+            .filter(|row| row.type_identity == type_identity)
+    } else {
+        carriers
+            .iter()
+            .find(|row| row.type_identity == type_identity)
+    }
+}
 
 pub(crate) fn prepare(
     module: &TerminalModule,
@@ -24,10 +43,18 @@ pub(crate) fn prepare(
     if decoded.proof_evidence.level_arity != 0 || !decoded.proof_evidence.context.is_empty() {
         return Err(Error::OpenContext);
     }
-    let signature = Signature::from_declarations(decoded.proof_evidence.signature.clone());
-    let context = Context::empty().with_signature(signature.clone());
-    let mut probe = decoded.proof_evidence.clone();
-    let mut result = decoded.proof_evidence.expected;
+    let expected_carriers = expected.types.mathematical_carriers.as_slice();
+    let actual_carriers = module.types.mathematical_carriers.as_slice();
+    let expected_carriers_sorted =
+        expected_carriers.len() > 8 && expected_carriers.is_sorted_by_key(|row| row.type_identity);
+    let actual_carriers_sorted =
+        actual_carriers.len() > 8 && actual_carriers.is_sorted_by_key(|row| row.type_identity);
+    let context = Context::empty().with_signature(Signature::from_declarations(
+        decoded.proof_evidence.signature.clone(),
+    ));
+    let original_term = decoded.proof_evidence.term;
+    let original_expected = decoded.proof_evidence.expected;
+    let mut result = original_expected;
     for argument in arguments {
         let carrier = match argument {
             MathematicalArgument::Formal { position } => {
@@ -45,18 +72,18 @@ pub(crate) fn prepare(
                 if module.identities.text(source.type_identity) != Some(identity) {
                     return Err(Error::SourceCarrierMismatch);
                 }
-                let carrier = expected
-                    .types
-                    .mathematical_carriers
-                    .iter()
-                    .find(|row| row.type_identity == trusted.type_identity)
-                    .ok_or(Error::KernelCarrierMismatch)?;
-                let actual_carrier = module
-                    .types
-                    .mathematical_carriers
-                    .iter()
-                    .find(|row| row.type_identity == source.type_identity)
-                    .ok_or(Error::KernelCarrierMismatch)?;
+                let carrier = find_carrier_by_type_identity(
+                    expected_carriers,
+                    expected_carriers_sorted,
+                    trusted.type_identity,
+                )
+                .ok_or(Error::KernelCarrierMismatch)?;
+                let actual_carrier = find_carrier_by_type_identity(
+                    actual_carriers,
+                    actual_carriers_sorted,
+                    source.type_identity,
+                )
+                .ok_or(Error::KernelCarrierMismatch)?;
                 if actual_carrier.carrier_key != carrier.carrier_key {
                     return Err(Error::KernelCarrierMismatch);
                 }
@@ -83,17 +110,13 @@ pub(crate) fn prepare(
                         return Err(Error::SourceCarrierMismatch);
                     }
                 }
-                let carrier = expected
-                    .types
-                    .mathematical_carriers
+                let carrier = expected_carriers
                     .iter()
                     .find(|row| {
                         expected.identities.text(row.type_identity) == Some(type_identity.as_str())
                     })
                     .ok_or(Error::KernelCarrierMismatch)?;
-                let actual_carrier = module
-                    .types
-                    .mathematical_carriers
+                let actual_carrier = actual_carriers
                     .iter()
                     .find(|row| {
                         module.identities.text(row.type_identity) == Some(type_identity.as_str())
@@ -105,26 +128,73 @@ pub(crate) fn prepare(
                 carrier
             }
         };
-        let function = weak_head_normalize(&mut decoded.arena, &signature, result, budget)
+        let function = weak_head_normalize(&mut decoded.arena, context.signature(), result, budget)
             .map_err(Error::Kernel)?;
         let Term::Pi { domain, codomain } = decoded.arena.get(function) else {
             return Err(Error::KernelCarrierMismatch);
         };
         infer_sort(&mut decoded.arena, &context, domain, budget).map_err(Error::Kernel)?;
-        probe.term = domain;
-        probe.expected = domain;
-        let key = mathematical_carrier_key(&decoded.arena, &probe).map_err(Error::Wire)?;
+        decoded.proof_evidence.term = domain;
+        decoded.proof_evidence.expected = domain;
+        let key = mathematical_carrier_key(&decoded.arena, &decoded.proof_evidence)
+            .map_err(Error::Wire)?;
         if key != carrier.carrier_key {
             return Err(Error::KernelCarrierMismatch);
         }
         result = codomain;
     }
     infer_sort(&mut decoded.arena, &context, result, budget).map_err(Error::Kernel)?;
-    probe.term = result;
-    probe.expected = result;
-    let key = mathematical_carrier_key(&decoded.arena, &probe).map_err(Error::Wire)?;
+    decoded.proof_evidence.term = result;
+    decoded.proof_evidence.expected = result;
+    let key =
+        mathematical_carrier_key(&decoded.arena, &decoded.proof_evidence).map_err(Error::Wire)?;
     if key != expected_result_key {
         return Err(Error::KernelCarrierMismatch);
     }
+    decoded.proof_evidence.term = original_term;
+    decoded.proof_evidence.expected = original_expected;
     Ok(decoded)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::find_carrier_by_type_identity;
+    use terminal_psi::{TerminalIdentityIndex, TerminalMathematicalCarrier};
+
+    #[test]
+    fn carrier_lookup_handles_sorted_duplicates_and_unsorted_fallback() {
+        let mut carriers: Vec<TerminalMathematicalCarrier> = (0..12u32)
+            .map(|index| TerminalMathematicalCarrier {
+                type_identity: TerminalIdentityIndex(index * 2 + 10),
+                carrier_key: vec![index as u8],
+            })
+            .collect();
+        assert_eq!(
+            find_carrier_by_type_identity(&carriers, true, TerminalIdentityIndex(10))
+                .map(|row| row.carrier_key.as_slice()),
+            Some(&[0u8][..])
+        );
+        assert_eq!(
+            find_carrier_by_type_identity(&carriers, true, TerminalIdentityIndex(32))
+                .map(|row| row.carrier_key.as_slice()),
+            Some(&[11u8][..])
+        );
+        assert!(
+            find_carrier_by_type_identity(&carriers, true, TerminalIdentityIndex(11)).is_none()
+        );
+
+        carriers[4].type_identity = carriers[3].type_identity;
+        assert_eq!(
+            find_carrier_by_type_identity(&carriers, true, carriers[3].type_identity)
+                .map(|row| row.carrier_key.as_slice()),
+            Some(&[3u8][..])
+        );
+
+        carriers.swap(0, 11);
+        assert_eq!(
+            find_carrier_by_type_identity(&carriers, false, TerminalIdentityIndex(10))
+                .map(|row| row.carrier_key.as_slice()),
+            Some(&[0u8][..])
+        );
+    }
 }
