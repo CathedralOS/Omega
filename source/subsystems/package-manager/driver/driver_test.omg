@@ -3380,3 +3380,189 @@ public machine test_transaction_driver_unbounded_with_slices()
     );
     require_condition(short_receipts.error_code == |tx_driver|::TX_ERR_COMPLETION_RECEIPT && short_receipts.journal_written == 0u64);
 }
+
+machine fill_24_pin_and_locked_tables_loop(
+    accepted_pkgs: @mutable [u64],
+    git_entries: @mutable [|git_pins|::AcceptedGitEntry],
+    pkg_entries: @mutable [|workspace_acceptance|::PackageEntry],
+    locked_pkgs: @mutable [|accepted_admission|::LockedPackageRow],
+    locked_edges: @mutable [|accepted_admission|::LockedEdgeRow],
+    idx: u64
+)
+    requires accepted_pkgs.length == 24u64 && git_entries.length == 24u64 && pkg_entries.length == 24u64
+    requires locked_pkgs.length == 24u64 && locked_edges.length == 48u64 && idx <= 24u64
+    terminates by 24u64 - idx
+{
+    transition idx >= 24u64 {
+        true -> {},
+        false -> {
+            let key: u64 = 100u64 + idx;
+            accepted_pkgs[idx] = key;
+            git_entries[idx] = |git_pins|::AcceptedGitEntry {
+                is_git_request: true,
+                locator_id: 1u64,
+                revision_id: 2u64,
+                resolution_is_git: true,
+                commit_id: 777u64,
+                tree_id: 888u64
+            };
+            pkg_entries[idx] = |workspace_acceptance|::PackageEntry {
+                key: key,
+                resolution: 1000u64 + idx,
+                dep_projection: 2000u64 + idx,
+                navigation: 3000u64 + idx,
+                compiler_id: 55u64
+            };
+            locked_pkgs[idx] = |accepted_admission|::LockedPackageRow {
+                key_id: key,
+                lineage: 5000u64 + idx,
+                resolution_id: 1000u64 + idx,
+                nav_id: 3000u64 + idx,
+                projection_hash: 2000u64 + idx
+            };
+            let edge_base: u64 = idx * 2u64;
+            locked_edges[edge_base] = |accepted_admission|::LockedEdgeRow {
+                requester_key: key,
+                purpose: |accepted_admission|::PURPOSE_PRODUCT,
+                ordinal: 0u64,
+                request_hash: 9000u64 + idx
+            };
+            locked_edges[edge_base + 1u64] = |accepted_admission|::LockedEdgeRow {
+                requester_key: key,
+                purpose: |accepted_admission|::PURPOSE_PRODUCT,
+                ordinal: 1u64,
+                request_hash: 9500u64 + idx
+            };
+            fill_24_pin_and_locked_tables_loop(accepted_pkgs, git_entries, pkg_entries, locked_pkgs, locked_edges, idx + 1u64)
+        }
+    }
+}
+
+machine fill_24_capture_paths_loop(
+    pool: @mutable [u8],
+    spans: @mutable [|acq_selection|::PathSpan],
+    idx: u64
+)
+    requires pool.length >= 120u64 && spans.length == 24u64 && idx <= 24u64
+    terminates by 24u64 - idx
+{
+    transition idx >= 24u64 {
+        true -> {},
+        false -> {
+            let start: u64 = idx * 5u64;
+            pool[start] = 112u8; // 'p'
+            pool[start + 1u64] = (97u64 + idx) as u8; // 'a'..'x'
+            pool[start + 2u64] = 47u8; // '/'
+            pool[start + 3u64] = 102u8; // 'f'
+            pool[start + 4u64] = 49u8; // '1'
+            spans[idx] = |acq_selection|::PathSpan { start: start, len: 5u64 };
+            fill_24_capture_paths_loop(pool, spans, idx + 1u64)
+        }
+    }
+}
+
+public machine test_unbounded_slice_source_policy_24()
+    satisfies PackageManagerDriverTests::run
+    crashes? Trap
+{
+    // 1. >64-byte GitHub/GitLab locators normalized end-to-end via zero-copy slice parser (positive + negative twins).
+    let long_gh: @[u8] = "https://github.com/cathedral-operating-system-org/omega-compiler-monorepo-package.git";
+    let gh_sum: |source_policy|::GitLocatorPolicySummary = |pm_driver|::validate_git_source_locator(long_gh);
+    require_condition(gh_sum.status == |source_policy|::GIT_LOCATOR_OK && gh_sum.lineage_kind == |git_identity|::LINEAGE_GITHUB);
+    require_condition(gh_sum.allows_https && !gh_sum.allows_insecure_protocols);
+
+    let long_bad_port: @[u8] = "https://github.com:443/cathedral-operating-system-org/omega-compiler-monorepo-pkg.git";
+    require_condition(|pm_driver|::validate_git_source_locator(long_bad_port).status == |source_policy|::GIT_LOCATOR_PORT_FORBIDDEN);
+
+    let long_bad_user: @[u8] = "ssh://bob@gitlab.com/cathedral-operating-system-org/omega-compiler-monorepo-pkg.git";
+    require_condition(|pm_driver|::validate_git_source_locator(long_bad_user).status == |source_policy|::GIT_LOCATOR_UNEXPECTED_SSH_USER);
+
+    // 2. 24-entry pin policy + >64-byte revision (>16/64 legacy caps) + 24-pkg / 48-edge locked source admission (>4/16/32 caps).
+    mutable accepted_pkgs: [u64; 24];
+    mutable git_entries: [|git_pins|::AcceptedGitEntry; 24];
+    mutable pkg_entries: [|workspace_acceptance|::PackageEntry; 24];
+    mutable locked_pkgs: [|accepted_admission|::LockedPackageRow; 24];
+    mutable locked_edges: [|accepted_admission|::LockedEdgeRow; 48];
+    fill_24_pin_and_locked_tables_loop(
+        @mutable accepted_pkgs[..],
+        @mutable git_entries[..],
+        @mutable pkg_entries[..],
+        @mutable locked_pkgs[..],
+        @mutable locked_edges[..],
+        0u64
+    );
+
+    let long_rev: @[u8] = "releases/2026/cathedral/omega-package-manager-unbounded-slice-verification-v1.2.3";
+    let req_upd: [u64; 1] = [123u64];
+    let empty_u64: [u64; 1] = [0u64];
+    let wide_pin: |source_policy|::GitRevisionAndPinSummary = |pm_driver|::validate_git_revision_and_pin_policy_slice(
+        long_rev,
+        128u64,
+        @accepted_pkgs[..],
+        24u64,
+        @req_upd[..],
+        1u64,
+        true,
+        true,
+        |git_pins|::ACQ_PIN_DEFAULT,
+        @empty_u64[0u64..0u64],
+        0u64,
+        @git_entries[..],
+        24u64,
+        50u64,
+        1u64,
+        2u64,
+        false,
+        0u64
+    );
+    require_condition(wide_pin.revision_status == |git_policy|::REV_OK);
+    require_condition(wide_pin.update_validation_status == |git_pins|::UPD_OK);
+    require_condition(wide_pin.pin_outcome.status == |git_pins|::PIN_RES_EXACT_PINNED && wide_pin.pin_outcome.commit_id == 777u64);
+
+    // 3. 24 disjoint capture paths + 11-segment (>8) and >64-byte workspace member path.
+    mutable cap_pool: [u8; 120] = zero_value::<[u8; 120]>();
+    mutable cap_spans: [|acq_selection|::PathSpan; 24];
+    fill_24_capture_paths_loop(@mutable cap_pool[..], @mutable cap_spans[..], 0u64);
+    mutable entries_scratch: [|acq_selection|::CaptureEntry; 24];
+    mutable segs_scratch: [|workspace_acceptance|::PathSegment; 16];
+    let wide_paths: |source_policy|::CapturePathsValidationSummary = |pm_driver|::validate_capture_and_workspace_member_paths_slice(
+        @cap_pool[..],
+        @cap_spans[..],
+        true,
+        "workspace/subsystems/package-manager/driver/host",
+        "../a/b/c/d/e/f/long-workspace-member-package-name-beyond-sixty-four-bytes",
+        @mutable entries_scratch[..],
+        @mutable segs_scratch[..]
+    );
+    require_condition(wide_paths.valid && wide_paths.registered_count == 24u64 && wide_paths.member_segment_count == 11u64);
+
+    // 4. 24 current/accepted packages + 24 locked packages + 48 sorted locked edges (>4/16/32 legacy caps).
+    let wide_locked: |source_policy|::LockedSourceAdmissionSummary = |pm_driver|::verify_locked_source_and_acceptance_slice(
+        true,
+        true,
+        true,
+        @pkg_entries[..],
+        24u64,
+        @pkg_entries[..],
+        24u64,
+        55u64,
+        @locked_pkgs[..],
+        24u64,
+        @locked_edges[..],
+        48u64,
+        999u64,
+        123u64,
+        1023u64,
+        3023u64,
+        2023u64,
+        |accepted_admission|::PURPOSE_PRODUCT,
+        1u64,
+        9523u64,
+        5023u64,
+        3023u64,
+        1023u64
+    );
+    require_condition(wide_locked.acceptance_status == |workspace_acceptance|::ACCEPT_OK && wide_locked.aligned_hits == 24u64);
+    require_condition(wide_locked.request_admission_status == |accepted_admission|::ADM_OK);
+    require_condition(wide_locked.build_activation_status == |accepted_admission|::ADM_OK);
+}
