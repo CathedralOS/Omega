@@ -1245,7 +1245,7 @@ fn solve_roots(analysis: &SlotAnalysis) -> Vec<Lattice> {
         let is_propagatable = |slot_index: usize, state: &[Lattice]| -> bool {
             !is_anchor[slot_index]
                 && state[slot_index] != Lattice::Bottom
-                && !matches!(state[slot_index], Lattice::Single(Root::Invariant(_)))
+                && !matches!(pass1[slot_index], Lattice::Single(Root::Invariant(_)))
         };
         for src_slot in 0..n {
             if pass2[src_slot] == Lattice::Top {
@@ -4014,5 +4014,58 @@ mod tests {
             }),
             None
         );
+    }
+
+    #[test]
+    fn solve_roots_does_not_freeze_non_invariant_join_on_transient_invariant() {
+        let make_slot = |raw: u64, has_opaque_edge: bool| SlotInfo {
+            slot_id: LocalStorageSlotId::InvocationResult {
+                edge: semantic_vocabulary::EdgeId::new(raw).unwrap(),
+            },
+            block_idx: raw as u32,
+            byte_size: 16,
+            alignment: 8,
+            structural_type: StructuralTypeId::new(1).unwrap(),
+            access: StructuralAccess::Owned,
+            kind: SlotKind::WholeValue,
+            unwritten: true,
+            has_case_dispatch: false,
+            address_promotable: false,
+            has_opaque_edge,
+        };
+        // Slot 0: Pass-1 invariant Register(77).
+        // Slot 1: Anchor (opaque edge).
+        // Slot 2: Propagates Anchor(1) from Slot 1 (starts Top in Pass 2).
+        // Slot 3: Join of Slot 0 (Invariant(77)) and Slot 2 (Top -> Anchor(1)).
+        // When Slot 3 pops before Slot 2, it transiently evaluates to Invariant(77)
+        // and MUST still be re-enqueued and lowered to Bottom once Slot 2 settles.
+        let analysis = SlotAnalysis {
+            entry_idx: 0,
+            entry_has_preds: false,
+            slots: vec![
+                make_slot(1, false),
+                make_slot(2, true),
+                make_slot(3, false),
+                make_slot(4, false),
+            ],
+            incoming_offsets: vec![0, 1, 2, 3, 5],
+            incoming_edges: vec![
+                EdgeSource::Invariant(InvariantSource::Register(VirtualRegisterId(77))),
+                EdgeSource::Opaque,
+                EdgeSource::BlockSlot(1),
+                EdgeSource::BlockSlot(0),
+                EdgeSource::BlockSlot(2),
+            ],
+        };
+        let solved = solve_roots(&analysis);
+        assert_eq!(
+            solved[0],
+            Lattice::Single(Root::Invariant(InvariantSource::Register(
+                VirtualRegisterId(77)
+            )))
+        );
+        assert_eq!(solved[1], Lattice::Single(Root::AnchorSlot(1)));
+        assert_eq!(solved[2], Lattice::Single(Root::AnchorSlot(1)));
+        assert_eq!(solved[3], Lattice::Bottom);
     }
 }

@@ -22,6 +22,9 @@ public const EDGE_BLOCK_SLOT: u8 = 0u8;
 public const EDGE_INVARIANT: u8 = 1u8;
 public const EDGE_OPAQUE: u8 = 2u8;
 
+public const MAX_SHARED_PARAM_SLOTS: u64 = 1048576u64;
+public const MAX_SHARED_PARAM_EDGES: u64 = 16777216u64;
+
 public data RootLatticeValue [copy] {
     tag: u8;
     root_id: u32;
@@ -126,7 +129,7 @@ public machine solve_two_tier_roots(
     pass2_out: @mutable [RootLatticeValue],
     is_anchor: @mutable [bool]
 )
-    requires slots.length <= 1024u64
+    requires slots.length <= MAX_SHARED_PARAM_SLOTS
     requires pass1_out.length == slots.length
     requires pass2_out.length == slots.length
     requires is_anchor.length == slots.length
@@ -139,7 +142,7 @@ public machine solve_two_tier_roots(
     };
     let pass2_needs_loop: bool = init_pass2(slots, edge_pool, @pass1_out[..], pass2_out, is_anchor, 0u64, false, false, false);
     match pass2_needs_loop {
-        true -> run_pass2(slots, edge_pool, @is_anchor[..], pass2_out, slot_count + 1u64),
+        true -> run_pass2(slots, edge_pool, @pass1_out[..], @is_anchor[..], pass2_out, slot_count + 1u64),
         false -> {}
     };
 
@@ -328,7 +331,7 @@ public machine solve_two_tier_roots(
         has_bottom: bool,
         has_propagatable: bool
     ) -> bool
-        requires slots.length <= 1024u64
+        requires slots.length <= MAX_SHARED_PARAM_SLOTS
         requires pass1_in.length == slots.length
         requires pass2_out.length == slots.length
         requires is_anchor.length == slots.length
@@ -438,11 +441,13 @@ public machine solve_two_tier_roots(
     machine sweep_pass2(
         slots: @[SlotDescriptor],
         edge_pool: @[SlotEdge],
+        pass1_in: @[RootLatticeValue],
         is_anchor: @[bool],
         pass2_out: @mutable [RootLatticeValue],
         slot_index: u64,
         any_changed: bool
     ) -> bool
+        requires pass1_in.length == slots.length
         requires is_anchor.length == slots.length
         requires pass2_out.length == slots.length
         requires slot_index <= slots.length
@@ -453,8 +458,8 @@ public machine solve_two_tier_roots(
             true -> {
                 let current_val: RootLatticeValue = pass2_out[slot_index];
                 let anchored: bool = is_anchor[slot_index];
-                match anchored || current_val.tag == LATTICE_BOTTOM || current_val.tag == LATTICE_INVARIANT {
-                    true -> sweep_pass2(slots, edge_pool, is_anchor, pass2_out, slot_index + 1u64, any_changed),
+                match anchored || current_val.tag == LATTICE_BOTTOM || pass1_in[slot_index].tag == LATTICE_INVARIANT {
+                    true -> sweep_pass2(slots, edge_pool, pass1_in, is_anchor, pass2_out, slot_index + 1u64, any_changed),
                     false -> {
                         let slot_info: SlotDescriptor = slots[slot_index];
                         let start_pos: u64 = slot_info.edge_start as u64;
@@ -462,7 +467,7 @@ public machine solve_two_tier_roots(
                         let next_val: RootLatticeValue = eval_pass2_slot(edge_pool, @pass2_out[..], slot_index, start_pos, count_len);
                         let slot_changed: bool = next_val.tag != current_val.tag || next_val.root_id != current_val.root_id;
                         pass2_out[slot_index] = next_val;
-                        sweep_pass2(slots, edge_pool, is_anchor, pass2_out, slot_index + 1u64, any_changed || slot_changed)
+                        sweep_pass2(slots, edge_pool, pass1_in, is_anchor, pass2_out, slot_index + 1u64, any_changed || slot_changed)
                     }
                 }
             }
@@ -472,10 +477,12 @@ public machine solve_two_tier_roots(
     machine run_pass2(
         slots: @[SlotDescriptor],
         edge_pool: @[SlotEdge],
+        pass1_in: @[RootLatticeValue],
         is_anchor: @[bool],
         pass2_out: @mutable [RootLatticeValue],
         remaining_rounds: u64
     )
+        requires pass1_in.length == slots.length
         requires is_anchor.length == slots.length
         requires pass2_out.length == slots.length
         terminates by remaining_rounds
@@ -483,10 +490,10 @@ public machine solve_two_tier_roots(
         transition remaining_rounds > 0u64 {
             false -> {},
             true -> {
-                let changed: bool = sweep_pass2(slots, edge_pool, is_anchor, pass2_out, 0u64, false);
+                let changed: bool = sweep_pass2(slots, edge_pool, pass1_in, is_anchor, pass2_out, 0u64, false);
                 match changed {
                     false -> {},
-                    true -> run_pass2(slots, edge_pool, is_anchor, pass2_out, remaining_rounds - 1u64)
+                    true -> run_pass2(slots, edge_pool, pass1_in, is_anchor, pass2_out, remaining_rounds - 1u64)
                 }
             }
         }
@@ -1900,8 +1907,8 @@ public machine solve_two_tier_roots_worklist(
     worklist: @mutable [u64],
     in_worklist: @mutable [bool]
 )
-    requires slots.length <= 1024u64
-    requires edge_pool.length <= 16384u64
+    requires slots.length <= MAX_SHARED_PARAM_SLOTS
+    requires edge_pool.length <= MAX_SHARED_PARAM_EDGES
     requires pass1_out.length == slots.length
     requires pass2_out.length == slots.length
     requires is_anchor.length == slots.length
@@ -1947,6 +1954,7 @@ public machine solve_two_tier_roots_worklist(
         true -> {
             clear_in_worklist(in_worklist, 0u64);
             let p2_seed_len: u64 = seed_pass2_worklist(
+                @pass1_out[..],
                 @pass2_out[..],
                 @is_anchor[..],
                 @consumer_offsets[..],
@@ -1962,6 +1970,7 @@ public machine solve_two_tier_roots_worklist(
                     drain_pass2(
                         slots,
                         edge_pool,
+                        @pass1_out[..],
                         @is_anchor[..],
                         pass2_out,
                         @consumer_offsets[..],
@@ -2019,7 +2028,7 @@ public machine solve_two_tier_roots_worklist(
         edge_index: u64,
         edge_end: u64
     )
-        requires counts.length <= 1024u64
+        requires counts.length <= MAX_SHARED_PARAM_SLOTS
         requires edge_index <= edge_end && edge_end <= edge_pool.length
         terminates by edge_end - edge_index
     {
@@ -2031,7 +2040,7 @@ public machine solve_two_tier_roots_worklist(
                 transition edge.kind == EDGE_BLOCK_SLOT && src_slot != dst_slot && src_slot < counts.length {
                     true -> {
                         let existing_count: u64 = counts[src_slot];
-                        transition existing_count < 16384u64 {
+                        transition existing_count < MAX_SHARED_PARAM_EDGES {
                             true -> {
                                 counts[src_slot] = existing_count + 1u64;
                                 count_edges_for_slot(edge_pool, dst_slot, counts, edge_index + 1u64, edge_end)
@@ -2051,7 +2060,7 @@ public machine solve_two_tier_roots_worklist(
         counts: @mutable [u64],
         dst_slot: u64
     )
-        requires slots.length <= 1024u64 && counts.length == slots.length
+        requires slots.length <= MAX_SHARED_PARAM_SLOTS && counts.length == slots.length
         requires dst_slot <= slots.length
         terminates by slots.length - dst_slot
     {
@@ -2077,7 +2086,7 @@ public machine solve_two_tier_roots_worklist(
         offsets: @mutable [u64],
         slot_index: u64
     )
-        requires counts.length <= 1024u64 && offsets.length == counts.length + 1u64
+        requires counts.length <= MAX_SHARED_PARAM_SLOTS && offsets.length == counts.length + 1u64
         requires slot_index <= counts.length
         terminates by counts.length - slot_index
     {
@@ -2105,7 +2114,7 @@ public machine solve_two_tier_roots_worklist(
         cursors: @mutable [u64],
         slot_index: u64
     )
-        requires cursors.length <= 1024u64 && offsets.length == cursors.length + 1u64
+        requires cursors.length <= MAX_SHARED_PARAM_SLOTS && offsets.length == cursors.length + 1u64
         requires slot_index <= cursors.length
         terminates by cursors.length - slot_index
     {
@@ -2159,7 +2168,7 @@ public machine solve_two_tier_roots_worklist(
         targets: @mutable [u64],
         dst_slot: u64
     )
-        requires slots.length <= 1024u64 && cursors.length == slots.length
+        requires slots.length <= MAX_SHARED_PARAM_SLOTS && cursors.length == slots.length
         requires dst_slot <= slots.length
         terminates by slots.length - dst_slot
     {
@@ -2294,7 +2303,7 @@ public machine solve_two_tier_roots_worklist(
         slot_index: u64,
         tail: u64
     ) -> u64
-        requires slots.length <= 1024u64 && pass1_state.length == slots.length
+        requires slots.length <= MAX_SHARED_PARAM_SLOTS && pass1_state.length == slots.length
         requires offsets.length == slots.length + 1u64 && in_worklist.length == slots.length
         requires slot_index <= slots.length && tail <= worklist.length
         terminates by slots.length - slot_index
@@ -2391,7 +2400,7 @@ public machine solve_two_tier_roots_worklist(
         tail: u64,
         budget: u64
     )
-        requires slots.length <= 1024u64 && pass1_out.length == slots.length
+        requires slots.length <= MAX_SHARED_PARAM_SLOTS && pass1_out.length == slots.length
         requires offsets.length == slots.length + 1u64 && in_worklist.length == slots.length
         requires head <= tail && tail <= worklist.length
         terminates by budget
@@ -2462,7 +2471,7 @@ public machine solve_two_tier_roots_worklist(
         has_anchor: bool,
         has_propagatable: bool
     ) -> bool
-        requires slots.length <= 1024u64 && pass1_in.length == slots.length
+        requires slots.length <= MAX_SHARED_PARAM_SLOTS && pass1_in.length == slots.length
         requires pass2_out.length == slots.length && is_anchor.length == slots.length
         requires slot_index <= slots.length
         terminates by slots.length - slot_index
@@ -2513,6 +2522,7 @@ public machine solve_two_tier_roots_worklist(
     }
 
     machine enqueue_pass2_consumers(
+        pass1_in: @[RootLatticeValue],
         pass2_state: @[RootLatticeValue],
         is_anchor: @[bool],
         targets: @[u64],
@@ -2522,7 +2532,7 @@ public machine solve_two_tier_roots_worklist(
         in_worklist: @mutable [bool],
         tail: u64
     ) -> u64
-        requires pass2_state.length == is_anchor.length && pass2_state.length == in_worklist.length
+        requires pass1_in.length == pass2_state.length && pass2_state.length == is_anchor.length && pass2_state.length == in_worklist.length
         requires cursor <= end_pos && end_pos <= targets.length
         requires tail <= worklist.length
         terminates by end_pos - cursor
@@ -2531,20 +2541,21 @@ public machine solve_two_tier_roots_worklist(
             false -> tail,
             true -> {
                 let dst_slot: u64 = targets[cursor];
-                transition dst_slot < pass2_state.length && !is_anchor[dst_slot] && pass2_state[dst_slot].tag != LATTICE_BOTTOM && pass2_state[dst_slot].tag != LATTICE_INVARIANT
+                transition dst_slot < pass2_state.length && !is_anchor[dst_slot] && pass2_state[dst_slot].tag != LATTICE_BOTTOM && pass1_in[dst_slot].tag != LATTICE_INVARIANT
                         && !in_worklist[dst_slot] && tail < worklist.length {
                     true -> {
                         in_worklist[dst_slot] = true;
                         worklist[tail] = dst_slot;
-                        enqueue_pass2_consumers(pass2_state, is_anchor, targets, cursor + 1u64, end_pos, worklist, in_worklist, tail + 1u64)
+                        enqueue_pass2_consumers(pass1_in, pass2_state, is_anchor, targets, cursor + 1u64, end_pos, worklist, in_worklist, tail + 1u64)
                     },
-                    false -> enqueue_pass2_consumers(pass2_state, is_anchor, targets, cursor + 1u64, end_pos, worklist, in_worklist, tail)
+                    false -> enqueue_pass2_consumers(pass1_in, pass2_state, is_anchor, targets, cursor + 1u64, end_pos, worklist, in_worklist, tail)
                 }
             }
         }
     }
 
     machine seed_pass2_worklist(
+        pass1_in: @[RootLatticeValue],
         pass2_state: @[RootLatticeValue],
         is_anchor: @[bool],
         offsets: @[u64],
@@ -2554,7 +2565,7 @@ public machine solve_two_tier_roots_worklist(
         src_slot: u64,
         tail: u64
     ) -> u64
-        requires pass2_state.length <= 1024u64 && is_anchor.length == pass2_state.length
+        requires pass1_in.length == pass2_state.length && pass2_state.length <= MAX_SHARED_PARAM_SLOTS && is_anchor.length == pass2_state.length
         requires offsets.length == pass2_state.length + 1u64 && in_worklist.length == pass2_state.length
         requires src_slot <= pass2_state.length && tail <= worklist.length
         terminates by pass2_state.length - src_slot
@@ -2563,16 +2574,16 @@ public machine solve_two_tier_roots_worklist(
             false -> tail,
             true -> {
                 match pass2_state[src_slot].tag == LATTICE_TOP {
-                    true -> seed_pass2_worklist(pass2_state, is_anchor, offsets, targets, worklist, in_worklist, src_slot + 1u64, tail),
+                    true -> seed_pass2_worklist(pass1_in, pass2_state, is_anchor, offsets, targets, worklist, in_worklist, src_slot + 1u64, tail),
                     false -> {
                         let start_off: u64 = offsets[src_slot];
                         let end_off: u64 = offsets[src_slot + 1u64];
                         let next_tail: u64 = match start_off <= end_off && end_off <= targets.length {
-                            true -> enqueue_pass2_consumers(pass2_state, is_anchor, targets, start_off, end_off, worklist, in_worklist, tail),
+                            true -> enqueue_pass2_consumers(pass1_in, pass2_state, is_anchor, targets, start_off, end_off, worklist, in_worklist, tail),
                             false -> tail
                         };
                         transition next_tail <= worklist.length {
-                            true -> seed_pass2_worklist(pass2_state, is_anchor, offsets, targets, worklist, in_worklist, src_slot + 1u64, next_tail),
+                            true -> seed_pass2_worklist(pass1_in, pass2_state, is_anchor, offsets, targets, worklist, in_worklist, src_slot + 1u64, next_tail),
                             false -> tail
                         }
                     }
@@ -2622,6 +2633,7 @@ public machine solve_two_tier_roots_worklist(
     machine drain_pass2(
         slots: @[SlotDescriptor],
         edge_pool: @[SlotEdge],
+        pass1_in: @[RootLatticeValue],
         is_anchor: @[bool],
         pass2_out: @mutable [RootLatticeValue],
         offsets: @[u64],
@@ -2632,7 +2644,10 @@ public machine solve_two_tier_roots_worklist(
         tail: u64,
         budget: u64
     )
-        requires slots.length <= 1024u64 && is_anchor.length == slots.length && pass2_out.length == slots.length
+        requires slots.length <= MAX_SHARED_PARAM_SLOTS
+            && pass1_in.length == slots.length
+            && is_anchor.length == slots.length
+            && pass2_out.length == slots.length
         requires offsets.length == slots.length + 1u64 && in_worklist.length == slots.length
         requires head <= tail && tail <= worklist.length
         terminates by budget
@@ -2643,12 +2658,27 @@ public machine solve_two_tier_roots_worklist(
                 let slot_index: u64 = worklist[head];
                 let next_head: u64 = head + 1u64;
                 transition slot_index < slots.length {
-                    false -> drain_pass2(slots, edge_pool, is_anchor, pass2_out, offsets, targets, worklist, in_worklist, next_head, tail, budget - 1u64),
+                    false ->
+                        drain_pass2(slots, edge_pool, pass1_in, is_anchor, pass2_out, offsets, targets, worklist, in_worklist, next_head, tail, budget - 1u64),
                     true -> {
                         in_worklist[slot_index] = false;
                         let current_val: RootLatticeValue = pass2_out[slot_index];
-                        match is_anchor[slot_index] || current_val.tag == LATTICE_BOTTOM || current_val.tag == LATTICE_INVARIANT {
-                            true -> drain_pass2(slots, edge_pool, is_anchor, pass2_out, offsets, targets, worklist, in_worklist, next_head, tail, budget - 1u64),
+                        match is_anchor[slot_index] || current_val.tag == LATTICE_BOTTOM || pass1_in[slot_index].tag == LATTICE_INVARIANT {
+                            true ->
+                                drain_pass2(
+                                    slots,
+                                    edge_pool,
+                                    pass1_in,
+                                    is_anchor,
+                                    pass2_out,
+                                    offsets,
+                                    targets,
+                                    worklist,
+                                    in_worklist,
+                                    next_head,
+                                    tail,
+                                    budget - 1u64
+                                ),
                             false -> {
                                 let desc: SlotDescriptor = slots[slot_index];
                                 let start_pos: u64 = desc.edge_start as u64;
@@ -2662,6 +2692,7 @@ public machine solve_two_tier_roots_worklist(
                                         drain_pass2(
                                             slots,
                                             edge_pool,
+                                            pass1_in,
                                             is_anchor,
                                             pass2_out,
                                             offsets,
@@ -2677,7 +2708,18 @@ public machine solve_two_tier_roots_worklist(
                                         let start_off: u64 = offsets[slot_index];
                                         let end_off: u64 = offsets[slot_index + 1u64];
                                         let next_tail: u64 = match start_off <= end_off && end_off <= targets.length {
-                                            true -> enqueue_pass2_consumers(@pass2_out[..], is_anchor, targets, start_off, end_off, worklist, in_worklist, tail),
+                                            true ->
+                                                enqueue_pass2_consumers(
+                                                    pass1_in,
+                                                    @pass2_out[..],
+                                                    is_anchor,
+                                                    targets,
+                                                    start_off,
+                                                    end_off,
+                                                    worklist,
+                                                    in_worklist,
+                                                    tail
+                                                ),
                                             false -> tail
                                         };
                                         transition next_head <= next_tail && next_tail <= worklist.length {
@@ -2685,6 +2727,7 @@ public machine solve_two_tier_roots_worklist(
                                                 drain_pass2(
                                                     slots,
                                                     edge_pool,
+                                                    pass1_in,
                                                     is_anchor,
                                                     pass2_out,
                                                     offsets,
