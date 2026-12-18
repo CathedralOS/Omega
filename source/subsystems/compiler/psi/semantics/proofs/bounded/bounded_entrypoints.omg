@@ -34,6 +34,70 @@ public machine pa_decide_wrapping_equality(
     |wft|::decide_wrapping_equality(nodes, left, right, bits)
 }
 
+public machine pa_decide_wrapping_equality_into(
+    nodes: @[|wft|::WrapRingNode],
+    left: u16,
+    right: u16,
+    bits: u16,
+    table: @mutable [|wft|::ModPoly4]
+) -> bool {
+    |wft|::decide_wrapping_equality_into(nodes, left, right, bits, table)
+}
+
+public machine pa_check_float_meaning_congruence_into(
+    init_nodes: @[|fmd|::FloatMeaningNode],
+    premises: @[|fmd|::FloatMeaningEq],
+    goal: |fmd|::FloatMeaningEq,
+    nodes: @mutable [|fmd|::FloatMeaningNode],
+    parent: @mutable [u16],
+    sz: @mutable [u16],
+    repr: @mutable [bool]
+) -> u8 {
+    |fmd|::check_float_meaning_congruence_into(init_nodes, premises, goal, nodes, parent, sz, repr)
+}
+
+public machine pa_evaluate_value_equality_substitution_into(
+    nodes: @[|fmd|::SubTermNode],
+    defs: @[|fmd|::ValueDefEq],
+    root: u16,
+    budget: u32,
+    def_rhs: @mutable [u16],
+    state: @mutable [u8],
+    closed: @mutable [bool],
+    vals: @mutable [i64],
+    stk_node: @mutable [u16],
+    stk_leave: @mutable [bool]
+) -> |fmd|::DenoteEvalResult {
+    |fmd|::evaluate_value_equality_substitution_into(nodes, defs, root, budget, def_rhs, state, closed, vals, stk_node, stk_leave)
+}
+
+public machine pa_decide_bitwise_relation_into(
+    rel: u8,
+    width: u16,
+    signed: bool,
+    num_atoms: u8,
+    tape: @[|kdr|::BitwiseOp],
+    left_slot: u8,
+    right_slot: u8,
+    values: @mutable [u64]
+) -> u8 {
+    |kdr|::decide_bitwise_relation_into(rel, width, signed, num_atoms, tape, left_slot, right_slot, values)
+}
+
+public machine pa_decide_additive_dfa_into(
+    width: u16,
+    signed: bool,
+    num_atoms: u8,
+    state_bits: u8,
+    terms: @[|kdr|::AdditiveOp],
+    cmps: @[|kdr|::AdditiveCmp],
+    required_mask: u16,
+    goal_bit: u16,
+    vals: @mutable [bool]
+) -> u8 {
+    |kdr|::decide_additive_dfa_into(width, signed, num_atoms, state_bits, terms, cmps, required_mask, goal_bit, vals)
+}
+
 public machine pa_is_finite_nonzero_f32(
     bits: u32
 ) -> bool {
