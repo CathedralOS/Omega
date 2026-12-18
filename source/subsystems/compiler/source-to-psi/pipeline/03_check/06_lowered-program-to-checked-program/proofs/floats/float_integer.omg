@@ -44,42 +44,35 @@ machine row_precedes(
 machine sift_down_key_rows(
     rows: @mutable [FloatIntKeyRow],
     heap_length: u64,
-    root_index: u64,
-    steps_remaining: u64
+    root_index: u64
 )
     requires heap_length <= rows.length
     requires root_index < heap_length
-    terminates by steps_remaining
+    terminates by heap_length - root_index
 {
-    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+    let remaining_after_root: u64 = (heap_length - root_index) - 1u64;
+    transition root_index < remaining_after_root {
         false -> {},
         true -> {
-            let left_child: u64 = root_index * 2u64 + 1u64;
-            match left_child < heap_length && left_child < rows.length {
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = heap_length - tail_count;
+            let largest_child: u64 = match tail_count > 1u64 {
+                true -> {
+                    let right_child: u64 = heap_length - (tail_count - 1u64);
+                    match row_precedes(rows[left_child], rows[right_child]) {
+                        true -> right_child,
+                        false -> left_child
+                    }
+                },
+                false -> left_child
+            };
+            transition heap_length - largest_child < heap_length - root_index && row_precedes(rows[root_index], rows[largest_child]) {
                 false -> {},
                 true -> {
-                    let right_child: u64 = left_child + 1u64;
-                    let largest_with_left: u64 = match row_precedes(rows[root_index], rows[left_child]) {
-                        true -> left_child,
-                        false -> root_index
-                    };
-                    let largest_index: u64 = match right_child < heap_length && right_child < rows.length {
-                        true ->
-                            match row_precedes(rows[largest_with_left], rows[right_child]) {
-                                true -> right_child,
-                                false -> largest_with_left
-                            },
-                        false -> largest_with_left
-                    };
-                    match largest_index == root_index {
-                        true -> {},
-                        false -> {
-                            let saved_root: FloatIntKeyRow = rows[root_index];
-                            rows[root_index] = rows[largest_index];
-                            rows[largest_index] = saved_root;
-                            sift_down_key_rows(rows, heap_length, largest_index, steps_remaining - 1u64)
-                        }
-                    }
+                    let saved_root: FloatIntKeyRow = rows[root_index];
+                    rows[root_index] = rows[largest_child];
+                    rows[largest_child] = saved_root;
+                    sift_down_key_rows(rows, heap_length, largest_child)
                 }
             }
         }
@@ -99,7 +92,7 @@ machine build_key_rows_heap(
         true -> {},
         false -> {
             let root_index: u64 = next_root - 1u64;
-            sift_down_key_rows(rows, heap_length, root_index, 64u64);
+            sift_down_key_rows(rows, heap_length, root_index);
             build_key_rows_heap(rows, heap_length, root_index)
         }
     }
@@ -119,7 +112,7 @@ machine extract_key_rows_heap(
             let top_row: FloatIntKeyRow = rows[0u64];
             rows[0u64] = rows[last_index];
             rows[last_index] = top_row;
-            sift_down_key_rows(rows, last_index, 0u64, 64u64);
+            sift_down_key_rows(rows, last_index, 0u64);
             extract_key_rows_heap(rows, last_index)
         }
     }
@@ -191,27 +184,26 @@ public machine compact_earliest_key_rows(
 
 machine lower_bound_key_row(
     sorted_rows: @[FloatIntKeyRow],
+    upper_bound: u64,
     target_key: u64,
     low_index: u64,
-    high_index: u64,
-    remaining_steps: u64
+    remaining_span: u64
 ) -> u64
-    requires low_index <= high_index && high_index <= sorted_rows.length
-    ensures result >= low_index && result <= high_index
-    terminates by remaining_steps
+    requires upper_bound <= sorted_rows.length && low_index <= upper_bound && remaining_span <= upper_bound - low_index
+    ensures result >= low_index && result <= upper_bound
+    terminates by remaining_span
 {
-    transition low_index < high_index && remaining_steps > 0u64 {
-        false -> low_index,
-        true -> {
-            let span: u64 = high_index - low_index;
-            let half: u64 = span / 2u64;
-            match half < span {
+    transition remaining_span == 0u64 {
+        true -> low_index,
+        false -> {
+            let half_span: u64 = remaining_span / 2u64;
+            transition half_span < remaining_span && half_span <= upper_bound - low_index {
                 false -> low_index,
                 true -> {
-                    let mid_index: u64 = low_index + half;
+                    let mid_index: u64 = low_index + half_span;
                     match sorted_rows[mid_index].key < target_key {
-                        true -> lower_bound_key_row(sorted_rows, target_key, mid_index + 1u64, high_index, remaining_steps - 1u64),
-                        false -> lower_bound_key_row(sorted_rows, target_key, low_index, mid_index, remaining_steps - 1u64)
+                        true -> lower_bound_key_row(sorted_rows, upper_bound, target_key, mid_index + 1u64, (remaining_span - half_span) - 1u64),
+                        false -> lower_bound_key_row(sorted_rows, upper_bound, target_key, low_index, half_span)
                     }
                 }
             }
@@ -227,7 +219,7 @@ public machine find_earliest_fact_by_key(
 ) -> u64
     requires row_count <= sorted_rows.length
 {
-    let pos: u64 = lower_bound_key_row(sorted_rows, target_key, 0u64, row_count, row_count);
+    let pos: u64 = lower_bound_key_row(sorted_rows, row_count, target_key, 0u64, row_count);
     match pos < row_count && sorted_rows[pos].key == target_key {
         true -> sorted_rows[pos].fact_index,
         false -> NO_FACT_INDEX

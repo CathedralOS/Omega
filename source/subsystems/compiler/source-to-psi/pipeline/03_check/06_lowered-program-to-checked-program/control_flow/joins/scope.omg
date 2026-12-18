@@ -548,38 +548,35 @@ machine u64_asc_is_sorted(
 machine sift_down_u64_asc(
     arr: @mutable [u64],
     heap_count: u64,
-    root: u64,
-    fuel: u64
+    root_index: u64
 )
-    requires heap_count <= arr.length
-    terminates by fuel
+    requires heap_count <= arr.length && root_index < heap_count
+    terminates by heap_count - root_index
 {
-    transition fuel > 0u64 && root < heap_count && root < 1073741824u64 {
+    let remaining_after_root: u64 = (heap_count - root_index) - 1u64;
+    transition root_index < remaining_after_root {
         false -> {},
         true -> {
-            let left: u64 = (root * 2u64) + 1u64;
-            match left < heap_count && left < arr.length {
-                false -> {},
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = heap_count - tail_count;
+            let largest_child: u64 = match tail_count > 1u64 {
                 true -> {
-                    let right: u64 = left + 1u64;
-                    let best: u64 = match right < heap_count && right < arr.length {
-                        true ->
-                            match arr[left] < arr[right] {
-                                true -> right,
-                                false -> left
-                            },
-                        false -> left
-                    };
-                    match best < arr.length && arr[root] < arr[best] {
-                        true -> {
-                            let tmp: u64 = arr[root];
-                            arr[root] = arr[best];
-                            arr[best] = tmp;
-                            sift_down_u64_asc(arr, heap_count, best, fuel - 1u64)
-                        },
-                        false -> {}
+                    let right_child: u64 = heap_count - (tail_count - 1u64);
+                    match arr[left_child] < arr[right_child] {
+                        true -> right_child,
+                        false -> left_child
                     }
-                }
+                },
+                false -> left_child
+            };
+            transition heap_count - largest_child < heap_count - root_index && arr[root_index] < arr[largest_child] {
+                true -> {
+                    let saved_root: u64 = arr[root_index];
+                    arr[root_index] = arr[largest_child];
+                    arr[largest_child] = saved_root;
+                    sift_down_u64_asc(arr, heap_count, largest_child)
+                },
+                false -> {}
             }
         }
     }
@@ -598,7 +595,7 @@ machine build_u64_asc_heap(
         false -> {},
         true -> {
             let root: u64 = remaining - 1u64;
-            sift_down_u64_asc(arr, heap_count, root, 64u64);
+            sift_down_u64_asc(arr, heap_count, root);
             build_u64_asc_heap(arr, heap_count, root)
         }
     }
@@ -618,7 +615,7 @@ machine drain_u64_asc_heap(
             let top: u64 = arr[0u64];
             arr[0u64] = arr[last];
             arr[last] = top;
-            sift_down_u64_asc(arr, last, 0u64, 64u64);
+            sift_down_u64_asc(arr, last, 0u64);
             drain_u64_asc_heap(arr, last)
         }
     }

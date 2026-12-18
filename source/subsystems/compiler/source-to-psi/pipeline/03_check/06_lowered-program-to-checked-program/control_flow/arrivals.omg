@@ -204,38 +204,35 @@ machine u64_is_sorted(
 machine sift_down_u64(
     buf: @mutable [u64],
     heap_count: u64,
-    root: u64,
-    fuel: u64
+    root_index: u64
 )
-    requires heap_count <= buf.length
-    terminates by fuel
+    requires heap_count <= buf.length && root_index < heap_count
+    terminates by heap_count - root_index
 {
-    transition fuel > 0u64 && root < heap_count && root < 1073741824u64 {
+    let remaining_after_root: u64 = (heap_count - root_index) - 1u64;
+    transition root_index < remaining_after_root {
         false -> {},
         true -> {
-            let left: u64 = (root * 2u64) + 1u64;
-            match left < heap_count && left < buf.length {
-                false -> {},
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = heap_count - tail_count;
+            let largest_child: u64 = match tail_count > 1u64 {
                 true -> {
-                    let right: u64 = left + 1u64;
-                    let best: u64 = match right < heap_count && right < buf.length {
-                        true ->
-                            match buf[left] < buf[right] {
-                                true -> right,
-                                false -> left
-                            },
-                        false -> left
-                    };
-                    match best < buf.length && buf[root] < buf[best] {
-                        true -> {
-                            let tmp: u64 = buf[root];
-                            buf[root] = buf[best];
-                            buf[best] = tmp;
-                            sift_down_u64(buf, heap_count, best, fuel - 1u64)
-                        },
-                        false -> {}
+                    let right_child: u64 = heap_count - (tail_count - 1u64);
+                    match buf[left_child] < buf[right_child] {
+                        true -> right_child,
+                        false -> left_child
                     }
-                }
+                },
+                false -> left_child
+            };
+            transition heap_count - largest_child < heap_count - root_index && buf[root_index] < buf[largest_child] {
+                true -> {
+                    let saved_root: u64 = buf[root_index];
+                    buf[root_index] = buf[largest_child];
+                    buf[largest_child] = saved_root;
+                    sift_down_u64(buf, heap_count, largest_child)
+                },
+                false -> {}
             }
         }
     }
@@ -254,7 +251,7 @@ machine build_u64_heap(
         false -> {},
         true -> {
             let root: u64 = remaining - 1u64;
-            sift_down_u64(buf, heap_count, root, 64u64);
+            sift_down_u64(buf, heap_count, root);
             build_u64_heap(buf, heap_count, root)
         }
     }
@@ -274,7 +271,7 @@ machine drain_u64_heap(
             let top: u64 = buf[0u64];
             buf[0u64] = buf[last];
             buf[last] = top;
-            sift_down_u64(buf, last, 0u64, 64u64);
+            sift_down_u64(buf, last, 0u64);
             drain_u64_heap(buf, last)
         }
     }
@@ -301,27 +298,27 @@ machine sort_u64_insertion(
 
 machine partition_point_u64(
     buf: @[u64],
-    lo: u64,
-    hi: u64,
-    budget: u64,
+    low_index: u64,
+    remaining_span: u64,
     target: u64
 ) -> u64
-    requires lo <= hi
-    requires hi <= buf.length
-    terminates by budget
+    requires low_index <= buf.length
+    requires remaining_span <= buf.length - low_index
+    terminates by remaining_span
 {
-    match lo >= hi || budget == 0u64 {
-        true -> lo,
+    transition remaining_span == 0u64 {
+        true -> low_index,
         false -> {
-            let mid: u64 = lo + ((hi - lo) / 2u64);
-            match mid >= lo && mid < hi {
+            let half_span: u64 = remaining_span / 2u64;
+            transition half_span < remaining_span && half_span <= buf.length - low_index {
                 true -> {
-                    match buf[mid] < target {
-                        true -> partition_point_u64(buf, mid + 1u64, hi, budget - 1u64, target),
-                        false -> partition_point_u64(buf, lo, mid, budget - 1u64, target)
+                    let mid_index: u64 = low_index + half_span;
+                    match buf[mid_index] < target {
+                        true -> partition_point_u64(buf, mid_index + 1u64, (remaining_span - half_span) - 1u64, target),
+                        false -> partition_point_u64(buf, low_index, half_span, target)
                     }
                 },
-                false -> lo
+                false -> low_index
             }
         }
     }
@@ -343,7 +340,7 @@ machine verify_incoming_each_once(
         true -> true,
         false -> {
             let edge: u64 = incoming_edges[idx];
-            let start: u64 = partition_point_u64(sorted_declared, 0u64, declared_count, declared_count, edge);
+            let start: u64 = partition_point_u64(sorted_declared, 0u64, declared_count, edge);
             let found_exact_once: bool = match start < declared_count && start < sorted_declared.length && sorted_declared[start] == edge {
                 true -> {
                     match start < 18446744073709551615u64 && start + 1u64 < declared_count && start + 1u64 < sorted_declared.length && sorted_declared[start + 1u64] == edge {
