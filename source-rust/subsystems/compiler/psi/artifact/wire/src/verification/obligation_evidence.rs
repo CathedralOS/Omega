@@ -305,30 +305,36 @@ fn weighted_seal_ranges(
     ranges
 }
 
+fn encode_and_verify_seal(
+    out: &mut Writer,
+    seal: &ObligationEvidenceSeal,
+) -> Result<(), CodecError> {
+    let start = out.as_bytes().len();
+    write_operation_evidence_seal_parts(out, seal)?;
+    let bytes = &out.as_bytes()[start..];
+    let mut digest = crate::digest_encoder::DomainDigestEncoder::new(DOMAIN);
+    let length = u64::try_from(bytes.len()).map_err(|_| CodecError::NonCanonicalEncoding)?;
+    digest.raw(&length.to_le_bytes());
+    digest.raw(bytes);
+    if digest.finish() != seal.fingerprint {
+        return Err(CodecError::MalformedMathematicalProofEvidence(
+            "operation evidence seal fingerprint mismatch",
+        ));
+    }
+    out.bytes(&seal.fingerprint);
+    Ok(())
+}
+
 fn encode_operation_evidence_into(
     evidence: &EvidenceSeals,
     writer: &mut Writer,
 ) -> Result<(), CodecError> {
     const BATCH_SEALS: usize = 4096;
-    const SERIAL_CHUNK: usize = 64;
     let encode_and_verify_chunk =
         |seals: &[ObligationEvidenceSeal]| -> Result<Vec<u8>, CodecError> {
             let mut out = Writer::default();
             for seal in seals {
-                let start = out.as_bytes().len();
-                write_operation_evidence_seal_parts(&mut out, seal)?;
-                let bytes = &out.as_bytes()[start..];
-                let mut digest = crate::digest_encoder::DomainDigestEncoder::new(DOMAIN);
-                let length =
-                    u64::try_from(bytes.len()).map_err(|_| CodecError::NonCanonicalEncoding)?;
-                digest.raw(&length.to_le_bytes());
-                digest.raw(bytes);
-                if digest.finish() != seal.fingerprint {
-                    return Err(CodecError::MalformedMathematicalProofEvidence(
-                        "operation evidence seal fingerprint mismatch",
-                    ));
-                }
-                out.bytes(&seal.fingerprint);
+                encode_and_verify_seal(&mut out, seal)?;
             }
             Ok(out.finish())
         };
@@ -353,9 +359,8 @@ fn encode_operation_evidence_into(
             }
         }
     } else {
-        for chunk in evidence.seals.chunks(SERIAL_CHUNK) {
-            let bytes = encode_and_verify_chunk(chunk)?;
-            writer.bytes(&bytes);
+        for seal in evidence.seals.as_slice() {
+            encode_and_verify_seal(writer, seal)?;
         }
     }
     Ok(())
@@ -487,7 +492,7 @@ impl EncodedOperationEvidence {
         module: &'module terminal_psi::TerminalModule,
     ) -> EvidenceSealValidator<'module, 'seals> {
         let mut validator = EvidenceSealValidator::new(module, &self.evidence.seals);
-        validator.prechecked_intact = Some(vec![Some(true); self.evidence.seals.len()]);
+        validator.prechecked_intact = PrecheckedIntact::AllIntact;
         validator
     }
 
@@ -864,7 +869,13 @@ impl<'module> MachineEvidenceGoals<'module> {
                 .map(|value| (value.id, value.scalar_type))
                 .collect(),
         );
-        let mut sites = Vec::new();
+        let site_count = machine.blocks.len()
+            + machine
+                .blocks
+                .iter()
+                .map(|block| block.operations.len())
+                .sum::<usize>();
+        let mut sites = Vec::with_capacity(site_count);
         let mut goals = Vec::new();
         let mut places = None;
         for operation in machine.operations() {
@@ -1111,6 +1122,17 @@ impl<'module> MachineEvidenceGoals<'module> {
     }
 }
 
+enum PrecheckedIntact {
+    Unchecked,
+    AllIntact,
+    PerSeal(Vec<Option<bool>>),
+}
+
+enum SealGroup<'a> {
+    Range(std::ops::Range<usize>),
+    Indices(&'a [usize]),
+}
+
 /// Borrows seals and their original semantic module. Goal reconstruction is
 /// shared by whole-bundle projection and receiving operation-fact attachment.
 /// This checks correspondence and fingerprints, never kernel derivations.
@@ -1120,9 +1142,10 @@ impl<'module> MachineEvidenceGoals<'module> {
 /// seal refusal; projection must call `validate_all` before dropping any row.
 pub struct EvidenceSealValidator<'module, 'seals> {
     seals: &'seals [ObligationEvidenceSeal],
+    /// Empty when `seals` is already sorted by `(machine, obligation)` (identity order).
     order: Vec<usize>,
     machines: Vec<MachineEvidenceGoals<'module>>,
-    prechecked_intact: Option<Vec<Option<bool>>>,
+    prechecked_intact: PrecheckedIntact,
 }
 
 impl<'module, 'seals> EvidenceSealValidator<'module, 'seals> {
@@ -1135,23 +1158,34 @@ impl<'module, 'seals> EvidenceSealValidator<'module, 'seals> {
                 seals,
                 order: Vec::new(),
                 machines: Vec::new(),
-                prechecked_intact: None,
+                prechecked_intact: PrecheckedIntact::Unchecked,
             };
         }
-        let mut order = (0..seals.len()).collect::<Vec<_>>();
-        let seal_order_key = |&position: &usize| {
-            let seal = &seals[position];
-            (seal.machine, seal.obligation, position)
+        let seals_sorted = seals.is_sorted_by_key(|seal| (seal.machine, seal.obligation));
+        let order = if seals_sorted {
+            Vec::new()
+        } else {
+            let mut order = (0..seals.len()).collect::<Vec<_>>();
+            order.sort_unstable_by_key(|&position| {
+                let seal = &seals[position];
+                (seal.machine, seal.obligation, position)
+            });
+            order
         };
-        if order.len() > 1 && !order.is_sorted_by_key(seal_order_key) {
-            order.sort_unstable_by_key(seal_order_key);
-        }
-        let mut selected = order
-            .iter()
-            .map(|&position| seals[position].machine)
-            .collect::<Vec<_>>();
-        if selected.len() > 1 {
-            selected.dedup();
+        let mut selected = Vec::new();
+        if order.is_empty() {
+            for seal in seals {
+                if selected.last() != Some(&seal.machine) {
+                    selected.push(seal.machine);
+                }
+            }
+        } else {
+            for &position in &order {
+                let machine = seals[position].machine;
+                if selected.last() != Some(&machine) {
+                    selected.push(machine);
+                }
+            }
         }
         let indexed_types = std::sync::OnceLock::new();
         let selected_machines = module
@@ -1176,7 +1210,7 @@ impl<'module, 'seals> EvidenceSealValidator<'module, 'seals> {
             seals,
             order,
             machines,
-            prechecked_intact: None,
+            prechecked_intact: PrecheckedIntact::Unchecked,
         }
     }
 
@@ -1185,7 +1219,7 @@ impl<'module, 'seals> EvidenceSealValidator<'module, 'seals> {
     /// every seal sequentially on one thread. Error precedence is preserved by
     /// deferring any codec failure to the site that queries that seal.
     pub fn precheck_intact(&mut self) {
-        if self.prechecked_intact.is_some()
+        if !matches!(self.prechecked_intact, PrecheckedIntact::Unchecked)
             || self.seals.len() < 16
             || worker_budget::current_workers() <= 1
         {
@@ -1197,7 +1231,7 @@ impl<'module, 'seals> EvidenceSealValidator<'module, 'seals> {
             .par_iter()
             .map(|seal| seal.intact().ok())
             .collect();
-        self.prechecked_intact = Some(results);
+        self.prechecked_intact = PrecheckedIntact::PerSeal(results);
     }
 
     fn machine(&self, machine: MachineId) -> Option<&MachineEvidenceGoals<'module>> {
@@ -1214,40 +1248,67 @@ impl<'module, 'seals> EvidenceSealValidator<'module, 'seals> {
         if seals.is_empty() {
             return Ok(());
         }
-        let mut order = (0..seals.len()).collect::<Vec<_>>();
-        let seal_order_key = |&position: &usize| {
-            let seal = &seals[position];
-            (seal.machine, seal.obligation, position)
-        };
-        if order.len() > 1 && !order.is_sorted_by_key(seal_order_key) {
-            order.sort_unstable_by_key(seal_order_key);
-        }
-        for pair in order.windows(2) {
-            let first = &seals[pair[0]];
-            let second = &seals[pair[1]];
-            if (first.machine, first.obligation) == (second.machine, second.obligation) {
-                return Err(EvidenceSealValidationError::DuplicateSeal {
-                    machine: first.machine,
-                    obligation: first.obligation,
-                });
+        let seals_sorted = seals.is_sorted_by_key(|seal| (seal.machine, seal.obligation));
+        let order = if seals_sorted {
+            for pair in seals.windows(2) {
+                if (pair[0].machine, pair[0].obligation) == (pair[1].machine, pair[1].obligation) {
+                    return Err(EvidenceSealValidationError::DuplicateSeal {
+                        machine: pair[0].machine,
+                        obligation: pair[0].obligation,
+                    });
+                }
             }
-        }
-        let mut sorted_machines: Vec<&terminal_psi::TerminalMachine> =
-            module.machines.iter().collect();
-        if sorted_machines.len() > 1 && !sorted_machines.is_sorted_by_key(|machine| machine.id) {
-            sorted_machines.sort_unstable_by_key(|machine| machine.id);
-        }
+            Vec::new()
+        } else {
+            let mut order = (0..seals.len()).collect::<Vec<_>>();
+            order.sort_unstable_by_key(|&position| {
+                let seal = &seals[position];
+                (seal.machine, seal.obligation, position)
+            });
+            for pair in order.windows(2) {
+                let first = &seals[pair[0]];
+                let second = &seals[pair[1]];
+                if (first.machine, first.obligation) == (second.machine, second.obligation) {
+                    return Err(EvidenceSealValidationError::DuplicateSeal {
+                        machine: first.machine,
+                        obligation: first.obligation,
+                    });
+                }
+            }
+            order
+        };
+        let machines_sorted = module.machines.is_sorted_by_key(|machine| machine.id);
+        let sorted_machines: Vec<&terminal_psi::TerminalMachine> = if machines_sorted {
+            Vec::new()
+        } else {
+            let mut machines: Vec<_> = module.machines.iter().collect();
+            machines.sort_unstable_by_key(|machine| machine.id);
+            machines
+        };
         let indexed_types = std::sync::OnceLock::new();
         let mut groups = Vec::new();
-        let mut start = 0;
-        while start < order.len() {
-            let machine = seals[order[start]].machine;
-            let mut end = start + 1;
-            while end < order.len() && seals[order[end]].machine == machine {
-                end += 1;
+        if order.is_empty() {
+            let mut start = 0;
+            while start < seals.len() {
+                let machine = seals[start].machine;
+                let mut end = start + 1;
+                while end < seals.len() && seals[end].machine == machine {
+                    end += 1;
+                }
+                groups.push((machine, SealGroup::Range(start..end)));
+                start = end;
             }
-            groups.push((machine, &order[start..end]));
-            start = end;
+        } else {
+            let mut start = 0;
+            while start < order.len() {
+                let machine = seals[order[start]].machine;
+                let mut end = start + 1;
+                while end < order.len() && seals[order[end]].machine == machine {
+                    end += 1;
+                }
+                groups.push((machine, SealGroup::Indices(&order[start..end])));
+                start = end;
+            }
         }
         let workers = worker_budget::current_workers();
         let prechecked_intact: Option<Vec<Result<bool, CodecError>>> =
@@ -1271,9 +1332,19 @@ impl<'module, 'seals> EvidenceSealValidator<'module, 'seals> {
             } else {
                 None
             };
-        let validate_group = |(machine_id, positions): (MachineId, &[usize])| -> Option<(usize, EvidenceSealValidationError)> {
-            let Some(lowered) = unique_by_id(&sorted_machines, machine_id, |m| m.id).copied() else {
-                let first_pos = positions.iter().copied().min().expect("nonempty group");
+        let validate_group = |(machine_id, group): (MachineId, SealGroup<'_>)| -> Option<(usize, EvidenceSealValidationError)> {
+            let lowered = if machines_sorted {
+                unique_by_id(&module.machines, machine_id, |m| m.id)
+            } else {
+                unique_by_id(&sorted_machines, machine_id, |m| m.id).copied()
+            };
+            let Some(lowered) = lowered else {
+                let first_pos = match group {
+                    SealGroup::Range(range) => range.start,
+                    SealGroup::Indices(positions) => {
+                        positions.iter().copied().min().expect("nonempty group")
+                    }
+                };
                 let seal = &seals[first_pos];
                 return Some((
                     first_pos,
@@ -1285,12 +1356,12 @@ impl<'module, 'seals> EvidenceSealValidator<'module, 'seals> {
             };
             let goals = MachineEvidenceGoals::new(lowered, module, &indexed_types);
             let mut best_error: Option<(usize, EvidenceSealValidationError)> = None;
-            for &position in positions {
+            let mut check_position = |position: usize| {
                 if best_error
                     .as_ref()
                     .is_some_and(|(best_pos, _)| *best_pos <= position)
                 {
-                    continue;
+                    return;
                 }
                 let seal = &seals[position];
                 let Some(goal) = goals.obligation(seal.obligation) else {
@@ -1301,7 +1372,7 @@ impl<'module, 'seals> EvidenceSealValidator<'module, 'seals> {
                             obligation: seal.obligation,
                         },
                     ));
-                    continue;
+                    return;
                 };
                 let site = goal.site;
                 let intact = if already_intact {
@@ -1311,7 +1382,7 @@ impl<'module, 'seals> EvidenceSealValidator<'module, 'seals> {
                         Ok(intact) => *intact,
                         Err(err) => {
                             best_error = Some((position, err.clone().into()));
-                            continue;
+                            return;
                         }
                     }
                 } else {
@@ -1319,7 +1390,7 @@ impl<'module, 'seals> EvidenceSealValidator<'module, 'seals> {
                         Ok(intact) => intact,
                         Err(err) => {
                             best_error = Some((position, err.into()));
-                            continue;
+                            return;
                         }
                     }
                 };
@@ -1335,6 +1406,18 @@ impl<'module, 'seals> EvidenceSealValidator<'module, 'seals> {
                             obligation: seal.obligation,
                         },
                     ));
+                }
+            };
+            match group {
+                SealGroup::Range(range) => {
+                    for position in range {
+                        check_position(position);
+                    }
+                }
+                SealGroup::Indices(positions) => {
+                    for &position in positions {
+                        check_position(position);
+                    }
                 }
             }
             best_error
@@ -1358,14 +1441,25 @@ impl<'module, 'seals> EvidenceSealValidator<'module, 'seals> {
     }
 
     pub fn validate_all(&self) -> Result<(), EvidenceSealValidationError> {
-        for pair in self.order.windows(2) {
-            let first = &self.seals[pair[0]];
-            let second = &self.seals[pair[1]];
-            if (first.machine, first.obligation) == (second.machine, second.obligation) {
-                return Err(EvidenceSealValidationError::DuplicateSeal {
-                    machine: first.machine,
-                    obligation: first.obligation,
-                });
+        if self.order.is_empty() {
+            for pair in self.seals.windows(2) {
+                if (pair[0].machine, pair[0].obligation) == (pair[1].machine, pair[1].obligation) {
+                    return Err(EvidenceSealValidationError::DuplicateSeal {
+                        machine: pair[0].machine,
+                        obligation: pair[0].obligation,
+                    });
+                }
+            }
+        } else {
+            for pair in self.order.windows(2) {
+                let first = &self.seals[pair[0]];
+                let second = &self.seals[pair[1]];
+                if (first.machine, first.obligation) == (second.machine, second.obligation) {
+                    return Err(EvidenceSealValidationError::DuplicateSeal {
+                        machine: first.machine,
+                        obligation: first.obligation,
+                    });
+                }
             }
         }
         let check_one = |position: usize, seal: &ObligationEvidenceSeal| {
@@ -1406,50 +1500,89 @@ impl<'module, 'seals> EvidenceSealValidator<'module, 'seals> {
         site: impl Into<ExecutionSite>,
         obligation: ObligationId,
     ) -> Result<Option<(usize, [u8; 32])>, EvidenceSealValidationError> {
-        let Some(&first_pos) = self.order.first() else {
-            return Ok(None);
-        };
-        let site = site.into();
-        let coordinate = (machine, obligation);
-        let first_seal = &self.seals[first_pos];
-        let first_coord = (first_seal.machine, first_seal.obligation);
-        if coordinate < first_coord {
+        if self.seals.is_empty() {
             return Ok(None);
         }
-        let position = if coordinate == first_coord {
-            first_pos
-        } else {
-            let last_index = self.order.len() - 1;
-            let last_pos = self.order[last_index];
-            let last_seal = &self.seals[last_pos];
-            let last_coord = (last_seal.machine, last_seal.obligation);
-            if coordinate > last_coord {
+        let site = site.into();
+        let coordinate = (machine, obligation);
+        let position = if self.order.is_empty() {
+            let first_coord = (self.seals[0].machine, self.seals[0].obligation);
+            if coordinate < first_coord {
                 return Ok(None);
             }
-            if coordinate == last_coord {
-                let prev_seal = &self.seals[self.order[last_index - 1]];
-                if (prev_seal.machine, prev_seal.obligation) < coordinate {
-                    last_pos
+            if coordinate == first_coord {
+                0
+            } else {
+                let last_index = self.seals.len() - 1;
+                let last_coord = (
+                    self.seals[last_index].machine,
+                    self.seals[last_index].obligation,
+                );
+                if coordinate > last_coord {
+                    return Ok(None);
+                }
+                if coordinate == last_coord {
+                    let prev_seal = &self.seals[last_index - 1];
+                    if (prev_seal.machine, prev_seal.obligation) < coordinate {
+                        last_index
+                    } else {
+                        1 + self.seals[1..last_index]
+                            .partition_point(|seal| (seal.machine, seal.obligation) < coordinate)
+                    }
+                } else if last_index <= 1 {
+                    return Ok(None);
+                } else {
+                    let candidate_pos = 1 + self.seals[1..last_index]
+                        .partition_point(|seal| (seal.machine, seal.obligation) < coordinate);
+                    let seal = &self.seals[candidate_pos];
+                    if (seal.machine, seal.obligation) != coordinate {
+                        return Ok(None);
+                    }
+                    candidate_pos
+                }
+            }
+        } else {
+            let first_pos = self.order[0];
+            let first_seal = &self.seals[first_pos];
+            let first_coord = (first_seal.machine, first_seal.obligation);
+            if coordinate < first_coord {
+                return Ok(None);
+            }
+            if coordinate == first_coord {
+                first_pos
+            } else {
+                let last_index = self.order.len() - 1;
+                let last_pos = self.order[last_index];
+                let last_seal = &self.seals[last_pos];
+                let last_coord = (last_seal.machine, last_seal.obligation);
+                if coordinate > last_coord {
+                    return Ok(None);
+                }
+                if coordinate == last_coord {
+                    let prev_seal = &self.seals[self.order[last_index - 1]];
+                    if (prev_seal.machine, prev_seal.obligation) < coordinate {
+                        last_pos
+                    } else {
+                        let ordered = 1 + self.order[1..last_index].partition_point(|&position| {
+                            let seal = &self.seals[position];
+                            (seal.machine, seal.obligation) < coordinate
+                        });
+                        self.order[ordered]
+                    }
+                } else if last_index <= 1 {
+                    return Ok(None);
                 } else {
                     let ordered = 1 + self.order[1..last_index].partition_point(|&position| {
                         let seal = &self.seals[position];
                         (seal.machine, seal.obligation) < coordinate
                     });
-                    self.order[ordered]
+                    let candidate_pos = self.order[ordered];
+                    let seal = &self.seals[candidate_pos];
+                    if (seal.machine, seal.obligation) != coordinate {
+                        return Ok(None);
+                    }
+                    candidate_pos
                 }
-            } else if last_index <= 1 {
-                return Ok(None);
-            } else {
-                let ordered = 1 + self.order[1..last_index].partition_point(|&position| {
-                    let seal = &self.seals[position];
-                    (seal.machine, seal.obligation) < coordinate
-                });
-                let candidate_pos = self.order[ordered];
-                let seal = &self.seals[candidate_pos];
-                if (seal.machine, seal.obligation) != coordinate {
-                    return Ok(None);
-                }
-                candidate_pos
             }
         };
         self.validate_at(position, site)
@@ -1469,13 +1602,13 @@ impl<'module, 'seals> EvidenceSealValidator<'module, 'seals> {
         };
         let machine = self.machine(seal.machine).ok_or_else(mismatch)?;
         let goal = machine.obligation(seal.obligation).ok_or_else(mismatch)?;
-        let intact = match self
-            .prechecked_intact
-            .as_ref()
-            .and_then(|cached| cached[position])
-        {
-            Some(intact) => intact,
-            None => seal.intact()?,
+        let intact = match &self.prechecked_intact {
+            PrecheckedIntact::AllIntact => true,
+            PrecheckedIntact::PerSeal(cached) => match cached[position] {
+                Some(intact) => intact,
+                None => seal.intact()?,
+            },
+            PrecheckedIntact::Unchecked => seal.intact()?,
         };
         if goal.site != site
             || !machine.names_one_site(site)
@@ -1599,7 +1732,13 @@ mod precheck_tests {
         module.machines.push(body);
 
         let mut prechecked = EvidenceSealValidator::new(&module, &seals);
+        assert!(prechecked.order.is_empty());
         prechecked.precheck_intact();
+        assert_eq!(prechecked.validate_all(), Ok(()));
+        assert_eq!(
+            EvidenceSealValidator::validate_all_seals(&module, &seals, false),
+            Ok(())
+        );
         for (obligation_index, &(operation_id, obligation_id)) in obligations.iter().enumerate() {
             let actual_fingerprint = prechecked
                 .fingerprint(
@@ -1613,6 +1752,62 @@ mod precheck_tests {
                 Some((obligation_index, seals[obligation_index].fingerprint))
             );
         }
+
+        // EncodedOperationEvidence::validator uses zero-alloc AllIntact cache and matches sorted lookup.
+        let bundle =
+            std::sync::Arc::new(EvidenceSeals::for_module(&module, seals.clone()).unwrap());
+        let (encoded, _bytes) = EncodedOperationEvidence::encode(bundle).unwrap();
+        let encoded_validator = encoded.validator(&module);
+        assert!(matches!(
+            encoded_validator.prechecked_intact,
+            PrecheckedIntact::AllIntact
+        ));
+        assert!(encoded_validator.order.is_empty());
+        assert_eq!(encoded_validator.validate_all(), Ok(()));
+
+        // Reversed (unsorted) seals populate `order` and agree with sorted fast path.
+        let mut reversed_seals = seals.clone();
+        reversed_seals.reverse();
+        let unsorted = EvidenceSealValidator::new(&module, &reversed_seals);
+        assert_eq!(unsorted.order.len(), reversed_seals.len());
+        assert_eq!(unsorted.validate_all(), Ok(()));
+        assert_eq!(
+            EvidenceSealValidator::validate_all_seals(&module, &reversed_seals, false),
+            Ok(())
+        );
+        for (obligation_index, &(operation_id, obligation_id)) in obligations.iter().enumerate() {
+            let expected_rev_index = seals.len() - 1 - obligation_index;
+            assert_eq!(
+                unsorted
+                    .fingerprint(
+                        machine,
+                        ExecutionSite::Operation(operation_id),
+                        obligation_id,
+                    )
+                    .unwrap(),
+                Some((expected_rev_index, seals[obligation_index].fingerprint))
+            );
+        }
+
+        // Duplicate seal on sorted fast path fails closed with DuplicateSeal.
+        let mut dup_sorted = seals.clone();
+        dup_sorted.push(seals.last().unwrap().clone());
+        let dup_validator = EvidenceSealValidator::new(&module, &dup_sorted);
+        assert!(dup_validator.order.is_empty());
+        assert_eq!(
+            dup_validator.validate_all(),
+            Err(EvidenceSealValidationError::DuplicateSeal {
+                machine,
+                obligation: obligations.last().unwrap().1,
+            })
+        );
+        assert_eq!(
+            EvidenceSealValidator::validate_all_seals(&module, &dup_sorted, false),
+            Err(EvidenceSealValidationError::DuplicateSeal {
+                machine,
+                obligation: obligations.last().unwrap().1,
+            })
+        );
 
         // Tampering with one seal's fingerprint must still fail with SealMismatch
         // when prechecked, without breaking valid sibling seals.
