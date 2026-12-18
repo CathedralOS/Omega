@@ -12605,3 +12605,130 @@ public machine test_packed_regions_replay_unbounded_slices(
         }
     }
 }
+
+public machine test_algebra_values_bitops_heapsort_and_bounds_slice(
+    bufs: @mutable TestBufs
+)
+    satisfies AegraphBridgeTests::run
+    crashes? Trap
+{
+    // Part 1: Verify O(1) binary-search `trailing_zeros_u64`, `trailing_ones_u64`, `leading_zeros_u64`
+    // across all 64 single-bit / mask positions plus 0 and u64::MAX.
+    require_true(|abe|::ab_trailing_zeros_u64(0u64) == 64u64 && |abe|::ab_trailing_zeros_u64(0xFFFFFFFFFFFFFFFFu64) == 0u64);
+    require_true(|abe|::ab_trailing_ones_u64(0u64) == 0u64 && |abe|::ab_trailing_ones_u64(0xFFFFFFFFFFFFFFFFu64) == 64u64);
+    require_true(|abe|::ab_leading_zeros_u64(0u64) == 64u64 && |abe|::ab_leading_zeros_u64(0xFFFFFFFFFFFFFFFFu64) == 0u64);
+    check_bitops_all_64(0u64);
+
+    // Part 2: O(N log N) term heapsort on a 12-term reverse-ordered polynomial sum and exact cancellation.
+    |av|::algebra_reset(@mutable bufs.alg_ws);
+    mutable rev_acc: u32 = |av|::algebra_literal(@mutable bufs.alg_ws, 0u64).value_id;
+    mutable fwd_acc: u32 = rev_acc;
+    build_12_sym_sums(@mutable bufs.alg_ws, 0u64, @mutable rev_acc, @mutable fwd_acc);
+    require_true(|av|::algebra_values_equal(@bufs.alg_ws, rev_acc, fwd_acc));
+    let diff_res: |av|::AlgebraValueResult = |av|::algebra_apply_sub(@mutable bufs.alg_ws, rev_acc, fwd_acc);
+    require_true(diff_res.status == |av|::ALG_STATUS_OK);
+    let diff_c: |av|::AlgebraConstResult = |av|::algebra_value_constant(@bufs.alg_ws, diff_res.value_id);
+    require_true(diff_c.is_const && diff_c.bits == 0u64);
+
+    // Part 3: `ab_algebra_bounds_slice` on a 16-term, 288-symbol polynomial (> legacy 256-sym cap).
+    // (x0^8 * x1^8) * (x2 + x3 + x4 + x5) * (x6 + x7 + x8 + x9), with each x_i in [0, 1] -> [0, 16].
+    |av|::algebra_reset(@mutable bufs.alg_ws);
+    let one_s128: |av|::Signed128 = |av|::s128_from_u64(1u64);
+    mutable x_ids: [u32; 10];
+    build_10_unit_inputs(@mutable bufs.alg_ws, one_s128, @mutable x_ids[..], 0u64);
+    let p1: |av|::AlgebraValueResult = |av|::algebra_product(@mutable bufs.alg_ws, x_ids[0u64], x_ids[1u64]);
+    let p2: |av|::AlgebraValueResult = |av|::algebra_product(@mutable bufs.alg_ws, p1.value_id, p1.value_id);
+    let p4: |av|::AlgebraValueResult = |av|::algebra_product(@mutable bufs.alg_ws, p2.value_id, p2.value_id);
+    let p8: |av|::AlgebraValueResult = |av|::algebra_product(@mutable bufs.alg_ws, p4.value_id, p4.value_id);
+    let a01: |av|::AlgebraValueResult = |av|::algebra_sum(@mutable bufs.alg_ws, x_ids[2u64], x_ids[3u64]);
+    let a23: |av|::AlgebraValueResult = |av|::algebra_sum(@mutable bufs.alg_ws, x_ids[4u64], x_ids[5u64]);
+    let s_a: |av|::AlgebraValueResult = |av|::algebra_sum(@mutable bufs.alg_ws, a01.value_id, a23.value_id);
+    let b01: |av|::AlgebraValueResult = |av|::algebra_sum(@mutable bufs.alg_ws, x_ids[6u64], x_ids[7u64]);
+    let b23: |av|::AlgebraValueResult = |av|::algebra_sum(@mutable bufs.alg_ws, x_ids[8u64], x_ids[9u64]);
+    let s_b: |av|::AlgebraValueResult = |av|::algebra_sum(@mutable bufs.alg_ws, b01.value_id, b23.value_id);
+    let prod16: |av|::AlgebraValueResult = |av|::algebra_product(@mutable bufs.alg_ws, s_a.value_id, s_b.value_id);
+    let poly288: |av|::AlgebraValueResult = |av|::algebra_product(@mutable bufs.alg_ws, p8.value_id, prod16.value_id);
+    require_true(poly288.status == |av|::ALG_STATUS_OK);
+
+    // Legacy 256-symbol stack buffer cannot hold 288 symbols -> invalid.
+    let legacy_iv: |av|::Interval128 = |av|::algebra_bounds(@mutable bufs.alg_ws, poly288.value_id);
+    require_true(!legacy_iv.valid);
+
+    // Caller-owned 288-symbol slice succeeds and peels all 16 common factors -> exact [0, 16].
+    mutable local_terms: [|av|::AlgebraTerm; 16];
+    mutable local_syms: [u32; 288];
+    let slice_iv: |av|::Interval128 = |abe|::ab_algebra_bounds_slice(@mutable bufs.alg_ws, poly288.value_id, @mutable local_terms[..], @mutable local_syms[..]);
+    require_true(slice_iv.valid && slice_iv.low.high == 0u64 && slice_iv.low.low == 0u64 && slice_iv.high.high == 0u64 && slice_iv.high.low == 16u64);
+
+    // Fail-closed twins for undersized `local_terms` and `local_syms`.
+    require_true(!|av|::algebra_bounds_slice(@mutable bufs.alg_ws, poly288.value_id, @mutable local_terms[0u64..15u64], @mutable local_syms[..]).valid);
+    require_true(!|av|::algebra_bounds_slice(@mutable bufs.alg_ws, poly288.value_id, @mutable local_terms[..], @mutable local_syms[0u64..287u64]).valid);
+
+    machine check_bitops_all_64(
+        bit: u64
+    )
+        requires bit <= 64u64
+        terminates by 64u64 - bit
+        crashes? Trap
+    {
+        transition bit < 64u64 {
+            false -> {},
+            true -> {
+                let single: u64 = 1u64 <<% bit;
+                let low_ones: u64 = single -% 1u64;
+                require_true(|abe|::ab_trailing_zeros_u64(single) == bit);
+                require_true(|abe|::ab_leading_zeros_u64(single) == 63u64 - bit);
+                require_true(|abe|::ab_trailing_ones_u64(low_ones) == bit);
+                check_bitops_all_64(bit + 1u64)
+            }
+        }
+    }
+
+    machine build_12_sym_sums(
+        ws: @mutable |av|::AlgebraWorkspace,
+        idx: u64,
+        rev_acc: @mutable u32,
+        fwd_acc: @mutable u32
+    )
+        requires idx <= 12u64
+        terminates by 12u64 - idx
+        crashes? Trap
+    {
+        transition idx < 12u64 {
+            false -> {},
+            true -> {
+                let f_in: |av|::AlgebraValueResult = |av|::algebra_input(ws, idx as u32);
+                let r_in: |av|::AlgebraValueResult = |av|::algebra_input(ws, (11u64 - idx) as u32);
+                require_true(f_in.status == |av|::ALG_STATUS_OK && r_in.status == |av|::ALG_STATUS_OK);
+                let next_f: |av|::AlgebraValueResult = |av|::algebra_sum(ws, $fwd_acc, f_in.value_id);
+                let next_r: |av|::AlgebraValueResult = |av|::algebra_sum(ws, $rev_acc, r_in.value_id);
+                require_true(next_f.status == |av|::ALG_STATUS_OK && next_r.status == |av|::ALG_STATUS_OK);
+                $fwd_acc = next_f.value_id;
+                $rev_acc = next_r.value_id;
+                build_12_sym_sums(ws, idx + 1u64, rev_acc, fwd_acc)
+            }
+        }
+    }
+
+    machine build_10_unit_inputs(
+        ws: @mutable |av|::AlgebraWorkspace,
+        one_s128: |av|::Signed128,
+        out_ids: @mutable [u32],
+        idx: u64
+    )
+        requires out_ids.length == 10u64 && idx <= 10u64
+        terminates by 10u64 - idx
+        crashes? Trap
+    {
+        transition idx < 10u64 {
+            false -> {},
+            true -> {
+                let inp: |av|::AlgebraValueResult = |av|::algebra_input(ws, idx as u32);
+                require_true(inp.status == |av|::ALG_STATUS_OK);
+                require_true(|av|::algebra_add_range(ws, idx as u32, |av|::s128_zero(), one_s128));
+                out_ids[idx] = inp.value_id;
+                build_10_unit_inputs(ws, one_s128, out_ids, idx + 1u64)
+            }
+        }
+    }
+}
