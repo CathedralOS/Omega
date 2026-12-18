@@ -813,3 +813,153 @@ public machine test_wired_all_case_flow_entrypoints()
     let z: |zs|::ZeroedSubtree = |entry|::case_flow_zeroed_fresh(9u64);
     assert_true(z.valid && z.structural_type == 9u64 && z.len == 0u64);
 }
+
+public machine test_unbounded_copies_normalize_equal_and_meet_beyond_64_members()
+    satisfies DescriptorDataflowCaseFlowTests::run
+    crashes? Trap
+{
+    // 72 sorted locations across 40 groups:
+    //   - 32 pairs (locs 0..63, groups 0..31 -> 2 members each)
+    //   - 8 singletons (locs 64..71, groups 32..39 -> 1 member each)
+    // Exceeds legacy 8-member, 16-group, 32-inline, and 64-entry thresholds!
+    mutable locs: [u64; 72];
+    mutable labels: [u64; 72];
+    init_norm_input(@mutable locs[..], @mutable labels[..], 0u64);
+    mutable scratch: [u64; 40];
+
+    // 1. Undersized scratch fails closed; valid scratch drops 8 singletons and compacts to 64 members / 32 groups.
+    let bad_norm: |cr|::CopyPartitionSummary = |entry|::case_flow_copies_normalize_into(
+        @mutable locs[..],
+        @mutable labels[..],
+        72u64,
+        40u64,
+        @mutable scratch[0u64..39u64]
+    );
+    assert_true(!bad_norm.valid);
+
+    let ok_norm: |cr|::CopyPartitionSummary = |entry|::case_flow_copies_normalize_into(
+        @mutable locs[..],
+        @mutable labels[..],
+        72u64,
+        40u64,
+        @mutable scratch[..]
+    );
+    assert_true(ok_norm.valid && ok_norm.len == 64u64 && ok_norm.groups == 32u64);
+    assert_true(locs[0u64] == 0u64 && labels[0u64] == 0u64 && labels[1u64] == 0u64);
+    assert_true(locs[63u64] == 63u64 && labels[62u64] == 31u64 && labels[63u64] == 31u64);
+
+    // 2. copies_equal_into on 72-location partitions with reversed group labels (36 groups > 32!).
+    mutable left_locs: [u64; 72];
+    mutable left_labels: [u64; 72];
+    mutable right_locs: [u64; 72];
+    mutable right_labels: [u64; 72];
+    init_72_pair_partitions(@mutable left_locs[..], @mutable left_labels[..], @mutable right_locs[..], @mutable right_labels[..], 0u64);
+    mutable paired: [u64; 36];
+
+    // Undersized paired fails closed.
+    assert_true(!|entry|::case_flow_copies_equal_into(
+        @left_locs[..],
+        @left_labels[..],
+        36u64,
+        @right_locs[..],
+        @right_labels[..],
+        36u64,
+        @mutable paired[0u64..35u64]
+    ));
+    // Reversed bijection across 36 groups is equal.
+    assert_true(|entry|::case_flow_copies_equal_into(@left_locs[..], @left_labels[..], 36u64, @right_locs[..], @right_labels[..], 36u64, @mutable paired[..]));
+    // Breaking a single class at index 70 (beyond 64!) makes them unequal.
+    let saved_lbl: u64 = right_labels[70u64];
+    right_labels[70u64] = right_labels[0u64];
+    assert_true(!|entry|::case_flow_copies_equal_into(@left_locs[..], @left_labels[..], 36u64, @right_locs[..], @right_labels[..], 36u64, @mutable paired[..]));
+    right_labels[70u64] = saved_lbl;
+
+    // 3. copies_meet_into on 72-member partitions with group labels up to 35 (exceeds legacy < 16 cap!).
+    // Split group 35 in right so locs 70 and 71 are in different right classes => meet drops group 35, keeps 35 pairs (70 members)!
+    right_labels[71u64] = 35u64; // right_labels[70] was 0, so (35, 0) and (35, 35) are singletons in meet!
+    mutable key_l: [u64; 72];
+    mutable key_r: [u64; 72];
+    mutable present: [bool; 72];
+    mutable out_lbl_scratch: [u64; 72];
+    mutable out_locs: [u64; 72];
+    mutable out_labels: [u64; 72];
+
+    // Undersized output buffer fails closed.
+    let bad_meet: |cr|::CopyPartitionSummary = |entry|::case_flow_copies_meet_into(
+        @left_locs[..],
+        @left_labels[..],
+        36u64,
+        @right_locs[..],
+        @right_labels[..],
+        36u64,
+        @mutable key_l[..],
+        @mutable key_r[..],
+        @mutable present[..],
+        @mutable out_lbl_scratch[..],
+        @mutable out_locs[0u64..71u64],
+        @mutable out_labels[..]
+    );
+    assert_true(!bad_meet.valid);
+
+    let ok_meet: |cr|::CopyPartitionSummary = |entry|::case_flow_copies_meet_into(
+        @left_locs[..],
+        @left_labels[..],
+        36u64,
+        @right_locs[..],
+        @right_labels[..],
+        36u64,
+        @mutable key_l[..],
+        @mutable key_r[..],
+        @mutable present[..],
+        @mutable out_lbl_scratch[..],
+        @mutable out_locs[..],
+        @mutable out_labels[..]
+    );
+    assert_true(ok_meet.valid && ok_meet.len == 70u64 && ok_meet.groups == 35u64);
+    assert_true(out_locs[0u64] == 0u64 && out_labels[0u64] == 0u64 && out_labels[1u64] == 0u64);
+    assert_true(out_locs[68u64] == 68u64 && out_locs[69u64] == 69u64 && out_labels[68u64] == 34u64 && out_labels[69u64] == 34u64);
+
+    machine init_norm_input(
+        locs: @mutable [u64],
+        labels: @mutable [u64],
+        idx: u64
+    )
+        requires locs.length == 72u64 && labels.length == 72u64 && idx <= 72u64
+        terminates by 72u64 - idx
+    {
+        transition idx < 72u64 {
+            false -> {},
+            true -> {
+                locs[idx] = idx;
+                labels[idx] = match idx < 64u64 {
+                    true -> idx / 2u64,
+                    false -> 32u64 + (idx - 64u64)
+                };
+                init_norm_input(locs, labels, idx + 1u64)
+            }
+        }
+    }
+
+    machine init_72_pair_partitions(
+        llocs: @mutable [u64],
+        llabels: @mutable [u64],
+        rlocs: @mutable [u64],
+        rlabels: @mutable [u64],
+        idx: u64
+    )
+        requires llocs.length == 72u64 && llabels.length == 72u64 && rlocs.length == 72u64 && rlabels.length == 72u64 && idx <= 72u64
+        terminates by 72u64 - idx
+    {
+        transition idx < 72u64 {
+            false -> {},
+            true -> {
+                let g: u64 = idx / 2u64;
+                llocs[idx] = idx;
+                llabels[idx] = g;
+                rlocs[idx] = idx;
+                rlabels[idx] = 35u64 - g;
+                init_72_pair_partitions(llocs, llabels, rlocs, rlabels, idx + 1u64)
+            }
+        }
+    }
+}
