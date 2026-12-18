@@ -83,19 +83,24 @@ machine visit_lower_bound(
     }
 }
 
-machine visit_shift_right(
-    tbl: @mutable SortedVisitTable,
+public data VisitEnterSliceResult [copy] {
+    status: u8;
+    next_len: u64;
+}
+
+machine visit_shift_right_slice(
+    entries: @mutable [VisitKey],
     pos: u64,
     cur: u64
 )
-    requires pos <= cur && cur < FT_MAX_ROWS
+    requires pos <= cur && cur < entries.length
     reaches none
     terminates by cur - pos
 {
     transition cur > pos {
         true -> {
-            tbl.entries[cur] = tbl.entries[cur - 1u64];
-            visit_shift_right(tbl, pos, cur - 1u64)
+            entries[cur] = entries[cur - 1u64];
+            visit_shift_right_slice(entries, pos, cur - 1u64)
         },
         _ -> {}
     }
@@ -130,6 +135,43 @@ machine visits_sorted(
     }
 }
 
+// Unbounded sorted visit-table enter:
+// status 0 = newly inserted, 1 = duplicate (loop-carried cycle), 2 = capacity exceeded or corrupt table.
+public machine visit_table_enter_slices(
+    entries: @mutable [VisitKey],
+    len: u64,
+    key: VisitKey
+) -> VisitEnterSliceResult
+    reaches none
+{
+    match len <= entries.length {
+        false -> VisitEnterSliceResult { status: 2u8, next_len: len },
+        true ->
+            match visits_sorted(@entries[0u64..len]) {
+                false -> VisitEnterSliceResult { status: 2u8, next_len: len },
+                true -> {
+                    let pos: u64 = visit_lower_bound(@entries[0u64..len], 0u64, len, key);
+                    let hit: bool = match pos < len {
+                        true -> visit_key_cmp(entries[pos], key) == 0i8,
+                        _ -> false
+                    };
+                    match hit {
+                        true -> VisitEnterSliceResult { status: 1u8, next_len: len },
+                        false ->
+                            match len < entries.length && pos <= len {
+                                true -> {
+                                    visit_shift_right_slice(entries, pos, len);
+                                    entries[pos] = key;
+                                    VisitEnterSliceResult { status: 0u8, next_len: len + 1u64 }
+                                },
+                                false -> VisitEnterSliceResult { status: 2u8, next_len: len }
+                            }
+                    }
+                }
+            }
+    }
+}
+
 // Returns 0 = newly inserted, 1 = duplicate (loop-carried cycle), 2 = capacity exceeded or corrupt table.
 public machine visit_table_enter(
     tbl: @mutable SortedVisitTable,
@@ -137,34 +179,9 @@ public machine visit_table_enter(
 ) -> u8
     reaches none
 {
-    let len: u64 = tbl.len;
-    match len <= FT_MAX_ROWS {
-        true ->
-            match visits_sorted(@tbl.entries[0u64..len]) {
-                false -> 2u8,
-                true -> {
-                    let pos: u64 = visit_lower_bound(@tbl.entries[0u64..len], 0u64, len, key);
-                    let hit: bool = match pos < len {
-                        true -> visit_key_cmp(tbl.entries[pos], key) == 0i8,
-                        _ -> false
-                    };
-                    match hit {
-                        true -> 1u8,
-                        false ->
-                            match len < FT_MAX_ROWS && pos <= len {
-                                true -> {
-                                    visit_shift_right(tbl, pos, len);
-                                    tbl.entries[pos] = key;
-                                    tbl.len = len + 1u64;
-                                    0u8
-                                },
-                                false -> 2u8
-                            }
-                    }
-                }
-            },
-        false -> 2u8
-    }
+    let res: VisitEnterSliceResult = visit_table_enter_slices(@mutable tbl.entries[..], tbl.len, key);
+    tbl.len = res.next_len;
+    res.status
 }
 
 // Mirrors Rust `boundary_calls.rs` sorted `Vec<ContentPlaceSubstitution>`.
@@ -181,6 +198,11 @@ public data BoundarySubstTable [copy] {
 public data SubstLookup [copy] {
     found: bool;
     target_id: u64;
+}
+
+public data SubstUpdateSliceResult [copy] {
+    ok: bool;
+    next_len: u64;
 }
 
 machine subst_lower_bound(
@@ -241,42 +263,58 @@ machine substs_sorted(
     }
 }
 
-machine subst_shift_right(
-    tbl: @mutable BoundarySubstTable,
+machine subst_shift_right_slice(
+    entries: @mutable [PlaceSubstEntry],
     pos: u64,
     cur: u64
 )
-    requires pos <= cur && cur < FT_MAX_ROWS
+    requires pos <= cur && cur < entries.length
     reaches none
     terminates by cur - pos
 {
     transition cur > pos {
         true -> {
-            tbl.entries[cur] = tbl.entries[cur - 1u64];
-            subst_shift_right(tbl, pos, cur - 1u64)
+            entries[cur] = entries[cur - 1u64];
+            subst_shift_right_slice(entries, pos, cur - 1u64)
         },
         _ -> {}
     }
 }
 
-machine boundary_subst_insert_new(
-    tbl: @mutable BoundarySubstTable,
-    pos: u64,
+public machine boundary_subst_insert_slices(
+    entries: @mutable [PlaceSubstEntry],
     len: u64,
     source_id: u64,
     target_id: u64
-) -> bool
-    requires len <= FT_MAX_ROWS
+) -> SubstUpdateSliceResult
     reaches none
 {
-    transition len < FT_MAX_ROWS && pos <= len {
+    transition len <= entries.length {
+        false -> SubstUpdateSliceResult { ok: false, next_len: len },
         true -> {
-            subst_shift_right(tbl, pos, len);
-            tbl.entries[pos] = PlaceSubstEntry { source_id: source_id, target_id: target_id };
-            tbl.len = len + 1u64;
-            true
-        },
-        false -> false
+            transition substs_sorted(@entries[0u64..len]) {
+                false -> SubstUpdateSliceResult { ok: false, next_len: len },
+                true -> {
+                    let pos: u64 = subst_lower_bound(@entries[0u64..len], 0u64, len, source_id);
+                    transition pos < len && entries[pos].source_id == source_id {
+                        true -> {
+                            entries[pos].target_id = target_id;
+                            SubstUpdateSliceResult { ok: true, next_len: len }
+                        },
+                        false -> {
+                            transition len < entries.length && pos <= len {
+                                true -> {
+                                    subst_shift_right_slice(entries, pos, len);
+                                    entries[pos] = PlaceSubstEntry { source_id: source_id, target_id: target_id };
+                                    SubstUpdateSliceResult { ok: true, next_len: len + 1u64 }
+                                },
+                                false -> SubstUpdateSliceResult { ok: false, next_len: len }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -287,35 +325,31 @@ public machine boundary_subst_insert(
 ) -> bool
     reaches none
 {
-    let len: u64 = tbl.len;
-    transition len <= FT_MAX_ROWS {
-        true -> {
-            transition substs_sorted(@tbl.entries[0u64..len]) {
-                false -> false,
-                true -> {
-                    let pos: u64 = subst_lower_bound(@tbl.entries[0u64..len], 0u64, len, source_id);
-                    transition pos < len {
-                        true -> {
-                            transition tbl.entries[pos].source_id == source_id {
-                                true -> {
-                                    tbl.entries[pos].target_id = target_id;
-                                    true
-                                },
-                                false -> boundary_subst_insert_new(tbl, pos, len, source_id, target_id)
-                            }
-                        },
-                        false -> boundary_subst_insert_new(tbl, pos, len, source_id, target_id)
-                    }
-                }
-            }
-        },
-        false -> false
-    }
+    let res: SubstUpdateSliceResult = boundary_subst_insert_slices(@mutable tbl.entries[..], tbl.len, source_id, target_id);
+    tbl.len = res.next_len;
+    res.ok
 }
 
 // Mirrors `boundary_calls.rs::finalize_substitutions`:
 // append raw substitutions in O(1), then stable-sort once by `source_id`
 // and compact consecutive equal `source_id` runs keeping the last target.
+public machine boundary_subst_append_slices(
+    entries: @mutable [PlaceSubstEntry],
+    len: u64,
+    source_id: u64,
+    target_id: u64
+) -> SubstUpdateSliceResult
+    reaches none
+{
+    match len < entries.length {
+        true -> {
+            entries[len] = PlaceSubstEntry { source_id: source_id, target_id: target_id };
+            SubstUpdateSliceResult { ok: true, next_len: len + 1u64 }
+        },
+        false -> SubstUpdateSliceResult { ok: false, next_len: len }
+    }
+}
+
 public machine boundary_subst_append(
     tbl: @mutable BoundarySubstTable,
     source_id: u64,
@@ -323,14 +357,104 @@ public machine boundary_subst_append(
 ) -> bool
     reaches none
 {
-    let len: u64 = tbl.len;
-    match len < FT_MAX_ROWS {
-        true -> {
-            tbl.entries[len] = PlaceSubstEntry { source_id: source_id, target_id: target_id };
-            tbl.len = len + 1u64;
-            true
-        },
-        false -> false
+    let res: SubstUpdateSliceResult = boundary_subst_append_slices(@mutable tbl.entries[..], tbl.len, source_id, target_id);
+    tbl.len = res.next_len;
+    res.ok
+}
+
+public machine boundary_subst_finalize_slices(
+    entries: @mutable [PlaceSubstEntry],
+    len: u64
+) -> u64
+    ensures result <= len
+    reaches none
+{
+    transition len > 1u64 && len <= entries.length {
+        false -> len,
+        true ->
+            match substs_sorted(@entries[0u64..len]) {
+                true -> len,
+                false -> {
+                    stable_sort_subst_slice(entries, len, 1u64);
+                    compact_last_wins_subst_slice(entries, len, 1u64, 1u64)
+                }
+            }
+    }
+
+    machine shift_subst_entry_slice(
+        rows: @mutable [PlaceSubstEntry],
+        key: PlaceSubstEntry,
+        slot_index: u64
+    )
+        requires slot_index < rows.length
+        reaches none
+        terminates by slot_index
+    {
+        transition slot_index > 0u64 {
+            true -> {
+                let prev_index: u64 = slot_index - 1u64;
+                transition rows[prev_index].source_id > key.source_id {
+                    true -> {
+                        rows[slot_index] = rows[prev_index];
+                        shift_subst_entry_slice(rows, key, prev_index)
+                    },
+                    false -> {
+                        rows[slot_index] = key;
+                    }
+                }
+            },
+            false -> {
+                rows[0u64] = key;
+            }
+        }
+    }
+
+    machine stable_sort_subst_slice(
+        rows: @mutable [PlaceSubstEntry],
+        limit: u64,
+        row_index: u64
+    )
+        requires row_index >= 1u64 && row_index <= limit && limit <= rows.length
+        reaches none
+        terminates by limit - row_index
+    {
+        transition row_index < limit {
+            true -> {
+                let key: PlaceSubstEntry = rows[row_index];
+                shift_subst_entry_slice(rows, key, row_index);
+                stable_sort_subst_slice(rows, limit, row_index + 1u64)
+            },
+            false -> {}
+        }
+    }
+
+    machine compact_last_wins_subst_slice(
+        rows: @mutable [PlaceSubstEntry],
+        limit: u64,
+        read_index: u64,
+        write_index: u64
+    ) -> u64
+        requires write_index >= 1u64 && write_index <= read_index && read_index <= limit && limit <= rows.length
+        ensures result <= limit
+        reaches none
+        terminates by limit - read_index
+    {
+        transition read_index < limit {
+            false -> write_index,
+            true -> {
+                let current: PlaceSubstEntry = rows[read_index];
+                match rows[write_index - 1u64].source_id == current.source_id {
+                    true -> {
+                        rows[write_index - 1u64] = current;
+                        compact_last_wins_subst_slice(rows, limit, read_index + 1u64, write_index)
+                    },
+                    false -> {
+                        rows[write_index] = current;
+                        compact_last_wins_subst_slice(rows, limit, read_index + 1u64, write_index + 1u64)
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -339,111 +463,25 @@ public machine boundary_subst_finalize(
 )
     reaches none
 {
-    let count: u64 = tbl.len;
-    transition count > 1u64 && count <= FT_MAX_ROWS {
-        false -> {},
-        true ->
-            match substs_sorted(@tbl.entries[0u64..count]) {
-                true -> {},
-                false -> {
-                    stable_sort_subst(tbl, count, 1u64);
-                    tbl.len = compact_last_wins_subst(tbl, count, 1u64, 1u64);
-                }
-            }
-    }
-
-    machine shift_subst_entry(
-        table: @mutable BoundarySubstTable,
-        key: PlaceSubstEntry,
-        slot_index: u64
-    )
-        requires slot_index < FT_MAX_ROWS
-        reaches none
-        terminates by slot_index
-    {
-        transition slot_index > 0u64 {
-            true -> {
-                let prev_index: u64 = slot_index - 1u64;
-                transition table.entries[prev_index].source_id > key.source_id {
-                    true -> {
-                        table.entries[slot_index] = table.entries[prev_index];
-                        shift_subst_entry(table, key, prev_index)
-                    },
-                    false -> {
-                        table.entries[slot_index] = key;
-                    }
-                }
-            },
-            false -> {
-                table.entries[0u64] = key;
-            }
-        }
-    }
-
-    machine stable_sort_subst(
-        table: @mutable BoundarySubstTable,
-        limit: u64,
-        row_index: u64
-    )
-        requires row_index >= 1u64 && row_index <= limit && limit <= FT_MAX_ROWS
-        reaches none
-        terminates by limit - row_index
-    {
-        transition row_index < limit {
-            true -> {
-                let key: PlaceSubstEntry = table.entries[row_index];
-                shift_subst_entry(table, key, row_index);
-                stable_sort_subst(table, limit, row_index + 1u64)
-            },
-            false -> {}
-        }
-    }
-
-    machine compact_last_wins_subst(
-        table: @mutable BoundarySubstTable,
-        limit: u64,
-        read_index: u64,
-        write_index: u64
-    ) -> u64
-        requires write_index >= 1u64 && write_index <= read_index && read_index <= limit && limit <= FT_MAX_ROWS
-        reaches none
-        terminates by limit - read_index
-    {
-        transition read_index < limit {
-            false -> write_index,
-            true -> {
-                let current: PlaceSubstEntry = table.entries[read_index];
-                match table.entries[write_index - 1u64].source_id == current.source_id {
-                    true -> {
-                        table.entries[write_index - 1u64] = current;
-                        compact_last_wins_subst(table, limit, read_index + 1u64, write_index)
-                    },
-                    false -> {
-                        table.entries[write_index] = current;
-                        compact_last_wins_subst(table, limit, read_index + 1u64, write_index + 1u64)
-                    }
-                }
-            }
-        }
-    }
+    tbl.len = boundary_subst_finalize_slices(@mutable tbl.entries[..], tbl.len);
 }
 
-public machine boundary_subst_get(
-    tbl: @BoundarySubstTable,
+public machine boundary_subst_get_slices(
+    entries: @[PlaceSubstEntry],
+    len: u64,
     source_id: u64
 ) -> SubstLookup
     reaches none
 {
-    let len: u64 = tbl.len;
-    match len <= FT_MAX_ROWS {
+    match len <= entries.length {
         true ->
-            match substs_sorted(@tbl.entries[0u64..len]) {
+            match substs_sorted(@entries[0u64..len]) {
                 false -> SubstLookup { found: false, target_id: 0u64 },
                 true -> {
-                    let pos: u64 = subst_lower_bound(@tbl.entries[0u64..len], 0u64, len, source_id);
+                    let pos: u64 = subst_lower_bound(@entries[0u64..len], 0u64, len, source_id);
                     match pos < len {
                         true -> {
-                            let e: PlaceSubstEntry = tbl.entries[pos];
+                            let e: PlaceSubstEntry = entries[pos];
                             match e.source_id == source_id {
                                 true -> SubstLookup { found: true, target_id: e.target_id },
                                 false -> SubstLookup { found: false, target_id: 0u64 }
@@ -457,11 +495,25 @@ public machine boundary_subst_get(
     }
 }
 
-// Each sorted claim occupies one slot in the match mask.
+public machine boundary_subst_get(
+    tbl: @BoundarySubstTable,
+    source_id: u64
+) -> SubstLookup
+    reaches none
+{
+    boundary_subst_get_slices(@tbl.entries[..], tbl.len, source_id)
+}
+
+// Each sorted claim occupies one slot in the match mask (legacy fixed-16 wrapper).
 public data OwnedFrontierMatcher [copy] {
     claims: [u64; 16];
     len: u64;
     matched: u64;
+}
+
+public data FrontierRegisterSliceResult [copy] {
+    ok: bool;
+    next_len: u64;
 }
 
 machine is_strictly_sorted_claims_step(
@@ -532,21 +584,157 @@ machine u64_claim_lower_bound(
     }
 }
 
-machine frontier_shift_right(
-    frontier: @mutable OwnedFrontierMatcher,
+machine frontier_shift_right_slices(
+    claims: @mutable [u64],
+    matched: @mutable [bool],
     insertion: u64,
     cursor: u64
 )
-    requires insertion <= cursor && cursor < FT_MAX_ROWS
+    requires insertion <= cursor && cursor < claims.length && cursor < matched.length
     reaches none
     terminates by cursor - insertion
 {
     transition cursor > insertion {
         true -> {
-            frontier.claims[cursor] = frontier.claims[cursor - 1u64];
-            frontier_shift_right(frontier, insertion, cursor - 1u64)
+            claims[cursor] = claims[cursor - 1u64];
+            matched[cursor] = matched[cursor - 1u64];
+            frontier_shift_right_slices(claims, matched, insertion, cursor - 1u64)
         },
         _ -> {}
+    }
+}
+
+machine unpack_matched_mask_16(
+    mask: u64,
+    out: @mutable [bool],
+    idx: u64,
+    limit: u64
+)
+    requires limit <= 16u64 && limit <= out.length && idx <= limit
+    reaches none
+    terminates by limit - idx
+{
+    transition idx < limit {
+        false -> {},
+        true -> {
+            out[idx] = (mask & (1u64 << idx)) != 0u64;
+            unpack_matched_mask_16(mask, out, idx + 1u64, limit)
+        }
+    }
+}
+
+machine pack_matched_mask_16(
+    flags: @[bool],
+    idx: u64,
+    limit: u64,
+    acc: u64
+) -> u64
+    requires limit <= 16u64 && limit <= flags.length && idx <= limit
+    reaches none
+    terminates by limit - idx
+{
+    transition idx < limit {
+        false -> acc,
+        true -> {
+            let next_acc: u64 = match flags[idx] {
+                true -> acc | (1u64 << idx),
+                false -> acc
+            };
+            pack_matched_mask_16(flags, idx + 1u64, limit, next_acc)
+        }
+    }
+}
+
+machine all_matched_flags_loop(
+    matched: @[bool],
+    idx: u64,
+    len: u64
+) -> bool
+    requires idx <= len && len <= matched.length
+    reaches none
+    terminates by len - idx
+{
+    transition idx < len {
+        false -> true,
+        true ->
+            match matched[idx] {
+                true -> all_matched_flags_loop(matched, idx + 1u64, len),
+                false -> false
+            }
+    }
+}
+
+// Unbounded frontier claim registration: keeps each `matched[slot]` flag paired with
+// `claims[slot]` when inserting into a partially consumed frontier.
+public machine frontier_register_claim_slices(
+    claims: @mutable [u64],
+    matched: @mutable [bool],
+    len: u64,
+    claim_id: u64
+) -> FrontierRegisterSliceResult
+    reaches none
+{
+    match len < claims.length && len < matched.length {
+        false -> FrontierRegisterSliceResult { ok: false, next_len: len },
+        true ->
+            match claims_sorted(@claims[..len]) {
+                false -> FrontierRegisterSliceResult { ok: false, next_len: len },
+                true -> {
+                    let slot: u64 = u64_claim_lower_bound(@claims[..len], 0u64, len, claim_id);
+                    transition {
+                        slot > len -> FrontierRegisterSliceResult { ok: false, next_len: len },
+                        slot < len && claims[slot] == claim_id -> FrontierRegisterSliceResult { ok: false, next_len: len },
+                        _ -> {
+                            frontier_shift_right_slices(claims, matched, slot, len);
+                            claims[slot] = claim_id;
+                            matched[slot] = false;
+                            FrontierRegisterSliceResult { ok: true, next_len: len + 1u64 }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+public machine frontier_consume_claim_slices(
+    claims: @[u64],
+    matched: @mutable [bool],
+    len: u64,
+    claim_id: u64
+) -> bool
+    reaches none
+{
+    match len <= claims.length && len <= matched.length {
+        false -> false,
+        true ->
+            match claims_sorted(@claims[..len]) {
+                false -> false,
+                true -> {
+                    let slot: u64 = u64_claim_lower_bound(@claims[..len], 0u64, len, claim_id);
+                    transition {
+                        slot >= len -> false,
+                        claims[slot] != claim_id -> false,
+                        _ -> {
+                            let fresh: bool = !matched[slot];
+                            matched[slot] = true;
+                            fresh
+                        }
+                    }
+                }
+            }
+    }
+}
+
+public machine frontier_all_matched_slices(
+    claims: @[u64],
+    matched: @[bool],
+    len: u64
+) -> bool
+    reaches none
+{
+    match len <= claims.length && len <= matched.length {
+        false -> false,
+        true -> claims_sorted(@claims[..len]) && all_matched_flags_loop(matched, 0u64, len)
     }
 }
 
@@ -561,22 +749,19 @@ public machine frontier_register_claim(
     match count < FT_MAX_ROWS {
         false -> false,
         true ->
-            match claims_sorted(@frontier.claims[..count]) && frontier_mask_valid(frontier.matched, count) {
+            match frontier_mask_valid(frontier.matched, count) {
                 false -> false,
                 true -> {
-                    let slot: u64 = u64_claim_lower_bound(@frontier.claims[..count], 0u64, count, claim_id);
-                    transition {
-                        slot > count -> false,
-                        slot < count && frontier.claims[slot] == claim_id -> false,
-                        _ -> {
-                            let prefix: u64 = (1u64 << slot) - 1u64;
-                            let suffix: u64 = frontier.matched & ~prefix & ((1u64 << FT_MAX_ROWS) - 1u64);
-                            frontier.matched = (frontier.matched & prefix) | (suffix << 1u64);
-                            frontier_shift_right(frontier, slot, count);
-                            frontier.claims[slot] = claim_id;
-                            frontier.len = count + 1u64;
+                    mutable flags: [bool; 16];
+                    unpack_matched_mask_16(frontier.matched, @mutable flags[..], 0u64, count);
+                    let res: FrontierRegisterSliceResult = frontier_register_claim_slices(@mutable frontier.claims[..], @mutable flags[..], count, claim_id);
+                    match res.ok && res.next_len <= FT_MAX_ROWS {
+                        true -> {
+                            frontier.len = res.next_len;
+                            frontier.matched = pack_matched_mask_16(@flags[..], 0u64, res.next_len, 0u64);
                             true
-                        }
+                        },
+                        false -> false
                     }
                 }
             }
@@ -593,20 +778,14 @@ public machine frontier_consume_claim(
     match count <= FT_MAX_ROWS {
         false -> false,
         true ->
-            match claims_sorted(@frontier.claims[..count]) && frontier_mask_valid(frontier.matched, count) {
+            match frontier_mask_valid(frontier.matched, count) {
                 false -> false,
                 true -> {
-                    let slot: u64 = u64_claim_lower_bound(@frontier.claims[..count], 0u64, count, claim_id);
-                    transition {
-                        slot >= count -> false,
-                        frontier.claims[slot] != claim_id -> false,
-                        _ -> {
-                            let bit: u64 = 1u64 << slot;
-                            let fresh: bool = (frontier.matched & bit) == 0u64;
-                            frontier.matched = frontier.matched | bit;
-                            fresh
-                        }
-                    }
+                    mutable flags: [bool; 16];
+                    unpack_matched_mask_16(frontier.matched, @mutable flags[..], 0u64, count);
+                    let fresh: bool = frontier_consume_claim_slices(@frontier.claims[..], @mutable flags[..], count, claim_id);
+                    frontier.matched = pack_matched_mask_16(@flags[..], 0u64, count, 0u64);
+                    fresh
                 }
             }
     }
@@ -620,6 +799,14 @@ public machine frontier_all_matched(
     let count: u64 = frontier.len;
     match count <= FT_MAX_ROWS {
         false -> false,
-        true -> claims_sorted(@frontier.claims[..count]) && frontier.matched == (1u64 << count) - 1u64
+        true ->
+            match frontier_mask_valid(frontier.matched, count) {
+                false -> false,
+                true -> {
+                    mutable flags: [bool; 16];
+                    unpack_matched_mask_16(frontier.matched, @mutable flags[..], 0u64, count);
+                    frontier_all_matched_slices(@frontier.claims[..], @flags[..], count)
+                }
+            }
     }
 }
