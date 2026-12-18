@@ -90,6 +90,18 @@ impl Recurrence {
         else {
             return None;
         };
+        // Fast exit for map loops that carry no scalar value besides the index.
+        if !successor.bindings.iter().any(|binding| {
+            matches!(
+                binding.transport,
+                SelectedValueTransport::Registers {
+                    parameter,
+                    argument,
+                } if parameter != index && parameter != argument
+            )
+        }) {
+            return None;
+        }
         // A boundary can settle work between instructions. The packed path
         // would skip that event even if every scalar opcode were pure.
         if function.boundary_settlements.iter().any(|settlement| {
@@ -103,16 +115,18 @@ impl Recurrence {
         // Edge transfers snapshot the arguments before assigning parameters.
         // A bound or coefficient passed through those copies is invariant.
         // The caller rejects duplicate definitions and intermediate rebindings.
-        let mut originals = VregTable::new(function.virtual_registers.len());
+        let mut originals: Option<VregTable<VirtualRegisterId>> = None;
         for instruction in body.clone() {
             if let (Kind::CopyI64, [source, destination]) =
                 (instruction.kind, instruction.operands.as_slice())
             {
-                let original = originals
+                let table = originals
+                    .get_or_insert_with(|| VregTable::new(function.virtual_registers.len()));
+                let original = table
                     .get(&source.virtual_register)
                     .copied()
                     .unwrap_or(source.virtual_register);
-                originals.insert(destination.virtual_register, original);
+                table.insert(destination.virtual_register, original);
             }
         }
         let mut carried = successor
@@ -124,7 +138,8 @@ impl Recurrence {
                     argument,
                 } if parameter != index
                     && parameter != argument
-                    && originals.get(&argument) != Some(&parameter) =>
+                    && originals.as_ref().and_then(|table| table.get(&argument))
+                        != Some(&parameter) =>
                 {
                     Some((parameter, argument))
                 }
@@ -205,40 +220,46 @@ impl Recurrence {
         keys.packed_materialize_zero?;
         keys.packed_add_u32x4_reg?;
         keys.packed_reduce_int_reg?;
-        // A materialized bound lives in the original scalar header. The
-        // packed path skips it, so it cannot supply a seed or load base.
-        for (position, instruction) in header.instructions.iter().enumerate() {
-            for defined in instruction.vreg_defs() {
-                if defined == self.accumulator || (position >= reloads && dag.iter().any(|node| {
-                    matches!(node, VecDagNode::Load { base, .. } if base.root_vreg() == defined)
-                })) {
-                    return None;
-                }
-            }
-        }
         // Turn the terminal multiply into MLA. Both the indexed cleanup
         // and the grouped loop consume the same load/broadcast leaves.
-        let (input, multiplier) = match dag.get(root)? {
-            VecDagNode::Load { .. } if dag.len() == 1 => (root, None),
+        let (input, multiplier, leaf_len) = match dag.get(root)? {
+            VecDagNode::Load { .. } if dag.len() == 1 => (root, None, 1),
             &VecDagNode::Binary {
                 op: VectorBinaryOp::MulI32x4,
                 lhs,
                 rhs,
             } if root + 1 == dag.len() && root == 1 + usize::from(lhs != rhs) => {
                 keys.packed_fma_f32x4_reg?;
-                dag.pop();
-                (lhs, Some(rhs))
+                (lhs, Some(rhs), dag.len() - 1)
             }
             _ => return None,
         };
-        if !dag
+        let leaves = &dag[..leaf_len];
+        if !leaves
             .iter()
             .all(|node| matches!(node, VecDagNode::Load { .. } | VecDagNode::Broadcast(_)))
-            || !dag
+            || !leaves
                 .iter()
                 .any(|node| matches!(node, VecDagNode::Load { .. }))
         {
             return None;
+        }
+        // A materialized bound lives in the original scalar header. The
+        // packed path skips it, so it cannot supply a seed or load base.
+        for (position, instruction) in header.instructions.iter().enumerate() {
+            for defined in instruction.vreg_defs() {
+                if defined == self.accumulator
+                    || (position >= reloads
+                        && leaves.iter().any(|node| {
+                            matches!(node, VecDagNode::Load { base, .. } if base.root_vreg() == defined)
+                        }))
+                {
+                    return None;
+                }
+            }
+        }
+        if multiplier.is_some() {
+            dag.pop();
         }
         Some((
             input,
@@ -262,3 +283,63 @@ pub(super) struct Reduction {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod finish_tests {
+    use super::super::tests::{TestLoopKind, build_loop_fixture};
+    use super::*;
+    use target::NativeTarget;
+
+    #[test]
+    fn finish_preserves_dag_on_rejection_and_pops_terminal_multiply_on_success() {
+        let (function, _, mut constraints, _) =
+            build_loop_fixture(NativeTarget::macos_arm64(), TestLoopKind::I32Copy);
+        let header = &function.blocks[0];
+        let recurrence = Recurrence {
+            accumulator: VirtualRegisterId(99),
+            update: SelectedInstructionId(0),
+            term: VirtualRegisterId(98),
+            normalize: Kind::SignExtendI32,
+        };
+        let load_a = VecDagNode::Load {
+            lane_bytes: 4,
+            base: BasePointerSource::Direct {
+                ptr_vreg: VirtualRegisterId(1),
+            },
+            place: PlaceId::new(1).unwrap(),
+            instruction: SelectedInstructionId(1),
+        };
+        let load_b = VecDagNode::Load {
+            lane_bytes: 4,
+            base: BasePointerSource::Direct {
+                ptr_vreg: VirtualRegisterId(2),
+            },
+            place: PlaceId::new(2).unwrap(),
+            instruction: SelectedInstructionId(2),
+        };
+        let mul = VecDagNode::Binary {
+            op: VectorBinaryOp::MulI32x4,
+            lhs: 0,
+            rhs: 1,
+        };
+
+        // 1. Missing `packed_fma_f32x4_reg` leaves the DAG unmutated.
+        let saved_fma = constraints.keys.packed_fma_f32x4_reg.take();
+        let mut dag = vec![load_a.clone(), load_b.clone(), mul.clone()];
+        assert!(
+            recurrence
+                .finish(&mut dag, 2, &constraints, header, 0)
+                .is_none()
+        );
+        assert_eq!(dag.len(), 3);
+
+        // 2. With all keys present, `finish` succeeds and pops the terminal multiply.
+        constraints.keys.packed_fma_f32x4_reg = saved_fma;
+        let (input, reduction) = recurrence
+            .finish(&mut dag, 2, &constraints, header, 0)
+            .unwrap();
+        assert_eq!(input, 0);
+        assert_eq!(reduction.multiplier, Some(1));
+        assert_eq!(dag.len(), 2);
+    }
+}
