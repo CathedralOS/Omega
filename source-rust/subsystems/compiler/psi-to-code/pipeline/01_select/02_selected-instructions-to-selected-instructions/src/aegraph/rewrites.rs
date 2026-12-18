@@ -1149,12 +1149,22 @@ fn collect_node_rewrites(
         ENode::VecMulAddI16x8 { lhs, rhs, addend } => {
             if eg.is_vec_zero(lhs) || eg.is_vec_zero(rhs) {
                 unions.push((class, addend));
+            } else if caps.architecture == target::Architecture::Aarch64 {
+                // Promotion may already have fused these wrapping lanes.
+                // Let a late accumulator overlap with the product instead.
+                // Hash-consing admits one product per operand pair, and
+                // extraction checks both split rows against the target.
+                let product = eg.add(ENode::VecMulI16x8(lhs, rhs));
+                equivs.push((class, ENode::VecAddI16x8(product, addend)));
             }
         }
 
         ENode::VecMulSubI16x8 { lhs, rhs, minuend } => {
             if eg.is_vec_zero(lhs) || eg.is_vec_zero(rhs) {
                 unions.push((class, minuend));
+            } else if caps.architecture == target::Architecture::Aarch64 {
+                let product = eg.add(ENode::VecMulI16x8(lhs, rhs));
+                equivs.push((class, ENode::VecSubI16x8(minuend, product)));
             }
         }
 
@@ -1232,6 +1242,9 @@ fn collect_node_rewrites(
         ENode::VecMulAddI32x4 { lhs, rhs, addend } => {
             if eg.is_vec_zero(lhs) || eg.is_vec_zero(rhs) {
                 unions.push((class, addend));
+            } else if caps.architecture == target::Architecture::Aarch64 {
+                let product = eg.add(ENode::VecMulI32x4(lhs, rhs));
+                equivs.push((class, ENode::VecAddU32x4(product, addend)));
             }
         }
 

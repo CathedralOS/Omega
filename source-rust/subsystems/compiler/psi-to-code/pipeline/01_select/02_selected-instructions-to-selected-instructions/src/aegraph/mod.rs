@@ -2990,7 +2990,9 @@ fn optimize_pure_region(
     // Use real placements on both sides. The schedule before placement
     // cannot account for all copies or their additional live ranges.
     let bottleneck = if vector_region {
-        scratch.peak_rem_uses.resize(proposed_register as usize, 0);
+        scratch
+            .peak_rem_uses
+            .resize(vreg_cap.max(proposed_register as usize), 0);
         let (original, proposed) = scratch.simd_costs.split_at(original_cost_count);
         let mut score = |instructions: &[SelectedInstruction], costs: &[dp_extract::OpCost]| {
             dp_extract::placed_score(
@@ -2998,7 +3000,6 @@ fn optimize_pure_region(
                 instructions,
                 costs,
                 &scratch.live_out_vregs,
-                &scratch.used_ext_vregs,
                 &mut scratch.peak_rem_uses,
             )
         };

@@ -167,3 +167,77 @@ fn selected_group_keeps_indexed_and_scalar_cleanup_and_exact_memory_widths() {
         assert_eq!((reads, writes), (128, 64));
     }
 }
+
+#[test]
+fn fixed_group_tests_the_first_invalid_start_in_bytes() {
+    for (end, step, cutoff) in [(11u64, 32, 16), (19, 64, 16), (256, 64, 964)] {
+        let (mut function, structural, constraints, catalog) =
+            build_loop_fixture(NativeTarget::macos_arm64(), TestLoopKind::I32Mul);
+        let compare = &mut function.blocks[0].instructions[0];
+        *compare = build_inst(
+            compare.id,
+            SelectedInstructionKind::CompareI64Immediate {
+                immediate: IntegerValue::Unsigned(end.into()),
+            },
+            constraints.keys.compare_i64_immediate,
+            &[compare.operands[0].virtual_register],
+            &catalog,
+            compare.provenance.clone(),
+        )
+        .unwrap();
+        vectorize_scalar_loops_with_policy(
+            &mut function,
+            Some(&structural),
+            true,
+            true,
+            true,
+            &constraints,
+            &catalog,
+        )
+        .unwrap();
+        verify_selected_function_invariants_with_scratch(
+            &function,
+            &mut SelectedInvariantScratch::new(),
+        )
+        .unwrap();
+        let wide = function
+            .blocks
+            .iter()
+            .find(|block| {
+                block.instructions.iter().any(|instruction| {
+                    instruction.kind
+                        == SelectedInstructionKind::WrappingAddI64Immediate { offset: step }
+                })
+            })
+            .unwrap();
+        let backedge = wide.instructions.last().unwrap();
+        assert_eq!(
+            backedge.kind,
+            SelectedInstructionKind::CompareI64Immediate {
+                immediate: IntegerValue::Unsigned(cutoff)
+            }
+        );
+        let entry = function
+            .blocks
+            .iter()
+            .find(|block| {
+                matches!(&block.terminator,
+            SelectedTerminator::ConditionalBranchU64GreaterOrEqual { when_less, .. }
+            if when_less.block == wide.id)
+            })
+            .unwrap();
+        let guard = entry.instructions.last().unwrap();
+        assert_eq!(guard.kind, backedge.kind);
+        assert_eq!(guard.operands, backedge.operands);
+        assert_eq!(
+            wide.instructions
+                .iter()
+                .filter(|instruction| matches!(
+                    instruction.kind,
+                    SelectedInstructionKind::PackedStore128Pair { .. }
+                ))
+                .count(),
+            (step / 32) as usize
+        );
+    }
+}

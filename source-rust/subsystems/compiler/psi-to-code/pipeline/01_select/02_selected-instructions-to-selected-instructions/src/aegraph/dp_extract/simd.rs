@@ -100,7 +100,6 @@ pub(in super::super) fn placed_score(
     instructions: &[SelectedInstruction],
     arithmetic: &[OpCost],
     outputs: &[(VirtualRegisterId, usize)],
-    inputs: &[VirtualRegisterId],
     tails: &mut [u32],
 ) -> Option<u32> {
     let mut work = Schedule::default();
@@ -108,7 +107,7 @@ pub(in super::super) fn placed_score(
         work.require(&mut tails[output.0 as usize], 0);
     }
     let mut costs = arithmetic.iter().rev();
-    for instruction in instructions.iter().rev() {
+    let complete = instructions.iter().rev().try_for_each(|instruction| {
         let operation = if instruction.kind == SelectedInstructionKind::PackedCopy128Reg {
             OpCost::new(1, 1)
         } else {
@@ -122,12 +121,19 @@ pub(in super::super) fn placed_score(
         for source in sources {
             work.require(&mut tails[source.virtual_register.0 as usize], latency);
         }
+        Some(())
+    });
+    // Keep this buffer reusable after a refused proposal as well. A
+    // destination can also be read, so clearing just live-ins is insufficient.
+    for instruction in instructions {
+        for operand in &instruction.operands {
+            tails[operand.virtual_register.0 as usize] = 0;
+        }
     }
-    // Definitions cleared their own slots. Clear the remaining live-ins
-    // before the next placement reuses this function's scratch.
-    for input in inputs {
-        tails[input.0 as usize] = 0;
+    for &(output, _) in outputs {
+        tails[output.0 as usize] = 0;
     }
+    complete?;
     costs.next().is_none().then(|| work.score(model))
 }
 
@@ -141,6 +147,87 @@ mod tests {
         } else {
             4
         })
+    }
+
+    #[test]
+    fn pre_fused_integer_rows_can_split_only_when_both_rows_are_legal() {
+        use crate::aegraph::{EmitRows, RegionScratch, optimize_pure_region};
+        use register_environment::baseline_target_register_environment;
+        use selected_instructions::{SelectedInstructionId, SelectedInstructionProvenance};
+        use target::NativeTarget;
+
+        let target = NativeTarget::macos_arm64();
+        let environment = baseline_target_register_environment(target).unwrap();
+        let keys = environment.selected_keys();
+        let mut rows = EmitRows::resolve(&environment, &keys, target.architecture).unwrap();
+        let gpr = environment
+            .constraint(keys.materialize_i64)
+            .unwrap()
+            .operands[0]
+            .class;
+        let model = TargetCostModel::for_architecture(target.architecture);
+        let region = [
+            ENode::VecMulI32x4(EClassId(0), EClassId(1)),
+            ENode::VecMulAddI32x4 {
+                lhs: EClassId(2),
+                rhs: EClassId(3),
+                addend: EClassId(4),
+            },
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(index, node)| {
+            rows.build_instruction(
+                node,
+                VirtualRegisterId(4 + index as u32),
+                SelectedInstructionId(index as u32),
+                SelectedInstructionProvenance::default(),
+                |child| Some(VirtualRegisterId(child.0)),
+            )
+            .unwrap()
+        })
+        .collect::<Vec<_>>();
+        let mut scratch = RegionScratch::new(6);
+        let add = rows.vec.add_u32x4;
+        for available in [true, false, true] {
+            rows.vec.add_u32x4 = if available { add } else { None };
+            let mut next_instruction = 2;
+            let mut next_register = 6;
+            let candidate = optimize_pure_region(
+                &region,
+                None,
+                6,
+                &[1; 6],
+                &[None; 6],
+                &[None; 6],
+                &[true; 6],
+                &rows,
+                &model,
+                gpr,
+                &mut next_instruction,
+                &mut next_register,
+                &mut Vec::new(),
+                &mut scratch,
+                #[cfg(feature = "dag-profile")]
+                None,
+                #[cfg(feature = "dag-bytes")]
+                None,
+            );
+            if available {
+                let (selected, _) = candidate.unwrap();
+                assert_eq!(
+                    selected.iter().map(|row| row.kind).collect::<Vec<_>>(),
+                    [
+                        SelectedInstructionKind::PackedMulI32x4Reg,
+                        SelectedInstructionKind::PackedMulI32x4Reg,
+                        SelectedInstructionKind::PackedAddU32x4Reg
+                    ]
+                );
+            } else {
+                assert!(candidate.is_none());
+                assert_eq!((next_instruction, next_register), (2, 6));
+            }
+        }
     }
 
     #[test]
