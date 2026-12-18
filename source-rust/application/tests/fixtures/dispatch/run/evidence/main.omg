@@ -1,0 +1,32 @@
+trait Read<Item> { machine read(item: @Item) -> u64 reaches none; }
+trait Rank<Item> { machine rank(item: @Item) -> u64 reaches none; }
+trait Measure<Item>: Read<Item> + Rank<Item> {}
+data Pair<Item> { label: u64; payload: Item; }
+
+Labels<Item> satisfies Read<Pair<Item>> {
+    machine read(item: @Pair<Item>) -> u64 reaches none { item.label }
+}
+Fixed satisfies Read<Pair<u8>> {
+    machine read(item: @Pair<u8>) -> u64 reaches none { 91 }
+}
+Ranks satisfies Rank<Pair<u8>> {
+    machine rank(item: @Pair<u8>) -> u64 reaches none { 73 }
+}
+machine inspect<Item, const Source: Read<Item>>(item: @Item) -> u64 {
+    Source::read(item)
+}
+machine verify(operations: @Measure<Pair<u8>>, item: @Pair<u8>) -> bool {
+    operations.read(item) == 37 && operations.rank(item) == 73
+}
+machine main() crashes? Trap {
+    let pair: Pair<u8> = Pair { label: 37, payload: 5 };
+    let operations: Measure<Pair<u8>> = Measure { read: Labels::<u8>::read, rank: Ranks::rank };
+    transition verify(@operations, @pair)
+        && inspect::<Pair<u8>, Labels<u8>>(@pair) == 37
+        && inspect::<Pair<u8>, Fixed>(@pair) == 91 {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}

@@ -607,12 +607,18 @@ impl<'input> SideTableTyper<'input> {
                 .resolved
                 .static_argument_symbol(self.dense_index, argument)
                 && self.resolved.conformance_trait(symbol).is_some()
-                && argument
-                    .application
-                    .as_ref()
-                    .is_none_or(|application| application.arguments.is_empty())
             {
-                return Some(self.typed.type_pool.intern_data(symbol.raw()));
+                // Keep the applied evidence in its original argument slot. Dropping
+                // it would shift sibling type arguments into const-only bindings.
+                let arguments =
+                    self.lower_conformance_application_arguments(symbol, argument, span)?;
+                return Some(if arguments.is_empty() {
+                    self.typed.type_pool.intern_data(symbol.raw())
+                } else {
+                    self.typed
+                        .type_pool
+                        .intern_generic_instance(symbol.raw(), &arguments)
+                });
             }
             // A qualified argument can name a different type with the same leaf
             // as a local declaration. Use only the declaration selected in Stage 02.

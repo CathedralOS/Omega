@@ -574,6 +574,18 @@ impl<'input> SideTableTyper<'input> {
         }
     }
 
+    // A reborrow can narrow access at an ordinary call. A stored machine
+    // cannot require exclusive access to an argument promised as shared.
+    pub(super) fn callable_access_matches(&self, promised: TypeId, required: TypeId) -> bool {
+        let pool = &self.typed.type_pool;
+        let (Some(input), Some(parameter)) = (pool.row(promised), pool.row(required)) else {
+            return false;
+        };
+        input.kind != TypeKind::Reference
+            || parameter.kind != TypeKind::Reference
+            || input.data_second == parameter.data_second
+    }
+
     pub(super) fn types_compatible_with_generic_expected(
         &self,
         expected_ty: TypeId,
@@ -631,7 +643,8 @@ impl<'input> SideTableTyper<'input> {
                     .all(
                         |(&e_raw, &a_raw)| match (TypeId::new(e_raw), TypeId::new(a_raw)) {
                             (Some(e), Some(a)) => {
-                                self.types_compatible_with_generic_expected(e, a, depth + 1)
+                                self.callable_access_matches(e, a)
+                                    && self.types_compatible_with_generic_expected(e, a, depth + 1)
                             }
                             _ => false,
                         },

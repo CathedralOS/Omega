@@ -1965,6 +1965,50 @@ impl<'a> SideTableContext<'a> {
                 };
                 match self.syntax.items.item(item_handle).clone() {
                     Item::Data(definition) => {
+                        let type_params = self
+                            .syntax
+                            .items
+                            .type_parameters(definition.type_parameters);
+                        let has_some_params = type_params.iter().any(|param| {
+                            matches!(param.kind, syntax_trees::item::TypeParameterKind::SomeType)
+                        });
+                        if has_some_params {
+                            let public_args: Vec<u32> = type_params
+                                .iter()
+                                .enumerate()
+                                .filter(|(_, param)| {
+                                    !matches!(
+                                        param.kind,
+                                        syntax_trees::item::TypeParameterKind::SomeType
+                                    )
+                                })
+                                .filter_map(|(idx, _)| instance_args.get(idx).copied())
+                                .collect();
+                            if public_args.is_empty() {
+                                if let Some(record_id) = self.record_for_symbol(owner_symbol) {
+                                    return Ok(Some(ValueType::record(record_id)));
+                                }
+                                let record_id = self.materialize_data_record(
+                                    machine_id,
+                                    owner_symbol,
+                                    &definition,
+                                    &[],
+                                    &[],
+                                    None,
+                                )?;
+                                self.bind_symbol_record(owner_symbol, record_id);
+                                return Ok(Some(ValueType::record(record_id)));
+                            }
+                            let record_id = self.materialize_data_record(
+                                machine_id,
+                                owner_symbol,
+                                &definition,
+                                &public_args,
+                                spec_type_args,
+                                None,
+                            )?;
+                            return Ok(Some(ValueType::record(record_id)));
+                        }
                         let cache_key = (!substituted_any).then_some(type_id);
                         let record_id = self.materialize_data_record(
                             machine_id,
@@ -2032,6 +2076,16 @@ impl<'a> SideTableContext<'a> {
                         self.expanding_aliases.pop();
                         self.active_alias_const_params = saved_alias_const_params;
                         result
+                    }
+                    Item::Trait(trait_def) if !trait_def.is_boundary => {
+                        let cache_key = (!substituted_any).then_some(type_id);
+                        let record_id = self.materialize_trait_record_with_args(
+                            machine_id,
+                            &trait_def,
+                            &instance_args,
+                            cache_key,
+                        )?;
+                        Ok(Some(ValueType::record(record_id)))
                     }
                     _ => Err(refuse(
                         machine_id,

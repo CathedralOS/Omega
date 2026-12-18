@@ -796,8 +796,28 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 let result_type = result_type.or(expected
                     .filter(|ty| matches!(ty, ValueType::Scalar(ScalarType::Callable(_), _))));
                 if let Some(ValueType::Scalar(ScalarType::Callable(contract_id), _)) = result_type {
-                    let target_machine =
-                        symbol.and_then(|selected| self.context.selected_machine_id(selected));
+                    let target_machine = self
+                        .active_spec
+                        .and_then(|spec_id| {
+                            let slot = self.context.dense_index.expression_slot(handle)?;
+                            let local_index = self
+                                .context
+                                .prepared
+                                .local_expression_index(spec_id, slot)?;
+                            match self
+                                .context
+                                .prepared
+                                .closed_call_target(spec_id, local_index)?
+                            {
+                                prepared_source::side_table::PreparedCallTarget::Machine {
+                                    spec_id: target,
+                                } => self.context.machine_for_spec(target),
+                                _ => None,
+                            }
+                        })
+                        .or_else(|| {
+                            symbol.and_then(|selected| self.context.selected_machine_id(selected))
+                        });
                     if let Some(machine_id) = target_machine {
                         let app_name = path
                             .last()
@@ -1528,7 +1548,14 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                     Unserved::Expression("unknown field in erased constructor"),
                                 )
                             })?;
-                        let mut value = self.lower_expression(field.value)?;
+                        let expected_field_ty =
+                            case_field_types.get(field_index).copied().flatten();
+                        let mut value = self.lower_expression_into(
+                            field.value,
+                            syntax_trees::types::TypeReferenceHandle::invalid(),
+                            expected_field_ty,
+                            false,
+                        )?;
                         if let Some(Some(expected_ty)) = case_field_types.get(field_index)
                             && !self.coerce_reference_field_value(&mut value, *expected_ty, source)
                             && value.result != Some(*expected_ty)
@@ -1654,22 +1681,106 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                         && let Some(target_decl) =
                                             self.context.machine_decl(target_plan.source)
                                     {
-                                        let satisfies_target = self
-                                            .context
-                                            .syntax
-                                            .items
-                                            .satisfies_clauses(target_decl.satisfies)
-                                            .iter()
-                                            .any(|clause| {
-                                                clause.trait_name.as_str(self.context.syntax)
-                                                    == target_trait
-                                                    && clause.requirement.as_ref().is_none_or(
-                                                        |req| {
-                                                            req.as_str(self.context.syntax)
-                                                                == field_name
-                                                        },
-                                                    )
-                                            });
+                                        let target_base = target_trait
+                                            .split('<')
+                                            .next()
+                                            .unwrap_or(target_trait.as_str());
+                                        let mut allowed_traits = vec![target_base.to_owned()];
+                                        let mut cursor = 0;
+                                        while let Some(current_name) =
+                                            allowed_traits.get(cursor).cloned()
+                                        {
+                                            cursor += 1;
+                                            for item in self.context.syntax.root_items() {
+                                                let syntax_trees::item::Item::Trait(def) = item
+                                                else {
+                                                    continue;
+                                                };
+                                                if def.name.as_str(self.context.syntax)
+                                                    != current_name
+                                                {
+                                                    continue;
+                                                }
+                                                let parents = self
+                                                    .context
+                                                    .syntax
+                                                    .type_references
+                                                    .type_reference_handles(def.parents);
+                                                for parent_ref in
+                                                    parents.iter().copied().chain(def.refines)
+                                                {
+                                                    let parent_name = match self
+                                                        .context
+                                                        .syntax
+                                                        .type_references
+                                                        .type_reference(parent_ref)
+                                                    {
+                                                        syntax_trees::types::TypeReferenceNode::Named(id) => {
+                                                            Some(id.as_str(self.context.syntax))
+                                                        }
+                                                        syntax_trees::types::TypeReferenceNode::Generic { base_name, .. } => {
+                                                            Some(base_name.as_str(self.context.syntax))
+                                                        }
+                                                        _ => None,
+                                                    };
+                                                    if let Some(name) = parent_name
+                                                        && !allowed_traits
+                                                            .iter()
+                                                            .any(|existing| existing == name)
+                                                    {
+                                                        allowed_traits.push(name.to_owned());
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        let satisfies_via_conformance = match target_plan.source {
+                                            super::super::context::MachineSource::ConformanceMember {
+                                                conformance_item,
+                                                ..
+                                            }
+                                            | super::super::context::MachineSource::TraitDefault {
+                                                conformance_item,
+                                                ..
+                                            } => {
+                                                if let syntax_trees::item::Item::Conformance(conf) =
+                                                    self.context.syntax.items.item(conformance_item)
+                                                {
+                                                    let conf_trait =
+                                                        conf.trait_name.as_str(self.context.syntax);
+                                                    allowed_traits
+                                                        .iter()
+                                                        .any(|allowed| allowed == conf_trait)
+                                                        && target_decl
+                                                            .name
+                                                            .as_str(self.context.syntax)
+                                                            == field_name
+                                                } else {
+                                                    false
+                                                }
+                                            }
+                                            _ => false,
+                                        };
+                                        let satisfies_target = satisfies_via_conformance
+                                            || self
+                                                .context
+                                                .syntax
+                                                .items
+                                                .satisfies_clauses(target_decl.satisfies)
+                                                .iter()
+                                                .any(|clause| {
+                                                    let clause_trait = clause
+                                                        .trait_name
+                                                        .as_str(self.context.syntax);
+                                                    allowed_traits
+                                                        .iter()
+                                                        .any(|allowed| allowed == clause_trait)
+                                                        && clause.requirement.as_ref().is_none_or(
+                                                            |req| {
+                                                                req.as_str(self.context.syntax)
+                                                                    == field_name
+                                                            },
+                                                        )
+                                                });
                                         if !satisfies_target {
                                             return Err(refuse(
                                                 self.machine_id,
@@ -1684,7 +1795,18 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                 _ => {}
                             }
                         }
-                        let mut value = self.lower_expression(field.value)?;
+                        let expected_field_ty = self
+                            .context
+                            .records
+                            .get(record_id)
+                            .and_then(|record| record.fields().get(field_index))
+                            .map(|field| field.value_type);
+                        let mut value = self.lower_expression_into(
+                            field.value,
+                            syntax_trees::types::TypeReferenceHandle::invalid(),
+                            expected_field_ty,
+                            false,
+                        )?;
                         let target_dest = if literal.application_type.is_valid() {
                             literal.application_type
                         } else {
@@ -1944,13 +2066,18 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             )
                         })?
                 };
+                let field_source = if matches!(source, SourceOrigin::Authored(_)) {
+                    source
+                } else {
+                    SourceOrigin::of(member.member.source_span())
+                };
                 let effective_result = self
                     .context
                     .records
                     .get(record_id)
                     .and_then(|record| record.fields().get(field_index))
                     .map(|field| field.value_type)
-                    .map(|stored| self.opened_field(record_id, &base, stored, source))
+                    .map(|stored| self.opened_field(record_id, &base, stored, field_source))
                     .transpose()?
                     .or(result_type);
                 Ok(Expression {
@@ -1960,7 +2087,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         field: field_index,
                     },
                     result: effective_result,
-                    source,
+                    source: field_source,
                 })
             }
             ExpressionNode::Borrow(borrow) => {

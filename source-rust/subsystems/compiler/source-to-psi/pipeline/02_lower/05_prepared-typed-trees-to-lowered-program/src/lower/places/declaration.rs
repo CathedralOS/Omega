@@ -298,6 +298,13 @@ pub(crate) fn natural_record(
     }
 }
 
+fn generic_declaration_name(identity: &str) -> Option<&str> {
+    let rest = identity.strip_prefix("generic(name(")?;
+    let end = rest.find(')')?;
+    let decl = &rest[..end];
+    (!decl.is_empty()).then_some(decl)
+}
+
 /// Builds Terminal Psi declarations for all record types in ID order.
 ///
 /// Copy permission follows the declaration; affine data is never promoted to
@@ -398,8 +405,11 @@ pub(crate) fn declare<'a, 'b>(
                             }
                         }
                     };
+                    let field_decl_identity = generic_declaration_name(&record.identity)
+                        .map(|decl| identities.intern(&format!("{decl}::{}", field.identity)))
+                        .unwrap_or_default();
                     fields.push(StructuralFieldDeclaration {
-                        declaration_identity: Default::default(),
+                        declaration_identity: field_decl_identity,
                         inline_carrier,
                         id: field.id,
                         identity,
@@ -585,9 +595,12 @@ pub(crate) fn declare<'a, 'b>(
                     ),
                     cleanup_machine: cleanup.machine,
                 });
+        let generic_decl = generic_declaration_name(&record.identity);
         structural_types.push(StructuralTypeDeclaration {
             declaration_identity: if parameter {
                 identities.intern(&record.identity)
+            } else if let Some(decl) = generic_decl {
+                identities.intern(decl)
             } else {
                 Default::default()
             },

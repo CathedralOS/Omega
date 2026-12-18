@@ -655,7 +655,11 @@ pub(crate) fn validate(
             }
             continue;
         }
-        if scalar_stack_placement(placement).is_some() {
+        if matches!(
+            call.arguments.get(index),
+            Some(LegalizedScalarArgument::Scalar { .. })
+        ) && scalar_stack_placement(placement).is_some()
+        {
             if !matches!(call.arguments.get(index), Some(LegalizedScalarArgument::Scalar { source: value, placement: actual })
                 if actual == placement && scalar_argument_shape(source, *value) == Some(placement.shape))
             {

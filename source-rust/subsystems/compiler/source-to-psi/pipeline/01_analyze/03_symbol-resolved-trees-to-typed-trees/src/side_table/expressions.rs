@@ -504,7 +504,7 @@ impl<'input> SideTableTyper<'input> {
             let params_match = exp_params.iter().zip(act_params.iter()).all(|(&e, &a)| {
                 matches!(
                     (TypeId::new(e), TypeId::new(a)),
-                    (Some(et), Some(at)) if self.overload_argument_compatible(et, at, 0)
+                    (Some(et), Some(at)) if self.callable_access_matches(et, at) && self.overload_argument_compatible(et, at, 0)
                 )
             });
             if params_match {

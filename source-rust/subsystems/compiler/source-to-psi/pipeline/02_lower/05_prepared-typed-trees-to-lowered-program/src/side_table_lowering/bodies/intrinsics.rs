@@ -90,6 +90,313 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         Ok(ValueType::record(field_info_record_id))
     }
 
+    pub(super) fn try_lower_reflect_field_query(
+        &mut self,
+        callee_machine_id: MachineId,
+        expr_handle: ExpressionHandle,
+        call: &syntax_trees::expression::TableCallExpression,
+        result_type: Option<ValueType>,
+        source: SourceOrigin,
+    ) -> Checked<Option<Expression>> {
+        let is_reflect_field = self
+            .context
+            .machine_plans
+            .iter()
+            .find(|plan| plan.machine_id == callee_machine_id)
+            .and_then(|plan| match plan.source {
+                MachineSource::Item(item) => Some(item),
+                _ => None,
+            })
+            .is_some_and(|item| {
+                let syntax_trees::item::Item::Machine(decl) = self.context.syntax.items.item(item)
+                else {
+                    return false;
+                };
+                if decl.name.as_str(self.context.syntax) != "field" {
+                    return false;
+                }
+                let callee_source = decl.name.source_span().source_id;
+                self.context.syntax.root_items().any(|root| {
+                    matches!(
+                        root,
+                        syntax_trees::item::Item::Data(def)
+                            if def.name.source_span().source_id == callee_source
+                                && def.name.as_str(self.context.syntax) == "TypeSchema"
+                    )
+                })
+            });
+        if !is_reflect_field {
+            return Ok(None);
+        }
+
+        let arg_handles = self
+            .context
+            .syntax
+            .expressions
+            .expression_handles(call.arguments);
+        let &[operand] = arg_handles else {
+            return Err(crate::reject(
+                self.machine_id,
+                source,
+                "reflection field query requires one selector argument",
+            ));
+        };
+        let syntax = self.context.syntax;
+        let ExpressionNode::Name {
+            members,
+            application,
+        } = syntax.expressions.expression(operand)
+        else {
+            return Err(crate::reject(
+                self.machine_id,
+                source,
+                "reflection field selector must name a declaration member",
+            ));
+        };
+        let base_segments: Vec<&str> = syntax
+            .expressions
+            .identifier_path_members(*members)
+            .iter()
+            .map(|ident| ident.as_str(syntax))
+            .collect();
+        let mut trailing_segments: Vec<&str> = Vec::new();
+        if let Some(app) = application {
+            let mut next_member = app.member;
+            while let Some(arg) = syntax.expressions.static_member(next_member) {
+                for ident in arg.path.iter() {
+                    trailing_segments.push(ident.as_str(syntax));
+                }
+                next_member = arg
+                    .application
+                    .as_ref()
+                    .map_or(Handle::default(), |nested| nested.member);
+            }
+        }
+
+        let caller_source_id = syntax.expressions.source_span(expr_handle).source_id;
+        let find_data_by_name = |name: &str| -> Option<syntax_trees::item::DataDefinition> {
+            let mut local_match = None;
+            let mut any_match = None;
+            for item in syntax.root_items() {
+                if let syntax_trees::item::Item::Data(def) = item
+                    && def.name.as_str(syntax) == name
+                {
+                    if def.name.source_span().source_id == caller_source_id {
+                        local_match = Some(def.clone());
+                        break;
+                    }
+                    if any_match.is_none() {
+                        any_match = Some(def.clone());
+                    }
+                }
+            }
+            local_match.or(any_match)
+        };
+
+        let (owner_def, member_tail): (syntax_trees::item::DataDefinition, Vec<String>) =
+            if !trailing_segments.is_empty() {
+                let owner_name = base_segments.last().copied().ok_or_else(|| {
+                    crate::reject(
+                        self.machine_id,
+                        source,
+                        "reflection field selector is missing an owner type",
+                    )
+                })?;
+                let def = self
+                    .context
+                    .effective_expression_symbol(self.active_spec, operand)
+                    .and_then(|sym| self.context.item_for_symbol(sym.raw()))
+                    .and_then(|item| match syntax.items.item(item) {
+                        syntax_trees::item::Item::Data(def) => Some(def.clone()),
+                        _ => None,
+                    })
+                    .or_else(|| find_data_by_name(owner_name))
+                    .ok_or_else(|| {
+                        crate::reject(
+                            self.machine_id,
+                            source,
+                            format!("reflection field selector owner `{owner_name}` not found"),
+                        )
+                    })?;
+                (
+                    def,
+                    trailing_segments.into_iter().map(str::to_owned).collect(),
+                )
+            } else if base_segments.len() >= 2 {
+                // Unapplied path: e.g. `Owner::field`, `|alias|::Owner::field`, or `Owner::Case::field`.
+                let mut found = None;
+                for split in (1..base_segments.len()).rev() {
+                    let candidate_name = base_segments[split - 1];
+                    if let Some(def) = find_data_by_name(candidate_name) {
+                        let tail = base_segments[split..]
+                            .iter()
+                            .map(|segment| (*segment).to_owned())
+                            .collect();
+                        found = Some((def, tail));
+                        break;
+                    }
+                }
+                found.ok_or_else(|| {
+                    crate::reject(
+                        self.machine_id,
+                        source,
+                        format!(
+                            "reflection field selector `{}` owner not found",
+                            base_segments.join("::")
+                        ),
+                    )
+                })?
+            } else {
+                return Err(crate::reject(
+                    self.machine_id,
+                    source,
+                    "reflection field selector must name a field or case payload",
+                ));
+            };
+
+        let owner_name = owner_def.name.as_str(syntax).to_owned();
+        let (
+            member_name,
+            case_identity,
+            member_identity,
+            decl_pos,
+            stable_number,
+            is_erased,
+            qualified_type,
+        ) = match member_tail.as_slice() {
+            [field_name] => {
+                let mut matched = None;
+                let mut decl_pos = 0usize;
+                for member in syntax.items.data_members(owner_def.members) {
+                    let syntax_trees::item::DataMember::Field(field) = member else {
+                        continue;
+                    };
+                    if field.name.as_str(syntax) == field_name {
+                        matched = Some((
+                            decl_pos,
+                            field.identity,
+                            field.relevance == language_core::BindingRelevance::Erased,
+                            self.context
+                                .format_schema_type_reference(field.type_reference),
+                        ));
+                        break;
+                    }
+                    decl_pos += 1;
+                }
+                let Some((decl_pos, stable_number, is_erased, qualified_type)) = matched else {
+                    return Err(crate::reject(
+                        self.machine_id,
+                        source,
+                        format!("`{owner_name}` has no member `{field_name}`"),
+                    ));
+                };
+                (
+                    field_name.clone(),
+                    String::new(),
+                    format!("{owner_name}.{field_name}"),
+                    decl_pos,
+                    stable_number,
+                    is_erased,
+                    qualified_type,
+                )
+            }
+            [case_name, field_name] => {
+                let mut matched_case = None;
+                for member in syntax.items.data_members(owner_def.members) {
+                    let syntax_trees::item::DataMember::Variant(variant) = member else {
+                        continue;
+                    };
+                    if variant.name.as_str(syntax) == case_name {
+                        matched_case = Some(variant.payload);
+                        break;
+                    }
+                }
+                let Some(payload_span) = matched_case else {
+                    return Err(crate::reject(
+                        self.machine_id,
+                        source,
+                        format!("`{owner_name}` has no case `{case_name}`"),
+                    ));
+                };
+                let mut matched_field = None;
+                for (decl_pos, field) in syntax
+                    .items
+                    .data_payload_fields(payload_span)
+                    .iter()
+                    .enumerate()
+                {
+                    if field.name.as_str(syntax) == field_name {
+                        matched_field = Some((
+                            decl_pos,
+                            field.identity,
+                            field.relevance == language_core::BindingRelevance::Erased,
+                            self.context
+                                .format_schema_type_reference(field.type_reference),
+                        ));
+                        break;
+                    }
+                }
+                let Some((decl_pos, stable_number, is_erased, qualified_type)) = matched_field
+                else {
+                    return Err(crate::reject(
+                        self.machine_id,
+                        source,
+                        format!("`{owner_name}` case `{case_name}` has no member `{field_name}`"),
+                    ));
+                };
+                let case_id = format!("{owner_name}::{case_name}");
+                (
+                    field_name.clone(),
+                    case_id.clone(),
+                    format!("{case_id}.{field_name}"),
+                    decl_pos,
+                    stable_number,
+                    is_erased,
+                    qualified_type,
+                )
+            }
+            _ => {
+                return Err(crate::reject(
+                    self.machine_id,
+                    source,
+                    "reflection field selector must name a record field or sum case payload",
+                ));
+            }
+        };
+
+        let field_info_ty = match result_type {
+            Some(ty @ ValueType::Record(..)) => ty,
+            _ => self.reflection_info_type(
+                symbol_resolved_trees::side_table::IntrinsicDeclaration::FieldInfo,
+                expr_handle,
+            )?,
+        };
+        let str_ty = self
+            .context
+            .lower_type(self.machine_id, TypeId::STR, &[])?
+            .ok_or_else(|| {
+                refuse(
+                    self.machine_id,
+                    Construct::Machine,
+                    Unserved::Type("reflection byte slice type unavailable"),
+                )
+            })?;
+        let field_info_expr = active_visitation::Description {
+            owner: &owner_name,
+            name: &member_name,
+            identity: &member_identity,
+            position: decl_pos,
+            number: stable_number,
+            bytes: str_ty,
+            source,
+        }
+        .record(
+            field_info_ty,
+            Some((&case_identity, &qualified_type, is_erased)),
+        );
+        Ok(Some(field_info_expr))
+    }
+
     pub(super) fn try_lower_reflection_field_visit(
         &mut self,
         expr_handle: ExpressionHandle,

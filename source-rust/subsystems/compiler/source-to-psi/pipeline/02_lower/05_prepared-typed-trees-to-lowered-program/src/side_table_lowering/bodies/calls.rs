@@ -207,6 +207,15 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         machine_id,
                         source,
                     )?;
+                    if let Some(field_expr) = self.try_lower_reflect_field_query(
+                        machine_id,
+                        handle,
+                        call,
+                        result_type,
+                        source,
+                    )? {
+                        return Ok(field_expr);
+                    }
                     if let Some(schema_bytes) = self
                         .context
                         .build_reflect_schema_bytes(self.source, machine_id)
