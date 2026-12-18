@@ -33,8 +33,10 @@ public const FIELD_ERASED: u8 = 5u8;
 public const GAP_OK: u8 = 0u8;
 public const GAP_NEEDS_ROUTED_PROOF: u8 = 1u8;
 public const GAP_ABSENT_DOMAIN: u8 = 2u8;
+public const GAP_CAPACITY_OVERFLOW: u8 = 3u8;
 
 public const MAX_TYPES: u64 = 16u64;
+const EDGE_BUDGET_CAP: u64 = 1000000000000u64;
 
 public data ShapeField [copy] {
     target_type: u64;
@@ -68,6 +70,65 @@ public data TransferGapOut [copy] {
     routed_count: u64;
 }
 
+data EdgeCountOut [copy] {
+    ok: bool;
+    total: u64;
+}
+
+machine clear_u8_prefix(
+    buf: @mutable [u8],
+    count: u64,
+    idx: u64
+)
+    requires count <= buf.length && idx <= count
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> {},
+        true -> {
+            buf[idx] = 0u8;
+            clear_u8_prefix(buf, count, idx + 1u64)
+        }
+    }
+}
+
+/// Unbounded slice-backed `plain_owned_shape` (`shared_byte_slots == false`) and
+/// `owned_shared_byte_descriptor_shape` (`shared_byte_slots == true`) using
+/// caller-owned `state`, `stack_idx`, and `stack_cur` scratch slices (`>= types.length`).
+/// Fails closed (`false`) if `types` is empty or scratch slices are undersized.
+public machine check_owned_shape_with_scratch(
+    types: @[ShapeType],
+    fields_pool: @[ShapeField],
+    root_id: u64,
+    shared_byte_slots: bool,
+    state: @mutable [u8],
+    stack_idx: @mutable [u64],
+    stack_cur: @mutable [u64]
+) -> bool {
+    match types.length == 0u64 || types.length > 100000000u64 || state.length < types.length || stack_idx.length < types.length || stack_cur.length < types.length {
+        true -> false,
+        _ -> {
+            let ridx: u64 = find_shape_type(types, root_id, 0u64);
+            match ridx >= types.length {
+                true -> false,
+                _ -> {
+                    let edges_out: EdgeCountOut = count_shape_edges(types, fields_pool.length, 0u64, 0u64);
+                    match edges_out.ok {
+                        false -> false,
+                        _ -> {
+                            clear_u8_prefix(state, types.length, 0u64);
+                            state [ridx] = 1u8;
+                            stack_idx[0u64] = ridx;
+                            stack_cur[0u64] = 0u64;
+                            owned_shape_dfs(types, fields_pool, shared_byte_slots, state, stack_idx, stack_cur, 1u64, types.length - 1u64, edges_out.total)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// 1:1 port of `plain_owned_shape` (`shared_byte_slots == false`) and
 /// `owned_shared_byte_descriptor_shape` (`shared_byte_slots == true`).
 public machine check_owned_shape(
@@ -79,80 +140,60 @@ public machine check_owned_shape(
     match types.length > MAX_TYPES {
         true -> false,
         _ -> {
-            // 0 = unvisited, 1 = active on stack (cycle -> false!), 2 = completed true
-            mutable state: [u8; 16] = [
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8
-            ];
-            mutable stack_idx: [u64; 16] = [
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64
-            ];
-            mutable stack_cur: [u64; 16] = [
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64
-            ];
+            mutable state: [u8; 16];
+            mutable stack_idx: [u64; 16];
+            mutable stack_cur: [u64; 16];
+            check_owned_shape_with_scratch(types, fields_pool, root_id, shared_byte_slots, @mutable state [..], @mutable stack_idx[..], @mutable stack_cur[..])
+        }
+    }
+}
+
+/// Unbounded slice-backed `owned_plain_referent_shape` using caller-owned
+/// traversal scratch (`state`, `stack_idx`, `stack_cur`) and nested owned-shape
+/// scratch (`owned_state`, `owned_stack_idx`, `owned_stack_cur`), each `>= types.length`.
+/// Fails closed (`false`) if `types` is empty or any scratch slice is undersized.
+public machine check_owned_plain_referent_shape_with_scratch(
+    types: @[ShapeType],
+    fields_pool: @[ShapeField],
+    root_id: u64,
+    state: @mutable [u8],
+    stack_idx: @mutable [u64],
+    stack_cur: @mutable [u64],
+    owned_state: @mutable [u8],
+    owned_stack_idx: @mutable [u64],
+    owned_stack_cur: @mutable [u64]
+) -> bool {
+    match types.length == 0u64 || types.length > 100000000u64 || state.length < types.length || stack_idx.length < types.length || stack_cur.length < types.length
+            || owned_state.length < types.length || owned_stack_idx.length < types.length || owned_stack_cur.length < types.length {
+        true -> false,
+        _ -> {
             let ridx: u64 = find_shape_type(types, root_id, 0u64);
             match ridx >= types.length {
                 true -> false,
                 _ -> {
-                    state [ridx] = 1u8;
-                    stack_idx[0u64] = ridx;
-                    stack_cur[0u64] = 0u64;
-                    let total_edges: u64 = count_shape_edges(types, 0u64, 0u64);
-                    owned_shape_dfs(
-                        types,
-                        fields_pool,
-                        shared_byte_slots,
-                        @mutable state [..],
-                        @mutable stack_idx[..],
-                        @mutable stack_cur[..],
-                        1u64,
-                        types.length - 1u64,
-                        total_edges
-                    )
+                    let edges_out: EdgeCountOut = count_shape_edges(types, fields_pool.length, 0u64, 0u64);
+                    match edges_out.ok {
+                        false -> false,
+                        _ -> {
+                            clear_u8_prefix(state, types.length, 0u64);
+                            state [ridx] = 1u8;
+                            stack_idx[0u64] = ridx;
+                            stack_cur[0u64] = 0u64;
+                            plain_referent_dfs(
+                                types,
+                                fields_pool,
+                                state,
+                                stack_idx,
+                                stack_cur,
+                                owned_state,
+                                owned_stack_idx,
+                                owned_stack_cur,
+                                1u64,
+                                types.length - 1u64,
+                                edges_out.total
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -169,79 +210,57 @@ public machine check_owned_plain_referent_shape(
     match types.length > MAX_TYPES {
         true -> false,
         _ -> {
-            mutable state: [u8; 16] = [
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8
-            ];
-            mutable stack_idx: [u64; 16] = [
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64
-            ];
-            mutable stack_cur: [u64; 16] = [
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64
-            ];
-            let ridx: u64 = find_shape_type(types, root_id, 0u64);
-            match ridx >= types.length {
-                true -> false,
-                _ -> {
-                    state [ridx] = 1u8;
-                    stack_idx[0u64] = ridx;
-                    stack_cur[0u64] = 0u64;
-                    let total_edges: u64 = count_shape_edges(types, 0u64, 0u64);
-                    plain_referent_dfs(
-                        types,
-                        fields_pool,
-                        @mutable state [..],
-                        @mutable stack_idx[..],
-                        @mutable stack_cur[..],
-                        1u64,
-                        types.length - 1u64,
-                        total_edges
+            mutable state: [u8; 16];
+            mutable stack_idx: [u64; 16];
+            mutable stack_cur: [u64; 16];
+            mutable owned_state: [u8; 16];
+            mutable owned_stack_idx: [u64; 16];
+            mutable owned_stack_cur: [u64; 16];
+            check_owned_plain_referent_shape_with_scratch(
+                types,
+                fields_pool,
+                root_id,
+                @mutable state [..],
+                @mutable stack_idx[..],
+                @mutable stack_cur[..],
+                @mutable owned_state[..],
+                @mutable owned_stack_idx[..],
+                @mutable owned_stack_cur[..]
+            )
+        }
+    }
+}
+
+/// Unbounded slice-backed `validate_transfer_source_memberships` prerequisite gap check
+/// using caller-owned `supplied_closure_scratch`, `claim_closure_scratch`, and `out_routed`.
+/// Fails closed with `GAP_CAPACITY_OVERFLOW` if any closure or output slice overflows.
+public machine classify_transfer_membership_gap_with_scratch(
+    domains: @[DomainInfo],
+    req_edges: @[DomainReqEdge],
+    claimed_domains: @[u64],
+    supplied_domains: @[u64],
+    supplied_closure_scratch: @mutable [u64],
+    claim_closure_scratch: @mutable [u64],
+    out_routed: @mutable [u64]
+) -> TransferGapOut {
+    let seeded: ClosureOut = seed_supplied_domains(supplied_domains, supplied_closure_scratch, 0u64, 0u64);
+    match seeded.ok {
+        false -> TransferGapOut { status: GAP_CAPACITY_OVERFLOW, routed_count: 0u64 },
+        true -> {
+            let expanded: ClosureOut = expand_domain_closure(req_edges, supplied_closure_scratch, 0u64, seeded.len);
+            match expanded.ok {
+                false -> TransferGapOut { status: GAP_CAPACITY_OVERFLOW, routed_count: 0u64 },
+                true ->
+                    claim_loop(
+                        domains,
+                        req_edges,
+                        claimed_domains,
+                        @supplied_closure_scratch[0u64..expanded.len],
+                        claim_closure_scratch,
+                        out_routed,
+                        0u64,
+                        0u64
                     )
-                }
             }
         }
     }
@@ -258,99 +277,45 @@ public machine classify_transfer_membership_gap(
     supplied_domains: @[u64],
     out_routed: @mutable [u64]
 ) -> TransferGapOut {
-    mutable supplied_closure: [u64; 64] = [
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
-    ];
-    let seeded_count: u64 = seed_supplied_domains(supplied_domains, @mutable supplied_closure[..], 0u64, 0u64);
-    let supplied_closure_len: u64 = expand_domain_closure(req_edges, @mutable supplied_closure[..], 0u64, seeded_count);
-    claim_loop(domains, req_edges, claimed_domains, @supplied_closure[0u64..supplied_closure_len], out_routed, 0u64, 0u64)
+    mutable supplied_closure: [u64; 64];
+    mutable claim_closure: [u64; 16];
+    classify_transfer_membership_gap_with_scratch(
+        domains,
+        req_edges,
+        claimed_domains,
+        supplied_domains,
+        @mutable supplied_closure[..],
+        @mutable claim_closure[..],
+        out_routed
+    )
 }
 
 machine count_shape_edges(
     types: @[ShapeType],
+    fields_pool_len: u64,
     idx: u64,
     acc: u64
-) -> u64
-    requires types.length <= MAX_TYPES && idx <= types.length && acc <= idx * 1024u64
-    ensures result <= 16384u64
+) -> EdgeCountOut
+    requires idx <= types.length && acc <= EDGE_BUDGET_CAP
+    ensures result.total <= EDGE_BUDGET_CAP
     terminates by types.length - idx
 {
     match idx == types.length {
-        true -> acc,
+        true -> EdgeCountOut { ok: true, total: acc },
         _ -> {
             let t: ShapeType = types[idx];
             let edges: u64 = match t.shape == SHAPE_FIXED_ARRAY || t.shape == SHAPE_REFERENCE || t.shape == SHAPE_ELEMENT_VIEW {
                 true -> 1u64,
                 _ ->
-                    match t.fields_len <= 1024u64 {
+                    match t.fields_len <= fields_pool_len {
                         true -> t.fields_len,
-                        _ -> 1024u64
+                        _ -> fields_pool_len
                     }
             };
-            count_shape_edges(types, idx + 1u64, acc + edges)
+            match edges <= EDGE_BUDGET_CAP - acc {
+                false -> EdgeCountOut { ok: false, total: EDGE_BUDGET_CAP },
+                _ -> count_shape_edges(types, fields_pool_len, idx + 1u64, acc + edges)
+            }
         }
     }
 }
@@ -366,11 +331,17 @@ machine owned_shape_dfs(
     rem_white: u64,
     rem_edges: u64
 ) -> bool
-    requires sp <= MAX_TYPES && rem_white <= MAX_TYPES && rem_edges <= 16384u64
+    requires types.length <= 100000000u64
+        && sp <= types.length
+        && rem_white <= types.length
+        && rem_edges <= EDGE_BUDGET_CAP
+        && state.length >= types.length
+        && stack_idx.length >= types.length
+        && stack_cur.length >= types.length
     terminates by 2u64 * rem_white + rem_edges + sp
 {
-    match sp == 0u64 || types.length > MAX_TYPES || state.length < MAX_TYPES || stack_idx.length < MAX_TYPES || stack_cur.length < MAX_TYPES {
-        true -> sp == 0u64,
+    match sp == 0u64 {
+        true -> true,
         _ -> {
             let tidx: u64 = stack_idx[sp - 1u64];
             let cur: u64 = stack_cur[sp - 1u64];
@@ -461,7 +432,7 @@ machine owned_shape_dfs(
                                                                                                 rem_edges - 1u64
                                                                                             ),
                                                                                         _ ->
-                                                                                            match sp < MAX_TYPES && rem_white > 0u64 {
+                                                                                            match sp < types.length && rem_white > 0u64 {
                                                                                                 true -> {
                                                                                                     state [cidx] = 1u8;
                                                                                                     stack_idx[sp] = cidx;
@@ -569,7 +540,7 @@ machine owned_shape_dfs(
                                                                                                                                 rem_edges - 1u64
                                                                                                                             ),
                                                                                                                         _ ->
-                                                                                                                            match sp < MAX_TYPES
+                                                                                                                            match sp < types.length
                                                                                                                                     && rem_white > 0u64 {
                                                                                                                                 true -> {
                                                                                                                                     state [cidx] = 1u8;
@@ -617,15 +588,27 @@ machine plain_referent_dfs(
     state: @mutable [u8],
     stack_idx: @mutable [u64],
     stack_cur: @mutable [u64],
+    owned_state: @mutable [u8],
+    owned_stack_idx: @mutable [u64],
+    owned_stack_cur: @mutable [u64],
     sp: u64,
     rem_white: u64,
     rem_edges: u64
 ) -> bool
-    requires sp <= MAX_TYPES && rem_white <= MAX_TYPES && rem_edges <= 16384u64
+    requires types.length <= 100000000u64
+        && sp <= types.length
+        && rem_white <= types.length
+        && rem_edges <= EDGE_BUDGET_CAP
+        && state.length >= types.length
+        && stack_idx.length >= types.length
+        && stack_cur.length >= types.length
+        && owned_state.length >= types.length
+        && owned_stack_idx.length >= types.length
+        && owned_stack_cur.length >= types.length
     terminates by 2u64 * rem_white + rem_edges + sp
 {
-    match sp == 0u64 || types.length > MAX_TYPES || state.length < MAX_TYPES || stack_idx.length < MAX_TYPES || stack_cur.length < MAX_TYPES {
-        true -> sp == 0u64,
+    match sp == 0u64 {
+        true -> true,
         _ -> {
             let tidx: u64 = stack_idx[sp - 1u64];
             let cur: u64 = stack_cur[sp - 1u64];
@@ -640,7 +623,19 @@ machine plain_referent_dfs(
                                     || t.shape == SHAPE_BYTES_MUT_VIEW {
                                 true -> {
                                     state [tidx] = 2u8;
-                                    plain_referent_dfs(types, fields_pool, state, stack_idx, stack_cur, sp - 1u64, rem_white, rem_edges)
+                                    plain_referent_dfs(
+                                        types,
+                                        fields_pool,
+                                        state,
+                                        stack_idx,
+                                        stack_cur,
+                                        owned_state,
+                                        owned_stack_idx,
+                                        owned_stack_cur,
+                                        sp - 1u64,
+                                        rem_white,
+                                        rem_edges
+                                    )
                                 },
                                 _ ->
                                     match t.shape == SHAPE_REFERENCE || t.shape == SHAPE_ELEMENT_VIEW {
@@ -648,7 +643,19 @@ machine plain_referent_dfs(
                                             match cur > 0u64 {
                                                 true -> {
                                                     state [tidx] = 2u8;
-                                                    plain_referent_dfs(types, fields_pool, state, stack_idx, stack_cur, sp - 1u64, rem_white, rem_edges)
+                                                    plain_referent_dfs(
+                                                        types,
+                                                        fields_pool,
+                                                        state,
+                                                        stack_idx,
+                                                        stack_cur,
+                                                        owned_state,
+                                                        owned_stack_idx,
+                                                        owned_stack_cur,
+                                                        sp - 1u64,
+                                                        rem_white,
+                                                        rem_edges
+                                                    )
                                                 },
                                                 _ ->
                                                     match rem_edges > 0u64 {
@@ -669,12 +676,15 @@ machine plain_referent_dfs(
                                                                                         state,
                                                                                         stack_idx,
                                                                                         stack_cur,
+                                                                                        owned_state,
+                                                                                        owned_stack_idx,
+                                                                                        owned_stack_cur,
                                                                                         sp,
                                                                                         rem_white,
                                                                                         rem_edges - 1u64
                                                                                     ),
                                                                                 _ ->
-                                                                                    match sp < MAX_TYPES && rem_white > 0u64 {
+                                                                                    match sp < types.length && rem_white > 0u64 {
                                                                                         true -> {
                                                                                             state [cidx] = 1u8;
                                                                                             stack_idx[sp] = cidx;
@@ -685,6 +695,9 @@ machine plain_referent_dfs(
                                                                                                 state,
                                                                                                 stack_idx,
                                                                                                 stack_cur,
+                                                                                                owned_state,
+                                                                                                owned_stack_idx,
+                                                                                                owned_stack_cur,
                                                                                                 sp + 1u64,
                                                                                                 rem_white - 1u64,
                                                                                                 rem_edges - 1u64
@@ -698,7 +711,15 @@ machine plain_referent_dfs(
                                                                 _ ->
                                                                     match t.access == ACCESS_MUTABLE || t.access == ACCESS_WRITE_ONLY {
                                                                         true ->
-                                                                            match check_owned_shape(types, fields_pool, t.child_type, false) {
+                                                                            match check_owned_shape_with_scratch(
+                                                                                    types,
+                                                                                    fields_pool,
+                                                                                    t.child_type,
+                                                                                    false,
+                                                                                    owned_state,
+                                                                                    owned_stack_idx,
+                                                                                    owned_stack_cur
+                                                                                ) {
                                                                                 true ->
                                                                                     plain_referent_dfs(
                                                                                         types,
@@ -706,6 +727,9 @@ machine plain_referent_dfs(
                                                                                         state,
                                                                                         stack_idx,
                                                                                         stack_cur,
+                                                                                        owned_state,
+                                                                                        owned_stack_idx,
+                                                                                        owned_stack_cur,
                                                                                         sp,
                                                                                         rem_white,
                                                                                         rem_edges - 1u64
@@ -724,7 +748,19 @@ machine plain_referent_dfs(
                                                     match cur > 0u64 {
                                                         true -> {
                                                             state [tidx] = 2u8;
-                                                            plain_referent_dfs(types, fields_pool, state, stack_idx, stack_cur, sp - 1u64, rem_white, rem_edges)
+                                                            plain_referent_dfs(
+                                                                types,
+                                                                fields_pool,
+                                                                state,
+                                                                stack_idx,
+                                                                stack_cur,
+                                                                owned_state,
+                                                                owned_stack_idx,
+                                                                owned_stack_cur,
+                                                                sp - 1u64,
+                                                                rem_white,
+                                                                rem_edges
+                                                            )
                                                         },
                                                         _ ->
                                                             match rem_edges > 0u64 {
@@ -743,12 +779,15 @@ machine plain_referent_dfs(
                                                                                         state,
                                                                                         stack_idx,
                                                                                         stack_cur,
+                                                                                        owned_state,
+                                                                                        owned_stack_idx,
+                                                                                        owned_stack_cur,
                                                                                         sp,
                                                                                         rem_white,
                                                                                         rem_edges - 1u64
                                                                                     ),
                                                                                 _ ->
-                                                                                    match sp < MAX_TYPES && rem_white > 0u64 {
+                                                                                    match sp < types.length && rem_white > 0u64 {
                                                                                         true -> {
                                                                                             state [cidx] = 1u8;
                                                                                             stack_idx[sp] = cidx;
@@ -759,6 +798,9 @@ machine plain_referent_dfs(
                                                                                                 state,
                                                                                                 stack_idx,
                                                                                                 stack_cur,
+                                                                                                owned_state,
+                                                                                                owned_stack_idx,
+                                                                                                owned_stack_cur,
                                                                                                 sp + 1u64,
                                                                                                 rem_white - 1u64,
                                                                                                 rem_edges - 1u64
@@ -776,7 +818,19 @@ machine plain_referent_dfs(
                                                     match cur >= t.fields_len {
                                                         true -> {
                                                             state [tidx] = 2u8;
-                                                            plain_referent_dfs(types, fields_pool, state, stack_idx, stack_cur, sp - 1u64, rem_white, rem_edges)
+                                                            plain_referent_dfs(
+                                                                types,
+                                                                fields_pool,
+                                                                state,
+                                                                stack_idx,
+                                                                stack_cur,
+                                                                owned_state,
+                                                                owned_stack_idx,
+                                                                owned_stack_cur,
+                                                                sp - 1u64,
+                                                                rem_white,
+                                                                rem_edges
+                                                            )
                                                         },
                                                         _ ->
                                                             match rem_edges > 0u64 {
@@ -797,6 +851,9 @@ machine plain_referent_dfs(
                                                                                                 state,
                                                                                                 stack_idx,
                                                                                                 stack_cur,
+                                                                                                owned_state,
+                                                                                                owned_stack_idx,
+                                                                                                owned_stack_cur,
                                                                                                 sp,
                                                                                                 rem_white,
                                                                                                 rem_edges - 1u64
@@ -813,6 +870,9 @@ machine plain_referent_dfs(
                                                                                                 state,
                                                                                                 stack_idx,
                                                                                                 stack_cur,
+                                                                                                owned_state,
+                                                                                                owned_stack_idx,
+                                                                                                owned_stack_cur,
                                                                                                 sp,
                                                                                                 rem_white,
                                                                                                 rem_edges - 1u64
@@ -833,12 +893,15 @@ machine plain_referent_dfs(
                                                                                                                         state,
                                                                                                                         stack_idx,
                                                                                                                         stack_cur,
+                                                                                                                        owned_state,
+                                                                                                                        owned_stack_idx,
+                                                                                                                        owned_stack_cur,
                                                                                                                         sp,
                                                                                                                         rem_white,
                                                                                                                         rem_edges - 1u64
                                                                                                                     ),
                                                                                                                 _ ->
-                                                                                                                    match sp < MAX_TYPES && rem_white > 0u64 {
+                                                                                                                    match sp < types.length && rem_white > 0u64 {
                                                                                                                         true -> {
                                                                                                                             state [cidx] = 1u8;
                                                                                                                             stack_idx[sp] = cidx;
@@ -849,6 +912,9 @@ machine plain_referent_dfs(
                                                                                                                                 state,
                                                                                                                                 stack_idx,
                                                                                                                                 stack_cur,
+                                                                                                                                owned_state,
+                                                                                                                                owned_stack_idx,
+                                                                                                                                owned_stack_cur,
                                                                                                                                 sp + 1u64,
                                                                                                                                 rem_white - 1u64,
                                                                                                                                 rem_edges - 1u64
@@ -877,26 +943,35 @@ machine plain_referent_dfs(
     }
 }
 
+data ClosureOut [copy] {
+    ok: bool;
+    len: u64;
+}
+
 machine seed_supplied_domains(
     supplied: @[u64],
     closure: @mutable [u64],
     supplied_index: u64,
     count: u64
-) -> u64
+) -> ClosureOut
     requires supplied_index <= supplied.length && count <= closure.length
-    ensures result <= closure.length
+    ensures result.len <= closure.length
     terminates by supplied.length - supplied_index
 {
     transition supplied_index < supplied.length {
-        false -> count,
+        false -> ClosureOut { ok: true, len: count },
         true -> {
             let domain_id: u64 = supplied[supplied_index];
-            transition !contains_u64(closure, count, domain_id, 0u64) && count < closure.length {
-                true -> {
-                    closure[count] = domain_id;
-                    seed_supplied_domains(supplied, closure, supplied_index + 1u64, count + 1u64)
-                },
-                false -> seed_supplied_domains(supplied, closure, supplied_index + 1u64, count)
+            match contains_u64(@closure[..], count, domain_id, 0u64) {
+                true -> seed_supplied_domains(supplied, closure, supplied_index + 1u64, count),
+                false ->
+                    match count < closure.length {
+                        true -> {
+                            closure[count] = domain_id;
+                            seed_supplied_domains(supplied, closure, supplied_index + 1u64, count + 1u64)
+                        },
+                        false -> ClosureOut { ok: false, len: count }
+                    }
             }
         }
     }
@@ -907,6 +982,7 @@ machine claim_loop(
     req_edges: @[DomainReqEdge],
     claimed: @[u64],
     supplied_closure: @[u64],
+    claim_closure: @mutable [u64],
     out_routed: @mutable [u64],
     idx: u64,
     routed_count: u64
@@ -927,30 +1003,31 @@ machine claim_loop(
             let didx: u64 = find_domain(domains, dom_id, 0u64);
             match didx >= domains.length || !domains[didx].known_prerequisites {
                 true -> TransferGapOut { status: GAP_ABSENT_DOMAIN, routed_count: 0u64 },
-                _ -> {
-                    // Collect closure of dom_id (including dom_id itself) and check against precomputed supplied closure
-                    mutable closure: [u64; 16] = [
-                        dom_id,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64
-                    ];
-                    let clen: u64 = expand_domain_closure(req_edges, @mutable closure[..], 0u64, 1u64);
-                    let next_rc: u64 = collect_missing_routed(domains, @closure[0u64..clen], supplied_closure, out_routed, 0u64, routed_count);
-                    claim_loop(domains, req_edges, claimed, supplied_closure, out_routed, idx + 1u64, next_rc)
-                }
+                _ ->
+                    match claim_closure.length == 0u64 {
+                        true -> TransferGapOut { status: GAP_CAPACITY_OVERFLOW, routed_count: 0u64 },
+                        false -> {
+                            claim_closure[0u64] = dom_id;
+                            let expanded: ClosureOut = expand_domain_closure(req_edges, claim_closure, 0u64, 1u64);
+                            match expanded.ok {
+                                false -> TransferGapOut { status: GAP_CAPACITY_OVERFLOW, routed_count: 0u64 },
+                                true -> {
+                                    let emitted: ClosureOut = collect_missing_routed(
+                                        domains,
+                                        @claim_closure[0u64..expanded.len],
+                                        supplied_closure,
+                                        out_routed,
+                                        0u64,
+                                        routed_count
+                                    );
+                                    match emitted.ok {
+                                        false -> TransferGapOut { status: GAP_CAPACITY_OVERFLOW, routed_count: 0u64 },
+                                        true -> claim_loop(domains, req_edges, claimed, supplied_closure, claim_closure, out_routed, idx + 1u64, emitted.len)
+                                    }
+                                }
+                            }
+                        }
+                    }
             }
         }
     }
@@ -961,21 +1038,19 @@ machine expand_domain_closure(
     closure: @mutable [u64],
     q_idx: u64,
     count: u64
-) -> u64
+) -> ClosureOut
     requires q_idx <= closure.length && count <= closure.length
-    ensures result <= closure.length
+    ensures result.len <= closure.length
     terminates by closure.length - q_idx
 {
-    transition q_idx < closure.length {
-        false -> count,
+    transition q_idx < closure.length && q_idx < count {
+        false -> ClosureOut { ok: true, len: count },
         true -> {
-            transition q_idx < count {
-                false -> count,
-                true -> {
-                    let cur: u64 = closure[q_idx];
-                    let next_c: u64 = add_req_neighbors(edges, cur, closure, count, 0u64);
-                    expand_domain_closure(edges, closure, q_idx + 1u64, next_c)
-                }
+            let cur: u64 = closure[q_idx];
+            let next_step: ClosureOut = add_req_neighbors(edges, cur, closure, count, 0u64);
+            match next_step.ok {
+                false -> ClosureOut { ok: false, len: next_step.len },
+                true -> expand_domain_closure(edges, closure, q_idx + 1u64, next_step.len)
             }
         }
     }
@@ -987,21 +1062,25 @@ machine add_req_neighbors(
     closure: @mutable [u64],
     count: u64,
     idx: u64
-) -> u64
+) -> ClosureOut
     requires idx <= edges.length && count <= closure.length
-    ensures result <= closure.length
+    ensures result.len <= closure.length
     terminates by edges.length - idx
 {
     transition idx < edges.length {
-        false -> count,
+        false -> ClosureOut { ok: true, len: count },
         true -> {
             let e: DomainReqEdge = edges[idx];
-            transition e.from_domain == cur && !contains_u64(closure, count, e.req_domain, 0u64) && count < closure.length {
-                true -> {
-                    closure[count] = e.req_domain;
-                    add_req_neighbors(edges, cur, closure, count + 1u64, idx + 1u64)
-                },
-                false -> add_req_neighbors(edges, cur, closure, count, idx + 1u64)
+            match e.from_domain == cur && !contains_u64(@closure[..], count, e.req_domain, 0u64) {
+                false -> add_req_neighbors(edges, cur, closure, count, idx + 1u64),
+                true ->
+                    match count < closure.length {
+                        true -> {
+                            closure[count] = e.req_domain;
+                            add_req_neighbors(edges, cur, closure, count + 1u64, idx + 1u64)
+                        },
+                        false -> ClosureOut { ok: false, len: count }
+                    }
             }
         }
     }
@@ -1025,22 +1104,26 @@ machine collect_missing_routed(
     out_routed: @mutable [u64],
     idx: u64,
     rc: u64
-) -> u64
+) -> ClosureOut
     requires idx <= req_closure.length && rc <= out_routed.length
-    ensures result <= out_routed.length
+    ensures result.len <= out_routed.length
     terminates by req_closure.length - idx
 {
     transition idx < req_closure.length {
-        false -> rc,
+        false -> ClosureOut { ok: true, len: rc },
         true -> {
             let req_id: u64 = req_closure[idx];
             let needs_emit: bool = !contains_u64(supplied_closure, supplied_closure.length, req_id, 0u64) && domain_has_routes(domains, req_id);
-            transition needs_emit && !contains_u64(out_routed, rc, req_id, 0u64) && rc < out_routed.length {
-                true -> {
-                    out_routed[rc] = req_id;
-                    collect_missing_routed(domains, req_closure, supplied_closure, out_routed, idx + 1u64, rc + 1u64)
-                },
-                false -> collect_missing_routed(domains, req_closure, supplied_closure, out_routed, idx + 1u64, rc)
+            match needs_emit && !contains_u64(@out_routed[..], rc, req_id, 0u64) {
+                false -> collect_missing_routed(domains, req_closure, supplied_closure, out_routed, idx + 1u64, rc),
+                true ->
+                    match rc < out_routed.length {
+                        true -> {
+                            out_routed[rc] = req_id;
+                            collect_missing_routed(domains, req_closure, supplied_closure, out_routed, idx + 1u64, rc + 1u64)
+                        },
+                        false -> ClosureOut { ok: false, len: rc }
+                    }
             }
         }
     }

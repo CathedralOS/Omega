@@ -262,3 +262,253 @@ public machine test_transfer_source_membership_gaps()
     );
     require_true(g5.status == |ost|::GAP_NEEDS_ROUTED_PROOF && g5.routed_count == 1u64 && routed[0u64] == 14u64);
 }
+
+machine fill_owned_record_chain(
+    types: @mutable [|ost|::ShapeType],
+    fields: @mutable [|ost|::ShapeField],
+    idx: u64
+)
+    requires types.length >= 20u64 && fields.length >= 20u64 && idx <= 20u64
+    terminates by 20u64 - idx
+{
+    transition idx < 20u64 {
+        false -> {},
+        true -> {
+            match idx == 0u64 {
+                true -> {
+                    fields[0u64] = |ost|::ShapeField {
+                        kind: |ost|::FIELD_SCALAR,
+                        target_type: 0u64,
+                        is_erased_relevance: false
+                    };
+                },
+                false -> {
+                    fields[idx] = |ost|::ShapeField {
+                        kind: |ost|::FIELD_STRUCTURAL,
+                        target_type: idx,
+                        is_erased_relevance: false
+                    };
+                }
+            };
+            types[idx] = |ost|::ShapeType {
+                id: idx + 1u64,
+                shape: |ost|::SHAPE_RECORD_OR_SUM,
+                has_erased_lifetimes: false,
+                child_type: 0u64,
+                access: 0u8,
+                fields_start: idx,
+                fields_len: 1u64
+            };
+            fill_owned_record_chain(types, fields, idx + 1u64)
+        }
+    }
+}
+
+machine fill_domain_chain(
+    domains: @mutable [|ost|::DomainInfo],
+    edges: @mutable [|ost|::DomainReqEdge],
+    idx: u64
+)
+    requires domains.length == 72u64 && edges.length == 71u64 && idx <= 72u64
+    terminates by 72u64 - idx
+{
+    transition idx < 72u64 {
+        false -> {},
+        true -> {
+            let is_routed: bool = idx >= 70u64;
+            domains[idx] = |ost|::DomainInfo {
+                id: idx + 1u64,
+                has_establishment_routes: is_routed,
+                known_prerequisites: true
+            };
+            match idx < 71u64 {
+                true -> {
+                    edges[idx] = |ost|::DomainReqEdge { from_domain: idx + 1u64, req_domain: idx + 2u64 };
+                },
+                false -> {}
+            };
+            fill_domain_chain(domains, edges, idx + 1u64)
+        }
+    }
+}
+
+public machine test_unbounded_owned_shape_and_transfer_gaps_past_caps()
+    satisfies OwnedShapeTransfersTests::run
+    crashes? Trap
+{
+    // 1. 24 shape types (past MAX_TYPES = 16):
+    //   1..=20: nested plain owned records
+    //   21: &mut 20 (plain owned referent)
+    //   22: Record { 21 } (valid plain_referent, rejected by plain_owned)
+    //   23: &mut 22 (non-owned referent -> rejected by plain_referent)
+    //   24: Record { 23 } (rejected by plain_referent)
+    mutable types24: [|ost|::ShapeType; 24];
+    mutable fields22: [|ost|::ShapeField; 22];
+    fill_owned_record_chain(@mutable types24[..], @mutable fields22[..], 0u64);
+    fields22[20u64] = |ost|::ShapeField {
+        kind: |ost|::FIELD_STRUCTURAL,
+        target_type: 21u64,
+        is_erased_relevance: false
+    };
+    fields22[21u64] = |ost|::ShapeField {
+        kind: |ost|::FIELD_STRUCTURAL,
+        target_type: 23u64,
+        is_erased_relevance: false
+    };
+    types24[20u64] = |ost|::ShapeType {
+        id: 21u64,
+        shape: |ost|::SHAPE_REFERENCE,
+        has_erased_lifetimes: false,
+        child_type: 20u64,
+        access: |ost|::ACCESS_MUTABLE,
+        fields_start: 0u64,
+        fields_len: 0u64
+    };
+    types24[21u64] = |ost|::ShapeType {
+        id: 22u64,
+        shape: |ost|::SHAPE_RECORD_OR_SUM,
+        has_erased_lifetimes: true,
+        child_type: 0u64,
+        access: 0u8,
+        fields_start: 20u64,
+        fields_len: 1u64
+    };
+    types24[22u64] = |ost|::ShapeType {
+        id: 23u64,
+        shape: |ost|::SHAPE_REFERENCE,
+        has_erased_lifetimes: false,
+        child_type: 22u64,
+        access: |ost|::ACCESS_MUTABLE,
+        fields_start: 0u64,
+        fields_len: 0u64
+    };
+    types24[23u64] = |ost|::ShapeType {
+        id: 24u64,
+        shape: |ost|::SHAPE_RECORD_OR_SUM,
+        has_erased_lifetimes: true,
+        child_type: 0u64,
+        access: 0u8,
+        fields_start: 21u64,
+        fields_len: 1u64
+    };
+
+    // Legacy fixed-16 wrappers fail closed on 24 types.
+    require_true(!|ost|::check_owned_shape(@types24[..], @fields22[..], 20u64, false));
+    require_true(!|ost|::check_owned_plain_referent_shape(@types24[..], @fields22[..], 22u64));
+
+    mutable st24: [u8; 24];
+    mutable si24: [u64; 24];
+    mutable sc24: [u64; 24];
+    mutable ost24: [u8; 24];
+    mutable osi24: [u64; 24];
+    mutable osc24: [u64; 24];
+    require_true(|ost|::check_owned_shape_with_scratch(@types24[..], @fields22[..], 20u64, false, @mutable st24[..], @mutable si24[..], @mutable sc24[..]));
+    require_true(!|ost|::check_owned_shape_with_scratch(@types24[..], @fields22[..], 22u64, false, @mutable st24[..], @mutable si24[..], @mutable sc24[..]));
+    require_true(|ost|::check_owned_plain_referent_shape_with_scratch(
+        @types24[..],
+        @fields22[..],
+        22u64,
+        @mutable st24[..],
+        @mutable si24[..],
+        @mutable sc24[..],
+        @mutable ost24[..],
+        @mutable osi24[..],
+        @mutable osc24[..]
+    ));
+    require_true(!|ost|::check_owned_plain_referent_shape_with_scratch(
+        @types24[..],
+        @fields22[..],
+        24u64,
+        @mutable st24[..],
+        @mutable si24[..],
+        @mutable sc24[..],
+        @mutable ost24[..],
+        @mutable osi24[..],
+        @mutable osc24[..]
+    ));
+
+    // Negative twins: undersized scratch slices fail closed.
+    mutable st23: [u8; 23];
+    require_true(!|ost|::check_owned_shape_with_scratch(@types24[..], @fields22[..], 20u64, false, @mutable st23[..], @mutable si24[..], @mutable sc24[..]));
+    require_true(!|ost|::check_owned_plain_referent_shape_with_scratch(
+        @types24[..],
+        @fields22[..],
+        22u64,
+        @mutable st24[..],
+        @mutable si24[..],
+        @mutable sc24[..],
+        @mutable st23[..],
+        @mutable osi24[..],
+        @mutable osc24[..]
+    ));
+
+    // 2. 72-domain prerequisite chain (past legacy 16-slot claim closure and 64-slot supplied closure).
+    mutable doms72: [|ost|::DomainInfo; 72];
+    mutable edges71: [|ost|::DomainReqEdge; 71];
+    fill_domain_chain(@mutable doms72[..], @mutable edges71[..], 0u64);
+
+    let claim1: [u64; 1] = [1u64];
+    let sup_none: [u64; 0] = [];
+    let sup2: [u64; 1] = [2u64];
+    mutable sup_buf72: [u64; 72];
+    mutable claim_buf72: [u64; 72];
+    mutable routed4: [u64; 4];
+
+    // Legacy wrapper overflows its 16-slot claim closure cleanly with GAP_CAPACITY_OVERFLOW.
+    require_true(|ost|::classify_transfer_membership_gap(@doms72[..], @edges71[..], @claim1[..], @sup_none[..], @mutable routed4[..]).status == |ost|::GAP_CAPACITY_OVERFLOW);
+
+    // Unbounded scratch finds both deep routed prerequisites [71, 72].
+    let g_need: |ost|::TransferGapOut = |ost|::classify_transfer_membership_gap_with_scratch(
+        @doms72[..],
+        @edges71[..],
+        @claim1[..],
+        @sup_none[..],
+        @mutable sup_buf72[..],
+        @mutable claim_buf72[..],
+        @mutable routed4[..]
+    );
+    require_true(g_need.status == |ost|::GAP_NEEDS_ROUTED_PROOF && g_need.routed_count == 2u64 && routed4[0u64] == 71u64 && routed4[1u64] == 72u64);
+
+    // Supplying domain 2 transitively covers all 71 downstream domains including 71 and 72 (past 64!).
+    let g_cov: |ost|::TransferGapOut = |ost|::classify_transfer_membership_gap_with_scratch(
+        @doms72[..],
+        @edges71[..],
+        @claim1[..],
+        @sup2[..],
+        @mutable sup_buf72[..],
+        @mutable claim_buf72[..],
+        @mutable routed4[..]
+    );
+    require_true(g_cov.status == |ost|::GAP_OK && g_cov.routed_count == 0u64);
+
+    // Fail-closed negative twins: undersized supplied_closure, claim_closure, or out_routed overflow cleanly.
+    mutable short_buf16: [u64; 16];
+    mutable short_out1: [u64; 1];
+    require_true(|ost|::classify_transfer_membership_gap_with_scratch(
+        @doms72[..],
+        @edges71[..],
+        @claim1[..],
+        @sup2[..],
+        @mutable short_buf16[..],
+        @mutable claim_buf72[..],
+        @mutable routed4[..]
+    ).status == |ost|::GAP_CAPACITY_OVERFLOW);
+    require_true(|ost|::classify_transfer_membership_gap_with_scratch(
+        @doms72[..],
+        @edges71[..],
+        @claim1[..],
+        @sup_none[..],
+        @mutable sup_buf72[..],
+        @mutable short_buf16[..],
+        @mutable routed4[..]
+    ).status == |ost|::GAP_CAPACITY_OVERFLOW);
+    require_true(|ost|::classify_transfer_membership_gap_with_scratch(
+        @doms72[..],
+        @edges71[..],
+        @claim1[..],
+        @sup_none[..],
+        @mutable sup_buf72[..],
+        @mutable claim_buf72[..],
+        @mutable short_out1[..]
+    ).status == |ost|::GAP_CAPACITY_OVERFLOW);
+}
