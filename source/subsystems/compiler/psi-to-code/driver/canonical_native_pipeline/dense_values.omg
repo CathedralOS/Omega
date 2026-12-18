@@ -93,12 +93,12 @@ machine bind(
     }
 }
 
-// Read-only fields can be forwarded as values. References that permit
-// writes need a single address on both sides of the call.
+// Forward fields by value only when the callee can observe neither
+// writes nor the storage address. Caller and callee share this decision.
 public machine by_address(
     row: |inputs|::Input
 ) -> bool {
-    row.access == |selectors|::ACCESS_MUTABLE_BORROW
+    row.access == |selectors|::ACCESS_MUTABLE_BORROW || (row.access == |selectors|::ACCESS_SHARED_BORROW && row.observes_address)
 }
 
 public machine width(

@@ -586,6 +586,43 @@ public machine test_cleanup_tracks_each_owner_and_checks_establishment_order()
     require_true(!|homes|::pass_record(@mutable locals, 64, |tags|::ACCESS_OWNED));
 }
 
+public machine test_shared_address_demand_reaches_only_the_forwarded_argument()
+    satisfies ScalarMachineBodyTests::run
+    crashes? Trap
+{
+    mutable links: |inputs|::LoanLinks;
+    mutable records: |inputs|::Table;
+    let shared: |inputs|::Input = |inputs|::Input {
+        access: |tags|::ACCESS_SHARED_BORROW,
+        place: 1,
+        storage: 1,
+        count: 1,
+        ..
+    };
+    // A forwards its second parameter to B. B can call A recursively
+    // and observes its parameter. C calls A with two distinct locals.
+    let a: |inputs|::Span = |inputs|::Span { first: 0, count: 2, .. };
+    let b: |inputs|::Span = |inputs|::Span { first: 2, count: 1, .. };
+    records.count = 8;
+    records.rows[0] = shared;
+    records.rows[1] = shared;
+    records.rows[1].place = 2;
+    records.rows[2] = shared;
+    records.rows[2].observes_address = true;
+    records.rows[3] = records.rows[1];
+    records.rows[4] = shared;
+    records.rows[5] = shared;
+    records.rows[6] = shared;
+    records.rows[7] = records.rows[1];
+    require_true(|inputs|::link_loans(@mutable links, @records, a, |inputs|::Span { first: 3, count: 1,.. }, b, 1));
+    require_true(|inputs|::link_loans(@mutable links, @records, b, |inputs|::Span { first: 4, count: 2,.. }, a, 2));
+    require_true(|inputs|::link_loans(@mutable links, @records, |inputs|::Span { .. }, |inputs|::Span { first: 6, count: 2,.. }, a, 2));
+    require_true(|inputs|::resolve_loans(@links, @mutable records, |inputs|::MAX_INPUTS));
+    require_true(!records.rows[0].observes_address && records.rows[1].observes_address && records.rows[3].observes_address);
+    require_true(!records.rows[4].observes_address && records.rows[5].observes_address);
+    require_true(!records.rows[6].observes_address && records.rows[7].observes_address);
+}
+
 public machine test_shared_record_signature_retains_the_declared_referent_and_region()
     satisfies ScalarMachineBodyTests::run
     crashes? Trap
@@ -917,6 +954,17 @@ public machine test_alignment_keeps_the_live_place_and_checks_shared_access()
     require_true(pos.offset == 0 && op.left == 0);
     require_true(|body|::read_scalar_projection(@source[..], @mutable pos, @mutable op, @locals, @layout, true));
     require_true(pos.offset == source.length && op.left == 1 && op.constant == 0 && op.result.id == 9 && op.kind == |structural|::OP_STORAGE_ALIGNMENT);
+    pos.offset = 0;
+    op.kind = |structural|::OP_STORAGE_ADDRESS;
+    require_true(!|body|::read_scalar_projection(@source[..], @mutable pos, @mutable op, @locals, @layout, true));
+    op.result.scalar_type = |body|::address_type();
+    locals.shared_parameters = |sets|::single(1);
+    require_true(pos.offset == 0);
+    require_true(|body|::read_scalar_projection(@source[..], @mutable pos, @mutable op, @locals, @layout, true));
+    require_true(pos.offset == source.length && op.left == 1 && op.constant == 0 && op.kind == |structural|::OP_STORAGE_ADDRESS);
+    locals.shared_parameters = |sets|::PlaceSet { .. };
+    op.kind = |structural|::OP_STORAGE_ALIGNMENT;
+    op.result.scalar_type = |body|::unsigned_type(64);
     pos.offset = 0;
     locals.slots[0].primitive = false;
     locals.slots[0].count = 2;

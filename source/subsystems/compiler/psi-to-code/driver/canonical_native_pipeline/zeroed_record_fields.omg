@@ -1,3 +1,4 @@
+use {operation_operands}/integer_arithmetic.omg as integer;
 use dense_values.omg as dense;
 use {backend_calling_conventions}/vocabulary.omg as abi;
 use {psi_artifact_wire}/codecs/layout/place_set.omg as sets;
@@ -414,7 +415,7 @@ machine emit_read(
     }
 }
 
-// No write, address or dynamic index can reach this array. Project only
+// No write or dynamic index can reach this immutable array. Project only
 // the requested leaf, preserving all initializer producers in program order.
 machine load_element(
     home: ArrayHome,
@@ -730,40 +731,66 @@ machine reference(
     cursor: @mutable u64,
     values: @mutable [u64]
 ) -> bool {
-    let at: u64 = $cursor;
-    let pointer: u64 = locals.next_register;
     transition {
         values.length == 0 || row.place == 0 || row.place > locals.homes.length || row.count == 0 -> false,
         locals.homes[row.place - 1].count != row.count -> false,
-        locals.homes[row.place - 1].address != 0 -> {
-            values[0] = locals.homes[row.place - 1].address;
-            true
-        },
-        // A new address must dominate all subsequent field accesses.
-        !in_entry_chain || at >= operations.length || pointer == 0 || pointer >= |ir|::MAX_ABSTRACT_VREGS -> false,
         _ -> {
-            let last: LocalField = field_at(locals, row.place, row.count - 1);
+            values[0] = record_address(locals, row.place, in_entry_chain, operations, cursor);
+            values[0] != 0
+        }
+    }
+}
+
+// Allocate a single frame home on first exposure. Subsequent observations
+// and borrows must all name that home, including after a call or a store.
+machine frame_address(
+    locals: @mutable LocalFields,
+    bytes: u64,
+    in_entry_chain: bool,
+    operations: @mutable [|ir|::AdmittedOpInput],
+    cursor: @mutable u64
+) -> u64 {
+    let at: u64 = $cursor;
+    let pointer: u64 = locals.next_register;
+    transition {
+        !in_entry_chain || at >= operations.length || pointer == 0 || pointer >= |ir|::MAX_ABSTRACT_VREGS || bytes == 0 || bytes > 512 -> 0,
+        _ -> {
+            operations[at] = |ir|::AdmittedOpInput {
+                operation_kind: |ir|::ADMIT_OP_FRAME_ADDRESS,
+                result_value_id: pointer,
+                result_scalar_type: |ir|::SCALAR_TYPE_U64,
+                register_class: |ir|::REG_CLASS_GPR64,
+                local_storage_bytes: bytes as u16,
+                ..
+            };
+            $cursor = at + 1;
+            locals.next_register = pointer + 1;
+            pointer
+        }
+    }
+}
+
+machine record_address(
+    locals: @mutable LocalFields,
+    place: u64,
+    in_entry_chain: bool,
+    operations: @mutable [|ir|::AdmittedOpInput],
+    cursor: @mutable u64
+) -> u64 {
+    transition {
+        place == 0 || place > locals.homes.length -> 0,
+        locals.homes[place - 1].count == 0 -> 0,
+        locals.homes[place - 1].address != 0 -> locals.homes[place - 1].address,
+        _ -> {
+            let count: u64 = locals.homes[place - 1].count;
+            let last: LocalField = field_at(locals, place, count - 1);
             let bytes: u32 = last.byte_offset +| last.byte_size;
-            transition {
-                last.place == 0 || bytes == 0 || bytes > 512 -> false,
-                _ -> {
-                    operations[at] = |ir|::AdmittedOpInput {
-                        operation_kind: |ir|::ADMIT_OP_FRAME_ADDRESS,
-                        result_value_id: pointer,
-                        result_scalar_type: |ir|::SCALAR_TYPE_U64,
-                        local_storage_bytes: bytes as u16,
-                        ..
-                    };
-                    $cursor = at + 1;
-                    locals.next_register = pointer + 1;
-                    transition populate(locals, row.place, pointer, operations, cursor, 0, row.count) {
-                        false -> false,
-                        true -> {
-                            locals.homes[row.place - 1].address = pointer;
-                            values[0] = pointer;
-                            true
-                        }
-                    }
+            let pointer: u64 = frame_address(locals, bytes as u64, in_entry_chain, operations, cursor);
+            transition last.place != 0 && pointer != 0 && populate(locals, place, pointer, operations, cursor, 0, count) {
+                false -> 0,
+                true -> {
+                    locals.homes[place - 1].address = pointer;
+                    pointer
                 }
             }
         }
@@ -1036,33 +1063,201 @@ machine move_fields(
     }
 }
 
-// The frame aligns addressed homes to eight bytes. A record needs the
-// largest alignment used when laying out its leaves. Scalar arrays use
-// their element layout even when they have no materialized elements.
-machine storage_alignment(
+// A zero projection denotes the whole place. Otherwise the wire reader
+// has resolved the path to a one-based leaf in the target storage layout.
+data Location [copy] {
+    alignment: u64;
+    offset: u64;
+    stride: u64;
+}
+
+machine location(
     locals: @LocalFields,
     place: u64,
     projection: u64
-) -> u64 {
+) -> Location {
+    let invalid: Location = Location { .. };
     transition {
-        place == 0 || place > locals.homes.length || place > locals.arrays.length || place > locals.layout.array_elements.length -> 0,
+        place == 0 || place > locals.homes.length || place > locals.arrays.length || place > locals.layout.array_elements.length -> invalid,
         locals.arrays[place - 1].live -> {
             let array: ArrayHome = locals.arrays[place - 1];
-            transition projection <= (array.extent as u64) {
-                true -> field_geometry(locals.layout.array_elements[place - 1]).alignment as u64,
-                false -> 0
+            let element: |abi|::ValueShape = field_geometry(locals.layout.array_elements[place - 1]);
+            let stride: u64 = |zeroed|::compute_aligned_stride(element.byte_size as u64, element.alignment as u64);
+            transition projection <= (array.extent as u64) && stride > 0 && stride <= 8 {
+                true -> Location {
+                        alignment: element.alignment as u64,
+                        offset: (projection -| 1) * stride,
+                        stride: stride
+                    },
+                false -> invalid
             }
         },
-        locals.homes[place - 1].count == 0 -> 0,
-        projection == 0 -> locals.homes[place - 1].alignment as u64,
+        locals.homes[place - 1].count == 0 -> invalid,
+        projection == 0 -> Location { alignment: locals.homes[place - 1].alignment as u64, .. },
         _ -> {
             let field: LocalField = field_at(locals, place, projection - 1);
             let shape: |abi|::ValueShape = field_geometry(|body|::local_field_type(@locals.layout, field.place, field.position));
             let limit: u64 = shape.alignment as u64;
             transition field.place != 0 && limit != 0 && field.byte_size == shape.byte_size && ((field.byte_offset as u64) & (limit -| 1)) == 0 {
-                true -> limit,
-                false -> 0
+                true -> Location { alignment: limit, offset: field.byte_offset as u64, .. },
+                false -> invalid
             }
+        }
+    }
+}
+
+// A scalar array has no writable alias. Reuse its initializer registers
+// for normal reads and materialize the storage only when its address escapes.
+machine array_address(
+    locals: @mutable LocalFields,
+    place: u64,
+    stride: u64,
+    arguments: @[u64],
+    in_entry_chain: bool,
+    operations: @mutable [|ir|::AdmittedOpInput],
+    cursor: @mutable u64
+) -> u64 {
+    transition {
+        place == 0 || place > locals.homes.length || place > locals.arrays.length || place > locals.layout.array_elements.length || stride == 0 || stride > 8 ->
+            0,
+        locals.homes[place - 1].address != 0 -> locals.homes[place - 1].address,
+        _ -> {
+            let array: ArrayHome = locals.arrays[place - 1];
+            let extent: u64 = array.extent as u64;
+            let scalar: |body|::ScalarType = locals.layout.array_elements[place - 1];
+            let size: u32 = field_geometry(scalar).byte_size;
+            let pointer: u64 = frame_address(locals, extent * stride, in_entry_chain, operations, cursor);
+            let start: u64 = (array.first_value as u64) -| 1;
+            let end: u64 = start +| extent;
+            let field: LocalField = LocalField { address: pointer, byte_size: size, .. };
+            let zero: u64 = locals.next_register;
+            let ready: bool = match {
+                pointer == 0 || size == 0 -> false,
+                array.first_value != 0 ->
+                    start <= end && end <= arguments.length && populate(field, stride, @arguments[start..end], 0, operations, cursor, extent),
+                zero == 0 || zero >= |ir|::MAX_ABSTRACT_VREGS -> false,
+                _ -> {
+                    locals.next_register = zero + 1;
+                    let ty: u8 = match |body|::is_boolean(scalar) {
+                        true -> |ir|::SCALAR_TYPE_BOOL,
+                        false -> |ir|::integer_type(scalar.width, scalar.signed)
+                    };
+                    let step: FieldStep = emit_read(zero, ty, $cursor, false, 0, scalar, operations);
+                    $cursor = step.next_dest;
+                    step.ok && populate(field, stride, @arguments[..0], zero, operations, cursor, extent)
+                }
+            };
+            transition ready {
+                false -> 0,
+                true -> {
+                    locals.homes[place - 1].address = pointer;
+                    pointer
+                }
+            }
+        }
+    }
+
+    machine populate(
+        field: LocalField,
+        stride: u64,
+        arguments: @[u64],
+        zero: u64,
+        operations: @mutable [|ir|::AdmittedOpInput],
+        cursor: @mutable u64,
+        remaining: u64
+    ) -> bool
+        terminates by remaining
+    {
+        transition {
+            remaining == 0 -> true,
+            remaining > 512 || stride > 8 -> false,
+            _ -> {
+                let index: u64 = remaining - 1;
+                let source: u64 = match index < arguments.length {
+                    true -> arguments[index],
+                    false -> zero
+                };
+                mutable item: LocalField = field;
+                item.byte_offset = (stride * index) as u32;
+                let step: FieldStep = access_field(operations, $cursor, item, source, 0, |ir|::SCALAR_TYPE_UNIT);
+                transition step.ok {
+                    false -> false,
+                    true -> {
+                        $cursor = step.next_dest;
+                        populate(field, stride, arguments, zero, operations, cursor, index)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine observe(
+    locals: @mutable LocalFields,
+    arguments: @[u64],
+    op: |body|::ScalarOperation,
+    in_entry_chain: bool,
+    dest: u64,
+    operations: @mutable [|ir|::AdmittedOpInput]
+) -> FieldStep {
+    let rejected: FieldStep = FieldStep { next_dest: dest, .. };
+    let selected: Location = location(locals, op.left, op.constant);
+    let limit: u64 = selected.alignment;
+    let word: u8 = |ir|::SCALAR_TYPE_U64;
+    transition {
+        op.result.id == 0 || op.result.id >= |ir|::MAX_ABSTRACT_VREGS || dest >= operations.length -> rejected,
+        limit == 0 || limit > 8 || (limit & (limit -| 1)) != 0 -> rejected,
+        op.kind == |structural|::OP_STORAGE_ALIGNMENT -> {
+            operations[dest] = constant(op.result.id, limit);
+            FieldStep { ok: true, next_dest: dest + 1 }
+        },
+        _ -> {
+            mutable cursor: u64 = dest;
+            let base: u64 = match selected.stride == 0 {
+                true -> record_address(locals, op.left, in_entry_chain, operations, @mutable cursor),
+                false -> array_address(locals, op.left, selected.stride, arguments, in_entry_chain, operations, @mutable cursor)
+            };
+            let at: u64 = cursor;
+            let displacement: u64 = locals.next_register;
+            let add: u64 = at +| 1;
+            transition {
+                base == 0 -> rejected,
+                selected.offset == 0 -> emit_read(op.result.id, word, at, true, base, op.result.scalar_type, operations),
+                displacement == 0 || displacement >= |ir|::MAX_ABSTRACT_VREGS -> rejected,
+                at < operations.length && add < operations.length -> {
+                    let next: u64 = add +| 1;
+                    operations[at] = constant(displacement, selected.offset);
+                    locals.next_register = displacement + 1;
+                    operations[add] = |ir|::AdmittedOpInput {
+                        operation_kind: |ir|::ADMIT_OP_ADD,
+                        psi_operation: op.id,
+                        result_value_id: op.result.id,
+                        left_value_id: base,
+                        right_value_id: displacement,
+                        result_scalar_type: word,
+                        register_class: |ir|::REG_CLASS_GPR64,
+                        overflow_policy: |integer|::OVERFLOW_WRAPPING,
+                        ..
+                    };
+                    FieldStep { ok: true, next_dest: next }
+                },
+                _ -> rejected
+            }
+        }
+    }
+
+    machine constant(
+        id: u64,
+        value: u64
+    ) -> |ir|::AdmittedOpInput {
+        |ir|::AdmittedOpInput {
+            operation_kind: |ir|::ADMIT_OP_CONST_INT,
+            result_value_id: id,
+            result_scalar_type: |ir|::SCALAR_TYPE_U64,
+            register_class: |ir|::REG_CLASS_GPR64,
+            has_immediate: true,
+            immediate_magnitude: value,
+            ..
         }
     }
 }
@@ -1087,31 +1282,13 @@ public machine lower(
                 next_dest: dest
             }
         },
-        !in_entry_chain && op.kind != |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE && op.kind != |structural|::OP_ESTABLISH_RECORD && op.kind != |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL && !|body|::scalar_array_constructor(@op) && !|body|::case_constructor(op.kind) && op.kind != |structural|::OP_SCALAR_STRUCTURAL_FIELD && op.kind != |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED && op.kind != |structural|::OP_STORAGE_ALIGNMENT ->
+        !in_entry_chain && op.kind != |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE && op.kind != |structural|::OP_ESTABLISH_RECORD && op.kind != |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL && !|body|::scalar_array_constructor(@op) && !|body|::case_constructor(op.kind) && op.kind != |structural|::OP_SCALAR_STRUCTURAL_FIELD && op.kind != |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED && !|body|::storage_observation(op.kind) ->
             rejected,
         op.left == 0 || (op.argument_count != 0 && !|body|::local_constructor(op.kind)) || op.callee != 0 -> rejected,
         op.left > locals.arrays.length -> rejected,
         op.kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED -> load_element(locals.arrays[op.left - 1], arguments, op, result_type, dest, out_input),
-        op.kind == |structural|::OP_STORAGE_ALIGNMENT -> {
-            let limit: u64 = storage_alignment(locals, op.left, op.constant);
-            transition {
-                result_type != |ir|::SCALAR_TYPE_U64 || op.result.id == 0 || op.result.id >= |ir|::MAX_ABSTRACT_VREGS || dest >= out_input.operations.length ->
-                    rejected,
-                limit == 0 || limit > 8 || (limit & (limit -| 1)) != 0 -> rejected,
-                _ -> {
-                    out_input.operations[dest] = |ir|::AdmittedOpInput {
-                        operation_kind: |ir|::ADMIT_OP_CONST_INT,
-                        result_value_id: op.result.id,
-                        result_scalar_type: result_type,
-                        register_class: |ir|::REG_CLASS_GPR64,
-                        has_immediate: true,
-                        immediate_magnitude: limit,
-                        ..
-                    };
-                    FieldStep { ok: true, next_dest: dest + 1 }
-                }
-            }
-        },
+        |body|::storage_observation(op.kind) && result_type == |ir|::SCALAR_TYPE_U64 ->
+            observe(locals, arguments, op, in_entry_chain, dest, @mutable out_input.operations[..]),
         locals.arrays[op.left - 1].live -> rejected,
         |body|::scalar_array_constructor(@op) -> {
             let explicit: bool = op.kind == |structural|::OP_ESTABLISH_SCALAR_ARRAY;

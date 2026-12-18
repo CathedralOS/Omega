@@ -6,6 +6,7 @@ use {psi_artifact_wire}/foundation_validation/values/declaration_foundations/ent
 use {psi_artifact_wire}/verification/operation_evidence.omg as evidence;
 use {psi_artifact_wire}/codecs/scalars/scalar_module_declarations.omg as scope;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
+use {psi_artifact_wire}/codecs/layout/record_inputs.omg as inputs;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use {psi_artifact_wire}/loading_and_sections.omg as loading;
 use {psi_publication_records}/published_entry.omg as publication;
@@ -248,8 +249,9 @@ machine close_scalar(
                 !|report|::synchronization_free(bytes, module, @scratch.tables) -> InspectionStatus::UnsupportedShape,
                 !bodies(bytes, native_admission, @artifact[module.sections.pub_evidence_start..module.sections.pub_evidence_start + module.sections.pub_evidence_len], keys, @scratch.goals[..checked], @mutable work, @scratch.tables.structural_types[..record_count], @scratch.tables.scalar_invariant_offsets[..], @scratch.graph, identities, parameters, operations, arguments, @mutable scratch.summary, @mutable reach.heads[..], 0, 0, 0, 0) ->
                     InspectionStatus::UnsupportedShape,
-                !call_rows(@scratch.graph, @scratch.summary, @mutable reach, 0) || !linked(bytes, @scratch.graph, @reach, @scratch.summary, parameters, operations, arguments, 0) ->
+                !call_rows(@scratch.graph, @scratch.summary, @mutable reach, 0) || !linked(bytes, @scratch.graph, @mutable reach, @scratch.summary, parameters, operations, arguments, 0) ->
                     InspectionStatus::UnsupportedShape,
+                !|inputs|::resolve_loans(@reach.loans, @mutable scratch.summary.blocks.records, |inputs|::MAX_INPUTS) -> InspectionStatus::UnsupportedShape,
                 _ -> InspectionStatus::Program
             }
         }
@@ -478,7 +480,7 @@ public machine validate_attached_publication(
 machine linked(
     bytes: @[u8],
     graph: @|scope|::ScalarGraph,
-    reach: @Reachability,
+    reach: @mutable Reachability,
     summary: @ScalarProgram,
     params: @[|scalar|::ScalarValue],
     ops: @[|scalar|::ScalarOperation],
@@ -568,7 +570,7 @@ machine linked_heads(
 machine check_calls(
     bytes: @[u8],
     graph: @|scope|::ScalarGraph,
-    reach: @Reachability,
+    reach: @mutable Reachability,
     summary: @ScalarProgram,
     params: @[|scalar|::ScalarValue],
     caller_params: @[|scalar|::ScalarValue],
@@ -616,6 +618,13 @@ machine check_calls(
                             arguments,
                             operation_index,
                             recursive
+                        ) && |inputs|::link_loans(
+                            @mutable reach.loans,
+                            @summary.blocks.records,
+                            caller.body.layout.parameters.span,
+                            op.record_arguments,
+                            callee.body.layout.parameters.span,
+                            op.record_arguments.count as u64
                         ) {
                         true ->
                             check_calls(bytes, graph, reach, summary, params, caller_params, caller_ops, arguments, caller, operation_index + 1, ordinal +| 1),
@@ -636,6 +645,7 @@ data CallTargets [copy] {
 }
 
 data Reachability {
+    loans: |inputs|::LoanLinks;
     heads: [u64; 512];
     rows: [CallTargets; 128];
 }
