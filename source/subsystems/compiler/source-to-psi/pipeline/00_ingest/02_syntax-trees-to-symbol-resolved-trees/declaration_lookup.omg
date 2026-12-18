@@ -1758,7 +1758,9 @@ public machine resolve_static_name(
             // file import can only name declarations in its own target file.
             transition {
                 namespace_mask == |rside|::NS_DOMAIN -> imported_domain(source, tables, static_name, resolved),
-                resolved.has_file_selection && (namespace_mask == |rside|::NS_CONSTANT || namespace_mask == |rside|::NS_TYPE || namespace_mask == (|rside|::NS_TYPE | |rside|::NS_CONFORMANCE)) ->
+                // Generic arguments can also admit mathematical names. Select
+                // the file first and pass the complete namespace mask to lookup.
+                resolved.has_file_selection && (namespace_mask & (|rside|::NS_TYPE | |rside|::NS_CONSTANT)) != 0 ->
                     imported_type(namespace_mask, scope_symbol, source, tables, static_name, resolved),
                 _ -> |rside|::SYMBOL_NONE
             }
