@@ -2236,6 +2236,19 @@ public machine test_nested_transition_refuses_missing_or_closed_exits()
     check(|envelope|::parse_through_check_text(closed, @mutable work) in |envelope|::ParseThroughCheckResult::LowerRefused);
 }
 
+public machine test_saved_case_patterns_publish_on_borrowed_subjects()
+    satisfies LowerSourceBatchTests::run
+    crashes? Trap
+{
+    mutable work: |envelope|::Stage06Workspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable bytes: [u8; 32768];
+    let source: @[u8] = "data Variant { case Plain; case Data(value: u64); } machine main() crashes? Trap { let v: Variant = Variant::Data { value: 7u64 }; transition selected(@v) { false -> { crash Trap; }, true -> {} } } machine selected(v: @Variant) -> bool { match v { Variant::Data { .. } -> true, _ -> false } }";
+    check(|envelope|::parse_through_check_text(source, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
+    let result: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 1, @work, @mutable publication, @mutable bytes[..]);
+    check(result.ok && result.entry_machine_id != 0 && result.written > 0 && result.written <= bytes.length);
+}
+
 public machine test_applied_case_payloads_keep_their_receiver()
     satisfies LowerSourceBatchTests::run
     crashes? Trap
