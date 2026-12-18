@@ -67,3 +67,19 @@ fn invalid_bss_alignment_and_missing_entry_reject() {
     let empty_image = import_image(target, 8, 1);
     assert!(plan_dynamic_layout(&empty_image, &interpreter).is_err());
 }
+
+#[test]
+fn aarch64_dynamic_entry_rejects_a_misaligned_function() {
+    let (mut image, interpreter, _) = dynamic_import_inputs(
+        TargetProfile::LinuxArm64,
+        &IMPORTS,
+        "__omega_layout_",
+        "valid",
+        "valid",
+    );
+    text_entry(&mut image, 2);
+    let error = plan_dynamic_layout(&image, &interpreter)
+        .err()
+        .expect("misaligned entry");
+    assert!(error.message.contains("AArch64 entry"));
+}
