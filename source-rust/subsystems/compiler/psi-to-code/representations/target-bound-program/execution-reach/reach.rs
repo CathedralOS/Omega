@@ -24,10 +24,10 @@ impl ExecutionReach {
         mut boundaries: Vec<BoundaryMachineId>,
         callbacks: Vec<ReachedCallback>,
     ) -> Self {
-        if machines.len() > 1 {
+        if machines.len() > 1 && !machines.is_sorted() {
             machines.sort_unstable();
         }
-        if boundaries.len() > 1 {
+        if boundaries.len() > 1 && !boundaries.is_sorted() {
             boundaries.sort_unstable();
         }
         Self {
@@ -41,11 +41,23 @@ impl ExecutionReach {
         &self.machines
     }
 
+    #[inline]
     pub fn contains_machine(&self, machine: MachineId) -> bool {
+        if let Some(direct) = usize::try_from(machine.get() - 1).ok()
+            && self.machines.get(direct) == Some(&machine)
+        {
+            return true;
+        }
         self.machines.binary_search(&machine).is_ok()
     }
 
+    #[inline]
     pub fn contains_boundary(&self, boundary: BoundaryMachineId) -> bool {
+        if let Some(direct) = usize::try_from(boundary.get() - 1).ok()
+            && self.boundaries.get(direct) == Some(&boundary)
+        {
+            return true;
+        }
         self.boundaries.binary_search(&boundary).is_ok()
     }
 
@@ -82,5 +94,38 @@ mod tests {
         let empty = ExecutionReach::new(Vec::new(), Vec::new(), Vec::new());
         assert!(!empty.contains_machine(m(10)));
         assert!(!empty.contains_boundary(b(3)));
+    }
+
+    #[test]
+    fn execution_reach_handles_dense_sorted_and_large_sparse_tables() {
+        let dense_machines: Vec<MachineId> =
+            (1..=160u64).map(|id| MachineId::new(id).unwrap()).collect();
+        let dense_boundaries: Vec<BoundaryMachineId> = (1..=160u64)
+            .map(|id| BoundaryMachineId::new(id).unwrap())
+            .collect();
+        let callbacks: Vec<ReachedCallback> = (0..80u32)
+            .map(|index| ReachedCallback {
+                application_index: index,
+                terminal_operation: OperationId::new(u64::from(index) + 1).unwrap(),
+            })
+            .collect();
+        let dense = ExecutionReach::new(dense_machines, dense_boundaries, callbacks);
+        assert_eq!(dense.machines().len(), 160);
+        assert_eq!(dense.boundaries().len(), 160);
+        assert_eq!(dense.callbacks().len(), 80);
+        assert!(dense.contains_machine(MachineId::new(1).unwrap()));
+        assert!(dense.contains_machine(MachineId::new(160).unwrap()));
+        assert!(!dense.contains_machine(MachineId::new(161).unwrap()));
+        assert!(dense.contains_boundary(BoundaryMachineId::new(80).unwrap()));
+        assert!(!dense.contains_boundary(BoundaryMachineId::new(161).unwrap()));
+
+        let sparse_machines: Vec<MachineId> = (0..160u64)
+            .rev()
+            .map(|index| MachineId::new(index * 3 + 5).unwrap())
+            .collect();
+        let sparse = ExecutionReach::new(sparse_machines, Vec::new(), Vec::new());
+        assert!(sparse.contains_machine(MachineId::new(5).unwrap()));
+        assert!(sparse.contains_machine(MachineId::new(159 * 3 + 5).unwrap()));
+        assert!(!sparse.contains_machine(MachineId::new(6).unwrap()));
     }
 }
