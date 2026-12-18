@@ -898,12 +898,7 @@ pub fn compile_adapted_cohort(
                 &[],
                 target,
             )
-            .map_err(|refusal| {
-                vec![Diagnostic::error(format!(
-                    "side-table lowering refused ({:?} at {:?}: {})",
-                    refusal.reason, refusal.site, refusal.detail
-                ))]
-            })
+            .map_err(crate::driver::side_table_pipeline::lowering_diagnostics)
         })?;
 
     let physical_param_slices: Vec<Vec<&str>> = prepared_entry_contracts

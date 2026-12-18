@@ -128,6 +128,28 @@ fn guarded_bound_requires_a_disproved_crash_route() {
 }
 
 #[test]
+fn lowering_violation_preserves_the_call_and_rule() {
+    let source = "machine read() -> u64 { 1 } machine main() { read(); }";
+    let errors = check_additive_pipeline(source)
+        .err()
+        .expect("an unused call result requires explicit discard");
+    let [error] = errors.as_slice() else {
+        panic!("{errors:?}");
+    };
+    assert_eq!(
+        error.refusal_kind,
+        Some(diagnostics::CheckingRefusalKind::RuleViolation.into())
+    );
+    assert_eq!(
+        error.message,
+        "use the returned value or explicitly discard it with `_ =`"
+    );
+    let span = error.source_span.expect("call site");
+    assert_eq!(span.span.start, source.rfind("read()").unwrap());
+    check_additive_pipeline(&source.replace("read();", "_ = read();")).expect("explicit discard");
+}
+
+#[test]
 fn cleanup_targets_the_resolved_machine_and_rejects_unknown_owners() {
     use syntax_trees::item::Item;
     let source = include_str!("../../tests/fixtures/cleanup/tier1/distinct_owner/main.omg");

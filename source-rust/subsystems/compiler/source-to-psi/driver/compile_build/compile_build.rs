@@ -399,12 +399,7 @@ impl SideTableBuildInterval {
                     },
                     publication,
                 )
-                .map_err(|refusal| {
-                    vec![Diagnostic::error(format!(
-                        "Build side-table lowering refused ({:?} at {:?}: {})",
-                        refusal.reason, refusal.site, refusal.detail
-                    ))]
-                })
+                .map_err(crate::driver::side_table_pipeline::lowering_diagnostics)
             })
             .map_err(|rows| DiagnosticStage::Lowering.attribute(rows))?;
         stats.record_lowered_elaboration(&elaboration);
@@ -528,12 +523,7 @@ impl SideTableBuildInterval {
                     },
                     publication,
                 )
-                .map_err(|refusal| {
-                    vec![Diagnostic::error(format!(
-                        "Build side-table lowering refused ({:?} at {:?}: {})",
-                        refusal.reason, refusal.site, refusal.detail
-                    ))]
-                })
+                .map_err(crate::driver::side_table_pipeline::lowering_diagnostics)
             })
             .map_err(|rows| DiagnosticStage::Lowering.attribute(rows))?;
 
