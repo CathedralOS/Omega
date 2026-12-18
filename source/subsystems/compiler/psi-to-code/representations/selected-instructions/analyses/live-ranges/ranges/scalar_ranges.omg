@@ -2,7 +2,7 @@
 // lists and CSR call-point tables.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/src/dataflow/live_ranges/compute/scalar.rs` 1:1.
 
-use fragments.omg as fr;
+use ranges/fragments.omg as fr;
 
 public const SCALAR_OK: u8 = 0u8;
 public const SCALAR_ERR_MISSING_SUCCESSOR: u8 = 1u8;

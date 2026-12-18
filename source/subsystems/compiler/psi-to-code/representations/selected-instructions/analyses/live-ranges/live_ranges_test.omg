@@ -1,9 +1,9 @@
-use fragments.omg as fr;
-use interference.omg as intf;
+use ranges/fragments.omg as fr;
+use interference/interference.omg as intf;
 use constraints_and_affinities.omg as ca;
-use scalar_ranges.omg as sr;
-use virtual_interferences.omg as vi;
-use live_ranges_entrypoints.omg as lre;
+use ranges/scalar_ranges.omg as sr;
+use interference/virtual_interferences.omg as vi;
+use live_ranges.omg as lre;
 
 public data LiveRangesTestBufs {
     frags: [|fr|::LiveRangeFragment; 16];

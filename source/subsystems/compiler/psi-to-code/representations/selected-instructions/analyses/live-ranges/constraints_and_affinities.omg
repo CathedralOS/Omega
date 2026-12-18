@@ -1,7 +1,7 @@
 // Copy affinities, consecutive register tuples, tied-pair validation, and single-pass receipt counts.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/src/dataflow/live_ranges/{compute/{copy_affinities.rs,constraints.rs},validate/{counts.rs,receipt.rs}}` 1:1.
 
-use fragments.omg as fr;
+use ranges/fragments.omg as fr;
 
 public const INST_OTHER: u8 = 0u8;
 public const INST_COPY_PAIR: u8 = 1u8;

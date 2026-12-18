@@ -1,7 +1,7 @@
 // Run-length-encoded virtual register interference storage.
 // Mirrors `representations/selected-instructions/src/analysis/live_ranges/interference.rs` 1:1.
 
-use interference.omg as intf;
+use interference/interference.omg as intf;
 
 public data VirtualInterferencesHeader [copy] {
     run_count: u64;
