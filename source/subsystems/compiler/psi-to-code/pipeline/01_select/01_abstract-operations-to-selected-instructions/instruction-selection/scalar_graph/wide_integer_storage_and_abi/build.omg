@@ -4,5 +4,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "wide_integer_storage_and_abi" };
-    _ = builder.tests.group::<|tests|::WideIntegerStorageAndAbiTests::run>();
+    _ = builder.tests.group::<|tests|::WideIntegerStorageAndAbiTests::run, |tests|::run_wide_integer_storage_and_abi_test>();
 }

@@ -5,6 +5,6 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "packed_simd_and_crypto_lowering" };
-    _ = builder.tests.group::<|tests|::PackedSimdAndCryptoLoweringTests::run>();
-    _ = builder.tests.group::<|packed_tests|::PackedIntegerAndFloatLoweringTests::run>();
+    _ = builder.tests.group::<|tests|::PackedSimdAndCryptoLoweringTests::run, |tests|::run_packed_simd_and_crypto_lowering_test>();
+    _ = builder.tests.group::<|packed_tests|::PackedIntegerAndFloatLoweringTests::run, |packed_tests|::run_packed_integer_and_float_lowering_test>();
 }

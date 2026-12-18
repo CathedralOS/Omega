@@ -6,6 +6,14 @@ public trait PackedIntegerAndFloatLoweringTests {
         crashes? Trap;
 }
 
+public data PackedIntegerAndFloatLoweringTestFn = machine() crashes? Trap;
+
+public machine run_packed_integer_and_float_lowering_test<const Test: PackedIntegerAndFloatLoweringTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine require_true(
     condition: bool
 )

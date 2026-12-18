@@ -361,8 +361,12 @@ pub(super) fn forward_local_slot_loads(
             crate::instruction_selection::selection::view_descriptor_loads::collect_foreign_call_operations(
                 function,
             );
-        ops.sort_unstable();
-        ops.dedup();
+        if ops.len() > 1 {
+            if !ops.is_sorted() {
+                ops.sort_unstable();
+            }
+            ops.dedup();
+        }
         ops
     };
 

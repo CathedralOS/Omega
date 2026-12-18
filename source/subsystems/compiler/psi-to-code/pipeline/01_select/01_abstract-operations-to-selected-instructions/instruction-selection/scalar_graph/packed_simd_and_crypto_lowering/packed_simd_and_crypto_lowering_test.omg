@@ -7,6 +7,14 @@ public trait PackedSimdAndCryptoLoweringTests {
         crashes? Trap;
 }
 
+public data PackedSimdAndCryptoLoweringTestFn = machine() crashes? Trap;
+
+public machine run_packed_simd_and_crypto_lowering_test<const Test: PackedSimdAndCryptoLoweringTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine assert_true(
     cond: bool
 )

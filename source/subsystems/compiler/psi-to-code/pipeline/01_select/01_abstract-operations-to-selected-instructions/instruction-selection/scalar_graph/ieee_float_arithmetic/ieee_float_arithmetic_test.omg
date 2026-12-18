@@ -7,6 +7,14 @@ public trait IeeeFloatArithmeticTests {
         crashes? Trap;
 }
 
+public data IeeeFloatArithmeticTestFn = machine() crashes? Trap;
+
+public machine run_ieee_float_arithmetic_test<const Test: IeeeFloatArithmeticTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine require_true(
     cond: bool
 )

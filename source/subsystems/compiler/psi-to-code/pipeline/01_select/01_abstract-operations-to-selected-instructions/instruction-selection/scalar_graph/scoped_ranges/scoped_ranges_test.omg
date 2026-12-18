@@ -7,6 +7,14 @@ public trait ScopedRangesTests {
         crashes? Trap;
 }
 
+public data ScopedRangesTestFn = machine() crashes? Trap;
+
+public machine run_scoped_ranges_test<const Test: ScopedRangesTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine require_true(
     cond: bool
 )

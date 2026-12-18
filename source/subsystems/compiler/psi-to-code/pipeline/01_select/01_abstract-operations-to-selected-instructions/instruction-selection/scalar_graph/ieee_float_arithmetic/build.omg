@@ -4,5 +4,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "ieee_float_arithmetic" };
-    _ = builder.tests.group::<|tests|::IeeeFloatArithmeticTests::run>();
+    _ = builder.tests.group::<|tests|::IeeeFloatArithmeticTests::run, |tests|::run_ieee_float_arithmetic_test>();
 }

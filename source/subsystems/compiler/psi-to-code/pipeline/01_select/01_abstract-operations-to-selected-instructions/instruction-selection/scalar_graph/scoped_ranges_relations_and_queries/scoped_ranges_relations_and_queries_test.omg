@@ -5,6 +5,14 @@ public trait ScopedRangesRelationsAndQueriesTests {
         crashes? Trap;
 }
 
+public data ScopedRangesRelationsAndQueriesTestFn = machine() crashes? Trap;
+
+public machine run_scoped_ranges_relations_and_queries_test<const Test: ScopedRangesRelationsAndQueriesTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine assert_true(
     condition: bool
 )

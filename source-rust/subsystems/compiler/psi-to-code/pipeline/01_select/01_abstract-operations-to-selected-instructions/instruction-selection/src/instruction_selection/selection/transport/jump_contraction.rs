@@ -1796,7 +1796,9 @@ fn can_fold_target(
     };
     if !b_params.is_empty() {
         if bound_params.len() > 8 {
-            bound_params.sort_unstable();
+            if !bound_params.is_sorted() {
+                bound_params.sort_unstable();
+            }
             for &param_id in b_params {
                 if bound_params.binary_search(&param_id).is_err() {
                     return false;
