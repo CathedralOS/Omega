@@ -69,12 +69,10 @@ data StackClassifyResult [copy] {
 }
 
 machine classify_step_budget(
-    node_count: u64
+    node_count: u64,
+    arm_count: u64
 ) -> u64 {
-    match node_count <= 536870912u64 {
-        true -> node_count * 2u64 + 1u64,
-        false -> 1073741825u64
-    }
+    1u64 +| (node_count *| 2u64) +| arm_count
 }
 
 // Mirrors Program::byte_predicate_subject.
@@ -117,7 +115,7 @@ machine push_arms_loop(
     sp: u64
 ) -> ArmPushResult
     requires cur <= end && end <= arms.length
-    requires sp <= stack.length && stack.length <= 64u64
+    requires sp <= stack.length
     ensures result.sp <= stack.length
     terminates by end - cur
 {
@@ -141,7 +139,7 @@ machine math_stack_loop(
     sp: u64,
     steps_left: u64
 ) -> StackClassifyResult
-    requires sp <= stack.length && stack.length <= 64u64
+    requires sp <= stack.length
     terminates by steps_left
 {
     match sp == 0u64 {
@@ -167,11 +165,11 @@ machine math_stack_loop(
                                         false ->
                                             match n.kind == EXPR_BINARY_ADD_SUB_MUL || n.kind == EXPR_BINARY_DIVIDE || n.kind == EXPR_BINARY_OTHER {
                                                 true ->
-                                                    match next_sp + 2u64 <= stack.length {
+                                                    match sp < stack.length {
                                                         true -> {
                                                             stack[next_sp] = n.left_or_operand;
-                                                            stack[next_sp + 1u64] = n.right_idx;
-                                                            math_stack_loop(nodes, arms, stack, next_sp + 2u64, steps_left - 1u64)
+                                                            stack[sp] = n.right_idx;
+                                                            math_stack_loop(nodes, arms, stack, sp + 1u64, steps_left - 1u64)
                                                         },
                                                         false -> StackClassifyResult { matched: false, overflow: true }
                                                     },
@@ -210,6 +208,7 @@ machine math_unary_fast_loop(
     nodes: @[ClauseExprRow],
     arms: @[u64],
     cur: u64,
+    stack: @mutable [u64],
     steps_left: u64
 ) -> ClassifyResult
     terminates by steps_left
@@ -222,32 +221,34 @@ machine math_unary_fast_loop(
                 true -> ClassifyResult { matched: true, used_stack: false, overflow: false },
                 false ->
                     match n.kind == EXPR_UNARY {
-                        true -> math_unary_fast_loop(nodes, arms, n.left_or_operand, steps_left - 1u64),
+                        true -> math_unary_fast_loop(nodes, arms, n.left_or_operand, stack, steps_left - 1u64),
                         false ->
                             match n.kind == EXPR_BINARY_ADD_SUB_MUL || n.kind == EXPR_BINARY_DIVIDE || n.kind == EXPR_BINARY_OTHER {
-                                true -> {
-                                    mutable stack: [u64; 64];
-                                    stack[0u64] = n.left_or_operand;
-                                    stack[1u64] = n.right_idx;
-                                    let res: StackClassifyResult = math_stack_loop(nodes, arms, @mutable stack[..], 2u64, steps_left);
-                                    ClassifyResult {
-                                        matched: res.matched,
-                                        used_stack: true,
-                                        overflow: res.overflow
-                                    }
-                                },
+                                true ->
+                                    match stack.length >= 2u64 {
+                                        false -> ClassifyResult { matched: false, used_stack: true, overflow: true },
+                                        true -> {
+                                            stack[0u64] = n.left_or_operand;
+                                            stack[1u64] = n.right_idx;
+                                            let res: StackClassifyResult = math_stack_loop(nodes, arms, stack, 2u64, steps_left);
+                                            ClassifyResult {
+                                                matched: res.matched,
+                                                used_stack: true,
+                                                overflow: res.overflow
+                                            }
+                                        }
+                                    },
                                 false ->
                                     match n.kind == EXPR_MATCH {
                                         true ->
                                             match n.arm_start <= arms.length && n.arm_len <= arms.length - n.arm_start {
                                                 false -> ClassifyResult { matched: false, used_stack: false, overflow: true },
                                                 true -> {
-                                                    mutable stack: [u64; 64];
                                                     let pushed: ArmPushResult = push_arms_loop(
                                                         arms,
                                                         n.arm_start,
                                                         n.arm_start + n.arm_len,
-                                                        @mutable stack[..],
+                                                        stack,
                                                         0u64
                                                     );
                                                     match pushed.overflow {
@@ -256,7 +257,7 @@ machine math_unary_fast_loop(
                                                             let res: StackClassifyResult = math_stack_loop(
                                                                 nodes,
                                                                 arms,
-                                                                @mutable stack[..],
+                                                                stack,
                                                                 pushed.sp,
                                                                 steps_left
                                                             );
@@ -278,13 +279,25 @@ machine math_unary_fast_loop(
     }
 }
 
+// Unbounded scratch-backed counterpart to `classify_mathematical_expr`,
+// preserving the zero-stack root/unary fast path.
+public machine classify_mathematical_expr_with_scratch(
+    nodes: @[ClauseExprRow],
+    arms: @[u64],
+    root_idx: u64,
+    stack: @mutable [u64]
+) -> ClassifyResult {
+    math_unary_fast_loop(nodes, arms, root_idx, stack, classify_step_budget(nodes.length, arms.length))
+}
+
 // Mirrors Program::mathematical with a zero-stack root/unary fast path.
 public machine classify_mathematical_expr(
     nodes: @[ClauseExprRow],
     arms: @[u64],
     root_idx: u64
 ) -> ClassifyResult {
-    math_unary_fast_loop(nodes, arms, root_idx, classify_step_budget(nodes.length))
+    mutable stack: [u64; 64];
+    classify_mathematical_expr_with_scratch(nodes, arms, root_idx, @mutable stack[..])
 }
 
 machine rational_stack_loop(
@@ -294,7 +307,7 @@ machine rational_stack_loop(
     sp: u64,
     steps_left: u64
 ) -> StackClassifyResult
-    requires sp <= stack.length && stack.length <= 64u64
+    requires sp <= stack.length
     terminates by steps_left
 {
     match sp == 0u64 {
@@ -320,11 +333,11 @@ machine rational_stack_loop(
                                         false ->
                                             match n.kind == EXPR_BINARY_ADD_SUB_MUL {
                                                 true ->
-                                                    match next_sp + 2u64 <= stack.length {
+                                                    match sp < stack.length {
                                                         true -> {
                                                             stack[next_sp] = n.left_or_operand;
-                                                            stack[next_sp + 1u64] = n.right_idx;
-                                                            rational_stack_loop(nodes, arms, stack, next_sp + 2u64, steps_left - 1u64)
+                                                            stack[sp] = n.right_idx;
+                                                            rational_stack_loop(nodes, arms, stack, sp + 1u64, steps_left - 1u64)
                                                         },
                                                         false -> StackClassifyResult { matched: false, overflow: true }
                                                     },
@@ -363,6 +376,7 @@ machine rational_unary_fast_loop(
     nodes: @[ClauseExprRow],
     arms: @[u64],
     cur: u64,
+    stack: @mutable [u64],
     steps_left: u64
 ) -> ClassifyResult
     terminates by steps_left
@@ -375,32 +389,34 @@ machine rational_unary_fast_loop(
                 true -> ClassifyResult { matched: true, used_stack: false, overflow: false },
                 false ->
                     match n.kind == EXPR_UNARY {
-                        true -> rational_unary_fast_loop(nodes, arms, n.left_or_operand, steps_left - 1u64),
+                        true -> rational_unary_fast_loop(nodes, arms, n.left_or_operand, stack, steps_left - 1u64),
                         false ->
                             match n.kind == EXPR_BINARY_ADD_SUB_MUL {
-                                true -> {
-                                    mutable stack: [u64; 64];
-                                    stack[0u64] = n.left_or_operand;
-                                    stack[1u64] = n.right_idx;
-                                    let res: StackClassifyResult = rational_stack_loop(nodes, arms, @mutable stack[..], 2u64, steps_left);
-                                    ClassifyResult {
-                                        matched: res.matched,
-                                        used_stack: true,
-                                        overflow: res.overflow
-                                    }
-                                },
+                                true ->
+                                    match stack.length >= 2u64 {
+                                        false -> ClassifyResult { matched: false, used_stack: true, overflow: true },
+                                        true -> {
+                                            stack[0u64] = n.left_or_operand;
+                                            stack[1u64] = n.right_idx;
+                                            let res: StackClassifyResult = rational_stack_loop(nodes, arms, stack, 2u64, steps_left);
+                                            ClassifyResult {
+                                                matched: res.matched,
+                                                used_stack: true,
+                                                overflow: res.overflow
+                                            }
+                                        }
+                                    },
                                 false ->
                                     match n.kind == EXPR_MATCH {
                                         true ->
                                             match n.arm_start <= arms.length && n.arm_len <= arms.length - n.arm_start {
                                                 false -> ClassifyResult { matched: false, used_stack: false, overflow: true },
                                                 true -> {
-                                                    mutable stack: [u64; 64];
                                                     let pushed: ArmPushResult = push_arms_loop(
                                                         arms,
                                                         n.arm_start,
                                                         n.arm_start + n.arm_len,
-                                                        @mutable stack[..],
+                                                        stack,
                                                         0u64
                                                     );
                                                     match pushed.overflow {
@@ -409,7 +425,7 @@ machine rational_unary_fast_loop(
                                                             let res: StackClassifyResult = rational_stack_loop(
                                                                 nodes,
                                                                 arms,
-                                                                @mutable stack[..],
+                                                                stack,
                                                                 pushed.sp,
                                                                 steps_left
                                                             );
@@ -431,13 +447,25 @@ machine rational_unary_fast_loop(
     }
 }
 
+// Unbounded scratch-backed counterpart to `classify_rational_expr`,
+// preserving the zero-stack root/unary fast path.
+public machine classify_rational_expr_with_scratch(
+    nodes: @[ClauseExprRow],
+    arms: @[u64],
+    root_idx: u64,
+    stack: @mutable [u64]
+) -> ClassifyResult {
+    rational_unary_fast_loop(nodes, arms, root_idx, stack, classify_step_budget(nodes.length, arms.length))
+}
+
 // Mirrors Program::is_rational_expression with a zero-stack root/unary fast path.
 public machine classify_rational_expr(
     nodes: @[ClauseExprRow],
     arms: @[u64],
     root_idx: u64
 ) -> ClassifyResult {
-    rational_unary_fast_loop(nodes, arms, root_idx, classify_step_budget(nodes.length))
+    mutable stack: [u64; 64];
+    classify_rational_expr_with_scratch(nodes, arms, root_idx, @mutable stack[..])
 }
 
 // Mirrors Program::numeric_comparison_clause validation.
