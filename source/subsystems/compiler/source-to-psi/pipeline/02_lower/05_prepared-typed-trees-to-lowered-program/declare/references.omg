@@ -502,14 +502,36 @@ machine collect_valid_targets_step(
         true -> CollectLoweredOut { ok: true, count: count, mask: mask },
         false -> {
             let t: SymbolHandleSpec = targets[idx];
-            match t.valid && count < out_keys.length {
-                true -> {
-                    let k: SymbolKey = symbol_key(t);
-                    out_keys[count] = k;
-                    collect_valid_targets_step(targets, idx + 1u64, out_keys, count + 1u64, mask | key_bit(k.arena_index))
-                },
-                false -> collect_valid_targets_step(targets, idx + 1u64, out_keys, count, mask)
+            match !t.valid {
+                true -> collect_valid_targets_step(targets, idx + 1u64, out_keys, count, mask),
+                false ->
+                    match count < out_keys.length {
+                        false -> CollectLoweredOut { ok: false, count: count, mask: mask },
+                        true -> {
+                            let k: SymbolKey = symbol_key(t);
+                            out_keys[count] = k;
+                            collect_valid_targets_step(targets, idx + 1u64, out_keys, count + 1u64, mask | key_bit(k.arena_index))
+                        }
+                    }
             }
+        }
+    }
+}
+
+machine zero_found_slice(
+    found: @mutable [bool],
+    count: u64,
+    idx: u64
+)
+    requires count <= found.length
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx >= count {
+        true -> {},
+        false -> {
+            found[idx] = false;
+            zero_found_slice(found, count, idx + 1u64)
         }
     }
 }
@@ -615,6 +637,58 @@ machine collect_hits_step(
     }
 }
 
+public machine targets_referenced_outside_into(
+    units: @[VisitUnitSpec],
+    refs: @[SymbolHandleSpec],
+    targets: @[SymbolHandleSpec],
+    lowered_keys: @[SymbolKey],
+    lowered_count: u64,
+    lowered_mask: u64,
+    target_keys: @mutable [SymbolKey],
+    found: @mutable [bool],
+    out_hits: @mutable [SymbolKey]
+) -> ScanTargetsResult {
+    match targets.length == 0u64 {
+        true -> ScanTargetsResult { hit_count: 0u64, units_scanned: 0u64 },
+        false -> {
+            let collected: CollectLoweredOut = collect_valid_targets_step(targets, 0u64, target_keys, 0u64, 0u64);
+            match !collected.ok || collected.count == 0u64 {
+                true -> ScanTargetsResult { hit_count: 0u64, units_scanned: 0u64 },
+                false -> {
+                    match collected.count > 1u64 {
+                        true -> {
+                            _ = sort_keys_step(target_keys, collected.count, 1u64);
+                        },
+                        false -> {}
+                    };
+                    let unique_targets: u64 = dedup_keys_step(target_keys, collected.count, 0u64, 0u64);
+                    match unique_targets > found.length {
+                        true -> ScanTargetsResult { hit_count: 0u64, units_scanned: 0u64 },
+                        false -> {
+                            zero_found_slice(found, unique_targets, 0u64);
+                            let units_scanned: u64 = scan_units_step(
+                                units,
+                                refs,
+                                0u64,
+                                lowered_keys,
+                                lowered_count,
+                                lowered_mask,
+                                @target_keys[..],
+                                unique_targets,
+                                collected.mask,
+                                found,
+                                0u64
+                            );
+                            let hit_count: u64 = collect_hits_step(@target_keys[..], @found[..], unique_targets, 0u64, out_hits, 0u64);
+                            ScanTargetsResult { hit_count: hit_count, units_scanned: units_scanned }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 public machine targets_referenced_outside(
     units: @[VisitUnitSpec],
     refs: @[SymbolHandleSpec],
@@ -624,39 +698,7 @@ public machine targets_referenced_outside(
     lowered_mask: u64,
     out_hits: @mutable [SymbolKey]
 ) -> ScanTargetsResult {
-    match targets.length == 0u64 {
-        true -> ScanTargetsResult { hit_count: 0u64, units_scanned: 0u64 },
-        false -> {
-            mutable target_keys: [SymbolKey; 64];
-            let collected: CollectLoweredOut = collect_valid_targets_step(targets, 0u64, @mutable target_keys[..], 0u64, 0u64);
-            match collected.count == 0u64 {
-                true -> ScanTargetsResult { hit_count: 0u64, units_scanned: 0u64 },
-                false -> {
-                    match collected.count > 1u64 {
-                        true -> {
-                            _ = sort_keys_step(@mutable target_keys[..], collected.count, 1u64);
-                        },
-                        false -> {}
-                    };
-                    let unique_targets: u64 = dedup_keys_step(@mutable target_keys[..], collected.count, 0u64, 0u64);
-                    mutable found: [bool; 64];
-                    let units_scanned: u64 = scan_units_step(
-                        units,
-                        refs,
-                        0u64,
-                        lowered_keys,
-                        lowered_count,
-                        lowered_mask,
-                        @target_keys[..],
-                        unique_targets,
-                        collected.mask,
-                        @mutable found[..],
-                        0u64
-                    );
-                    let hit_count: u64 = collect_hits_step(@target_keys[..], @found[..], unique_targets, 0u64, out_hits, 0u64);
-                    ScanTargetsResult { hit_count: hit_count, units_scanned: units_scanned }
-                }
-            }
-        }
-    }
+    mutable target_keys: [SymbolKey; 64];
+    mutable found: [bool; 64];
+    targets_referenced_outside_into(units, refs, targets, lowered_keys, lowered_count, lowered_mask, @mutable target_keys[..], @mutable found[..], out_hits)
 }

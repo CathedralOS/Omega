@@ -124,6 +124,20 @@ public machine declare_key_eq(
     |dref|::key_eq(a, b)
 }
 
+public machine declare_targets_referenced_outside_into(
+    units: @[|dref|::VisitUnitSpec],
+    refs: @[|dref|::SymbolHandleSpec],
+    targets: @[|dref|::SymbolHandleSpec],
+    lowered_keys: @[|dref|::SymbolKey],
+    lowered_count: u64,
+    lowered_mask: u64,
+    target_keys: @mutable [|dref|::SymbolKey],
+    found: @mutable [bool],
+    out_hits: @mutable [|dref|::SymbolKey]
+) -> |dref|::ScanTargetsResult {
+    |dref|::targets_referenced_outside_into(units, refs, targets, lowered_keys, lowered_count, lowered_mask, target_keys, found, out_hits)
+}
+
 public machine declare_new_template_commitment_table(
 ) -> |spec|::TemplateCommitmentTable {
     |spec|::new_template_commitment_table()
