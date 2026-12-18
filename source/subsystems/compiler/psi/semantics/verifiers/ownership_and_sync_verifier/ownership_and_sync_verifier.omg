@@ -10,6 +10,7 @@
 use {psi_semantics_returned_addresses}/returned_addresses.omg;
 use affine_verifier.omg;
 use lock_order_verifier.omg;
+use module_projection.omg as projection;
 use refusals.omg;
 use sync_and_borrows_verifier.omg;
 
@@ -85,4 +86,21 @@ public machine verify_ownership_lock_order_and_sync(
                     }
             }
     }
+}
+
+public machine init_module_ownership_and_sync_bundle(
+    entry_machine_id: u64,
+    machine_count: u64,
+    has_publication: bool,
+    bundle: @mutable OwnershipAndSyncBundle
+) {
+    |projection|::init_module_affine_input(machine_count, has_publication, @mutable bundle.affine);
+    |projection|::init_module_lock_order_input(entry_machine_id, machine_count, has_publication, @mutable bundle.lock_order);
+    |projection|::init_module_sync_and_borrows_input(
+        machine_count,
+        has_publication,
+        @mutable bundle.sync_and_borrows,
+        @mutable bundle.returned_sources,
+        @mutable bundle.returned_catalog
+    );
 }

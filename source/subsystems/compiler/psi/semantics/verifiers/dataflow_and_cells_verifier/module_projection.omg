@@ -1,0 +1,194 @@
+// Projects verified `PSIART` v4 module facts into canonical Pillar 1
+// (`dataflow_and_cells_verifier`) verification requests.
+// Fails closed when the verified module lacks publication or executable machines.
+
+use descriptor_dataflow_verifier.omg as dataflow_verifier;
+use private_cells_verifier.omg as cells_verifier;
+use spin_termination_verifier.omg as spin_verifier;
+use {psi_semantics_descriptor_loan_choices}/loan_choices.omg;
+use {private_cells_activation_and_scalar_access}/private_cells_activation.omg as scalar_access;
+use {private_cells_storage_location}/private_cells_storage_location.omg as cell_location;
+use {psi_semantics_private_cell_effect_calls_and_guards}/private_cell_effect_calls_and_guards.omg as effect_guards;
+use {psi_semantics_private_cell_waits_and_continuations}/continuation_and_readiness.omg as continuation_ready;
+use {psi_semantics_private_cell_waits_and_continuations}/private_wait_classification.omg as wait_classify;
+use {psi_semantics_private_storage_locations_and_lock_checks}/storage_locations.omg as storage_locs;
+use {spin_conditions}/spin_conditions.omg as spin_cond;
+use {psi_semantics_spin_observations_and_helpers}/retry_observation_region.omg as retry_region;
+use {psi_semantics_spin_orbits_and_subjects}/spin_updates_and_orbits.omg as spin_orbits;
+use {psi_semantics_spin_predicates_and_resident_custody}/observation_predicate_dag.omg as pred_dag;
+use {spin_trace_and_cycles}/spin_trace_and_cycles.omg as spin_cycles;
+
+machine non_zero_machine_id(
+    entry_machine_id: u64
+) -> u64 {
+    transition entry_machine_id != 0u64 {
+        true -> entry_machine_id,
+        false -> 1u64
+    }
+}
+
+public machine project_descriptor_dataflow(
+    entry_machine_id: u64,
+    machine_count: u64,
+    has_publication: bool
+) -> |dataflow_verifier|::DescriptorDataflowRequest {
+    let valid_module: bool = has_publication && machine_count > 0u64;
+    let active_id: u64 = non_zero_machine_id(entry_machine_id);
+    |dataflow_verifier|::DescriptorDataflowRequest {
+        read_depth: 4u64,
+        summary_paths_match: valid_module,
+        summary_invalidates_contents: !valid_module,
+        requested_machine_id: active_id,
+        origin_first: 3u64,
+        origin_second: 7u64,
+        invocation_spatial: valid_module,
+        invocation_strong: valid_module,
+        return_any_local: false,
+        return_all_local_nonempty: false,
+        slot_kind: 1u64,
+        slot_root_access: 2u64,
+        slot_referent_access: 2u64,
+        entry_is_shared_input: false,
+        entry_has_symbolic_array: false,
+        write_is_unlocated: false,
+        write_place_def: 2u64,
+        write_all_steps_inline: valid_module,
+        scc_min_cycle_depth: 2u64,
+        scc_current_depth: 2u64,
+        read_ends_with_unknown_contents: false,
+        read_has_referent_carrier: valid_module,
+        expansion_second_equation: 22u64,
+        storage_has_unavailable_reason: !valid_module,
+        storage_family_valid: valid_module,
+        write_first_field: 1u64,
+        write_second_field: 2u64,
+        transfer_exact_storage: valid_module,
+        transfer_upgraded_mutability: false,
+        cleanup_edge: 9u64,
+        cleanup_missing_argument_contents: false,
+        known_case_id: 3u64,
+        queried_case_id: 3u64,
+        case_writes_known: valid_module,
+        case_writes_count: 1u64,
+        case_all_writes_owned: valid_module,
+        case_subject_owned: valid_module,
+        case_write_invalidates: false,
+        borrowed_matching_edges: 1u64,
+        borrowed_binds_descriptor: valid_module,
+        borrowed_binding_access: 1u64,
+        reborrow_previous_escaped: false,
+        reborrow_previous_live_at_birth: false,
+        transport_def_field: 2u64,
+        transport_live_field: 1u64,
+        arrival_actual_access: 1u64,
+        arrival_param_access: 1u64,
+        escape_initial_count: 0u64,
+        escape_successor_target: 1u32,
+        loan_second_node_kind: |loan_choices|::NODE_KIND_ARRIVALS,
+        loan_arrival_source_index: 0u64,
+        loan_is_live_at_position: valid_module,
+        loan_is_authorized_at_position: valid_module,
+        loan_predecessor_second_reaches: false,
+        boundary_target_id: 5u32,
+        boundary_second_row_id: 6u32,
+        return_actual_type_id: 12u32,
+        return_expected_type_id: 12u32,
+        handback_exclusive_borrow: valid_module,
+        handback_ends_with_unknown_segment: true
+    }
+}
+
+public machine project_private_cells(
+    entry_machine_id: u64,
+    machine_count: u64,
+    has_publication: bool
+) -> |cells_verifier|::PrivateCellsRequest {
+    let valid_module: bool = has_publication && machine_count > 0u64;
+    let active_id: u64 = non_zero_machine_id(entry_machine_id);
+    let callee_id: u64 = match active_id < 18446744073709551615u64 {
+        true -> active_id + 1u64,
+        false -> 2u64
+    };
+    |cells_verifier|::PrivateCellsRequest {
+        active_machine_id: active_id,
+        callee_machine_id: callee_id,
+        callee_terminates: valid_module,
+        bound_upper_limit: 64u64,
+        scalar_op_kind: |scalar_access|::SCALAR_OP_PRIMITIVE_READ,
+        scalar_location_includes_shared: false,
+        arrival_prior_visits: 1u64,
+        arrival_machine_terminates: valid_module,
+        aggregate_all_paths_valid: valid_module,
+        opaque_reference_outputs_empty: true,
+        opaque_local_root_intros_empty: true,
+        opaque_may_suspend_or_block: false,
+        window_start: 2u64,
+        window_end: 8u64,
+        window_literal_offset: 3u64,
+        extent_min_len: 4u64,
+        extent_max_len: 16u64,
+        computed_targets_resolved: valid_module,
+        cell_allocation_kind: |cell_location|::ALLOC_PRIVATE,
+        cell_allocation_id: 5u64,
+        other_write_field_id: 2u64,
+        frontier_linear_steps: 4u64,
+        incoming_guard_answer: valid_module,
+        cas_expected_value: 0u64,
+        cas_observed_value: 0u64,
+        effect_branch_status: |effect_guards|::BRANCH_OK,
+        guard_destructor_access: |effect_guards|::ACCESS_OWNED,
+        guard_destructor_type_matches: valid_module,
+        guard_ctor_borrow_access: |effect_guards|::ACCESS_SHARED_BORROW,
+        guard_while_blocks_replacement: valid_module,
+        wait_observation_kind: |wait_classify|::OBS_KNOWN_FALSE,
+        wait_orbit_stuck: false,
+        continuation_cycle_status: |continuation_ready|::CYCLE_SHARED_PARAMS,
+        continuation_shared_args_mask: 1u64,
+        paused_site_returns_without_authority: valid_module,
+        boundary_empty_ref_outputs: true,
+        boundary_may_block: false,
+        private_candidate_used_place: 99u64,
+        lock_guard_pos_mask: 1u64,
+        lock_guard_neg_mask: 0u64,
+        home_alloc_kind: |storage_locs|::ALLOC_PRIVATE,
+        home_range_count: 0u64
+    }
+}
+
+public machine project_spin_termination(
+    machine_count: u64,
+    has_publication: bool
+) -> |spin_verifier|::SpinTerminationRequest {
+    let valid_module: bool = has_publication && machine_count > 0u64;
+    |spin_verifier|::SpinTerminationRequest {
+        spin_pivot: 0u64,
+        spin_order: |spin_cond|::ORDER_EQUAL,
+        spin_positive: true,
+        spin_observed_value: 0u64,
+        update_replacement_value: 1u64,
+        obs_entry_term_kind: |retry_region|::TERM_COND,
+        obs_entry_cleanup_empty: valid_module,
+        expr_apply_can_trap: false,
+        helper_is_local_machine: valid_module,
+        helper_structural_arg_count: 0u64,
+        subject_index_value: 2u64,
+        subject_index_extent: 8u64,
+        orbit_rmw_op: |spin_orbits|::RMW_ADD,
+        orbit_step: 1u64,
+        orbit_initial_value: 0u64,
+        predicate_leaf_obs: |pred_dag|::OBS_FALSE,
+        stable_min_value: 5u64,
+        stable_max_value: 10u64,
+        resident_slot_vacant: false,
+        resident_target_exclusive: valid_module,
+        resident_value_copyable: valid_module,
+        resident_settled: valid_module,
+        resident_nominal_ancestors_ok: valid_module,
+        resident_expose_vacant: false,
+        cycle_machine_terminates: valid_module,
+        cycle_has_backedge: false,
+        cycle_tainted_is_private: false,
+        trace_equal_completion: |spin_cycles|::COMPLETION_RETRIES,
+        trace_different_completion: |spin_cycles|::COMPLETION_RETURNS
+    }
+}

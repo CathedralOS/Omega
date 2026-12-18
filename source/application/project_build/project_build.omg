@@ -4062,7 +4062,22 @@ public machine plan_target(
                     );
                     transition {
                         !ready -> false,
-                        plan_request.check_only -> true,
+                        plan_request.check_only -> {
+                            transition request.verify && project.bound.machine_id != 0 {
+                                true ->
+                                    match |executable|::verify_checked_bound_application(
+                                            @project.bound.checked,
+                                            project.bound.slot,
+                                            |bound|::name(@project.bound),
+                                            project.bound.machine_id,
+                                            @mutable project.emission
+                                        ) {
+                                        true -> true,
+                                        false -> failure("omega: Psi semantic verification failed")
+                                    },
+                                false -> true
+                            }
+                        },
                         _ -> {
                             let bound_slot: |targets|::EntrySlotInfo = project.bound.slot;
                             blocks? emit_source(project, directory, bound_slot, request.mode in |compile|::ProjectBuildModeKind::EmitPsi)
@@ -4077,6 +4092,8 @@ public machine plan_target(
             transition {
                 check_error.length != 0 -> report_check_failure(project.source_check, manifest_path, "", @project.workspace, check_error),
                 slot.exists && !|executable|::check_default_application(@project.workspace, slot) -> failure("omega: unsupported program entry contract"),
+                slot.exists && request.verify && !|executable|::verify_checked_default_application(@project.workspace, slot, @mutable project.emission) ->
+                    failure("omega: Psi semantic verification failed"),
                 _ -> true
             }
         },

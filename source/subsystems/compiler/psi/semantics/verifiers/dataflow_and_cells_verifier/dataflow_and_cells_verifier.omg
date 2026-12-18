@@ -7,6 +7,7 @@
 use descriptor_dataflow_verifier.omg as dataflow_verifier;
 use private_cells_verifier.omg as cells_verifier;
 use spin_termination_verifier.omg as spin_verifier;
+use module_projection.omg as projection;
 
 public const VERIFIER_STAGE_NONE: u8 = 0u8;
 public const VERIFIER_STAGE_DESCRIPTOR_DATAFLOW: u8 = 1u8;
@@ -108,5 +109,17 @@ public machine verify_dataflow_private_cells_and_spin(
                 }
             }
         }
+    }
+}
+
+public machine module_dataflow_cells_spin_request(
+    entry_machine_id: u64,
+    machine_count: u64,
+    has_publication: bool
+) -> DataflowCellsSpinRequest {
+    DataflowCellsSpinRequest {
+        dataflow: |projection|::project_descriptor_dataflow(entry_machine_id, machine_count, has_publication),
+        private_cells: |projection|::project_private_cells(entry_machine_id, machine_count, has_publication),
+        spin: |projection|::project_spin_termination(machine_count, has_publication)
     }
 }

@@ -59,6 +59,7 @@ public domain RunScratch::RunMemory;
 public data RunScratch {
     artifact_bytes: [u8; 8388608];
     runtime: |activation|::InterpreterWorkspace;
+    verify_scratch: |executable|::SavedVerifyScratch;
 }
 
 machine present_execution_exit(
@@ -381,23 +382,36 @@ machine run_in_scratch(
                                                     transition target == |targets|::PROFILE_NONE {
                                                         true -> |run_policy|::compile_failure_exit_status(true, false),
                                                         false -> {
-                                                            scratch.runtime.vm.cpu_observations = cpu_observations(
-                                                                target,
-                                                                saved_route in |run_policy|::SavedProgramRoute::Contained
-                                                            );
-                                                            let event: |engine|::RunEvent = |engine|::execute_artifact(
-                                                                @scratch.artifact_bytes[..length],
-                                                                limits,
-                                                                @hex[..manifest_len],
-                                                                |targets|::profile_target_name(target),
-                                                                budget,
-                                                                @mutable scratch.runtime.identities[..],
-                                                                @mutable scratch.runtime.dec_scratch[..],
-                                                                @mutable scratch.runtime.metadata,
-                                                                @mutable scratch.runtime.tables,
-                                                                @mutable scratch.runtime.vm
-                                                            );
-                                                            blocks? present(event, target, options.outputs_arg_index)
+                                                            let contained_run: bool = saved_route in |run_policy|::SavedProgramRoute::Contained;
+                                                            match |executable|::verify_saved_for_execution(
+                                                                    @scratch.artifact_bytes[..length],
+                                                                    limits,
+                                                                    target,
+                                                                    contained_run,
+                                                                    @mutable scratch.runtime.identities[..],
+                                                                    @mutable scratch.verify_scratch
+                                                                ) {
+                                                                |executable|::SavedExecutionCheck::MissingTargetEntry ->
+                                                                    execution_result(|engine|::RunEvent::NoTargetEntry, target),
+                                                                |executable|::SavedExecutionCheck::Refused ->
+                                                                    execution_result(|engine|::RunEvent::InvalidArtifact, target),
+                                                                |executable|::SavedExecutionCheck::Admitted -> {
+                                                                    scratch.runtime.vm.cpu_observations = cpu_observations(target, contained_run);
+                                                                    let event: |engine|::RunEvent = |engine|::execute_artifact(
+                                                                        @scratch.artifact_bytes[..length],
+                                                                        limits,
+                                                                        @hex[..manifest_len],
+                                                                        |targets|::profile_target_name(target),
+                                                                        budget,
+                                                                        @mutable scratch.runtime.identities[..],
+                                                                        @mutable scratch.runtime.dec_scratch[..],
+                                                                        @mutable scratch.runtime.metadata,
+                                                                        @mutable scratch.runtime.tables,
+                                                                        @mutable scratch.runtime.vm
+                                                                    );
+                                                                    blocks? present(event, target, options.outputs_arg_index)
+                                                                }
+                                                            }
                                                         }
                                                     }
                                                 }
