@@ -156,3 +156,222 @@ public machine test_cycle_and_owner_mismatch_refusals()
     );
     assert_true(r_trunc_off.code == |cs|::ERR_MISSING_DEPENDENCY);
 }
+
+machine init_sorted_dag(
+    pub_req: @mutable [u64],
+    pub_own: @mutable [u64],
+    dep_off: @mutable [u64],
+    dep_tgt: @mutable [u64],
+    count: u64,
+    idx: u64
+) -> u64
+    requires count <= pub_req.length
+    requires count <= pub_own.length
+    requires count < dep_off.length
+    requires count <= dep_tgt.length
+    requires count <= 1000000u64
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx < count {
+        false -> {
+            dep_off[count] = count;
+            count
+        },
+        true -> {
+            // Strictly ascending keys: 100, 200, ..., count * 100.
+            // Node i > 0 depends on node i - 1 (leaf 0 has no deps; its dep slot is empty).
+            let key: u64 = (idx + 1u64) * 100u64;
+            pub_req[idx] = key;
+            pub_own[idx] = key;
+            match idx == 0u64 {
+                true -> {
+                    dep_off[0u64] = 0u64;
+                    dep_tgt[0u64] = 0u64;
+                    init_sorted_dag(pub_req, pub_own, dep_off, dep_tgt, count, 1u64)
+                },
+                false -> {
+                    dep_off[idx] = idx - 1u64;
+                    dep_tgt[idx - 1u64] = idx * 100u64;
+                    init_sorted_dag(pub_req, pub_own, dep_off, dep_tgt, count, idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine fill_u8_slice(
+    buf: @mutable [u8],
+    val: u8,
+    idx: u64
+) -> u64
+    requires idx <= buf.length
+    terminates by buf.length - idx
+{
+    match idx < buf.length {
+        false -> buf.length,
+        true -> {
+            buf[idx] = val;
+            fill_u8_slice(buf, val, idx + 1u64)
+        }
+    }
+}
+
+machine verify_sorted_keys_ascending(
+    keys: @[u64],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= keys.length
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx < count {
+        false -> true,
+        true -> {
+            let ok: bool = match idx > 0u64 {
+                true -> keys[idx - 1u64] < keys[idx],
+                false -> true
+            };
+            match ok {
+                true -> verify_sorted_keys_ascending(keys, count, idx + 1u64),
+                false -> false
+            }
+        }
+    }
+}
+
+public machine test_verify_suppliers_sorted_and_heapsort()
+    satisfies ComponentSuppliersTests::run
+    crashes? Trap
+{
+    // 32-node chain where root 3200 finishes last and leaf 100 finishes first;
+    // also add a second root 1600 to test shared diamond reuse and heapsort ordering.
+    mutable pub_req: [u64; 32];
+    mutable pub_own: [u64; 32];
+    mutable dep_off: [u64; 33];
+    mutable dep_tgt: [u64; 32];
+    let _: u64 = init_sorted_dag(@mutable pub_req[..], @mutable pub_own[..], @mutable dep_off[..], @mutable dep_tgt[..], 32u64, 0u64);
+    // Fix final offset: 31 edges total (indices 0..31).
+    dep_off[32u64] = 31u64;
+
+    let roots: [u64; 2] = [3200u64, 1600u64];
+    mutable stack_kind: [u8; 96];
+    mutable stack_pkg: [u64; 96];
+    mutable stack_pub: [u64; 96];
+    // Pre-dirty node_state with STATE_OPEN to verify scratch reuse clears stale marks.
+    mutable node_state: [u8; 32];
+    let _: u64 = fill_u8_slice(@mutable node_state[..], |cs|::STATE_OPEN, 0u64);
+    mutable verified_keys: [u64; 32];
+    mutable verified_entries: [|cs|::SupplierEntry; 32];
+
+    let res: |cs|::VerifySuppliersResult = |cs|::verify_suppliers_sorted(
+        @roots[..],
+        @pub_req[..],
+        @pub_own[..],
+        @dep_off[..],
+        @dep_tgt[..],
+        @mutable stack_kind[..],
+        @mutable stack_pkg[..],
+        @mutable stack_pub[..],
+        @mutable node_state[..],
+        @mutable verified_keys[..],
+        @mutable verified_entries[..]
+    );
+    assert_true(res.code == |cs|::OK);
+    assert_true(res.verified_len == 32u64);
+    assert_true(verify_sorted_keys_ascending(@verified_keys[..], 32u64, 0u64));
+    assert_true(verified_keys[0u64] == 100u64);
+    assert_true(verified_keys[31u64] == 3200u64);
+
+    // Leaf 100 verified strictly before root 3200; lookup agrees.
+    let l100: |cs|::LookupResult = |cs|::supplier_lookup(@verified_keys[..], @verified_entries[..], 32u64, 100u64);
+    let l3200: |cs|::LookupResult = |cs|::supplier_lookup(@verified_keys[..], @verified_entries[..], 32u64, 3200u64);
+    assert_true(l100.found && l3200.found);
+    assert_true(l100.entry.verified_seq < l3200.entry.verified_seq);
+
+    // Unsorted finish order diamond: 10 -> [40, 30], 20 -> [10], 30 -> [40], 40 -> []
+    // finishes 40, 30, 10, 20 so heapsort must reorder verified_entries to [10, 20, 30, 40].
+    let d_req: [u64; 4] = [10u64, 20u64, 30u64, 40u64];
+    let d_own: [u64; 4] = [10u64, 20u64, 30u64, 40u64];
+    let d_off: [u64; 5] = [0u64, 2u64, 3u64, 4u64, 4u64];
+    let d_tgt: [u64; 4] = [40u64, 30u64, 10u64, 40u64];
+    let d_roots: [u64; 1] = [20u64];
+    let d_res: |cs|::VerifySuppliersResult = |cs|::verify_suppliers_sorted(
+        @d_roots[..],
+        @d_req[..],
+        @d_own[..],
+        @d_off[..],
+        @d_tgt[..],
+        @mutable stack_kind[..],
+        @mutable stack_pkg[..],
+        @mutable stack_pub[..],
+        @mutable node_state[..],
+        @mutable verified_keys[..],
+        @mutable verified_entries[..]
+    );
+    assert_true(d_res.code == |cs|::OK && d_res.verified_len == 4u64);
+    assert_true(verified_keys[0u64] == 10u64 && verified_keys[1u64] == 20u64 && verified_keys[2u64] == 30u64 && verified_keys[3u64] == 40u64);
+    let dl40: |cs|::LookupResult = |cs|::supplier_lookup(@verified_keys[..], @verified_entries[..], 4u64, 40u64);
+    let dl20: |cs|::LookupResult = |cs|::supplier_lookup(@verified_keys[..], @verified_entries[..], 4u64, 20u64);
+    assert_true(dl40.found && dl20.found && dl40.entry.verified_seq < dl20.entry.verified_seq);
+
+    // Negative twin 1: unsorted pub_requested_keys fails closed with ERR_UNSORTED_PUBLICATIONS.
+    let unsort_req: [u64; 2] = [200u64, 100u64];
+    let unsort_own: [u64; 2] = [200u64, 100u64];
+    let unsort_off: [u64; 3] = [0u64, 0u64, 0u64];
+    let empty_tgt: [u64; 0] = [];
+    let unsort_roots: [u64; 1] = [100u64];
+    let r_unsort: |cs|::VerifySuppliersResult = |cs|::verify_suppliers_sorted(
+        @unsort_roots[..],
+        @unsort_req[..],
+        @unsort_own[..],
+        @unsort_off[..],
+        @empty_tgt[..],
+        @mutable stack_kind[..],
+        @mutable stack_pkg[..],
+        @mutable stack_pub[..],
+        @mutable node_state[..],
+        @mutable verified_keys[..],
+        @mutable verified_entries[..]
+    );
+    assert_true(r_unsort.code == |cs|::ERR_UNSORTED_PUBLICATIONS);
+
+    // Negative twin 2: cycle 10 -> 20 -> 10 refused with ERR_CYCLIC_SUPPLIER_SELECTION.
+    let cyc_req: [u64; 2] = [10u64, 20u64];
+    let cyc_own: [u64; 2] = [10u64, 20u64];
+    let cyc_off: [u64; 3] = [0u64, 1u64, 2u64];
+    let cyc_tgt: [u64; 2] = [20u64, 10u64];
+    let cyc_root: [u64; 1] = [10u64];
+    let r_cyc: |cs|::VerifySuppliersResult = |cs|::verify_suppliers_sorted(
+        @cyc_root[..],
+        @cyc_req[..],
+        @cyc_own[..],
+        @cyc_off[..],
+        @cyc_tgt[..],
+        @mutable stack_kind[..],
+        @mutable stack_pkg[..],
+        @mutable stack_pub[..],
+        @mutable node_state[..],
+        @mutable verified_keys[..],
+        @mutable verified_entries[..]
+    );
+    assert_true(r_cyc.code == |cs|::ERR_CYCLIC_SUPPLIER_SELECTION);
+
+    // Negative twin 3: undersized node_state fails closed with ERR_CAPACITY_EXCEEDED.
+    mutable tiny_state: [u8; 4];
+    let r_cap: |cs|::VerifySuppliersResult = |cs|::verify_suppliers_sorted(
+        @roots[..],
+        @pub_req[..],
+        @pub_own[..],
+        @dep_off[..],
+        @dep_tgt[..],
+        @mutable stack_kind[..],
+        @mutable stack_pkg[..],
+        @mutable stack_pub[..],
+        @mutable tiny_state[..],
+        @mutable verified_keys[..],
+        @mutable verified_entries[..]
+    );
+    assert_true(r_cap.code == |cs|::ERR_CAPACITY_EXCEEDED);
+}
