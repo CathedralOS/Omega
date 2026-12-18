@@ -937,7 +937,6 @@ fn domain_shape(
         || !definition.index_arguments.is_empty()
         || definition.alias.is_some()
         || definition.cleanup_selection.is_some()
-        || definition.access_policy.is_some()
         || !definition.target_type.is_valid()
         || matches!(
             ast.type_references.type_reference(definition.target_type),
@@ -964,6 +963,8 @@ fn domain_shape(
             identity.path
         )));
     }
+    let (issuance, access_plan) =
+        super::domains::issuance_and_access(declarations, files, &identity.path, definition)?;
     Ok(PackagePolicyDomainShape {
         identity,
         type_parameters: Vec::new(),
@@ -974,8 +975,8 @@ fn domain_shape(
         requirements: PackageReviewDomainRequirements::Inherited(Vec::new()),
         classification: definition.classification,
         semantic_roles: Vec::new(),
-        issuance: None,
-        access_plan: None,
+        issuance,
+        access_plan,
         uses: Vec::new(),
     })
 }

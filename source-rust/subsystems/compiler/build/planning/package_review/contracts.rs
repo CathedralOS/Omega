@@ -320,7 +320,7 @@ fn has_unconditional_route(
         if route.alternatives.as_slice() == [terminal_psi::CrashRouteGuard::Truth])
 }
 
-impl Scope<'_> {
+impl<'a> Scope<'a> {
     fn fact(
         &self,
         declarations: &PackageDeclarations,
@@ -708,6 +708,22 @@ impl Scope<'_> {
     /// carries its contract and effects. Every other call target, any
     /// static or evidence argument, and a private callee named by a public
     /// contract remain incomplete.
+    fn files(&self) -> &'a SourceMap {
+        match self {
+            Scope::Data(_, _, _, files)
+            | Scope::Domain(_, files)
+            | Scope::Callable(_, _, files, _) => files,
+        }
+    }
+
+    fn public_owner(&self) -> Option<&'a str> {
+        match self {
+            Scope::Data(identity, _, _, _) => Some(identity.path.as_str()),
+            Scope::Domain(..) => None,
+            Scope::Callable(_, _, _, public_owner) => *public_owner,
+        }
+    }
+
     fn machine_predicate_call(
         &self,
         declarations: &PackageDeclarations,
@@ -716,10 +732,62 @@ impl Scope<'_> {
         handle: ExpressionHandle,
         call: &syntax_trees::expression::TableCallExpression,
     ) -> Result<Expression, Vec<Diagnostic>> {
-        use review_evidence::record::PackageReviewContractCallTarget;
+        let (expr, carrier) =
+            self.machine_value_call(declarations, files, public_contract, handle, call, 0)?;
+        if carrier != OperandType::Boolean {
+            return Err(unavailable("a boolean predicate"));
+        }
+        Ok(expr)
+    }
+
+    fn machine_value_call(
+        &self,
+        declarations: &PackageDeclarations,
+        files: &SourceMap,
+        public_contract: bool,
+        handle: ExpressionHandle,
+        call: &syntax_trees::expression::TableCallExpression,
+        depth: usize,
+    ) -> Result<(Expression, OperandType), Vec<Diagnostic>> {
+        use language_core::data_layout_queries::DataLayoutQueryKind;
+        use review_evidence::record::{
+            PackageReviewContractCallTarget, PackageReviewLayoutQueryKind,
+        };
+
+        if depth > 16 {
+            return Err(unavailable("the checked named target of a contract call"));
+        }
         let syntax = &declarations.syntax;
         let ast = &syntax.ast;
         let incomplete = || unavailable("the checked named target of a contract call");
+
+        if let Some(query) = declarations.data_layout_query(handle) {
+            if call.receiver.is_valid()
+                || !call.lifetime_arguments.is_empty()
+                || !call.evidence_arguments.is_empty()
+                || !ast
+                    .expressions
+                    .expression_handles(call.arguments)
+                    .is_empty()
+            {
+                return Err(incomplete());
+            }
+            let operand = super::extent::layout_query_operand(
+                declarations,
+                files,
+                self.public_owner(),
+                call,
+            )?;
+            let kind = match query {
+                DataLayoutQueryKind::Size => PackageReviewLayoutQueryKind::Size,
+                DataLayoutQueryKind::Alignment => PackageReviewLayoutQueryKind::Alignment,
+            };
+            return Ok((
+                Expression::LayoutQuery { kind, operand },
+                OperandType::Integer(LandedIntegerType::U64),
+            ));
+        }
+
         if call.receiver.is_valid()
             || !call.lifetime_arguments.is_empty()
             || !call.machine_arguments.is_empty()
@@ -759,8 +827,7 @@ impl Scope<'_> {
             .file_at(callee.name.source_span())
             .filter(|file| {
                 files.source_is_selected(file.source_id)
-                    && !file.origin.is_toolchain()
-                    && file.package_identity.is_some()
+                    && (file.origin.is_toolchain() || file.package_identity.is_some())
             })
             .ok_or_else(incomplete)?;
         let state = ast
@@ -769,11 +836,10 @@ impl Scope<'_> {
             .first()
             .map(|&state| ast.items.state(state))
             .ok_or_else(incomplete)?;
-        if !state.return_type.is_valid()
-            || comparison_scalar(declarations, state.return_type)? != OperandType::Boolean
-        {
-            return Err(unavailable("a boolean predicate"));
+        if !state.return_type.is_valid() {
+            return Err(incomplete());
         }
+        let return_carrier = comparison_scalar(declarations, state.return_type)?;
         let parameters = ast.items.state_parameters(state.parameters);
         let actual = ast.expressions.expression_handles(call.arguments);
         if actual.len() != parameters.len() {
@@ -785,12 +851,22 @@ impl Scope<'_> {
             if parameter.is_const || parameter.is_mutable {
                 return Err(incomplete());
             }
-            let expected = comparison_scalar(declarations, parameter.type_reference)?;
-            let (value, carrier) = self.operand(declarations, argument)?;
-            if !carrier.compatible(expected) {
-                return Err(unavailable("a predicate whose clause operand types differ"));
+            if let Ok(expected) = comparison_scalar(declarations, parameter.type_reference) {
+                let (value, carrier) =
+                    self.arithmetic_operand(declarations, argument, depth + 1)?;
+                if !carrier.compatible(expected) {
+                    return Err(unavailable("a predicate whose clause operand types differ"));
+                }
+                arguments.push(value);
+            } else {
+                let value = self.non_scalar_argument(
+                    declarations,
+                    files,
+                    argument,
+                    parameter.type_reference,
+                )?;
+                arguments.push(value);
             }
-            arguments.push(value);
         }
         let path = format!(
             "{}::{}",
@@ -802,13 +878,213 @@ impl Scope<'_> {
             &path,
             files.toolchain_source_identities().map_err(unavailable)?,
         )?;
-        Ok(Expression::Call {
-            receiver: None,
-            target: PackageReviewContractCallTarget::Nominal(identity),
-            static_arguments: Vec::new(),
-            evidence_arguments: Vec::new(),
-            arguments,
-        })
+        Ok((
+            Expression::Call {
+                receiver: None,
+                target: PackageReviewContractCallTarget::Nominal(identity),
+                static_arguments: Vec::new(),
+                evidence_arguments: Vec::new(),
+                arguments,
+            },
+            return_carrier,
+        ))
+    }
+
+    fn non_scalar_argument(
+        &self,
+        declarations: &PackageDeclarations,
+        files: &SourceMap,
+        handle: ExpressionHandle,
+        expected_type: TypeReferenceHandle,
+    ) -> Result<Expression, Vec<Diagnostic>> {
+        use language_core::ReferenceAccess;
+        use review_evidence::record::PackageReviewReferenceAccess;
+
+        let ast = &declarations.syntax.ast;
+        let expected_canonical = super::callables::declared_type(
+            declarations,
+            files,
+            expected_type,
+            self.public_owner(),
+        )?;
+        if let ExpressionNode::Borrow(borrow) = ast.expressions.expression(handle) {
+            if borrow.access != ReferenceAccess::Shared {
+                return Err(unavailable("a checked predicate operand"));
+            }
+            let TypeReferenceNode::Reference {
+                access: ReferenceAccess::Shared,
+                referee,
+                ..
+            } = ast.type_references.type_reference(expected_type)
+            else {
+                return Err(unavailable("a predicate whose clause operand types differ"));
+            };
+            let (target_expr, target_ref) = self.place_expression(declarations, borrow.target)?;
+            let actual_target = super::callables::declared_type(
+                declarations,
+                files,
+                target_ref,
+                self.public_owner(),
+            )?;
+            let expected_target = super::callables::declared_type(
+                declarations,
+                files,
+                *referee,
+                self.public_owner(),
+            )?;
+            if actual_target != expected_target {
+                return Err(unavailable("a predicate whose clause operand types differ"));
+            }
+            return Ok(Expression::Reference {
+                access: PackageReviewReferenceAccess::Shared,
+                target: Box::new(target_expr),
+            });
+        }
+        let (expr, actual_ref) = self.place_expression(declarations, handle)?;
+        let actual_canonical =
+            super::callables::declared_type(declarations, files, actual_ref, self.public_owner())?;
+        if actual_canonical != expected_canonical {
+            return Err(unavailable("a predicate whose clause operand types differ"));
+        }
+        Ok(expr)
+    }
+
+    fn place_expression(
+        &self,
+        declarations: &PackageDeclarations,
+        handle: ExpressionHandle,
+    ) -> Result<(Expression, TypeReferenceHandle), Vec<Diagnostic>> {
+        let syntax = &declarations.syntax;
+        let ast = &syntax.ast;
+        let name = |expression| {
+            if let ExpressionNode::Name {
+                members,
+                application: None,
+            } = ast.expressions.expression(expression)
+                && let [name] = ast.expressions.identifier_path_members(*members)
+            {
+                Some(name.as_str(ast))
+            } else {
+                None
+            }
+        };
+        let mut root = handle;
+        let mut fields = Vec::new();
+        while let ExpressionNode::Member(field) = ast.expressions.expression(root) {
+            if fields.len() >= 64
+                || field.qualifier.is_some()
+                || field.position.is_some()
+                || field.case_variant.is_some()
+            {
+                return Err(unavailable("a direct field path in a comparison"));
+            }
+            fields.push(field.member.as_str(ast));
+            root = field.receiver;
+        }
+        let receiver = name(root).ok_or_else(|| unavailable("a checked predicate operand"))?;
+        match self {
+            Scope::Data(identity, data, _, files) => {
+                let first_field = if receiver == "self" {
+                    fields
+                        .pop()
+                        .ok_or_else(|| unavailable("the invariant receiver"))?
+                } else {
+                    receiver
+                };
+                let mut matching = ast
+                    .items
+                    .data_members(data.members)
+                    .iter()
+                    .flat_map(|declaration| {
+                        let (case, members) = match declaration {
+                            DataMember::Field(field) => (None, std::slice::from_ref(field)),
+                            DataMember::Variant(variant) => (
+                                Some(variant.name.as_str(ast)),
+                                ast.items.data_payload_fields(variant.payload),
+                            ),
+                            DataMember::Retired(_) => (None, &[][..]),
+                        };
+                        members.iter().map(move |field| (case, field))
+                    })
+                    .filter(|(_, field)| field.name.as_str(ast) == first_field);
+                let (Some((case, field)), None) = (matching.next(), matching.next()) else {
+                    return Err(unavailable("the invariant field on its exact owner"));
+                };
+                let case_variant = case.map(|name| {
+                    let mut variant = (*identity).clone();
+                    variant.path.push_str("::");
+                    variant.path.push_str(name);
+                    variant
+                });
+                let mut member = case_variant.as_ref().unwrap_or(identity).clone();
+                member.path.push_str("::");
+                member.path.push_str(first_field);
+                let mut current = Expression::Member {
+                    receiver: Box::new(Expression::DomainSubject),
+                    member,
+                    case_variant,
+                };
+                let mut reference = field.type_reference;
+                while let Some(next_field) = fields.pop() {
+                    let (field_identity, child) =
+                        comparison_field(declarations, files, reference, next_field)?;
+                    current = Expression::Member {
+                        receiver: Box::new(current),
+                        member: field_identity,
+                        case_variant: None,
+                    };
+                    reference = child;
+                }
+                Ok((current, reference))
+            }
+            Scope::Domain(domain, files) => {
+                if receiver != "self" {
+                    return Err(unavailable("the domain predicate receiver"));
+                }
+                let mut current = Expression::DomainSubject;
+                let mut reference = domain.target_type;
+                while let Some(next_field) = fields.pop() {
+                    let (field_identity, child) =
+                        comparison_field(declarations, files, reference, next_field)?;
+                    current = Expression::Member {
+                        receiver: Box::new(current),
+                        member: field_identity,
+                        case_variant: None,
+                    };
+                    reference = child;
+                }
+                Ok((current, reference))
+            }
+            Scope::Callable(state, kind, files, _) => {
+                let (mut current, mut reference) =
+                    comparison_binding(declarations, state, *kind, receiver)?;
+                while let Some(next_field) = fields.pop() {
+                    if syntax.type_reference_type(reference).is_none() {
+                        return Err(unavailable("a checked field receiver"));
+                    }
+                    let owner = match ast.type_references.type_reference(reference) {
+                        TypeReferenceNode::Reference {
+                            referee, access, ..
+                        } => {
+                            if *access == language_core::ReferenceAccess::WriteOnly {
+                                return Err(unavailable("a readable field receiver"));
+                            }
+                            *referee
+                        }
+                        _ => reference,
+                    };
+                    let (field_identity, child) =
+                        comparison_field(declarations, files, owner, next_field)?;
+                    current = Expression::Member {
+                        receiver: Box::new(current),
+                        member: field_identity,
+                        case_variant: None,
+                    };
+                    reference = child;
+                }
+                Ok((current, reference))
+            }
+        }
     }
 
     fn arithmetic_operand(
@@ -927,12 +1203,127 @@ impl Scope<'_> {
                 None
             }
         };
-        if let ExpressionNode::Cast(cast) = ast.expressions.expression(handle)
-            && let Scope::Callable(state, kind, files, _) = self
-            && let Some(subject) = name(cast.value)
-        {
-            let (value, reference) = comparison_binding(declarations, state, *kind, subject)?;
-            return domain_removal(declarations, files, handle, cast, value, reference);
+        if let ExpressionNode::Call(call) = ast.expressions.expression(handle) {
+            return self.machine_value_call(
+                declarations,
+                self.files(),
+                self.public_owner().is_some(),
+                handle,
+                call,
+                0,
+            );
+        }
+        if let ExpressionNode::Indexed(indexed) = ast.expressions.expression(handle) {
+            if syntax
+                .resolved
+                .call_route_for_expression(&syntax.dense_index, handle)
+                .is_some()
+            {
+                return Err(unavailable("a checked predicate operand"));
+            }
+            let (collection_expr, mut collection_ref) =
+                self.place_expression(declarations, indexed.collection)?;
+            loop {
+                match ast.type_references.type_reference(collection_ref) {
+                    TypeReferenceNode::Reference {
+                        referee, access, ..
+                    } => {
+                        if *access == language_core::ReferenceAccess::WriteOnly {
+                            return Err(unavailable("a readable field receiver"));
+                        }
+                        collection_ref = *referee;
+                    }
+                    TypeReferenceNode::Constrained { base_type, .. } => {
+                        collection_ref = *base_type;
+                    }
+                    _ => break,
+                }
+            }
+            let element_type = match ast.type_references.type_reference(collection_ref) {
+                TypeReferenceNode::FixedArray { element_type, .. }
+                | TypeReferenceNode::Slice { element_type } => *element_type,
+                _ => return Err(unavailable("a checked predicate operand")),
+            };
+            let element_carrier = comparison_scalar(declarations, element_type)?;
+            let (index_expr, index_carrier) =
+                self.arithmetic_operand(declarations, indexed.index, 0)?;
+            if !matches!(
+                index_carrier,
+                OperandType::Integer(_) | OperandType::Literal(_)
+            ) {
+                return Err(unavailable("a checked predicate operand"));
+            }
+            return Ok((
+                Expression::Indexed {
+                    meaning: PackageReviewContractOperatorMeaning::Builtin,
+                    collection: Box::new(collection_expr),
+                    index: Box::new(index_expr),
+                },
+                element_carrier,
+            ));
+        }
+        if let ExpressionNode::Cast(cast) = ast.expressions.expression(handle) {
+            use language_core::cast_form::{CastEntryKind, CastForm};
+            if matches!(cast.form, CastForm::Entry(entry) if entry.kind == CastEntryKind::Remove)
+                && let Scope::Callable(state, kind, files, _) = self
+                && let Some(subject) = name(cast.value)
+            {
+                let (value, reference) = comparison_binding(declarations, state, *kind, subject)?;
+                return domain_removal(declarations, files, handle, cast, value, reference);
+            }
+            if cast.form == CastForm::Value
+                && cast.semantic_domain.is_empty()
+                && cast.semantic_domain_arguments.is_empty()
+                && cast.target_type.is_valid()
+            {
+                use review_evidence::record::{
+                    PackageReviewArithmeticDomain, PackageReviewCastForm, PackageReviewTypeIdentity,
+                };
+                let (value_expr, value_carrier) =
+                    self.arithmetic_operand(declarations, cast.value, 0)?;
+                let target_carrier = comparison_scalar(declarations, cast.target_type)?;
+                let is_numeric = |carrier: OperandType| {
+                    matches!(
+                        carrier,
+                        OperandType::Integer(_) | OperandType::Literal(_) | OperandType::Float(_)
+                    )
+                };
+                if !is_numeric(value_carrier) || !is_numeric(target_carrier) {
+                    return Err(unavailable("a checked predicate operand"));
+                }
+                let canonical = super::callables::declared_type(
+                    declarations,
+                    self.files(),
+                    cast.target_type,
+                    self.public_owner(),
+                )?;
+                let arithmetic_domain = match cast.domain {
+                    numerics::arithmetic::ArithmeticDomain::Exact => {
+                        PackageReviewArithmeticDomain::Exact
+                    }
+                    numerics::arithmetic::ArithmeticDomain::Wrapping => {
+                        PackageReviewArithmeticDomain::Wrapping
+                    }
+                    numerics::arithmetic::ArithmeticDomain::Saturating => {
+                        PackageReviewArithmeticDomain::Saturating
+                    }
+                    numerics::arithmetic::ArithmeticDomain::Trapping => {
+                        PackageReviewArithmeticDomain::Trapping
+                    }
+                };
+                return Ok((
+                    Expression::Cast {
+                        value: Box::new(value_expr),
+                        target: PackageReviewTypeIdentity { canonical },
+                        arithmetic_domain,
+                        semantic_domain: None,
+                        semantic_domain_arguments: Vec::new(),
+                        form: PackageReviewCastForm::Value,
+                    },
+                    target_carrier,
+                ));
+            }
+            return Err(unavailable("a checked predicate operand"));
         }
         // Keep the dereference in the review expression. A parameter's
         // reference identity and its current scalar contents are distinct.

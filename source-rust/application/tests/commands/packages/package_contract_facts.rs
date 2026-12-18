@@ -552,3 +552,82 @@ fn review_retains_guarded_and_private_must_crash_ceilings_and_rejects_public_mus
         false,
     );
 }
+
+#[test]
+fn review_retains_public_domain_issuance_and_access_policy() {
+    // Positive twin: IssuedBy with a checked issuer machine.
+    review_signature(
+        "use {omega}/language/core/memory/layout.omg as layout;
+         use {omega}/language/core/types/reflect.omg as reflect;
+         public data Cell { value: u64; }
+         public domain Cell::Issued access |layout|::IssuedBy<|reflect|::callable(mint)>;
+         public machine mint(value: u64) -> Cell ensures result in Cell::Issued {
+             Cell { value: value }
+         }",
+        true,
+    );
+    // Positive twin: named AccessPolicy with External field observation.
+    review_signature(
+        "use {omega}/language/core/memory/access.omg;
+         use {omega}/language/core/memory/layout.omg;
+         use {omega}/language/core/types/reflect.omg;
+         public data Regs { status: u32; }
+         public domain Regs::Mmio access RegsPolicy;
+         public RegsPolicy satisfies |layout|::AccessPolicy {
+             machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan reaches none {
+                 mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
+                 |access|::observe(@mutable plan, |reflect|::field(Regs::status),
+                     |layout|::FieldAccess::External { read: |layout|::ExternalRead::Read, write: false, exposure: |layout|::Exposure::Exported });
+                 plan
+             }
+         }",
+        true,
+    );
+    // Negative twin: unknown AccessPolicy fails closed.
+    review_signature(
+        "public data Regs { status: u32; }
+         public domain Regs::Mmio access MissingPolicy;",
+        false,
+    );
+}
+
+#[test]
+fn review_retains_checked_predicate_operands_for_calls_indexing_casts_and_layout() {
+    // Positive twin: layout query, array indexing, numeric cast, and checked machine call.
+    review_signature(
+        "public data Row [copy] { cells: [i32; 4]; value: i32; }
+         public machine limit() -> u64 { 10u64 }
+         public machine installed(values: @[i32; 4]) -> bool { values[0] <= 10 }
+         public machine check(row: Row, index: u64, bound: u64) -> u64
+         requires index < 4 && row.cells[index] <= 10 && row.value >= 0 && row.value <= 4 && bound <= limit() && installed(@row.cells) == true
+         ensures result == size_of::<Row>() && result >= (row.value as u64)
+         {
+             size_of::<Row>()
+         }",
+        true,
+    );
+    // Negative twin: public contract calling a private helper stays fail-closed.
+    review_signature(
+        "machine secret_limit() -> u64 { 10u64 }
+         public machine check(bound: u64) -> u64
+         requires bound <= secret_limit()
+         { bound }",
+        false,
+    );
+}
+
+#[test]
+fn review_retains_scalar_float_and_layout_derived_public_constants() {
+    // Positive twin: fixed integer, negative-zero float, and target-dependent layout constants.
+    review_signature(
+        "public data Row [copy] { value: u64; }
+         public const ANSWER: u32 = 42;
+         public const ZERO: i32 = 0;
+         public const NEG_ZERO: f64 = -0.0f64;
+         public const RAW_SIZE: u64 = size_of::<Row>();
+         public const DERIVED_SIZE: u64 = RAW_SIZE + 1u64;",
+        true,
+    );
+    // Negative twin: overflowing integer constant stays fail-closed.
+    review_signature("public const TOO_BIG: u8 = 300;", false);
+}

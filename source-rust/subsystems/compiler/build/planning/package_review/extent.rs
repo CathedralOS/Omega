@@ -11,70 +11,311 @@ use source_compiler::{
     compile_product::PackageDeclarations, representations::source_inputs::SourceMap,
 };
 use syntax_trees::{
-    expression::{BinaryOperator, ExpressionHandle, ExpressionNode},
+    expression::{BinaryOperator, ExpressionHandle, ExpressionNode, UnaryOperator},
     item::{ConstDefinition, Item, TypeAliasDefinition, TypeParameter, TypeParameterKind},
     types::{FixedArrayLength, TypeReferenceHandle, TypeReferenceNode},
 };
 
-pub(super) fn constant(
+fn fixed_integer_type(canonical: &str) -> Option<numeric_literals::LandedIntegerType> {
+    use numeric_literals::LandedIntegerType;
+    const NAMES: &[&str] = &[
+        "i8", "i16", "i32", "i64", "i128", "u8", "u16", "u32", "u64", "u128",
+    ];
+    NAMES
+        .iter()
+        .find(|&&name| canonical == compiler_type_identity(name))
+        .and_then(|&name| LandedIntegerType::from_name(name))
+}
+
+fn float_format_for_canonical(canonical: &str) -> Option<numeric_literals::FloatFormat> {
+    use numeric_literals::FloatFormat;
+    if canonical == compiler_type_identity("f32") {
+        Some(FloatFormat::F32)
+    } else if canonical == compiler_type_identity("f64") {
+        Some(FloatFormat::F64)
+    } else {
+        None
+    }
+}
+
+fn format_float_bits(format: numeric_literals::FloatFormat, bits: u64) -> String {
+    match format {
+        numeric_literals::FloatFormat::F32 => format!("f32:0x{:08x}", bits as u32),
+        numeric_literals::FloatFormat::F64 => format!("f64:0x{bits:016x}"),
+    }
+}
+
+pub(super) fn layout_query_operand(
     declarations: &PackageDeclarations,
     files: &SourceMap,
-    identity: PackageReviewNominalIdentity,
-    constant: &ConstDefinition,
-) -> Result<PackageReviewConstShape, Vec<Diagnostic>> {
-    let canonical = declared_type(
-        declarations,
-        files,
-        constant.type_reference,
-        Some(&identity.path),
-    )?;
+    owner_path: Option<&str>,
+    call: &syntax_trees::expression::TableCallExpression,
+) -> Result<PackageReviewTypeIdentity, Vec<Diagnostic>> {
     let syntax = &declarations.syntax;
-    let expression = syntax.ast.expressions.expression(constant.value());
-    let meaning = match expression {
-        ExpressionNode::Integer(literal) if canonical == compiler_type_identity("u64") => {
-            PackageReviewConstMeaning::Evaluated(
-                literal
-                    .value_bignum()
-                    .and_then(|number| number.to_string().parse::<u64>().ok())
-                    .ok_or_else(|| unavailable("a checked constant integer"))?
-                    .to_string(),
-            )
-        }
-        ExpressionNode::Boolean(value) if canonical == compiler_type_identity("bool") => {
-            PackageReviewConstMeaning::Evaluated(value.to_string())
-        }
-        ExpressionNode::Call(call)
-            if !call.receiver.is_valid()
-                && call.lifetime_arguments.is_empty()
-                && call.machine_arguments.is_empty()
-                && call.evidence_arguments.is_empty()
-                && syntax
-                    .ast
-                    .expressions
-                    .expression_handles(call.arguments)
-                    .is_empty() =>
+    let ast = &syntax.ast;
+    let incomplete = || unavailable("the layout query operand");
+    let static_args: &[syntax_trees::expression::StaticMachineArgument] =
+        if !call.machine_arguments.is_empty() {
+            call.machine_arguments.as_ref()
+        } else if call.callee.is_valid()
+            && let ExpressionNode::Name {
+                application: Some(application),
+                ..
+            } = ast.expressions.expression(call.callee)
         {
+            application.arguments.as_ref()
+        } else {
+            &[]
+        };
+    let [type_arg] = static_args else {
+        return Err(incomplete());
+    };
+    if type_arg.type_reference.is_valid() {
+        let canonical = declared_type(declarations, files, type_arg.type_reference, owner_path)?;
+        return Ok(PackageReviewTypeIdentity { canonical });
+    }
+    if type_arg.application.is_some() || type_arg.const_literal.is_some() {
+        return Err(incomplete());
+    }
+    let last = type_arg.path.last().ok_or_else(incomplete)?;
+    let spelling = last.as_str(ast);
+    if type_arg.path.len() == 1
+        && matches!(
+            spelling,
+            "bool"
+                | "f32"
+                | "f64"
+                | "address"
+                | "i8"
+                | "i16"
+                | "i32"
+                | "i64"
+                | "i128"
+                | "u8"
+                | "u16"
+                | "u32"
+                | "u64"
+                | "u128"
+        )
+    {
+        return Ok(PackageReviewTypeIdentity {
+            canonical: compiler_type_identity(spelling),
+        });
+    }
+    let symbol = syntax
+        .resolved
+        .static_argument_symbol(&syntax.dense_index, type_arg)
+        .or_else(|| syntax.resolved.static_machine_argument(last.source_span()))
+        .ok_or_else(incomplete)?;
+    let mut owners =
+        ast.root_item_handles().iter().copied().filter(|&owner| {
+            syntax.resolved.item_symbol(&syntax.dense_index, owner) == Some(symbol)
+        });
+    let (Some(owner), None) = (owners.next(), owners.next()) else {
+        return Err(incomplete());
+    };
+    let name = match ast.root_item(owner) {
+        Item::Data(data) => &data.name,
+        Item::Domain(domain) => &domain.name,
+        Item::TypeAlias(alias) => &alias.name,
+        _ => return Err(incomplete()),
+    };
+    let file = files
+        .file_at(name.source_span())
+        .filter(|file| {
+            files.source_is_selected(file.source_id)
+                && (file.origin.is_toolchain() || file.package_identity.is_some())
+        })
+        .ok_or_else(incomplete)?;
+    let path = format!(
+        "{}::{}",
+        file.logical_filename().map_err(unavailable)?,
+        name.as_str(ast)
+    );
+    let identity = super::declarations::nominal_identity_from_parts(
+        file,
+        &path,
+        files.toolchain_source_identities().map_err(unavailable)?,
+    )?;
+    let owner_atom = match &identity.owner {
+        PackageReviewNominalOwner::Package(package) => {
+            byte_atom(OwnerForm::Package, &package.digest())
+        }
+        PackageReviewNominalOwner::ToolchainSource(source) => {
+            byte_atom(OwnerForm::ToolchainSource, &source.digest)
+        }
+        PackageReviewNominalOwner::Unresolved => return Err(incomplete()),
+    };
+    let nominal = compound(
+        NameForm::Nominal,
+        [owner_atom, atom(Label::Path, &identity.path)],
+    );
+    Ok(PackageReviewTypeIdentity {
+        canonical: compound(TypeForm::Named, [atom(Label::Name, &nominal)]),
+    })
+}
+
+fn target_dependent_const_expression(
+    declarations: &PackageDeclarations,
+    files: &SourceMap,
+    owner_path: &str,
+    handle: ExpressionHandle,
+    depth: usize,
+) -> Result<PackageReviewContractExpression, Vec<Diagnostic>> {
+    use language_core::data_layout_queries::DataLayoutQueryKind;
+    if depth > 16 {
+        return Err(unavailable("the evaluated constant"));
+    }
+    let syntax = &declarations.syntax;
+    let ast = &syntax.ast;
+    match ast.expressions.expression(handle) {
+        ExpressionNode::Integer(literal) => {
+            let number = literal
+                .value_bignum()
+                .ok_or_else(|| unavailable("a checked constant integer"))?;
+            Ok(PackageReviewContractExpression::Integer(number.to_string()))
+        }
+        ExpressionNode::Boolean(value) => Ok(PackageReviewContractExpression::Boolean(*value)),
+        ExpressionNode::Unary(unary) if unary.operator == UnaryOperator::BitwiseNot => {
+            let operand = target_dependent_const_expression(
+                declarations,
+                files,
+                owner_path,
+                unary.operand,
+                depth + 1,
+            )?;
+            Ok(PackageReviewContractExpression::Unary {
+                operator: PackageReviewContractUnaryOperator::BitwiseNot,
+                operand: Box::new(operand),
+            })
+        }
+        ExpressionNode::Binary(binary) => {
+            if binary.negation
+                || binary.policy != numerics::arithmetic::ArithmeticDomain::Exact
+                || syntax
+                    .resolved
+                    .call_route_for_expression(&syntax.dense_index, handle)
+                    .is_some()
+            {
+                return Err(unavailable("the evaluated constant"));
+            }
+            use PackageReviewContractBinaryOperator as Op;
+            let operator = match binary.operator {
+                BinaryOperator::Add => Op::Add,
+                BinaryOperator::Subtract => Op::Subtract,
+                BinaryOperator::Multiply => Op::Multiply,
+                BinaryOperator::Divide => Op::Divide,
+                BinaryOperator::Modulo => Op::Modulo,
+                BinaryOperator::BitwiseAnd => Op::BitwiseAnd,
+                BinaryOperator::BitwiseOr => Op::BitwiseOr,
+                BinaryOperator::BitwiseXor => Op::BitwiseXor,
+                BinaryOperator::ShiftLeft => Op::ShiftLeft,
+                BinaryOperator::ShiftRight => Op::ShiftRight,
+                _ => return Err(unavailable("the evaluated constant")),
+            };
+            let left = target_dependent_const_expression(
+                declarations,
+                files,
+                owner_path,
+                binary.left,
+                depth + 1,
+            )?;
+            let right = target_dependent_const_expression(
+                declarations,
+                files,
+                owner_path,
+                binary.right,
+                depth + 1,
+            )?;
+            Ok(PackageReviewContractExpression::Binary {
+                meaning: PackageReviewContractOperatorMeaning::Builtin,
+                operator,
+                left: Box::new(left),
+                right: Box::new(right),
+            })
+        }
+        ExpressionNode::Name {
+            application: None, ..
+        } => {
             let symbol = syntax
                 .resolved
-                .expression_symbol(&syntax.dense_index, constant.value())
+                .expression_symbol(&syntax.dense_index, handle)
+                .ok_or_else(|| unavailable("the evaluated constant"))?;
+            let mut owners = ast.root_item_handles().iter().copied().filter(|&owner| {
+                syntax.resolved.item_symbol(&syntax.dense_index, owner) == Some(symbol)
+            });
+            let (Some(owner), None) = (owners.next(), owners.next()) else {
+                return Err(unavailable("the evaluated constant"));
+            };
+            let Item::Const(referenced) = ast.root_item(owner) else {
+                return Err(unavailable("the evaluated constant"));
+            };
+            let file = files
+                .file_at(referenced.declaration.name.source_span())
+                .filter(|file| {
+                    files.source_is_selected(file.source_id)
+                        && (file.origin.is_toolchain() || file.package_identity.is_some())
+                })
+                .ok_or_else(|| unavailable("the evaluated constant"))?;
+            let path = format!(
+                "{}::{}",
+                file.logical_filename().map_err(unavailable)?,
+                referenced.declaration.name.as_str(ast)
+            );
+            let const_identity = super::declarations::nominal_identity_from_parts(
+                file,
+                &path,
+                files.toolchain_source_identities().map_err(unavailable)?,
+            )?;
+            Ok(PackageReviewContractExpression::Nominal(const_identity))
+        }
+        ExpressionNode::Call(call) => {
+            if let Some(query) = declarations.data_layout_query(handle) {
+                if call.receiver.is_valid()
+                    || !call.lifetime_arguments.is_empty()
+                    || !call.evidence_arguments.is_empty()
+                    || !ast
+                        .expressions
+                        .expression_handles(call.arguments)
+                        .is_empty()
+                {
+                    return Err(unavailable("the evaluated constant"));
+                }
+                let operand = layout_query_operand(declarations, files, Some(owner_path), call)
+                    .map_err(|_| unavailable("the evaluated constant"))?;
+                let kind = match query {
+                    DataLayoutQueryKind::Size => PackageReviewLayoutQueryKind::Size,
+                    DataLayoutQueryKind::Alignment => PackageReviewLayoutQueryKind::Alignment,
+                };
+                return Ok(PackageReviewContractExpression::LayoutQuery { kind, operand });
+            }
+            if call.receiver.is_valid()
+                || !call.lifetime_arguments.is_empty()
+                || !call.machine_arguments.is_empty()
+                || !call.evidence_arguments.is_empty()
+                || !ast
+                    .expressions
+                    .expression_handles(call.arguments)
+                    .is_empty()
+            {
+                return Err(unavailable("the evaluated constant"));
+            }
+            let symbol = syntax
+                .resolved
+                .expression_symbol(&syntax.dense_index, handle)
                 .or_else(|| {
                     syntax
                         .resolved
                         .expression_symbol(&syntax.dense_index, call.callee)
                 })
                 .ok_or_else(|| unavailable("the evaluated constant"))?;
-            let mut owners = syntax
-                .ast
-                .root_item_handles()
-                .iter()
-                .copied()
-                .filter(|&owner| {
-                    syntax.resolved.item_symbol(&syntax.dense_index, owner) == Some(symbol)
-                });
+            let mut owners = ast.root_item_handles().iter().copied().filter(|&owner| {
+                syntax.resolved.item_symbol(&syntax.dense_index, owner) == Some(symbol)
+            });
             let (Some(owner), None) = (owners.next(), owners.next()) else {
                 return Err(unavailable("the evaluated constant"));
             };
-            let Item::Machine(callee) = syntax.ast.root_item(owner) else {
+            let Item::Machine(callee) = ast.root_item(owner) else {
                 return Err(unavailable("the evaluated constant"));
             };
             if callee.bodyless
@@ -95,20 +336,89 @@ pub(super) fn constant(
             let path = format!(
                 "{}::{}",
                 file.logical_filename().map_err(unavailable)?,
-                callee.name.as_str(&syntax.ast)
+                callee.name.as_str(ast)
             );
             let callee_identity = super::declarations::nominal_identity_from_parts(
                 file,
                 &path,
                 files.toolchain_source_identities().map_err(unavailable)?,
             )?;
-            PackageReviewConstMeaning::TargetDependent(PackageReviewContractExpression::Call {
+            Ok(PackageReviewContractExpression::Call {
                 receiver: None,
                 target: PackageReviewContractCallTarget::Nominal(callee_identity),
                 static_arguments: Vec::new(),
                 evidence_arguments: Vec::new(),
                 arguments: Vec::new(),
             })
+        }
+        _ => Err(unavailable("the evaluated constant")),
+    }
+}
+
+pub(super) fn constant(
+    declarations: &PackageDeclarations,
+    files: &SourceMap,
+    identity: PackageReviewNominalIdentity,
+    constant: &ConstDefinition,
+) -> Result<PackageReviewConstShape, Vec<Diagnostic>> {
+    let canonical = declared_type(
+        declarations,
+        files,
+        constant.type_reference,
+        Some(&identity.path),
+    )?;
+    let syntax = &declarations.syntax;
+    let ast = &syntax.ast;
+    let expression = ast.expressions.expression(constant.value());
+    let meaning = match expression {
+        ExpressionNode::Integer(literal) if fixed_integer_type(&canonical).is_some() => {
+            let integer_type = fixed_integer_type(&canonical).expect("checked");
+            let number = literal
+                .value_bignum()
+                .filter(|number| integer_type.admits(number))
+                .ok_or_else(|| unavailable("a checked constant integer"))?;
+            PackageReviewConstMeaning::Evaluated(number.to_string())
+        }
+        ExpressionNode::Boolean(value) if canonical == compiler_type_identity("bool") => {
+            PackageReviewConstMeaning::Evaluated(value.to_string())
+        }
+        ExpressionNode::Float(spelling) if float_format_for_canonical(&canonical).is_some() => {
+            let format = float_format_for_canonical(&canonical).expect("checked");
+            let literal = spelling
+                .literal(ast)
+                .ok_or_else(|| unavailable("the evaluated constant"))?;
+            if literal.landing().is_some_and(|explicit| explicit != format) {
+                return Err(unavailable("the evaluated constant"));
+            }
+            let bits = match format {
+                numeric_literals::FloatFormat::F32 => u64::from(literal.f32_bits()),
+                numeric_literals::FloatFormat::F64 => literal.value_f64().to_bits(),
+            };
+            PackageReviewConstMeaning::Evaluated(format_float_bits(format, bits))
+        }
+        ExpressionNode::Integer(literal) if float_format_for_canonical(&canonical).is_some() => {
+            let format = float_format_for_canonical(&canonical).expect("checked");
+            let number = literal
+                .value_bignum()
+                .ok_or_else(|| unavailable("the evaluated constant"))?;
+            let value = number
+                .to_string()
+                .parse::<f64>()
+                .map_err(|_| unavailable("the evaluated constant"))?;
+            let bits = match format {
+                numeric_literals::FloatFormat::F32 => u64::from((value as f32).to_bits()),
+                numeric_literals::FloatFormat::F64 => value.to_bits(),
+            };
+            PackageReviewConstMeaning::Evaluated(format_float_bits(format, bits))
+        }
+        ExpressionNode::Call(_) | ExpressionNode::Binary(_) | ExpressionNode::Name { .. } => {
+            PackageReviewConstMeaning::TargetDependent(target_dependent_const_expression(
+                declarations,
+                files,
+                &identity.path,
+                constant.value(),
+                0,
+            )?)
         }
         _ => return Err(unavailable("the evaluated constant")),
     };

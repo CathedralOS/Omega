@@ -19,6 +19,7 @@ mod authority_review;
 mod callables;
 mod contracts;
 mod declaration_review;
+mod domains;
 mod extent;
 mod input;
 mod opaque;
