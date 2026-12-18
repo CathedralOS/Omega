@@ -92,49 +92,76 @@ public machine input_contents_step(
     }
 }
 
-machine pick_u64(
-    cond: bool,
-    a: u64,
-    b: u64
-) -> u64 {
-    transition (cond) {
-        true -> a,
-        false -> b
+public data ProviderChainSliceResult [copy] {
+    ok: bool;
+    out_len: u64;
+}
+
+machine copy_sites_offset_loop(
+    src: @[u64],
+    dst: @mutable [u64],
+    idx: u64
+)
+    requires src.length < dst.length
+    requires idx <= src.length
+    terminates by src.length - idx
+{
+    transition (idx == src.length) {
+        true -> {},
+        false -> {
+            dst[idx + 1u64] = src[idx];
+            copy_sites_offset_loop(src, dst, idx + 1u64)
+        }
     }
 }
 
-machine set_u64_8(
-    arr: [u64; 8],
-    slot: u64,
-    val: u64
-) -> [u64; 8] {
-    [
-        pick_u64(slot == 0u64, val, arr[0u64]),
-        pick_u64(slot == 1u64, val, arr[1u64]),
-        pick_u64(slot == 2u64, val, arr[2u64]),
-        pick_u64(slot == 3u64, val, arr[3u64]),
-        pick_u64(slot == 4u64, val, arr[4u64]),
-        pick_u64(slot == 5u64, val, arr[5u64]),
-        pick_u64(slot == 6u64, val, arr[6u64]),
-        pick_u64(slot == 7u64, val, arr[7u64])
-    ]
+// Unbounded slice-backed `substitute_provider_with_depth`: prepends `caller_site`
+// before arbitrary-length `callee_sites`. Fails closed (`ok: false`) if `out_sites`
+// cannot hold `callee_sites.length + 1`.
+public machine substitute_provider_chain_slices(
+    caller_site: u64,
+    callee_sites: @[u64],
+    out_sites: @mutable [u64]
+) -> ProviderChainSliceResult {
+    transition (out_sites.length == 0u64 || callee_sites.length >= out_sites.length) {
+        true -> ProviderChainSliceResult { ok: false, out_len: 0u64 },
+        false -> {
+            out_sites[0u64] = caller_site;
+            copy_sites_offset_loop(callee_sites, out_sites, 0u64);
+            ProviderChainSliceResult { ok: true, out_len: callee_sites.length + 1u64 }
+        }
+    }
 }
 
-machine prepend_site_step(
-    src: [u64; 8],
-    src_len: u64,
-    idx: u64,
-    dst: [u64; 8]
-) -> [u64; 8]
-    requires src_len <= 7u64
-    requires idx <= 7u64
-    terminates by 7u64 - idx
+machine union_dep_words_loop(
+    dst: @mutable [u64],
+    src: @[u64],
+    idx: u64
+)
+    requires dst.length == src.length
+    requires idx <= dst.length
+    terminates by dst.length - idx
 {
-    transition (idx >= src_len) {
-        true -> dst,
+    transition (idx == dst.length) {
+        true -> {},
         false -> {
-            let next_dst: [u64; 8] = set_u64_8(dst, idx + 1u64, src[idx]);
-            prepend_site_step(src, src_len, idx + 1u64, next_dst)
+            dst[idx] = dst[idx] | src[idx];
+            union_dep_words_loop(dst, src, idx + 1u64)
+        }
+    }
+}
+
+// Multi-word bitset union for flattened substituted lifetime dependencies (> 64 deps).
+// Fails closed (`false`) if slice lengths disagree.
+public machine union_dep_words_slices(
+    dst: @mutable [u64],
+    src: @[u64]
+) -> bool {
+    transition (dst.length != src.length) {
+        true -> false,
+        false -> {
+            union_dep_words_loop(dst, src, 0u64);
+            true
         }
     }
 }
@@ -148,8 +175,8 @@ public machine substitute_provider_chain(
 ) -> ProviderChain
     requires callee_chain.len <= 7u64
 {
-    let init: [u64; 8] = [caller_site, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    let merged: [u64; 8] = prepend_site_step(callee_chain.sites, callee_chain.len, 0u64, init);
+    mutable merged: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let _res: ProviderChainSliceResult = substitute_provider_chain_slices(caller_site, @callee_chain.sites[0u64..callee_chain.len], @mutable merged[..]);
     ProviderChain {
         len: callee_chain.len + 1u64,
         sites: merged,

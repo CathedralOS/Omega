@@ -27,33 +27,42 @@ public data ServesCheckInput [copy] {
     any_row_dynamic: bool;
 }
 
-machine binary_search_machine(
-    roster: MachineRoster,
+public data MachineRankLookup [copy] {
+    found: bool;
+    rank: u64;
+}
+
+public data SurvivingSummariesResult [copy] {
+    ok: bool;
+    surviving_count: u64;
+}
+
+machine binary_search_machine_slice(
+    ids: @[u64],
     target: u64,
     lo: u64,
     span: u64
-) -> u64
-    requires roster.len <= 8u64
-    requires lo <= 8u64
-    requires span <= 8u64 - lo
+) -> MachineRankLookup
+    requires lo <= ids.length
+    requires span <= ids.length - lo
     terminates by span
 {
     transition (span == 0u64) {
-        true -> 8u64,
+        true -> MachineRankLookup { found: false, rank: 0u64 },
         false -> {
             let span_m1: u64 = span - 1u64;
             let half: u64 = span / 2u64;
-            transition (half <= span_m1 && half < 8u64 - lo) {
-                false -> 8u64,
+            transition (half <= span_m1 && half < ids.length - lo) {
+                false -> MachineRankLookup { found: false, rank: 0u64 },
                 true -> {
                     let mid: u64 = lo + half;
-                    let cur: u64 = roster.ids[mid];
+                    let cur: u64 = ids[mid];
                     transition (cur == target) {
-                        true -> mid,
+                        true -> MachineRankLookup { found: true, rank: mid },
                         false -> {
                             transition (cur < target) {
-                                true -> binary_search_machine(roster, target, mid + 1u64, span_m1 - half),
-                                false -> binary_search_machine(roster, target, lo, half)
+                                true -> binary_search_machine_slice(ids, target, mid + 1u64, span_m1 - half),
+                                false -> binary_search_machine_slice(ids, target, lo, half)
                             }
                         }
                     }
@@ -63,25 +72,53 @@ machine binary_search_machine(
     }
 }
 
-machine roster_strictly_ascending_loop(
-    roster: MachineRoster,
+machine roster_strictly_ascending_slice_loop(
+    ids: @[u64],
     idx: u64
 ) -> bool
-    requires roster.len <= 8u64
-    requires idx <= roster.len
-    terminates by roster.len - idx
+    requires idx <= ids.length
+    terminates by ids.length - idx
 {
-    transition (idx >= roster.len) {
+    transition (idx >= ids.length) {
         true -> true,
         false -> {
             transition (idx == 0u64) {
-                true -> roster_strictly_ascending_loop(roster, 1u64),
+                true -> roster_strictly_ascending_slice_loop(ids, 1u64),
                 false -> {
-                    transition (roster.ids[idx - 1u64] < roster.ids[idx]) {
-                        true -> roster_strictly_ascending_loop(roster, idx + 1u64),
+                    transition (ids[idx - 1u64] < ids[idx]) {
+                        true -> roster_strictly_ascending_slice_loop(ids, idx + 1u64),
                         false -> false
                     }
                 }
+            }
+        }
+    }
+}
+
+// Unbounded slice-backed `machine_rank`: validates strict ascending order, checks O(1)
+// contiguous fast path, and falls back to O(log N) binary search over arbitrary rosters.
+public machine lookup_machine_rank_slice(
+    ids: @[u64],
+    target: u64
+) -> MachineRankLookup {
+    transition (ids.length == 0u64 || !roster_strictly_ascending_slice_loop(ids, 0u64)) {
+        true -> MachineRankLookup { found: false, rank: 0u64 },
+        false -> {
+            let first_id: u64 = ids[0u64];
+            transition (target >= first_id) {
+                true -> {
+                    let offset: u64 = target -first_id;
+                    transition (offset < ids.length) {
+                        true -> {
+                            transition (ids[offset] == target) {
+                                true -> MachineRankLookup { found: true, rank: offset },
+                                false -> binary_search_machine_slice(ids, target, 0u64, ids.length)
+                            }
+                        },
+                        false -> binary_search_machine_slice(ids, target, 0u64, ids.length)
+                    }
+                },
+                false -> binary_search_machine_slice(ids, target, 0u64, ids.length)
             }
         }
     }
@@ -94,31 +131,10 @@ public machine lookup_machine_rank(
 ) -> u64
     requires roster.len <= 8u64
 {
-    transition (roster.len == 0u64 || !roster_strictly_ascending_loop(roster, 0u64)) {
-        true -> 8u64,
-        false -> {
-            let first_id: u64 = roster.ids[0u64];
-            transition (target >= first_id) {
-                true -> {
-                    let offset: u64 = target -first_id;
-                    transition (offset < roster.len) {
-                        true -> {
-                            transition (offset < 8u64) {
-                                true -> {
-                                    transition (roster.ids[offset] == target) {
-                                        true -> offset,
-                                        false -> binary_search_machine(roster, target, 0u64, roster.len)
-                                    }
-                                },
-                                false -> binary_search_machine(roster, target, 0u64, roster.len)
-                            }
-                        },
-                        false -> binary_search_machine(roster, target, 0u64, roster.len)
-                    }
-                },
-                false -> binary_search_machine(roster, target, 0u64, roster.len)
-            }
-        }
+    let hit: MachineRankLookup = lookup_machine_rank_slice(@roster.ids[0u64..roster.len], target);
+    match hit.found {
+        true -> hit.rank,
+        false -> 8u64
     }
 }
 
@@ -359,6 +375,418 @@ public machine surviving_summaries_after_mutation(
                 }
             }
         }
+    }
+}
+
+machine csr_zero_u64_loop(
+    buf: @mutable [u64],
+    limit: u64,
+    idx: u64
+)
+    requires limit <= buf.length && idx <= limit
+    terminates by limit - idx
+{
+    transition idx == limit {
+        true -> {},
+        false -> {
+            buf[idx] = 0u64;
+            csr_zero_u64_loop(buf, limit, idx + 1u64)
+        }
+    }
+}
+
+machine csr_count_caller_edges_loop(
+    callee_edges: @[u64],
+    n: u64,
+    record_edge: bool,
+    edge_idx: u64,
+    edge_end: u64,
+    rev_counts: @mutable [u64]
+) -> bool
+    requires n <= rev_counts.length
+    requires edge_end <= callee_edges.length
+    requires edge_idx <= edge_end
+    terminates by edge_end - edge_idx
+{
+    transition edge_idx == edge_end {
+        true -> true,
+        false -> {
+            let callee: u64 = callee_edges[edge_idx];
+            match callee < n {
+                false -> false,
+                true -> {
+                    let count_ok: bool = match record_edge {
+                        false -> true,
+                        true ->
+                            match rev_counts[callee] < callee_edges.length {
+                                false -> false,
+                                true -> {
+                                    rev_counts[callee] = rev_counts[callee] + 1u64;
+                                    true
+                                }
+                            }
+                    };
+                    match count_ok {
+                        false -> false,
+                        true -> csr_count_caller_edges_loop(callee_edges, n, record_edge, edge_idx + 1u64, edge_end, rev_counts)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine csr_validate_and_count_loop(
+    published: @[bool],
+    mutated: @[bool],
+    callee_offsets: @[u64],
+    callee_edges: @[u64],
+    n: u64,
+    caller: u64,
+    rev_counts: @mutable [u64]
+) -> bool
+    requires n == published.length
+    requires n == mutated.length
+    requires n < 18446744073709551615u64
+    requires callee_offsets.length == n + 1u64
+    requires n <= rev_counts.length
+    requires caller <= n
+    terminates by n - caller
+{
+    transition caller == n {
+        true -> true,
+        false -> {
+            let start: u64 = callee_offsets[caller];
+            let end: u64 = callee_offsets[caller + 1u64];
+            match start <= end && end <= callee_edges.length {
+                false -> false,
+                true -> {
+                    let keep_caller: bool = published[caller] && !mutated[caller];
+                    match csr_count_caller_edges_loop(callee_edges, n, keep_caller, start, end, rev_counts) {
+                        false -> false,
+                        true -> csr_validate_and_count_loop(published, mutated, callee_offsets, callee_edges, n, caller + 1u64, rev_counts)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine csr_prefix_sum_loop(
+    rev_counts: @[u64],
+    rev_offsets: @mutable [u64],
+    rev_cursor: @mutable [u64],
+    n: u64,
+    edge_cap: u64,
+    rank: u64,
+    acc: u64
+) -> bool
+    requires n < 18446744073709551615u64
+    requires n <= rev_counts.length
+    requires n + 1u64 <= rev_offsets.length
+    requires n <= rev_cursor.length
+    requires rank <= n
+    requires acc <= edge_cap
+    terminates by n - rank
+{
+    transition rank == n {
+        true -> true,
+        false -> {
+            let deg: u64 = rev_counts[rank];
+            match deg <= edge_cap - acc {
+                false -> false,
+                true -> {
+                    let next_acc: u64 = acc + deg;
+                    rev_cursor[rank] = acc;
+                    rev_offsets[rank + 1u64] = next_acc;
+                    csr_prefix_sum_loop(rev_counts, rev_offsets, rev_cursor, n, edge_cap, rank + 1u64, next_acc)
+                }
+            }
+        }
+    }
+}
+
+machine csr_scatter_caller_edges_loop(
+    callee_edges: @[u64],
+    n: u64,
+    caller: u64,
+    edge_idx: u64,
+    edge_end: u64,
+    rev_cursor: @mutable [u64],
+    rev_callers: @mutable [u64]
+) -> bool
+    requires n <= rev_cursor.length
+    requires edge_end <= callee_edges.length
+    requires edge_idx <= edge_end
+    terminates by edge_end - edge_idx
+{
+    transition edge_idx == edge_end {
+        true -> true,
+        false -> {
+            let callee: u64 = callee_edges[edge_idx];
+            match callee < n {
+                false -> false,
+                true -> {
+                    let pos: u64 = rev_cursor[callee];
+                    match pos < rev_callers.length && pos < 18446744073709551615u64 {
+                        false -> false,
+                        true -> {
+                            rev_callers[pos] = caller;
+                            rev_cursor[callee] = pos + 1u64;
+                            csr_scatter_caller_edges_loop(callee_edges, n, caller, edge_idx + 1u64, edge_end, rev_cursor, rev_callers)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine csr_scatter_all_loop(
+    published: @[bool],
+    mutated: @[bool],
+    callee_offsets: @[u64],
+    callee_edges: @[u64],
+    n: u64,
+    caller: u64,
+    rev_cursor: @mutable [u64],
+    rev_callers: @mutable [u64]
+) -> bool
+    requires n == published.length
+    requires n == mutated.length
+    requires n < 18446744073709551615u64
+    requires callee_offsets.length == n + 1u64
+    requires n <= rev_cursor.length
+    requires caller <= n
+    terminates by n - caller
+{
+    transition caller == n {
+        true -> true,
+        false ->
+            match published[caller] && !mutated[caller] {
+                false -> csr_scatter_all_loop(published, mutated, callee_offsets, callee_edges, n, caller + 1u64, rev_cursor, rev_callers),
+                true -> {
+                    let start: u64 = callee_offsets[caller];
+                    let end: u64 = callee_offsets[caller + 1u64];
+                    match start <= end && end <= callee_edges.length {
+                        false -> false,
+                        true ->
+                            match csr_scatter_caller_edges_loop(callee_edges, n, caller, start, end, rev_cursor, rev_callers) {
+                                false -> false,
+                                true -> csr_scatter_all_loop(published, mutated, callee_offsets, callee_edges, n, caller + 1u64, rev_cursor, rev_callers)
+                            }
+                    }
+                }
+            }
+    }
+}
+
+machine csr_seed_mutated_loop(
+    mutated: @[bool],
+    n: u64,
+    rank: u64,
+    invalidated: @mutable [bool],
+    worklist: @mutable [u64],
+    tail: u64
+) -> u64
+    requires n == mutated.length
+    requires n == worklist.length
+    requires n <= invalidated.length
+    requires n < 18446744073709551615u64
+    requires rank <= n
+    requires tail <= rank
+    ensures result <= n
+    terminates by n - rank
+{
+    transition rank < n {
+        false -> tail,
+        true -> {
+            let is_mut: bool = mutated[rank];
+            invalidated[rank] = is_mut;
+            let next_tail: u64 = match is_mut {
+                true -> {
+                    worklist[tail] = rank;
+                    tail + 1u64
+                },
+                false -> tail
+            };
+            csr_seed_mutated_loop(mutated, n, rank + 1u64, invalidated, worklist, next_tail)
+        }
+    }
+}
+
+data CsrBfsEnqueueResult [copy] {
+    ok: bool;
+    tail: u64;
+}
+
+machine csr_enqueue_rev_callers_loop(
+    rev_callers: @[u64],
+    n: u64,
+    edge_idx: u64,
+    edge_end: u64,
+    invalidated: @mutable [bool],
+    worklist: @mutable [u64],
+    tail: u64
+) -> CsrBfsEnqueueResult
+    requires n <= invalidated.length
+    requires n <= worklist.length
+    requires tail <= n
+    requires edge_end <= rev_callers.length
+    requires edge_idx <= edge_end
+    ensures result.tail <= n
+    terminates by edge_end - edge_idx
+{
+    transition edge_idx == edge_end {
+        true -> CsrBfsEnqueueResult { ok: true, tail: tail },
+        false -> {
+            let caller: u64 = rev_callers[edge_idx];
+            match caller < n {
+                false -> CsrBfsEnqueueResult { ok: false, tail: tail },
+                true ->
+                    match invalidated[caller] {
+                        true -> csr_enqueue_rev_callers_loop(rev_callers, n, edge_idx + 1u64, edge_end, invalidated, worklist, tail),
+                        false ->
+                            match tail < n {
+                                false -> CsrBfsEnqueueResult { ok: false, tail: tail },
+                                true -> {
+                                    invalidated[caller] = true;
+                                    worklist[tail] = caller;
+                                    csr_enqueue_rev_callers_loop(rev_callers, n, edge_idx + 1u64, edge_end, invalidated, worklist, tail + 1u64)
+                                }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine csr_bfs_invalidate_loop(
+    rev_offsets: @[u64],
+    rev_callers: @[u64],
+    n: u64,
+    invalidated: @mutable [bool],
+    worklist: @mutable [u64],
+    head: u64,
+    tail: u64
+) -> bool
+    requires n < 18446744073709551615u64
+    requires n + 1u64 <= rev_offsets.length
+    requires n <= invalidated.length
+    requires n <= worklist.length
+    requires head <= tail
+    requires tail <= n
+    terminates by n - head
+{
+    transition head == tail {
+        true -> true,
+        false -> {
+            let callee: u64 = worklist[head];
+            match callee < n {
+                false -> false,
+                true -> {
+                    let r_start: u64 = rev_offsets[callee];
+                    let r_end: u64 = rev_offsets[callee + 1u64];
+                    match r_start <= r_end && r_end <= rev_callers.length {
+                        false -> false,
+                        true -> {
+                            let step: CsrBfsEnqueueResult = csr_enqueue_rev_callers_loop(rev_callers, n, r_start, r_end, invalidated, worklist, tail);
+                            match step.ok {
+                                false -> false,
+                                true ->
+                                    match head + 1u64 <= step.tail {
+                                        false -> false,
+                                        true -> csr_bfs_invalidate_loop(rev_offsets, rev_callers, n, invalidated, worklist, head + 1u64, step.tail)
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine csr_collect_surviving_loop(
+    published: @[bool],
+    invalidated: @[bool],
+    surviving_out: @mutable [bool],
+    n: u64,
+    rank: u64,
+    count: u64
+) -> u64
+    requires n == published.length
+    requires n <= invalidated.length
+    requires n <= surviving_out.length
+    requires rank <= n
+    requires count <= rank
+    terminates by n - rank
+{
+    transition rank == n {
+        true -> count,
+        false -> {
+            let surv: bool = published[rank] && !invalidated[rank];
+            surviving_out[rank] = surv;
+            let next_count: u64 = match surv {
+                true -> count + 1u64,
+                false -> count
+            };
+            csr_collect_surviving_loop(published, invalidated, surviving_out, n, rank + 1u64, next_count)
+        }
+    }
+}
+
+// Unbounded O(V + E) CSR reverse-caller BFS for `ModuleSummaries::from_reusable`:
+// clears all mutated machines and every published summary transitively reaching them
+// across arbitrary machine counts (> 64 machines). Fails closed (`ok: false`) on
+// inconsistent lengths, malformed CSR offsets, out-of-range callee ranks, or undersized scratch.
+public machine surviving_summaries_after_mutation_csr(
+    published: @[bool],
+    mutated: @[bool],
+    callee_offsets: @[u64],
+    callee_edges: @[u64],
+    rev_counts: @mutable [u64],
+    rev_offsets: @mutable [u64],
+    rev_cursor: @mutable [u64],
+    rev_callers: @mutable [u64],
+    worklist: @mutable [u64],
+    invalidated: @mutable [bool],
+    surviving_out: @mutable [bool]
+) -> SurvivingSummariesResult {
+    let n: u64 = published.length;
+    match mutated.length != n || n >= 18446744073709551615u64 || callee_offsets.length != n + 1u64 || rev_counts.length < n || rev_offsets.length < n + 1u64
+            || rev_cursor.length < n || rev_callers.length < callee_edges.length || worklist.length < n || invalidated.length < n || surviving_out.length < n {
+        true -> SurvivingSummariesResult { ok: false, surviving_count: 0u64 },
+        false ->
+            match callee_offsets[0u64] != 0u64 || callee_offsets[n] != callee_edges.length {
+                true -> SurvivingSummariesResult { ok: false, surviving_count: 0u64 },
+                false -> {
+                    csr_zero_u64_loop(rev_counts, n, 0u64);
+                    match csr_validate_and_count_loop(published, mutated, callee_offsets, callee_edges, n, 0u64, rev_counts) {
+                        false -> SurvivingSummariesResult { ok: false, surviving_count: 0u64 },
+                        true -> {
+                            rev_offsets[0u64] = 0u64;
+                            match csr_prefix_sum_loop(rev_counts, rev_offsets, rev_cursor, n, callee_edges.length, 0u64, 0u64) {
+                                false -> SurvivingSummariesResult { ok: false, surviving_count: 0u64 },
+                                true ->
+                                    match csr_scatter_all_loop(published, mutated, callee_offsets, callee_edges, n, 0u64, rev_cursor, rev_callers) {
+                                        false -> SurvivingSummariesResult { ok: false, surviving_count: 0u64 },
+                                        true -> {
+                                            let seed_tail: u64 = csr_seed_mutated_loop(mutated, n, 0u64, invalidated, @mutable worklist[0u64..n], 0u64);
+                                            match csr_bfs_invalidate_loop(rev_offsets, rev_callers, n, invalidated, worklist, 0u64, seed_tail) {
+                                                false -> SurvivingSummariesResult { ok: false, surviving_count: 0u64 },
+                                                true -> {
+                                                    let surviving_count: u64 = csr_collect_surviving_loop(published, invalidated, surviving_out, n, 0u64, 0u64);
+                                                    SurvivingSummariesResult { ok: true, surviving_count: surviving_count }
+                                                }
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
     }
 }
 

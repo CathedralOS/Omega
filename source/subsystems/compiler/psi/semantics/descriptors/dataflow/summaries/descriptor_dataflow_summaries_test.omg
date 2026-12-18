@@ -250,3 +250,209 @@ public machine test_wired_all_descriptor_dataflow_summaries_entrypoints()
     assert_true(|ep|::surviving_summaries_after_mutation(graph, 0u64) == 3u64);
     assert_true(|ep|::surviving_summaries_after_mutation(graph, 2u64) == 0u64);
 }
+
+public machine test_unbounded_summaries_provider_roster_and_csr_invalidation()
+    satisfies DescriptorDataflowSummariesTests::run
+    crashes? Trap
+{
+    // 1. Provider chain substitution past legacy 8-site cap (12-site callee -> 13-site output)
+    //    and multi-word dependency mask union past 64 dependencies (4 words = 256 bits).
+    mutable callee12: [u64; 12];
+    init_seq_u64(@mutable callee12[..], 100u64, 10u64, 0u64);
+    mutable out13: [u64; 13];
+    let chain_ok: |idp|::ProviderChainSliceResult = |ep|::substitute_provider_chain_slices(999u64, @callee12[..], @mutable out13[..]);
+    assert_true(chain_ok.ok && chain_ok.out_len == 13u64 && out13[0u64] == 999u64 && out13[1u64] == 100u64 && out13[12u64] == 210u64);
+    // Negative twin: undersized output buffer (12 < 13) fails closed.
+    let chain_ovf: |idp|::ProviderChainSliceResult = |ep|::substitute_provider_chain_slices(999u64, @callee12[..], @mutable out13[0u64..12u64]);
+    assert_true(!chain_ovf.ok && chain_ovf.out_len == 0u64);
+
+    mutable dep_dst: [u64; 4] = [1u64, 2u64, 4u64, 8u64];
+    let dep_src: [u64; 4] = [16u64, 32u64, 64u64, 128u64];
+    assert_true(|ep|::union_dep_words_slices(@mutable dep_dst[..], @dep_src[..]));
+    assert_true(dep_dst[0u64] == 17u64 && dep_dst[3u64] == 136u64);
+    // Negative twin: mismatched word count fails closed.
+    assert_true(!|ep|::union_dep_words_slices(@mutable dep_dst[..], @dep_src[0u64..3u64]));
+
+    // 2. Machine rank lookup past legacy 8-machine cap (80 machines, both dense fast path and sparse binary search).
+    mutable dense80: [u64; 80];
+    mutable sparse80: [u64; 80];
+    init_seq_u64(@mutable dense80[..], 500u64, 1u64, 0u64);
+    init_seq_u64(@mutable sparse80[..], 1000u64, 7u64, 0u64);
+    let r_dense: |ms|::MachineRankLookup = |ep|::lookup_machine_rank_slice(@dense80[..], 579u64);
+    let r_sparse: |ms|::MachineRankLookup = |ep|::lookup_machine_rank_slice(@sparse80[..], 1000u64 + 73u64 * 7u64);
+    let r_miss: |ms|::MachineRankLookup = |ep|::lookup_machine_rank_slice(@sparse80[..], 1003u64);
+    assert_true(r_dense.found && r_dense.rank == 79u64);
+    assert_true(r_sparse.found && r_sparse.rank == 73u64);
+    assert_true(!r_miss.found);
+    // Negative twin: unsorted tail entry past index 8 fails closed.
+    sparse80[75u64] = sparse80[74u64];
+    assert_true(!|ep|::lookup_machine_rank_slice(@sparse80[..], 1000u64).found);
+
+    // 3. O(V + E) CSR summary invalidation BFS over 80 machines (> 64-bit u64 mask cap!):
+    // - Chain 0 -> 1 -> ... -> 69 (all published, machine 69 mutated => all 70 invalidated!)
+    // - Machine 70 (published) -> 71 (UNPUBLISHED!) -> 69 (mutated): 70 MUST survive because 71 is unpublished!
+    // - Clean published island 72 -> 73 -> ... -> 79: all 8 survive!
+    // Total surviving published summaries = 1 (machine 70) + 8 (machines 72..79) = 9.
+    mutable published: [bool; 80];
+    mutable mutated: [bool; 80];
+    mutable callee_offsets: [u64; 81];
+    mutable callee_edges: [u64; 78];
+    init_csr_graph_80(@mutable published[..], @mutable mutated[..], @mutable callee_offsets[..], @mutable callee_edges[..]);
+    mutable rev_counts: [u64; 80];
+    mutable rev_offsets: [u64; 81];
+    mutable rev_cursor: [u64; 80];
+    mutable rev_callers: [u64; 78];
+    mutable worklist: [u64; 80];
+    mutable invalidated: [bool; 80];
+    mutable surviving_out: [bool; 80];
+
+    let csr_ok: |ms|::SurvivingSummariesResult = |ep|::surviving_summaries_after_mutation_csr(
+        @published[..],
+        @mutated[..],
+        @callee_offsets[..],
+        @callee_edges[..],
+        @mutable rev_counts[..],
+        @mutable rev_offsets[..],
+        @mutable rev_cursor[..],
+        @mutable rev_callers[..],
+        @mutable worklist[..],
+        @mutable invalidated[..],
+        @mutable surviving_out[..]
+    );
+    assert_true(csr_ok.ok && csr_ok.surviving_count == 9u64);
+    assert_true(!surviving_out[0u64] && !surviving_out[69u64] && surviving_out[70u64] && !surviving_out[71u64] && surviving_out[72u64] && surviving_out[79u64]);
+
+    // Negative twin A: undersized worklist (64 < 80) fails closed (`!ok`).
+    let csr_bad_wl: |ms|::SurvivingSummariesResult = |ep|::surviving_summaries_after_mutation_csr(
+        @published[..],
+        @mutated[..],
+        @callee_offsets[..],
+        @callee_edges[..],
+        @mutable rev_counts[..],
+        @mutable rev_offsets[..],
+        @mutable rev_cursor[..],
+        @mutable rev_callers[..],
+        @mutable worklist[0u64..64u64],
+        @mutable invalidated[..],
+        @mutable surviving_out[..]
+    );
+    assert_true(!csr_bad_wl.ok);
+
+    // Negative twin B: out-of-range callee rank (>= 80) fails closed (`!ok`).
+    callee_edges[70u64] = 80u64;
+    let csr_bad_edge: |ms|::SurvivingSummariesResult = |ep|::surviving_summaries_after_mutation_csr(
+        @published[..],
+        @mutated[..],
+        @callee_offsets[..],
+        @callee_edges[..],
+        @mutable rev_counts[..],
+        @mutable rev_offsets[..],
+        @mutable rev_cursor[..],
+        @mutable rev_callers[..],
+        @mutable worklist[..],
+        @mutable invalidated[..],
+        @mutable surviving_out[..]
+    );
+    assert_true(!csr_bad_edge.ok);
+
+    machine init_seq_u64(
+        buf: @mutable [u64],
+        start: u64,
+        stride: u64,
+        idx: u64
+    )
+        requires start <= 100000u64 && stride <= 100u64 && buf.length <= 1000u64 && idx <= buf.length
+        terminates by buf.length - idx
+    {
+        transition (idx == buf.length) {
+            true -> {},
+            false -> {
+                buf[idx] = start + idx * stride;
+                init_seq_u64(buf, start, stride, idx + 1u64)
+            }
+        }
+    }
+
+    machine init_csr_graph_80(
+        published: @mutable [bool],
+        mutated: @mutable [bool],
+        offsets: @mutable [u64],
+        edges: @mutable [u64]
+    )
+        requires published.length == 80u64 && mutated.length == 80u64 && offsets.length == 81u64 && edges.length == 78u64
+    {
+        init_nodes(published, mutated, 0u64);
+        mutated[69u64] = true;
+        published[71u64] = false;
+        // Edges:
+        //   0..69 -> i+1 (69 edges, offsets[0..70] = 0..69)
+        //   69 -> none (offsets[70] = 69)
+        //   70 -> 71 (edge 69, offsets[71] = 70)
+        //   71 -> 69 (edge 70, offsets[72] = 71)
+        //   72..79 -> i+1 (7 edges, edges 71..78, offsets[73..80] = 72..78)
+        //   79 -> none (offsets[80] = 78)
+        offsets[0u64] = 0u64;
+        fill_chain_0_69(offsets, edges, 0u64);
+        offsets[70u64] = 69u64;
+        edges[69u64] = 71u64;
+        offsets[71u64] = 70u64;
+        edges[70u64] = 69u64;
+        offsets[72u64] = 71u64;
+        fill_chain_72_79(offsets, edges, 0u64);
+        offsets[80u64] = 78u64;
+
+        machine init_nodes(
+            pub_buf: @mutable [bool],
+            mut_buf: @mutable [bool],
+            idx: u64
+        )
+            requires pub_buf.length == 80u64 && mut_buf.length == 80u64 && idx <= 80u64
+            terminates by 80u64 - idx
+        {
+            transition (idx == 80u64) {
+                true -> {},
+                false -> {
+                    pub_buf[idx] = true;
+                    mut_buf[idx] = false;
+                    init_nodes(pub_buf, mut_buf, idx + 1u64)
+                }
+            }
+        }
+
+        machine fill_chain_0_69(
+            offs: @mutable [u64],
+            edgs: @mutable [u64],
+            idx: u64
+        )
+            requires offs.length == 81u64 && edgs.length == 78u64 && idx <= 69u64
+            terminates by 69u64 - idx
+        {
+            transition (idx == 69u64) {
+                true -> {},
+                false -> {
+                    edgs[idx] = idx + 1u64;
+                    offs[idx + 1u64] = idx + 1u64;
+                    fill_chain_0_69(offs, edgs, idx + 1u64)
+                }
+            }
+        }
+
+        machine fill_chain_72_79(
+            offs: @mutable [u64],
+            edgs: @mutable [u64],
+            step: u64
+        )
+            requires offs.length == 81u64 && edgs.length == 78u64 && step <= 7u64
+            terminates by 7u64 - step
+        {
+            transition (step == 7u64) {
+                true -> {},
+                false -> {
+                    edgs[71u64 + step] = 73u64 + step;
+                    offs[73u64 + step] = 72u64 + step;
+                    fill_chain_72_79(offs, edgs, step + 1u64)
+                }
+            }
+        }
+    }
+}
