@@ -29,6 +29,39 @@ public machine selected_member_instance(
     |provider_methods|::selected_member_instance(target_has_closed_req, member_is_generic, member, requirement, target, receipts, receipt_count)
 }
 
+public machine err_method_bodies_capacity(
+) -> u64 {
+    |provider_methods|::err_method_bodies_capacity()
+}
+
+public machine conformance_method_bodies_into(
+    required_is_generic: bool,
+    has_prepared_header: bool,
+    prepared_header: |packages|::SymbolKey,
+    keeps_declared_signatures: bool,
+    required_symbol: |packages|::SymbolKey,
+    supplied_symbol: |packages|::SymbolKey,
+    receipts: @[|provider_methods|::SpecializationReceipt],
+    receipt_count: u64,
+    out_headers: @mutable [|packages|::SymbolKey],
+    out_bodies: @mutable [|packages|::SymbolKey]
+) -> |provider_methods|::MethodBodiesSliceResult
+    ensures result.count <= out_headers.length && result.count <= out_bodies.length
+{
+    |provider_methods|::conformance_method_bodies_into(
+        required_is_generic,
+        has_prepared_header,
+        prepared_header,
+        keeps_declared_signatures,
+        required_symbol,
+        supplied_symbol,
+        receipts,
+        receipt_count,
+        out_headers,
+        out_bodies
+    )
+}
+
 public machine empty_provider_row(
 ) -> |providers|::ExternalProviderRow {
     |providers|::empty_provider_row()

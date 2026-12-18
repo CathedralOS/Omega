@@ -25,6 +25,12 @@ public data MethodBodiesResult [copy] {
     recorded_generic_template: bool;
 }
 
+public data MethodBodiesSliceResult [copy] {
+    status: u64;
+    count: u64;
+    recorded_generic_template: bool;
+}
+
 public data StaticParam [copy] {
     symbol: |pkg|::SymbolKey;
     kind: u64;
@@ -146,6 +152,11 @@ public machine err_total_conformance_bounds(
     17u64
 }
 
+public machine err_method_bodies_capacity(
+) -> u64 {
+    18u64
+}
+
 public machine param_other(
 ) -> u64 {
     0u64
@@ -218,42 +229,126 @@ public machine check_provider_method_requirement(
     }
 }
 
-machine insert_pair_sorted_loop(
+machine is_sorted_headers(
+    headers: @[|pkg|::SymbolKey],
+    len: u64,
+    idx: u64
+) -> bool
+    requires len <= headers.length && idx <= len
+    terminates by len - idx
+{
+    transition idx < len {
+        false -> true,
+        true ->
+            match idx == 0u64 || !|pkg|::sym_key_lt(headers[idx], headers[idx - 1u64]) {
+                false -> false,
+                true -> is_sorted_headers(headers, len, idx + 1u64)
+            }
+    }
+}
+
+machine sift_down_pairs(
     headers: @mutable [|pkg|::SymbolKey],
     bodies: @mutable [|pkg|::SymbolKey],
-    pos: u64,
-    header: |pkg|::SymbolKey,
-    body: |pkg|::SymbolKey
-) -> bool
-    requires headers.length > 0u64 && bodies.length > 0u64
-    terminates by pos
+    root: u64,
+    end: u64,
+    steps_remaining: u64
+)
+    requires root < end && end <= headers.length && end <= bodies.length
+    terminates by steps_remaining
 {
-    match pos == 0u64 {
+    transition steps_remaining > 0u64 && root < 4611686018427387903u64 {
+        false -> {},
         true -> {
-            headers[0u64] = header;
-            bodies[0u64] = body;
-            true
-        },
-        false -> {
-            let prev: u64 = pos - 1u64;
-            match prev < headers.length && pos < headers.length && prev < bodies.length && pos < bodies.length {
-                true ->
-                    match |pkg|::sym_key_lt(header, headers[prev]) {
+            let left: u64 = root * 2u64 + 1u64;
+            match left < end {
+                false -> {},
+                true -> {
+                    let right: u64 = left + 1u64;
+                    let child: u64 =
+                        match right < end {
+                            true ->
+                                match |pkg|::sym_key_lt(headers[left], headers[right]) {
+                                    true -> right,
+                                    false -> left
+                                },
+                            false -> left
+                        };
+                    match child < end && |pkg|::sym_key_lt(headers[root], headers[child]) {
+                        false -> {},
                         true -> {
-                            headers[pos] = headers[prev];
-                            bodies[pos] = bodies[prev];
-                            insert_pair_sorted_loop(headers, bodies, prev, header, body)
-                        },
-                        false -> {
-                            headers[pos] = header;
-                            bodies[pos] = body;
-                            true
+                            let tmp_h: |pkg|::SymbolKey = headers[root];
+                            headers[root] = headers[child];
+                            headers[child] = tmp_h;
+                            let tmp_b: |pkg|::SymbolKey = bodies[root];
+                            bodies[root] = bodies[child];
+                            bodies[child] = tmp_b;
+                            sift_down_pairs(headers, bodies, child, end, steps_remaining - 1u64)
                         }
-                    },
-                false -> true
+                    }
+                }
             }
         }
     }
+}
+
+machine heapify_pairs(
+    headers: @mutable [|pkg|::SymbolKey],
+    bodies: @mutable [|pkg|::SymbolKey],
+    len: u64,
+    remaining: u64
+)
+    requires len <= headers.length && len <= bodies.length && remaining <= len
+    terminates by remaining
+{
+    transition remaining > 0u64 {
+        false -> {},
+        true -> {
+            let root: u64 = remaining - 1u64;
+            sift_down_pairs(headers, bodies, root, len, 64u64);
+            heapify_pairs(headers, bodies, len, root)
+        }
+    }
+}
+
+machine drain_heap_pairs(
+    headers: @mutable [|pkg|::SymbolKey],
+    bodies: @mutable [|pkg|::SymbolKey],
+    end: u64
+)
+    requires end <= headers.length && end <= bodies.length
+    terminates by end
+{
+    transition end > 1u64 {
+        false -> {},
+        true -> {
+            let last: u64 = end - 1u64;
+            let tmp_h: |pkg|::SymbolKey = headers[0u64];
+            headers[0u64] = headers[last];
+            headers[last] = tmp_h;
+            let tmp_b: |pkg|::SymbolKey = bodies[0u64];
+            bodies[0u64] = bodies[last];
+            bodies[last] = tmp_b;
+            sift_down_pairs(headers, bodies, 0u64, last, 64u64);
+            drain_heap_pairs(headers, bodies, last)
+        }
+    }
+}
+
+machine sort_header_body_pairs(
+    headers: @mutable [|pkg|::SymbolKey],
+    bodies: @mutable [|pkg|::SymbolKey],
+    len: u64
+)
+    requires len <= headers.length && len <= bodies.length
+{
+    match len <= 1u64 || is_sorted_headers(@headers[..], len, 1u64) {
+        true -> {},
+        false -> {
+            heapify_pairs(headers, bodies, len, len / 2u64);
+            drain_heap_pairs(headers, bodies, len);
+        }
+    };
 }
 
 machine has_dup_headers_loop(
@@ -282,10 +377,11 @@ machine collect_method_bodies_loop(
     required_symbol: |pkg|::SymbolKey,
     headers: @mutable [|pkg|::SymbolKey],
     bodies: @mutable [|pkg|::SymbolKey],
-    out_count: @mutable u64
-) -> u64
-    requires headers.length > 0u64 && bodies.length > 0u64
+    out_count: u64
+) -> MethodBodiesSliceResult
     requires idx <= receipts.length
+    requires out_count <= headers.length && out_count <= bodies.length
+    ensures result.count <= headers.length && result.count <= bodies.length
     terminates by receipts.length - idx
 {
     match idx < receipt_count && idx < receipts.length {
@@ -296,7 +392,7 @@ machine collect_method_bodies_loop(
                 false -> {
                     let req_st: u64 = check_provider_method_requirement(@r, required_symbol);
                     match req_st != pm_ok() {
-                        true -> req_st,
+                        true -> MethodBodiesSliceResult { status: req_st, count: 0u64, recorded_generic_template: true },
                         false ->
                             match !r.has_closed_req {
                                 true ->
@@ -312,30 +408,28 @@ machine collect_method_bodies_loop(
                                     ),
                                 false ->
                                     match !r.matches_contract_scope {
-                                        true -> err_wrong_trait_application(),
+                                        true -> MethodBodiesSliceResult { status: err_wrong_trait_application(), count: 0u64, recorded_generic_template: true },
                                         false ->
                                             match !r.instance_machine_exists {
-                                                true -> err_lost_instance_machine(),
-                                                false -> {
-                                                    let cur: u64 = $out_count;
-                                                    match cur < headers.length && cur < bodies.length {
+                                                true -> MethodBodiesSliceResult { status: err_lost_instance_machine(), count: 0u64, recorded_generic_template: true },
+                                                false ->
+                                                    match out_count < headers.length && out_count < bodies.length {
+                                                        false -> MethodBodiesSliceResult { status: err_method_bodies_capacity(), count: 0u64, recorded_generic_template: true },
                                                         true -> {
-                                                            _ = insert_pair_sorted_loop(headers, bodies, cur, r.closed_req_symbol, r.instance);
-                                                            $out_count = cur + 1u64;
-                                                        },
-                                                        false -> {}
-                                                    };
-                                                    collect_method_bodies_loop(
-                                                        receipts,
-                                                        receipt_count,
-                                                        idx + 1u64,
-                                                        supplied_symbol,
-                                                        required_symbol,
-                                                        headers,
-                                                        bodies,
-                                                        out_count
-                                                    )
-                                                }
+                                                            headers[out_count] = r.closed_req_symbol;
+                                                            bodies[out_count] = r.instance;
+                                                            collect_method_bodies_loop(
+                                                                receipts,
+                                                                receipt_count,
+                                                                idx + 1u64,
+                                                                supplied_symbol,
+                                                                required_symbol,
+                                                                headers,
+                                                                bodies,
+                                                                out_count + 1u64
+                                                            )
+                                                        }
+                                                    }
                                             }
                                     }
                             }
@@ -343,7 +437,76 @@ machine collect_method_bodies_loop(
                 }
             }
         },
-        false -> pm_ok()
+        false -> MethodBodiesSliceResult { status: pm_ok(), count: out_count, recorded_generic_template: true }
+    }
+}
+
+// Unbounded slice-backed counterpart to `conformance_method_bodies`.
+// Fails closed (`err_method_bodies_capacity()`) instead of silently dropping
+// receipts when `out_headers`/`out_bodies` overflow, and sorts in O(N log N)
+// with an O(N) already-sorted fast path.
+public machine conformance_method_bodies_into(
+    required_is_generic: bool,
+    has_prepared_header: bool,
+    prepared_header: |pkg|::SymbolKey,
+    keeps_declared_signatures: bool,
+    required_symbol: |pkg|::SymbolKey,
+    supplied_symbol: |pkg|::SymbolKey,
+    receipts: @[SpecializationReceipt],
+    receipt_count: u64,
+    out_headers: @mutable [|pkg|::SymbolKey],
+    out_bodies: @mutable [|pkg|::SymbolKey]
+) -> MethodBodiesSliceResult
+    ensures result.count <= out_headers.length && result.count <= out_bodies.length
+{
+    match !required_is_generic {
+        true ->
+            match has_prepared_header {
+                true ->
+                    match out_headers.length >= 1u64 && out_bodies.length >= 1u64 {
+                        false -> MethodBodiesSliceResult { status: err_method_bodies_capacity(), count: 0u64, recorded_generic_template: false },
+                        true -> {
+                            out_headers[0u64] = prepared_header;
+                            out_bodies[0u64] = supplied_symbol;
+                            MethodBodiesSliceResult { status: pm_ok(), count: 1u64, recorded_generic_template: false }
+                        }
+                    },
+                false ->
+                    match keeps_declared_signatures {
+                        true ->
+                            match out_headers.length >= 1u64 && out_bodies.length >= 1u64 {
+                                false -> MethodBodiesSliceResult { status: err_method_bodies_capacity(), count: 0u64, recorded_generic_template: false },
+                                true -> {
+                                    out_headers[0u64] = required_symbol;
+                                    out_bodies[0u64] = supplied_symbol;
+                                    MethodBodiesSliceResult { status: pm_ok(), count: 1u64, recorded_generic_template: false }
+                                }
+                            },
+                        false -> MethodBodiesSliceResult { status: err_lost_prepared_header(), count: 0u64, recorded_generic_template: false }
+                    }
+            },
+        false -> {
+            let collected: MethodBodiesSliceResult = collect_method_bodies_loop(
+                receipts,
+                receipt_count,
+                0u64,
+                supplied_symbol,
+                required_symbol,
+                out_headers,
+                out_bodies,
+                0u64
+            );
+            match collected.status != pm_ok() {
+                true -> collected,
+                false -> {
+                    sort_header_body_pairs(out_headers, out_bodies, collected.count);
+                    match collected.count > 1u64 && has_dup_headers_loop(@out_headers[..], 0u64, collected.count) {
+                        true -> MethodBodiesSliceResult { status: err_duplicate_method_body(), count: 0u64, recorded_generic_template: true },
+                        false -> collected
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -358,89 +521,37 @@ public machine conformance_method_bodies(
     receipt_count: u64
 ) -> MethodBodiesResult {
     let z: |pkg|::SymbolKey = zero_sym();
-    match !required_is_generic {
-        true -> {
-            mutable headers: [|pkg|::SymbolKey; 8] = [z, z, z, z, z, z, z, z];
-            mutable bodies: [|pkg|::SymbolKey; 8] = [z, z, z, z, z, z, z, z];
-            match has_prepared_header {
-                true -> {
-                    headers[0u64] = prepared_header;
-                    bodies[0u64] = supplied_symbol;
-                    MethodBodiesResult {
-                        status: pm_ok(),
-                        count: 1u64,
-                        headers: headers,
-                        bodies: bodies,
-                        recorded_generic_template: false
-                    }
-                },
-                false ->
-                    match keeps_declared_signatures {
-                        true -> {
-                            headers[0u64] = required_symbol;
-                            bodies[0u64] = supplied_symbol;
-                            MethodBodiesResult {
-                                status: pm_ok(),
-                                count: 1u64,
-                                headers: headers,
-                                bodies: bodies,
-                                recorded_generic_template: false
-                            }
-                        },
-                        false ->
-                            MethodBodiesResult {
-                                status: err_lost_prepared_header(),
-                                count: 0u64,
-                                headers: headers,
-                                bodies: bodies,
-                                recorded_generic_template: false
-                            }
-                    }
+    mutable headers: [|pkg|::SymbolKey; 8] = [z, z, z, z, z, z, z, z];
+    mutable bodies: [|pkg|::SymbolKey; 8] = [z, z, z, z, z, z, z, z];
+    let res: MethodBodiesSliceResult = conformance_method_bodies_into(
+        required_is_generic,
+        has_prepared_header,
+        prepared_header,
+        keeps_declared_signatures,
+        required_symbol,
+        supplied_symbol,
+        receipts,
+        receipt_count,
+        @mutable headers[..],
+        @mutable bodies[..]
+    );
+    match res.status != pm_ok() {
+        true ->
+            MethodBodiesResult {
+                status: res.status,
+                count: 0u64,
+                headers: [z, z, z, z, z, z, z, z],
+                bodies: [z, z, z, z, z, z, z, z],
+                recorded_generic_template: res.recorded_generic_template
+            },
+        false ->
+            MethodBodiesResult {
+                status: pm_ok(),
+                count: res.count,
+                headers: headers,
+                bodies: bodies,
+                recorded_generic_template: res.recorded_generic_template
             }
-        },
-        false -> {
-            mutable headers: [|pkg|::SymbolKey; 8] = [z, z, z, z, z, z, z, z];
-            mutable bodies: [|pkg|::SymbolKey; 8] = [z, z, z, z, z, z, z, z];
-            mutable count: u64 = 0u64;
-            let st: u64 = collect_method_bodies_loop(
-                receipts,
-                receipt_count,
-                0u64,
-                supplied_symbol,
-                required_symbol,
-                @mutable headers[..],
-                @mutable bodies[..],
-                @mutable count
-            );
-            match st != pm_ok() {
-                true ->
-                    MethodBodiesResult {
-                        status: st,
-                        count: 0u64,
-                        headers: [z, z, z, z, z, z, z, z],
-                        bodies: [z, z, z, z, z, z, z, z],
-                        recorded_generic_template: true
-                    },
-                false ->
-                    match count > 1u64 && has_dup_headers_loop(@headers[..], 0u64, count) {
-                        true ->
-                            MethodBodiesResult {
-                                status: err_duplicate_method_body(),
-                                count: 0u64,
-                                headers: [z, z, z, z, z, z, z, z],
-                                bodies: [z, z, z, z, z, z, z, z],
-                                recorded_generic_template: true
-                            },
-                        false -> MethodBodiesResult {
-                                status: pm_ok(),
-                                count: count,
-                                headers: headers,
-                                bodies: bodies,
-                                recorded_generic_template: true
-                            }
-                    }
-            }
-        }
     }
 }
 
@@ -485,13 +596,7 @@ machine bind_type_and_value_params_loop(
                 true -> {
                     match (pr.kind == param_const() || pr.kind == param_value()) && pr.has_named_ref {
                         true -> {
-                            let cur_s: u64 = $source_bindings;
-                            match cur_s < 1000u64 {
-                                true -> {
-                                    $source_bindings = cur_s + 1u64;
-                                },
-                                false -> {}
-                            };
+                            $source_bindings = $source_bindings +| 1u64;
                         },
                         false -> {}
                     };
@@ -505,22 +610,10 @@ machine bind_type_and_value_params_loop(
                             match pr.kind != param_type() || pr.strength_rank > pu.strength_rank {
                                 true -> err_stronger_type_contract(),
                                 false -> {
-                                    let cur_t: u64 = $type_bindings;
-                                    match cur_t < 1000u64 {
-                                        true -> {
-                                            $type_bindings = cur_t + 1u64;
-                                        },
-                                        false -> {}
-                                    };
+                                    $type_bindings = $type_bindings +| 1u64;
                                     match pr.has_named_ref {
                                         true -> {
-                                            let cur_s1: u64 = $source_bindings;
-                                            match cur_s1 < 1000u64 {
-                                                true -> {
-                                                    $source_bindings = cur_s1 + 1u64;
-                                                },
-                                                false -> {}
-                                            };
+                                            $source_bindings = $source_bindings +| 1u64;
                                         },
                                         false -> {}
                                     };
@@ -529,22 +622,10 @@ machine bind_type_and_value_params_loop(
                                             let tp: StaticParam = tmpl_params[idx];
                                             match tp.kind == param_type() && !|pkg|::sym_key_eq(tp.symbol, pu.symbol) {
                                                 true -> {
-                                                    let cur_t2: u64 = $type_bindings;
-                                                    match cur_t2 < 1000u64 {
-                                                        true -> {
-                                                            $type_bindings = cur_t2 + 1u64;
-                                                        },
-                                                        false -> {}
-                                                    };
+                                                    $type_bindings = $type_bindings +| 1u64;
                                                     match pr.has_named_ref {
                                                         true -> {
-                                                            let cur_s2: u64 = $source_bindings;
-                                                            match cur_s2 < 1000u64 {
-                                                                true -> {
-                                                                    $source_bindings = cur_s2 + 1u64;
-                                                                },
-                                                                false -> {}
-                                                            };
+                                                            $source_bindings = $source_bindings +| 1u64;
                                                         },
                                                         false -> {}
                                                     };
@@ -597,13 +678,7 @@ machine check_callbacks_and_impls_loop(
                                 false -> {
                                     match pu.callback_behavior_id != pr.callback_behavior_id || pu.callback_envelope_id != pr.callback_envelope_id {
                                         true -> {
-                                            let cur_c: u64 = $conformances_emitted;
-                                            match cur_c < 1000u64 {
-                                                true -> {
-                                                    $conformances_emitted = cur_c + 1u64;
-                                                },
-                                                false -> {}
-                                            };
+                                            $conformances_emitted = $conformances_emitted +| 1u64;
                                         },
                                         false -> {}
                                     };
