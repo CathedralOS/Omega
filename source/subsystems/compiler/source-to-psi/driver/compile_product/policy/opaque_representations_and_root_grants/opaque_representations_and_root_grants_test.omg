@@ -366,3 +366,253 @@ public machine test_inert_carrier_and_root_grants_with_scratch_exceed_legacy_cap
     mutable empty_out: [u64; 0];
     require_true(|grants|::collect_grant_selected_targets_into(|grants|::GRANT_SUBJECT_PROVIDER, 77u64, @rows24[..], @mutable empty_out[..]).overflowed);
 }
+
+machine dirty_u8_loop(
+    buf: @mutable [u8],
+    i: u64
+)
+    requires i <= buf.length
+    terminates by buf.length - i
+{
+    transition i == buf.length {
+        true -> {},
+        false -> {
+            buf[i] = 2u8;
+            dirty_u8_loop(buf, i + 1u64)
+        }
+    }
+}
+
+machine init_csr_dag_64_loop(
+    nodes: @mutable [|opaque|::CarrierTypeCsrNode],
+    i: u64
+)
+    requires nodes.length == 64u64 && i <= 64u64
+    terminates by 64u64 - i
+{
+    transition i == 64u64 {
+        true -> {},
+        false -> {
+            // Node 0: 8-field record (> MAX_CHILD_FIELDS = 4) pointing into child_pool[0..8] = [1..8].
+            // Nodes 1..62: FixedArray chain -> i + 1 (converging to primitive leaf 63).
+            // Node 63: primitive leaf.
+            nodes[i] = match i == 0u64 {
+                true ->
+                    |opaque|::CarrierTypeCsrNode {
+                        is_valid: true,
+                        node_kind: |opaque|::NODE_DATA_RECORD,
+                        domain_is_plain_no_cleanup_no_alias: true,
+                        base_type_index: 0u64,
+                        fixed_array_has_closed_length: false,
+                        element_type_index: 0u64,
+                        is_closed_checked_shape: true,
+                        has_cleanup_selection: false,
+                        multiplicity: |opaque|::MULTIPLICITY_UNRESTRICTED,
+                        runtime_child_start: 0u64,
+                        runtime_child_count: 8u64
+                    },
+                false ->
+                    match i == 63u64 {
+                        true ->
+                            |opaque|::CarrierTypeCsrNode {
+                                is_valid: true,
+                                node_kind: |opaque|::NODE_PRIMITIVE,
+                                domain_is_plain_no_cleanup_no_alias: true,
+                                base_type_index: 0u64,
+                                fixed_array_has_closed_length: false,
+                                element_type_index: 0u64,
+                                is_closed_checked_shape: false,
+                                has_cleanup_selection: false,
+                                multiplicity: |opaque|::MULTIPLICITY_UNRESTRICTED,
+                                runtime_child_start: 0u64,
+                                runtime_child_count: 0u64
+                            },
+                        false ->
+                            |opaque|::CarrierTypeCsrNode {
+                                is_valid: true,
+                                node_kind: |opaque|::NODE_FIXED_ARRAY,
+                                domain_is_plain_no_cleanup_no_alias: true,
+                                base_type_index: 0u64,
+                                fixed_array_has_closed_length: true,
+                                element_type_index: i + 1u64,
+                                is_closed_checked_shape: false,
+                                has_cleanup_selection: false,
+                                multiplicity: |opaque|::MULTIPLICITY_UNRESTRICTED,
+                                runtime_child_start: 0u64,
+                                runtime_child_count: 0u64
+                            }
+                    }
+            };
+            init_csr_dag_64_loop(nodes, i + 1u64)
+        }
+    }
+}
+
+machine init_rev128_grant_rows_loop(
+    rows: @mutable [|grants|::ProviderSelectionTargetRow],
+    i: u64
+)
+    requires rows.length == 128u64 && i <= 128u64
+    terminates by 128u64 - i
+{
+    transition i == 128u64 {
+        true -> {},
+        false -> {
+            rows[i] = |grants|::ProviderSelectionTargetRow {
+                provider_symbol_id: 55u64,
+                has_target: true,
+                target_id: 64u64 - (i % 64u64)
+            };
+            init_rev128_grant_rows_loop(rows, i + 1u64)
+        }
+    }
+}
+
+machine init_asc64_grant_rows_loop(
+    rows: @mutable [|grants|::ProviderSelectionTargetRow],
+    i: u64
+)
+    requires rows.length == 64u64 && i <= 64u64
+    terminates by 64u64 - i
+{
+    transition i == 64u64 {
+        true -> {},
+        false -> {
+            rows[i] = |grants|::ProviderSelectionTargetRow {
+                provider_symbol_id: 55u64,
+                has_target: true,
+                target_id: i + 1u64
+            };
+            init_asc64_grant_rows_loop(rows, i + 1u64)
+        }
+    }
+}
+
+machine verify_sorted_1_to_64(
+    items: @[u64],
+    i: u64
+)
+    requires items.length >= 64u64 && i <= 64u64
+    terminates by 64u64 - i
+    crashes? Trap
+{
+    transition i == 64u64 {
+        true -> {},
+        false -> {
+            require_true(items[i] == i + 1u64);
+            verify_sorted_1_to_64(items, i + 1u64)
+        }
+    }
+}
+
+public machine test_inert_carrier_csr_3color_and_root_grants_heapsort_scaling()
+    satisfies CompilerDriverOpaqueRepresentationsAndRootGrantsTests::run
+    crashes? Trap
+{
+    // 1. O(V + E) 3-color CSR validator over 64-node DAG with an 8-field record (> MAX_CHILD_FIELDS = 4) and dirty scratch.
+    mutable csr_nodes: [|opaque|::CarrierTypeCsrNode; 64];
+    init_csr_dag_64_loop(@mutable csr_nodes[..], 0u64);
+    let csr_children: [u64; 8] = [1u64, 2u64, 3u64, 4u64, 5u64, 6u64, 7u64, 8u64];
+    mutable p_nodes: [u64; 80];
+    mutable p_leaving: [bool; 80];
+    mutable visit_state: [u8; 64];
+    dirty_u8_loop(@mutable visit_state[..], 0u64);
+    require_true(|ep|::validate_inert_carrier_csr_with_scratch(
+        @csr_nodes[..],
+        @csr_children[..],
+        0u64,
+        |opaque|::COPY_CHECKED_SEMANTIC,
+        @mutable p_nodes[..],
+        @mutable p_leaving[..],
+        @mutable visit_state[..],
+        512u64
+    ) == |opaque|::CARRIER_OK);
+
+    // Negative twin A: undersized visit_state (63 < 64) fails closed.
+    mutable tiny_visit: [u8; 63];
+    require_true(|ep|::validate_inert_carrier_csr_with_scratch(
+        @csr_nodes[..],
+        @csr_children[..],
+        0u64,
+        |opaque|::COPY_CHECKED_SEMANTIC,
+        @mutable p_nodes[..],
+        @mutable p_leaving[..],
+        @mutable tiny_visit[..],
+        512u64
+    ) == |opaque|::CARRIER_CAPACITY_EXCEEDED);
+
+    // Negative twin B: cycle deep in CSR DAG (node 63 -> node 0) detected in O(1) as CARRIER_RECURSIVE.
+    csr_nodes[63u64].node_kind = |opaque|::NODE_FIXED_ARRAY;
+    csr_nodes[63u64].fixed_array_has_closed_length = true;
+    csr_nodes[63u64].element_type_index = 0u64;
+    dirty_u8_loop(@mutable visit_state[..], 0u64);
+    require_true(|ep|::validate_inert_carrier_csr_with_scratch(
+        @csr_nodes[..],
+        @csr_children[..],
+        0u64,
+        |opaque|::COPY_CHECKED_SEMANTIC,
+        @mutable p_nodes[..],
+        @mutable p_leaving[..],
+        @mutable visit_state[..],
+        512u64
+    ) == |opaque|::CARRIER_RECURSIVE);
+
+    // Negative twin C: OOB CSR child span fails closed as CARRIER_CAPACITY_EXCEEDED.
+    csr_nodes[0u64].runtime_child_count = 9u64;
+    require_true(|ep|::validate_inert_carrier_csr_with_scratch(
+        @csr_nodes[..],
+        @csr_children[..],
+        0u64,
+        |opaque|::COPY_CHECKED_SEMANTIC,
+        @mutable p_nodes[..],
+        @mutable p_leaving[..],
+        @mutable visit_state[..],
+        512u64
+    ) == |opaque|::CARRIER_CAPACITY_EXCEEDED);
+
+    // 2. O(N + K log K) root_grants collector: 128 reverse-ordered duplicated rows -> 64 sorted unique targets.
+    mutable rev128: [|grants|::ProviderSelectionTargetRow; 128];
+    init_rev128_grant_rows_loop(@mutable rev128[..], 0u64);
+    mutable wide_out: [u64; 128];
+    let wide_res: |grants|::GrantTargetCollectOutcome = |ep|::collect_grant_selected_targets_into(
+        |grants|::GRANT_SUBJECT_PROVIDER,
+        55u64,
+        @rev128[..],
+        @mutable wide_out[..]
+    );
+    require_true(!wide_res.overflowed && wide_res.count == 64u64);
+    verify_sorted_1_to_64(@wide_out[..], 0u64);
+
+    // Tight-buffer compaction: 128 raw rows into an exact 64-slot buffer must succeed with identical output.
+    mutable tight_out: [u64; 64];
+    let tight_res: |grants|::GrantTargetCollectOutcome = |ep|::collect_grant_selected_targets_into(
+        |grants|::GRANT_SUBJECT_PROVIDER,
+        55u64,
+        @rev128[..],
+        @mutable tight_out[..]
+    );
+    require_true(!tight_res.overflowed && tight_res.count == 64u64);
+    verify_sorted_1_to_64(@tight_out[..], 0u64);
+
+    // Ascending O(N) fast path.
+    mutable asc64: [|grants|::ProviderSelectionTargetRow; 64];
+    init_asc64_grant_rows_loop(@mutable asc64[..], 0u64);
+    let asc_res: |grants|::GrantTargetCollectOutcome = |ep|::collect_grant_selected_targets_into(
+        |grants|::GRANT_SUBJECT_PROVIDER,
+        55u64,
+        @asc64[..],
+        @mutable tight_out[..]
+    );
+    require_true(!asc_res.overflowed && asc_res.count == 64u64);
+    verify_sorted_1_to_64(@tight_out[..], 0u64);
+
+    // Negative twin: 63-slot buffer for 64 distinct targets fails closed with overflowed == true.
+    mutable small_out: [u64; 63];
+    let ov_res: |grants|::GrantTargetCollectOutcome = |ep|::collect_grant_selected_targets_into(
+        |grants|::GRANT_SUBJECT_PROVIDER,
+        55u64,
+        @rev128[..],
+        @mutable small_out[..]
+    );
+    require_true(ov_res.overflowed && ov_res.count == 63u64);
+}
