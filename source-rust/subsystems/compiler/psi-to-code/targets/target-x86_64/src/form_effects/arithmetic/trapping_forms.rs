@@ -195,7 +195,7 @@ impl TrappingShape {
             Self::Division { guard, remainder } => {
                 let zero = 3 + TRAP_UNLESS;
                 let divide = match guard {
-                    None => 6,
+                    None => 5, // xor edx, edx followed by div r64
                     Some(guard) => 4 + 2 + guard.byte_count() + 5,
                 };
                 zero + divide + if remainder { 3 } else { 0 }

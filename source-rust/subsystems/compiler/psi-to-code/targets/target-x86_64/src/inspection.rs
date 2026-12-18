@@ -24,11 +24,17 @@ pub fn selected_system_call_effects(
     {
         return None;
     }
-    if bytes.len() != 12 || bytes[..2] != [0x48, 0xb8] || bytes[10..] != [0x0f, 0x05] {
-        return None;
-    }
-    let immediate: [u8; 8] = bytes[2..10].try_into().ok()?;
-    if i64::from_le_bytes(immediate) != number {
+    let decoded = match bytes.strip_suffix(&[0x0f, 0x05])? {
+        [0x31, 0xc0] => 0,
+        [0xb8, immediate @ ..] if number != 0 => {
+            i64::from(u32::from_le_bytes(immediate.try_into().ok()?))
+        }
+        [0x48, 0xb8, immediate @ ..] if number > i64::from(u32::MAX) => {
+            i64::from_le_bytes(immediate.try_into().ok()?)
+        }
+        _ => return None,
+    };
+    if decoded != number {
         return None;
     }
     let catalog = crate::register_model::canonical_x86_64_register_constraint_catalog();
@@ -158,21 +164,18 @@ pub fn floating_control_slots(save: &[u8], restore: &[u8]) -> Option<(u32, u32)>
 
 pub fn decode_hosted_exit_process_register(target: NativeTarget, bytes: &[u8]) -> Option<u8> {
     let syscall = crate::hosted_kernel::hosted_exit_syscall_number(target)?;
-    if bytes.len() != 12 {
-        return None;
+    let prefix = bytes
+        .strip_suffix(&[0x0f, 0x05, 0x0f, 0x0b])?
+        .strip_suffix(&syscall.to_le_bytes())?
+        .strip_suffix(&[0xb8])?;
+    match prefix {
+        [] => Some(7),
+        [rex @ (0x40 | 0x44), 0x89, operands] if operands & 0xc7 == 0xc7 => {
+            let register = ((operands >> 3) & 7) | ((rex & 4) << 1);
+            (!matches!(register, 4 | 7)).then_some(register)
+        }
+        _ => None,
     }
-    let register = ((bytes[2] >> 3) & 7) | ((bytes[0] & 4) << 1);
-    if bytes[0] & 0xfb != 0x40
-        || bytes[1] != 0x89
-        || bytes[2] & 0xc7 != 0xc7
-        || register == 4
-        || bytes[3] != 0xb8
-        || bytes[4..8] != syscall.to_le_bytes()
-        || bytes[8..] != [0x0f, 0x05, 0x0f, 0x0b]
-    {
-        return None;
-    }
-    Some(register)
 }
 
 pub fn decode_x86_64_selected_hosted_exit_process_i32(

@@ -41,7 +41,10 @@ pub fn declaration(
         MachineTrapBehavior::HostedExitReturnedV1,
         MachineBarrier::ExternalEffect,
         MachineAlternativeFamily::HostedExitProcessI32,
-        MachineSizeKnowledge::ExactBytes(12),
+        MachineSizeKnowledge::EncoderResolved {
+            minimum_bytes: 9,
+            maximum_bytes: Some(12),
+        },
         effects(target)?,
     ))
 }

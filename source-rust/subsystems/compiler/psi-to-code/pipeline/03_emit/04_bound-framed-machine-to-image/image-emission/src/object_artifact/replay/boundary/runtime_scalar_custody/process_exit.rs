@@ -27,7 +27,17 @@ pub(crate) fn shape_is_exact(target: NativeTarget, settlement: &BoundarySettleme
         return false;
     };
     let byte_count = if target == NativeTarget::linux_x64() || target == NativeTarget::macos_x64() {
-        12
+        if matches!(
+            argument.placement.locations.as_slice(),
+            [ValueLocation::Register {
+                register: MachineRegister::X86Rdi,
+                ..
+            }]
+        ) {
+            9
+        } else {
+            12
+        }
     } else if target == NativeTarget::linux_arm64() || target == NativeTarget::macos_arm64() {
         16
     } else {

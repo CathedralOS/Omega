@@ -298,12 +298,12 @@ fn append_saturating(
             append_idiv(bytes, r);
         }
         SaturatingForm::RemainderUnsigned => {
-            rr64(bytes, 0x31, regs[3], regs[3]);
+            append_self_clear(bytes, regs[3]);
             bytes.extend([rex64(0, 0, r), 0xf7, modrm(3, 6, r)]);
             rr64(bytes, 0x89, regs[3], res);
         }
         SaturatingForm::RemainderSigned => {
-            rr64(bytes, 0x31, regs[3], regs[3]);
+            append_self_clear(bytes, regs[3]);
             bytes.extend([
                 rex64(0, 0, r),
                 0x83,
@@ -431,7 +431,7 @@ fn append_trapping(bytes: &mut Vec<u8>, form: TrappingForm, regs: &[u8]) -> Resu
                 }
                 append_idiv(bytes, div);
             } else {
-                rr64(bytes, 0x31, 2, 2);
+                append_self_clear(bytes, 2);
                 bytes.extend([rex64(0, 0, div), 0xf7, modrm(3, 6, div)]);
             }
             if remainder {
@@ -638,7 +638,10 @@ pub(crate) fn encode_unchecked(
         }
         Kind::CompareI64Immediate { immediate } => {
             let imm = i32_imm(immediate)?;
-            if let Ok(imm8) = i8::try_from(imm) {
+            // TEST sets the same condition codes used by integer consumers as CMP against zero.
+            if imm == 0 {
+                append_self_test(&mut bytes, regs[0]);
+            } else if let Ok(imm8) = i8::try_from(imm) {
                 bytes.extend([rex64(0, 0, regs[0]), 0x83, modrm(3, 7, regs[0]), imm8 as u8]);
             } else {
                 bytes.extend([rex64(0, 0, regs[0]), 0x81, modrm(3, 7, regs[0])]);
@@ -657,7 +660,7 @@ pub(crate) fn encode_unchecked(
         }
         Kind::ExactRemainderU64 { .. } => {
             require_div_layout(regs)?;
-            rr64(&mut bytes, 0x31, regs[3], regs[3]);
+            append_self_clear(&mut bytes, regs[3]);
             bytes.extend([rex64(0, 0, regs[1]), 0xf7, modrm(3, 6, regs[1])]);
             rr64(&mut bytes, 0x89, regs[3], regs[2]);
         }
@@ -698,7 +701,7 @@ pub(crate) fn encode_unchecked(
         }
         Kind::WrappingRemainderI64 { .. } => {
             require_div_layout(regs)?;
-            rr64(&mut bytes, 0x31, regs[3], regs[3]);
+            append_self_clear(&mut bytes, regs[3]);
             bytes.extend([
                 rex64(0, 0, regs[1]),
                 0x83,

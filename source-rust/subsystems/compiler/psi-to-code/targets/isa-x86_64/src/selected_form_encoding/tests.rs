@@ -898,6 +898,10 @@ fn exhaustive_families_encode_validate_and_reject_corruptions() {
             let ops = views(p, names);
             let key = Key { family, variant: 0 };
             let enc = encode_x86_64_selected_form(p, kind, key, &ops).unwrap();
+            if op == SaturatingOperation::Remainder {
+                assert_eq!(&enc.bytes()[..2], &[0x31, 0xd2]);
+                assert_eq!(enc.bytes().len(), if carrier.is_signed() { 16 } else { 8 });
+            }
             assert_eq!(
                 validate_x86_64_selected_form_encoding(p, kind, key, &ops, enc.bytes()).unwrap(),
                 enc
@@ -1482,6 +1486,34 @@ fn system_call_conformance_and_callback_field_vectors() {
         .into_iter()
         .map(|k| catalog.constraint(k).unwrap())
         .collect();
+    let operands: Vec<_> = rows[0]
+        .operands
+        .iter()
+        .map(|operand| operand.fixed_view.unwrap())
+        .collect();
+    let accesses: Vec<_> = rows[0]
+        .operands
+        .iter()
+        .map(|operand| operand.access)
+        .collect();
+    for (number, length) in [(0, 4), (1, 7), (i64::from(u32::MAX), 7), (1_i64 << 32, 12)] {
+        let encoded = system_call::encode_x86_64_selected_system_call_form(
+            target, p, kind, key, &operands, &accesses, number,
+        )
+        .unwrap();
+        assert_eq!(encoded.bytes().len(), length);
+        if length < 12 {
+            let mut overlong = vec![0x48, 0xb8];
+            overlong.extend(number.to_le_bytes());
+            overlong.extend([0x0f, 0x05]);
+            assert!(
+                system_call::validate_x86_64_selected_system_call_form(
+                    target, p, kind, key, &operands, &accesses, number, &overlong
+                )
+                .is_err()
+            );
+        }
+    }
     isa_conformance::system_call::conformance(
         &rows,
         p.model().view_named("rsp").unwrap().id,
@@ -2086,13 +2118,14 @@ fn immediate_products_use_the_shortest_signed_width_and_preserve_the_binding() {
 fn compact_imm8_compare_mask_and_load8_indexed_round_trip_and_reject_overlong() {
     let p = phys();
 
-    // CompareI64Immediate: 0..=127 uses 4-byte 0x83 imm8; 128..=4095 uses 7-byte 0x81 imm32.
+    // CompareI64Immediate uses TEST for zero. 1..=127 uses 4-byte 0x83 imm8; 128..=4095 uses 7-byte 0x81 imm32.
     let cmp_key = Key {
         family: Family::CompareI64Immediate,
         variant: 0,
     };
     for (imm, reg, expected) in [
-        (0u128, "rax", &[0x48, 0x83, 0xf8, 0x00][..]),
+        (0u128, "rax", &[0x48, 0x85, 0xc0][..]),
+        (0, "r11", &[0x4d, 0x85, 0xdb]),
         (127, "r11", &[0x49, 0x83, 0xfb, 0x7f]),
         (128, "rax", &[0x48, 0x81, 0xf8, 0x80, 0x00, 0x00, 0x00]),
     ] {
@@ -2105,6 +2138,19 @@ fn compact_imm8_compare_mask_and_load8_indexed_round_trip_and_reject_overlong() 
         assert_eq!(
             validate_x86_64_selected_form_encoding(p, kind, cmp_key, &ops, enc.bytes()).unwrap(),
             enc
+        );
+    }
+    let zero = Kind::CompareI64Immediate {
+        immediate: IntegerValue::Signed(0),
+    };
+    let operands = views(p, &["r11"]);
+    for invalid in [
+        &[0x49, 0x83, 0xfb, 0][..],
+        &[0x45, 0x85, 0xdb],
+        &[0x4d, 0x85, 0xda],
+    ] {
+        assert!(
+            validate_x86_64_selected_form_encoding(p, zero, cmp_key, &operands, invalid).is_err()
         );
     }
     // Overlong imm32 encoding for immediate=127 must be rejected.
@@ -4288,5 +4334,38 @@ fn high_multiply_preserves_both_results() {
         assert_every_bit_flip_rejected(encoding.bytes(), |bytes| {
             validate_x86_64_selected_form_encoding(physical, kind, key, &operands, bytes).is_err()
         });
+    }
+}
+
+#[test]
+fn hosted_exit_omits_only_the_edi_identity_copy() {
+    let physical = phys();
+    let kind = Kind::HostedExitProcessI32;
+    let key = Key {
+        family: Family::HostedExitProcessI32,
+        variant: 0,
+    };
+    for target in [NativeTarget::linux_x64(), NativeTarget::macos_x64()] {
+        let operands = views(physical, &["rdi"]);
+        let encoded = hosted_exit_process::encode_x86_64_selected_hosted_exit_process_form(
+            target, physical, kind, key, &operands,
+        )
+        .unwrap();
+        assert_eq!(encoded.bytes().len(), 9);
+        let validate = |register, bytes: &[u8]| {
+            hosted_exit_process::validate_x86_64_selected_hosted_exit_process_form(
+                target,
+                physical,
+                kind,
+                key,
+                &views(physical, &[register]),
+                bytes,
+            )
+        };
+        assert_eq!(validate("rdi", encoded.bytes()).unwrap(), encoded);
+        assert!(validate("r15", encoded.bytes()).is_err());
+        let mut redundant = vec![0x40, 0x89, 0xff];
+        redundant.extend(encoded.bytes());
+        assert!(validate("rdi", &redundant).is_err());
     }
 }
