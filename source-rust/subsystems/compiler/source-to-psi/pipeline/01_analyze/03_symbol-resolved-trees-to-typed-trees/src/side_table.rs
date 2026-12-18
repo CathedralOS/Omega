@@ -5560,15 +5560,20 @@ impl<'input> SideTableTyper<'input> {
         self.state_domain_constraints = saved_domain_constraints;
     }
 
-    fn is_pure_nominal_domain(&self, domain_sym: SymbolId) -> bool {
-        for &item_handle in &self.ast.roots.items {
-            if let Item::Domain(domain) = self.ast.items.item(item_handle)
-                && self.resolved.item_symbol(self.dense_index, item_handle) == Some(domain_sym)
+    fn domain_definition(&self, symbol: SymbolId) -> Option<&DomainDefinition> {
+        self.ast.roots.items.iter().find_map(|&item| {
+            if let Item::Domain(domain) = self.ast.items.item(item)
+                && self.resolved.item_symbol(self.dense_index, item) == Some(symbol)
             {
-                return self.ast.items.proof_facts(domain.facts).is_empty();
+                return Some(domain);
             }
-        }
-        false
+            None
+        })
+    }
+
+    fn is_pure_nominal_domain(&self, domain_sym: SymbolId) -> bool {
+        self.domain_definition(domain_sym)
+            .is_some_and(|domain| self.ast.items.proof_facts(domain.facts).is_empty())
     }
 
     fn collect_simple_param_bounds(
@@ -6132,6 +6137,7 @@ impl<'input> SideTableTyper<'input> {
         carrier: TypeId,
         expected: Option<SymbolId>,
         value: ExpressionHandle,
+        destination: Destination,
     ) {
         if matches!(
             self.typed.type_pool.kind(carrier),
@@ -6139,11 +6145,24 @@ impl<'input> SideTableTyper<'input> {
         ) && let Some(supplied) = self.known_supplied_domain(value)
             && supplied != expected
         {
-            self.record_refusal(
-                TypeRefusalKind::DomainConstraint,
+            let kind = TypeRefusalKind::DomainConstraint;
+            let message = self
+                .binding_domain_message(expected, supplied, destination)
+                .unwrap_or_else(|| {
+                    self.refusal_message(
+                        kind,
+                        Some(carrier),
+                        Some(carrier),
+                        destination,
+                        Some(value),
+                    )
+                });
+            self.record_diagnostic(
+                kind,
                 self.ast.expressions.source_span(value),
                 Some(carrier),
                 Some(carrier),
+                message,
             );
         }
     }
@@ -6156,15 +6175,14 @@ impl<'input> SideTableTyper<'input> {
                 } else {
                     None
                 };
+                let outer = self.receiving.local;
                 let initializer_type = if local.initial_value.is_valid() {
-                    let outer = self.receiving.local.replace(local.name.as_str(self.ast));
-                    let ty = self.type_at_destination(
+                    self.receiving.local = Some(local.name.as_str(self.ast));
+                    self.type_at_destination(
                         local.initial_value,
                         annotated_type,
                         Destination::Local,
-                    );
-                    self.receiving.local = outer;
-                    ty
+                    )
                 } else {
                     None
                 };
@@ -6188,7 +6206,12 @@ impl<'input> SideTableTyper<'input> {
                     let domain = if local.type_reference.is_valid() {
                         let expected = self.binding_domain(local.type_reference);
                         if initializer_type.is_some() {
-                            self.check_binding_domain(local_type, expected, local.initial_value);
+                            self.check_binding_domain(
+                                local_type,
+                                expected,
+                                local.initial_value,
+                                Destination::Local,
+                            );
                         }
                         expected
                     } else {
@@ -6211,6 +6234,7 @@ impl<'input> SideTableTyper<'input> {
                     self.typed.metrics.local_bindings_indexed =
                         self.typed.metrics.local_bindings_indexed.saturating_add(1);
                 }
+                self.receiving.local = outer;
             }
             StatementNode::Assignment(assignment) => {
                 if self.is_discard_assignment_target(assignment.target) {
@@ -6223,7 +6247,12 @@ impl<'input> SideTableTyper<'input> {
                         Destination::Assignment,
                     ) && let Some(binding) = self.named_binding(assignment.target)
                     {
-                        self.check_binding_domain(carrier, binding.domain, assignment.value);
+                        self.check_binding_domain(
+                            carrier,
+                            binding.domain,
+                            assignment.value,
+                            Destination::Assignment,
+                        );
                     }
                 }
             }
@@ -8600,6 +8629,7 @@ impl<'input> SideTableTyper<'input> {
                                 element_ty,
                                 atomic_domain,
                                 argument_handles[0],
+                                Destination::Argument,
                             );
                         }
                         "compare_exchange" | "compare_exchange_weak" | "compare_exchange_once"
@@ -8609,11 +8639,13 @@ impl<'input> SideTableTyper<'input> {
                                 element_ty,
                                 atomic_domain,
                                 argument_handles[0],
+                                Destination::Argument,
                             );
                             self.check_binding_domain(
                                 element_ty,
                                 atomic_domain,
                                 argument_handles[1],
+                                Destination::Argument,
                             );
                         }
                         _ => {}

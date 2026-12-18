@@ -46,6 +46,15 @@ pub(super) enum Destination {
 }
 
 impl Destination {
+    fn receiver(self) -> &'static str {
+        match self {
+            Self::Local => "the local it initializes",
+            Self::Argument => "the parameter it is passed for",
+            Self::ArrayElement => "the array element it initializes",
+            _ => self.description(),
+        }
+    }
+
     fn description(self) -> &'static str {
         match self {
             Self::Value | Self::Local | Self::ArrayElement => "the destination",
@@ -128,6 +137,32 @@ impl SideTableTyper<'_> {
                 .clone(),
             _ => return None,
         })
+    }
+
+    pub(super) fn binding_domain_message(
+        &self,
+        expected: Option<super::SymbolId>,
+        supplied: Option<super::SymbolId>,
+        destination: Destination,
+    ) -> Option<String> {
+        if self.receiving.machine.is_empty() {
+            return None;
+        }
+        // Resolution indexes the leaf name. Diagnostics need the declaration,
+        // including its carrier, even if the use site imported it by alias.
+        let describe = |domain| match domain {
+            None => Some("no domain".to_owned()),
+            Some(symbol) => {
+                let name = self.domain_definition(symbol)?.name.as_str(self.ast);
+                (!name.is_empty()).then(|| format!("`{name}`"))
+            }
+        };
+        let actual = describe(supplied)?;
+        let required = describe(expected)?;
+        let place = destination.receiver();
+        Some(self.receiving.describe(format!(
+            "this value's type carries {actual} and {place} declares {required}: a type gains or loses a domain only through a cast that names the domain (`as +D`, `as -D`), never by where the value is supplied"
+        )))
     }
 
     pub(super) fn refusal_message(
@@ -223,16 +258,10 @@ impl SideTableTyper<'_> {
                     {
                         let explicit = matches!(self.ast.expressions.expression(handle),
                             super::ExpressionNode::Integer(literal) if literal.landing().is_some());
-                        let receiving = match destination {
-                            Destination::Local => "the local it initializes",
-                            Destination::Argument => "the parameter it is passed for",
-                            Destination::ArrayElement => "the array element it initializes",
-                            _ => place,
-                        };
                         let (subject, receiver) = if explicit {
                             ("literal", "its context")
                         } else {
-                            ("value", receiving)
+                            ("value", destination.receiver())
                         };
                         return self.receiving.describe(format!(
                             "this {subject} has scalar carrier `{actual}` but {receiver} requires `{required}`: there is no implicit scalar conversion at a receiving type"

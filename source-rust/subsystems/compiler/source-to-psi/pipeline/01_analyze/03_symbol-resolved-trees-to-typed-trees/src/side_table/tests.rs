@@ -1168,6 +1168,45 @@ fn scalar_bindings_require_the_selected_domain_at_each_write() {
 }
 
 #[test]
+fn domain_errors_name_the_declaration_and_the_receiving_write() {
+    for (body, mismatch, context) in [
+        (
+            "let x: u64 in Small = 4u64;",
+            "no domain and the local it initializes declares `u64::Small`",
+            "the local binding of `read::entry::x`",
+        ),
+        (
+            "let x: u64 in Small = 4u64 as +Other;",
+            "`u64::Other` and the local it initializes declares `u64::Small`",
+            "the local binding of `read::entry::x`",
+        ),
+        (
+            "let y: u64 = n;",
+            "`u64::Small` and the local it initializes declares no domain",
+            "the local binding of `read::entry::y`",
+        ),
+        (
+            "mutable x: u64 in Small = n; x = 4u64;",
+            "no domain and the place it is assigned to declares `u64::Small`",
+            "supplied while reading the body of `read`",
+        ),
+    ] {
+        let source = format!(
+            "domain u64::Small; domain u64::Other; machine read(n: u64 in Small) {{ {body} }}"
+        );
+        let typed = parse_resolve_and_type(&source);
+        let diagnostics = typed.typing_diagnostics();
+        assert_eq!(diagnostics.len(), 1, "{body}: {diagnostics:?}");
+        let message = &diagnostics[0].message;
+        assert!(
+            message.contains(mismatch) && message.contains(context),
+            "{body}: {message}"
+        );
+        assert_eq!(diagnostics[0].source_span, Some(typed.refusals()[0].span));
+    }
+}
+
+#[test]
 fn types_collection_length_and_domain_entry_exit_casts() {
     let source = "
         domain u64::Small requires self >= 0 && self <= 5;
