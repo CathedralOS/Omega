@@ -4,7 +4,7 @@ use {lowered_program_names}/values/machine_values.omg as srep_02;
 use {lowered_program_call_closure_and_providers}/call_closure_and_providers.omg as srep_03;
 use {lowered_program_contracts_and_math}/contracts_and_math.omg as srep_04;
 use {lowered_program_width_inventory}/width_inventory.omg as srep_05;
-use {lowered_source_publication}/source_roster.omg as srep_06;
+use {lowered_source_publication}/roster/source_roster.omg as srep_06;
 use {prepared_source}/prepared_source.omg as srep_07;
 use {provider_choice_inputs}/provider_choice_inputs.omg as srep_08;
 use {published_source_invocation}/invocation.omg as srep_09;
