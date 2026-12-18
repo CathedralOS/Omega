@@ -1,0 +1,1225 @@
+//! Const-generic argument validation and type-reference lowering.
+
+use super::*;
+
+impl<'input> SideTableTyper<'input> {
+    pub(super) fn is_unsigned_integer_type(&self, type_id: TypeId) -> bool {
+        if matches!(type_id, TypeId::UNTYPED_INT | TypeId::ADDRESS) {
+            return true;
+        }
+        self.typed
+            .type_pool
+            .row(type_id)
+            .is_some_and(|row| row.kind == TypeKind::Int && row.data_first == 0)
+    }
+
+    pub(super) fn expression_has_non_unsigned_const_param(
+        &self,
+        expr: ExpressionHandle,
+        depth: usize,
+    ) -> bool {
+        if depth >= 16 || !expr.is_valid() {
+            return false;
+        }
+        match self.ast.expressions.expression(expr) {
+            ExpressionNode::Name { .. } => self
+                .resolved
+                .expression_symbol(self.dense_index, expr)
+                .and_then(|symbol| self.const_parameter(symbol))
+                .and_then(|parameter| parameter.const_type)
+                .is_some_and(|ty| !self.is_unsigned_integer_type(ty)),
+            ExpressionNode::Boolean(_) | ExpressionNode::Float(_) | ExpressionNode::String(_) => {
+                true
+            }
+            ExpressionNode::Call(call) => {
+                let target_name = call.target.as_str(self.ast);
+                let target_src = call.target.source_span().source_id;
+                self.top_level_machine_by_source_name
+                    .get(target_src.0 as u32, target_name)
+                    .map(|&index| self.top_level_machines[index].3)
+                    .and_then(|machine_ty| {
+                        let row = self.typed.type_pool.row(machine_ty)?;
+                        (row.kind == TypeKind::Machine)
+                            .then(|| TypeId::new(row.data_third))
+                            .flatten()
+                    })
+                    .is_some_and(|ret_ty| !self.is_unsigned_integer_type(ret_ty))
+            }
+            ExpressionNode::Integer(literal) => literal
+                .landing()
+                .is_some_and(|landing| landing.landed_type.is_signed()),
+            ExpressionNode::Unary(unary) => {
+                self.expression_has_non_unsigned_const_param(unary.operand, depth + 1)
+            }
+            ExpressionNode::Binary(binary) => {
+                self.expression_has_non_unsigned_const_param(binary.left, depth + 1)
+                    || self.expression_has_non_unsigned_const_param(binary.right, depth + 1)
+            }
+            ExpressionNode::Block(block) => {
+                block.tail.is_valid()
+                    && self.expression_has_non_unsigned_const_param(block.tail, depth + 1)
+            }
+            _ => false,
+        }
+    }
+
+    pub(super) fn unwrap_array_const_elements(
+        &self,
+        expr: ExpressionHandle,
+    ) -> Option<Vec<ExpressionHandle>> {
+        if !expr.is_valid() {
+            return None;
+        }
+        match self.ast.expressions.expression(expr) {
+            ExpressionNode::ArrayLiteral(array) => {
+                Some(self.ast.expressions.expression_handles(*array).to_vec())
+            }
+            ExpressionNode::Block(block) => {
+                if self
+                    .ast
+                    .statements
+                    .block_statements(block.statements)
+                    .is_empty()
+                {
+                    self.unwrap_array_const_elements(block.tail)
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        }
+    }
+
+    pub(super) fn is_array_const_expression(&self, expr: ExpressionHandle) -> bool {
+        self.unwrap_array_const_elements(expr).is_some()
+    }
+
+    pub(super) fn eval_closed_const_i128(&self, expr: ExpressionHandle, depth: u8) -> Option<i128> {
+        if depth > 16 || !expr.is_valid() {
+            return None;
+        }
+        match self.ast.expressions.expression(expr) {
+            ExpressionNode::Integer(literal) => literal.value_u64().map(i128::from),
+            ExpressionNode::Binary(binary) => {
+                let left = self.eval_closed_const_i128(binary.left, depth + 1)?;
+                let right = self.eval_closed_const_i128(binary.right, depth + 1)?;
+                match binary.operator {
+                    BinaryOperator::Add => left.checked_add(right),
+                    BinaryOperator::Subtract => left.checked_sub(right),
+                    BinaryOperator::Multiply => left.checked_mul(right),
+                    _ => None,
+                }
+            }
+            ExpressionNode::Block(block)
+                if self
+                    .ast
+                    .statements
+                    .block_statements(block.statements)
+                    .is_empty() =>
+            {
+                self.eval_closed_const_i128(block.tail, depth + 1)
+            }
+            _ => None,
+        }
+    }
+
+    pub(super) fn const_array_element_is_valid(
+        &mut self,
+        expr: ExpressionHandle,
+        elem_ty: TypeId,
+        depth: u8,
+    ) -> bool {
+        if depth > 16 || !expr.is_valid() {
+            return false;
+        }
+        match self.ast.expressions.expression(expr).clone() {
+            ExpressionNode::Integer(literal) => {
+                let Some(elem_row) = self.typed.type_pool.row(elem_ty) else {
+                    return false;
+                };
+                if elem_row.kind != TypeKind::Int {
+                    return false;
+                }
+                let expected_signed = elem_row.data_first == 1;
+                let expected_width = elem_row.data_second;
+                if let Some(landing) = literal.landing() {
+                    let landed_ty =
+                        type_id_from_landed_integer(&mut self.typed.type_pool, landing.landed_type);
+                    if landed_ty != elem_ty {
+                        return false;
+                    }
+                }
+                if let Some(val) = literal.value_u64() {
+                    if expected_signed {
+                        expected_width >= 64 || val < (1u64 << (expected_width - 1))
+                    } else {
+                        expected_width >= 64 || val < (1u64 << expected_width)
+                    }
+                } else {
+                    false
+                }
+            }
+            ExpressionNode::Name { .. } => true,
+            ExpressionNode::Unary(unary) => {
+                self.const_array_element_is_valid(unary.operand, elem_ty, depth + 1)
+            }
+            ExpressionNode::Binary(binary) => {
+                if matches!(
+                    binary.operator,
+                    BinaryOperator::Divide | BinaryOperator::Modulo
+                ) {
+                    return false;
+                }
+                if !self.const_array_element_is_valid(binary.left, elem_ty, depth + 1)
+                    || !self.const_array_element_is_valid(binary.right, elem_ty, depth + 1)
+                {
+                    return false;
+                }
+                if let Some(value) = self.eval_closed_const_i128(expr, 0)
+                    && let Some(elem_row) = self.typed.type_pool.row(elem_ty)
+                    && elem_row.kind == TypeKind::Int
+                {
+                    let signed = elem_row.data_first == 1;
+                    let width = elem_row.data_second;
+                    if signed {
+                        let min = if width >= 128 {
+                            i128::MIN
+                        } else {
+                            -(1i128 << (width - 1))
+                        };
+                        let max = if width >= 128 {
+                            i128::MAX
+                        } else {
+                            (1i128 << (width - 1)) - 1
+                        };
+                        if value < min || value > max {
+                            return false;
+                        }
+                    } else {
+                        let max = if width >= 127 {
+                            i128::MAX
+                        } else {
+                            (1i128 << width) - 1
+                        };
+                        if value < 0 || value > max {
+                            return false;
+                        }
+                    }
+                }
+                true
+            }
+            ExpressionNode::Block(block) => {
+                self.ast
+                    .statements
+                    .block_statements(block.statements)
+                    .is_empty()
+                    && self.const_array_element_is_valid(block.tail, elem_ty, depth + 1)
+            }
+            _ => false,
+        }
+    }
+
+    pub(super) fn validate_const_array_expression(
+        &mut self,
+        expr: ExpressionHandle,
+        expected_type: Option<TypeId>,
+        span: SourceSpan,
+    ) -> Option<TypeId> {
+        let elements = self.unwrap_array_const_elements(expr)?;
+        let Some(expected) = expected_type else {
+            self.record_refusal(TypeRefusalKind::ContractMismatch, span, None, None);
+            return None;
+        };
+        let Some(exp_row) = self.typed.type_pool.row(expected) else {
+            self.record_refusal(
+                TypeRefusalKind::ContractMismatch,
+                span,
+                Some(expected),
+                None,
+            );
+            return None;
+        };
+        if exp_row.kind != TypeKind::Array {
+            self.record_refusal(
+                TypeRefusalKind::ContractMismatch,
+                span,
+                Some(expected),
+                None,
+            );
+            return None;
+        }
+        let Some(elem_ty) = TypeId::new(exp_row.data_first) else {
+            self.record_refusal(
+                TypeRefusalKind::ContractMismatch,
+                span,
+                Some(expected),
+                None,
+            );
+            return None;
+        };
+        match self.typed.type_pool.array_extent(expected) {
+            FixedArrayExtent::Literal(expected_len) if elements.len() as u64 == expected_len => {}
+            _ => {
+                self.record_refusal(
+                    TypeRefusalKind::ContractMismatch,
+                    span,
+                    Some(expected),
+                    None,
+                );
+                return None;
+            }
+        }
+        let refusals_before = self.typed.refusals().len();
+        for elem in elements {
+            if !self.const_array_element_is_valid(elem, elem_ty, 0) {
+                self.record_refusal(
+                    TypeRefusalKind::ContractMismatch,
+                    span,
+                    Some(expected),
+                    None,
+                );
+                return None;
+            }
+            let elem_actual = self.type_expression(elem, Some(elem_ty));
+            if self.typed.refusals().len() > refusals_before
+                || elem_actual.is_none_or(|actual| {
+                    !self.types_compatible_with_generic_expected(elem_ty, actual, 0)
+                })
+            {
+                self.record_refusal(
+                    TypeRefusalKind::ContractMismatch,
+                    span,
+                    Some(expected),
+                    None,
+                );
+                return None;
+            }
+        }
+        Some(expected)
+    }
+
+    pub(super) fn validate_const_generic_argument(
+        &mut self,
+        arg_ref: TypeReferenceHandle,
+        expected_type: Option<TypeId>,
+        is_value_param: bool,
+        span: SourceSpan,
+    ) -> bool {
+        match self.ast.type_references.type_reference(arg_ref) {
+            TypeReferenceNode::ConstExpression(expression) => {
+                let expr = *expression;
+                if !expr.is_valid() {
+                    return true;
+                }
+                if self.is_array_const_expression(expr) {
+                    return self
+                        .validate_const_array_expression(expr, expected_type, span)
+                        .is_some();
+                }
+                match self.ast.expressions.expression(expr) {
+                    ExpressionNode::Integer(literal) => {
+                        if let Some(landing) = literal.landing() {
+                            let actual = type_id_from_landed_integer(
+                                &mut self.typed.type_pool,
+                                landing.landed_type,
+                            );
+                            if let Some(expected) = expected_type
+                                && expected != TypeId::UNTYPED_INT
+                                && actual != expected
+                            {
+                                self.record_refusal(
+                                    TypeRefusalKind::TypeMismatch,
+                                    span,
+                                    Some(expected),
+                                    Some(actual),
+                                );
+                                return false;
+                            }
+                        }
+                    }
+                    ExpressionNode::Name { .. } => {
+                        let resolved = self.resolved.expression_symbol(self.dense_index, expr);
+                        if let Some(active) =
+                            resolved.and_then(|symbol| self.const_parameter(symbol))
+                        {
+                            if let (Some(expected), Some(actual)) =
+                                (expected_type, active.const_type)
+                                && !self.types_compatible_with_generic_expected(expected, actual, 0)
+                            {
+                                self.record_refusal(
+                                    TypeRefusalKind::TypeMismatch,
+                                    span,
+                                    Some(expected),
+                                    Some(actual),
+                                );
+                                return false;
+                            }
+                        } else if !is_value_param
+                            && !resolved
+                                .is_some_and(|symbol| self.const_symbols[symbol.zero_based_index()])
+                        {
+                            self.record_refusal(
+                                TypeRefusalKind::TypeMismatch,
+                                span,
+                                expected_type,
+                                None,
+                            );
+                            return false;
+                        }
+                    }
+                    ExpressionNode::Call(_) if self.eval_const_u64(expr, 0).is_none() => {
+                        self.record_refusal(
+                            TypeRefusalKind::ContractMismatch,
+                            span,
+                            expected_type,
+                            None,
+                        );
+                        return false;
+                    }
+                    _ => {}
+                }
+                true
+            }
+            TypeReferenceNode::Named(identifier) => {
+                let resolved_sym = self.resolved.type_symbol(self.dense_index, arg_ref);
+                if let Some(active) = resolved_sym.and_then(|symbol| self.const_parameter(symbol)) {
+                    if let (Some(expected), Some(actual)) = (expected_type, active.const_type)
+                        && !self.types_compatible_with_generic_expected(expected, actual, 0)
+                    {
+                        self.record_refusal(
+                            TypeRefusalKind::TypeMismatch,
+                            identifier.source_span(),
+                            Some(expected),
+                            Some(actual),
+                        );
+                        return false;
+                    }
+                    return true;
+                }
+                if resolved_sym.is_some_and(|symbol| self.const_symbols[symbol.zero_based_index()])
+                {
+                    if let (Some(expected), Some(sym)) = (expected_type, resolved_sym)
+                        && let Some(actual) = self.typed.symbol_type(sym.raw().saturating_sub(1))
+                        && actual != expected
+                    {
+                        self.record_refusal(
+                            TypeRefusalKind::TypeMismatch,
+                            identifier.source_span(),
+                            Some(expected),
+                            Some(actual),
+                        );
+                        return false;
+                    }
+                    return true;
+                }
+                if !is_value_param
+                    && let Some(expected) = expected_type
+                    && self.typed.type_pool.row(expected).is_some_and(|row| {
+                        matches!(
+                            row.kind,
+                            TypeKind::Int | TypeKind::Bool | TypeKind::Float | TypeKind::Array
+                        )
+                    })
+                {
+                    self.record_refusal(
+                        TypeRefusalKind::TypeMismatch,
+                        identifier.source_span(),
+                        Some(expected),
+                        None,
+                    );
+                    return false;
+                }
+                true
+            }
+            TypeReferenceNode::StaticSelection(selection) => {
+                if selection.type_reference.is_valid() {
+                    let inner = selection.type_reference;
+                    return self.validate_const_generic_argument(
+                        inner,
+                        expected_type,
+                        is_value_param,
+                        span,
+                    );
+                }
+                let resolved_sym = self.resolved.type_symbol(self.dense_index, arg_ref);
+                if let Some(sym) = resolved_sym
+                    && self.const_value_for_symbol(sym).is_some()
+                {
+                    if let Some(expected) = expected_type
+                        && let Some(actual) = self.typed.symbol_type(sym.raw().saturating_sub(1))
+                        && actual != expected
+                    {
+                        self.record_refusal(
+                            TypeRefusalKind::TypeMismatch,
+                            span,
+                            Some(expected),
+                            Some(actual),
+                        );
+                        return false;
+                    }
+                    return true;
+                }
+                if !is_value_param
+                    && let Some(expected) = expected_type
+                    && self.typed.type_pool.row(expected).is_some_and(|row| {
+                        matches!(
+                            row.kind,
+                            TypeKind::Int | TypeKind::Bool | TypeKind::Float | TypeKind::Array
+                        )
+                    })
+                {
+                    self.record_refusal(TypeRefusalKind::TypeMismatch, span, Some(expected), None);
+                    return false;
+                }
+                true
+            }
+            _ => {
+                if !is_value_param
+                    && let Some(expected) = expected_type
+                    && self.typed.type_pool.row(expected).is_some_and(|row| {
+                        matches!(
+                            row.kind,
+                            TypeKind::Int | TypeKind::Bool | TypeKind::Float | TypeKind::Array
+                        )
+                    })
+                {
+                    self.record_refusal(TypeRefusalKind::TypeMismatch, span, Some(expected), None);
+                    return false;
+                }
+                true
+            }
+        }
+    }
+
+    pub(super) fn lower_type_reference(
+        &mut self,
+        handle: TypeReferenceHandle,
+        fallback_span: SourceSpan,
+    ) -> Option<TypeId> {
+        self.lower_type_reference_for_application(handle, fallback_span, false)
+    }
+
+    pub(super) fn lower_type_reference_for_application(
+        &mut self,
+        handle: TypeReferenceHandle,
+        fallback_span: SourceSpan,
+        alias_argument: bool,
+    ) -> Option<TypeId> {
+        if !handle.is_valid() {
+            return Some(TypeId::UNIT);
+        }
+        if self.active_const_param_values.is_empty()
+            && let Some(slot) = self.dense_index.type_reference_slot(handle)
+            && let Some(cached) = self.typed.type_reference_type(slot)
+        {
+            return Some(cached);
+        }
+
+        let lowered = match self.ast.type_references.type_reference(handle) {
+            TypeReferenceNode::Unit => Some(TypeId::UNIT),
+            TypeReferenceNode::Named(identifier) => {
+                let spelling = identifier.as_str(self.ast);
+                if let Some(builtin) = builtin_type_from_name(&mut self.typed.type_pool, spelling) {
+                    Some(builtin)
+                } else if let Some(method) = self.resolved_trait_method(handle) {
+                    Some(method.signature_type)
+                } else if let Some(symbol) = self.resolved.type_symbol(self.dense_index, handle) {
+                    if matches!(
+                        spelling,
+                        "AtomicBool"
+                            | "AtomicU8"
+                            | "AtomicU16"
+                            | "AtomicU32"
+                            | "AtomicU64"
+                            | "AtomicI8"
+                            | "AtomicI16"
+                            | "AtomicI32"
+                            | "AtomicI64"
+                    ) && !self.data_names.contains_key(symbol.raw())
+                    {
+                        self.record_data_name(symbol.raw(), spelling, None);
+                    }
+                    if let Some(active_gp) = self
+                        .active_generic_params
+                        .iter()
+                        .rev()
+                        .find(|param| {
+                            if param.is_const {
+                                param.param_symbol == Some(symbol)
+                            } else {
+                                param.param_name == spelling
+                            }
+                        })
+                        .cloned()
+                    {
+                        let mut canonical_sym = symbol;
+                        for entry in &mut self.generic_params {
+                            if entry.owner_symbol == active_gp.owner_symbol
+                                && entry.param_index == active_gp.param_index
+                            {
+                                if let Some(existing) = entry.param_symbol {
+                                    canonical_sym = existing;
+                                } else {
+                                    entry.param_symbol = Some(symbol);
+                                }
+                            }
+                        }
+                        // Alias expansion and type-argument positions must preserve the
+                        // generic parameter for substitution; ordinary value parameters
+                        // keep their runtime carrier.
+                        let gp_type = if active_gp.is_const
+                            && self.type_argument_depth == 0
+                            && !alias_argument
+                        {
+                            active_gp.const_type.unwrap_or(TypeId::U64)
+                        } else {
+                            self.typed.type_pool.intern(
+                                TypeKind::GenericParam,
+                                canonical_sym.raw(),
+                                active_gp.param_index,
+                                0,
+                            )
+                        };
+                        self.bind_symbol_type(symbol, active_gp.const_type.unwrap_or(gp_type));
+                        // A const parameter reads as its carrier in expressions, but
+                        // an implementation selection needs its binder until Stage 05
+                        // substitutes the selected index. Other applications retain
+                        // their ordinary carrier type for type checking.
+                        if active_gp.is_const
+                            && self
+                                .type_argument_owner
+                                .is_some_and(|owner| self.conformance_owners.contains(&owner))
+                        {
+                            Some(self.typed.type_pool.intern(
+                                TypeKind::GenericParam,
+                                canonical_sym.raw(),
+                                active_gp.param_index,
+                                0,
+                            ))
+                        } else {
+                            Some(gp_type)
+                        }
+                    } else {
+                        let is_data_or_alias = self.find_alias(symbol.raw()).is_some()
+                            || self.data_names.contains_key(symbol.raw());
+                        if is_data_or_alias
+                            && self.type_argument_owner.is_some()
+                            && self.generic_params.iter().any(|param| {
+                                param.owner_symbol == symbol.raw() && !param.is_existential
+                            })
+                        {
+                            self.record_refusal(
+                                TypeRefusalKind::ArityMismatch,
+                                identifier.source_span(),
+                                None,
+                                None,
+                            );
+                            None
+                        } else if is_data_or_alias
+                            && self.type_argument_owner.is_some()
+                            && self
+                                .owner_lifetime_counts
+                                .get(symbol.raw())
+                                .is_some_and(|&count| count > 0)
+                        {
+                            self.record_refusal(
+                                TypeRefusalKind::InvalidLifetimeArgument,
+                                identifier.source_span(),
+                                None,
+                                None,
+                            );
+                            None
+                        } else if self.type_argument_owner.is_some()
+                            && let Some(value) = self.const_value_for_symbol(symbol)
+                        {
+                            Some(self.typed.type_pool.intern_const_u64(value))
+                        } else if self.type_argument_depth > 0
+                            && self.const_symbols[symbol.zero_based_index()]
+                        {
+                            // Keep the declaration identity until preparation evaluates the index.
+                            Some(self.typed.type_pool.intern_data(symbol.raw()))
+                        } else if self.find_alias(symbol.raw()).is_some() {
+                            self.resolve_alias_type(symbol.raw(), identifier.source_span())
+                        } else if let Some(existing) = self.symbol_type(symbol) {
+                            Some(existing)
+                        } else {
+                            Some(self.typed.type_pool.intern_data(symbol.raw()))
+                        }
+                    }
+                } else {
+                    self.record_refusal(
+                        TypeRefusalKind::UndeclaredType,
+                        identifier.source_span(),
+                        None,
+                        None,
+                    );
+                    None
+                }
+            }
+            TypeReferenceNode::Reference {
+                referee,
+                access,
+                lifetime,
+            } => {
+                if let Some(lt) = lifetime
+                    && !self.is_lifetime_in_scope(lt.as_str(self.ast))
+                {
+                    self.record_refusal(
+                        TypeRefusalKind::InvalidLifetimeArgument,
+                        lt.source_span(),
+                        None,
+                        None,
+                    );
+                }
+                let referent_type = self.lower_type_reference(*referee, fallback_span)?;
+                let access_tag = match access {
+                    ReferenceAccess::Shared => REFERENCE_ACCESS_SHARED,
+                    ReferenceAccess::Mutable | ReferenceAccess::WriteOnly => {
+                        REFERENCE_ACCESS_MUTABLE
+                    }
+                };
+                Some(
+                    self.typed
+                        .type_pool
+                        .intern_reference(referent_type, access_tag),
+                )
+            }
+            TypeReferenceNode::Slice { element_type } => {
+                let lowered_element = self.lower_type_reference(*element_type, fallback_span)?;
+                Some(self.typed.type_pool.intern_slice(lowered_element))
+            }
+            TypeReferenceNode::FixedArray {
+                element_type,
+                length,
+            } => {
+                let lowered_element = self.lower_type_reference(*element_type, fallback_span)?;
+                let extent = match length {
+                    FixedArrayLength::Literal(count) => FixedArrayExtent::Literal(*count as u64),
+                    FixedArrayLength::ConstParameter(ident)
+                    | FixedArrayLength::ConstCall(ident) => {
+                        // Stage 02 binds the extent on the array handle, independently of
+                        // the element. A same-named binder need not own this occurrence.
+                        let symbol = self.resolved.type_symbol(self.dense_index, handle)?;
+                        if matches!(length, FixedArrayLength::ConstCall(_))
+                            && let Some(ret_ty) = self
+                                .symbol_type(symbol)
+                                .and_then(|machine| {
+                                    let signature = self.typed.type_pool.row(machine)?;
+                                    (signature.kind == TypeKind::Machine)
+                                        .then(|| TypeId::new(signature.data_third))
+                                        .flatten()
+                                })
+                                .or_else(|| {
+                                    let return_type =
+                                        self.ast.roots.items.iter().find_map(|&item| {
+                                            if self.resolved.item_symbol(self.dense_index, item)
+                                                != Some(symbol)
+                                            {
+                                                return None;
+                                            }
+                                            let Item::Machine(machine) = self.ast.items.item(item)
+                                            else {
+                                                return None;
+                                            };
+                                            let &entry = self
+                                                .ast
+                                                .items
+                                                .state_handles(machine.states)
+                                                .first()?;
+                                            Some(self.ast.items.state(entry).return_type)
+                                        })?;
+                                    self.lower_type_reference(return_type, ident.source_span())
+                                })
+                            && !self.is_unsigned_integer_type(ret_ty)
+                        {
+                            self.record_refusal(
+                                TypeRefusalKind::InvalidArrayExtent,
+                                ident.source_span(),
+                                None,
+                                Some(ret_ty),
+                            );
+                            return None;
+                        }
+                        if let Some(value) = self.const_value_for_symbol(symbol) {
+                            FixedArrayExtent::Literal(value)
+                        } else {
+                            if let Some(ty) = self
+                                .generic_params
+                                .iter()
+                                .find(|entry| entry.is_const && entry.param_symbol == Some(symbol))
+                                .and_then(|entry| entry.const_type)
+                                && !self.is_unsigned_integer_type(ty)
+                            {
+                                self.record_refusal(
+                                    TypeRefusalKind::InvalidArrayExtent,
+                                    ident.source_span(),
+                                    None,
+                                    Some(ty),
+                                );
+                                return None;
+                            }
+                            FixedArrayExtent::ConstParameter {
+                                symbol_slot: symbol.raw(),
+                            }
+                        }
+                    }
+                    FixedArrayLength::Expression(expression_ref) => {
+                        if let TypeReferenceNode::ConstExpression(expr) =
+                            self.ast.type_references.type_reference(*expression_ref)
+                            && self.expression_has_non_unsigned_const_param(*expr, 0)
+                        {
+                            self.record_refusal(
+                                TypeRefusalKind::InvalidArrayExtent,
+                                fallback_span,
+                                None,
+                                None,
+                            );
+                            return None;
+                        }
+                        let folded = if let TypeReferenceNode::ConstExpression(expr) =
+                            self.ast.type_references.type_reference(*expression_ref)
+                        {
+                            match self.fold_const_u64(*expr, 0) {
+                                Ok(value) => value,
+                                Err(span) => {
+                                    self.record_diagnostic(
+                                        TypeRefusalKind::InvalidArrayExtent,
+                                        span,
+                                        None,
+                                        None,
+                                        "computed array extent: exact arithmetic may overflow `u64`".into(),
+                                    );
+                                    return None;
+                                }
+                            }
+                        } else {
+                            None
+                        };
+                        if let Some(value) = folded {
+                            FixedArrayExtent::Literal(value)
+                        } else if let TypeReferenceNode::ConstExpression(expr) =
+                            self.ast.type_references.type_reference(*expression_ref)
+                            && self.expression_references_const_generic_param(*expr, 0)
+                            && let Some(expression_slot) = self.dense_index.expression_slot(*expr)
+                        {
+                            FixedArrayExtent::Expression {
+                                module_slot: 0,
+                                expression_slot,
+                            }
+                        } else if let TypeReferenceNode::ConstExpression(expr) =
+                            self.ast.type_references.type_reference(*expression_ref)
+                        {
+                            let expr_ty = self.type_expression(*expr, None);
+                            if let Some(ty) = expr_ty
+                                && !self.is_unsigned_integer_type(ty)
+                                && ty != TypeId::UNTYPED_INT
+                            {
+                                self.record_refusal(
+                                    TypeRefusalKind::InvalidArrayExtent,
+                                    fallback_span,
+                                    None,
+                                    Some(ty),
+                                );
+                                return None;
+                            }
+                            if matches!(
+                                self.ast.expressions.expression(*expr),
+                                ExpressionNode::Call(_)
+                            ) && let Some(expression_slot) =
+                                self.dense_index.expression_slot(*expr)
+                            {
+                                FixedArrayExtent::Expression {
+                                    module_slot: 0,
+                                    expression_slot,
+                                }
+                            } else {
+                                FixedArrayExtent::Missing
+                            }
+                        } else {
+                            FixedArrayExtent::Missing
+                        }
+                    }
+                };
+                let interned = self.typed.type_pool.intern_array(lowered_element, extent);
+                if interned.is_none() {
+                    self.record_refusal(
+                        TypeRefusalKind::InvalidArrayExtent,
+                        fallback_span,
+                        None,
+                        None,
+                    );
+                }
+                interned
+            }
+            TypeReferenceNode::Generic {
+                base_name,
+                lifetime_arguments,
+                arguments,
+            } => {
+                let base_spelling = base_name.as_str(self.ast);
+                if !matches!(base_spelling, "u" | "i")
+                    && builtin_type_from_name(&mut self.typed.type_pool, base_spelling).is_some()
+                {
+                    self.record_refusal(
+                        TypeRefusalKind::ArityMismatch,
+                        base_name.source_span(),
+                        None,
+                        None,
+                    );
+                    return None;
+                }
+                let owner_symbol = self
+                    .resolved
+                    .type_symbol(self.dense_index, handle)
+                    .map(SymbolId::raw);
+                let Some(owner_symbol_id) = owner_symbol else {
+                    self.record_refusal(
+                        TypeRefusalKind::UndeclaredType,
+                        base_name.source_span(),
+                        None,
+                        None,
+                    );
+                    return None;
+                };
+
+                if let Some(name) = match self.resolved.intrinsic(owner_symbol_id) {
+                    Some(IntrinsicDeclaration::Atomic) => Some("Atomic"),
+                    Some(IntrinsicDeclaration::Unsigned) => Some("u"),
+                    Some(IntrinsicDeclaration::Signed) => Some("i"),
+                    Some(IntrinsicDeclaration::TypeWitness) => Some("Type"),
+                    _ => None,
+                } && !self.data_names.contains_key(owner_symbol_id)
+                {
+                    self.record_data_name(owner_symbol_id, name, None);
+                }
+                for lt in lifetime_arguments {
+                    if !self.is_lifetime_in_scope(lt.as_str(self.ast)) {
+                        self.record_refusal(
+                            TypeRefusalKind::InvalidLifetimeArgument,
+                            lt.source_span(),
+                            None,
+                            None,
+                        );
+                    }
+                }
+                if let Some(&expected_lt_count) = self.owner_lifetime_counts.get(owner_symbol_id)
+                    && (self.type_argument_owner.is_some() || !lifetime_arguments.is_empty())
+                    && lifetime_arguments.len() as u32 != expected_lt_count
+                {
+                    self.record_refusal(
+                        TypeRefusalKind::InvalidLifetimeArgument,
+                        base_name.source_span(),
+                        None,
+                        None,
+                    );
+                    return None;
+                }
+                let arg_handles: Vec<TypeReferenceHandle> = self
+                    .ast
+                    .type_references
+                    .type_reference_handles(*arguments)
+                    .to_vec();
+                let mut owner_params: Vec<GenericParamEntry> = self
+                    .generic_params
+                    .iter()
+                    .filter(|param| param.owner_symbol == owner_symbol_id && !param.is_existential)
+                    .cloned()
+                    .collect();
+                owner_params.sort_by_key(|param| param.param_index);
+                if !owner_params.is_empty() {
+                    if arg_handles.len() != owner_params.len() {
+                        self.record_refusal(
+                            TypeRefusalKind::ArityMismatch,
+                            base_name.source_span(),
+                            None,
+                            None,
+                        );
+                        return None;
+                    }
+                    for (param, &argument_ref) in owner_params.iter().zip(arg_handles.iter()) {
+                        if !param.is_const {
+                            if matches!(
+                                self.ast.type_references.type_reference(argument_ref),
+                                TypeReferenceNode::ConstExpression(_)
+                            ) {
+                                self.record_refusal(
+                                    TypeRefusalKind::TypeMismatch,
+                                    base_name.source_span(),
+                                    None,
+                                    None,
+                                );
+                                return None;
+                            }
+                        } else if !self.validate_const_generic_argument(
+                            argument_ref,
+                            param.const_type,
+                            param.is_value_param,
+                            base_name.source_span(),
+                        ) {
+                            return None;
+                        }
+                    }
+                }
+                let mut lowered_arguments = Vec::new();
+                let applies_alias = self.find_alias(owner_symbol_id).is_some();
+                self.type_argument_depth += 1;
+                let enclosing = self.type_argument_owner.replace(owner_symbol_id);
+                for (arg_index, argument_ref) in arg_handles.into_iter().enumerate() {
+                    let expected_const_ty = self
+                        .generic_params
+                        .iter()
+                        .find(|entry| {
+                            entry.owner_symbol == owner_symbol_id
+                                && entry.param_index == arg_index as u32
+                                && entry.is_const
+                        })
+                        .and_then(|entry| entry.const_type);
+                    let argument_type = if let Some(expected_ty) = expected_const_ty
+                        && let TypeReferenceNode::ConstExpression(expr) =
+                            self.ast.type_references.type_reference(argument_ref)
+                        && self.is_array_const_expression(*expr)
+                    {
+                        expected_ty
+                    } else {
+                        let Some(ty) = self.lower_type_reference_for_application(
+                            argument_ref,
+                            base_name.source_span(),
+                            applies_alias,
+                        ) else {
+                            self.type_argument_depth -= 1;
+                            self.type_argument_owner = enclosing;
+                            return None;
+                        };
+                        ty
+                    };
+                    // The value expression has the carrier type, but a forwarded
+                    // const argument in a type application names its binder.
+                    let argument_type =
+                        if owner_params.get(arg_index).is_some_and(|parameter| {
+                            parameter.is_const && !parameter.is_value_param
+                        }) && matches!(
+                            self.ast.type_references.type_reference(argument_ref),
+                            TypeReferenceNode::Named(_)
+                        ) && let Some(symbol) =
+                            self.resolved.type_symbol(self.dense_index, argument_ref)
+                            && let Some(binder) = self.const_parameter(symbol)
+                        {
+                            self.typed.type_pool.intern(
+                                TypeKind::GenericParam,
+                                symbol.raw(),
+                                binder.param_index,
+                                0,
+                            )
+                        } else {
+                            argument_type
+                        };
+                    lowered_arguments.push(argument_type.raw());
+                }
+                self.type_argument_depth -= 1;
+                self.type_argument_owner = enclosing;
+                if matches!(base_spelling, "u" | "i") && lowered_arguments.len() == 1 {
+                    // Preserve the width binder until substitution. Reading it as an
+                    // ordinary value here would cache its u64 carrier as the width.
+                    let application = self
+                        .typed
+                        .type_pool
+                        .intern_generic_instance(owner_symbol_id, &lowered_arguments);
+                    Some(self.expand_alias_instances_in_type(
+                        application,
+                        base_name.source_span(),
+                        0,
+                    ))
+                } else if applies_alias {
+                    self.resolve_applied_alias_type(
+                        owner_symbol_id,
+                        &lowered_arguments,
+                        base_name.source_span(),
+                    )
+                } else if lowered_arguments.is_empty() {
+                    Some(self.typed.type_pool.intern_data(owner_symbol_id))
+                } else {
+                    Some(
+                        self.typed
+                            .type_pool
+                            .intern_generic_instance(owner_symbol_id, &lowered_arguments),
+                    )
+                }
+            }
+            TypeReferenceNode::Constrained {
+                base_type,
+                constraints,
+            } => {
+                for domain_constraint in self.ast.type_references.constraints(*constraints) {
+                    for &arg in self
+                        .ast
+                        .type_references
+                        .type_reference_handles(domain_constraint.arguments)
+                    {
+                        let _ = self.lower_type_reference(arg, fallback_span);
+                    }
+                }
+                self.lower_type_reference(*base_type, fallback_span)
+            }
+            TypeReferenceNode::Callable { signature } => {
+                let state_signature = self.ast.items.state_signature(*signature);
+                Some(self.lower_state_signature_type(state_signature, fallback_span))
+            }
+            TypeReferenceNode::ConstExpression(expression) => {
+                if self.is_array_const_expression(*expression) {
+                    self.record_refusal(
+                        TypeRefusalKind::ContractMismatch,
+                        fallback_span,
+                        None,
+                        None,
+                    );
+                    return None;
+                }
+                let _ = self.type_expression(*expression, Some(TypeId::U64));
+                if let Some(value) = self.eval_const_u64(*expression, 0) {
+                    Some(self.typed.type_pool.intern_const_u64(value))
+                } else if let Some(transfer) = self.integer_supplier_exit(*expression)
+                    && let syntax_trees::statement::TransitionExit::Crash(cause) = transfer.exit
+                {
+                    self.record_diagnostic(
+                        TypeRefusalKind::ContractMismatch,
+                        self.ast.expressions.source_span(*expression),
+                        None,
+                        None,
+                        format!("the static argument crashes with {cause:?}"),
+                    );
+                    None
+                } else {
+                    Some(TypeId::U64)
+                }
+            }
+            TypeReferenceNode::StaticSelection(argument)
+            | TypeReferenceNode::ConstructorCarrier(argument) => {
+                if argument.type_reference.is_valid() {
+                    self.lower_type_reference(argument.type_reference, fallback_span)
+                } else if let Some(symbol) = self.resolved.type_symbol(self.dense_index, handle) {
+                    if let Some(application) = &argument.application
+                        && (!application.arguments.is_empty() || application.member.is_valid())
+                    {
+                        let mut lowered_args = Vec::new();
+                        for arg in &application.arguments {
+                            let Some(argument_type) =
+                                self.lower_static_machine_argument(arg, fallback_span)
+                            else {
+                                self.record_refusal(
+                                    TypeRefusalKind::UndeclaredType,
+                                    fallback_span,
+                                    None,
+                                    None,
+                                );
+                                return None;
+                            };
+                            lowered_args.push(argument_type.raw());
+                        }
+                        if application.member.is_valid()
+                            && let Some(schema) = self.find_trait_schema(symbol.raw())
+                        {
+                            let Some([name]) = self
+                                .ast
+                                .expressions
+                                .static_member(application.member)
+                                .filter(|member| member.application.is_none())
+                                .map(|member| member.path.as_ref())
+                            else {
+                                self.record_refusal(
+                                    TypeRefusalKind::NotCallable,
+                                    fallback_span,
+                                    None,
+                                    None,
+                                );
+                                return None;
+                            };
+                            if lowered_args.len() != schema.type_param_count as usize {
+                                self.record_refusal(
+                                    TypeRefusalKind::ArityMismatch,
+                                    name.source_span(),
+                                    None,
+                                    None,
+                                );
+                                return None;
+                            }
+                            let Some(signature) = self
+                                .lookup_trait_method_by_symbol(symbol.raw(), name.as_str(self.ast))
+                                .map(|method| method.signature_type)
+                            else {
+                                self.record_refusal(
+                                    TypeRefusalKind::NotCallable,
+                                    name.source_span(),
+                                    None,
+                                    None,
+                                );
+                                return None;
+                            };
+                            let bindings = generic_bindings_for_owner(
+                                &self.generic_params,
+                                symbol.raw(),
+                                &lowered_args,
+                            );
+                            // Nominal identity still includes indices that do not occur
+                            // in the member signature. Reuse these exact substitutions.
+                            let arguments = lowered_args
+                                .iter()
+                                .copied()
+                                .map(TypeId::new)
+                                .collect::<Option<Vec<_>>>()?;
+                            self.callback_applications.push((handle, arguments));
+                            Some(substitute_type(
+                                &mut self.typed.type_pool,
+                                signature,
+                                &bindings,
+                            ))
+                        } else if self.find_alias(symbol.raw()).is_some() {
+                            self.resolve_applied_alias_type(
+                                symbol.raw(),
+                                &lowered_args,
+                                fallback_span,
+                            )
+                        } else {
+                            Some(
+                                self.typed
+                                    .type_pool
+                                    .intern_generic_instance(symbol.raw(), &lowered_args),
+                            )
+                        }
+                    } else if self.find_alias(symbol.raw()).is_some() {
+                        self.resolve_alias_type(symbol.raw(), fallback_span)
+                    } else {
+                        Some(
+                            self.symbol_type(symbol)
+                                .unwrap_or_else(|| self.typed.type_pool.intern_data(symbol.raw())),
+                        )
+                    }
+                } else {
+                    self.record_refusal(TypeRefusalKind::UndeclaredType, fallback_span, None, None);
+                    None
+                }
+            }
+            TypeReferenceNode::SomeOpening(_) => {
+                if let Some(symbol) = self.resolved.type_symbol(self.dense_index, handle) {
+                    Some(
+                        self.symbol_type(symbol)
+                            .unwrap_or_else(|| self.typed.type_pool.intern_data(symbol.raw())),
+                    )
+                } else {
+                    self.record_refusal(TypeRefusalKind::UndeclaredType, fallback_span, None, None);
+                    None
+                }
+            }
+        };
+
+        if let Some(type_id) = lowered {
+            if self.active_const_param_values.is_empty()
+                && let Some(slot) = self.dense_index.type_reference_slot(handle)
+            {
+                let _ = self.typed.bind_type_reference_type(slot, type_id);
+            }
+            self.typed.metrics.lowered_type_refs =
+                self.typed.metrics.lowered_type_refs.saturating_add(1);
+        }
+        lowered
+    }
+}

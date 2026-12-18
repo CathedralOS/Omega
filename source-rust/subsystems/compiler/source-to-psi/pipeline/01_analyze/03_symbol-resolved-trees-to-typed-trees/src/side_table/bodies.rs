@@ -1,0 +1,632 @@
+//! Machine and state body typing, contract type equations, and proof facts.
+
+use super::*;
+
+impl<'input> SideTableTyper<'input> {
+    pub(super) fn type_bodies(&mut self) {
+        self.inferred_constants
+            .sort_unstable_by_key(|entry| entry.0.raw());
+        for index in 0..self.inferred_constants.len() {
+            if !self.inferred_constants[index].2 {
+                self.infer_constant(index);
+            }
+        }
+        for &item_handle in &self.ast.roots.items {
+            let symbol = self.resolved.item_symbol(self.dense_index, item_handle);
+            match self.ast.items.item(item_handle) {
+                Item::Const(constant) if constant.type_reference.is_valid() => {
+                    let expected_type = self
+                        .dense_index
+                        .item_slot(item_handle)
+                        .and_then(|slot| self.typed.item_type(slot));
+                    let initializer = constant.value();
+                    if initializer.is_valid() {
+                        let _ = self.type_constant_initializer(constant, expected_type);
+                    }
+                }
+                Item::Machine(machine) => {
+                    self.type_machine_body(machine, symbol);
+                }
+                Item::Conformance(conformance) => {
+                    let conf_sym = symbol.map_or(0, SymbolId::raw);
+                    let saved_lifetimes = self.push_lifetimes(&conformance.lifetime_parameters);
+                    let saved_generics = self.push_existing_owner_generic_params(conf_sym);
+                    let saved_states = self.active_machine_states.len();
+                    for (ordinal, member) in self
+                        .ast
+                        .items
+                        .conformance_members(conformance.members)
+                        .iter()
+                        .enumerate()
+                    {
+                        if let ConformanceMember::Machine(machine)
+                        | ConformanceMember::TraitDefault { machine, .. }
+                        | ConformanceMember::Synthesized(machine) = member
+                        {
+                            let member_owner = self
+                                .resolved
+                                .conformance_member_symbol(conf_sym, ordinal)
+                                .map_or(conf_sym, SymbolId::raw);
+                            let sig_ty = self.lower_machine_signature(machine, member_owner);
+                            self.active_machine_states
+                                .push((machine.name.as_str(self.ast), sig_ty));
+                        }
+                    }
+                    for member in self.ast.items.conformance_members(conformance.members) {
+                        if let ConformanceMember::Machine(machine)
+                        | ConformanceMember::TraitDefault { machine, .. }
+                        | ConformanceMember::Synthesized(machine) = member
+                        {
+                            self.type_machine_body(machine, None);
+                        }
+                    }
+                    self.active_machine_states.truncate(saved_states);
+                    self.active_generic_params.truncate(saved_generics);
+                    self.active_lifetimes.truncate(saved_lifetimes);
+                }
+                Item::Trait(trait_def) => {
+                    let trait_sym = symbol.map_or(0, SymbolId::raw);
+                    let saved_lifetimes = self.push_lifetimes(&trait_def.lifetime_parameters);
+                    let saved_generics = self.push_existing_owner_generic_params(trait_sym);
+                    self.type_proof_facts(trait_def.requires_facts);
+                    for &sig_handle in self.ast.items.state_signatures(trait_def.machines) {
+                        let sig = self.ast.items.state_signature(sig_handle);
+                        if let Some(default_body) = sig.default_body {
+                            let saved_method_params = self.push_existing_owner_generic_params(
+                                Self::signature_generic_owner(sig.name.source_span()),
+                            );
+                            let saved_method_lifetimes =
+                                self.push_lifetimes(&sig.lifetime_parameters);
+                            let saved_locals = self.local_bindings.len();
+                            for &param_handle in self.ast.items.state_parameters(sig.parameters) {
+                                let param = self.ast.items.state_parameter(param_handle);
+                                let param_ty = self
+                                    .lower_type_reference(
+                                        param.type_reference,
+                                        param.name.source_span(),
+                                    )
+                                    .unwrap_or(TypeId::UNIT);
+                                self.local_bindings.push(LocalBindingEntry {
+                                    symbol_id: None,
+                                    name_text: param.name.as_str(self.ast).to_owned(),
+                                    type_id: param_ty,
+                                    domain: None,
+                                    is_parameter: true,
+                                });
+                            }
+                            let return_ty = self
+                                .lower_type_reference(sig.return_type, sig.name.source_span())
+                                .unwrap_or(TypeId::UNIT);
+                            self.type_contracts(sig.contracts, return_ty);
+                            for &stmt_handle in self.ast.items.statements(default_body.statements) {
+                                self.type_statement(stmt_handle, return_ty);
+                            }
+                            self.local_bindings.truncate(saved_locals);
+                            self.active_generic_params.truncate(saved_method_params);
+                            self.active_lifetimes.truncate(saved_method_lifetimes);
+                        }
+                    }
+                    self.active_generic_params.truncate(saved_generics);
+                    self.active_lifetimes.truncate(saved_lifetimes);
+                }
+                Item::Domain(domain) => {
+                    let domain_sym = symbol.map_or(0, SymbolId::raw);
+                    let saved_generics = self.push_existing_owner_generic_params(domain_sym);
+                    let saved_locals = self.local_bindings.len();
+                    if domain.target_type.is_valid()
+                        && let Some(target_ty) =
+                            self.lower_type_reference(domain.target_type, domain.name.source_span())
+                    {
+                        self.local_bindings.push(LocalBindingEntry {
+                            symbol_id: None,
+                            name_text: "self".to_owned(),
+                            type_id: target_ty,
+                            domain: None,
+                            is_parameter: true,
+                        });
+                    }
+                    self.type_proof_facts(domain.facts);
+                    self.local_bindings.truncate(saved_locals);
+                    self.active_generic_params.truncate(saved_generics);
+                }
+                Item::Measure(measure) => {
+                    let saved_locals = self.local_bindings.len();
+                    if measure.parameter.is_valid() {
+                        let param = self.ast.items.state_parameter(measure.parameter);
+                        let param_ty = self
+                            .lower_type_reference(param.type_reference, param.name.source_span())
+                            .unwrap_or(TypeId::UNIT);
+                        self.local_bindings.push(LocalBindingEntry {
+                            symbol_id: None,
+                            name_text: param.name.as_str(self.ast).to_owned(),
+                            type_id: param_ty,
+                            domain: None,
+                            is_parameter: true,
+                        });
+                    } else if let Some(owner_ident) =
+                        self.ast.items.identifier_path_members(measure.name).first()
+                        && let Some(owner_sym) =
+                            self.lookup_data_symbol_by_name(owner_ident.as_str(self.ast))
+                    {
+                        let fields: Vec<(String, TypeId)> = self
+                            .data_fields
+                            .iter()
+                            .filter(|entry| entry.owner_symbol == owner_sym)
+                            .map(|entry| (entry.field_name.to_owned(), entry.field_type))
+                            .collect();
+                        for (field_name, field_type) in fields {
+                            self.local_bindings.push(LocalBindingEntry {
+                                symbol_id: None,
+                                name_text: field_name,
+                                type_id: field_type,
+                                domain: None,
+                                is_parameter: true,
+                            });
+                        }
+                    }
+                    let return_ty = if measure.return_type.is_valid() {
+                        self.lower_type_reference(measure.return_type, SourceSpan::default())
+                    } else {
+                        None
+                    };
+                    for &expr_handle in self.ast.expressions.expression_handles(measure.body) {
+                        let _ = self.type_expression_with_expected(expr_handle, return_ty);
+                    }
+                    self.local_bindings.truncate(saved_locals);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    pub(super) fn type_machine_body(&mut self, machine: &'input Machine, symbol: Option<SymbolId>) {
+        let attached_owner = symbol
+            .and_then(|machine_symbol| self.resolved.attached_owner(machine_symbol))
+            .map(SymbolId::raw);
+        let saved_owner_generics = attached_owner
+            .map(|owner| self.push_existing_owner_generic_params(owner))
+            .unwrap_or(self.active_generic_params.len());
+        let saved_lifetimes = self.push_lifetimes(&machine.lifetime_parameters);
+        let generic_owner = symbol.map_or(0, SymbolId::raw);
+        let saved_generics = if generic_owner != 0
+            && self
+                .generic_params
+                .iter()
+                .any(|entry| entry.owner_symbol == generic_owner)
+        {
+            self.push_existing_owner_generic_params(generic_owner)
+        } else {
+            self.push_generic_parameters(generic_owner, machine.type_parameters)
+        };
+
+        let saved_states_len = self.active_machine_states.len();
+        for &state_handle in self.ast.items.state_handles(machine.states) {
+            let state = self.ast.items.state(state_handle);
+            if !state.name.is_source_backed() {
+                continue;
+            }
+            let state_name = state.name.as_str(self.ast);
+            let mut param_types = Vec::new();
+            for &param_handle in self.ast.items.state_parameters(state.parameters) {
+                let param = self.ast.items.state_parameter(param_handle);
+                let param_ty = self
+                    .lower_type_reference(param.type_reference, param.name.source_span())
+                    .unwrap_or(TypeId::UNIT);
+                param_types.push(param_ty);
+            }
+            let return_ty = self
+                .lower_type_reference(state.return_type, state.name.source_span())
+                .unwrap_or(TypeId::UNIT);
+            let state_sig = self.typed.type_pool.intern_machine(&param_types, return_ty);
+            self.active_machine_states.push((state_name, state_sig));
+        }
+        for nested_handle in machine.nested_machines.handles() {
+            if let Item::Machine(nested_machine) = self.ast.items.item(nested_handle)
+                && let Some(&nested_entry_handle) =
+                    self.ast.items.state_handles(nested_machine.states).first()
+            {
+                let nested_entry = self.ast.items.state(nested_entry_handle);
+                let nested_name = nested_machine.name.as_str(self.ast);
+                let mut param_types = Vec::new();
+                for &param_handle in self.ast.items.state_parameters(nested_entry.parameters) {
+                    let param = self.ast.items.state_parameter(param_handle);
+                    let param_ty = self
+                        .lower_type_reference(param.type_reference, param.name.source_span())
+                        .unwrap_or(TypeId::UNIT);
+                    param_types.push(param_ty);
+                }
+                let return_ty = self
+                    .lower_type_reference(
+                        nested_entry.return_type,
+                        nested_machine.name.source_span(),
+                    )
+                    .unwrap_or(TypeId::UNIT);
+                let nested_sig = self.typed.type_pool.intern_machine(&param_types, return_ty);
+                self.active_machine_states.push((nested_name, nested_sig));
+            }
+        }
+
+        let saved_machine_equations = self.active_type_equations.len();
+        self.collect_type_equations_from_contracts(machine.contracts, generic_owner);
+
+        for &state_handle in self.ast.items.state_handles(machine.states) {
+            let state = self.ast.items.state(state_handle);
+            self.receiving = refusals::ReceivingContext {
+                machine: machine.name.as_str(self.ast),
+                state: state.name.as_str(self.ast),
+                local: None,
+            };
+            self.type_state_body(state);
+            self.receiving = refusals::ReceivingContext::default();
+        }
+
+        // Type machine-level contracts and ranking clauses in the entry state's parameter scope.
+        if let Some(&entry_handle) = self.ast.items.state_handles(machine.states).first() {
+            let entry_state = self.ast.items.state(entry_handle);
+            let saved_locals = self.local_bindings.len();
+            for &param_handle in self.ast.items.state_parameters(entry_state.parameters) {
+                let param = self.ast.items.state_parameter(param_handle);
+                let param_ty = self
+                    .lower_type_reference(param.type_reference, param.name.source_span())
+                    .unwrap_or(TypeId::UNIT);
+                self.local_bindings.push(LocalBindingEntry {
+                    symbol_id: None,
+                    name_text: param.name.as_str(self.ast).to_owned(),
+                    type_id: param_ty,
+                    domain: self.binding_domain(param.type_reference),
+                    is_parameter: true,
+                });
+            }
+            let entry_return_ty = self
+                .lower_type_reference(entry_state.return_type, machine.name.source_span())
+                .unwrap_or(TypeId::UNIT);
+            self.type_contracts(machine.contracts, entry_return_ty);
+            for &subject in self
+                .ast
+                .expressions
+                .expression_handles(machine.ranking_subjects)
+            {
+                let _ = self.type_expression(subject, None);
+            }
+            if machine.ranking_range.is_valid() {
+                let _ = self.type_expression(machine.ranking_range, None);
+            }
+            self.local_bindings.truncate(saved_locals);
+        }
+
+        // Type nested machines.
+        for nested_handle in machine.nested_machines.handles() {
+            if let Item::Machine(nested_machine) = self.ast.items.item(nested_handle) {
+                let nested_sym = self.resolved.item_symbol(self.dense_index, nested_handle);
+                self.type_machine_body(nested_machine, nested_sym);
+            }
+        }
+
+        self.active_type_equations.truncate(saved_machine_equations);
+        self.active_machine_states.truncate(saved_states_len);
+        self.active_generic_params.truncate(saved_generics);
+        self.active_lifetimes.truncate(saved_lifetimes);
+        self.active_generic_params.truncate(saved_owner_generics);
+    }
+
+    pub(super) fn collect_type_equations_from_contracts(
+        &mut self,
+        contracts: arena::HandleSpan<CapabilityContract>,
+        owner_symbol: u32,
+    ) {
+        for contract in self.ast.items.capability_contracts(contracts) {
+            if !matches!(contract.kind, CapabilityContractKind::Requires) {
+                continue;
+            }
+            for fact in self.ast.items.proof_facts(contract.facts) {
+                if let ProofFact::Expression(expr) = fact {
+                    self.collect_active_type_equations_from_expr(*expr, owner_symbol, 0);
+                }
+            }
+        }
+    }
+
+    pub(super) fn collect_active_type_equations_from_expr(
+        &mut self,
+        expr: ExpressionHandle,
+        owner_symbol: u32,
+        depth: usize,
+    ) {
+        if !expr.is_valid() || depth >= 16 {
+            return;
+        }
+        let ExpressionNode::Binary(binary) = self.ast.expressions.expression(expr) else {
+            return;
+        };
+        match binary.operator {
+            BinaryOperator::Or | BinaryOperator::And => {
+                self.collect_active_type_equations_from_expr(binary.left, owner_symbol, depth + 1);
+                self.collect_active_type_equations_from_expr(binary.right, owner_symbol, depth + 1);
+            }
+            BinaryOperator::Equal => {
+                if let Some(left) = self.simple_identifier_text(binary.left)
+                    && let Some(gp_ty) =
+                        self.lookup_active_type_param_id(owner_symbol, left, binary.left)
+                    && let Some(concrete) = self.lower_type_equation_rhs(binary.right)
+                {
+                    self.active_type_equations.push((gp_ty, concrete));
+                } else if let Some(right) = self.simple_identifier_text(binary.right)
+                    && let Some(gp_ty) =
+                        self.lookup_active_type_param_id(owner_symbol, right, binary.right)
+                    && let Some(concrete) = self.lower_type_equation_rhs(binary.left)
+                {
+                    self.active_type_equations.push((gp_ty, concrete));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    pub(super) fn lower_type_equation_rhs(&mut self, expr: ExpressionHandle) -> Option<TypeId> {
+        let span = self.ast.expressions.source_span(expr);
+        match self.ast.expressions.expression(expr) {
+            ExpressionNode::TypeExpression(type_ref) => self.lower_type_reference(*type_ref, span),
+            ExpressionNode::Name {
+                members,
+                application,
+            } => {
+                let idents = self.ast.expressions.identifier_path_members(*members);
+                let leaf = idents.last().map(|ident| ident.as_str(self.ast))?;
+                if application.is_none()
+                    && let Some(builtin) = builtin_type_from_name(&mut self.typed.type_pool, leaf)
+                {
+                    return Some(builtin);
+                }
+                let sym_raw = self
+                    .resolved
+                    .expression_symbol(self.dense_index, expr)
+                    .map(SymbolId::raw)
+                    .or_else(|| self.lookup_data_symbol_by_name_in(leaf, span.source_id))?;
+                if let Some(app) = application
+                    && !app.arguments.is_empty()
+                {
+                    let mut lowered_args = Vec::with_capacity(app.arguments.len());
+                    for arg in &app.arguments {
+                        if let Some(arg_ty) = self.lower_static_machine_argument(arg, span) {
+                            lowered_args.push(arg_ty.raw());
+                        }
+                    }
+                    if lowered_args.len() == app.arguments.len() {
+                        if self.find_alias(sym_raw).is_some() {
+                            let expanded = self.resolve_alias_type(sym_raw, span)?;
+                            let bindings = generic_bindings_for_owner(
+                                &self.generic_params,
+                                sym_raw,
+                                &lowered_args,
+                            );
+                            return Some(substitute_type(
+                                &mut self.typed.type_pool,
+                                expanded,
+                                &bindings,
+                            ));
+                        }
+                        return Some(
+                            self.typed
+                                .type_pool
+                                .intern_generic_instance(sym_raw, &lowered_args),
+                        );
+                    }
+                }
+                if self.find_alias(sym_raw).is_some() {
+                    return self.resolve_alias_type(sym_raw, span);
+                }
+                Some(self.typed.type_pool.intern_data(sym_raw))
+            }
+            _ => {
+                let name = self.simple_identifier_text(expr)?;
+                builtin_type_from_name(&mut self.typed.type_pool, name)
+            }
+        }
+    }
+
+    pub(super) fn lookup_active_type_param_id(
+        &mut self,
+        owner_symbol: u32,
+        name: &str,
+        expr: ExpressionHandle,
+    ) -> Option<TypeId> {
+        let entry_idx = self.generic_params.iter().rposition(|entry| {
+            !entry.is_const
+                && entry.param_name == name
+                && (entry.owner_symbol == owner_symbol
+                    || self.active_generic_params.iter().any(|active| {
+                        active.owner_symbol == entry.owner_symbol
+                            && active.param_index == entry.param_index
+                    }))
+        })?;
+        let param_sym = if let Some(existing) = self.generic_params[entry_idx].param_symbol {
+            existing
+        } else {
+            let resolved_sym = self
+                .resolved
+                .expression_symbol(self.dense_index, expr)
+                .or_else(|| {
+                    if let ExpressionNode::TypeExpression(type_ref) =
+                        self.ast.expressions.expression(expr)
+                    {
+                        self.resolved.type_symbol(self.dense_index, *type_ref)
+                    } else {
+                        None
+                    }
+                })?;
+            self.generic_params[entry_idx].param_symbol = Some(resolved_sym);
+            resolved_sym
+        };
+        Some(self.typed.type_pool.intern(
+            TypeKind::GenericParam,
+            param_sym.raw(),
+            self.generic_params[entry_idx].param_index,
+            0,
+        ))
+    }
+
+    pub(super) fn type_contracts(
+        &mut self,
+        contracts: arena::HandleSpan<CapabilityContract>,
+        return_type: TypeId,
+    ) {
+        for contract in self.ast.items.capability_contracts(contracts) {
+            let saved_locals = self.local_bindings.len();
+            let is_ensures = matches!(
+                contract.kind,
+                CapabilityContractKind::Ensures
+                    | CapabilityContractKind::EnsuresForResultCase { .. }
+            );
+            if let Some(binding) = &contract.binding {
+                self.local_bindings.push(LocalBindingEntry {
+                    symbol_id: None,
+                    name_text: binding.as_str(self.ast).to_owned(),
+                    type_id: if is_ensures {
+                        return_type
+                    } else {
+                        TypeId::UNIT
+                    },
+                    domain: None,
+                    is_parameter: false,
+                });
+            }
+            if is_ensures {
+                self.local_bindings.push(LocalBindingEntry {
+                    symbol_id: None,
+                    name_text: "result".to_owned(),
+                    type_id: return_type,
+                    domain: None,
+                    is_parameter: false,
+                });
+            }
+            let saved_in_contract = self.in_contract;
+            self.in_contract = true;
+            self.type_proof_facts(contract.facts);
+            self.in_contract = saved_in_contract;
+            self.local_bindings.truncate(saved_locals);
+        }
+    }
+
+    pub(super) fn type_proof_facts(&mut self, facts: arena::HandleSpan<ProofFact>) {
+        let saved_in_contract = self.in_contract;
+        self.in_contract = true;
+        for fact in self.ast.items.proof_facts(facts) {
+            match fact {
+                ProofFact::Expression(expr) => {
+                    if expr.is_valid() {
+                        self.check_bool_condition(*expr);
+                    }
+                }
+                ProofFact::Membership(membership) => {
+                    if membership.value.is_valid() {
+                        let _ = self.type_expression(membership.value, None);
+                    }
+                    for &arg in self
+                        .ast
+                        .type_references
+                        .type_reference_handles(membership.domain_arguments)
+                    {
+                        let _ = self.lower_type_reference(arg, SourceSpan::default());
+                    }
+                }
+            }
+        }
+        self.in_contract = saved_in_contract;
+    }
+
+    pub(super) fn type_state_body(&mut self, state: &State) {
+        let saved_scope_depth = self.local_bindings.len();
+        let saved_param_lifetimes = std::mem::take(&mut self.state_parameter_lifetimes);
+        let saved_binding_type_refs = std::mem::take(&mut self.state_binding_type_refs);
+        let saved_return_lifetime = self.state_return_lifetime.take();
+        let saved_return_type_ref = self.state_return_type_ref;
+        let saved_return_has_declared_lifetime = self.state_return_has_declared_lifetime;
+        let saved_domain_constraints = std::mem::take(&mut self.state_domain_constraints);
+        self.state_return_lifetime = self.reference_lifetime(state.return_type);
+        self.state_return_type_ref = state.return_type;
+        self.state_return_has_declared_lifetime =
+            self.type_ref_has_declared_lifetime(state.return_type);
+
+        for &parameter_handle in self.ast.items.state_parameters(state.parameters) {
+            let parameter = self.ast.items.state_parameter(parameter_handle);
+            let parameter_type = self
+                .lower_type_reference(parameter.type_reference, parameter.name.source_span())
+                .unwrap_or(TypeId::UNIT);
+            if let TypeReferenceNode::Constrained { constraints, .. } = self
+                .ast
+                .type_references
+                .type_reference(parameter.type_reference)
+            {
+                let carrier = self.typed.type_pool.peel_references(parameter_type);
+                if let Some(row) = self.typed.type_pool.row(carrier)
+                    && matches!(row.kind, TypeKind::Data | TypeKind::GenericInstance)
+                {
+                    let base_owner = row.data_first;
+                    for (ordinal, domain_constraint) in self
+                        .ast
+                        .type_references
+                        .constraints(*constraints)
+                        .iter()
+                        .enumerate()
+                    {
+                        let mut lowered_args = Vec::new();
+                        for &arg in self
+                            .ast
+                            .type_references
+                            .type_reference_handles(domain_constraint.arguments)
+                        {
+                            if let Some(arg_ty) =
+                                self.lower_type_reference(arg, parameter.name.source_span())
+                            {
+                                lowered_args.push(arg_ty);
+                            }
+                        }
+                        if let Some(domain_sym) = self
+                            .resolved
+                            .constraint_domain(self.dense_index, parameter.type_reference, ordinal)
+                            .map(SymbolId::raw)
+                        {
+                            self.state_domain_constraints.push((
+                                base_owner,
+                                domain_sym,
+                                lowered_args,
+                            ));
+                        }
+                    }
+                }
+            }
+            let param_name = parameter.name.as_str(self.ast);
+            let param_lt = self.reference_lifetime(parameter.type_reference);
+            self.state_parameter_lifetimes.push((param_name, param_lt));
+            if parameter.type_reference.is_valid() {
+                self.state_binding_type_refs
+                    .push((param_name, parameter.type_reference));
+            }
+            self.local_bindings.push(LocalBindingEntry {
+                symbol_id: None,
+                name_text: param_name.to_owned(),
+                type_id: parameter_type,
+                domain: self.binding_domain(parameter.type_reference),
+                is_parameter: true,
+            });
+        }
+        let return_type = self
+            .lower_type_reference(state.return_type, state.name.source_span())
+            .unwrap_or(TypeId::UNIT);
+
+        let saved_state_equations = self.active_type_equations.len();
+        self.collect_type_equations_from_contracts(state.contracts, 0);
+        self.type_contracts(state.contracts, return_type);
+        for &statement_handle in self.ast.items.statements(state.statements) {
+            self.type_statement(statement_handle, return_type);
+        }
+        self.active_type_equations.truncate(saved_state_equations);
+        self.local_bindings.truncate(saved_scope_depth);
+        self.state_parameter_lifetimes = saved_param_lifetimes;
+        self.state_binding_type_refs = saved_binding_type_refs;
+        self.state_return_lifetime = saved_return_lifetime;
+        self.state_return_type_ref = saved_return_type_ref;
+        self.state_return_has_declared_lifetime = saved_return_has_declared_lifetime;
+        self.state_domain_constraints = saved_domain_constraints;
+    }
+}
