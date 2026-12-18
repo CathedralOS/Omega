@@ -265,7 +265,6 @@ fn live_actions(actions: &[Action]) -> u128 {
 /// The caller makes all external inputs available before issuing any action.
 /// Unrooted inputs appear first and emit a copy only when preserved.
 /// Use two 64-bit words per predecessor set. Larger regions keep the fallback.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn schedule_with_policy(
     policy: super::dp_extract::SearchPolicy,
     graph: &AeGraph,
@@ -566,7 +565,6 @@ mod tests {
     use super::super::{Architecture, TargetCostModel};
     use super::*;
 
-    #[allow(clippy::too_many_arguments)]
     fn schedule(
         graph: &AeGraph,
         dp: &DpExtraction,

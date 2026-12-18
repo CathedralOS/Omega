@@ -106,7 +106,6 @@ fn rewrite_branch(term: &mut SelectedTerminator) -> bool {
     true
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn fold(
     function: &mut SelectedFunction,
     env: &ValidatedTargetRegisterEnvironment,

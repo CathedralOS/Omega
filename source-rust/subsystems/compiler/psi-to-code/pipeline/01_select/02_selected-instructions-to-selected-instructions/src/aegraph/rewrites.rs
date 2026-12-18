@@ -228,7 +228,6 @@ fn bypass_inner_extension(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn collect_node_rewrites(
     eg: &mut AeGraph,
     class: EClassId,
@@ -1370,7 +1369,6 @@ fn collect_node_rewrites(
                 let l_node = eg.node(l_nid);
                 for &h_nid in &*other_scratch {
                     let h_node = eg.node(h_nid);
-                    #[allow(clippy::wildcard_enum_match_arm)]
                     // Only matching i32x4 arithmetic pairs narrow to 2x-throughput i16x8.
                     match (l_node, h_node) {
                         (ENode::VecAddU32x4(la, lb), ENode::VecAddU32x4(ha, hb))

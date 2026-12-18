@@ -311,7 +311,6 @@ fn sole_use(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 fn admit_candidate(
     function: &SelectedFunction,
     block_index: usize,

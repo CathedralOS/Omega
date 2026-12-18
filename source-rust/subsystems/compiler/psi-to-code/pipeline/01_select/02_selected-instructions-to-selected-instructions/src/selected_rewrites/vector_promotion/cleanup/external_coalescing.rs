@@ -9,7 +9,6 @@ enum CoalescedVecSource {
     GprSplat(VirtualRegisterId, u8),
 }
 
-#[allow(clippy::too_many_arguments)]
 fn materialize_coalesced_vec(
     insts: &mut [SelectedInstruction],
     removed: &mut [bool],
@@ -135,7 +134,6 @@ fn materialize_coalesced_vec(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn emit_coalesced_store128(
     insts: &mut [SelectedInstruction],
     removed: &mut [bool],
@@ -192,7 +190,6 @@ fn inst_redefines(inst: &SelectedInstruction, vreg: VirtualRegisterId) -> bool {
     })
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn coalesce_external_stores(
     insts: &mut Vec<SelectedInstruction>,
     get_ext_store_info: impl Fn(SelectedInstructionId) -> Option<ExtStoreInfo>,
@@ -673,7 +670,6 @@ fn inst_escapes_slot_ptr(inst: &SelectedInstruction, slot_ptrs: &[VirtualRegiste
     true
 }
 
-#[allow(clippy::too_many_arguments)]
 fn packed_dest_slot_or_regs_live_outside(
     insts: &[SelectedInstruction],
     packed_idx: usize,
@@ -1173,7 +1169,6 @@ pub(super) fn pointer_access(kind: &SelectedInstructionKind) -> Option<(bool, u3
 /// str x -> ldr q`). Folding it here eliminates the stall and lets
 /// `block_promotion` forward the `VECTOR128` value directly across the copy and
 /// promote the destination to a `VECTOR128` `BlockParameter` when eligible.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn coalesce_16byte_vector_copies(
     function: &mut SelectedFunction,
     environment: &ValidatedTargetRegisterEnvironment,

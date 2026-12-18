@@ -1011,7 +1011,6 @@ enum SplitStore32Val {
 /// pixel blocks in WebP). Returns the non-escaping `LocalStorageSlotId`s that
 /// were forwarded so downstream dead-store elimination can drop the dead local
 /// 32-bit stores too.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn forward_split_store32_to_load64(
     function: &mut SelectedFunction,
     environment: &ValidatedTargetRegisterEnvironment,

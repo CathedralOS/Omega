@@ -726,7 +726,6 @@ fn propagate_frame_addr_edges_worklist(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn promote_scalar_floats(
     function: &mut SelectedFunction,
     environment: &ValidatedTargetRegisterEnvironment,

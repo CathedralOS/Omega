@@ -533,7 +533,6 @@ pub(super) fn fold_select_chains_to_ccmp(
     any_changed
 }
 
-#[allow(clippy::too_many_arguments)]
 fn fold_one_select_in_block(
     block: &mut SelectedBlock,
     nzcv_units: &[RegisterUnitId],

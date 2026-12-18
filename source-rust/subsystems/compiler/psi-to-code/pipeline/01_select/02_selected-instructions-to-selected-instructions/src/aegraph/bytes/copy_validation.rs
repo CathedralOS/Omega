@@ -119,7 +119,6 @@ impl DestinationBuf {
     }
 }
 
-#[allow(clippy::wildcard_enum_match_arm)]
 fn decode(instruction: &SelectedInstruction, rows: &EmitRows<'_>) -> Option<(u32, Source)> {
     if !instruction.implicit_uses.is_empty()
         || !instruction.implicit_defs.is_empty()

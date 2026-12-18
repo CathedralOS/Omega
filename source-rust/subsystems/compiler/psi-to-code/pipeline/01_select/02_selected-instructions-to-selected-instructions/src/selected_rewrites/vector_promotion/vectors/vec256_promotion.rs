@@ -1079,7 +1079,6 @@ fn build_inst(
 /// Returns the set of non-escaping local slots (including
 /// `StructuralBlockParameter` and `EdgeSnapshot` slots) so the subsequent
 /// `dce_and_copy_prop` pass can eliminate dead local stores into them.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn promote_wide_vectors<const WORDS: usize>(
     function: &mut SelectedFunction,
     environment: &ValidatedTargetRegisterEnvironment,

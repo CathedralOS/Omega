@@ -673,7 +673,6 @@ pub(super) struct SavedBlockCtxState {
 }
 
 impl<'a> BlockCtx<'a> {
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn new(
         environment: &'a ValidatedTargetRegisterEnvironment,
         keys: &'a SelectedConstraintKeys,

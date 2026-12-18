@@ -886,7 +886,6 @@ fn lookup_block_pos(
 
 /// Computes the peak number of simultaneously live `class_vregs` virtual registers
 /// across all instructions in `ordered` using flat dense bitsets.
-#[allow(clippy::too_many_arguments)]
 fn compute_loop_peak_class_live(
     function: &SelectedFunction,
     header: usize,
@@ -2743,7 +2742,6 @@ fn hoist_invariants(
     total_changed
 }
 
-#[allow(clippy::too_many_arguments)]
 fn solve_loop_pressure_liveness_worklist(
     local_count: usize,
     words_per_block: usize,

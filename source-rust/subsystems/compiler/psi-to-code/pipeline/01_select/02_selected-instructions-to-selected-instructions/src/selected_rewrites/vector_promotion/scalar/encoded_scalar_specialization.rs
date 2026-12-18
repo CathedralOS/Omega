@@ -1646,7 +1646,6 @@ impl InterproceduralCodecLattices {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn resolve_qword(
     analyses: &[FuncAnalysis],
     externally_callable: &[bool],
@@ -1726,7 +1725,6 @@ fn resolve_qword(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn resolve_ptr_deref8(
     analyses: &[FuncAnalysis],
     externally_callable: &[bool],
