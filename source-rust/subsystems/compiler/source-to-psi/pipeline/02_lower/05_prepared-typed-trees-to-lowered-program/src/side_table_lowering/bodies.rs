@@ -5871,7 +5871,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                     .format_schema_type_reference(domain.target_type),
                             };
                             let statement = super::contracts::format_domain_membership_statement(
-                                self.context.syntax,
+                                self.context,
                                 Some(domain),
                                 Some(&label),
                                 name,
