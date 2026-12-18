@@ -45,7 +45,8 @@ fn main() {
             command.env("OMEGA_LIBRARY_ROOT", root);
         }
         command
-            .arg("30")
+            // A cold hosted Build may spend over 30 seconds loading the toolchain on shared workers.
+            .arg("180")
             .arg(exe)
             .args(args)
             .current_dir(dir)
@@ -1578,6 +1579,25 @@ public machine start() crashes? Trap {
         let dir = root.0.join(index.to_string());
         fs::create_dir(&dir).unwrap();
         if !saved {
+            // Read the last element so a dropped field or a scalar placeholder
+            // cannot pass as a default for the declared array.
+            for expected in [0, 1] {
+                let case = dir.join(format!("omitted-{expected}"));
+                fs::create_dir(&case).unwrap();
+                let source = format!(
+                    r#"data Shape [copy] {{ value: u64; cases: [u64; 17]; }}
+machine main() crashes? Trap {{
+    let s: Shape = Shape {{ value: 23u64, .. }};
+    transition s.cases[16] == {expected}u64 {{
+        true -> {{}},
+        false -> {{ crash Trap; }}
+    }}
+}}
+"#
+                );
+                fs::write(case.join("main.omg"), source).unwrap();
+                failures += captured(&case, cli, &["main.omg"], expected == 1);
+            }
             let mut failed = 0;
             for wrong in [false, true] {
                 let case = dir.join(format!("bound-{wrong}"));
