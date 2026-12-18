@@ -48,7 +48,6 @@ pub struct SideTablePreparedProductRoster {
 /// Side-table counterpart of [`prepare_roster`]: computes layout target scopes,
 /// entry callable shapes, external root symbols, and normalized provider choices
 /// directly from frozen `SyntaxTrees` + `ResolvedSideTable` + `SourceMap`.
-#[allow(clippy::too_many_arguments)]
 pub fn prepare_roster_from_side_tables(
     syntax: &SyntaxTrees,
     dense_index: &DenseSyntaxIndex,

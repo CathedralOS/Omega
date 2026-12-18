@@ -117,7 +117,6 @@ pub(crate) fn publish_stage_with_typing(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn publish_stage_with_typing_and_stats(
     source: StageSource<'_>,
     retained: Option<SourceTypingCheckpoint>,

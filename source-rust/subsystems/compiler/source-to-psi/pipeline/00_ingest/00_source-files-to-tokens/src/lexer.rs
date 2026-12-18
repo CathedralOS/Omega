@@ -596,7 +596,6 @@ impl<'source> ByteScanner<'source> {
 
     #[cold]
     #[inline(never)]
-    #[allow(clippy::too_many_arguments)]
     fn scan_chunk_with_complex_compact(
         &mut self,
         window: &[u8; 72],

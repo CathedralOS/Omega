@@ -159,7 +159,6 @@ impl Lowering<'_> {
     /// passes. Capture staged values before retiring old homes; every arrival
     /// proves the header invariant under parameter-to-argument substitution
     /// before destination assumptions take effect (`control_flow.md`).
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn arrive(
         &mut self,
         member: MachineId,

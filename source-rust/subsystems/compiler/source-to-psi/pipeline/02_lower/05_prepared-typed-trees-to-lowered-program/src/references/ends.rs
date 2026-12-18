@@ -109,7 +109,6 @@ pub(crate) enum ReferenceEndScope<'a> {
 /// A machine whose reference ends cannot be planned yet is refused on its
 /// own: the first such refusal is returned once every machine was tried,
 /// and each later one is put in `further`.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn install(
     module: &mut TerminalModule,
     nominal_calls: &[terminal_psi::generic_calls::NominalCallType],

@@ -54,7 +54,7 @@ pub(crate) struct Input<'tokens, 'source> {
 }
 
 impl<'tokens, 'source> Input<'tokens, 'source> {
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg(test)]
     pub(crate) fn new(
         source_id: SourceId,
         stream: &'tokens TokenStream<'source>,

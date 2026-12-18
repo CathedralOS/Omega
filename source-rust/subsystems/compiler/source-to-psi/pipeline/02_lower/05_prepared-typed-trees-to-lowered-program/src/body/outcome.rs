@@ -88,7 +88,6 @@ pub struct Outcome {
 /// Source body summaries are restricted to `local_bodies`; all other rows
 /// retain a possible normal return while their actual bodies are still walked
 /// for service, crash and operational contributions.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn outcomes(
     bodies: &IdTable<MachineId, Body>,
     signatures: Signatures<'_>,
@@ -349,7 +348,6 @@ struct Walk<'b> {
 }
 
 impl<'b> Walk<'b> {
-    #[allow(clippy::too_many_arguments)]
     fn new(
         bodies: &IdTable<MachineId, Body>,
         signatures: Signatures<'b>,

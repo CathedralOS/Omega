@@ -377,7 +377,6 @@ fn make_boundary_call(
 /// `StatementNode::RootBinding` or an expression statement) into the two-step
 /// `BuildBindingOperations::prepare` -> `BuildBindingOperations::bind`
 /// boundary protocol when the Build prelude is present.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn emit_root_binding(
     lowerer: &mut BodyLowerer<'_, '_>,
     receiver_handle: ExpressionHandle,

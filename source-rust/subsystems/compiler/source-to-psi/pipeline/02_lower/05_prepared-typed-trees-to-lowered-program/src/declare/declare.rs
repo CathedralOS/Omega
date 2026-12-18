@@ -12,7 +12,6 @@ use terminal_psi::{TargetMachineCallable, TerminalIdentityTableBuilder};
 
 /// A monomorphic realization keeps both the requirement identity and the callable
 /// that discharges it. This is also the evidence checked for issued domains.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn direct_application(
     machine: &terminal_psi::TerminalMachine,
     identities: &TerminalIdentityTableBuilder,

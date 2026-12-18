@@ -153,7 +153,6 @@ fn machine_may_need_case_cleanup(machine: &TerminalMachine, type_has: Option<&[b
 /// When `only_machines` is `Some`, only machines whose slot index is listed are
 /// inspected (used for the post-displacement pass when only a known subset of
 /// machines changed).
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn expand_unmatched_sums(
     module: &mut TerminalModule,
     nominal_calls: &[terminal_psi::generic_calls::NominalCallType],
@@ -320,7 +319,6 @@ fn missing_active_case(walks: &ModuleWalks<'_>, machine: MachineId) -> Option<Mi
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn expand_edge(
     types: &[StructuralTypeDeclaration],
     machine: &mut TerminalMachine,

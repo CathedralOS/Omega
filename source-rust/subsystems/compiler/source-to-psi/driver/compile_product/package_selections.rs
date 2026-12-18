@@ -391,7 +391,6 @@ fn qualified_declaration_identity(
     })
 }
 
-#[allow(clippy::too_many_arguments)]
 fn resolve_product_type_declaration(
     syntax: &SyntaxTrees,
     resolved: &symbol_resolved_trees::side_table::ResolvedSideTable,
@@ -462,7 +461,6 @@ fn resolve_product_type_declaration(
     Ok((span, identity))
 }
 
-#[allow(clippy::too_many_arguments)]
 fn capture_operand_type(
     syntax: &SyntaxTrees,
     resolved: &symbol_resolved_trees::side_table::ResolvedSideTable,
@@ -646,7 +644,6 @@ fn capture_operand_type(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn capture_applied_provider_operand(
     syntax: &SyntaxTrees,
     _dense: &DenseSyntaxIndex,

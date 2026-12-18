@@ -136,7 +136,6 @@ pub(crate) fn operator_family_from_side_tables(
 /// application requirements, and checks non-generic conformance lifetime
 /// spelling directly over frozen `SyntaxTrees` + `ResolvedSideTable` +
 /// `SourceMap`.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn form_provider_selection_from_side_tables(
     syntax: &SyntaxTrees,
     dense_index: &DenseSyntaxIndex,

@@ -3493,7 +3493,6 @@ impl<'a> SideTableContext<'a> {
         None
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn resolve_operator_machine(
         &self,
         current_machine_id: MachineId,

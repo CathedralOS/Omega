@@ -331,7 +331,6 @@ pub(crate) fn drain_clean_chunk_compact(
 
 /// Drains safe prefix tokens `[bit .. stop_bit)` in a complex chunk directly into SoA buffers.
 #[inline(always)]
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn drain_run_compact(
     window: &[u8; 72],
     chunk_start: u32,
@@ -976,7 +975,6 @@ mod aarch64_impl {
     /// Pack two 64-byte comparison masks (`a0..a3` and `b0..b3`) into `(u64, u64)`, sharing the
     /// final `vpaddq_u8` across both halves of a 128-bit NEON register.
     #[inline(always)]
-    #[allow(clippy::too_many_arguments)]
     unsafe fn movemask_pair(
         a0: uint8x16_t,
         a1: uint8x16_t,

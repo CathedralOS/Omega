@@ -965,7 +965,6 @@ fn plan_specialized_provider_conformance_members(
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
 fn lower_monomorphic_data_topological(
     context: &mut SideTableContext<'_>,
     bootstrap_machine: MachineId,
@@ -1091,7 +1090,6 @@ fn collect_data_dep_symbols_in_type_id(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn index_item_tree(
     context: &mut SideTableContext<'_>,
     item_handle: ItemHandle,
@@ -1364,7 +1362,6 @@ pub(super) fn qualify_cleanup_owners(
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
 fn plan_machine_states(
     context: &mut SideTableContext<'_>,
     signatures: &mut IdTable<MachineId, Signature>,
@@ -1589,7 +1586,6 @@ fn lower_machine_signature(
     result
 }
 
-#[allow(clippy::too_many_arguments)]
 fn lower_machine_signature_inner(
     context: &mut SideTableContext<'_>,
     machine_id: MachineId,
