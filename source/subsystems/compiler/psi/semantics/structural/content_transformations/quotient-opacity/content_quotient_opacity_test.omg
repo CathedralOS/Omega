@@ -253,3 +253,108 @@ public machine test_quotient_operation_and_case_validation()
     assert_true(|cqo|::validate_quotient_case_terminator(true, true) == |cqo|::ERR_CASE_OBSERVES_QUOTIENT);
     assert_true(|cqo|::validate_quotient_case_terminator(true, false) == |cqo|::ERR_OK);
 }
+
+data LargeQuotientScratch {
+    nodes: [|cqo|::QuotientTypeNode; 4200];
+    edges: [u64; 4200];
+    visited: [bool; 4200];
+    stack: [u64; 4204];
+}
+
+public machine test_unbounded_4200_nodes_quotient_storage_and_view_checks()
+    satisfies ContentQuotientOpacityTests::run
+    crashes? Trap
+{
+    mutable scratch: LargeQuotientScratch;
+    fill_4200_chain(@mutable scratch.nodes[..], @mutable scratch.edges[..], 0u64);
+
+    // 1. Plain 4200-node chain (> old 4096 node/stack caps) contains no quotient storage.
+    assert_true(!|cqo|::contains_quotient_storage(
+        @scratch.nodes[..],
+        @scratch.edges[0u64..4199u64],
+        0u64,
+        @mutable scratch.visited[..],
+        @mutable scratch.stack[..],
+        5000u64
+    ));
+    assert_true(|cqo|::quotient_projection_segment_allowed(
+        @scratch.nodes[..],
+        @scratch.edges[0u64..4199u64],
+        true,
+        0u64,
+        |cqo|::SEG_REPRESENTATION_VIEW,
+        4199u64,
+        @mutable scratch.visited[..],
+        @mutable scratch.stack[..],
+        5000u64
+    ));
+
+    // 2. Negative twin: exhausted fuel fails closed (reports quotient present).
+    assert_true(|cqo|::contains_quotient_storage(
+        @scratch.nodes[..],
+        @scratch.edges[0u64..4199u64],
+        0u64,
+        @mutable scratch.visited[..],
+        @mutable scratch.stack[..],
+        100u64
+    ));
+
+    // 3. Negative twin: marking tail node 4199 as opaque quotient is detected through all 4200 hops.
+    scratch.nodes[4199u64].is_opaque_quotient = true;
+    assert_true(|cqo|::contains_quotient_storage(
+        @scratch.nodes[..],
+        @scratch.edges[0u64..4199u64],
+        0u64,
+        @mutable scratch.visited[..],
+        @mutable scratch.stack[..],
+        5000u64
+    ));
+    assert_true(!|cqo|::quotient_projection_segment_allowed(
+        @scratch.nodes[..],
+        @scratch.edges[0u64..4199u64],
+        true,
+        0u64,
+        |cqo|::SEG_REPRESENTATION_VIEW,
+        4199u64,
+        @mutable scratch.visited[..],
+        @mutable scratch.stack[..],
+        5000u64
+    ));
+
+    machine fill_4200_chain(
+        nodes: @mutable [|cqo|::QuotientTypeNode],
+        edges: @mutable [u64],
+        idx: u64
+    )
+        requires nodes.length == 4200u64 && edges.length == 4200u64 && idx <= 4200u64
+        terminates by 4200u64 - idx
+    {
+        transition idx < 4200u64 {
+            false -> {},
+            true -> {
+                match idx == 4199u64 {
+                    true -> {
+                        nodes[idx] = |cqo|::QuotientTypeNode {
+                            present: true,
+                            is_opaque_quotient: false,
+                            shape_kind: |cqo|::SHAPE_LEAF,
+                            child_start: 0u64,
+                            child_end: 0u64
+                        };
+                    },
+                    false -> {
+                        edges[idx] = idx + 1u64;
+                        nodes[idx] = |cqo|::QuotientTypeNode {
+                            present: true,
+                            is_opaque_quotient: false,
+                            shape_kind: |cqo|::SHAPE_AGGREGATE,
+                            child_start: idx,
+                            child_end: idx + 1u64
+                        };
+                    }
+                };
+                fill_4200_chain(nodes, edges, idx + 1u64)
+            }
+        }
+    }
+}
