@@ -23,6 +23,64 @@ public machine afs_materialized_bits(
     |cs|::materialized_bits(insts, operands, vreg)
 }
 
+public machine afs_reaching_event_multi_block(
+    entry_block: u32,
+    target_block: u32,
+    succ_starts: @[u32],
+    succ_lens: @[u32],
+    succs: @[u32],
+    cone: @[bool],
+    block_has_write: @[bool],
+    block_write_pos: @[u32],
+    entry_events: @mutable [|cs|::LatticeEvent]
+) -> |cs|::ReachingEventResult
+    requires succ_starts.length <= |cs|::MAX_CONDITION_STATE_BLOCKS
+    requires succ_starts.length == succ_lens.length
+    requires succ_starts.length == cone.length
+    requires succ_starts.length == block_has_write.length
+    requires succ_starts.length == block_write_pos.length
+    requires succ_starts.length == entry_events.length
+{
+    |cs|::reaching_event_multi_block(entry_block, target_block, succ_starts, succ_lens, succs, cone, block_has_write, block_write_pos, entry_events)
+}
+
+public machine afs_reaching_event_multi_block_worklist(
+    entry_block: u32,
+    target_block: u32,
+    succ_starts: @[u32],
+    succ_lens: @[u32],
+    succs: @[u32],
+    cone: @[bool],
+    block_has_write: @[bool],
+    block_write_pos: @[u32],
+    entry_events: @mutable [|cs|::LatticeEvent],
+    worklist: @mutable [u32],
+    in_worklist: @mutable [bool]
+) -> |cs|::ReachingEventResult
+    requires succ_starts.length <= |cs|::MAX_CONDITION_STATE_BLOCKS
+    requires succ_starts.length == succ_lens.length
+    requires succ_starts.length == cone.length
+    requires succ_starts.length == block_has_write.length
+    requires succ_starts.length == block_write_pos.length
+    requires succ_starts.length == entry_events.length
+    requires worklist.length >= succ_starts.length
+    requires in_worklist.length >= succ_starts.length
+{
+    |cs|::reaching_event_multi_block_worklist(
+        entry_block,
+        target_block,
+        succ_starts,
+        succ_lens,
+        succs,
+        cone,
+        block_has_write,
+        block_write_pos,
+        entry_events,
+        worklist,
+        in_worklist
+    )
+}
+
 // 3. place_and_hazards.omg
 public machine afs_extent_intersects(
     byte_offset: u32,

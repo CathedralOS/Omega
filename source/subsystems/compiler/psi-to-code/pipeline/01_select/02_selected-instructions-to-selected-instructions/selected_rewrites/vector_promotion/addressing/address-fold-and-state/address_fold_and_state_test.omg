@@ -521,3 +521,173 @@ public machine test_wired_all_address_fold_and_state_entrypoints(
     require_true(|afse|::afs_extent_intersects(0u32, 8u32, false, 4u32, 4u32));
     require_true(!|afse|::afs_extent_intersects(0u32, 8u32, false, 8u32, 4u32));
 }
+
+machine init_300_reaching_diamond(
+    succ_starts: @mutable [u32],
+    succ_lens: @mutable [u32],
+    succs: @mutable [u32],
+    cone: @mutable [bool],
+    block_has_write: @mutable [bool],
+    block_write_pos: @mutable [u32],
+    in_worklist: @mutable [bool],
+    blk: u64
+)
+    requires succ_starts.length == 300u64
+    requires succ_lens.length == 300u64
+    requires succs.length == 300u64
+    requires cone.length == 300u64
+    requires block_has_write.length == 300u64
+    requires block_write_pos.length == 300u64
+    requires in_worklist.length == 300u64
+    requires blk <= 300u64
+    terminates by 300u64 - blk
+{
+    match blk >= 300u64 {
+        true -> {},
+        false -> {
+            cone[blk] = true;
+            in_worklist[blk] = true;
+            block_has_write[blk] = blk == 1u64;
+            block_write_pos[blk] = match blk == 1u64 {
+                true -> 42u32,
+                false -> 0u32
+            };
+            match blk < 296u64 {
+                true -> {
+                    succ_starts[blk] = blk as u32;
+                    succ_lens[blk] = 1u32;
+                    succs[blk] = (blk + 1u64) as u32;
+                },
+                false ->
+                    match blk == 296u64 {
+                        true -> {
+                            succ_starts[blk] = 296u32;
+                            succ_lens[blk] = 2u32;
+                            succs[296u64] = 297u32;
+                            succs[297u64] = 298u32;
+                        },
+                        false ->
+                            match blk == 297u64 {
+                                true -> {
+                                    succ_starts[blk] = 298u32;
+                                    succ_lens[blk] = 1u32;
+                                    succs[298u64] = 299u32;
+                                },
+                                false ->
+                                    match blk == 298u64 {
+                                        true -> {
+                                            succ_starts[blk] = 299u32;
+                                            succ_lens[blk] = 1u32;
+                                            succs[299u64] = 299u32;
+                                        },
+                                        false -> {
+                                            succ_starts[blk] = 300u32;
+                                            succ_lens[blk] = 0u32;
+                                        }
+                                    }
+                            }
+                    }
+            };
+            init_300_reaching_diamond(succ_starts, succ_lens, succs, cone, block_has_write, block_write_pos, in_worklist, blk + 1u64)
+        }
+    }
+}
+
+public machine test_unbounded_condition_state_reaching_worklist(
+    bufs: @mutable TestBufs
+)
+    satisfies AddressFoldAndStateTests::run
+    crashes? Trap
+{
+    // 300-block chain + diamond (> 256 legacy cap): 0 -> 1 (writes pos 42) -> ... -> 296 -> {297, 298} -> 299.
+    mutable succ_starts: [u32; 300];
+    mutable succ_lens: [u32; 300];
+    mutable succs: [u32; 300];
+    mutable cone: [bool; 300];
+    mutable block_has_write: [bool; 300];
+    mutable block_write_pos: [u32; 300];
+    mutable entry_events: [|cs|::LatticeEvent; 300];
+    mutable worklist: [u32; 300];
+    mutable in_worklist: [bool; 300];
+    init_300_reaching_diamond(
+        @mutable succ_starts[..],
+        @mutable succ_lens[..],
+        @mutable succs[..],
+        @mutable cone[..],
+        @mutable block_has_write[..],
+        @mutable block_write_pos[..],
+        @mutable in_worklist[..],
+        0u64
+    );
+    let ok_res: |cs|::ReachingEventResult = |afse|::afs_reaching_event_multi_block_worklist(
+        0u32,
+        299u32,
+        @succ_starts[..],
+        @succ_lens[..],
+        @succs[..],
+        @cone[..],
+        @block_has_write[..],
+        @block_write_pos[..],
+        @mutable entry_events[..],
+        @mutable worklist[..],
+        @mutable in_worklist[..]
+    );
+    require_true(ok_res.status == |cs|::CS_OK && ok_res.block_index == 1u32 && ok_res.position == 42u32);
+
+    // Negative twin 1: competing write in block 298 produces LATTICE_MULTIPLE -> CS_ERR_USE.
+    block_has_write[298u64] = true;
+    block_write_pos[298u64] = 99u32;
+    let conflict_res: |cs|::ReachingEventResult = |afse|::afs_reaching_event_multi_block_worklist(
+        0u32,
+        299u32,
+        @succ_starts[..],
+        @succ_lens[..],
+        @succs[..],
+        @cone[..],
+        @block_has_write[..],
+        @block_write_pos[..],
+        @mutable entry_events[..],
+        @mutable worklist[..],
+        @mutable in_worklist[..]
+    );
+    require_true(conflict_res.status == |cs|::CS_ERR_USE);
+
+    // Negative twin 2: out-of-range successor fails closed.
+    block_has_write[298u64] = false;
+    succs[298u64] = 999u32;
+    let oob_res: |cs|::ReachingEventResult = |afse|::afs_reaching_event_multi_block_worklist(
+        0u32,
+        299u32,
+        @succ_starts[..],
+        @succ_lens[..],
+        @succs[..],
+        @cone[..],
+        @block_has_write[..],
+        @block_write_pos[..],
+        @mutable entry_events[..],
+        @mutable worklist[..],
+        @mutable in_worklist[..]
+    );
+    require_true(oob_res.status == |cs|::CS_ERR_USE);
+
+    // Negative twin 3: malformed CSR span fails closed.
+    succs[298u64] = 299u32;
+    succ_lens[298u64] = 500u32;
+    let bad_span: |cs|::ReachingEventResult = |afse|::afs_reaching_event_multi_block_worklist(
+        0u32,
+        299u32,
+        @succ_starts[..],
+        @succ_lens[..],
+        @succs[..],
+        @cone[..],
+        @block_has_write[..],
+        @block_write_pos[..],
+        @mutable entry_events[..],
+        @mutable worklist[..],
+        @mutable in_worklist[..]
+    );
+    require_true(bad_span.status == |cs|::CS_ERR_USE);
+
+    bufs.cone[0u64] = true;
+    require_true(bufs.cone[0u64]);
+}
