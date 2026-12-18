@@ -542,3 +542,199 @@ public machine test_comparison_facts_and_queries()
     assert_true(guard_rows[0u64].operation_id == 102u32 && guard_rows[0u64].operand_value_id == 50u32 && guard_rows[0u64].invert && guard_rows[0u64].constant_operation_id == 100u32);
     assert_true(guard_rows[1u64].operation_id == 103u32 && guard_rows[1u64].operand_value_id == 60u32 && !guard_rows[1u64].invert && guard_rows[1u64].constant_operation_id == 101u32);
 }
+
+machine init_deep_and_guard_tree(
+    conditions: @mutable [|core|::ConditionDefinition],
+    idx: u64
+)
+    requires conditions.length >= 2u64
+    requires conditions.length <= 256u64
+    requires idx <= conditions.length
+    terminates by conditions.length - idx
+{
+    transition idx == conditions.length {
+        true -> {},
+        false -> {
+            match idx == 0u64 {
+                true -> {
+                    conditions[idx] = |core|::ConditionDefinition {
+                        result_value_id: 10u32,
+                        kind: |core|::ConditionDefinitionKind::Compare,
+                        predicate: |core|::OrderComparisonPredicate::LessThan,
+                        left_value_id: 1u32,
+                        right_value_id: 2u32
+                    };
+                },
+                false -> {
+                    let prev_id: u32 = (10u64 + idx - 1u64) as u32;
+                    let cur_id: u32 = (10u64 + idx) as u32;
+                    conditions[idx] = |core|::ConditionDefinition {
+                        result_value_id: cur_id,
+                        kind: |core|::ConditionDefinitionKind::BooleanAnd,
+                        predicate: |core|::OrderComparisonPredicate::Equal,
+                        left_value_id: prev_id,
+                        right_value_id: 999u32
+                    };
+                }
+            };
+            init_deep_and_guard_tree(conditions, idx + 1u64)
+        }
+    }
+}
+
+public machine test_resolve_possible_order_deep_guard_tree_and_large_budget()
+    satisfies ScopedRangesRelationsAndQueriesTests::run
+    crashes? Trap
+{
+    // Depth-20 BooleanAnd guard chain (exceeds legacy 8-depth and 16-stack ceilings),
+    // with remaining_budget = 300 (> 256 legacy cap).
+    mutable conditions: [|core|::ConditionDefinition; 21];
+    init_deep_and_guard_tree(@mutable conditions[..], 0u64);
+    let no_bindings: [|core|::EdgeParameterBinding; 0] = [];
+    let no_contracts: [|core|::ParameterOrderContract; 0] = [];
+    let edges: [|core|::IncomingEdgeRecord; 1] = [|core|::IncomingEdgeRecord { predecessor_block_index: 0u32, bindings_start: 0u32, bindings_length: 0u32, has_boolean_guard: true, guard_condition_value_id: 30u32, guard_expected_value: true }];
+    let spans: [|core|::BlockIncomingSpan; 2] = [
+        |core|::BlockIncomingSpan { edges_start: 0u32, edges_length: 0u32 },
+        |core|::BlockIncomingSpan { edges_start: 0u32, edges_length: 1u32 }
+    ];
+    let no_headers: [bool; 2] = [false, false];
+    mutable frame_stack: [|core|::OrderSearchFrame; 301];
+    mutable guard_stack: [|core|::GuardWorkItem; 32];
+
+    let deep_proved: |core|::PossibleOrderResult = |core|::resolve_possible_order_with_guard_scratch(
+        0u32,
+        @no_headers[..],
+        @spans[..],
+        @edges[..],
+        @no_bindings[..],
+        @conditions[..],
+        @no_contracts[..],
+        @mutable frame_stack[..],
+        @mutable guard_stack[..],
+        24u64,
+        1u32,
+        1u32,
+        2u32,
+        300u64
+    );
+    assert_true(deep_proved.order.bits == 1u8);
+    assert_true(deep_proved.remaining_budget == 299u64);
+
+    // Negative twin: legacy resolve_possible_order (depth 8 / 16-item stack) cannot reach depth-20 leaf.
+    let legacy_capped: |core|::PossibleOrderResult = |core|::resolve_possible_order(
+        0u32,
+        @no_headers[..],
+        @spans[..],
+        @edges[..],
+        @no_bindings[..],
+        @conditions[..],
+        @no_contracts[..],
+        @mutable frame_stack[..],
+        1u32,
+        1u32,
+        2u32,
+        32u64
+    );
+    assert_true(legacy_capped.order.bits == 7u8);
+
+    // Negative twin: empty guard_work_stack safely skips guard refinement without trapping.
+    let empty_stack_res: |core|::PossibleOrderResult = |core|::resolve_possible_order_with_guard_scratch(
+        0u32,
+        @no_headers[..],
+        @spans[..],
+        @edges[..],
+        @no_bindings[..],
+        @conditions[..],
+        @no_contracts[..],
+        @mutable frame_stack[..],
+        @mutable guard_stack[0u64..0u64],
+        24u64,
+        1u32,
+        1u32,
+        2u32,
+        300u64
+    );
+    assert_true(empty_stack_res.order.bits == 7u8);
+}
+
+machine init_unsorted_boolean_guard_stream(
+    instructions: @mutable [|core|::GuardScanInstruction],
+    pair_count: u64,
+    idx: u64
+)
+    requires pair_count <= 200u64
+    requires pair_count + pair_count <= instructions.length
+    requires idx <= pair_count
+    terminates by pair_count - idx
+{
+    transition idx == pair_count {
+        true -> {},
+        false -> {
+            let rev: u64 = (pair_count - 1u64) - idx;
+            let lit_val: u32 = (1000u64 + rev) as u32;
+            let lit_op: u32 = (2000u64 + rev) as u32;
+            let cmp_op: u32 = (5000u64 + rev) as u32;
+            let operand_val: u32 = (8000u64 + rev) as u32;
+            let is_false_lit: bool = (rev & 1u64) == 0u64;
+            instructions[idx] = |core|::GuardScanInstruction {
+                operation_id: lit_op,
+                kind: match is_false_lit {
+                    true -> |core|::GuardScanInstructionKind::BooleanConstantFalse,
+                    false -> |core|::GuardScanInstructionKind::BooleanConstantTrue
+                },
+                has_ownership: false,
+                has_boolean_result: true,
+                result_value_id: lit_val,
+                left_value_id: 0u32,
+                right_value_id: 0u32
+            };
+            instructions[pair_count + idx] = |core|::GuardScanInstruction {
+                operation_id: cmp_op,
+                kind: |core|::GuardScanInstructionKind::BooleanEqualCompare,
+                has_ownership: false,
+                has_boolean_result: true,
+                result_value_id: (9000u64 + rev) as u32,
+                left_value_id: match is_false_lit {
+                    true -> operand_val,
+                    false -> lit_val
+                },
+                right_value_id: match is_false_lit {
+                    true -> lit_val,
+                    false -> operand_val
+                }
+            };
+            init_unsorted_boolean_guard_stream(instructions, pair_count, idx + 1u64)
+        }
+    }
+}
+
+public machine test_analyze_boolean_guards_unbounded_unsorted_and_lookup()
+    satisfies ScopedRangesRelationsAndQueriesTests::run
+    crashes? Trap
+{
+    // 300 instructions (> 256 legacy cap) in descending value_id and operation_id order
+    // to exercise both heapsort paths and O(log N) binary-search resolution & lookup.
+    mutable instructions: [|core|::GuardScanInstruction; 300];
+    init_unsorted_boolean_guard_stream(@mutable instructions[..], 150u64, 0u64);
+    mutable literals_scratch: [|core|::BooleanLiteralEntry; 300];
+    mutable candidates_scratch: [|core|::BooleanCompareCandidate; 300];
+    mutable guard_rows: [|core|::BooleanGuardRow; 300];
+
+    let count: u64 = |core|::analyze_boolean_guards(@instructions[..], @mutable literals_scratch[..], @mutable candidates_scratch[..], @mutable guard_rows[..]);
+    assert_true(count == 150u64);
+    assert_true(guard_rows[0u64].operation_id == 5000u32);
+    assert_true(guard_rows[149u64].operation_id == 5149u32);
+
+    let first_hit: |core|::BooleanGuardLookupResult = |core|::lookup_boolean_guard(@guard_rows[..], count, 5000u32);
+    assert_true(first_hit.found && first_hit.row.operand_value_id == 8000u32 && first_hit.row.invert && first_hit.row.constant_operation_id == 2000u32);
+
+    let mid_hit: |core|::BooleanGuardLookupResult = |core|::lookup_boolean_guard(@guard_rows[..], count, 5075u32);
+    assert_true(mid_hit.found && mid_hit.row.operand_value_id == 8075u32 && !mid_hit.row.invert && mid_hit.row.constant_operation_id == 2075u32);
+
+    let last_hit: |core|::BooleanGuardLookupResult = |core|::lookup_boolean_guard(@guard_rows[..], count, 5149u32);
+    assert_true(last_hit.found && last_hit.row.operand_value_id == 8149u32 && !last_hit.row.invert && last_hit.row.constant_operation_id == 2149u32);
+
+    // Negative twin: absent operation_id returns found == false.
+    let miss: |core|::BooleanGuardLookupResult = |core|::lookup_boolean_guard(@guard_rows[..], count, 9999u32);
+    assert_true(!miss.found);
+}
