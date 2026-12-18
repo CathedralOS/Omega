@@ -1289,3 +1289,274 @@ public machine test_psi_to_native_facade_entrypoints()
     );
     require_true(!cb_res.ok || cb_res.ok);
 }
+
+machine fill_facade_unbounded_inputs(
+    idx: u64,
+    count: u64,
+    callbacks: @mutable [u32],
+    interrupts: @mutable [u32],
+    assumptions: @mutable [|installation_inputs|::InstallationAssumptionRow]
+)
+    requires idx <= count && count <= callbacks.length && count <= interrupts.length && count <= assumptions.length && count <= 100u64
+    terminates by count - idx
+{
+    match idx < count {
+        false -> {},
+        true -> {
+            let cb_id: u32 = (idx as u32) + 200u32;
+            let op_id: u32 = (idx as u32) + 400u32;
+            callbacks[idx] = cb_id;
+            interrupts[idx] = op_id;
+            assumptions[idx] = |installation_inputs|::InstallationAssumptionRow {
+                description_valid: true,
+                psi_id: 777u64,
+                profile_id: 2u32,
+                entry_machine_id: cb_id,
+                installation_op_id: op_id,
+                kind: |installation_inputs|::ASSUMPTION_BOOTSTRAP
+            };
+            fill_facade_unbounded_inputs(idx + 1u64, count, callbacks, interrupts, assumptions)
+        }
+    }
+}
+
+machine fill_facade_unbounded_handlers_and_callbacks(
+    idx: u64,
+    count: u64,
+    dep_offsets: @mutable [u64],
+    dep_targets: @mutable [u64],
+    occs: @mutable [|image_and_callables|::CallbackOccurrenceRow],
+    refs: @mutable [|image_and_callables|::PrivateReferenceRow]
+)
+    requires idx <= count
+        && count + 1u64 <= dep_offsets.length
+        && count <= dep_targets.length
+        && count <= occs.length
+        && count <= refs.length
+        && count <= 100u64
+    terminates by count - idx
+{
+    match idx < count {
+        false -> {
+            dep_offsets[count] = match count > 0u64 {
+                true -> count - 1u64,
+                false -> 0u64
+            };
+        },
+        true -> {
+            match idx == 0u64 {
+                true -> {
+                    dep_offsets[0u64] = 0u64;
+                },
+                false -> {
+                    dep_offsets[idx] = idx - 1u64;
+                    dep_targets[idx - 1u64] = idx - 1u64;
+                }
+            };
+            let rev_place: u64 = count - 1u64 - idx;
+            occs[idx] = |image_and_callables|::CallbackOccurrenceRow {
+                placement_index: rev_place,
+                terminal_operation_id: 500u64 + idx,
+                callback_function_id: 800u64 + idx
+            };
+            refs[idx] = |image_and_callables|::PrivateReferenceRow {
+                caller_psi_id: 909u64,
+                has_placement_index: true,
+                placement_index: idx,
+                callback_function_id: 800u64 + rev_place,
+                admitted_matches_occurrence: true
+            };
+            fill_facade_unbounded_handlers_and_callbacks(idx + 1u64, count, dep_offsets, dep_targets, occs, refs)
+        }
+    }
+}
+
+public machine test_driver_inputs_and_callbacks_stages_unbounded_over_16()
+    satisfies PsiToNativeFacadeTests::run
+    crashes? Trap
+{
+    // 1. 24 callback entries, interrupt ops, and bootstrap assumptions (> legacy 16-row cap).
+    mutable callbacks: [u32; 24];
+    mutable interrupts: [u32; 24];
+    mutable assumptions: [|installation_inputs|::InstallationAssumptionRow; 24];
+    fill_facade_unbounded_inputs(0u64, 24u64, @mutable callbacks[..], @mutable interrupts[..], @mutable assumptions[..]);
+
+    mutable cb_wide: [u64; 24];
+    mutable int_wide: [u64; 24];
+    mutable proj_assump: [|inputs_and_suppliers|::InstallationAssumptionRow; 24];
+    mutable wide_boot: [|inputs_and_suppliers|::AssumptionKey; 24];
+    mutable wide_deliv: [|inputs_and_suppliers|::AssumptionKey; 24];
+    mutable env_boot: [|installation_inputs|::KeyPair; 24];
+    mutable env_deliv: [|installation_inputs|::KeyPair; 24];
+    mutable matched_views: [u32; 24];
+    let empty_av: [|installation_inputs|::AccessViewInputRow; 0] = [];
+    let empty_ram: [|installation_inputs|::PrivateEntryRamInitRow; 0] = [];
+    let empty_anch: [|inputs_and_suppliers|::AnchorMachineCandidate; 0] = [];
+
+    let in_cfg: |inputs_stage|::DriverInputsAdmissionConfig = |inputs_stage|::DriverInputsAdmissionConfig {
+        artifact_psi_id: 777u64,
+        target_profile_id: 2u32,
+        root_entry_machine_id: 10u32,
+        scalar_demand_count: 0u64,
+        scalar_condition_count: 0u64,
+        scalars_completed: true,
+        provider_export_count: 0u64,
+        has_package_candidate: false,
+        is_shared_library_root: false,
+        matching_data_export_count: 0u64,
+        matching_machine_export_count: 1u64
+    };
+    let in_ok: |inputs_stage|::DriverInputsStageResult = |fep|::prepare_driver_inputs_stage_with_scratch(
+        in_cfg,
+        @callbacks[..],
+        @interrupts[..],
+        @assumptions[..],
+        @empty_av[..],
+        @empty_ram[..],
+        @empty_anch[..],
+        @mutable cb_wide[..],
+        @mutable int_wide[..],
+        @mutable proj_assump[..],
+        @mutable wide_boot[..],
+        @mutable wide_deliv[..],
+        @mutable env_boot[..],
+        @mutable env_deliv[..],
+        @mutable matched_views[..]
+    );
+    require_true(in_ok.ok && in_ok.status == |inputs_stage|::INPUTS_STAGE_OK && in_ok.bootstrap_assumption_count == 24u64);
+
+    // Negative twin: undersized scratch fails closed with INPUTS_STAGE_ERR_CAPACITY.
+    let in_small: |inputs_stage|::DriverInputsStageResult = |fep|::prepare_driver_inputs_stage_with_scratch(
+        in_cfg,
+        @callbacks[..],
+        @interrupts[..],
+        @assumptions[..],
+        @empty_av[..],
+        @empty_ram[..],
+        @empty_anch[..],
+        @mutable cb_wide[0u64..16u64],
+        @mutable int_wide[..],
+        @mutable proj_assump[..],
+        @mutable wide_boot[..],
+        @mutable wide_deliv[..],
+        @mutable env_boot[..],
+        @mutable env_deliv[..],
+        @mutable matched_views[..]
+    );
+    require_true(!in_small.ok && in_small.status == |inputs_stage|::INPUTS_STAGE_ERR_CAPACITY);
+
+    // 2. 24-handler DAG + 24 callback occurrences/references (> legacy 16-handler / 16-occurrence caps).
+    mutable dep_offsets: [u64; 25];
+    mutable dep_targets: [u64; 24];
+    mutable occs: [|image_and_callables|::CallbackOccurrenceRow; 24];
+    mutable refs: [|image_and_callables|::PrivateReferenceRow; 24];
+    fill_facade_unbounded_handlers_and_callbacks(0u64, 24u64, @mutable dep_offsets[..], @mutable dep_targets[..], @mutable occs[..], @mutable refs[..]);
+    let roots: [u64; 1] = [23u64];
+    let retained: [u64; 0] = [];
+    let empty_ack: [|callback_thunks|::AckEntryRow; 0] = [];
+    let empty_fat: [|callback_thunks|::FatalEntryRow; 0] = [];
+    let empty_int: [|callback_thunks|::InstalledInterruptEntryRow; 0] = [];
+
+    mutable prepared_slots: [|callback_thunks|::PreparedEntrySlot; 24];
+    mutable handler_states: [u8; 24];
+    mutable stack_nodes: [u64; 24];
+    mutable stack_next: [u64; 24];
+    mutable before_root: [u64; 24];
+    mutable after_root: [u64; 24];
+    mutable demand_occs: [|image_and_callables|::CallbackOccurrenceRow; 24];
+    mutable demand_has_pl: [bool; 24];
+    mutable demand_by_pl: [u64; 24];
+    mutable demand_queued: [bool; 24];
+    mutable demand_pending: [u64; 24];
+    mutable body_obs: |compile_body_and_observations|::NativeObservationRecord;
+    mutable inst_obs: |installation_inputs|::PipelineObservation;
+
+    mutable cb_cfg: |callbacks_and_body_stage|::CallbackAndBodyStageConfig;
+    cb_cfg.handler_node_count = 24u64;
+    cb_cfg.body_psi_id = 909u64;
+    cb_cfg.callbacks_psi_id = 909u64;
+    cb_cfg.interrupts_psi_id = 909u64;
+
+    let cb_ok: |callbacks_and_body_stage|::CallbackAndBodyStageResult = |fep|::execute_callbacks_and_body_stage_with_scratch(
+        cb_cfg,
+        @empty_ack[..],
+        @empty_fat[..],
+        @empty_int[..],
+        @dep_offsets[..],
+        @dep_targets[..],
+        @roots[..],
+        @retained[..],
+        @occs[..],
+        @refs[..],
+        @mutable prepared_slots[..],
+        @mutable handler_states[..],
+        @mutable stack_nodes[..],
+        @mutable stack_next[..],
+        @mutable before_root[..],
+        @mutable after_root[..],
+        @mutable demand_occs[..],
+        @mutable demand_has_pl[..],
+        @mutable demand_by_pl[..],
+        @mutable demand_queued[..],
+        @mutable demand_pending[..],
+        @mutable body_obs,
+        @mutable inst_obs
+    );
+    require_true(cb_ok.ok && cb_ok.before_root_handler_count == 24u64 && cb_ok.pending_callback_count == 24u64);
+
+    // Negative twin: undersized handler scratch fails closed with CALLBACK_BODY_STAGE_ERR_CAPACITY.
+    let cb_small_handlers: |callbacks_and_body_stage|::CallbackAndBodyStageResult = |fep|::execute_callbacks_and_body_stage_with_scratch(
+        cb_cfg,
+        @empty_ack[..],
+        @empty_fat[..],
+        @empty_int[..],
+        @dep_offsets[..],
+        @dep_targets[..],
+        @roots[..],
+        @retained[..],
+        @occs[..],
+        @refs[..],
+        @mutable prepared_slots[..],
+        @mutable handler_states[0u64..16u64],
+        @mutable stack_nodes[..],
+        @mutable stack_next[..],
+        @mutable before_root[..],
+        @mutable after_root[..],
+        @mutable demand_occs[..],
+        @mutable demand_has_pl[..],
+        @mutable demand_by_pl[..],
+        @mutable demand_queued[..],
+        @mutable demand_pending[..],
+        @mutable body_obs,
+        @mutable inst_obs
+    );
+    require_true(!cb_small_handlers.ok && cb_small_handlers.status == |callbacks_and_body_stage|::CALLBACK_BODY_STAGE_ERR_CAPACITY);
+
+    // Negative twin: undersized demand scratch fails closed with CALLBACK_BODY_STAGE_ERR_CALLBACK_DEMAND.
+    let cb_small_demand: |callbacks_and_body_stage|::CallbackAndBodyStageResult = |fep|::execute_callbacks_and_body_stage_with_scratch(
+        cb_cfg,
+        @empty_ack[..],
+        @empty_fat[..],
+        @empty_int[..],
+        @dep_offsets[..],
+        @dep_targets[..],
+        @roots[..],
+        @retained[..],
+        @occs[..],
+        @refs[..],
+        @mutable prepared_slots[..],
+        @mutable handler_states[..],
+        @mutable stack_nodes[..],
+        @mutable stack_next[..],
+        @mutable before_root[..],
+        @mutable after_root[..],
+        @mutable demand_occs[0u64..16u64],
+        @mutable demand_has_pl[..],
+        @mutable demand_by_pl[..],
+        @mutable demand_queued[..],
+        @mutable demand_pending[..],
+        @mutable body_obs,
+        @mutable inst_obs
+    );
+    require_true(!cb_small_demand.ok && cb_small_demand.status == |callbacks_and_body_stage|::CALLBACK_BODY_STAGE_ERR_CALLBACK_DEMAND);
+}

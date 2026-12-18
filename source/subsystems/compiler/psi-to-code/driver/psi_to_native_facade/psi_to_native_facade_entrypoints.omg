@@ -101,3 +101,95 @@ public machine check_target(
 {
     |facade|::check_target(program)
 }
+
+public machine prepare_driver_inputs_stage_with_scratch(
+    config: |inputs|::DriverInputsAdmissionConfig,
+    callback_entries: @[u32],
+    interrupt_operations: @[u32],
+    assumptions: @[|installation_inputs|::InstallationAssumptionRow],
+    access_view_inputs: @[|installation_inputs|::AccessViewInputRow],
+    private_entry_ram_initializers: @[|installation_inputs|::PrivateEntryRamInitRow],
+    anchor_candidates: @[|inputs_and_suppliers|::AnchorMachineCandidate],
+    callback_ids_wide: @mutable [u64],
+    interrupt_ops_wide: @mutable [u64],
+    projected_assumptions: @mutable [|inputs_and_suppliers|::InstallationAssumptionRow],
+    wide_bootstrap_keys: @mutable [|inputs_and_suppliers|::AssumptionKey],
+    wide_delivery_keys: @mutable [|inputs_and_suppliers|::AssumptionKey],
+    env_bootstrap_keys: @mutable [|installation_inputs|::KeyPair],
+    env_delivery_keys: @mutable [|installation_inputs|::KeyPair],
+    matched_view_ids: @mutable [u32]
+) -> |inputs|::DriverInputsStageResult
+    reaches none
+{
+    |inputs|::prepare_driver_inputs_stage_with_scratch(
+        config,
+        callback_entries,
+        interrupt_operations,
+        assumptions,
+        access_view_inputs,
+        private_entry_ram_initializers,
+        anchor_candidates,
+        callback_ids_wide,
+        interrupt_ops_wide,
+        projected_assumptions,
+        wide_bootstrap_keys,
+        wide_delivery_keys,
+        env_bootstrap_keys,
+        env_delivery_keys,
+        matched_view_ids
+    )
+}
+
+public machine execute_callbacks_and_body_stage_with_scratch(
+    config: |callbacks_and_body|::CallbackAndBodyStageConfig,
+    ack_entries: @[|callback_thunks|::AckEntryRow],
+    fatal_entries: @[|callback_thunks|::FatalEntryRow],
+    installed_interrupt_entries: @[|callback_thunks|::InstalledInterruptEntryRow],
+    handler_dep_offsets: @[u64],
+    handler_dep_targets: @[u64],
+    root_handlers: @[u64],
+    retained_handlers: @[u64],
+    callback_occurrences: @[|image_and_callables|::CallbackOccurrenceRow],
+    private_references: @[|image_and_callables|::PrivateReferenceRow],
+    prepared_slots: @mutable [|callback_thunks|::PreparedEntrySlot],
+    handler_states: @mutable [u8],
+    stack_nodes: @mutable [u64],
+    stack_next: @mutable [u64],
+    before_root: @mutable [u64],
+    after_root: @mutable [u64],
+    demand_occurrences: @mutable [|image_and_callables|::CallbackOccurrenceRow],
+    demand_has_placement: @mutable [bool],
+    demand_by_placement: @mutable [u64],
+    demand_queued: @mutable [bool],
+    demand_pending: @mutable [u64],
+    body_observation: @mutable |compile_body_and_observations|::NativeObservationRecord,
+    install_observation: @mutable |installation_inputs|::PipelineObservation
+) -> |callbacks_and_body|::CallbackAndBodyStageResult
+    reaches none
+{
+    |callbacks_and_body|::execute_callbacks_and_body_stage_with_scratch(
+        config,
+        ack_entries,
+        fatal_entries,
+        installed_interrupt_entries,
+        handler_dep_offsets,
+        handler_dep_targets,
+        root_handlers,
+        retained_handlers,
+        callback_occurrences,
+        private_references,
+        prepared_slots,
+        handler_states,
+        stack_nodes,
+        stack_next,
+        before_root,
+        after_root,
+        demand_occurrences,
+        demand_has_placement,
+        demand_by_placement,
+        demand_queued,
+        demand_pending,
+        body_observation,
+        install_observation
+    )
+}

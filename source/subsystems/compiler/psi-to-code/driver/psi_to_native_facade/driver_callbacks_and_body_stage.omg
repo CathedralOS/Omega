@@ -161,7 +161,10 @@ machine route_body_stage_error(
     }
 }
 
-public machine execute_callbacks_and_body_stage(
+// Executes callback thunk planning, post-order handler ordering, private-body
+// callback demand closure, and body compilation custody validation using
+// caller-provided scratch slices, lifting the 16-entry / 16-handler / 16-occurrence caps.
+public machine execute_callbacks_and_body_stage_with_scratch(
     config: CallbackAndBodyStageConfig,
     ack_entries: @[|callback_thunks|::AckEntryRow],
     fatal_entries: @[|callback_thunks|::FatalEntryRow],
@@ -172,6 +175,17 @@ public machine execute_callbacks_and_body_stage(
     retained_handlers: @[u64],
     callback_occurrences: @[|image_and_callables|::CallbackOccurrenceRow],
     private_references: @[|image_and_callables|::PrivateReferenceRow],
+    prepared_slots: @mutable [|callback_thunks|::PreparedEntrySlot],
+    handler_states: @mutable [u8],
+    stack_nodes: @mutable [u64],
+    stack_next: @mutable [u64],
+    before_root: @mutable [u64],
+    after_root: @mutable [u64],
+    demand_occurrences: @mutable [|image_and_callables|::CallbackOccurrenceRow],
+    demand_has_placement: @mutable [bool],
+    demand_by_placement: @mutable [u64],
+    demand_queued: @mutable [bool],
+    demand_pending: @mutable [u64],
     body_observation: @mutable |compile_body_and_observations|::NativeObservationRecord,
     install_observation: @mutable |installation_inputs|::PipelineObservation
 ) -> CallbackAndBodyStageResult
@@ -190,8 +204,7 @@ public machine execute_callbacks_and_body_stage(
             match duplicate_status != |callback_thunks|::OK {
                 true -> failed_callback_body_result(CALLBACK_BODY_STAGE_ERR_DUPLICATE_APPLICATION, duplicate_status as u64, 0u64, 0u64),
                 false -> {
-                    mutable prepared_slots: [|callback_thunks|::PreparedEntrySlot; 16];
-                    init_prepared_slots(@mutable prepared_slots[..], 0u64);
+                    init_prepared_slots(prepared_slots, 0u64);
                     let retain_status: u32 = match config.has_installed_scope {
                         false -> |callback_thunks|::OK,
                         true ->
@@ -200,7 +213,7 @@ public machine execute_callbacks_and_body_stage(
                                 ack_entries,
                                 fatal_entries,
                                 installed_interrupt_entries,
-                                @mutable prepared_slots[..]
+                                prepared_slots
                             )
                     };
                     match retain_status != |callback_thunks|::OK {
@@ -219,43 +232,53 @@ public machine execute_callbacks_and_body_stage(
                             match body_lookup.code != |callback_thunks|::OK {
                                 true -> failed_callback_body_result(CALLBACK_BODY_STAGE_ERR_BODY_ASSOCIATION, body_lookup.code as u64, 0u64, 0u64),
                                 false ->
-                                    match config.handler_node_count > MAX_DRIVER_HANDLERS {
+                                    match config.handler_node_count > handler_states.length || config.handler_node_count > stack_nodes.length
+                                            || config.handler_node_count > stack_next.length || config.handler_node_count > before_root.length
+                                            || config.handler_node_count > after_root.length {
                                         true -> failed_callback_body_result(CALLBACK_BODY_STAGE_ERR_CAPACITY, config.handler_node_count, 0u64, 0u64),
                                         false -> {
-                                            mutable handler_states: [u8; 16];
-                                            mutable stack_nodes: [u64; 16];
-                                            mutable stack_next: [u64; 16];
-                                            mutable before_root: [u64; 16];
-                                            mutable after_root: [u64; 16];
                                             let order_result: |handler_order|::PlanOrderResult = |handler_order|::handler_planning_order(
                                                 handler_dep_offsets,
                                                 handler_dep_targets,
                                                 config.handler_node_count,
                                                 root_handlers,
                                                 retained_handlers,
-                                                @mutable handler_states[..],
-                                                @mutable stack_nodes[..],
-                                                @mutable stack_next[..],
-                                                @mutable before_root[..],
-                                                @mutable after_root[..]
+                                                handler_states,
+                                                stack_nodes,
+                                                stack_next,
+                                                before_root,
+                                                after_root
                                             );
                                             match order_result.code != |handler_order|::OK {
                                                 true -> failed_callback_body_result(CALLBACK_BODY_STAGE_ERR_HANDLER_ORDER, order_result.code as u64, 0u64, 0u64),
                                                 false -> {
-                                                    mutable demand_table: |image_and_callables|::PrivateBodyDemandTable;
-                                                    let roster_status: u64 = |image_and_callables|::demand_init_roster(
+                                                    mutable demand_occ_count: u64 = 0u64;
+                                                    mutable demand_pending_count: u64 = 0u64;
+                                                    let roster_status: u64 = |image_and_callables|::demand_init_roster_with_scratch(
                                                         callback_occurrences,
-                                                        @mutable demand_table
+                                                        demand_occurrences,
+                                                        demand_has_placement,
+                                                        demand_by_placement,
+                                                        demand_queued,
+                                                        demand_pending,
+                                                        @mutable demand_occ_count,
+                                                        @mutable demand_pending_count
                                                     );
                                                     match roster_status != |image_and_callables|::DEMAND_OK {
                                                         true -> failed_callback_body_result(CALLBACK_BODY_STAGE_ERR_CALLBACK_DEMAND, roster_status, 0u64, 0u64),
                                                         false -> {
-                                                            let enqueue_status: u64 = |image_and_callables|::demand_enqueue_references(
+                                                            let enqueue_status: u64 = |image_and_callables|::demand_enqueue_references_with_scratch(
                                                                 config.body_psi_id,
                                                                 config.callbacks_psi_id,
                                                                 config.interrupts_psi_id,
                                                                 private_references,
-                                                                @mutable demand_table
+                                                                @demand_occurrences[..],
+                                                                demand_occ_count,
+                                                                @demand_has_placement[..],
+                                                                @demand_by_placement[..],
+                                                                demand_queued,
+                                                                demand_pending,
+                                                                @mutable demand_pending_count
                                                             );
                                                             match enqueue_status != |image_and_callables|::DEMAND_OK {
                                                                 true ->
@@ -380,7 +403,7 @@ public machine execute_callbacks_and_body_stage(
                                                                                                         body_fatal_gate_offset: body_lookup.fatal_gate_offset,
                                                                                                         before_root_handler_count: order_result.before_len,
                                                                                                         after_root_handler_count: order_result.after_len,
-                                                                                                        pending_callback_count: demand_table.pending_count,
+                                                                                                        pending_callback_count: demand_pending_count,
                                                                                                         target_custody_state: target_custody,
                                                                                                         physical_custody_state: physical_custody,
                                                                                                         layout_custody_state: layout_custody
@@ -407,4 +430,58 @@ public machine execute_callbacks_and_body_stage(
             }
         }
     }
+}
+
+public machine execute_callbacks_and_body_stage(
+    config: CallbackAndBodyStageConfig,
+    ack_entries: @[|callback_thunks|::AckEntryRow],
+    fatal_entries: @[|callback_thunks|::FatalEntryRow],
+    installed_interrupt_entries: @[|callback_thunks|::InstalledInterruptEntryRow],
+    handler_dep_offsets: @[u64],
+    handler_dep_targets: @[u64],
+    root_handlers: @[u64],
+    retained_handlers: @[u64],
+    callback_occurrences: @[|image_and_callables|::CallbackOccurrenceRow],
+    private_references: @[|image_and_callables|::PrivateReferenceRow],
+    body_observation: @mutable |compile_body_and_observations|::NativeObservationRecord,
+    install_observation: @mutable |installation_inputs|::PipelineObservation
+) -> CallbackAndBodyStageResult
+    reaches none
+{
+    mutable prepared_slots: [|callback_thunks|::PreparedEntrySlot; 16];
+    mutable handler_states: [u8; 16];
+    mutable stack_nodes: [u64; 16];
+    mutable stack_next: [u64; 16];
+    mutable before_root: [u64; 16];
+    mutable after_root: [u64; 16];
+    mutable demand_occurrences: [|image_and_callables|::CallbackOccurrenceRow; 16];
+    mutable demand_has_placement: [bool; 16];
+    mutable demand_by_placement: [u64; 16];
+    mutable demand_queued: [bool; 16];
+    mutable demand_pending: [u64; 16];
+    execute_callbacks_and_body_stage_with_scratch(
+        config,
+        ack_entries,
+        fatal_entries,
+        installed_interrupt_entries,
+        handler_dep_offsets,
+        handler_dep_targets,
+        root_handlers,
+        retained_handlers,
+        callback_occurrences,
+        private_references,
+        @mutable prepared_slots[..],
+        @mutable handler_states[..],
+        @mutable stack_nodes[..],
+        @mutable stack_next[..],
+        @mutable before_root[..],
+        @mutable after_root[..],
+        @mutable demand_occurrences[..],
+        @mutable demand_has_placement[..],
+        @mutable demand_by_placement[..],
+        @mutable demand_queued[..],
+        @mutable demand_pending[..],
+        body_observation,
+        install_observation
+    )
 }
