@@ -182,35 +182,41 @@ public machine has_sole_store_sorted(
 machine find_deferred_loop(
     entries: @[DeferredLocalEntry],
     low_index: u64,
-    high_index: u64,
-    remaining: u64,
+    remaining_span: u64,
     dest_id: u64
 ) -> OptionalU64
-    requires high_index <= entries.length
-    requires low_index <= high_index
+    requires low_index <= entries.length
+    requires remaining_span <= entries.length - low_index
     ensures !result.found || result.value < entries.length
-    terminates by remaining
+    terminates by remaining_span
 {
-    match low_index < high_index {
+    match remaining_span > 0u64 {
         false -> OptionalU64 { found: false, value: 0u64 },
-        true ->
-            match remaining > 0u64 {
+        true -> {
+            let half_span: u64 = remaining_span / 2u64;
+            match half_span < remaining_span && half_span < entries.length - low_index {
                 false -> OptionalU64 { found: false, value: 0u64 },
                 true -> {
-                    let span: u64 = high_index - low_index;
-                    let mid: u64 = low_index + (span / 2u64);
-                    let next_rem: u64 = remaining - 1u64;
+                    let mid: u64 = low_index + half_span;
                     let candidate: u64 = entries[mid].dest_id;
                     match candidate == dest_id {
                         true -> OptionalU64 { found: true, value: mid },
                         false ->
                             match candidate < dest_id {
-                                true -> find_deferred_loop(entries, mid + 1u64, high_index, next_rem, dest_id),
-                                false -> find_deferred_loop(entries, low_index, mid, next_rem, dest_id)
+                                true -> {
+                                    let next_low: u64 = mid + 1u64;
+                                    let next_span: u64 = remaining_span - half_span - 1u64;
+                                    match next_low <= entries.length && next_span <= entries.length - next_low && next_span < remaining_span {
+                                        true -> find_deferred_loop(entries, next_low, next_span, dest_id),
+                                        false -> OptionalU64 { found: false, value: 0u64 }
+                                    }
+                                },
+                                false -> find_deferred_loop(entries, low_index, half_span, dest_id)
                             }
                     }
                 }
             }
+        }
     }
 }
 
@@ -224,7 +230,7 @@ public machine is_immutable_source(
         true ->
             match sorted_contains_u64(sorted_mutated, slot_id) {
                 false -> true,
-                true -> find_deferred_loop(sorted_deferred, 0u64, sorted_deferred.length, sorted_deferred.length, slot_id).found
+                true -> find_deferred_loop(sorted_deferred, 0u64, sorted_deferred.length, slot_id).found
             }
     }
 }
@@ -252,7 +258,7 @@ public machine is_deferred_establish(
     match deferred_strictly_ascending_loop(sorted_deferred, 0u64) {
         false -> false,
         true -> {
-            let found: OptionalU64 = find_deferred_loop(sorted_deferred, 0u64, sorted_deferred.length, sorted_deferred.length, slot_id);
+            let found: OptionalU64 = find_deferred_loop(sorted_deferred, 0u64, sorted_deferred.length, slot_id);
             match found.found {
                 false -> false,
                 true -> sorted_deferred[found.value].establish_op == op_id
@@ -270,7 +276,7 @@ public machine is_deferred_store(
     match deferred_strictly_ascending_loop(sorted_deferred, 0u64) {
         false -> false,
         true -> {
-            let found: OptionalU64 = find_deferred_loop(sorted_deferred, 0u64, sorted_deferred.length, sorted_deferred.length, dest_id);
+            let found: OptionalU64 = find_deferred_loop(sorted_deferred, 0u64, sorted_deferred.length, dest_id);
             match found.found {
                 false -> false,
                 true -> sorted_deferred[found.value].store_op == op_id && sorted_deferred[found.value].source_id == src_id

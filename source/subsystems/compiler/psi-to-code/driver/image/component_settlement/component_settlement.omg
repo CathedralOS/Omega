@@ -478,7 +478,7 @@ public machine find_rejoinable_product_sorted(
 ) -> RejoinLookup
     requires len <= sorted_products.length
 {
-    let start: u64 = lower_bound(sorted_products, len, selection_id, application_id, manifest_identity, 0u64, len, len);
+    let start: u64 = lower_bound(sorted_products, len, selection_id, application_id, manifest_identity, 0u64, len);
     scan_bucket(sorted_products, len, start, selection_id, application_id, manifest_identity, required_exclusion_mask)
 
     machine lower_bound(
@@ -487,25 +487,37 @@ public machine find_rejoinable_product_sorted(
         sel: u64,
         app: u64,
         man: u64,
-        lo: u64,
-        hi: u64,
-        remaining: u64
+        low_index: u64,
+        remaining_span: u64
     ) -> u64
         requires len <= products.length
-        requires lo <= hi && hi <= len
+        requires low_index <= len && remaining_span <= len - low_index
         ensures result <= len
-        terminates by remaining
+        terminates by remaining_span
     {
-        transition lo < hi && remaining > 0u64 {
+        transition remaining_span > 0u64 {
             true -> {
-                let mid: u64 = lo + ((hi - lo) / 2u64);
-                let product: ComponentProductRow = products[mid];
-                match rejoin_key_lt(product.selection_id, product.application_id, product.manifest_identity, sel, app, man) {
-                    true -> lower_bound(products, len, sel, app, man, mid + 1u64, hi, remaining - 1u64),
-                    false -> lower_bound(products, len, sel, app, man, lo, mid, remaining - 1u64)
+                let half_span: u64 = remaining_span / 2u64;
+                transition half_span < remaining_span && half_span < len - low_index {
+                    false -> low_index,
+                    true -> {
+                        let mid: u64 = low_index + half_span;
+                        let product: ComponentProductRow = products[mid];
+                        match rejoin_key_lt(product.selection_id, product.application_id, product.manifest_identity, sel, app, man) {
+                            true -> {
+                                let next_low: u64 = mid + 1u64;
+                                let next_span: u64 = remaining_span - half_span - 1u64;
+                                transition next_low <= len && next_span <= len - next_low && next_span < remaining_span {
+                                    true -> lower_bound(products, len, sel, app, man, next_low, next_span),
+                                    false -> low_index
+                                }
+                            },
+                            false -> lower_bound(products, len, sel, app, man, low_index, half_span)
+                        }
+                    }
                 }
             },
-            _ -> lo
+            _ -> low_index
         }
     }
 
@@ -590,7 +602,7 @@ machine find_supplier_component_sorted(
 ) -> RejoinLookup
     ensures !result.found || result.index < suppliers.length
 {
-    let start: u64 = lower_bound(suppliers, package_key, 0u64, suppliers.length, suppliers.length);
+    let start: u64 = lower_bound(suppliers, package_key, 0u64, suppliers.length);
     transition start < suppliers.length && suppliers[start].package_key == package_key {
         true -> RejoinLookup { found: true, index: start },
         _ -> RejoinLookup { found: false, index: 0u64 }
@@ -599,23 +611,35 @@ machine find_supplier_component_sorted(
     machine lower_bound(
         suppliers: @[SupplierBindingRow],
         target_key: u64,
-        lo: u64,
-        hi: u64,
-        remaining: u64
+        low_index: u64,
+        remaining_span: u64
     ) -> u64
-        requires lo <= hi && hi <= suppliers.length
+        requires low_index <= suppliers.length && remaining_span <= suppliers.length - low_index
         ensures result <= suppliers.length
-        terminates by remaining
+        terminates by remaining_span
     {
-        transition lo < hi && remaining > 0u64 {
+        transition remaining_span > 0u64 {
             true -> {
-                let mid: u64 = lo + ((hi - lo) / 2u64);
-                match suppliers[mid].package_key < target_key {
-                    true -> lower_bound(suppliers, target_key, mid + 1u64, hi, remaining - 1u64),
-                    false -> lower_bound(suppliers, target_key, lo, mid, remaining - 1u64)
+                let half_span: u64 = remaining_span / 2u64;
+                transition half_span < remaining_span && half_span < suppliers.length - low_index {
+                    false -> low_index,
+                    true -> {
+                        let mid: u64 = low_index + half_span;
+                        match suppliers[mid].package_key < target_key {
+                            true -> {
+                                let next_low: u64 = mid + 1u64;
+                                let next_span: u64 = remaining_span - half_span - 1u64;
+                                transition next_low <= suppliers.length && next_span <= suppliers.length - next_low && next_span < remaining_span {
+                                    true -> lower_bound(suppliers, target_key, next_low, next_span),
+                                    false -> low_index
+                                }
+                            },
+                            false -> lower_bound(suppliers, target_key, low_index, half_span)
+                        }
+                    }
                 }
             },
-            _ -> lo
+            _ -> low_index
         }
     }
 }

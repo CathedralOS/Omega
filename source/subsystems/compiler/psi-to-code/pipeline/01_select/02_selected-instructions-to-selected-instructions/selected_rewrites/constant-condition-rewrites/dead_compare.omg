@@ -478,26 +478,37 @@ machine sort_and_dedup_u16(
 
 machine contains_sorted_u16(
     buf: @[u16],
-    lo: u64,
-    hi: u64,
-    target: u16,
-    fuel: u64
+    low_index: u64,
+    remaining_span: u64,
+    target: u16
 ) -> bool
-    requires lo <= hi && hi <= buf.length
-    terminates by fuel
+    requires low_index <= buf.length && remaining_span <= buf.length - low_index
+    terminates by remaining_span
 {
-    transition fuel > 0u64 && lo < hi {
+    transition remaining_span > 0u64 {
         false -> false,
         true -> {
-            let half: u64 = (hi - lo) / 2u64;
-            let mid: u64 = lo + half;
-            let v: u16 = buf[mid];
-            transition v == target {
-                true -> true,
-                false -> {
-                    transition v < target {
-                        true -> contains_sorted_u16(buf, mid + 1u64, hi, target, fuel - 1u64),
-                        false -> contains_sorted_u16(buf, lo, mid, target, fuel - 1u64)
+            let half_span: u64 = remaining_span / 2u64;
+            transition half_span < remaining_span && half_span < buf.length - low_index {
+                false -> false,
+                true -> {
+                    let mid: u64 = low_index + half_span;
+                    let v: u16 = buf[mid];
+                    transition v == target {
+                        true -> true,
+                        false -> {
+                            transition v < target {
+                                true -> {
+                                    let next_low: u64 = mid + 1u64;
+                                    let next_span: u64 = remaining_span - half_span - 1u64;
+                                    transition next_low <= buf.length && next_span <= buf.length - next_low && next_span < remaining_span {
+                                        true -> contains_sorted_u16(buf, next_low, next_span, target),
+                                        false -> false
+                                    }
+                                },
+                                false -> contains_sorted_u16(buf, low_index, half_span, target)
+                            }
+                        }
                     }
                 }
             }
@@ -525,7 +536,7 @@ machine append_unit_with_compaction(
                     CollectUnitsResult { ok: true, len: compacted + 1u64 }
                 },
                 false -> {
-                    transition contains_sorted_u16(out, 0u64, compacted, value, 64u64) {
+                    transition contains_sorted_u16(out, 0u64, compacted, value) {
                         true -> CollectUnitsResult { ok: true, len: compacted },
                         false -> CollectUnitsResult { ok: false, len: compacted }
                     }
@@ -891,26 +902,38 @@ public machine valid_sorted_unit_sites(
 
 machine sites_contains_sorted_loop(
     sites: @[EventSite],
-    lo: u64,
-    hi: u64,
-    target: EventSite,
-    fuel: u64
+    low_index: u64,
+    upper_bound: u64,
+    remaining_span: u64,
+    target: EventSite
 ) -> bool
-    requires lo <= hi && hi <= sites.length
-    terminates by fuel
+    requires low_index <= upper_bound && upper_bound <= sites.length && remaining_span <= upper_bound - low_index
+    terminates by remaining_span
 {
-    transition fuel > 0u64 && lo < hi {
+    transition remaining_span > 0u64 {
         false -> false,
         true -> {
-            let half: u64 = (hi - lo) / 2u64;
-            let mid: u64 = lo + half;
-            let s: EventSite = sites[mid];
-            transition site_eq(s, target) {
-                true -> true,
-                false -> {
-                    transition site_lt(s, target) {
-                        true -> sites_contains_sorted_loop(sites, mid + 1u64, hi, target, fuel - 1u64),
-                        false -> sites_contains_sorted_loop(sites, lo, mid, target, fuel - 1u64)
+            let half_span: u64 = remaining_span / 2u64;
+            transition half_span < remaining_span && half_span < upper_bound - low_index {
+                false -> false,
+                true -> {
+                    let mid: u64 = low_index + half_span;
+                    let s: EventSite = sites[mid];
+                    transition site_eq(s, target) {
+                        true -> true,
+                        false -> {
+                            transition site_lt(s, target) {
+                                true -> {
+                                    let next_low: u64 = mid + 1u64;
+                                    let next_span: u64 = remaining_span - half_span - 1u64;
+                                    transition next_low <= upper_bound && next_span <= upper_bound - next_low && next_span < remaining_span {
+                                        true -> sites_contains_sorted_loop(sites, next_low, upper_bound, next_span, target),
+                                        false -> false
+                                    }
+                                },
+                                false -> sites_contains_sorted_loop(sites, low_index, upper_bound, half_span, target)
+                            }
+                        }
                     }
                 }
             }
@@ -926,7 +949,7 @@ machine sites_contains_sorted(
 ) -> bool
     requires lo <= hi && hi <= sites.length
 {
-    sites_contains_sorted_loop(sites, lo, hi, target, 64u64)
+    sites_contains_sorted_loop(sites, lo, hi, hi - lo, target)
 }
 
 machine inst_writes_any_vreg_loop(

@@ -243,18 +243,32 @@ machine clear_overflow_slots(
 machine next_overflow_slot_count_loop(
     cur: u64,
     min_needed: u64,
-    max_slots: u64,
-    steps: u64
+    max_slots: u64
 ) -> u64
-    terminates by steps
+    requires cur >= 32u64 && cur <= min_needed
+    terminates by min_needed - cur
 {
-    transition steps > 0u64 && cur < min_needed && cur <= max_slots / 2u64 && cur <= 9223372036854775807u64 {
+    transition cur < min_needed && cur <= max_slots / 2u64 && cur <= 9223372036854775807u64 {
         false ->
             match cur >= min_needed && cur <= max_slots {
                 true -> cur,
                 false -> 0u64
             },
-        true -> next_overflow_slot_count_loop(cur * 2u64, min_needed, max_slots, steps - 1u64)
+        true -> {
+            let doubled: u64 = cur + cur;
+            match doubled >= min_needed {
+                true ->
+                    match doubled <= max_slots {
+                        true -> doubled,
+                        false -> 0u64
+                    },
+                false ->
+                    match doubled > cur && min_needed - doubled < min_needed - cur {
+                        true -> next_overflow_slot_count_loop(doubled, min_needed, max_slots),
+                        false -> 0u64
+                    }
+            }
+        }
     }
 }
 
@@ -270,7 +284,7 @@ machine next_overflow_slot_count(
                 true -> 32u64,
                 false -> doubled
             };
-            next_overflow_slot_count_loop(32u64, min_needed, max_slots, 64u64)
+            next_overflow_slot_count_loop(32u64, min_needed, max_slots)
         }
     }
 }
