@@ -1259,3 +1259,88 @@ public machine wasm_emit_local_restore_insns(
 {
     |ch|::emit_local_restore_insns(out_ops, start_cursor, ctrl_ptr_local, locals_offset, extra_local_types)
 }
+
+public machine wasm_emit_load_owner_ctrl_ptr(
+    out_ops: @mutable [|am|::WasmOp],
+    start_cursor: u64,
+    proj_offset: u64,
+    ctrl_ptr_local: u32,
+    is_memory64: bool
+) -> |am|::EmitStreamResult
+    requires start_cursor <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    |ch|::emit_load_owner_ctrl_ptr(out_ops, start_cursor, proj_offset, ctrl_ptr_local, is_memory64)
+}
+
+public machine wasm_emit_store_retained_slice_direct(
+    out_ops: @mutable [|am|::WasmOp],
+    start_cursor: u64,
+    ctrl_ptr_local: u32,
+    sret_ptr_local: u32,
+    dst_slice_offset: u64,
+    is_memory64: bool
+) -> |am|::EmitStreamResult
+    requires start_cursor <= out_ops.length && dst_slice_offset <= 0xFFFFFFFFFFFFFFF7u64
+    ensures result.count <= out_ops.length
+{
+    |ch|::emit_store_retained_slice_direct(out_ops, start_cursor, ctrl_ptr_local, sret_ptr_local, dst_slice_offset, is_memory64)
+}
+
+public machine wasm_emit_lease_get_direct(
+    out_ops: @mutable [|am|::WasmOp],
+    start_cursor: u64,
+    sret_ptr_local: u32,
+    lease_holder_ptr_local: u32,
+    ref_addr_offset: u64,
+    is_memory64: bool
+) -> |am|::EmitStreamResult
+    requires start_cursor <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    |ch|::emit_lease_get_direct(out_ops, start_cursor, sret_ptr_local, lease_holder_ptr_local, ref_addr_offset, is_memory64)
+}
+
+public machine wasm_emit_open_lease_guard(
+    out_ops: @mutable [|am|::WasmOp],
+    start_cursor: u64,
+    ctrl_ptr_local: u32,
+    permit_anchor_local: u32,
+    expected_lease_meta: u64,
+    expected_reply_type: u64,
+    is_memory64: bool
+) -> |am|::EmitStreamResult
+    requires start_cursor <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    |ch|::emit_open_lease_guard(out_ops, start_cursor, ctrl_ptr_local, permit_anchor_local, expected_lease_meta, expected_reply_type, is_memory64)
+}
+
+public machine wasm_emit_resume_guard(
+    out_ops: @mutable [|am|::WasmOp],
+    start_cursor: u64,
+    ctrl_ptr_local: u32,
+    permit_anchor_local: u32,
+    expected_reply_type: u64,
+    expected_reply_bytes: u64,
+    is_memory64: bool
+) -> |am|::EmitStreamResult
+    requires start_cursor <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    |ch|::emit_resume_guard(out_ops, start_cursor, ctrl_ptr_local, permit_anchor_local, expected_reply_type, expected_reply_bytes, is_memory64)
+}
+
+public machine wasm_emit_step_exec_buffer_stores(
+    out_ops: @mutable [|am|::WasmOp],
+    start_cursor: u64,
+    ctrl_ptr_local: u32,
+    exec_ptr_local: u32,
+    exec_len_local: u32,
+    is_memory64: bool
+) -> |am|::EmitStreamResult
+    requires start_cursor <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    |ch|::emit_step_exec_buffer_stores(out_ops, start_cursor, ctrl_ptr_local, exec_ptr_local, exec_len_local, is_memory64)
+}
