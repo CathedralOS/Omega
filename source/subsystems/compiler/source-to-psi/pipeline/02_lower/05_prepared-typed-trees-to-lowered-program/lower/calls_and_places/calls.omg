@@ -546,42 +546,35 @@ public machine lower_call(
 machine sift_down_service_slice(
     services: @mutable [u64],
     heap_length: u64,
-    root_index: u64,
-    steps_remaining: u64
+    root_index: u64
 )
     requires heap_length <= services.length
     requires root_index < heap_length
-    terminates by steps_remaining
+    terminates by heap_length - root_index
 {
-    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+    let remaining_after_root: u64 = (heap_length - root_index) - 1u64;
+    transition root_index < remaining_after_root {
         false -> {},
         true -> {
-            let left_child: u64 = root_index * 2u64 + 1u64;
-            match left_child < heap_length && left_child < services.length {
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = heap_length - tail_count;
+            let largest_child: u64 = match tail_count > 1u64 {
+                true -> {
+                    let right_child: u64 = heap_length - (tail_count - 1u64);
+                    match services[left_child] < services[right_child] {
+                        true -> right_child,
+                        false -> left_child
+                    }
+                },
+                false -> left_child
+            };
+            transition heap_length - largest_child < heap_length - root_index && services[root_index] < services[largest_child] {
                 false -> {},
                 true -> {
-                    let right_child: u64 = left_child + 1u64;
-                    let largest_with_left: u64 = match services[root_index] < services[left_child] {
-                        true -> left_child,
-                        false -> root_index
-                    };
-                    let largest_index: u64 = match right_child < heap_length && right_child < services.length {
-                        true ->
-                            match services[largest_with_left] < services[right_child] {
-                                true -> right_child,
-                                false -> largest_with_left
-                            },
-                        false -> largest_with_left
-                    };
-                    match largest_index == root_index {
-                        true -> {},
-                        false -> {
-                            let saved_root: u64 = services[root_index];
-                            services[root_index] = services[largest_index];
-                            services[largest_index] = saved_root;
-                            sift_down_service_slice(services, heap_length, largest_index, steps_remaining - 1u64)
-                        }
-                    }
+                    let saved_root: u64 = services[root_index];
+                    services[root_index] = services[largest_child];
+                    services[largest_child] = saved_root;
+                    sift_down_service_slice(services, heap_length, largest_child)
                 }
             }
         }
@@ -601,7 +594,7 @@ machine build_service_slice_heap(
         true -> {},
         false -> {
             let root_index: u64 = next_root - 1u64;
-            sift_down_service_slice(services, heap_length, root_index, 64u64);
+            sift_down_service_slice(services, heap_length, root_index);
             build_service_slice_heap(services, heap_length, root_index)
         }
     }
@@ -621,7 +614,7 @@ machine extract_service_slice_heap(
             let top_service: u64 = services[0u64];
             services[0u64] = services[last_index];
             services[last_index] = top_service;
-            sift_down_service_slice(services, last_index, 0u64, 64u64);
+            sift_down_service_slice(services, last_index, 0u64);
             extract_service_slice_heap(services, last_index)
         }
     }

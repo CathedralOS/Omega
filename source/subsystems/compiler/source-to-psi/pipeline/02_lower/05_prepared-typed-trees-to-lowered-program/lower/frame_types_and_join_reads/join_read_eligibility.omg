@@ -125,29 +125,27 @@ machine classify_join_read_eligibility_impl(
     machine slice_contains_place_bsearch(
         sorted_places: @[u32],
         target_place: u32,
-        low: u64,
-        high: u64,
-        steps: u64
+        low_index: u64,
+        remaining_span: u64
     ) -> bool
-        requires low <= high && high <= sorted_places.length
-        terminates by steps
+        requires low_index <= sorted_places.length && remaining_span <= sorted_places.length - low_index
+        terminates by remaining_span
     {
-        match low < high && steps > 0u64 {
-            false -> false,
-            true -> {
-                let diff: u64 = high - low;
-                let half: u64 = diff / 2u64;
-                match half < diff {
+        transition remaining_span == 0u64 {
+            true -> false,
+            false -> {
+                let half_span: u64 = remaining_span / 2u64;
+                transition half_span < remaining_span && half_span <= sorted_places.length - low_index {
                     false -> false,
                     true -> {
-                        let mid: u64 = low + half;
-                        let candidate: u32 = sorted_places[mid];
+                        let mid_index: u64 = low_index + half_span;
+                        let candidate: u32 = sorted_places[mid_index];
                         match candidate == target_place {
                             true -> true,
                             false ->
                                 match candidate < target_place {
-                                    true -> slice_contains_place_bsearch(sorted_places, target_place, mid + 1u64, high, steps - 1u64),
-                                    false -> slice_contains_place_bsearch(sorted_places, target_place, low, mid, steps - 1u64)
+                                    true -> slice_contains_place_bsearch(sorted_places, target_place, mid_index + 1u64, (remaining_span - half_span) - 1u64),
+                                    false -> slice_contains_place_bsearch(sorted_places, target_place, low_index, half_span)
                                 }
                         }
                     }
@@ -170,7 +168,7 @@ machine classify_join_read_eligibility_impl(
             true -> false,
             false -> {
                 let found: bool = match use_bsearch {
-                    true -> slice_contains_place_bsearch(branch_written_places, current_place, 0u64, branch_written_places.length, 64u64),
+                    true -> slice_contains_place_bsearch(branch_written_places, current_place, 0u64, branch_written_places.length),
                     false -> slice_contains_place_linear(branch_written_places, current_place, 0u64)
                 };
                 match found {
