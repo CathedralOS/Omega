@@ -19,6 +19,7 @@ public const TARGET_WINDOWS_X64: u64 = 5;
 public const TARGET_WASM32_WASI: u64 = 6;
 public const TARGET_WASM64_WASI: u64 = 7;
 public const TARGET_WASM32_WASI_P2: u64 = 8;
+public const TARGET_WINDOWS_ARM64: u64 = 9;
 
 // Terminal authority class bitmask flags.
 public const CLASS_NONE: u64 = 0;
@@ -45,26 +46,60 @@ public const MECH_SYSCALL: u64 = 3;
 public const MECH_NORMALIZED_FOREIGN: u64 = 4;
 public const MECH_TABLE: u64 = 5;
 
-// Linux syscall numbers (x86_64 and arm64).
+// Linux syscall numbers (x86_64 and arm64) matching LinuxFilesystemOperation::from_syscall.
 public const SYS_X64_READ: u64 = 0;
 public const SYS_X64_WRITE: u64 = 1;
 public const SYS_X64_CLOSE: u64 = 3;
 public const SYS_X64_FSTAT: u64 = 5;
+public const SYS_X64_LSEEK: u64 = 8;
 public const SYS_X64_PREAD64: u64 = 17;
 public const SYS_X64_PWRITE64: u64 = 18;
+public const SYS_X64_DUP: u64 = 32;
+public const SYS_X64_FLOCK: u64 = 73;
+public const SYS_X64_FSYNC: u64 = 74;
+public const SYS_X64_FDATASYNC: u64 = 75;
+public const SYS_X64_FTRUNCATE: u64 = 77;
+public const SYS_X64_FCHMOD: u64 = 91;
+public const SYS_X64_FCHOWN: u64 = 93;
+public const SYS_X64_GETDENTS64: u64 = 217;
 public const SYS_X64_OPENAT: u64 = 257;
 public const SYS_X64_MKDIRAT: u64 = 258;
-public const SYS_X64_GETDENTS64: u64 = 217;
+public const SYS_X64_FCHOWNAT: u64 = 260;
+public const SYS_X64_NEWFSTATAT: u64 = 262;
+public const SYS_X64_UNLINKAT: u64 = 263;
+public const SYS_X64_RENAMEAT: u64 = 264;
+public const SYS_X64_LINKAT: u64 = 265;
+public const SYS_X64_SYMLINKAT: u64 = 266;
+public const SYS_X64_READLINKAT: u64 = 267;
+public const SYS_X64_FCHMODAT: u64 = 268;
+public const SYS_X64_UTIMENSAT: u64 = 280;
 
+public const SYS_ARM64_DUP: u64 = 23;
+public const SYS_ARM64_FLOCK: u64 = 32;
+public const SYS_ARM64_MKDIRAT: u64 = 34;
+public const SYS_ARM64_UNLINKAT: u64 = 35;
+public const SYS_ARM64_SYMLINKAT: u64 = 36;
+public const SYS_ARM64_LINKAT: u64 = 37;
+public const SYS_ARM64_RENAMEAT: u64 = 38;
+public const SYS_ARM64_FTRUNCATE: u64 = 46;
+public const SYS_ARM64_FCHMOD: u64 = 52;
+public const SYS_ARM64_FCHMODAT: u64 = 53;
+public const SYS_ARM64_FCHOWNAT: u64 = 54;
+public const SYS_ARM64_FCHOWN: u64 = 55;
+public const SYS_ARM64_OPENAT: u64 = 56;
+public const SYS_ARM64_CLOSE: u64 = 57;
+public const SYS_ARM64_GETDENTS64: u64 = 61;
+public const SYS_ARM64_LSEEK: u64 = 62;
 public const SYS_ARM64_READ: u64 = 63;
 public const SYS_ARM64_WRITE: u64 = 64;
-public const SYS_ARM64_CLOSE: u64 = 57;
-public const SYS_ARM64_FSTAT: u64 = 80;
 public const SYS_ARM64_PREAD64: u64 = 67;
 public const SYS_ARM64_PWRITE64: u64 = 68;
-public const SYS_ARM64_OPENAT: u64 = 56;
-public const SYS_ARM64_MKDIRAT: u64 = 34;
-public const SYS_ARM64_GETDENTS64: u64 = 61;
+public const SYS_ARM64_READLINKAT: u64 = 78;
+public const SYS_ARM64_NEWFSTATAT: u64 = 79;
+public const SYS_ARM64_FSTAT: u64 = 80;
+public const SYS_ARM64_FSYNC: u64 = 82;
+public const SYS_ARM64_FDATASYNC: u64 = 83;
+public const SYS_ARM64_UTIMENSAT: u64 = 88;
 
 // Status codes.
 public const IE_OK: u64 = 0;
@@ -169,6 +204,53 @@ machine descriptor_syscall_authority(
     }
 }
 
+machine is_linux_syscall(
+    target: u64,
+    number: u64,
+    x64_num: u64,
+    arm64_num: u64
+) -> bool {
+    (target == TARGET_LINUX_X64 && number == x64_num) || (target == TARGET_LINUX_ARM64 && number == arm64_num)
+}
+
+machine is_linux_none_fs_syscall(
+    target: u64,
+    number: u64
+) -> bool {
+    is_linux_syscall(target, number, SYS_X64_CLOSE, SYS_ARM64_CLOSE) || is_linux_syscall(target, number, SYS_X64_DUP, SYS_ARM64_DUP) || is_linux_syscall(
+        target,
+        number,
+        SYS_X64_LSEEK,
+        SYS_ARM64_LSEEK
+    ) || is_linux_syscall(target, number, SYS_X64_FSYNC, SYS_ARM64_FSYNC) || is_linux_syscall(target, number, SYS_X64_FDATASYNC, SYS_ARM64_FDATASYNC)
+        || is_linux_syscall(target, number, SYS_X64_FLOCK, SYS_ARM64_FLOCK)
+}
+
+machine is_linux_metadata_query_syscall(
+    target: u64,
+    number: u64
+) -> bool {
+    is_linux_syscall(target, number, SYS_X64_FSTAT, SYS_ARM64_FSTAT) || is_linux_syscall(target, number, SYS_X64_NEWFSTATAT, SYS_ARM64_NEWFSTATAT)
+        || is_linux_syscall(target, number, SYS_X64_READLINKAT, SYS_ARM64_READLINKAT)
+}
+
+machine is_linux_namespace_mut_syscall(
+    target: u64,
+    number: u64
+) -> bool {
+    is_linux_syscall(target, number, SYS_X64_UNLINKAT, SYS_ARM64_UNLINKAT) || is_linux_syscall(target, number, SYS_X64_RENAMEAT, SYS_ARM64_RENAMEAT)
+        || is_linux_syscall(target, number, SYS_X64_LINKAT, SYS_ARM64_LINKAT) || is_linux_syscall(target, number, SYS_X64_SYMLINKAT, SYS_ARM64_SYMLINKAT)
+}
+
+machine is_linux_metadata_mut_syscall(
+    target: u64,
+    number: u64
+) -> bool {
+    is_linux_syscall(target, number, SYS_X64_FCHMOD, SYS_ARM64_FCHMOD) || is_linux_syscall(target, number, SYS_X64_FCHMODAT, SYS_ARM64_FCHMODAT)
+        || is_linux_syscall(target, number, SYS_X64_FCHOWN, SYS_ARM64_FCHOWN) || is_linux_syscall(target, number, SYS_X64_FCHOWNAT, SYS_ARM64_FCHOWNAT)
+        || is_linux_syscall(target, number, SYS_X64_UTIMENSAT, SYS_ARM64_UTIMENSAT)
+}
+
 machine private_linux_syscall_authority(
     target: u64,
     number: u64
@@ -177,36 +259,47 @@ machine private_linux_syscall_authority(
     match desc.found == 1 {
         true -> desc,
         _ ->
-            match (target == TARGET_LINUX_X64 && number == SYS_X64_OPENAT) || (target == TARGET_LINUX_ARM64 && number == SYS_ARM64_OPENAT) {
+            match is_linux_syscall(target, number, SYS_X64_OPENAT, SYS_ARM64_OPENAT) {
                 true ->
                     ScopedAuthority {
                         found: 1,
                         classes_mask: CLASS_FS_CONTENT_READ | CLASS_FS_CONTENT_WRITE | CLASS_FS_NAMESPACE_MUT | CLASS_FS_METADATA_MUT
                     },
                 _ ->
-                    match (target == TARGET_LINUX_X64 && number == SYS_X64_CLOSE) || (target == TARGET_LINUX_ARM64 && number == SYS_ARM64_CLOSE) {
+                    match is_linux_none_fs_syscall(target, number) {
                         true -> ScopedAuthority { found: 1, classes_mask: CLASS_NONE },
                         _ ->
-                            match (target == TARGET_LINUX_X64 && number == SYS_X64_PREAD64) || (target == TARGET_LINUX_ARM64 && number == SYS_ARM64_PREAD64) {
+                            match is_linux_syscall(target, number, SYS_X64_PREAD64, SYS_ARM64_PREAD64) {
                                 true -> ScopedAuthority { found: 1, classes_mask: CLASS_FS_CONTENT_READ },
                                 _ ->
-                                    match (target == TARGET_LINUX_X64 && number == SYS_X64_PWRITE64) || (target == TARGET_LINUX_ARM64 && number == SYS_ARM64_PWRITE64) {
+                                    match is_linux_syscall(target, number, SYS_X64_PWRITE64, SYS_ARM64_PWRITE64) || is_linux_syscall(
+                                            target,
+                                            number,
+                                            SYS_X64_FTRUNCATE,
+                                            SYS_ARM64_FTRUNCATE
+                                        ) {
                                         true -> ScopedAuthority { found: 1, classes_mask: CLASS_FS_CONTENT_WRITE },
                                         _ ->
-                                            match (target == TARGET_LINUX_X64 && number == SYS_X64_FSTAT) || (target == TARGET_LINUX_ARM64 && number == SYS_ARM64_FSTAT) {
+                                            match is_linux_metadata_query_syscall(target, number) {
                                                 true -> ScopedAuthority { found: 1, classes_mask: CLASS_FS_METADATA_QUERY },
                                                 _ ->
-                                                    match (target == TARGET_LINUX_X64 && number == SYS_X64_MKDIRAT) || (target == TARGET_LINUX_ARM64
-                                                            && number == SYS_ARM64_MKDIRAT) {
+                                                    match is_linux_syscall(target, number, SYS_X64_MKDIRAT, SYS_ARM64_MKDIRAT) {
                                                         true -> ScopedAuthority {
                                                                 found: 1,
                                                                 classes_mask: CLASS_FS_NAMESPACE_MUT | CLASS_FS_METADATA_MUT
                                                             },
                                                         _ ->
-                                                            match (target == TARGET_LINUX_X64 && number == SYS_X64_GETDENTS64) || (target == TARGET_LINUX_ARM64
-                                                                    && number == SYS_ARM64_GETDENTS64) {
-                                                                true -> ScopedAuthority { found: 1, classes_mask: CLASS_FS_DIRECTORY_ENUM },
-                                                                _ -> ScopedAuthority { found: 0, classes_mask: CLASS_NONE }
+                                                            match is_linux_namespace_mut_syscall(target, number) {
+                                                                true -> ScopedAuthority { found: 1, classes_mask: CLASS_FS_NAMESPACE_MUT },
+                                                                _ ->
+                                                                    match is_linux_metadata_mut_syscall(target, number) {
+                                                                        true -> ScopedAuthority { found: 1, classes_mask: CLASS_FS_METADATA_MUT },
+                                                                        _ ->
+                                                                            match is_linux_syscall(target, number, SYS_X64_GETDENTS64, SYS_ARM64_GETDENTS64) {
+                                                                                true -> ScopedAuthority { found: 1, classes_mask: CLASS_FS_DIRECTORY_ENUM },
+                                                                                _ -> ScopedAuthority { found: 0, classes_mask: CLASS_NONE }
+                                                                            }
+                                                                    }
                                                             }
                                                     }
                                             }
@@ -215,6 +308,13 @@ machine private_linux_syscall_authority(
                     }
             }
     }
+}
+
+public machine private_linux_syscall_authority_query(
+    target: u64,
+    number: u64
+) -> ScopedAuthority {
+    private_linux_syscall_authority(target, number)
 }
 
 machine tuple2_lt(
@@ -428,6 +528,151 @@ public machine check_isolated_execution_grant(
                     match installed_interrupt_scope_count > 0 {
                         true -> ERR_INTERRUPT_INSTALLATION_UNGRANTED,
                         _ -> check_leaves_loop(grant, leaves, leaf_count, import_table, import_count, 0)
+                    }
+            }
+    }
+}
+
+machine copy_scoped_imports(
+    src: @[ScopedImportEntry],
+    dst: @mutable [ScopedImportEntry],
+    i: u64,
+    n: u64
+) -> bool
+    requires i <= n && n <= src.length && n <= dst.length
+    terminates by n - i
+{
+    transition i < n {
+        true -> {
+            let entry: ScopedImportEntry = src[i];
+            match entry.requires_private_fs > 1 {
+                true -> false,
+                _ -> {
+                    dst[i] = entry;
+                    copy_scoped_imports(src, dst, i + 1, n)
+                }
+            }
+        },
+        _ -> true
+    }
+}
+
+machine import_entry_gt(
+    a: ScopedImportEntry,
+    b: ScopedImportEntry
+) -> bool {
+    tuple2_lt(b.locator_digest, b.target, a.locator_digest, a.target)
+}
+
+machine sift_down_imports(
+    arr: @mutable [ScopedImportEntry],
+    heap_len: u64,
+    root_index: u64,
+    steps_remaining: u64
+)
+    requires heap_len <= arr.length && root_index < heap_len
+    terminates by steps_remaining
+{
+    transition steps_remaining > 0u64 && root_index < 1073741824u64 {
+        true -> {
+            let left_child: u64 = (root_index * 2u64) + 1u64;
+            match left_child < heap_len && left_child < arr.length {
+                true -> {
+                    let right_child: u64 = left_child + 1u64;
+                    let largest_child: u64 = match right_child < heap_len && right_child < arr.length && import_entry_gt(arr[right_child], arr[left_child]) {
+                        true -> right_child,
+                        false -> left_child
+                    };
+                    match largest_child < heap_len && largest_child < arr.length && import_entry_gt(arr[largest_child], arr[root_index]) {
+                        true -> {
+                            let tmp: ScopedImportEntry = arr[root_index];
+                            arr[root_index] = arr[largest_child];
+                            arr[largest_child] = tmp;
+                            sift_down_imports(arr, heap_len, largest_child, steps_remaining - 1u64)
+                        },
+                        false -> {}
+                    }
+                },
+                false -> {}
+            }
+        },
+        false -> {}
+    }
+}
+
+machine build_imports_heap(
+    arr: @mutable [ScopedImportEntry],
+    n: u64,
+    remaining: u64
+)
+    requires n <= arr.length && remaining <= n
+    terminates by remaining
+{
+    transition remaining > 0u64 {
+        true -> {
+            let node_index: u64 = remaining - 1u64;
+            sift_down_imports(arr, n, node_index, n);
+            build_imports_heap(arr, n, node_index)
+        },
+        false -> {}
+    }
+}
+
+machine extract_imports_heap(
+    arr: @mutable [ScopedImportEntry],
+    heap_len: u64
+)
+    requires heap_len <= arr.length
+    terminates by heap_len
+{
+    transition heap_len > 1u64 {
+        true -> {
+            let last_index: u64 = heap_len - 1u64;
+            let top_row: ScopedImportEntry = arr[0u64];
+            arr[0u64] = arr[last_index];
+            arr[last_index] = top_row;
+            sift_down_imports(arr, last_index, 0u64, last_index);
+            extract_imports_heap(arr, last_index)
+        },
+        false -> {}
+    }
+}
+
+machine sort_imports_heapsort(
+    arr: @mutable [ScopedImportEntry],
+    n: u64
+)
+    requires n <= arr.length
+{
+    match n <= 1u64 {
+        true -> {},
+        false -> {
+            build_imports_heap(arr, n, n / 2u64);
+            extract_imports_heap(arr, n)
+        }
+    }
+}
+
+public machine prepare_scoped_import_table_into(
+    src: @[ScopedImportEntry],
+    count: u64,
+    dst: @mutable [ScopedImportEntry]
+) -> u64 {
+    match count > src.length || count > dst.length {
+        true -> ERR_CAPACITY,
+        _ ->
+            match !copy_scoped_imports(src, dst, 0, count) {
+                true -> ERR_INVALID_INPUT,
+                _ ->
+                    match import_table_valid_and_sorted(@dst[..], 0, count) {
+                        true -> IE_OK,
+                        _ -> {
+                            sort_imports_heapsort(dst, count);
+                            match import_table_valid_and_sorted(@dst[..], 0, count) {
+                                true -> IE_OK,
+                                _ -> ERR_INVALID_INPUT
+                            }
+                        }
                     }
             }
     }

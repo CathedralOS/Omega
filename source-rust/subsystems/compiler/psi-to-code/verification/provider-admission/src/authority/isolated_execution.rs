@@ -7,10 +7,9 @@ use runtime_abi::{
     DescriptorOperation, descriptor_import_by_digest, descriptor_mode_import_by_digest,
     descriptor_system_call,
 };
-use semantic_vocabulary::{
-    PortableFilesystemAuthorityFacet, TerminalAuthorityClass as Class, TerminalAuthorityDisposition,
-};
-use std::borrow::Cow;
+#[cfg(test)]
+use semantic_vocabulary::TerminalAuthorityDisposition;
+use semantic_vocabulary::{PortableFilesystemAuthorityFacet, TerminalAuthorityClass as Class};
 use std::sync::OnceLock;
 use target::{ForeignLocatorCandidate, ForeignLocatorIdentityDigest, TargetProfile};
 use terminal_authority_receipts::{
@@ -18,9 +17,55 @@ use terminal_authority_receipts::{
     TerminalMechanismIdentity,
 };
 
+const fn class_mask(classes: &[Class]) -> u16 {
+    let mut mask = 0u16;
+    let mut index = 0usize;
+    while index < classes.len() {
+        mask |= 1u16 << classes[index].canonical_tag();
+        index += 1;
+    }
+    mask
+}
+
+const fn first_missing_in_mask(granted: u16, required: u16) -> Option<Class> {
+    let missing = required & !granted;
+    if missing == 0 {
+        None
+    } else {
+        Some(Class::ALL[missing.trailing_zeros() as usize])
+    }
+}
+
+struct ScopedForeignEntry {
+    target: TargetProfile,
+    locator: ForeignLocatorIdentityDigest,
+    requires_private_fs: bool,
+    mask: u16,
+}
+
+fn sort_scoped_foreign_entries(entries: &mut [ScopedForeignEntry]) {
+    entries.sort_unstable_by_key(|entry| (entry.locator.as_bytes(), entry.target as u8));
+}
+
+fn lookup_scoped_foreign_entry(
+    entries: &[ScopedForeignEntry],
+    target: TargetProfile,
+    locator: ForeignLocatorIdentityDigest,
+    private_filesystem: bool,
+) -> Option<u16> {
+    entries
+        .binary_search_by_key(&(locator.as_bytes(), target as u8), |entry| {
+            (entry.locator.as_bytes(), entry.target as u8)
+        })
+        .ok()
+        .map(|index| &entries[index])
+        .filter(|entry| !entry.requires_private_fs || private_filesystem)
+        .map(|entry| entry.mask)
+}
+
 #[derive(Debug, Clone)]
 pub struct IsolatedExecutionGrant {
-    classes: TerminalAuthorityDisposition,
+    classes_mask: u16,
     target: TargetProfile,
     private_filesystem: bool,
 }
@@ -32,13 +77,13 @@ impl IsolatedExecutionGrant {
         finite_input: bool,
         private_filesystem: bool,
     ) -> Self {
-        const BASE: &[Class] = &[Class::ProcessOutput, Class::ProcessTermination];
-        const WITH_INPUT: &[Class] = &[
+        const BASE_MASK: u16 = class_mask(&[Class::ProcessOutput, Class::ProcessTermination]);
+        const WITH_INPUT_MASK: u16 = class_mask(&[
             Class::ProcessOutput,
             Class::ProcessTermination,
             Class::ProcessInput,
-        ];
-        const WITH_PRIVATE_FS: &[Class] = &[
+        ]);
+        const WITH_PRIVATE_FS_MASK: u16 = class_mask(&[
             Class::ProcessOutput,
             Class::ProcessTermination,
             Class::ProcessInput,
@@ -48,40 +93,41 @@ impl IsolatedExecutionGrant {
             Class::DirectoryEnumeration,
             Class::FilesystemNamespaceMutation,
             Class::FilesystemMetadataMutation,
-        ];
-        let classes = if private_filesystem {
-            WITH_PRIVATE_FS
+        ]);
+        let classes_mask = if private_filesystem {
+            WITH_PRIVATE_FS_MASK
         } else if finite_input {
-            WITH_INPUT
+            WITH_INPUT_MASK
         } else {
-            BASE
+            BASE_MASK
         };
         Self {
-            classes: TerminalAuthorityDisposition::from_classes(classes.iter().copied()),
+            classes_mask,
             target,
             private_filesystem,
         }
     }
 
     fn check(&self, leaf: &TerminalAuthorityClosureLeaf, subject: &str) -> Result<(), Diagnostic> {
-        let scoped: Option<Cow<'static, TerminalAuthorityDisposition>> = match leaf.mechanism() {
+        let scoped: Option<u16> = match leaf.mechanism() {
             TerminalMechanismIdentity::Syscall(call)
                 if call.target() == self.target && !call.checked_argument_contract().is_zero() =>
             {
                 if self.private_filesystem {
-                    private_linux_syscall_authority(call).map(Cow::Owned)
+                    private_linux_syscall_authority(call)
+                        .map(|disposition| class_mask(disposition.classes()))
                 } else {
                     // The bounded child inherits only fd 0, 1 and 2. Its admitted closure
                     // has no means to open another descriptor. Psi installs that same table.
                     descriptor_system_call(call.target(), i64::from(call.number()))
-                        .map(|(_, operation)| Cow::Borrowed(descriptor_disposition(operation)))
+                        .map(|(_, operation)| descriptor_mask(operation))
                 }
             }
             TerminalMechanismIdentity::NormalizedForeign(foreign)
                 if foreign.target() == self.target
                     && !foreign.implementation_contract().is_zero() =>
             {
-                scoped_foreign_authority(foreign, self.private_filesystem).map(Cow::Borrowed)
+                scoped_foreign_authority(foreign, self.private_filesystem)
             }
             _ => None,
         };
@@ -93,12 +139,15 @@ impl IsolatedExecutionGrant {
         }
         // Both the installed provider and the receiving descriptor adapter can
         // require authority. Each must fit the resources supplied to this run.
-        if let Some(missing) = leaf
+        let missing = leaf
             .exercised()
-            .into_iter()
-            .chain(scoped.as_deref())
-            .find_map(|required| self.classes.first_missing_class(required))
-        {
+            .and_then(|required| {
+                first_missing_in_mask(self.classes_mask, class_mask(required.classes()))
+            })
+            .or_else(|| {
+                scoped.and_then(|required| first_missing_in_mask(self.classes_mask, required))
+            });
+        if let Some(missing) = missing {
             return Err(Diagnostic::error(format!(
                 "isolated execution has no {missing:?} grant for `{subject}`"
             ))
@@ -120,22 +169,11 @@ impl IsolatedExecutionGrant {
     }
 }
 
-fn descriptor_disposition(operation: DescriptorOperation) -> &'static TerminalAuthorityDisposition {
-    static READ: OnceLock<TerminalAuthorityDisposition> = OnceLock::new();
-    static WRITE: OnceLock<TerminalAuthorityDisposition> = OnceLock::new();
+const fn descriptor_mask(operation: DescriptorOperation) -> u16 {
     match operation {
-        DescriptorOperation::Read => {
-            READ.get_or_init(|| TerminalAuthorityDisposition::from_classes([Class::ProcessInput]))
-        }
-        DescriptorOperation::Write => {
-            WRITE.get_or_init(|| TerminalAuthorityDisposition::from_classes([Class::ProcessOutput]))
-        }
+        DescriptorOperation::Read => class_mask(&[Class::ProcessInput]),
+        DescriptorOperation::Write => class_mask(&[Class::ProcessOutput]),
     }
-}
-
-fn empty_disposition() -> &'static TerminalAuthorityDisposition {
-    static EMPTY: OnceLock<TerminalAuthorityDisposition> = OnceLock::new();
-    EMPTY.get_or_init(|| TerminalAuthorityDisposition::from_classes([]))
 }
 
 /// Standard stream descriptor imports (`_read`/`_write`/`_setmode`, libSystem,
@@ -145,14 +183,14 @@ fn empty_disposition() -> &'static TerminalAuthorityDisposition {
 fn scoped_foreign_authority(
     foreign: NormalizedForeignTerminalMechanismIdentity,
     private_filesystem: bool,
-) -> Option<&'static TerminalAuthorityDisposition> {
+) -> Option<u16> {
     let target = foreign.target();
     let locator = foreign.locator_identity();
     if let Some((_, operation)) = descriptor_import_by_digest(target, locator) {
-        return Some(descriptor_disposition(operation));
+        return Some(descriptor_mask(operation));
     }
     if descriptor_mode_import_by_digest(target, locator) {
-        return Some(empty_disposition());
+        return Some(0);
     }
     if target.is_wasm() {
         return wasm_foreign_authority(target, locator, private_filesystem);
@@ -174,13 +212,8 @@ fn scoped_foreign_authority(
 fn private_linux_libc_authority(
     target: TargetProfile,
     locator: ForeignLocatorIdentityDigest,
-) -> Option<&'static TerminalAuthorityDisposition> {
-    struct Entry {
-        target: TargetProfile,
-        locator: ForeignLocatorIdentityDigest,
-        disposition: TerminalAuthorityDisposition,
-    }
-    static IMPORTS: OnceLock<Vec<Entry>> = OnceLock::new();
+) -> Option<u16> {
+    static IMPORTS: OnceLock<Vec<ScopedForeignEntry>> = OnceLock::new();
     let imports = IMPORTS.get_or_init(|| {
         let rows: &[(TargetProfile, &[u8], &[u8], &[Class])] = &[
             (
@@ -208,7 +241,7 @@ fn private_linux_libc_authority(
                 &[],
             ),
         ];
-        let mut entries: Vec<Entry> = rows
+        let mut entries: Vec<ScopedForeignEntry> = rows
             .iter()
             .map(|&(profile, symbol, version, classes)| {
                 let normalized = target::normalize_foreign_locator(
@@ -220,37 +253,25 @@ fn private_linux_libc_authority(
                     profile,
                 )
                 .expect("confined Linux libc filesystem locator");
-                Entry {
+                ScopedForeignEntry {
                     target: profile,
                     locator: normalized.identity_digest(),
-                    disposition: TerminalAuthorityDisposition::from_classes(
-                        classes.iter().copied(),
-                    ),
+                    requires_private_fs: false,
+                    mask: class_mask(classes),
                 }
             })
             .collect();
-        entries
-            .sort_unstable_by_key(|entry| (entry.locator.as_bytes(), entry.target.target_name()));
+        sort_scoped_foreign_entries(&mut entries);
         entries
     });
-    imports
-        .binary_search_by_key(&(locator.as_bytes(), target.target_name()), |entry| {
-            (entry.locator.as_bytes(), entry.target.target_name())
-        })
-        .ok()
-        .map(|index| &imports[index].disposition)
+    lookup_scoped_foreign_entry(imports, target, locator, true)
 }
 
 fn private_darwin_filesystem_authority(
     target: TargetProfile,
     locator: ForeignLocatorIdentityDigest,
-) -> Option<&'static TerminalAuthorityDisposition> {
-    struct Entry {
-        target: TargetProfile,
-        locator: ForeignLocatorIdentityDigest,
-        disposition: TerminalAuthorityDisposition,
-    }
-    static IMPORTS: OnceLock<Vec<Entry>> = OnceLock::new();
+) -> Option<u16> {
+    static IMPORTS: OnceLock<Vec<ScopedForeignEntry>> = OnceLock::new();
     let imports = IMPORTS.get_or_init(|| {
         let all_fs = PortableFilesystemAuthorityFacet::ALL.map(Class::from);
         let rows: &[(&[u8], &[Class])] = &[
@@ -299,49 +320,38 @@ fn private_darwin_filesystem_authority(
                 ],
             ),
         ];
-        let mut entries: Vec<Entry> = [TargetProfile::MacosArm64, TargetProfile::MacosX64]
-            .into_iter()
-            .flat_map(|profile| rows.iter().map(move |row| (profile, row)))
-            .map(|(profile, &(symbol, classes))| {
-                let normalized = target::normalize_foreign_locator(
-                    ForeignLocatorCandidate::MachODylibSymbol {
-                        install_name: b"/usr/lib/libSystem.B.dylib".to_vec(),
-                        symbol: symbol.to_vec(),
-                    },
-                    profile,
-                )
-                .expect("confined Darwin libSystem filesystem locator");
-                Entry {
-                    target: profile,
-                    locator: normalized.identity_digest(),
-                    disposition: TerminalAuthorityDisposition::from_classes(
-                        classes.iter().copied(),
-                    ),
-                }
-            })
-            .collect();
-        entries
-            .sort_unstable_by_key(|entry| (entry.locator.as_bytes(), entry.target.target_name()));
+        let mut entries: Vec<ScopedForeignEntry> =
+            [TargetProfile::MacosArm64, TargetProfile::MacosX64]
+                .into_iter()
+                .flat_map(|profile| rows.iter().map(move |row| (profile, row)))
+                .map(|(profile, &(symbol, classes))| {
+                    let normalized = target::normalize_foreign_locator(
+                        ForeignLocatorCandidate::MachODylibSymbol {
+                            install_name: b"/usr/lib/libSystem.B.dylib".to_vec(),
+                            symbol: symbol.to_vec(),
+                        },
+                        profile,
+                    )
+                    .expect("confined Darwin libSystem filesystem locator");
+                    ScopedForeignEntry {
+                        target: profile,
+                        locator: normalized.identity_digest(),
+                        requires_private_fs: false,
+                        mask: class_mask(classes),
+                    }
+                })
+                .collect();
+        sort_scoped_foreign_entries(&mut entries);
         entries
     });
-    imports
-        .binary_search_by_key(&(locator.as_bytes(), target.target_name()), |entry| {
-            (entry.locator.as_bytes(), entry.target.target_name())
-        })
-        .ok()
-        .map(|index| &imports[index].disposition)
+    lookup_scoped_foreign_entry(imports, target, locator, true)
 }
 
 fn private_windows_filesystem_authority(
     target: TargetProfile,
     locator: ForeignLocatorIdentityDigest,
-) -> Option<&'static TerminalAuthorityDisposition> {
-    struct Entry {
-        target: TargetProfile,
-        locator: ForeignLocatorIdentityDigest,
-        disposition: TerminalAuthorityDisposition,
-    }
-    static IMPORTS: OnceLock<Vec<Entry>> = OnceLock::new();
+) -> Option<u16> {
+    static IMPORTS: OnceLock<Vec<ScopedForeignEntry>> = OnceLock::new();
     let imports = IMPORTS.get_or_init(|| {
         let all_fs = PortableFilesystemAuthorityFacet::ALL.map(Class::from);
         let rows: &[(&[u8], &[u8], &[Class])] = &[
@@ -450,7 +460,7 @@ fn private_windows_filesystem_authority(
                 &[Class::FilesystemMetadataMutation],
             ),
         ];
-        let mut entries: Vec<Entry> = TargetProfile::ALL
+        let mut entries: Vec<ScopedForeignEntry> = TargetProfile::ALL
             .into_iter()
             .filter(|profile| profile.imports_through_pe())
             .flat_map(|profile| rows.iter().map(move |row| (profile, row)))
@@ -463,45 +473,32 @@ fn private_windows_filesystem_authority(
                     profile,
                 )
                 .expect("confined Windows filesystem locator");
-                Entry {
+                ScopedForeignEntry {
                     target: profile,
                     locator: normalized.identity_digest(),
-                    disposition: TerminalAuthorityDisposition::from_classes(
-                        classes.iter().copied(),
-                    ),
+                    requires_private_fs: false,
+                    mask: class_mask(classes),
                 }
             })
             .collect();
-        entries
-            .sort_unstable_by_key(|entry| (entry.locator.as_bytes(), entry.target.target_name()));
+        sort_scoped_foreign_entries(&mut entries);
         entries
     });
-    imports
-        .binary_search_by_key(&(locator.as_bytes(), target.target_name()), |entry| {
-            (entry.locator.as_bytes(), entry.target.target_name())
-        })
-        .ok()
-        .map(|index| &imports[index].disposition)
+    lookup_scoped_foreign_entry(imports, target, locator, true)
 }
 
 fn wasm_foreign_authority(
     target: TargetProfile,
     locator: ForeignLocatorIdentityDigest,
     private_filesystem: bool,
-) -> Option<&'static TerminalAuthorityDisposition> {
+) -> Option<u16> {
     if !matches!(
         target,
         TargetProfile::Wasm32Wasi | TargetProfile::Wasm64Wasi | TargetProfile::Wasm32WasiP2
     ) {
         return None;
     }
-    struct Entry {
-        target: TargetProfile,
-        locator: ForeignLocatorIdentityDigest,
-        requires_private_fs: bool,
-        disposition: TerminalAuthorityDisposition,
-    }
-    static IMPORTS: OnceLock<Vec<Entry>> = OnceLock::new();
+    static IMPORTS: OnceLock<Vec<ScopedForeignEntry>> = OnceLock::new();
     let imports = IMPORTS.get_or_init(|| {
         let all_fs = PortableFilesystemAuthorityFacet::ALL.map(Class::from);
         let p1_rows: &[(&str, &str, bool, &[Class])] = &[
@@ -824,13 +821,11 @@ fn wasm_foreign_authority(
                     profile,
                 )
                 .expect("confined WASI Preview 1 locator");
-                entries.push(Entry {
+                entries.push(ScopedForeignEntry {
                     target: profile,
                     locator: normalized.identity_digest(),
                     requires_private_fs,
-                    disposition: TerminalAuthorityDisposition::from_classes(
-                        classes.iter().copied(),
-                    ),
+                    mask: class_mask(classes),
                 });
             }
         }
@@ -843,25 +838,17 @@ fn wasm_foreign_authority(
                 TargetProfile::Wasm32WasiP2,
             )
             .expect("confined WASI Preview 2 locator");
-            entries.push(Entry {
+            entries.push(ScopedForeignEntry {
                 target: TargetProfile::Wasm32WasiP2,
                 locator: normalized.identity_digest(),
                 requires_private_fs,
-                disposition: TerminalAuthorityDisposition::from_classes(classes.iter().copied()),
+                mask: class_mask(classes),
             });
         }
-        entries
-            .sort_unstable_by_key(|entry| (entry.locator.as_bytes(), entry.target.target_name()));
+        sort_scoped_foreign_entries(&mut entries);
         entries
     });
-    imports
-        .binary_search_by_key(&(locator.as_bytes(), target.target_name()), |entry| {
-            (entry.locator.as_bytes(), entry.target.target_name())
-        })
-        .ok()
-        .map(|index| &imports[index])
-        .filter(|entry| !entry.requires_private_fs || private_filesystem)
-        .map(|entry| &entry.disposition)
+    lookup_scoped_foreign_entry(imports, target, locator, private_filesystem)
 }
 
 impl AdmittedNativeProviders<'_> {
