@@ -2602,6 +2602,34 @@ public machine test_check_case_tag_and_payload_order()
     require_ok(!workspace.verdict.admitted);
 }
 
+public machine test_checked_integer_widths_reach_reference_publication()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable bytes: [u8; 16384];
+    let read: @[u8] = "machine fetch(word: @u24) -> u24 { $word } machine main() crashes? Trap { let word: u24 = 19u24; transition fetch(@word) == 19u24 { true -> {}, false -> { crash Trap; } } }";
+    require_ok(|envelope|::parse_through_check_text(read, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    let shared: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 1, @workspace, @mutable publication, @mutable bytes[..]);
+    require_ok(shared.ok && shared.written > 0 && shared.written <= bytes.length);
+    require_ok(publication.publication.input.structural_param_count == 1);
+    |verify|::verify_published_envelope(@bytes[..shared.written]);
+
+    let write: @[u8] = "machine take(flag: @mutable i7) -> i7 { let old: i7 = $flag; $flag = 1i7; old } machine main() crashes? Trap { mutable flag: i7 = 0i7; let n: i7 = take(@mutable flag); transition n == 0i7 && flag == 1i7 { true -> {}, false -> { crash Trap; } } }";
+    require_ok(|envelope|::parse_through_check_text(write, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    let mutable_view: |envelope|::ApplicationPublication = |envelope|::publish_checked_application(
+        "main",
+        2,
+        @workspace,
+        @mutable publication,
+        @mutable bytes[..]
+    );
+    require_ok(mutable_view.ok && mutable_view.written > 0 && mutable_view.written <= bytes.length);
+    require_ok(publication.publication.input.structural_param_count == 1);
+    |verify|::verify_published_envelope(@bytes[..mutable_view.written]);
+}
+
 public machine test_reference_binding_and_referent_have_distinct_write_access()
     satisfies ResolvePipelineTests::run
     crashes? Trap

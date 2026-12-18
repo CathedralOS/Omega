@@ -123,23 +123,31 @@ public machine fixed_storage_scalar(
     |applications|::fixed_storage_scalar(element)
 }
 
-// Record fields carry a scalar wire declaration directly. References
-// and sequences have separate storage identity and access requirements.
+// Both builtin and interned fixed integers have an explicit bit count.
+// A pointer-sized integer can share a register width without having
+// a target-independent storage identity.
+public machine fixed_integer(
+    typed: @|typed_table|::TypedSyntaxSideTable,
+    ty: u32
+) -> bool {
+    |typed_table|::type_kind(@typed.pool, ty) == |typed_table|::TY_KIND_INT && |typed_table|::type_data_a(@typed.pool, ty) <= 1 && |typed_table|::type_data_b(
+        @typed.pool,
+        ty
+    ) > 0 && value_scalar(scalar_type_for_type_id(typed, ty))
+}
+
+public machine scalar_referent(
+    typed: @|typed_table|::TypedSyntaxSideTable,
+    ty: u32
+) -> bool {
+    ty == |typed_table|::TYPE_BOOL || fixed_integer(typed, ty)
+}
+
 public machine scalar_field(
     typed: @|typed_table|::TypedSyntaxSideTable,
     ty: u32
 ) -> bool {
-    // An interned integer has an explicit bit count. Pointer-sized
-    // integers can use the same register but have no fixed storage width.
-    transition {
-        fixed_storage_scalar(ty) != |typed_table|::TYPE_NONE || ty == |typed_table|::TYPE_F32 || ty == |typed_table|::TYPE_F64 -> true,
-        ty == |typed_table|::TYPE_USIZE || ty == |typed_table|::TYPE_ISIZE || |typed_table|::type_kind(@typed.pool, ty) != |typed_table|::TY_KIND_INT -> false,
-        _ ->
-            |typed_table|::type_data_a(@typed.pool, ty) <= 1 && |typed_table|::type_data_b(@typed.pool, ty) > 0 && value_scalar(scalar_type_for_type_id(
-                typed,
-                ty
-            ))
-    }
+    ty == |typed_table|::TYPE_F32 || ty == |typed_table|::TYPE_F64 || scalar_referent(typed, ty)
 }
 
 public machine fixed_cast_scalar(
@@ -502,9 +510,10 @@ machine leaf(
     input: @mutable |canonical_publish|::CanonicalPublishInput
 ) -> Declaration {
     let array: bool = |typed_table|::type_kind(@typed.pool, ty) == |typed_table|::TY_KIND_ARRAY;
-    let element: u32 = match array {
-        true -> fixed_storage_scalar(|typed_table|::type_data_a(@typed.pool, ty)),
-        false -> fixed_storage_scalar(ty)
+    let element: u32 = match {
+        array -> fixed_storage_scalar(|typed_table|::type_data_a(@typed.pool, ty)),
+        reference && scalar_referent(typed, ty) -> ty,
+        _ -> |typed_table|::TYPE_NONE
     };
     let extent: |typed_table|::FixedArrayLength = |typed_table|::array_length(@typed.pool, ty);
     let length: u64 = match extent {
@@ -512,8 +521,7 @@ machine leaf(
         _ -> 0
     };
     transition {
-        element == |typed_table|::TYPE_NONE || (!array && !reference) || (array && !(extent in |typed_table|::FixedArrayLength::Literal)) ->
-            Declaration::Unsupported,
+        element == |typed_table|::TYPE_NONE || (array && !(extent in |typed_table|::FixedArrayLength::Literal)) -> Declaration::Unsupported,
         _ -> {
             let id: u64 = |canonical_publish|::scalar_storage_type(input, scalar_type_for_type_id(typed, element), array, length);
             match id == 0 {

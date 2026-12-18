@@ -371,11 +371,25 @@ public machine test_forwarded_mutable_cell_is_read_after_release(
     satisfies PublishCanonicalPsiartTests::checked_operands
     crashes? Trap
 {
+    check_forwarded_cell(bufs, 64);
+    check_forwarded_cell(bufs, 24);
+}
+
+machine check_forwarded_cell(
+    bufs: @mutable CanonicalPsiartTestBufs,
+    bits: u32
+)
+    crashes? Trap
+{
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
     mutable program: |lowered_ir|::LoweredProgram;
     build_constant_add_program(@mutable resolved, @mutable typed, @mutable program);
-    let word: u32 = |typed_table|::TYPE_U64;
+    let word: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_INT, 0, bits, 0);
+    program.machines[0].return_type = word;
+    program.insts[0].type_id = word;
+    program.insts[1].type_id = word;
+    program.insts[2].type_id = word;
     let access: u32 = |typed_table|::REF_ACCESS_MUTABLE;
     let reference: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_REFERENCE, word, access, 0);
     let local: u32 = |lowered_ir|::append_local(@mutable program, 100, word, false, true);
@@ -845,16 +859,18 @@ public machine test_integer_reference_reads(
     satisfies PublishCanonicalPsiartTests::scalar_views
     crashes? Trap
 {
-    check(bufs, |typed_table|::TYPE_I64, |typed_table|::TYPE_U64);
-    check(bufs, |typed_table|::TYPE_U64, |typed_table|::TYPE_I64);
-    check(bufs, |typed_table|::TYPE_U32, |typed_table|::TYPE_I32);
-    check(bufs, |typed_table|::TYPE_U16, |typed_table|::TYPE_I16);
-    check(bufs, |typed_table|::TYPE_U8, |typed_table|::TYPE_I8);
+    check(bufs, 64, 1);
+    check(bufs, 64, 0);
+    check(bufs, 32, 0);
+    check(bufs, 24, 0);
+    check(bufs, 16, 0);
+    check(bufs, 8, 0);
+    check(bufs, 7, 1);
 
     machine check(
         work: @mutable CanonicalPsiartTestBufs,
-        original: u32,
-        target: u32
+        bits: u32,
+        sign: u32
     )
         crashes? Trap
     {
@@ -862,6 +878,8 @@ public machine test_integer_reference_reads(
         mutable typed: |typed_table|::TypedSyntaxSideTable;
         mutable program: |lowered_ir|::LoweredProgram;
         build_constant_add_program(@mutable resolved, @mutable typed, @mutable program);
+        let original: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_INT, sign, bits, 0);
+        let target: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_INT, sign ^ 1u32, bits, 0);
         let shared: u32 = |typed_table|::REF_ACCESS_SHARED;
         let source: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_REFERENCE, original, shared, 0);
         let view: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_REFERENCE, target, shared, 0);

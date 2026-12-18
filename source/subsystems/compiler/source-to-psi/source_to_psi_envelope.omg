@@ -935,7 +935,8 @@ machine borrowed_result(
                     let access: u32 = |tside|::type_data_b(@workspace.typed.pool, result);
                     transition {
                         body.sym_id != symbol || |tside|::type_kind(@workspace.typed.pool, result) != |tside|::TY_KIND_REFERENCE -> false,
-                        access == |tside|::REF_ACCESS_MUTABLE -> scalar_value(element) && workspace.typed.common_mutable_lifetime[(symbol - 1) as u64],
+                        access == |tside|::REF_ACCESS_MUTABLE ->
+                            |field_storage|::scalar_referent(@workspace.typed, element) && workspace.typed.common_mutable_lifetime[(symbol - 1) as u64],
                         access != |tside|::REF_ACCESS_SHARED || |tside|::type_kind(@workspace.typed.pool, element) != |tside|::TY_KIND_SLICE -> false,
                         _ ->
                             |tside|::type_data_a(@workspace.typed.pool, element) == |tside|::TYPE_U8 && literal_returns(
@@ -1063,14 +1064,14 @@ machine direct_borrow(
         false -> {
             let referent: u32 = |tside|::type_data_a(@typed.pool, ty);
             let target_node: |values|::ExpressionNode = roots.tables.expressions.nodes[id - 1];
-            (record_reference(typed, ty) && typed.expr_types[id - 1] == referent && (target_node in |values|::ExpressionNode::Name || target_node in |values|::ExpressionNode::Member))
-                || (target_node in |values|::ExpressionNode::Name && scalar_value(referent) && typed.expr_types[id - 1] == referent && (expression.access as u32 == |tside|::REF_ACCESS_MUTABLE
-                || expression.access == |semantics|::REF_WRITE_ONLY)) || (|tside|::type_data_b(@typed.pool, ty) == |tside|::REF_ACCESS_SHARED
-                && scalar_value(referent) && typed.expr_types[id - 1] == referent) || (|tside|::type_kind(@typed.pool, referent) == |tside|::TY_KIND_SLICE
+            let shared: bool = expression.access as u32 == |tside|::REF_ACCESS_SHARED;
+            let named: bool = target_node in |values|::ExpressionNode::Name;
+            let writable: bool = expression.access as u32 == |tside|::REF_ACCESS_MUTABLE || expression.access == |semantics|::REF_WRITE_ONLY;
+            (typed.expr_types[id - 1] == referent && ((record_reference(typed, ty) && (named || target_node in |values|::ExpressionNode::Member))
+                || (|field_storage|::scalar_referent(typed, referent) && (shared || (named && writable))))) || (|tside|::type_kind(@typed.pool, referent) == |tside|::TY_KIND_SLICE
                 && target_node in |values|::ExpressionNode::Range)
                 // An indexed window already has the shared reference type.
-                || (target_node in |values|::ExpressionNode::Indexed && typed.expr_types[id - 1] == ty && |tside|::type_data_b(@typed.pool, ty) == |tside|::REF_ACCESS_SHARED
-                && |tside|::type_kind(@typed.pool, referent) == |tside|::TY_KIND_SLICE)
+                || (target_node in |values|::ExpressionNode::Indexed && typed.expr_types[id - 1] == ty && shared && |tside|::type_kind(@typed.pool, referent) == |tside|::TY_KIND_SLICE)
         }
     }
 }
@@ -1166,7 +1167,8 @@ machine writable_scalar_deref(
             let ref_ty: u32 = workspace.typed.expr_types[operand - 1u64];
             let access: u32 = |tside|::type_data_b(@workspace.typed.pool, ref_ty);
             |tside|::type_kind(@workspace.typed.pool, ref_ty) == |tside|::TY_KIND_REFERENCE && (access == |tside|::REF_ACCESS_MUTABLE || access == (|semantics|::REF_WRITE_ONLY as u32))
-                && |tside|::type_data_a(@workspace.typed.pool, ref_ty) == type_id && (scalar_value(type_id) || float_scalar(@workspace.typed, type_id))
+                && |tside|::type_data_a(@workspace.typed.pool, ref_ty) == type_id && (|field_storage|::scalar_referent(@workspace.typed, type_id)
+                || float_scalar(@workspace.typed, type_id))
         }
     }
 }
@@ -1880,8 +1882,10 @@ machine supported_expressions(
                         || expression.form.tag == |semantics|::CAST_FORM_RECAST || expression.form.tag == |semantics|::CAST_FORM_ENTRY),
                 |values|::ExpressionNode::Unary { expression } ->
                     index < typed.expr_types.length && ((typed.expr_types[index] == |tside|::TYPE_BOOL && expression.operator in |values|::UnaryOperator::LogicalNot)
-                        || (local_integer(typed, typed.expr_types[index]) && expression.operator in |values|::UnaryOperator::BitwiseNot) || (scalar_value(typed.expr_types[index])
-                        && expression.operator in |values|::UnaryOperator::Dereference)),
+                        || (local_integer(typed, typed.expr_types[index]) && expression.operator in |values|::UnaryOperator::BitwiseNot) || (|field_storage|::scalar_referent(
+                        typed,
+                        typed.expr_types[index]
+                    ) && expression.operator in |values|::UnaryOperator::Dereference)),
                 // The statement walk checks the entire block, including each
                 // local initializer. Use its checked exit type just as for a
                 // match arm. A terminal dispatch or crash has no value to store.
