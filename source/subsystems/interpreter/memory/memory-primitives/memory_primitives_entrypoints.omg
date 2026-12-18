@@ -37,6 +37,75 @@ public machine mp_bit_mask_u64(
     |aproj|::bit_mask_u64(bit_count)
 }
 
+public machine mp_aggregate_projection_storage_into(
+    stored_scalar_type: u8,
+    logical_scalar_type: u8,
+    byte_offset: u64,
+    byte_length: u64,
+    writing: bool,
+    geometry_fragments: @[|aproj|::AggregateGeometryFragment],
+    geometry_count: u64,
+    out_fragments: @mutable [|pstor|::PrimitiveStorageFragment]
+) -> |aproj|::SliceProjectionPlanOutcome
+    requires geometry_count <= geometry_fragments.length
+{
+    |aproj|::aggregate_projection_storage_into(
+        stored_scalar_type,
+        logical_scalar_type,
+        byte_offset,
+        byte_length,
+        writing,
+        geometry_fragments,
+        geometry_count,
+        out_fragments
+    )
+}
+
+public machine mp_read_storage_projection_slices(
+    stored_scalar_type: u8,
+    fragments: @[|pstor|::PrimitiveStorageFragment],
+    fragment_count: u64,
+    cells: @[|pstor|::PrimitiveStorageCell],
+    cell_count: u64,
+    expected_scalar_type: u8
+) -> |aproj|::ProjectionReadOutcome
+    requires fragment_count <= fragments.length && cell_count <= cells.length
+{
+    |aproj|::read_storage_projection_slices(stored_scalar_type, fragments, fragment_count, cells, cell_count, expected_scalar_type)
+}
+
+public machine mp_stage_projection_slices(
+    writes: @mutable [|pstor|::PrimitiveStorageWriteEntry],
+    write_count: u64,
+    cells: @[|pstor|::PrimitiveStorageCell],
+    cell_count: u64,
+    stored_scalar_type: u8,
+    logical_scalar_type: u8,
+    fragments: @[|pstor|::PrimitiveStorageFragment],
+    fragment_count: u64,
+    value_bits: u64,
+    value_scalar_type: u8,
+    guest_mutable: bool,
+    array_length: u64
+) -> |aproj|::SliceStageOutcome
+    requires write_count <= writes.length && cell_count <= cells.length && fragment_count <= fragments.length
+{
+    |aproj|::stage_projection_slices(
+        writes,
+        write_count,
+        cells,
+        cell_count,
+        stored_scalar_type,
+        logical_scalar_type,
+        fragments,
+        fragment_count,
+        value_bits,
+        value_scalar_type,
+        guest_mutable,
+        array_length
+    )
+}
+
 public machine mp_align_up_u64(
     value: u64,
     align: u64
@@ -48,6 +117,38 @@ public machine mp_overlay_scalar_bit_width(
     scalar_type: u8
 ) -> u8 {
     |ovl|::overlay_scalar_bit_width(scalar_type)
+}
+
+public machine mp_bind_overlay_group_slices(
+    backings: @mutable [|ovl|::OverlayBitBacking],
+    backing_count: u64,
+    next_backing_id: u64,
+    cells: @mutable [|ovl|::OverlayCell],
+    cell_count: u64,
+    root_id: u64,
+    parent_type_id: u64,
+    group_fields: @[|ovl|::OverlayFieldDescriptor],
+    group_field_count: u64
+) -> |ovl|::OverlaySliceBindOutcome
+    requires backing_count <= backings.length && cell_count <= cells.length && group_field_count <= group_fields.length
+{
+    |ovl|::bind_overlay_group_slices(backings, backing_count, next_backing_id, cells, cell_count, root_id, parent_type_id, group_fields, group_field_count)
+}
+
+public machine mp_bind_overlay_subtree_slices(
+    backings: @mutable [|ovl|::OverlayBitBacking],
+    backing_count: u64,
+    next_backing_id: u64,
+    cells: @mutable [|ovl|::OverlayCell],
+    cell_count: u64,
+    root_id: u64,
+    group_defs: @[|ovl|::OverlayGroupDefinition],
+    group_def_count: u64,
+    key_scratch: @mutable [|ovl|::OverlayGroupKey]
+) -> |ovl|::OverlaySubtreeBindOutcome
+    requires backing_count <= backings.length && cell_count <= cells.length && group_def_count <= group_defs.length
+{
+    |ovl|::bind_overlay_subtree_slices(backings, backing_count, next_backing_id, cells, cell_count, root_id, group_defs, group_def_count, key_scratch)
 }
 
 public machine mp_reference_storage_byte_width(
