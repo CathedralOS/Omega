@@ -1,12 +1,16 @@
-// Unified entrypoints for all 5 `selected_analyses_live_ranges` modules:
-// `constraints_and_affinities`, `fragments`, `interference`,
-// `scalar_ranges`, and `virtual_interferences`.
+// Entry point for `selected_analyses_live_ranges`.
+//
+// Directory map:
+// - `live_ranges.omg` — package entry point across live ranges, constraints, and interference
+// - `constraints_and_affinities.omg` — register allocation constraints, affinities, and tuples
+// - `ranges/` — live-range fragments and scalar ranges (`fragments`, `scalar_ranges`)
+// - `interference/` — physical and virtual register interference graphs (`interference`, `virtual_interferences`)
 
 use constraints_and_affinities.omg as ca;
-use fragments.omg as fr;
-use interference.omg as intf;
-use scalar_ranges.omg as sr;
-use virtual_interferences.omg as vi;
+use ranges/fragments.omg as fr;
+use interference/interference.omg as intf;
+use ranges/scalar_ranges.omg as sr;
+use interference/virtual_interferences.omg as vi;
 
 // 1. constraints_and_affinities.omg
 public machine lr_build_consecutive_tuple(

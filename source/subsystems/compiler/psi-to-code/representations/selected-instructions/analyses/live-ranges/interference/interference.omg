@@ -1,7 +1,7 @@
 // Pairwise virtual-register interference derivation from half-open per-block fragments.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/src/dataflow/live_ranges/compute/interference.rs` 1:1.
 
-use fragments.omg as fr;
+use ranges/fragments.omg as fr;
 
 public const INTERFERENCE_OVERFLOW: u64 = 18446744073709551615u64;
 
