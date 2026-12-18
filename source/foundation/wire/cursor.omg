@@ -60,6 +60,12 @@ public data ReadI64Result [copy] {
     value: i64;
 }
 
+public data ReadI128Result [copy] {
+    ok: bool;
+    lo: u64;
+    hi: i64;
+}
+
 public data LengthResult [copy] {
     status: u8;
     value: u64;
@@ -235,6 +241,21 @@ public machine cursor_i64(
     match read_result.ok {
         true -> ReadI64Result { ok: true, value: |cb|::i64_from_u64_bits(read_result.value) },
         _ -> ReadI64Result { ok: false, value: 0i64 }
+    }
+}
+
+public machine cursor_i128(
+    encoded: @[u8],
+    cursor: @mutable Cursor
+) -> ReadI128Result {
+    let read_result: ReadU128Result = cursor_u128(encoded, cursor);
+    match read_result.ok {
+        true -> ReadI128Result {
+                ok: true,
+                lo: read_result.lo,
+                hi: |cb|::i64_from_u64_bits(read_result.hi)
+            },
+        _ -> ReadI128Result { ok: false, lo: 0u64, hi: 0i64 }
     }
 }
 

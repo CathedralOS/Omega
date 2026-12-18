@@ -1123,3 +1123,71 @@ public machine test_wired_all_wire_entrypoints(
     |we|::wire_sha256_init(@mutable bufs.sha256);
     require_true(bufs.sha.block_count == 0u64 && !bufs.sha.found_collision);
 }
+
+public machine test_i128_fnv1a_usize_and_dde_strings(
+    bufs: @mutable WireTestBufs
+)
+    satisfies WireTests::run
+    crashes? Trap
+{
+    // 1. write_i128 / i128_at / cursor_i128 positive & negative twins.
+    mutable encoded: [u8; 32];
+    let w0: |cb|::WriteResult = |cb|::write_i128(@mutable encoded[..], 0u64, 18446744073709551615u64, -1i64);
+    require_true(w0.ok && w0.next_pos == 16u64);
+    let w1: |cb|::WriteResult = |cb|::write_i128(@mutable encoded[..], 16u64, 42u64, -9223372036854775807i64 - 1i64);
+    require_true(w1.ok && w1.next_pos == 32u64);
+    let w_fail: |cb|::WriteResult = |cb|::write_i128(@mutable encoded[..], 20u64, 0u64, 0i64);
+    require_true(!w_fail.ok && w_fail.next_pos == 20u64);
+
+    let at0: |cb|::OptI128 = |cb|::i128_at(@encoded[..], 0u64);
+    require_true(at0.some && at0.lo == 18446744073709551615u64 && at0.hi == -1i64);
+    let at1: |cb|::OptI128 = |cb|::i128_at(@encoded[..], 16u64);
+    require_true(at1.some && at1.lo == 42u64 && at1.hi == -9223372036854775807i64 - 1i64);
+    require_true(!|cb|::i128_at(@encoded[..], 17u64).some);
+
+    mutable cur: |cur|::Cursor = |cur|::cursor_new();
+    let r0: |cur|::ReadI128Result = |cur|::cursor_i128(@encoded[..], @mutable cur);
+    let r1: |cur|::ReadI128Result = |cur|::cursor_i128(@encoded[..], @mutable cur);
+    require_true(r0.ok && r0.lo == 18446744073709551615u64 && r0.hi == -1i64);
+    require_true(r1.ok && r1.lo == 42u64 && r1.hi == -9223372036854775807i64 - 1i64);
+    require_true(cur.offset == 32u64);
+
+    // Negative twin: truncated 15-byte slice does not advance cursor.
+    mutable short_cur: |cur|::Cursor = |cur|::cursor_new();
+    let r_short: |cur|::ReadI128Result = |cur|::cursor_i128(@encoded[0u64..15u64], @mutable short_cur);
+    require_true(!r_short.ok && short_cur.offset == 0u64);
+
+    // 2. fnv1a_usize matches fnv1a_u64.
+    mutable f_a: |fnv|::Fnv1a = |fnv|::fnv1a_new();
+    mutable f_b: |fnv|::Fnv1a = |fnv|::fnv1a_new();
+    |fnv|::fnv1a_usize(@mutable f_a, 123456789u64);
+    |fnv|::fnv1a_u64(@mutable f_b, 123456789u64);
+    require_true(|fnv|::fnv1a_finish(f_a) == |fnv|::fnv1a_finish(f_b));
+
+    // 3. dde_string & dde_strings match manual framing + fail-closed negative twin.
+    let pool: [u8; 9] = "alphaBETA";
+    let starts: [u64; 2] = [0u64, 5u64];
+    let lengths: [u64; 2] = [5u64, 4u64];
+    let bad_starts: [u64; 2] = [0u64, 6u64];
+    let short_lengths: [u64; 1] = [5u64];
+
+    |dde|::dde_init(@mutable bufs.dde_a, "dom");
+    require_true(|dde|::dde_strings(@mutable bufs.dde_a, @pool[..], @starts[..], @lengths[..]));
+    let h_strings: [u8; 32] = |dde|::dde_finish(@bufs.dde_a);
+
+    |dde|::dde_init(@mutable bufs.dde_b, "dom");
+    |dde|::dde_len(@mutable bufs.dde_b, 2u64);
+    |dde|::dde_string(@mutable bufs.dde_b, "alpha");
+    |dde|::dde_string(@mutable bufs.dde_b, "BETA");
+    let h_manual: [u8; 32] = |dde|::dde_finish(@bufs.dde_b);
+    require_true(bytes_eq(@h_strings[..], 32u64, @h_manual[..]));
+
+    // Negative twin: mismatched slice lengths or OOB span fail closed without mutating encoder.
+    |dde|::dde_init(@mutable bufs.dde_a, "dom");
+    require_true(!|dde|::dde_strings(@mutable bufs.dde_a, @pool[..], @starts[..], @short_lengths[..]));
+    require_true(!|dde|::dde_strings(@mutable bufs.dde_a, @pool[..], @bad_starts[..], @lengths[..]));
+    let h_untouched: [u8; 32] = |dde|::dde_finish(@bufs.dde_a);
+    |dde|::dde_init(@mutable bufs.dde_b, "dom");
+    let h_clean: [u8; 32] = |dde|::dde_finish(@bufs.dde_b);
+    require_true(bytes_eq(@h_untouched[..], 32u64, @h_clean[..]));
+}

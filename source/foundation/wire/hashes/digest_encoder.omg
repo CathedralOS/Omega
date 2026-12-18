@@ -100,6 +100,122 @@ public machine dde_bytes(
     }
 }
 
+public machine dde_string(
+    enc: @mutable DomainDigestEncoder,
+    value: @[u8]
+) {
+    dde_bytes(enc, value);
+}
+
+// Appends a counted list of length-framed strings stored in `pool` at
+// `(starts[index], lengths[index])`. Fails closed without mutating `enc` if
+// `starts.length != lengths.length` or any span is out of bounds.
+public machine dde_strings(
+    enc: @mutable DomainDigestEncoder,
+    pool: @[u8],
+    starts: @[u64],
+    lengths: @[u64]
+) -> bool {
+    transition starts.length == lengths.length {
+        false -> false,
+        true ->
+            match spans_valid(pool.length, starts, lengths, 0u64) {
+                false -> false,
+                true -> {
+                    dde_len(enc, starts.length);
+                    feed_strings(enc, pool, starts, lengths, 0u64);
+                    true
+                }
+            }
+    }
+
+    machine spans_valid(
+        pool_len: u64,
+        starts: @[u64],
+        lengths: @[u64],
+        item_index: u64
+    ) -> bool
+        requires starts.length == lengths.length && item_index <= starts.length
+        terminates by starts.length - item_index
+    {
+        transition item_index < starts.length {
+            true -> {
+                let start_offset: u64 = starts[item_index];
+                let item_len: u64 = lengths[item_index];
+                match start_offset <= pool_len && item_len <= pool_len - start_offset {
+                    true -> spans_valid(pool_len, starts, lengths, item_index + 1u64),
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+
+    machine feed_strings(
+        enc: @mutable DomainDigestEncoder,
+        pool: @[u8],
+        starts: @[u64],
+        lengths: @[u64],
+        item_index: u64
+    )
+        requires starts.length == lengths.length && item_index <= starts.length
+        terminates by starts.length - item_index
+    {
+        transition item_index < starts.length {
+            true -> {
+                let start_offset: u64 = starts[item_index];
+                let item_len: u64 = lengths[item_index];
+                transition start_offset <= pool.length {
+                    true -> {
+                        let available: u64 = pool.length - start_offset;
+                        transition item_len <= available {
+                            true -> {
+                                feed_one(enc, pool, start_offset, item_len);
+                                feed_strings(enc, pool, starts, lengths, item_index + 1u64)
+                            },
+                            _ -> {}
+                        }
+                    },
+                    _ -> {}
+                }
+            },
+            _ -> {}
+        }
+    }
+
+    machine feed_one(
+        enc: @mutable DomainDigestEncoder,
+        pool: @[u8],
+        start_offset: u64,
+        item_len: u64
+    )
+        requires start_offset <= pool.length && item_len <= pool.length - start_offset
+    {
+        dde_len(enc, item_len);
+        feed_bytes(enc, pool, start_offset, item_len, 0u64)
+    }
+
+    machine feed_bytes(
+        enc: @mutable DomainDigestEncoder,
+        pool: @[u8],
+        start_offset: u64,
+        item_len: u64,
+        byte_index: u64
+    )
+        requires byte_index <= item_len
+        requires start_offset <= pool.length && item_len <= pool.length - start_offset
+        terminates by item_len - byte_index
+    {
+        transition byte_index < item_len {
+            true -> {
+                dde_byte(enc, pool[start_offset + byte_index]);
+                feed_bytes(enc, pool, start_offset, item_len, byte_index + 1u64)
+            },
+            _ -> {}
+        }
+    }
+}
+
 public machine dde_optional_bytes(
     enc: @mutable DomainDigestEncoder,
     is_some: bool,
