@@ -3617,31 +3617,19 @@ pub(crate) fn publish_machine_declarations(
         // The proof roster names a concrete callable. Distinct methods,
         // states and specializations can all share the written name.
         let (semantic_identity, callable_identity) = declaration.identities(&mut identities);
-        // Saved scalar bodies are checked against the declaration's wire
-        // types. Use the same atom encoding as the terminal consumer.
-        let result_identity = match signature.result {
-            None => identities.intern("unit"),
-            Some(result) => {
-                identities.intern(scalar_identity(result).as_deref().unwrap_or("result"))
-            }
-        };
-        let parameter_types = signature
-            .parameters
-            .iter()
-            .enumerate()
-            .filter(|(position, _)| !signature.is_erased(*position))
-            .enumerate()
-            .map(|(index, (position, &ty))| {
-                // A borrowed scalar travels as a place. Keep the
-                // existing opaque slot for non-scalar transport.
-                if signature.borrowed(position).is_none()
-                    && let Some(identity) = scalar_identity(ty)
-                {
-                    return identities.intern(&identity);
-                }
-                identities.intern(&format!("param_{index}"))
-            })
-            .collect();
+        let (parameter_types, result_identity) = published_machine_types(
+            terminal_machine,
+            &module.types.structural_types,
+            &module.execution.callables,
+            &mut identities,
+        )
+        .ok_or_else(|| {
+            refuse(
+                machine_id,
+                Construct::Machine,
+                Unserved::Contract("machine signature has no published type identity"),
+            )
+        })?;
         let contract = side_table_machine_contract_commitment(
             machine_id,
             machine_name,
@@ -3673,6 +3661,47 @@ fn scalar_identity(ty: crate::body::ValueType) -> Option<String> {
         return None;
     };
     terminal_semantics::calls::owned_activation::scalar_identity(scalar)
+}
+
+/// A runtime signature interleaves scalar values with places. A borrowed
+/// scalar is a place too. Its type is the storage row, while its access and
+/// region remain on the parameter. Erased source formals have no wire slot.
+fn published_machine_types(
+    machine: &terminal_psi::TerminalMachine,
+    types: &[terminal_psi::StructuralTypeDeclaration],
+    callables: &terminal_psi::TerminalCallableCatalog,
+    identities: &mut terminal_psi::TerminalIdentityTableBuilder,
+) -> Option<(
+    Vec<terminal_psi::TerminalIdentityIndex>,
+    terminal_psi::TerminalIdentityIndex,
+)> {
+    use semantic_vocabulary::ScalarType;
+    use terminal_psi::{BoundaryParameterKind, TerminalMachineResult};
+    use terminal_semantics::calls::owned_activation::scalar_identity;
+
+    let storage = |id| terminal_psi::find_structural_type(types, id).map(|row| row.identity);
+    let scalar = |ty, identities: &mut terminal_psi::TerminalIdentityTableBuilder| match ty {
+        ScalarType::Callable(id) => Some(callables.contract(id)?.identity),
+        _ => Some(identities.intern(&scalar_identity(ty)?)),
+    };
+    let result = match machine.result {
+        TerminalMachineResult::Scalar(value) => scalar(value.scalar_type, identities)?,
+        TerminalMachineResult::Structural(ref value) => storage(value.structural_type)?,
+        TerminalMachineResult::Unit => identities.intern("unit"),
+    };
+    let mut values = machine.parameters.iter();
+    let mut places = machine.structural_parameters.iter();
+    let mut parameters = Vec::with_capacity(machine.parameter_order.len());
+    for kind in &machine.parameter_order {
+        parameters.push(match kind {
+            BoundaryParameterKind::Scalar => scalar(values.next()?.scalar_type, identities)?,
+            BoundaryParameterKind::Structural => storage(places.next()?.structural_type)?,
+        });
+    }
+    if values.next().is_some() || places.next().is_some() {
+        return None;
+    }
+    Some((parameters, result))
 }
 
 /// Computes a deterministic non-zero 32-byte contract commitment for a side-table-lowered
