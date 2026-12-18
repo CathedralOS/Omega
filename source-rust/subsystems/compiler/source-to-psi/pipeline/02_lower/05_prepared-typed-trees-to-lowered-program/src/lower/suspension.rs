@@ -47,7 +47,31 @@ pub(crate) fn publish_crossings(module: &mut TerminalModule) -> Result<(), &'sta
         }
     }
     if crossings.is_empty() {
+        if module.execution.suspension_call_plan_count != 0
+            || !module.execution.suspension_call_sites.is_empty()
+            || !module.execution.suspension_call_plans.is_empty()
+        {
+            for machine in &mut module.machines {
+                for block in &mut machine.blocks {
+                    for operation in &mut block.operations {
+                        operation.suspension_crossing = None;
+                    }
+                }
+            }
+            module.execution.suspension_call_plan_count = 0;
+            module.execution.suspension_call_sites.clear();
+            module.execution.suspension_call_plans.clear();
+        }
         return Ok(());
+    }
+    if module.execution.suspension_call_plan_count != 0 {
+        for machine in &mut module.machines {
+            for block in &mut machine.blocks {
+                for operation in &mut block.operations {
+                    operation.suspension_crossing = None;
+                }
+            }
+        }
     }
     for (ordinal, (machine, block, position)) in crossings.iter().enumerate() {
         let crossing = u64::try_from(ordinal)

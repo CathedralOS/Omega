@@ -5216,6 +5216,52 @@ fn publishes_matching_service_reach_envelope_and_suspension_crossings() {
             .is_empty(),
         "possibly suspending call must publish a suspension crossing site"
     );
+    let mut module = elaboration.module;
+    let verify_matches_live_frontier = |module: &terminal_psi::TerminalModule| {
+        for machine in &module.machines {
+            let frontiers =
+                terminal_semantics::suspension_frontier::MachineFrontiers::new(module, machine);
+            for operation in machine.operations() {
+                let Some(crossing) = operation.suspension_crossing else {
+                    continue;
+                };
+                let expected = frontiers
+                    .call_plan(operation.id, crossing)
+                    .expect("live frontier plan must compute");
+                let actual = module
+                    .execution
+                    .suspension_call_plans
+                    .iter()
+                    .find(|plan| plan.crossing == crossing)
+                    .expect("published suspension plan must exist");
+                assert_eq!(actual, &expected);
+            }
+        }
+    };
+    verify_matches_live_frontier(&module);
+
+    // Corrupting a published plan simulates staleness before storage finalization;
+    // re-running `publish_crossings` must restore the exact live frontier.
+    module.execution.suspension_call_plans.clear();
+    module.execution.suspension_call_sites[0].frontier_commitment = [0; 32];
+    crate::lower::suspension::publish_crossings(&mut module)
+        .expect("re-publishing crossings must refresh stale plans");
+    verify_matches_live_frontier(&module);
+
+    // Negative/cleanup twin: removing all suspending calls and re-running
+    // `publish_crossings` must clear stale crossings, sites, and plans.
+    for machine in &mut module.machines {
+        for block in &mut machine.blocks {
+            block
+                .operations
+                .retain(|operation| operation.suspension_crossing.is_none());
+        }
+    }
+    crate::lower::suspension::publish_crossings(&mut module)
+        .expect("re-publishing after removing suspending calls must clear stale state");
+    assert_eq!(module.execution.suspension_call_plan_count, 0);
+    assert!(module.execution.suspension_call_sites.is_empty());
+    assert!(module.execution.suspension_call_plans.is_empty());
 }
 
 #[test]
