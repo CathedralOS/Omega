@@ -103,6 +103,11 @@ public data SummaryEntry [copy] {
     inputs: ReturnInputs;
 }
 
+public data SummaryTableHeader [copy] {
+    summary_count: u64;
+    using_open_slots: bool;
+}
+
 public data ReturnSources [copy] {
     summary_count: u64;
     using_open_slots: bool;
@@ -115,7 +120,7 @@ public data BodyCatalog [copy] {
     bodies: [AddressReturnBody; 16];
 }
 
-data Edge [copy] {
+public data AddressCallEdge [copy] {
     callee_id: u64;
     caller_id: u64;
 }
@@ -559,116 +564,145 @@ machine return_summary_hash(
     step_two ^ (step_two >> 31u64)
 }
 
-machine summary_clear_slots_step(
-    sources: @mutable ReturnSources,
+machine summary_clear_slots_step_slice(
+    slots: @mutable [u64],
     slot_index: u64
 )
-    requires slot_index <= SUMMARY_SLOT_COUNT
-    terminates by SUMMARY_SLOT_COUNT - slot_index
+    requires slot_index <= slots.length
+    terminates by slots.length - slot_index
 {
-    transition slot_index == SUMMARY_SLOT_COUNT {
+    transition slot_index == slots.length {
         true -> {},
         false -> {
-            sources.slots[slot_index] = SUMMARY_EMPTY_SLOT;
-            summary_clear_slots_step(sources, slot_index + 1u64)
+            slots[slot_index] = SUMMARY_EMPTY_SLOT;
+            summary_clear_slots_step_slice(slots, slot_index + 1u64)
         }
     }
 }
 
-machine summary_place_slot_step(
-    sources: @mutable ReturnSources,
+machine summary_place_slot_step_slice(
+    slots: @mutable [u64],
     probe_step: u64,
     slot_index: u64,
     row_position: u64
 )
-    requires slot_index < SUMMARY_SLOT_COUNT
-    requires probe_step <= SUMMARY_SLOT_COUNT
-    terminates by SUMMARY_SLOT_COUNT - probe_step
+    requires slots.length > 0u64
+    requires slot_index < slots.length
+    requires probe_step <= slots.length
+    terminates by slots.length - probe_step
 {
-    transition probe_step == SUMMARY_SLOT_COUNT {
+    transition probe_step == slots.length {
         true -> {},
         false ->
-            match sources.slots[slot_index] == SUMMARY_EMPTY_SLOT {
+            match slots[slot_index] == SUMMARY_EMPTY_SLOT {
                 true -> {
-                    sources.slots[slot_index] = row_position;
+                    slots[slot_index] = row_position;
                 },
                 false -> {
-                    let next_slot: u64 = (slot_index + 1u64) & 63u64;
-                    summary_place_slot_step(sources, probe_step + 1u64, next_slot, row_position)
+                    let next_slot: u64 = match slot_index + 1u64 < slots.length {
+                        true -> slot_index + 1u64,
+                        false -> 0u64
+                    };
+                    summary_place_slot_step_slice(slots, probe_step + 1u64, next_slot, row_position)
                 }
             }
     }
 }
 
-machine summary_rebuild_slots_step(
-    sources: @mutable ReturnSources,
+machine summary_rebuild_slots_step_slice(
+    summaries: @[SummaryEntry],
+    slots: @mutable [u64],
     row_position: u64,
     row_count: u64
 )
-    requires row_count <= MAX_SUMMARIES
+    requires slots.length > 0u64
+    requires row_count <= summaries.length
     requires row_position <= row_count
     terminates by row_count - row_position
 {
     transition row_position == row_count {
         true -> {},
         false -> {
-            let start_slot: u64 = return_summary_hash(sources.summaries[row_position].machine_id) & 63u64;
-            summary_place_slot_step(sources, 0u64, start_slot, row_position);
-            summary_rebuild_slots_step(sources, row_position + 1u64, row_count)
+            let start_slot: u64 = return_summary_hash(summaries[row_position].machine_id) % slots.length;
+            summary_place_slot_step_slice(slots, 0u64, start_slot, row_position);
+            summary_rebuild_slots_step_slice(summaries, slots, row_position + 1u64, row_count)
         }
     }
 }
 
-machine summary_find_linear_step(
-    sources: @ReturnSources,
+machine summary_find_linear_step_slice(
+    summaries: @[SummaryEntry],
     row_position: u64,
     row_count: u64,
     machine_id: u64
 ) -> u64
-    requires row_count <= MAX_SUMMARIES
+    requires row_count <= summaries.length
     requires row_position <= row_count
-    ensures result <= MAX_SUMMARIES
+    ensures result <= summaries.length
     terminates by row_count - row_position
 {
     transition row_position == row_count {
-        true -> MAX_SUMMARIES,
+        true -> summaries.length,
         false ->
-            match sources.summaries[row_position].machine_id == machine_id {
+            match summaries[row_position].machine_id == machine_id {
                 true -> row_position,
-                false -> summary_find_linear_step(sources, row_position + 1u64, row_count, machine_id)
+                false -> summary_find_linear_step_slice(summaries, row_position + 1u64, row_count, machine_id)
             }
     }
 }
 
-machine summary_find_open_step(
-    sources: @ReturnSources,
+machine summary_find_open_step_slice(
+    summaries: @[SummaryEntry],
+    slots: @[u64],
     probe_step: u64,
     slot_index: u64,
     row_count: u64,
     machine_id: u64
 ) -> u64
-    requires row_count <= MAX_SUMMARIES
-    requires slot_index < SUMMARY_SLOT_COUNT
-    requires probe_step <= SUMMARY_SLOT_COUNT
-    ensures result <= MAX_SUMMARIES
-    terminates by SUMMARY_SLOT_COUNT - probe_step
+    requires slots.length > 0u64
+    requires row_count <= summaries.length
+    requires slot_index < slots.length
+    requires probe_step <= slots.length
+    ensures result <= summaries.length
+    terminates by slots.length - probe_step
 {
-    transition probe_step == SUMMARY_SLOT_COUNT {
-        true -> MAX_SUMMARIES,
+    transition probe_step == slots.length {
+        true -> summaries.length,
         false -> {
-            let candidate_row: u64 = sources.slots[slot_index];
+            let candidate_row: u64 = slots[slot_index];
             match candidate_row == SUMMARY_EMPTY_SLOT {
-                true -> MAX_SUMMARIES,
+                true -> summaries.length,
                 false ->
-                    match candidate_row < row_count && sources.summaries[candidate_row].machine_id == machine_id {
+                    match candidate_row < row_count && summaries[candidate_row].machine_id == machine_id {
                         true -> candidate_row,
                         false -> {
-                            let next_slot: u64 = (slot_index + 1u64) & 63u64;
-                            summary_find_open_step(sources, probe_step + 1u64, next_slot, row_count, machine_id)
+                            let next_slot: u64 = match slot_index + 1u64 < slots.length {
+                                true -> slot_index + 1u64,
+                                false -> 0u64
+                            };
+                            summary_find_open_step_slice(summaries, slots, probe_step + 1u64, next_slot, row_count, machine_id)
                         }
                     }
             }
         }
+    }
+}
+
+public machine find_summary_slot_slice(
+    header: @SummaryTableHeader,
+    summaries: @[SummaryEntry],
+    slots: @[u64],
+    machine_id: u64
+) -> u64
+    ensures result <= summaries.length
+{
+    let sc: u64 = clamp_u64(header.summary_count, summaries.length);
+    match header.using_open_slots && slots.length > 0u64 {
+        true -> {
+            let start_slot: u64 = return_summary_hash(machine_id) % slots.length;
+            summary_find_open_step_slice(summaries, slots, 0u64, start_slot, sc, machine_id)
+        },
+        false -> summary_find_linear_step_slice(summaries, 0u64, sc, machine_id)
     }
 }
 
@@ -678,14 +712,11 @@ public machine find_summary_slot(
 ) -> u64
     ensures result <= MAX_SUMMARIES
 {
-    let sc: u64 = clamp_u64(sources.summary_count, MAX_SUMMARIES);
-    match sources.using_open_slots {
-        true -> {
-            let start_slot: u64 = return_summary_hash(machine_id) & 63u64;
-            summary_find_open_step(sources, 0u64, start_slot, sc, machine_id)
-        },
-        false -> summary_find_linear_step(sources, 0u64, sc, machine_id)
-    }
+    let header: SummaryTableHeader = SummaryTableHeader {
+        summary_count: sources.summary_count,
+        using_open_slots: sources.using_open_slots
+    };
+    find_summary_slot_slice(@header, @sources.summaries[..], @sources.slots[..], machine_id)
 }
 
 // Substitutes a callee's `ReturnInputs` summary onto `call` (`ReturnInputs::substitute`).
@@ -801,7 +832,9 @@ public machine substitute_summary(
 
 machine trace_local_value(
     body: @AddressReturnBody,
-    sources: @ReturnSources,
+    summary_header: @SummaryTableHeader,
+    summaries: @[SummaryEntry],
+    slots: @[u64],
     root_value: u64
 ) -> TraceOutcome {
     mutable out: TraceOutcome;
@@ -819,7 +852,7 @@ machine trace_local_value(
             mutable stack: [u64; 64];
             stack[0] = root_value;
             mutable visited: [bool; 32];
-            walk(body, sources, @mutable stack[..], 1, @mutable visited[..], 0, @mutable out);
+            walk(body, summary_header, summaries, slots, @mutable stack[..], 1, @mutable visited[..], 0, @mutable out);
             out
         }
     }
@@ -919,7 +952,9 @@ machine trace_local_value(
 
     machine walk(
         body: @AddressReturnBody,
-        sources: @ReturnSources,
+        summary_header: @SummaryTableHeader,
+        summaries: @[SummaryEntry],
+        slots: @[u64],
         stack: @mutable [u64],
         top_in: u64,
         visited: @mutable [bool],
@@ -940,13 +975,13 @@ machine trace_local_value(
                         out.opaque = true;
                         out.exact = false;
                         let next_top: u64 = clamp_u64(top, stack_len);
-                        walk(body, sources, stack, next_top, visited, steps + 1, out)
+                        walk(body, summary_header, summaries, slots, stack, next_top, visited, steps + 1, out)
                     },
                     _ ->
                         match visited[dslot] {
                             true -> {
                                 let next_top: u64 = clamp_u64(top, stack_len);
-                                walk(body, sources, stack, next_top, visited, steps + 1, out)
+                                walk(body, summary_header, summaries, slots, stack, next_top, visited, steps + 1, out)
                             },
                             _ -> {
                                 visited[dslot] = true;
@@ -986,10 +1021,10 @@ machine trace_local_value(
                                         }
                                     },
                                     def.kind == DEF_CALL -> {
-                                        let sslot: u64 = find_summary_slot(sources, def.call.callee_id);
+                                        let sslot: u64 = find_summary_slot_slice(summary_header, summaries, slots, def.call.callee_id);
                                         mutable empty_sum: ReturnInputs;
-                                        let act: ReturnedActuals = match sslot < MAX_SUMMARIES {
-                                            true -> substitute_summary(true, @sources.summaries[sslot].inputs, @def.call),
+                                        let act: ReturnedActuals = match sslot < summaries.length {
+                                            true -> substitute_summary(true, @summaries[sslot].inputs, @def.call),
                                             _ -> substitute_summary(false, @empty_sum, @def.call)
                                         };
                                         out.opaque = out.opaque || act.opaque;
@@ -1025,7 +1060,7 @@ machine trace_local_value(
                                     }
                                 };
                                 let next_top: u64 = clamp_u64(top, stack_len);
-                                walk(body, sources, stack, next_top, visited, steps + 1, out)
+                                walk(body, summary_header, summaries, slots, stack, next_top, visited, steps + 1, out)
                             }
                         }
                 }
@@ -1045,7 +1080,9 @@ machine trace_local_value(
 
 machine compute_body_inputs(
     body: @AddressReturnBody,
-    sources: @ReturnSources
+    summary_header: @SummaryTableHeader,
+    summaries: @[SummaryEntry],
+    slots: @[u64]
 ) -> ReturnInputs {
     mutable out: ReturnInputs;
     transition body.result_count > MAX_RESULTS || body.formal_count > MAX_FORMALS || body.def_count > MAX_VALUES {
@@ -1061,7 +1098,7 @@ machine compute_body_inputs(
             out.exact = true;
             out.expired = false;
             out.opaque = rc == 0;
-            walk_results(body, sources, rc, fc, 0, @mutable out);
+            walk_results(body, summary_header, summaries, slots, rc, fc, 0, @mutable out);
             let total_inputs: u64 = clamp_u64(out.parameter_count, MAX_FORMALS) + clamp_u64(out.storage_count, MAX_STORAGE_INPUTS);
             out.exact = out.exact && !out.opaque && !out.expired && total_inputs == 1;
             out
@@ -1163,7 +1200,9 @@ machine compute_body_inputs(
 
     machine walk_results(
         body: @AddressReturnBody,
-        sources: @ReturnSources,
+        summary_header: @SummaryTableHeader,
+        summaries: @[SummaryEntry],
+        slots: @[u64],
         rc: u64,
         fc: u64,
         i: u64,
@@ -1174,7 +1213,7 @@ machine compute_body_inputs(
     {
         transition i < rc {
             true -> {
-                let origin: TraceOutcome = trace_local_value(body, sources, body.results[i]);
+                let origin: TraceOutcome = trace_local_value(body, summary_header, summaries, slots, body.results[i]);
                 out.opaque = out.opaque || origin.opaque;
                 out.expired = out.expired || origin.expired;
                 out.exact = out.exact && origin.exact;
@@ -1188,9 +1227,69 @@ machine compute_body_inputs(
                         merge_params(body, fc, @origin, origin.param_count, 0, out);
                     }
                 };
-                walk_results(body, sources, rc, fc, i + 1, out)
+                walk_results(body, summary_header, summaries, slots, rc, fc, i + 1, out)
             },
             _ -> {}
+        }
+    }
+}
+
+// Upserts `(machine_id, summary)` into caller-owned `summaries`/`slots` using an
+// inline-16-to-open-addressed slot index (matching `ReturnSources::upsert_summary`).
+// Returns true iff changed.
+public machine upsert_summary_slice(
+    header: @mutable SummaryTableHeader,
+    summaries: @mutable [SummaryEntry],
+    slots: @mutable [u64],
+    machine_id: u64,
+    summary: ReturnInputs
+) -> bool {
+    let sc: u64 = header.summary_count;
+    transition sc > summaries.length {
+        true -> false,
+        _ -> {
+            let existing_slot: u64 = find_summary_slot_slice(header, @summaries[..], @slots[..], machine_id);
+            match existing_slot < sc {
+                true ->
+                    match return_inputs_eq(@summaries[existing_slot].inputs, @summary) {
+                        true -> false,
+                        false -> {
+                            summaries[existing_slot].inputs = summary;
+                            true
+                        }
+                    },
+                false ->
+                    match sc < summaries.length {
+                        false -> false,
+                        true -> {
+                            summaries[sc] = SummaryEntry { machine_id: machine_id, inputs: summary };
+                            let next_count: u64 = sc + 1u64;
+                            header.summary_count = next_count;
+                            match header.using_open_slots {
+                                true ->
+                                    match next_count <= slots.length && slots.length > 0u64 {
+                                        true -> {
+                                            let start_slot: u64 = return_summary_hash(machine_id) % slots.length;
+                                            summary_place_slot_step_slice(slots, 0u64, start_slot, sc);
+                                        },
+                                        false -> {
+                                            header.using_open_slots = false;
+                                        }
+                                    },
+                                false ->
+                                    match next_count > SUMMARY_INLINE_LIMIT && slots.length >= summaries.length && slots.length > 0u64 {
+                                        true -> {
+                                            summary_clear_slots_step_slice(slots, 0u64);
+                                            summary_rebuild_slots_step_slice(@summaries[..], slots, 0u64, next_count);
+                                            header.using_open_slots = true;
+                                        },
+                                        false -> {}
+                                    }
+                            };
+                            true
+                        }
+                    }
+            }
         }
     }
 }
@@ -1202,45 +1301,499 @@ public machine upsert_summary(
     machine_id: u64,
     summary: ReturnInputs
 ) -> bool {
-    let sc: u64 = sources.summary_count;
-    transition sc > MAX_SUMMARIES {
-        true -> false,
+    mutable header: SummaryTableHeader = SummaryTableHeader {
+        summary_count: sources.summary_count,
+        using_open_slots: sources.using_open_slots
+    };
+    let changed: bool = upsert_summary_slice(@mutable header, @mutable sources.summaries[..], @mutable sources.slots[..], machine_id, summary);
+    sources.summary_count = header.summary_count;
+    sources.using_open_slots = header.using_open_slots;
+    changed
+}
+
+// Solves the interprocedural returned-address fixpoint for `call.callee_id` over
+// caller-owned `bodies`, summary storage, and fixpoint scratch slices, returning
+// the substituted caller actuals (`ReturnSources::actuals`).
+public machine resolve_returned_actuals_slice(
+    summary_header: @mutable SummaryTableHeader,
+    summaries: @mutable [SummaryEntry],
+    slots: @mutable [u64],
+    bodies: @[AddressReturnBody],
+    call: @AddressCall,
+    active: @mutable [bool],
+    active_slots: @mutable [u64],
+    edges: @mutable [AddressCallEdge],
+    discover: @mutable [u64],
+    in_work: @mutable [bool],
+    queue: @mutable [u64]
+) -> ReturnedActuals {
+    mutable empty_sum: ReturnInputs;
+    transition summary_header.summary_count > summaries.length || active.length < bodies.length || active_slots.length < bodies.length || in_work.length < bodies.length
+            || discover.length == 0u64 || queue.length == 0u64 || edges.length > 1048576u64 {
+        true -> substitute_summary(false, @empty_sum, call),
         _ -> {
-            let existing_slot: u64 = find_summary_slot(sources, machine_id);
-            match existing_slot < sc {
-                true ->
-                    match return_inputs_eq(@sources.summaries[existing_slot].inputs, @summary) {
-                        true -> false,
-                        false -> {
-                            sources.summaries[existing_slot].inputs = summary;
-                            true
-                        }
-                    },
-                false ->
-                    match sc < MAX_SUMMARIES {
-                        false -> false,
-                        true -> {
-                            sources.summaries[sc] = SummaryEntry { machine_id: machine_id, inputs: summary };
-                            let next_count: u64 = sc + 1u64;
-                            sources.summary_count = next_count;
-                            match sources.using_open_slots {
-                                true -> {
-                                    let start_slot: u64 = return_summary_hash(machine_id) & 63u64;
-                                    summary_place_slot_step(sources, 0u64, start_slot, sc);
-                                },
-                                false ->
-                                    match next_count > SUMMARY_INLINE_LIMIT {
-                                        true -> {
-                                            summary_clear_slots_step(sources, 0u64);
-                                            summary_rebuild_slots_step(sources, 0u64, next_count);
-                                            sources.using_open_slots = true;
-                                        },
-                                        false -> {}
-                                    }
-                            };
-                            true
-                        }
+            let callee_id: u64 = call.callee_id;
+            let solved_ok: bool = match find_summary_slot_slice(summary_header, @summaries[..], @slots[..], callee_id) >= summaries.length {
+                true -> solve_component_slice(summary_header, summaries, slots, bodies, callee_id, active, active_slots, edges, discover, in_work, queue),
+                _ -> true
+            };
+            transition !solved_ok {
+                true -> substitute_summary(false, @empty_sum, call),
+                _ -> {
+                    let sslot: u64 = find_summary_slot_slice(summary_header, @summaries[..], @slots[..], callee_id);
+                    match sslot < summaries.length {
+                        true -> substitute_summary(true, @summaries[sslot].inputs, call),
+                        _ -> substitute_summary(false, @empty_sum, call)
                     }
+                }
+            }
+        }
+    }
+
+    machine clear_bools(
+        buf: @mutable [bool],
+        count: u64,
+        idx: u64
+    )
+        requires count <= buf.length, idx <= count
+        terminates by count - idx
+    {
+        transition idx < count {
+            true -> {
+                buf[idx] = false;
+                clear_bools(buf, count, idx + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine find_catalog_slot_slice(
+        bodies: @[AddressReturnBody],
+        machine_id: u64,
+        i: u64
+    ) -> u64
+        requires i <= bodies.length
+        ensures result <= bodies.length
+        terminates by bodies.length - i
+    {
+        transition i < bodies.length {
+            true ->
+                match bodies[i].machine_id == machine_id {
+                    true -> i,
+                    _ -> find_catalog_slot_slice(bodies, machine_id, i + 1u64)
+                },
+            _ -> bodies.length
+        }
+    }
+
+    machine solve_component_slice(
+        summary_header: @mutable SummaryTableHeader,
+        summaries: @mutable [SummaryEntry],
+        slots: @mutable [u64],
+        bodies: @[AddressReturnBody],
+        root_callee: u64,
+        active: @mutable [bool],
+        active_slots: @mutable [u64],
+        edges: @mutable [AddressCallEdge],
+        discover: @mutable [u64],
+        in_work: @mutable [bool],
+        queue: @mutable [u64]
+    ) -> bool
+        requires active.length >= bodies.length
+        requires active_slots.length >= bodies.length
+        requires in_work.length >= bodies.length
+        requires discover.length > 0u64
+        requires queue.length > 0u64
+        requires edges.length <= 1048576u64
+    {
+        let bc: u64 = bodies.length;
+        clear_bools(active, bc, 0u64);
+        clear_bools(in_work, bc, 0u64);
+        mutable active_count: u64 = 0u64;
+        mutable edge_count: u64 = 0u64;
+        mutable overflowed: bool = false;
+        discover[0u64] = root_callee;
+        let max_discover_steps: u64 = edges.length + 1u64;
+        discover_loop_slice(
+            summary_header,
+            @summaries[..],
+            @slots[..],
+            bodies,
+            discover,
+            1u64,
+            active,
+            active_slots,
+            @mutable active_count,
+            edges,
+            @mutable edge_count,
+            max_discover_steps,
+            0u64,
+            @mutable overflowed
+        );
+        let ac: u64 = clamp_u64(active_count, bc);
+        match !overflowed && ac > 0u64 {
+            true ->
+                match ac <= queue.length {
+                    true -> {
+                        init_work_slice(queue, in_work, ac, 0u64);
+                        fixpoint_loop_slice(
+                            summary_header,
+                            summaries,
+                            slots,
+                            bodies,
+                            @active_slots[..],
+                            ac,
+                            @edges[..],
+                            clamp_u64(edge_count, edges.length),
+                            queue,
+                            0u64,
+                            ac,
+                            in_work,
+                            @mutable overflowed
+                        );
+                    },
+                    false -> {
+                        overflowed = true;
+                    }
+                },
+            _ -> {}
+        };
+        match overflowed {
+            true -> {
+                taint_active_slice(summary_header, summaries, slots, bodies, @active_slots[..], ac, 0u64);
+                false
+            },
+            _ -> true
+        }
+
+        machine taint_active_slice(
+            summary_header: @mutable SummaryTableHeader,
+            summaries: @mutable [SummaryEntry],
+            slots: @mutable [u64],
+            bodies: @[AddressReturnBody],
+            active_slots: @[u64],
+            ac: u64,
+            i: u64
+        )
+            requires ac <= active_slots.length, i <= ac
+            terminates by ac - i
+        {
+            transition i < ac {
+                true -> {
+                    let cslot: u64 = active_slots[i];
+                    match cslot < bodies.length {
+                        true -> {
+                            mutable opaque_sum: ReturnInputs;
+                            opaque_sum.exact = false;
+                            opaque_sum.opaque = true;
+                            opaque_sum.expired = false;
+                            _ = upsert_summary_slice(summary_header, summaries, slots, bodies[cslot].machine_id, opaque_sum);
+                        },
+                        _ -> {}
+                    };
+                    taint_active_slice(summary_header, summaries, slots, bodies, active_slots, ac, i + 1u64)
+                },
+                _ -> {}
+            }
+        }
+
+        machine collect_edges_slice(
+            body: @AddressReturnBody,
+            dc: u64,
+            i: u64,
+            discover: @mutable [u64],
+            dtop: @mutable u64,
+            edges: @mutable [AddressCallEdge],
+            ec: @mutable u64,
+            overflowed: @mutable bool
+        )
+            requires dc <= MAX_VALUES, i <= dc
+            terminates by dc - i
+        {
+            transition i < dc {
+                true -> {
+                    let def: AddressDefinition = body.definitions[i];
+                    match def.kind == DEF_CALL {
+                        true -> {
+                            let cur_ec: u64 = $ec;
+                            match cur_ec < edges.length {
+                                true -> {
+                                    edges[cur_ec] = AddressCallEdge { callee_id: def.call.callee_id, caller_id: body.machine_id };
+                                    $ec = cur_ec + 1u64;
+                                    let cur_top: u64 = $dtop;
+                                    match cur_top < discover.length {
+                                        true -> {
+                                            discover[cur_top] = def.call.callee_id;
+                                            $dtop = cur_top + 1u64;
+                                        },
+                                        _ -> {
+                                            $overflowed = true;
+                                        }
+                                    }
+                                },
+                                _ -> {
+                                    $overflowed = true;
+                                }
+                            }
+                        },
+                        _ -> {}
+                    };
+                    collect_edges_slice(body, dc, i + 1u64, discover, dtop, edges, ec, overflowed)
+                },
+                _ -> {}
+            }
+        }
+
+        machine discover_loop_slice(
+            summary_header: @SummaryTableHeader,
+            summaries: @[SummaryEntry],
+            slots: @[u64],
+            bodies: @[AddressReturnBody],
+            discover: @mutable [u64],
+            dtop_in: u64,
+            active: @mutable [bool],
+            active_slots: @mutable [u64],
+            active_count: @mutable u64,
+            edges: @mutable [AddressCallEdge],
+            edge_count: @mutable u64,
+            max_steps: u64,
+            steps: u64,
+            overflowed: @mutable bool
+        )
+            requires bodies.length <= active.length, dtop_in <= discover.length, steps <= max_steps
+            terminates by max_steps - steps
+        {
+            transition !$overflowed && dtop_in > 0u64 && steps < max_steps {
+                true -> {
+                    mutable dtop: u64 = dtop_in - 1u64;
+                    let mid: u64 = discover[dtop];
+                    let cslot: u64 = find_catalog_slot_slice(bodies, mid, 0u64);
+                    match cslot < bodies.length && !active[cslot] && find_summary_slot_slice(summary_header, summaries, slots, mid) >= summaries.length {
+                        true -> {
+                            active[cslot] = true;
+                            let ac_cur: u64 = $active_count;
+                            match ac_cur < active_slots.length {
+                                true -> {
+                                    active_slots[ac_cur] = cslot;
+                                    $active_count = ac_cur + 1u64;
+                                },
+                                _ -> {
+                                    $overflowed = true;
+                                }
+                            };
+                            match bodies[cslot].def_count > MAX_VALUES {
+                                true -> {
+                                    $overflowed = true;
+                                },
+                                _ -> {
+                                    collect_edges_slice(@bodies[cslot], bodies[cslot].def_count, 0u64, discover, @mutable dtop, edges, edge_count, overflowed);
+                                }
+                            }
+                        },
+                        _ -> {}
+                    };
+                    let next_dtop: u64 = clamp_u64(dtop, discover.length);
+                    discover_loop_slice(
+                        summary_header,
+                        summaries,
+                        slots,
+                        bodies,
+                        discover,
+                        next_dtop,
+                        active,
+                        active_slots,
+                        active_count,
+                        edges,
+                        edge_count,
+                        max_steps,
+                        steps + 1u64,
+                        overflowed
+                    )
+                },
+                _ -> {
+                    match dtop_in > 0u64 {
+                        true -> {
+                            $overflowed = true;
+                        },
+                        _ -> {}
+                    }
+                }
+            }
+        }
+
+        machine init_work_slice(
+            queue: @mutable [u64],
+            in_work: @mutable [bool],
+            ac: u64,
+            i: u64
+        )
+            requires ac <= queue.length, ac <= in_work.length, i <= ac
+            terminates by ac - i
+        {
+            transition i < ac {
+                true -> {
+                    queue[i] = i;
+                    in_work[i] = true;
+                    init_work_slice(queue, in_work, ac, i + 1u64)
+                },
+                _ -> {}
+            }
+        }
+
+        machine find_active_row_slice(
+            bodies: @[AddressReturnBody],
+            active_slots: @[u64],
+            ac: u64,
+            caller_id: u64,
+            i: u64
+        ) -> u64
+            requires ac <= active_slots.length, i <= ac
+            ensures result <= ac
+            terminates by ac - i
+        {
+            transition i < ac {
+                true -> {
+                    let cslot: u64 = active_slots[i];
+                    match cslot < bodies.length && bodies[cslot].machine_id == caller_id {
+                        true -> i,
+                        _ -> find_active_row_slice(bodies, active_slots, ac, caller_id, i + 1u64)
+                    }
+                },
+                _ -> ac
+            }
+        }
+
+        machine enqueue_callers_slice(
+            bodies: @[AddressReturnBody],
+            active_slots: @[u64],
+            ac: u64,
+            edges: @[AddressCallEdge],
+            ec: u64,
+            target_id: u64,
+            i: u64,
+            queue: @mutable [u64],
+            qtail: @mutable u64,
+            in_work: @mutable [bool],
+            overflowed: @mutable bool
+        )
+            requires ac <= active_slots.length, ac <= in_work.length, ec <= edges.length, i <= ec
+            terminates by ec - i
+        {
+            transition i < ec {
+                true -> {
+                    let edge: AddressCallEdge = edges[i];
+                    match edge.callee_id == target_id {
+                        true -> {
+                            let row: u64 = find_active_row_slice(bodies, active_slots, ac, edge.caller_id, 0u64);
+                            let qt: u64 = $qtail;
+                            match row < ac && !in_work[row] {
+                                true ->
+                                    match qt < queue.length {
+                                        true -> {
+                                            in_work[row] = true;
+                                            queue[qt] = row;
+                                            $qtail = qt + 1u64;
+                                        },
+                                        _ -> {
+                                            $overflowed = true;
+                                        }
+                                    },
+                                _ -> {}
+                            }
+                        },
+                        _ -> {}
+                    };
+                    enqueue_callers_slice(bodies, active_slots, ac, edges, ec, target_id, i + 1u64, queue, qtail, in_work, overflowed)
+                },
+                _ -> {}
+            }
+        }
+
+        machine fixpoint_loop_slice(
+            summary_header: @mutable SummaryTableHeader,
+            summaries: @mutable [SummaryEntry],
+            slots: @mutable [u64],
+            bodies: @[AddressReturnBody],
+            active_slots: @[u64],
+            ac: u64,
+            edges: @[AddressCallEdge],
+            ec: u64,
+            queue: @mutable [u64],
+            qhead: u64,
+            qtail_in: u64,
+            in_work: @mutable [bool],
+            overflowed: @mutable bool
+        )
+            requires ac <= active_slots.length, ac <= in_work.length, ec <= edges.length, qhead <= queue.length, qtail_in <= queue.length
+            terminates by queue.length - qhead
+        {
+            transition !$overflowed && qhead < qtail_in && qhead < queue.length {
+                true -> {
+                    let row: u64 = queue[qhead];
+                    mutable qtail: u64 = qtail_in;
+                    match row < ac {
+                        true -> {
+                            in_work[row] = false;
+                            let cslot: u64 = active_slots[row];
+                            match cslot < bodies.length {
+                                true -> {
+                                    let mid: u64 = bodies[cslot].machine_id;
+                                    let summary: ReturnInputs = compute_body_inputs(@bodies[cslot], summary_header, @summaries[..], @slots[..]);
+                                    let changed: bool = upsert_summary_slice(summary_header, summaries, slots, mid, summary);
+                                    match find_summary_slot_slice(summary_header, @summaries[..], @slots[..], mid) >= summaries.length {
+                                        true -> {
+                                            $overflowed = true;
+                                        },
+                                        _ ->
+                                            match changed && ec > 0u64 {
+                                                true ->
+                                                    enqueue_callers_slice(
+                                                        bodies,
+                                                        active_slots,
+                                                        ac,
+                                                        edges,
+                                                        ec,
+                                                        mid,
+                                                        0u64,
+                                                        queue,
+                                                        @mutable qtail,
+                                                        in_work,
+                                                        overflowed
+                                                    ),
+                                                _ -> {}
+                                            }
+                                    }
+                                },
+                                _ -> {}
+                            }
+                        },
+                        _ -> {}
+                    };
+                    let next_qtail: u64 = clamp_u64(qtail, queue.length);
+                    fixpoint_loop_slice(
+                        summary_header,
+                        summaries,
+                        slots,
+                        bodies,
+                        active_slots,
+                        ac,
+                        edges,
+                        ec,
+                        queue,
+                        qhead + 1u64,
+                        next_qtail,
+                        in_work,
+                        overflowed
+                    )
+                },
+                _ -> {
+                    match qhead < qtail_in {
+                        true -> {
+                            $overflowed = true;
+                        },
+                        _ -> {}
+                    }
+                }
             }
         }
     }
@@ -1257,398 +1810,36 @@ public machine resolve_returned_actuals(
     transition sources.summary_count > MAX_SUMMARIES || catalog.body_count > MAX_MACHINES {
         true -> substitute_summary(false, @empty_sum, call),
         _ -> {
-            let callee_id: u64 = call.callee_id;
-            let solved_ok: bool = match find_summary_slot(sources, callee_id) >= MAX_SUMMARIES {
-                true -> solve_component(sources, catalog, callee_id),
-                _ -> true
+            mutable header: SummaryTableHeader = SummaryTableHeader {
+                summary_count: sources.summary_count,
+                using_open_slots: sources.using_open_slots
             };
-            transition !solved_ok {
-                true -> substitute_summary(false, @empty_sum, call),
-                _ -> {
-                    let sslot: u64 = find_summary_slot(sources, callee_id);
-                    match sslot < MAX_SUMMARIES {
-                        true -> substitute_summary(true, @sources.summaries[sslot].inputs, call),
-                        _ -> substitute_summary(false, @empty_sum, call)
-                    }
-                }
-            }
-        }
-    }
-
-    machine find_catalog_slot(
-        catalog: @BodyCatalog,
-        bc: u64,
-        machine_id: u64,
-        i: u64
-    ) -> u64
-        requires bc <= MAX_MACHINES, i <= bc
-        ensures result <= MAX_MACHINES
-        terminates by bc - i
-    {
-        transition i < bc {
-            true ->
-                match catalog.bodies[i].machine_id == machine_id {
-                    true -> i,
-                    _ -> find_catalog_slot(catalog, bc, machine_id, i + 1)
-                },
-            _ -> MAX_MACHINES
-        }
-    }
-
-    machine solve_component(
-        sources: @mutable ReturnSources,
-        catalog: @BodyCatalog,
-        root_callee: u64
-    ) -> bool {
-        transition catalog.body_count > MAX_MACHINES {
-            true -> false,
-            _ -> {
-                let bc: u64 = catalog.body_count;
-                mutable active: [bool; 16];
-                mutable active_slots: [u64; 16];
-                mutable active_count: u64 = 0;
-                mutable edges: [Edge; 64];
-                mutable edge_count: u64 = 0;
-                mutable discover: [u64; 32];
-                mutable overflowed: bool = false;
-                discover[0] = root_callee;
-                discover_loop(
-                    sources,
-                    catalog,
-                    bc,
-                    @mutable discover[..],
-                    1,
-                    @mutable active[..],
-                    @mutable active_slots[..],
-                    @mutable active_count,
-                    @mutable edges[..],
-                    @mutable edge_count,
-                    0,
-                    @mutable overflowed
-                );
-                let ac: u64 = clamp_u64(active_count, MAX_MACHINES);
-                match !overflowed && ac > 0 {
-                    true -> {
-                        mutable in_work: [bool; 16];
-                        mutable queue: [u64; 256];
-                        init_work(@mutable queue[..], @mutable in_work[..], ac, 0);
-                        fixpoint_loop(
-                            sources,
-                            catalog,
-                            @active_slots[..],
-                            ac,
-                            @edges[..],
-                            clamp_u64(edge_count, MAX_EDGES),
-                            @mutable queue[..],
-                            0,
-                            ac,
-                            @mutable in_work[..],
-                            0,
-                            @mutable overflowed
-                        );
-                    },
-                    _ -> {}
-                };
-                match overflowed {
-                    true -> {
-                        taint_active(sources, catalog, @active_slots[..], ac, 0);
-                        false
-                    },
-                    _ -> true
-                }
-            }
-        }
-
-        machine taint_active(
-            sources: @mutable ReturnSources,
-            catalog: @BodyCatalog,
-            active_slots: @[u64],
-            ac: u64,
-            i: u64
-        )
-            requires ac <= active_slots.length, i <= ac
-            terminates by ac - i
-        {
-            transition i < ac {
-                true -> {
-                    let cslot: u64 = active_slots[i];
-                    match cslot < MAX_MACHINES {
-                        true -> {
-                            mutable opaque_sum: ReturnInputs;
-                            opaque_sum.exact = false;
-                            opaque_sum.opaque = true;
-                            opaque_sum.expired = false;
-                            _ = upsert_summary(sources, catalog.bodies[cslot].machine_id, opaque_sum);
-                        },
-                        _ -> {}
-                    };
-                    taint_active(sources, catalog, active_slots, ac, i + 1)
-                },
-                _ -> {}
-            }
-        }
-
-        machine collect_edges(
-            body: @AddressReturnBody,
-            dc: u64,
-            i: u64,
-            discover: @mutable [u64],
-            dtop: @mutable u64,
-            edges: @mutable [Edge],
-            ec: @mutable u64,
-            overflowed: @mutable bool
-        )
-            requires dc <= MAX_VALUES, i <= dc
-            terminates by dc - i
-        {
-            transition i < dc {
-                true -> {
-                    let def: AddressDefinition = body.definitions[i];
-                    match def.kind == DEF_CALL {
-                        true -> {
-                            let cur_ec: u64 = $ec;
-                            match cur_ec < edges.length {
-                                true -> {
-                                    edges[cur_ec] = Edge { callee_id: def.call.callee_id, caller_id: body.machine_id };
-                                    $ec = cur_ec + 1;
-                                },
-                                _ -> {
-                                    $overflowed = true;
-                                }
-                            };
-                            let cur_top: u64 = $dtop;
-                            match cur_top < discover.length {
-                                true -> {
-                                    discover[cur_top] = def.call.callee_id;
-                                    $dtop = cur_top + 1;
-                                },
-                                _ -> {
-                                    $overflowed = true;
-                                }
-                            }
-                        },
-                        _ -> {}
-                    };
-                    collect_edges(body, dc, i + 1, discover, dtop, edges, ec, overflowed)
-                },
-                _ -> {}
-            }
-        }
-
-        machine discover_loop(
-            sources: @ReturnSources,
-            catalog: @BodyCatalog,
-            bc: u64,
-            discover: @mutable [u64],
-            dtop_in: u64,
-            active: @mutable [bool],
-            active_slots: @mutable [u64],
-            active_count: @mutable u64,
-            edges: @mutable [Edge],
-            edge_count: @mutable u64,
-            steps: u64,
-            overflowed: @mutable bool
-        )
-            requires bc <= MAX_MACHINES, bc <= active.length, dtop_in <= discover.length, steps <= 64
-            terminates by 64u64 - steps
-        {
-            transition dtop_in > 0 && steps < 64 {
-                true -> {
-                    mutable dtop: u64 = dtop_in - 1;
-                    let mid: u64 = discover[dtop];
-                    let cslot: u64 = find_catalog_slot(catalog, bc, mid, 0);
-                    match cslot < bc && !active[cslot] && find_summary_slot(sources, mid) >= MAX_SUMMARIES {
-                        true -> {
-                            active[cslot] = true;
-                            let ac_cur: u64 = $active_count;
-                            match ac_cur < active_slots.length {
-                                true -> {
-                                    active_slots[ac_cur] = cslot;
-                                    $active_count = ac_cur + 1;
-                                },
-                                _ -> {
-                                    $overflowed = true;
-                                }
-                            };
-                            match catalog.bodies[cslot].def_count > MAX_VALUES {
-                                true -> {
-                                    $overflowed = true;
-                                },
-                                _ -> {
-                                    collect_edges(
-                                        @catalog.bodies[cslot],
-                                        catalog.bodies[cslot].def_count,
-                                        0,
-                                        discover,
-                                        @mutable dtop,
-                                        edges,
-                                        edge_count,
-                                        overflowed
-                                    );
-                                }
-                            }
-                        },
-                        _ -> {}
-                    };
-                    let next_dtop: u64 = clamp_u64(dtop, discover.length);
-                    discover_loop(sources, catalog, bc, discover, next_dtop, active, active_slots, active_count, edges, edge_count, steps + 1, overflowed)
-                },
-                _ -> {
-                    match dtop_in > 0 {
-                        true -> {
-                            $overflowed = true;
-                        },
-                        _ -> {}
-                    }
-                }
-            }
-        }
-
-        machine init_work(
-            queue: @mutable [u64],
-            in_work: @mutable [bool],
-            ac: u64,
-            i: u64
-        )
-            requires ac <= queue.length, ac <= in_work.length, i <= ac
-            terminates by ac - i
-        {
-            transition i < ac {
-                true -> {
-                    queue[i] = i;
-                    in_work[i] = true;
-                    init_work(queue, in_work, ac, i + 1)
-                },
-                _ -> {}
-            }
-        }
-
-        machine find_active_row(
-            catalog: @BodyCatalog,
-            active_slots: @[u64],
-            ac: u64,
-            caller_id: u64,
-            i: u64
-        ) -> u64
-            requires ac <= active_slots.length, i <= ac
-            ensures result <= ac
-            terminates by ac - i
-        {
-            transition i < ac {
-                true -> {
-                    let cslot: u64 = active_slots[i];
-                    match cslot < MAX_MACHINES && catalog.bodies[cslot].machine_id == caller_id {
-                        true -> i,
-                        _ -> find_active_row(catalog, active_slots, ac, caller_id, i + 1)
-                    }
-                },
-                _ -> ac
-            }
-        }
-
-        machine enqueue_callers(
-            catalog: @BodyCatalog,
-            active_slots: @[u64],
-            ac: u64,
-            edges: @[Edge],
-            ec: u64,
-            target_id: u64,
-            i: u64,
-            queue: @mutable [u64],
-            qtail: @mutable u64,
-            in_work: @mutable [bool],
-            overflowed: @mutable bool
-        )
-            requires ac <= active_slots.length, ac <= in_work.length, ec <= edges.length, i <= ec
-            terminates by ec - i
-        {
-            transition i < ec {
-                true -> {
-                    let edge: Edge = edges[i];
-                    match edge.callee_id == target_id {
-                        true -> {
-                            let row: u64 = find_active_row(catalog, active_slots, ac, edge.caller_id, 0);
-                            let qt: u64 = $qtail;
-                            match row < ac && !in_work[row] {
-                                true ->
-                                    match qt < queue.length {
-                                        true -> {
-                                            in_work[row] = true;
-                                            queue[qt] = row;
-                                            $qtail = qt + 1;
-                                        },
-                                        _ -> {
-                                            $overflowed = true;
-                                        }
-                                    },
-                                _ -> {}
-                            }
-                        },
-                        _ -> {}
-                    };
-                    enqueue_callers(catalog, active_slots, ac, edges, ec, target_id, i + 1, queue, qtail, in_work, overflowed)
-                },
-                _ -> {}
-            }
-        }
-
-        machine fixpoint_loop(
-            sources: @mutable ReturnSources,
-            catalog: @BodyCatalog,
-            active_slots: @[u64],
-            ac: u64,
-            edges: @[Edge],
-            ec: u64,
-            queue: @mutable [u64],
-            qhead: u64,
-            qtail_in: u64,
-            in_work: @mutable [bool],
-            steps: u64,
-            overflowed: @mutable bool
-        )
-            requires ac <= active_slots.length, ac <= in_work.length, ec <= edges.length, qhead <= queue.length, qtail_in <= queue.length, steps <= 256
-            terminates by 256u64 - steps
-        {
-            transition qhead < qtail_in && steps < 256 {
-                true -> {
-                    let row: u64 = queue[qhead];
-                    mutable qtail: u64 = qtail_in;
-                    match row < ac {
-                        true -> {
-                            in_work[row] = false;
-                            let cslot: u64 = active_slots[row];
-                            match cslot < MAX_MACHINES {
-                                true -> {
-                                    let mid: u64 = catalog.bodies[cslot].machine_id;
-                                    let summary: ReturnInputs = compute_body_inputs(@catalog.bodies[cslot], sources);
-                                    let changed: bool = upsert_summary(sources, mid, summary);
-                                    match find_summary_slot(sources, mid) >= MAX_SUMMARIES {
-                                        true -> {
-                                            $overflowed = true;
-                                        },
-                                        _ ->
-                                            match changed && ec > 0 {
-                                                true ->
-                                                    enqueue_callers(catalog, active_slots, ac, edges, ec, mid, 0, queue, @mutable qtail, in_work, overflowed),
-                                                _ -> {}
-                                            }
-                                    }
-                                },
-                                _ -> {}
-                            }
-                        },
-                        _ -> {}
-                    };
-                    let next_qtail: u64 = clamp_u64(qtail, queue.length);
-                    fixpoint_loop(sources, catalog, active_slots, ac, edges, ec, queue, qhead + 1, next_qtail, in_work, steps + 1, overflowed)
-                },
-                _ -> {
-                    match qhead < qtail_in {
-                        true -> {
-                            $overflowed = true;
-                        },
-                        _ -> {}
-                    }
+            let existing: u64 = find_summary_slot_slice(@header, @sources.summaries[..], @sources.slots[..], call.callee_id);
+            transition existing < MAX_SUMMARIES {
+                true -> substitute_summary(true, @sources.summaries[existing].inputs, call),
+                false -> {
+                    mutable active: [bool; 16];
+                    mutable active_slots: [u64; 16];
+                    mutable edges: [AddressCallEdge; 64];
+                    mutable discover: [u64; 32];
+                    mutable in_work: [bool; 16];
+                    mutable queue: [u64; 256];
+                    let actuals: ReturnedActuals = resolve_returned_actuals_slice(
+                        @mutable header,
+                        @mutable sources.summaries[..],
+                        @mutable sources.slots[..],
+                        @catalog.bodies[0u64..catalog.body_count],
+                        call,
+                        @mutable active[..],
+                        @mutable active_slots[..],
+                        @mutable edges[..],
+                        @mutable discover[..],
+                        @mutable in_work[..],
+                        @mutable queue[..]
+                    );
+                    sources.summary_count = header.summary_count;
+                    sources.using_open_slots = header.using_open_slots;
+                    actuals
                 }
             }
         }

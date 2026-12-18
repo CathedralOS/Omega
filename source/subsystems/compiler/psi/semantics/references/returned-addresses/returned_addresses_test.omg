@@ -292,3 +292,260 @@ public machine test_return_sources_open_table_promotion()
     verify_return_summaries_step(@sources, 1u64, 24u64);
     require_true(|ra|::find_summary_slot(@sources, 99u64) == |ra|::MAX_SUMMARIES);
 }
+
+public machine test_unbounded_returned_addresses_slices()
+    satisfies ReturnedAddressesTests::run
+    crashes? Trap
+    reaches none
+{
+    // 1. 48-entry open-addressed summary table with non-power-of-two 96-slot index (> MAX_SUMMARIES 32, > SUMMARY_SLOT_COUNT 64).
+    mutable tbl_header: |ra|::SummaryTableHeader;
+    mutable tbl_summaries: [|ra|::SummaryEntry; 48];
+    mutable tbl_slots: [u64; 96];
+    insert_slice_summaries(@mutable tbl_header, @mutable tbl_summaries[..], @mutable tbl_slots[..], 48u64);
+    require_true(tbl_header.summary_count == 48u64 && tbl_header.using_open_slots);
+    verify_slice_summaries(@tbl_header, @tbl_summaries[..], @tbl_slots[..], 1u64, 48u64);
+    require_true(|ra|::find_summary_slot_slice(@tbl_header, @tbl_summaries[..], @tbl_slots[..], 999u64) == 48u64);
+
+    // 2. 42-machine catalog (> MAX_MACHINES 16, > MAX_SUMMARIES 32):
+    //    machines 1..=39 form a 40-deep call chain forwarding parameter 0 to machine 40;
+    //    machine 41 returns borrowed storage [9], machine 42 calls 41 (tests dirty scratch reuse).
+    mutable bodies: [|ra|::AddressReturnBody; 42];
+    build_chain_bodies(@mutable bodies[..], 0u64, 39u64);
+
+    // Machine 40 (index 39): exact forward of formal 1.
+    bodies[39u64].machine_id = 40u64;
+    bodies[39u64].formal_count = 1u64;
+    bodies[39u64].formals[0u64] = 1u64;
+    bodies[39u64].result_count = 1u64;
+    bodies[39u64].results[0u64] = 2u64;
+    bodies[39u64].def_count = 2u64;
+    bodies[39u64].definitions[0u64].value_id = 1u64;
+    bodies[39u64].definitions[0u64].kind = |ra|::DEF_PARAMETER;
+    bodies[39u64].definitions[1u64].value_id = 2u64;
+    bodies[39u64].definitions[1u64].kind = |ra|::DEF_FORWARD;
+    bodies[39u64].definitions[1u64].arg0 = 1u64;
+
+    // Machine 41 (index 40): borrowed storage ordinal 0 with suffix [9].
+    bodies[40u64].machine_id = 41u64;
+    bodies[40u64].result_count = 1u64;
+    bodies[40u64].results[0u64] = 5u64;
+    bodies[40u64].def_count = 1u64;
+    bodies[40u64].definitions[0u64].value_id = 5u64;
+    bodies[40u64].definitions[0u64].kind = |ra|::DEF_STORAGE;
+    bodies[40u64].definitions[0u64].storage.kind = |ra|::STORAGE_BORROWED;
+    bodies[40u64].definitions[0u64].storage.ordinal = 0u64;
+    bodies[40u64].definitions[0u64].storage.path_len = 1u64;
+    bodies[40u64].definitions[0u64].storage.path[0u64] = 9u64;
+    bodies[40u64].definitions[0u64].storage.exact = true;
+
+    // Machine 42 (index 41): calls machine 41 forwarding borrowed storage 0 with prefix [4].
+    bodies[41u64].machine_id = 42u64;
+    bodies[41u64].result_count = 1u64;
+    bodies[41u64].results[0u64] = 6u64;
+    bodies[41u64].def_count = 1u64;
+    bodies[41u64].definitions[0u64].value_id = 6u64;
+    bodies[41u64].definitions[0u64].kind = |ra|::DEF_CALL;
+    bodies[41u64].definitions[0u64].call.callee_id = 41u64;
+    bodies[41u64].definitions[0u64].call.storage_count = 1u64;
+    bodies[41u64].definitions[0u64].call.storage[0u64].kind = |ra|::STORAGE_BORROWED;
+    bodies[41u64].definitions[0u64].call.storage[0u64].ordinal = 0u64;
+    bodies[41u64].definitions[0u64].call.storage[0u64].path_len = 1u64;
+    bodies[41u64].definitions[0u64].call.storage[0u64].path[0u64] = 4u64;
+    bodies[41u64].definitions[0u64].call.storage[0u64].exact = true;
+
+    mutable header: |ra|::SummaryTableHeader;
+    mutable summaries: [|ra|::SummaryEntry; 48];
+    mutable slots: [u64; 96];
+    mutable active: [bool; 42];
+    mutable active_slots: [u64; 42];
+    mutable edges: [|ra|::AddressCallEdge; 48];
+    mutable discover: [u64; 48];
+    mutable in_work: [bool; 42];
+    mutable queue: [u64; 1024];
+
+    mutable call_chain: |ra|::AddressCall;
+    call_chain.callee_id = 1u64;
+    call_chain.scalar_count = 1u64;
+    call_chain.scalars[0u64] = 777u64;
+
+    let r_chain: |ra|::ReturnedActuals = |ra|::resolve_returned_actuals_slice(
+        @mutable header,
+        @mutable summaries[..],
+        @mutable slots[..],
+        @bodies[..],
+        @call_chain,
+        @mutable active[..],
+        @mutable active_slots[..],
+        @mutable edges[..],
+        @mutable discover[..],
+        @mutable in_work[..],
+        @mutable queue[..]
+    );
+    require_true(r_chain.exact && !r_chain.opaque && !r_chain.expired && r_chain.value_count == 1u64 && r_chain.values[0u64] == 777u64);
+    require_true(header.summary_count == 40u64 && header.using_open_slots);
+
+    // Second call reuses the same dirty `active`/`in_work` scratch slices for machines 41-42.
+    mutable call_st: |ra|::AddressCall;
+    call_st.callee_id = 42u64;
+    call_st.storage_count = 1u64;
+    call_st.storage[0u64].kind = |ra|::STORAGE_BORROWED;
+    call_st.storage[0u64].ordinal = 0u64;
+    call_st.storage[0u64].path_len = 1u64;
+    call_st.storage[0u64].path[0u64] = 3u64;
+    call_st.storage[0u64].exact = true;
+
+    let r_st: |ra|::ReturnedActuals = |ra|::resolve_returned_actuals_slice(
+        @mutable header,
+        @mutable summaries[..],
+        @mutable slots[..],
+        @bodies[..],
+        @call_st,
+        @mutable active[..],
+        @mutable active_slots[..],
+        @mutable edges[..],
+        @mutable discover[..],
+        @mutable in_work[..],
+        @mutable queue[..]
+    );
+    require_true(r_st.exact && !r_st.opaque && !r_st.expired && r_st.storage_count == 1u64);
+    require_true(r_st.storage[0u64].path_len == 3u64 && r_st.storage[0u64].path[0u64] == 3u64 && r_st.storage[0u64].path[1u64] == 4u64 && r_st.storage[0u64].path[2u64] == 9u64);
+    require_true(header.summary_count == 42u64);
+
+    // 3. Fail-closed negative twins:
+    // (a) Undersized summaries slice (32 < 40) fails closed to opaque.
+    mutable short_header: |ra|::SummaryTableHeader;
+    mutable short_summaries: [|ra|::SummaryEntry; 32];
+    let r_short_sum: |ra|::ReturnedActuals = |ra|::resolve_returned_actuals_slice(
+        @mutable short_header,
+        @mutable short_summaries[..],
+        @mutable slots[..],
+        @bodies[..],
+        @call_chain,
+        @mutable active[..],
+        @mutable active_slots[..],
+        @mutable edges[..],
+        @mutable discover[..],
+        @mutable in_work[..],
+        @mutable queue[..]
+    );
+    require_true(r_short_sum.opaque && !r_short_sum.exact);
+
+    // (b) Undersized edges slice (10 < 39) fails closed to opaque.
+    mutable edge_header: |ra|::SummaryTableHeader;
+    mutable short_edges: [|ra|::AddressCallEdge; 10];
+    let r_short_edge: |ra|::ReturnedActuals = |ra|::resolve_returned_actuals_slice(
+        @mutable edge_header,
+        @mutable summaries[..],
+        @mutable slots[..],
+        @bodies[..],
+        @call_chain,
+        @mutable active[..],
+        @mutable active_slots[..],
+        @mutable short_edges[..],
+        @mutable discover[..],
+        @mutable in_work[..],
+        @mutable queue[..]
+    );
+    require_true(r_short_edge.opaque && !r_short_edge.exact);
+
+    // (c) Undersized active slice (10 < 42) fails closed to opaque.
+    mutable act_header: |ra|::SummaryTableHeader;
+    mutable short_active: [bool; 10];
+    let r_short_act: |ra|::ReturnedActuals = |ra|::resolve_returned_actuals_slice(
+        @mutable act_header,
+        @mutable summaries[..],
+        @mutable slots[..],
+        @bodies[..],
+        @call_chain,
+        @mutable short_active[..],
+        @mutable active_slots[..],
+        @mutable edges[..],
+        @mutable discover[..],
+        @mutable in_work[..],
+        @mutable queue[..]
+    );
+    require_true(r_short_act.opaque && !r_short_act.exact);
+
+    machine insert_slice_summaries(
+        hdr: @mutable |ra|::SummaryTableHeader,
+        sums: @mutable [|ra|::SummaryEntry],
+        slts: @mutable [u64],
+        remaining: u64
+    )
+        requires remaining <= 48u64
+        terminates by remaining
+        crashes? Trap
+        reaches none
+    {
+        transition remaining == 0u64 {
+            true -> {},
+            false -> {
+                mutable summary: |ra|::ReturnInputs;
+                summary.parameter_count = 1u64;
+                summary.parameters[0u64] = remaining;
+                summary.exact = true;
+                require_true(|ra|::upsert_summary_slice(hdr, sums, slts, remaining, summary));
+                require_true(!|ra|::upsert_summary_slice(hdr, sums, slts, remaining, summary));
+                insert_slice_summaries(hdr, sums, slts, remaining - 1u64)
+            }
+        }
+    }
+
+    machine verify_slice_summaries(
+        hdr: @|ra|::SummaryTableHeader,
+        sums: @[|ra|::SummaryEntry],
+        slts: @[u64],
+        machine_id: u64,
+        limit: u64
+    )
+        requires limit <= 48u64
+        requires machine_id <= limit + 1u64
+        terminates by ((limit + 1u64) - machine_id)
+        crashes? Trap
+        reaches none
+    {
+        transition machine_id > limit {
+            true -> {},
+            false -> {
+                let slot: u64 = |ra|::find_summary_slot_slice(hdr, sums, slts, machine_id);
+                match slot < sums.length {
+                    false -> require_true(false),
+                    true -> require_true(sums[slot].inputs.parameters[0u64] == machine_id)
+                };
+                verify_slice_summaries(hdr, sums, slts, machine_id + 1u64, limit)
+            }
+        }
+    }
+
+    machine build_chain_bodies(
+        b: @mutable [|ra|::AddressReturnBody],
+        idx: u64,
+        count: u64
+    )
+        requires count <= b.length, idx <= count, count <= 100u64
+        terminates by count - idx
+        reaches none
+    {
+        transition idx < count {
+            true -> {
+                let mid: u64 = idx + 1u64;
+                b[idx].machine_id = mid;
+                b[idx].formal_count = 1u64;
+                b[idx].formals[0u64] = 1u64;
+                b[idx].result_count = 1u64;
+                b[idx].results[0u64] = 2u64;
+                b[idx].def_count = 2u64;
+                b[idx].definitions[0u64].value_id = 1u64;
+                b[idx].definitions[0u64].kind = |ra|::DEF_PARAMETER;
+                b[idx].definitions[1u64].value_id = 2u64;
+                b[idx].definitions[1u64].kind = |ra|::DEF_CALL;
+                b[idx].definitions[1u64].call.callee_id = mid + 1u64;
+                b[idx].definitions[1u64].call.scalar_count = 1u64;
+                b[idx].definitions[1u64].call.scalars[0u64] = 1u64;
+                build_chain_bodies(b, idx + 1u64, count)
+            },
+            _ -> {}
+        }
+    }
+}
