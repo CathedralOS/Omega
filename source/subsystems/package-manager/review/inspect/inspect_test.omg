@@ -3242,3 +3242,164 @@ public machine test_wired_remaining_review_inspect_entrypoints(
     let ad_bad: u8 = |ie|::inspect_parse_source_adapter("unknown_adapter");
     assert_true(ad_git != ad_bad);
 }
+
+machine fill_target_names_32_loop(
+    pool: @mutable [u8],
+    accepted: @mutable [|ipkg|::TargetIdentityEntry],
+    requested: @mutable [|ipkg|::TargetIdentityEntry],
+    idx: u64
+)
+    requires pool.length >= 128u64 && accepted.length >= 32u64 && requested.length >= 32u64 && idx <= 32u64
+    terminates by 32u64 - idx
+{
+    transition idx >= 32u64 {
+        true -> {},
+        false -> {
+            // 4-byte ascending target names: "t000", "t001", ..., "t031"
+            let base: u64 = idx * 4u64;
+            let tens: u8 = ((idx / 10u64) as u8) + 48u8;
+            let ones: u8 = ((idx % 10u64) as u8) + 48u8;
+            pool[base] = 116u8; // 't'
+            pool[base + 1u64] = 48u8; // '0'
+            pool[base + 2u64] = tens;
+            pool[base + 3u64] = ones;
+            let entry: |ipkg|::TargetIdentityEntry = |ipkg|::TargetIdentityEntry {
+                target_id: (idx + 1u64) as u32,
+                identity_span: |ren|::TextSpan { start: base, len: 4u64 }
+            };
+            accepted[idx] = entry;
+            // Store requested in reverse order to exercise O(N log N) heapsort
+            requested[31u64 - idx] = entry;
+            fill_target_names_32_loop(pool, accepted, requested, idx + 1u64)
+        }
+    }
+}
+
+public machine test_inspect_packages_unbounded_targets_32_heapsort_and_bsearch(
+    bufs: @mutable ReviewInspectTestBufs
+)
+    satisfies ReviewInspectTests::run
+    crashes? Trap
+{
+    mutable pool: [u8; 128];
+    mutable accepted: [|ipkg|::TargetIdentityEntry; 32];
+    mutable requested: [|ipkg|::TargetIdentityEntry; 32];
+    mutable out_targets: [|ipkg|::TargetIdentityEntry; 32];
+    fill_target_names_32_loop(@mutable pool[..], @mutable accepted[..], @mutable requested[..], 0u64);
+
+    let host: |ipkg|::TargetIdentityEntry = accepted[0u64];
+
+    // 32 reverse-ordered requested targets (> legacy 16-target cap) heapsort to canonical order
+    // and verify against 32 sorted accepted targets via O(log M) binary search.
+    let sel_ok: |ipkg|::SelectTargetsResult = |ie|::inspect_select_targets_into(
+        @requested[..],
+        true,
+        @accepted[..],
+        true,
+        host,
+        @pool[..],
+        @mutable out_targets[..]
+    );
+    assert_true(sel_ok.status == |ipkg|::INSPECT_OK);
+    assert_true(sel_ok.count == 32u64);
+    assert_true(out_targets[0u64].target_id == 1u32);
+    assert_true(out_targets[15u64].target_id == 16u32);
+    assert_true(out_targets[31u64].target_id == 32u32);
+
+    // Undersized output buffer (31 < 32) fails closed with INSPECT_ERR_CAPACITY.
+    let sel_cap: |ipkg|::SelectTargetsResult = |ie|::inspect_select_targets_into(
+        @requested[..],
+        true,
+        @accepted[..],
+        true,
+        host,
+        @pool[..],
+        @mutable out_targets[0u64..31u64]
+    );
+    assert_true(sel_cap.status == |ipkg|::INSPECT_ERR_CAPACITY);
+
+    // Missing target from lock fails closed with INSPECT_ERR_TARGET_NOT_IN_LOCK.
+    let sel_miss: |ipkg|::SelectTargetsResult = |ie|::inspect_select_targets_into(
+        @requested[..],
+        true,
+        @accepted[0u64..31u64],
+        true,
+        host,
+        @pool[..],
+        @mutable out_targets[..]
+    );
+    assert_true(sel_miss.status == |ipkg|::INSPECT_ERR_TARGET_NOT_IN_LOCK);
+    assert_true(sel_miss.offending_target_id == 32u32);
+
+    // Unbounded PreparedInspectionHeader begin -> review -> finish over 20 targets (> legacy 16 cap).
+    mutable build_d: [u8; 32];
+    build_d[0u64] = 9u8;
+    mutable lock_d: [u8; 32];
+    lock_d[0u64] = 11u8;
+    mutable root_req: |ipkg|::RootSourceRequestSummary;
+    root_req.is_external_local = true;
+    root_req.requested_root = |ren|::TextSpan { start: 0u64, len: 4u64 };
+    mutable header: |ipkg|::PreparedInspectionHeader;
+    mutable hdr_targets: [|ipkg|::TargetIdentityEntry; 20];
+    let begin_res: |ipkg|::BeginInspectionResult = |ie|::inspect_begin_prepared_with_targets(
+        777u64,
+        false,
+        true,
+        @build_d,
+        true,
+        @lock_d,
+        @accepted[0u64..20u64],
+        true,
+        @accepted[..],
+        false,
+        @root_req,
+        |ren|::TextSpan { start: 0u64, len: 4u64 },
+        @build_d,
+        true,
+        host,
+        65536u64,
+        @pool[..],
+        @mutable hdr_targets[..],
+        @mutable header
+    );
+    assert_true(begin_res.status == |ipkg|::INSPECT_OK && begin_res.target_count == 20u64);
+    assert_true(header.target_count == 20u64 && header.completed_targets == 0u64);
+
+    // Finishing before all 20 targets complete fails closed with INSPECT_ERR_INCOMPLETE_TARGETS.
+    let inc_out: |ipkg|::PackageInspectionOutcome = |ie|::inspect_finish_header(@header, @build_d, true, @lock_d);
+    assert_true(inc_out.status == |ipkg|::INSPECT_ERR_INCOMPLETE_TARGETS);
+
+    // Out-of-order target review (target 1 before target 0) fails closed.
+    mutable bad_rev: |ipkg|::TargetSourcesReviewInput;
+    bad_rev.target = hdr_targets[1u64];
+    mutable empty_rep_in: |prr|::PackageInspectionReportInput;
+    let empty_pkgs: [|prr|::GraphPackageNode; 0] = [];
+    let empty_edges: [|prr|::GraphEdgeRow; 0] = [];
+    let empty_steps: [|prr|::InspectionPathStep; 0] = [];
+    let empty_acc_occ: [|prr|::AcceptedOccurrenceRow; 0] = [];
+    let empty_hist: [|prr|::AcceptedHistoricalRow; 0] = [];
+    let empty_fresh: [|prr|::FreshReviewOccurrenceRow; 0] = [];
+    let empty_stages: [|prr|::PreparationStageRow; 0] = [];
+    let empty_reach: [|prr|::PreparationReachEntry; 0] = [];
+    let empty_settled: [|ren|::TextSpan; 0] = [];
+    let empty_sealed: [|prep|::SealedOutputEntry; 0] = [];
+    let bad_ord: |ipkg|::ReviewTargetResult = |ie|::inspect_review_target_with_targets(
+        @mutable header,
+        @hdr_targets[..],
+        @bad_rev,
+        empty_rep_in,
+        @empty_pkgs[..],
+        @empty_edges[..],
+        @empty_steps[..],
+        @empty_acc_occ[..],
+        @empty_hist[..],
+        @empty_fresh[..],
+        @empty_stages[..],
+        @empty_reach[..],
+        @empty_settled[..],
+        @empty_sealed[..],
+        @pool[..],
+        @mutable bufs.out_buf[..]
+    );
+    assert_true(bad_ord.status == |ipkg|::INSPECT_ERR_TARGET_ORDER_MISMATCH);
+}

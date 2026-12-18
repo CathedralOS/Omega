@@ -64,6 +64,22 @@ public data RootSourceRequestSummary [copy] {
     source_context: [u8; 32];
 }
 
+public data PreparedInspectionHeader [copy] {
+    inspection_identity_token: u64;
+    details: bool;
+    offline: bool;
+    has_accepted_lock: bool;
+    before_build_digest: [u8; 32];
+    has_before_lock: bool;
+    before_lock_digest: [u8; 32];
+    target_count: u64;
+    completed_targets: u64;
+    complete: bool;
+    requires_decision: bool;
+    max_report_bytes: u64;
+    report_len: u64;
+}
+
 public data PreparedInspectionState [copy] {
     inspection_identity_token: u64;
     details: bool;
@@ -217,13 +233,13 @@ machine target_entry_eq(
 // 2. Target selection, canonical sorting, and lock membership (`select_targets`)
 // =========================================================================
 
-machine copy_targets_loop(
+machine copy_targets_slice_loop(
     src: @[TargetIdentityEntry],
-    dst: @mutable [TargetIdentityEntry; 16],
+    dst: @mutable [TargetIdentityEntry],
     count: u64,
     idx: u64
 )
-    requires count <= src.length, count <= INSPECT_MAX_TARGETS, idx <= count
+    requires count <= src.length, count <= dst.length, idx <= count
     terminates by count - idx
     reaches none
 {
@@ -231,23 +247,23 @@ machine copy_targets_loop(
         false -> {},
         true -> {
             dst[idx] = src[idx];
-            copy_targets_loop(src, dst, count, idx + 1u64)
+            copy_targets_slice_loop(src, dst, count, idx + 1u64)
         }
     }
 }
 
 // Returns: 0 = strictly ascending, 1 = duplicate adjacent, 2 = unsorted.
-machine check_target_order_loop(
+machine check_target_order_slice_loop(
     pool: @[u8],
-    targets: @[TargetIdentityEntry; 16],
+    targets: @[TargetIdentityEntry],
     count: u64,
     idx: u64
 ) -> u8
-    requires count <= INSPECT_MAX_TARGETS, idx <= count
+    requires count <= targets.length, idx <= count
     terminates by count - idx
     reaches none
 {
-    transition idx + 1u64 < count {
+    transition count > 0u64 && idx < count - 1u64 {
         false -> 0u8,
         true -> {
             let ord: i8 = cmp_span_bytes(pool, targets[idx].identity_span, targets[idx + 1u64].identity_span);
@@ -256,78 +272,144 @@ machine check_target_order_loop(
                 false ->
                     match ord > 0i8 {
                         true -> 2u8,
-                        false -> check_target_order_loop(pool, targets, count, idx + 1u64)
+                        false -> check_target_order_slice_loop(pool, targets, count, idx + 1u64)
                     }
             }
         }
     }
 }
 
-machine insert_target_sorted_loop(
+machine target_entry_lt(
     pool: @[u8],
-    targets: @mutable [TargetIdentityEntry; 16],
-    key: TargetIdentityEntry,
-    pos: u64
-)
-    requires pos < INSPECT_MAX_TARGETS
-    terminates by pos
+    a: TargetIdentityEntry,
+    b: TargetIdentityEntry
+) -> bool
     reaches none
 {
-    transition pos > 0u64 {
+    let ord: i8 = cmp_span_bytes(pool, a.identity_span, b.identity_span);
+    ord < 0i8 || (ord == 0i8 && a.target_id < b.target_id)
+}
+
+machine sift_down_targets_slice(
+    pool: @[u8],
+    targets: @mutable [TargetIdentityEntry],
+    root: u64,
+    end: u64,
+    remaining: u64
+)
+    requires root < end && end <= 576460752303423487u64 && end <= targets.length
+    terminates by remaining
+    reaches none
+{
+    transition remaining == 0u64 {
+        true -> {},
         false -> {
-            targets[0u64] = key;
-        },
-        true -> {
-            let prev: TargetIdentityEntry = targets[pos - 1u64];
-            match cmp_span_bytes(pool, prev.identity_span, key.identity_span) > 0i8 {
+            let left: u64 = (root * 2u64) + 1u64;
+            transition left < end {
+                false -> {},
                 true -> {
-                    targets[pos] = prev;
-                    insert_target_sorted_loop(pool, targets, key, pos - 1u64)
-                },
-                false -> {
-                    targets[pos] = key;
+                    let right: u64 = left + 1u64;
+                    let best_left: u64 = match target_entry_lt(pool, targets[root], targets[left]) {
+                        true -> left,
+                        false -> root
+                    };
+                    let best: u64 = match right < end {
+                        true ->
+                            match target_entry_lt(pool, targets[best_left], targets[right]) {
+                                true -> right,
+                                false -> best_left
+                            },
+                        false -> best_left
+                    };
+                    transition best > root && best < end {
+                        true -> {
+                            let tmp: TargetIdentityEntry = targets[root];
+                            targets[root] = targets[best];
+                            targets[best] = tmp;
+                            sift_down_targets_slice(pool, targets, best, end, remaining - 1u64)
+                        },
+                        false -> {}
+                    }
                 }
             }
         }
     }
 }
 
-machine sort_targets_loop(
+machine build_heap_targets_slice(
     pool: @[u8],
-    targets: @mutable [TargetIdentityEntry; 16],
-    count: u64,
-    idx: u64
+    targets: @mutable [TargetIdentityEntry],
+    n: u64,
+    pos: u64
 )
-    requires count <= INSPECT_MAX_TARGETS, idx <= count
-    terminates by count - idx
+    requires n <= 576460752303423487u64 && n <= targets.length && pos <= n
+    terminates by pos
     reaches none
 {
-    transition idx < count {
-        false -> {},
+    transition pos > 0u64 {
         true -> {
-            let key: TargetIdentityEntry = targets[idx];
-            insert_target_sorted_loop(pool, targets, key, idx);
-            sort_targets_loop(pool, targets, count, idx + 1u64)
-        }
+            sift_down_targets_slice(pool, targets, pos - 1u64, n, n);
+            build_heap_targets_slice(pool, targets, n, pos - 1u64)
+        },
+        false -> {}
     }
 }
 
-machine has_adjacent_duplicate_loop(
+machine drain_heap_targets_slice(
     pool: @[u8],
-    targets: @[TargetIdentityEntry; 16],
+    targets: @mutable [TargetIdentityEntry],
+    end: u64
+)
+    requires end <= 576460752303423487u64 && end <= targets.length
+    terminates by end
+    reaches none
+{
+    transition end > 1u64 {
+        true -> {
+            let last: u64 = end - 1u64;
+            let tmp: TargetIdentityEntry = targets[0u64];
+            targets[0u64] = targets[last];
+            targets[last] = tmp;
+            sift_down_targets_slice(pool, targets, 0u64, last, last);
+            drain_heap_targets_slice(pool, targets, last)
+        },
+        false -> {}
+    }
+}
+
+machine sort_targets_slice(
+    pool: @[u8],
+    targets: @mutable [TargetIdentityEntry],
+    count: u64
+)
+    requires count <= 576460752303423487u64 && count <= targets.length
+    reaches none
+{
+    transition count > 1u64 {
+        true -> {
+            build_heap_targets_slice(pool, targets, count, count / 2u64);
+            drain_heap_targets_slice(pool, targets, count)
+        },
+        false -> {}
+    }
+}
+
+machine has_adjacent_duplicate_slice_loop(
+    pool: @[u8],
+    targets: @[TargetIdentityEntry],
     count: u64,
     idx: u64
 ) -> bool
-    requires count <= INSPECT_MAX_TARGETS, idx <= count
+    requires count <= targets.length, idx <= count
     terminates by count - idx
     reaches none
 {
-    transition idx + 1u64 < count {
+    transition count > 0u64 && idx < count - 1u64 {
         false -> false,
         true ->
             match cmp_span_bytes(pool, targets[idx].identity_span, targets[idx + 1u64].identity_span) == 0i8 || targets[idx].target_id == targets[idx + 1u64].target_id {
                 true -> true,
-                false -> has_adjacent_duplicate_loop(pool, targets, count, idx + 1u64)
+                false -> has_adjacent_duplicate_slice_loop(pool, targets, count, idx + 1u64)
             }
     }
 }
@@ -352,55 +434,99 @@ machine accepted_contains_target_loop(
     }
 }
 
-machine verify_targets_in_lock_loop(
+machine accepted_contains_target_bsearch(
     pool: @[u8],
-    targets: @[TargetIdentityEntry; 16],
+    accepted: @[TargetIdentityEntry],
+    needle: TargetIdentityEntry,
+    lo: u64,
+    hi: u64,
+    remaining: u64
+) -> bool
+    requires lo <= hi && hi <= accepted.length
+    terminates by remaining
+    reaches none
+{
+    transition remaining == 0u64 || lo >= hi {
+        true -> false,
+        false -> {
+            let span: u64 = hi - lo;
+            let half: u64 = span / 2u64;
+            transition half < span {
+                false -> false,
+                true -> {
+                    let mid: u64 = lo + half;
+                    let ord: i8 = cmp_span_bytes(pool, accepted[mid].identity_span, needle.identity_span);
+                    match ord == 0i8 {
+                        true -> target_entry_eq(pool, accepted[mid], needle),
+                        false ->
+                            match ord < 0i8 {
+                                true -> accepted_contains_target_bsearch(pool, accepted, needle, mid + 1u64, hi, remaining - 1u64),
+                                false -> accepted_contains_target_bsearch(pool, accepted, needle, lo, mid, remaining - 1u64)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine verify_targets_in_lock_slice_loop(
+    pool: @[u8],
+    targets: @[TargetIdentityEntry],
     count: u64,
     accepted: @[TargetIdentityEntry],
+    accepted_sorted: bool,
     idx: u64
 ) -> SelectTargetsResult
-    requires count <= INSPECT_MAX_TARGETS, idx <= count
+    requires count <= targets.length, idx <= count
+    ensures result.count <= count
     terminates by count - idx
     reaches none
 {
     transition idx < count {
         false -> SelectTargetsResult { status: INSPECT_OK, count: count, offending_target_id: 0u32 },
-        true ->
-            match accepted_contains_target_loop(pool, accepted, targets[idx], 0u64) {
-                true -> verify_targets_in_lock_loop(pool, targets, count, accepted, idx + 1u64),
+        true -> {
+            let found: bool = match accepted_sorted {
+                true -> accepted_contains_target_bsearch(pool, accepted, targets[idx], 0u64, accepted.length, 65u64),
+                false -> accepted_contains_target_loop(pool, accepted, targets[idx], 0u64)
+            };
+            match found {
+                true -> verify_targets_in_lock_slice_loop(pool, targets, count, accepted, accepted_sorted, idx + 1u64),
                 false -> SelectTargetsResult {
                         status: INSPECT_ERR_TARGET_NOT_IN_LOCK,
                         count: 0u64,
                         offending_target_id: targets[idx].target_id
                     }
             }
+        }
     }
 }
 
-// 1:1 port of `inspect_packages.rs::select_targets`.
-public machine select_inspection_targets(
+// 1:1 port of `inspect_packages.rs::select_targets` over arbitrary target slices.
+public machine select_inspection_targets_into(
     requested: @[TargetIdentityEntry],
     has_accepted_lock: bool,
     accepted_targets: @[TargetIdentityEntry],
     has_host_target: bool,
     host_target: TargetIdentityEntry,
     pool: @[u8],
-    out_targets: @mutable [TargetIdentityEntry; 16]
+    out_targets: @mutable [TargetIdentityEntry]
 ) -> SelectTargetsResult
+    ensures result.count <= out_targets.length
     reaches none
 {
     match requested.length == 0u64 {
         true ->
             match has_accepted_lock {
                 true ->
-                    match accepted_targets.length <= INSPECT_MAX_TARGETS {
+                    match accepted_targets.length <= out_targets.length {
                         false -> SelectTargetsResult {
                                 status: INSPECT_ERR_CAPACITY,
                                 count: 0u64,
                                 offending_target_id: 0u32
                             },
                         true -> {
-                            copy_targets_loop(accepted_targets, out_targets, accepted_targets.length, 0u64);
+                            copy_targets_slice_loop(accepted_targets, out_targets, accepted_targets.length, 0u64);
                             SelectTargetsResult {
                                 status: INSPECT_OK,
                                 count: accepted_targets.length,
@@ -410,10 +536,18 @@ public machine select_inspection_targets(
                     },
                 false ->
                     match has_host_target {
-                        true -> {
-                            out_targets[0u64] = host_target;
-                            SelectTargetsResult { status: INSPECT_OK, count: 1u64, offending_target_id: 0u32 }
-                        },
+                        true ->
+                            match out_targets.length >= 1u64 {
+                                false -> SelectTargetsResult {
+                                        status: INSPECT_ERR_CAPACITY,
+                                        count: 0u64,
+                                        offending_target_id: 0u32
+                                    },
+                                true -> {
+                                    out_targets[0u64] = host_target;
+                                    SelectTargetsResult { status: INSPECT_OK, count: 1u64, offending_target_id: 0u32 }
+                                }
+                            },
                         false -> SelectTargetsResult {
                                 status: INSPECT_ERR_NO_HOST_PROFILE,
                                 count: 0u64,
@@ -422,7 +556,7 @@ public machine select_inspection_targets(
                     }
             },
         false ->
-            match requested.length <= INSPECT_MAX_TARGETS {
+            match requested.length <= out_targets.length && requested.length <= 576460752303423487u64 {
                 false -> SelectTargetsResult {
                         status: INSPECT_ERR_CAPACITY,
                         count: 0u64,
@@ -430,9 +564,9 @@ public machine select_inspection_targets(
                     },
                 true -> {
                     let count: u64 = requested.length;
-                    copy_targets_loop(requested, out_targets, count, 0u64);
+                    copy_targets_slice_loop(requested, out_targets, count, 0u64);
                     let ord_state: u8 = match count > 1u64 {
-                        true -> check_target_order_loop(pool, out_targets, count, 0u64),
+                        true -> check_target_order_slice_loop(pool, @out_targets[..], count, 0u64),
                         false -> 0u8
                     };
                     match ord_state == 1u8 {
@@ -444,12 +578,12 @@ public machine select_inspection_targets(
                         false -> {
                             match ord_state == 2u8 {
                                 true -> {
-                                    sort_targets_loop(pool, out_targets, count, 1u64);
+                                    sort_targets_slice(pool, out_targets, count);
                                 },
                                 false -> {}
                             };
                             let has_dup: bool = match ord_state == 2u8 {
-                                true -> has_adjacent_duplicate_loop(pool, out_targets, count, 0u64),
+                                true -> has_adjacent_duplicate_slice_loop(pool, @out_targets[..], count, 0u64),
                                 false -> false
                             };
                             match has_dup {
@@ -460,7 +594,15 @@ public machine select_inspection_targets(
                                     },
                                 false ->
                                     match has_accepted_lock {
-                                        true -> verify_targets_in_lock_loop(pool, out_targets, count, accepted_targets, 0u64),
+                                        true -> {
+                                            let acc_sorted: bool = accepted_targets.length <= 1u64 || check_target_order_slice_loop(
+                                                pool,
+                                                accepted_targets,
+                                                accepted_targets.length,
+                                                0u64
+                                            ) == 0u8;
+                                            verify_targets_in_lock_slice_loop(pool, @out_targets[..], count, accepted_targets, acc_sorted, 0u64)
+                                        },
                                         false -> SelectTargetsResult { status: INSPECT_OK, count: count, offending_target_id: 0u32 }
                                     }
                             }
@@ -469,6 +611,21 @@ public machine select_inspection_targets(
                 }
             }
     }
+}
+
+// 1:1 port of `inspect_packages.rs::select_targets` (legacy fixed-16 wrapper).
+public machine select_inspection_targets(
+    requested: @[TargetIdentityEntry],
+    has_accepted_lock: bool,
+    accepted_targets: @[TargetIdentityEntry],
+    has_host_target: bool,
+    host_target: TargetIdentityEntry,
+    pool: @[u8],
+    out_targets: @mutable [TargetIdentityEntry; 16]
+) -> SelectTargetsResult
+    reaches none
+{
+    select_inspection_targets_into(requested, has_accepted_lock, accepted_targets, has_host_target, host_target, pool, @mutable out_targets[..])
 }
 
 // =========================================================================
@@ -574,7 +731,125 @@ machine copy_digest32_loop(
     }
 }
 
-// 1:1 port of `PackageInspectionTransaction::prepare`.
+// 1:1 port of `PackageInspectionTransaction::prepare` over caller-sized target slices.
+public machine begin_prepared_inspection_with_targets(
+    inspection_identity_token: u64,
+    details: bool,
+    offline: bool,
+    before_build_digest: @[u8; 32],
+    has_before_lock: bool,
+    before_lock_digest: @[u8; 32],
+    requested: @[TargetIdentityEntry],
+    has_accepted_lock: bool,
+    accepted_targets: @[TargetIdentityEntry],
+    has_accepted_root_source: bool,
+    accepted_root_req: @RootSourceRequestSummary,
+    project_root: |ren|::TextSpan,
+    expected_context: @[u8; 32],
+    has_host_target: bool,
+    host_target: TargetIdentityEntry,
+    max_report_bytes: u64,
+    pool: @[u8],
+    targets_out: @mutable [TargetIdentityEntry],
+    header: @mutable PreparedInspectionHeader
+) -> BeginInspectionResult
+    reaches none
+{
+    let sel: SelectTargetsResult = select_inspection_targets_into(
+        requested,
+        has_accepted_lock,
+        accepted_targets,
+        has_host_target,
+        host_target,
+        pool,
+        targets_out
+    );
+    match sel.status != INSPECT_OK {
+        true -> BeginInspectionResult {
+                status: sel.status,
+                offending_target_id: sel.offending_target_id,
+                target_count: 0u64
+            },
+        false -> {
+            let pin_st: u8 = validate_accepted_root_pins(pool, has_accepted_lock && has_accepted_root_source, accepted_root_req, project_root, expected_context);
+            match pin_st != INSPECT_OK {
+                true -> BeginInspectionResult {
+                        status: pin_st,
+                        offending_target_id: 0u32,
+                        target_count: 0u64
+                    },
+                false -> {
+                    header.inspection_identity_token = inspection_identity_token;
+                    header.details = details;
+                    header.offline = offline;
+                    header.has_accepted_lock = has_accepted_lock;
+                    copy_digest32_loop(before_build_digest, @mutable header.before_build_digest, 0u64);
+                    header.has_before_lock = has_before_lock;
+                    copy_digest32_loop(before_lock_digest, @mutable header.before_lock_digest, 0u64);
+                    header.target_count = sel.count;
+                    header.completed_targets = 0u64;
+                    header.complete = true;
+                    header.requires_decision = false;
+                    header.max_report_bytes = match max_report_bytes <= INSPECT_MAXIMUM_REPORT_BYTES {
+                        true -> max_report_bytes,
+                        false -> INSPECT_MAXIMUM_REPORT_BYTES
+                    };
+                    header.report_len = 0u64;
+                    BeginInspectionResult {
+                        status: INSPECT_OK,
+                        offending_target_id: 0u32,
+                        target_count: sel.count
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine header_from_state(
+    state: @PreparedInspectionState
+) -> PreparedInspectionHeader
+    reaches none
+{
+    PreparedInspectionHeader {
+        inspection_identity_token: state.inspection_identity_token,
+        details: state.details,
+        offline: state.offline,
+        has_accepted_lock: state.has_accepted_lock,
+        before_build_digest: state.before_build_digest,
+        has_before_lock: state.has_before_lock,
+        before_lock_digest: state.before_lock_digest,
+        target_count: state.target_count,
+        completed_targets: state.completed_targets,
+        complete: state.complete,
+        requires_decision: state.requires_decision,
+        max_report_bytes: state.max_report_bytes,
+        report_len: state.report_len
+    }
+}
+
+machine write_header_to_state(
+    header: @PreparedInspectionHeader,
+    state: @mutable PreparedInspectionState
+)
+    reaches none
+{
+    state.inspection_identity_token = header.inspection_identity_token;
+    state.details = header.details;
+    state.offline = header.offline;
+    state.has_accepted_lock = header.has_accepted_lock;
+    state.before_build_digest = header.before_build_digest;
+    state.has_before_lock = header.has_before_lock;
+    state.before_lock_digest = header.before_lock_digest;
+    state.target_count = header.target_count;
+    state.completed_targets = header.completed_targets;
+    state.complete = header.complete;
+    state.requires_decision = header.requires_decision;
+    state.max_report_bytes = header.max_report_bytes;
+    state.report_len = header.report_len;
+}
+
+// 1:1 port of `PackageInspectionTransaction::prepare` (legacy fixed-16 wrapper).
 public machine begin_prepared_inspection(
     inspection_identity_token: u64,
     details: bool,
@@ -597,63 +872,37 @@ public machine begin_prepared_inspection(
 ) -> BeginInspectionResult
     reaches none
 {
-    let sel: SelectTargetsResult = select_inspection_targets(
+    mutable header: PreparedInspectionHeader = header_from_state(state);
+    let res: BeginInspectionResult = begin_prepared_inspection_with_targets(
+        inspection_identity_token,
+        details,
+        offline,
+        before_build_digest,
+        has_before_lock,
+        before_lock_digest,
         requested,
         has_accepted_lock,
         accepted_targets,
+        has_accepted_root_source,
+        accepted_root_req,
+        project_root,
+        expected_context,
         has_host_target,
         host_target,
+        max_report_bytes,
         pool,
-        @mutable state.targets
+        @mutable state.targets[..],
+        @mutable header
     );
-    match sel.status != INSPECT_OK {
-        true -> BeginInspectionResult {
-                status: sel.status,
-                offending_target_id: sel.offending_target_id,
-                target_count: 0u64
-            },
-        false -> {
-            let pin_st: u8 = validate_accepted_root_pins(pool, has_accepted_lock && has_accepted_root_source, accepted_root_req, project_root, expected_context);
-            match pin_st != INSPECT_OK {
-                true -> BeginInspectionResult {
-                        status: pin_st,
-                        offending_target_id: 0u32,
-                        target_count: 0u64
-                    },
-                false -> {
-                    state.inspection_identity_token = inspection_identity_token;
-                    state.details = details;
-                    state.offline = offline;
-                    state.has_accepted_lock = has_accepted_lock;
-                    copy_digest32_loop(before_build_digest, @mutable state.before_build_digest, 0u64);
-                    state.has_before_lock = has_before_lock;
-                    copy_digest32_loop(before_lock_digest, @mutable state.before_lock_digest, 0u64);
-                    state.target_count = sel.count;
-                    state.completed_targets = 0u64;
-                    state.complete = true;
-                    state.requires_decision = false;
-                    state.max_report_bytes = match max_report_bytes <= INSPECT_MAXIMUM_REPORT_BYTES {
-                        true -> max_report_bytes,
-                        false -> INSPECT_MAXIMUM_REPORT_BYTES
-                    };
-                    state.report_len = 0u64;
-                    BeginInspectionResult {
-                        status: INSPECT_OK,
-                        offending_target_id: 0u32,
-                        target_count: sel.count
-                    }
-                }
-            }
-        }
-    }
+    write_header_to_state(@header, state);
+    res
 }
 
-// 1:1 port of `PreparedPackageInspection::review_target` + `sources.rs::review`.
-// Enforces next-admitted-target order, inspection-identity token match, mutable-local-graph
-// drift degradation against the accepted lock, decision/completeness accumulation, and
-// cumulative bounded report section rendering via `render_package_inspection_report`.
-public machine review_inspection_target(
-    state: @mutable PreparedInspectionState,
+// 1:1 port of `PreparedPackageInspection::review_target` + `sources.rs::review`
+// over arbitrary caller-owned target slices.
+public machine review_inspection_target_with_targets(
+    header: @mutable PreparedInspectionHeader,
+    targets: @[TargetIdentityEntry],
     review_in: @TargetSourcesReviewInput,
     report_input: |prr|::PackageInspectionReportInput,
     packages: @[|prr|::GraphPackageNode],
@@ -671,35 +920,35 @@ public machine review_inspection_target(
 ) -> ReviewTargetResult
     reaches none
 {
-    let next_idx: u64 = state.completed_targets;
-    match next_idx < state.target_count && next_idx < INSPECT_MAX_TARGETS {
+    let next_idx: u64 = header.completed_targets;
+    match next_idx < header.target_count && next_idx < targets.length {
         false ->
             ReviewTargetResult {
                 status: INSPECT_ERR_TARGET_ORDER_MISMATCH,
                 render_status: 0u8,
                 section_bytes: 0u64,
-                total_report_bytes: state.report_len,
+                total_report_bytes: header.report_len,
                 degraded_by_graph_drift: false
             },
         true -> {
-            let expected_target: TargetIdentityEntry = state.targets[next_idx];
+            let expected_target: TargetIdentityEntry = targets[next_idx];
             match target_entry_eq(pool, expected_target, review_in.target) {
                 false ->
                     ReviewTargetResult {
                         status: INSPECT_ERR_TARGET_ORDER_MISMATCH,
                         render_status: 0u8,
                         section_bytes: 0u64,
-                        total_report_bytes: state.report_len,
+                        total_report_bytes: header.report_len,
                         degraded_by_graph_drift: false
                     },
                 true ->
-                    match review_in.sources_available && review_in.sources_identity_token != state.inspection_identity_token {
+                    match review_in.sources_available && review_in.sources_identity_token != header.inspection_identity_token {
                         true ->
                             ReviewTargetResult {
                                 status: INSPECT_ERR_FOREIGN_INSPECTION_SOURCES,
                                 render_status: 0u8,
                                 section_bytes: 0u64,
-                                total_report_bytes: state.report_len,
+                                total_report_bytes: header.report_len,
                                 degraded_by_graph_drift: false
                             },
                         false -> {
@@ -719,11 +968,11 @@ public machine review_inspection_target(
                                 fresh_graph: report_input.fresh_graph,
                                 has_unavailable: !fresh_ok && review_in.has_explicit_unavailable_reason,
                                 unavailable_reason: review_in.unavailable_reason_span,
-                                verbose: state.details
+                                verbose: header.details
                             };
                             let buf_cap: u64 = report_buf.length;
-                            let cur_len: u64 = state.report_len;
-                            match cur_len <= buf_cap && cur_len <= state.max_report_bytes {
+                            let cur_len: u64 = header.report_len;
+                            match cur_len <= buf_cap && cur_len <= header.max_report_bytes {
                                 false ->
                                     ReviewTargetResult {
                                         status: INSPECT_ERR_REPORT_RENDER,
@@ -733,7 +982,7 @@ public machine review_inspection_target(
                                         degraded_by_graph_drift: graph_drift
                                     },
                                 true -> {
-                                    let rem_budget: u64 = state.max_report_bytes - cur_len;
+                                    let rem_budget: u64 = header.max_report_bytes - cur_len;
                                     let dst_slice: @mutable [u8] = @mutable report_buf[cur_len..buf_cap];
                                     let render_res: |prr|::PackageInspectionReportResult = |prr|::render_package_inspection_report(
                                         mut_report_in,
@@ -772,14 +1021,14 @@ public machine review_inspection_target(
                                                     },
                                                 true -> {
                                                     let next_len: u64 = cur_len + render_res.written_bytes;
-                                                    state.report_len = next_len;
-                                                    state.completed_targets = next_idx + 1u64;
+                                                    header.report_len = next_len;
+                                                    header.completed_targets = next_idx + 1u64;
                                                     match fresh_ok {
                                                         true -> {
-                                                            state.requires_decision = state.requires_decision || review_in.target_requires_decision;
+                                                            header.requires_decision = header.requires_decision || review_in.target_requires_decision;
                                                         },
                                                         false -> {
-                                                            state.complete = false;
+                                                            header.complete = false;
                                                         }
                                                     };
                                                     ReviewTargetResult {
@@ -802,9 +1051,96 @@ public machine review_inspection_target(
     }
 }
 
-// 1:1 port of `PreparedPackageInspection::finish`.
-// Verifies findings were recorded for every admitted target and that neither `build.omg`
-// nor `omega.lock` changed while inspection ran.
+// 1:1 port of `PreparedPackageInspection::review_target` + `sources.rs::review` (legacy fixed-16 wrapper).
+public machine review_inspection_target(
+    state: @mutable PreparedInspectionState,
+    review_in: @TargetSourcesReviewInput,
+    report_input: |prr|::PackageInspectionReportInput,
+    packages: @[|prr|::GraphPackageNode],
+    edges: @[|prr|::GraphEdgeRow],
+    path_steps: @[|prr|::InspectionPathStep],
+    accepted_occurrences: @[|prr|::AcceptedOccurrenceRow],
+    historical_rows: @[|prr|::AcceptedHistoricalRow],
+    fresh_reviews: @[|prr|::FreshReviewOccurrenceRow],
+    stages: @[|prr|::PreparationStageRow],
+    reach_entries: @[|prr|::PreparationReachEntry],
+    settled_paths: @[|ren|::TextSpan],
+    sealed_entries: @[|prep|::SealedOutputEntry],
+    pool: @[u8],
+    report_buf: @mutable [u8]
+) -> ReviewTargetResult
+    reaches none
+{
+    mutable header: PreparedInspectionHeader = header_from_state(state);
+    let res: ReviewTargetResult = review_inspection_target_with_targets(
+        @mutable header,
+        @state.targets[..],
+        review_in,
+        report_input,
+        packages,
+        edges,
+        path_steps,
+        accepted_occurrences,
+        historical_rows,
+        fresh_reviews,
+        stages,
+        reach_entries,
+        settled_paths,
+        sealed_entries,
+        pool,
+        report_buf
+    );
+    write_header_to_state(@header, state);
+    res
+}
+
+// 1:1 port of `PreparedPackageInspection::finish` over `PreparedInspectionHeader`.
+public machine finish_package_inspection_header(
+    header: @PreparedInspectionHeader,
+    after_build_digest: @[u8; 32],
+    has_after_lock: bool,
+    after_lock_digest: @[u8; 32]
+) -> PackageInspectionOutcome
+    reaches none
+{
+    match header.completed_targets != header.target_count {
+        true ->
+            PackageInspectionOutcome {
+                status: INSPECT_ERR_INCOMPLETE_TARGETS,
+                complete: header.complete,
+                requires_decision: header.requires_decision,
+                completed_targets: header.completed_targets,
+                report_len: header.report_len
+            },
+        false -> {
+            let build_same: bool = |pchange|::digest32_eq(@after_build_digest[0u64..32u64], @header.before_build_digest[0u64..32u64]);
+            let lock_same: bool = has_after_lock == header.has_before_lock && (!has_after_lock || |pchange|::digest32_eq(
+                @after_lock_digest[0u64..32u64],
+                @header.before_lock_digest[0u64..32u64]
+            ));
+            match build_same && lock_same {
+                false ->
+                    PackageInspectionOutcome {
+                        status: INSPECT_ERR_PROJECT_FILES_CHANGED,
+                        complete: header.complete,
+                        requires_decision: header.requires_decision,
+                        completed_targets: header.completed_targets,
+                        report_len: header.report_len
+                    },
+                true ->
+                    PackageInspectionOutcome {
+                        status: INSPECT_OK,
+                        complete: header.complete,
+                        requires_decision: header.requires_decision,
+                        completed_targets: header.completed_targets,
+                        report_len: header.report_len
+                    }
+            }
+        }
+    }
+}
+
+// 1:1 port of `PreparedPackageInspection::finish` (legacy fixed-16 wrapper).
 public machine finish_package_inspection(
     state: @PreparedInspectionState,
     after_build_digest: @[u8; 32],
@@ -813,39 +1149,6 @@ public machine finish_package_inspection(
 ) -> PackageInspectionOutcome
     reaches none
 {
-    match state.completed_targets != state.target_count {
-        true ->
-            PackageInspectionOutcome {
-                status: INSPECT_ERR_INCOMPLETE_TARGETS,
-                complete: state.complete,
-                requires_decision: state.requires_decision,
-                completed_targets: state.completed_targets,
-                report_len: state.report_len
-            },
-        false -> {
-            let build_same: bool = |pchange|::digest32_eq(@after_build_digest[0u64..32u64], @state.before_build_digest[0u64..32u64]);
-            let lock_same: bool = has_after_lock == state.has_before_lock && (!has_after_lock || |pchange|::digest32_eq(
-                @after_lock_digest[0u64..32u64],
-                @state.before_lock_digest[0u64..32u64]
-            ));
-            match build_same && lock_same {
-                false ->
-                    PackageInspectionOutcome {
-                        status: INSPECT_ERR_PROJECT_FILES_CHANGED,
-                        complete: state.complete,
-                        requires_decision: state.requires_decision,
-                        completed_targets: state.completed_targets,
-                        report_len: state.report_len
-                    },
-                true ->
-                    PackageInspectionOutcome {
-                        status: INSPECT_OK,
-                        complete: state.complete,
-                        requires_decision: state.requires_decision,
-                        completed_targets: state.completed_targets,
-                        report_len: state.report_len
-                    }
-            }
-        }
-    }
+    let header: PreparedInspectionHeader = header_from_state(state);
+    finish_package_inspection_header(@header, after_build_digest, has_after_lock, after_lock_digest)
 }
