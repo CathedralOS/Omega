@@ -1,8 +1,9 @@
 // Unified public facade for the `backend_isa_riscv64` package wiring
-// `encoding.omg` and `binding.omg`.
+// `encoding.omg`, `binding.omg`, and `program.omg`.
 
 use encoding.omg as enc;
 use binding.omg as bnd;
+use program.omg as prog;
 
 public machine riscv64_binary_word(
     operator: u8,
@@ -98,4 +99,52 @@ public machine riscv64_bind_enter_leave_into(
     ensures result <= out.length
 {
     |bnd|::rv_bind_enter_leave_into(out, count, entering, frame_size, saved_int, saved_float)
+}
+
+public machine riscv64_optimize_fallthrough_jumps(
+    machine_id: i64,
+    prologue_len: u64,
+    blocks: @mutable [|prog|::RvBlockSpan],
+    block_count: u64,
+    code: @[|bnd|::RvSelectedInst]
+) -> |prog|::RvProgramOptimizeResult
+    requires block_count <=
+    blocks.length
+{
+    |prog|::rv_optimize_fallthrough_jumps(machine_id, prologue_len, blocks, block_count, code)
+}
+
+public machine riscv64_carrier_bounds(
+    carrier: u8
+) -> |prog|::RvCarrierBounds {
+    |prog|::rv_carrier_bounds(carrier)
+}
+
+public machine riscv64_select_normalize_into(
+    out: @mutable [|bnd|::RvSelectedInst],
+    count: u64,
+    dest: |bnd|::RvRegSpec,
+    src: |bnd|::RvRegSpec,
+    bits: u8,
+    is_signed: bool
+) -> u64
+    requires count <= out.length
+    ensures result <= out.length
+{
+    |prog|::rv_select_normalize_into(out, count, dest, src, bits, is_signed)
+}
+
+public machine riscv64_select_float_compare_into(
+    out: @mutable [|bnd|::RvSelectedInst],
+    count: u64,
+    dest: |bnd|::RvRegSpec,
+    precision: u8,
+    cmp_op: u8,
+    left: |bnd|::RvRegSpec,
+    right: |bnd|::RvRegSpec
+) -> u64
+    requires count <= out.length
+    ensures result <= out.length
+{
+    |prog|::rv_select_float_compare_into(out, count, dest, precision, cmp_op, left, right)
 }
