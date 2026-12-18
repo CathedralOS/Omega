@@ -439,6 +439,10 @@ name = "checked_assembly_machine"
 path = "tests/native/checked_assembly_machine.rs"
 
 [[test]]
+name = "torture_asm_traps"
+path = "tests/native/torture_asm_traps.rs"
+
+[[test]]
 name = "established_foreign_view"
 path = "tests/native/foreign_calls/established_foreign_view.rs"
 
