@@ -17,30 +17,6 @@ use {psi_wire_structural_result_wire}/structural_result_wire.omg as results;
 use {psi_wire_structural_field_wire}/structural_field_wire.omg as fields;
 use {psi_wire_structural_type_wire}/structural_type_wire.omg as types;
 
-// Primitive places need no record layouts. Scalar arrays still name
-// the leading primitive declaration and carry a literal extent.
-machine scalar_storage_inventory(
-    bytes: @[u8],
-    rows: @[|catalog|::StructuralRow],
-    index: u64
-) -> bool
-    requires index <= rows.length
-    terminates by rows.length - index
-{
-    transition {
-        index == rows.length -> true,
-        rows[index].header.shape.shape_tag == |types|::TAG_PRIMITIVE_SCALAR -> {
-            transition scalar_type(bytes, @rows[index], false).tag != 0 {
-                true -> scalar_storage_inventory(bytes, rows, index + 1),
-                false -> false
-            }
-        },
-        index == 0 -> false,
-        !array_extent(bytes, @rows[index], rows[0].header.type_id, false).ok -> false,
-        _ -> scalar_storage_inventory(bytes, rows, index + 1)
-    }
-}
-
 machine plain_storage(
     row: @|catalog|::StructuralRow,
     tag: u8,
@@ -99,13 +75,12 @@ data ArrayExtent [copy] {
 machine array_extent(
     bytes: @[u8],
     row: @|catalog|::StructuralRow,
-    element_type: u64,
     anonymous: bool
 ) -> ArrayExtent {
     let invalid: ArrayExtent = ArrayExtent { .. };
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: row.header.shape.offset };
     transition {
-        !plain_storage(row, |types|::TAG_FIXED_ARRAY, anonymous) || row.target_type != element_type || row.payload_end > bytes.length || reader.offset >= row.payload_end ->
+        !plain_storage(row, |types|::TAG_FIXED_ARRAY, anonymous) || row.target_type == 0 || row.payload_end > bytes.length || reader.offset >= row.payload_end ->
             invalid,
         _ -> {
             let input: @[u8] = @bytes[..row.payload_end];
@@ -113,7 +88,7 @@ machine array_extent(
             let tag: |wire|::ReadU8Result = |wire|::read_u8(@mutable reader, input);
             let length: |wire|::ReadU64Result = |wire|::read_u64(@mutable reader, input);
             transition {
-                element.status != |codec|::CODEC_OK || element.value != element_type || tag.status != |codec|::CODEC_OK || tag.value != |types|::EXTENT_LITERAL ->
+                element.status != |codec|::CODEC_OK || element.value != row.target_type || tag.status != |codec|::CODEC_OK || tag.value != |types|::EXTENT_LITERAL ->
                     invalid,
                 // Native storage projection uses u32 byte geometry.
                 length.status != |codec|::CODEC_OK || reader.offset != row.payload_end || length.value > 4294967295u64 / 8u64 -> invalid,
@@ -148,8 +123,6 @@ machine inventory_rows(
     terminates by records.length - index
 {
     transition {
-        !selected && layouts.length == 0 && records.length > 0 && records[0].header.shape.shape_tag != |types|::TAG_SUM ->
-            scalar_storage_inventory(bytes, records, 0),
         !selected && index < records.length && records[index].header.shape.shape_tag == |types|::TAG_SUM -> {
             transition plain_sum(@records[index]) {
                 false -> false,
@@ -167,12 +140,16 @@ machine inventory_rows(
         },
         !selected && records[index].header.shape.shape_tag == |types|::TAG_FIXED_ARRAY -> {
             let row: |catalog|::StructuralRow = records[index];
-            let element: u64 = record_index(records, row.target_type, false);
-            let primitive: bool = index > 0 && row.target_type == records[0].header.type_id && scalar_type(bytes, @records[0], false).tag != 0;
-            let extent: ArrayExtent = array_extent(bytes, @row, row.target_type, row.header.declaration_identity == 0);
-            transition (element < index || primitive) && extent.ok && extent.length != 0 {
-                true -> inventory_rows(bytes, records, layouts, selected, layout_index, index + 1),
-                false -> false
+            let element: u64 = storage_index(records, row.target_type, 0);
+            let extent: ArrayExtent = array_extent(bytes, @row, row.header.declaration_identity == 0);
+            // Earlier rows have already passed their own layout checks.
+            // Empty scalar arrays have a type even without a readable index.
+            transition {
+                !extent.ok || element >= index -> false,
+                records[element].header.shape.shape_tag == |types|::TAG_PRIMITIVE_SCALAR ->
+                    inventory_rows(bytes, records, layouts, selected, layout_index, index + 1),
+                extent.length == 0 || record_index(records, row.target_type, false) != element -> false,
+                _ -> inventory_rows(bytes, records, layouts, selected, layout_index, index + 1)
             }
         },
         layout_index >= layouts.length -> false,
@@ -672,7 +649,7 @@ machine read_storage(
         records[index].header.shape.shape_tag == |types|::TAG_FIXED_ARRAY -> {
             let element: u64 = records[index].target_type;
             let anonymous: bool = records[index].header.declaration_identity == 0;
-            let extent: ArrayExtent = array_extent(bytes, @records[index], element, anonymous);
+            let extent: ArrayExtent = array_extent(bytes, @records[index], anonymous);
             place.extent = extent.length;
             let target: u64 = record_index(records, element, false);
             transition {
@@ -689,11 +666,8 @@ machine read_storage(
                     )
                 },
                 _ -> {
-                    place.element = match anonymous {
-                        true -> inline_scalar(bytes, records, element, 0),
-                        false -> scalar_type(bytes, @records[0], false)
-                    };
-                    (anonymous || element == records[0].header.type_id) && place.element.tag != 0
+                    place.element = scalar_carrier(bytes, records, element, anonymous);
+                    place.element.tag != 0
                 }
             }
         },
@@ -871,13 +845,9 @@ machine reserve_array_field(
         _ -> {
             let row: |catalog|::StructuralRow = records[index];
             let anonymous: bool = row.header.declaration_identity == 0;
-            let extent: u64 = array_extent(bytes, @row, row.target_type, anonymous).length;
-            let scalar: |places|::ScalarTypeWire = match anonymous {
-                true -> inline_scalar(bytes, records, row.target_type, 0),
-                false -> scalar_type(bytes, @records[0], false)
-            };
+            let extent: u64 = array_extent(bytes, @row, anonymous).length;
+            let scalar: |places|::ScalarTypeWire = scalar_carrier(bytes, records, row.target_type, anonymous);
             transition {
-                !anonymous && row.target_type != records[0].header.type_id -> false,
                 extent == 0 || extent > locals.scalars.length - first || scalar.tag == 0 -> false,
                 _ -> {
                     reserve(locals, scalar, extent)
@@ -1039,7 +1009,7 @@ machine read_fields(
                             |fields|::FieldType::Structural { type_id } -> allow_arrays && reserve_array_field(bytes, records, locals, type_id, 0),
                             |fields|::FieldType::Scalar { value } -> {
                                 let carrier: |places|::ScalarTypeWire = match field.header.has_inline_carrier {
-                                    true -> inline_scalar(bytes, records, field.header.inline_carrier, 0),
+                                    true -> scalar_carrier(bytes, records, field.header.inline_carrier, true),
                                     false -> value
                                 };
                                 locals.scalars[first] = value;
@@ -1062,19 +1032,16 @@ machine read_fields(
 
 // A primitive read projects by field identity through its declared carrier.
 // An arbitrary same-width type or a different declaration cannot stand in.
-machine inline_scalar(
+machine scalar_carrier(
     bytes: @[u8],
     records: @[|catalog|::StructuralRow],
     carrier: u64,
-    index: u64
-) -> |places|::ScalarTypeWire
-    requires index <= records.length
-    terminates by records.length - index
-{
-    transition {
-        index == records.length -> |places|::ScalarTypeWire { .. },
-        records[index].header.type_id != carrier -> inline_scalar(bytes, records, carrier, index + 1),
-        _ -> scalar_type(bytes, @records[index], true)
+    anonymous: bool
+) -> |places|::ScalarTypeWire {
+    let index: u64 = storage_index(records, carrier, 0);
+    transition index < records.length {
+        true -> scalar_type(bytes, @records[index], anonymous),
+        false -> |places|::ScalarTypeWire { .. }
     }
 }
 
