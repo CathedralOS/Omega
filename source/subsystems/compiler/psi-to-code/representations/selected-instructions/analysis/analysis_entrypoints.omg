@@ -14,6 +14,162 @@ public machine sic_idset_clear(
     |cmp|::idset_clear(s);
 }
 
+public machine sic_idset_clear_slice(
+    words: @mutable [u64]
+) {
+    |cmp|::idset_clear_slice(words);
+}
+
+public machine sic_idset_insert_slice(
+    words: @mutable [u64],
+    raw_id: u32
+) -> bool {
+    |cmp|::idset_insert_slice(words, raw_id)
+}
+
+public machine sic_idset_contains_slice(
+    words: @[u64],
+    raw_id: u32
+) -> bool {
+    |cmp|::idset_contains_slice(words, raw_id)
+}
+
+public machine sic_renumber_clear_slice(
+    table: @mutable [u32],
+    len: u64
+)
+    requires len <= table.length
+{
+    |cmp|::renumber_clear_slice(table, len);
+}
+
+public machine sic_renumber_assign_slice(
+    table: @mutable [u32],
+    len: u64,
+    old_id: u32,
+    new_id: u32
+) -> bool
+    requires len <= table.length
+{
+    |cmp|::renumber_assign_slice(table, len, old_id, new_id)
+}
+
+public machine sic_renumber_get_slice(
+    table: @[u32],
+    len: u64,
+    old_id: u32
+) -> u32
+    requires len <= table.length
+{
+    |cmp|::renumber_get_slice(table, len, old_id)
+}
+
+public machine sic_prune_dead_metadata_into(
+    blocks: @[|cmp|::SelectedBlock],
+    block_count: u64,
+    insts: @[|cmp|::SelectedInst],
+    inst_count: u64,
+    operand_vregs: @mutable [u32],
+    operand_count: u64,
+    succs: @mutable [|cmp|::SuccBinding],
+    succ_count: u64,
+    slots: @mutable [|cmp|::LocalSlot],
+    slot_count: u64,
+    vregs: @mutable [|cmp|::VirtualRegister],
+    vreg_count: u64,
+    mem_access_has_slot: @[bool],
+    mem_access_slots: @[u32],
+    mem_access_count: u64,
+    live_blocks_words: @mutable [u64],
+    live_vregs_words: @mutable [u64],
+    live_slots_words: @mutable [u64],
+    extra_vregs: @mutable [u32],
+    vreg_renum: @mutable [u32]
+) -> |cmp|::PruneMetadataResult
+    requires block_count <=
+    blocks.length
+        && inst_count <= insts.length
+        && operand_count <= operand_vregs.length
+        && succ_count <= succs.length
+        && slot_count <= slots.length
+        && vreg_count <= vregs.length
+        && mem_access_count <= mem_access_has_slot.length
+        && mem_access_count <= mem_access_slots.length
+    ensures result.slot_count <= slot_count && result.vreg_count <= vreg_count
+{
+    |cmp|::prune_dead_metadata_into(
+        blocks,
+        block_count,
+        insts,
+        inst_count,
+        operand_vregs,
+        operand_count,
+        succs,
+        succ_count,
+        slots,
+        slot_count,
+        vregs,
+        vreg_count,
+        mem_access_has_slot,
+        mem_access_slots,
+        mem_access_count,
+        live_blocks_words,
+        live_vregs_words,
+        live_slots_words,
+        extra_vregs,
+        vreg_renum
+    )
+}
+
+public machine sic_renumber_function_into(
+    entry_block: u32,
+    blocks: @mutable [|cmp|::SelectedBlock],
+    block_count: u64,
+    insts: @mutable [|cmp|::SelectedInst],
+    inst_count: u64,
+    succs: @mutable [|cmp|::SuccBinding],
+    succ_count: u64,
+    vregs: @mutable [|cmp|::VirtualRegister],
+    vreg_count: u64,
+    call_insts: @mutable [u32],
+    call_inst_count: u64,
+    mem_access_insts: @mutable [u32],
+    mem_access_count: u64,
+    settlement_blocks: @mutable [u32],
+    settlement_count: u64,
+    block_renum: @mutable [u32],
+    inst_renum: @mutable [u32]
+) -> |cmp|::RenumberFunctionResult
+    requires block_count <=
+    blocks.length
+        && inst_count <= insts.length
+        && succ_count <= succs.length
+        && vreg_count <= vregs.length
+        && call_inst_count <= call_insts.length
+        && mem_access_count <= mem_access_insts.length
+        && settlement_count <= settlement_blocks.length
+{
+    |cmp|::renumber_function_into(
+        entry_block,
+        blocks,
+        block_count,
+        insts,
+        inst_count,
+        succs,
+        succ_count,
+        vregs,
+        vreg_count,
+        call_insts,
+        call_inst_count,
+        mem_access_insts,
+        mem_access_count,
+        settlement_blocks,
+        settlement_count,
+        block_renum,
+        inst_renum
+    )
+}
+
 public machine sic_build_origin_instruction_index(
     f: @|cmp|::SelectedFunction,
     sc: @mutable |cmp|::CompactionScratch,
@@ -22,6 +178,42 @@ public machine sic_build_origin_instruction_index(
     ensures result.len <= out_pairs.length
 {
     |cmp|::build_origin_instruction_index(f, sc, out_pairs)
+}
+
+public machine sic_build_origin_instruction_index_from(
+    blocks: @[|cmp|::SelectedBlock],
+    block_count: u64,
+    insts: @[|cmp|::SelectedInst],
+    inst_count: u64,
+    operand_vregs: @[u32],
+    operand_count: u64,
+    succs: @[|cmp|::SuccBinding],
+    succ_count: u64,
+    vregs: @[|cmp|::VirtualRegister],
+    vreg_count: u64,
+    live_vregs_words: @mutable [u64],
+    extra_vregs: @mutable [u32],
+    out_pairs: @mutable [|cmp|::OriginInstructionPair]
+) -> |cmp|::OriginIndexResult
+    requires block_count <=
+    blocks.length && inst_count <= insts.length && operand_count <= operand_vregs.length && succ_count <= succs.length && vreg_count <= vregs.length
+    ensures result.len <= out_pairs.length
+{
+    |cmp|::build_origin_instruction_index_from(
+        blocks,
+        block_count,
+        insts,
+        inst_count,
+        operand_vregs,
+        operand_count,
+        succs,
+        succ_count,
+        vregs,
+        vreg_count,
+        live_vregs_words,
+        extra_vregs,
+        out_pairs
+    )
 }
 
 public machine sic_origin_index_has_any(
@@ -67,6 +259,72 @@ public machine sic_prune_dead_metadata_with_register_flags(
     ensures result.new_flags_len <= register_flags.length
 {
     |cmp|::prune_dead_metadata_with_register_flags(f, sc, register_flags, flags_len, flags_scratch)
+}
+
+public machine sic_prune_dead_metadata_with_register_flags_into(
+    blocks: @[|cmp|::SelectedBlock],
+    block_count: u64,
+    insts: @[|cmp|::SelectedInst],
+    inst_count: u64,
+    operand_vregs: @mutable [u32],
+    operand_count: u64,
+    succs: @mutable [|cmp|::SuccBinding],
+    succ_count: u64,
+    slots: @mutable [|cmp|::LocalSlot],
+    slot_count: u64,
+    vregs: @mutable [|cmp|::VirtualRegister],
+    vreg_count: u64,
+    mem_access_has_slot: @[bool],
+    mem_access_slots: @[u32],
+    mem_access_count: u64,
+    live_blocks_words: @mutable [u64],
+    live_vregs_words: @mutable [u64],
+    live_slots_words: @mutable [u64],
+    extra_vregs: @mutable [u32],
+    vreg_renum: @mutable [u32],
+    old_vreg_ids_scratch: @mutable [u32],
+    register_flags: @mutable [bool],
+    flags_len: u64,
+    flags_scratch: @mutable [bool]
+) -> |cmp|::PruneMetadataWithFlagsResult
+    requires block_count <=
+    blocks.length
+        && inst_count <= insts.length
+        && operand_count <= operand_vregs.length
+        && succ_count <= succs.length
+        && slot_count <= slots.length
+        && vreg_count <= vregs.length
+        && mem_access_count <= mem_access_has_slot.length
+        && mem_access_count <= mem_access_slots.length
+        && flags_len <= register_flags.length
+    ensures result.slot_count <= slot_count && result.vreg_count <= vreg_count && result.new_flags_len <= register_flags.length
+{
+    |cmp|::prune_dead_metadata_with_register_flags_into(
+        blocks,
+        block_count,
+        insts,
+        inst_count,
+        operand_vregs,
+        operand_count,
+        succs,
+        succ_count,
+        slots,
+        slot_count,
+        vregs,
+        vreg_count,
+        mem_access_has_slot,
+        mem_access_slots,
+        mem_access_count,
+        live_blocks_words,
+        live_vregs_words,
+        live_slots_words,
+        extra_vregs,
+        vreg_renum,
+        old_vreg_ids_scratch,
+        register_flags,
+        flags_len,
+        flags_scratch
+    )
 }
 
 // 2. interference.omg

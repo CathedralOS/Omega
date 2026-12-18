@@ -426,3 +426,477 @@ public machine test_dangling_origin_block_param_origin_index_rebind_and_flags(
         }
     }
 }
+
+public machine test_unbounded_compaction_beyond_legacy_caps(
+    bufs: @mutable CompactionTestBufs
+)
+    satisfies CompactionTests::run
+    crashes? Trap
+{
+    bufs.scratch.extra_vreg_count = 0u64;
+    // Exceed every legacy compaction cap simultaneously:
+    // - 40 blocks (> COMP_MAX_BLOCKS = 32) with sparse IDs 1030..1069 (> COMP_MAX_IDSET_BITS = 1024)
+    // - 160 insts (> COMP_MAX_INSTS = 128) with sparse IDs 800..959 (> COMP_MAX_IDS = 512)
+    // - 280 operands (> COMP_MAX_OPERANDS = 256)
+    // - 80 succs (> COMP_MAX_SUCCS = 64)
+    // - 80 slots (> COMP_MAX_SLOTS = 64) with IDs 1050..1129 (> COMP_MAX_IDSET_BITS = 1024)
+    // - 160 vregs (> COMP_MAX_VREGS = 128) with sparse IDs 900..1059 (> COMP_MAX_IDS = 512 and > 1024)
+    // - 80 call_insts, 80 mem_accesses, 80 settlement_blocks (> COMP_MAX_REFS = 64)
+    // - 24-word bitsets (> COMP_MAX_WORDS = 16) and 1200-entry renumbering tables (> COMP_MAX_IDS = 512)
+    mutable blocks: [|comp|::SelectedBlock; 40];
+    mutable insts: [|comp|::SelectedInst; 160];
+    mutable operand_vregs: [u32; 280];
+    mutable succs: [|comp|::SuccBinding; 80];
+    mutable slots: [|comp|::LocalSlot; 80];
+    mutable vregs: [|comp|::VirtualRegister; 160];
+    mutable call_insts: [u32; 80];
+    mutable mem_access_insts: [u32; 80];
+    mutable mem_access_has_slot: [bool; 80];
+    mutable mem_access_slots: [u32; 80];
+    mutable settlement_blocks: [u32; 80];
+
+    mutable live_blocks_words: [u64; 24];
+    mutable live_vregs_words: [u64; 24];
+    mutable live_slots_words: [u64; 24];
+    mutable extra_vregs: [u32; 160];
+    mutable renum_a: [u32; 1200];
+    mutable renum_b: [u32; 1200];
+    mutable old_vreg_ids: [u32; 160];
+    mutable reg_flags: [bool; 1200];
+    mutable flags_scratch: [bool; 1200];
+    mutable pairs: [|comp|::OriginInstructionPair; 160];
+
+    // Bitset and renumbering slice primitives above legacy caps.
+    |comp|::idset_clear_slice(@mutable live_blocks_words[..]);
+    require_true(|comp|::idset_insert_slice(@mutable live_blocks_words[..], 1500u32));
+    require_true(|comp|::idset_contains_slice(@live_blocks_words[..], 1500u32));
+    require_true(!|comp|::idset_contains_slice(@live_blocks_words[..], 1501u32));
+    require_true(!|comp|::idset_insert_slice(@mutable live_blocks_words[..], 1536u32));
+
+    |comp|::renumber_clear_slice(@mutable renum_a[..], 1200u64);
+    require_true(|comp|::renumber_assign_slice(@mutable renum_a[..], 1200u64, 1199u32, 77u32));
+    require_true(|comp|::renumber_get_slice(@renum_a[..], 1200u64, 1199u32) == 77u32);
+    require_true(!|comp|::renumber_assign_slice(@mutable renum_a[..], 1200u64, 1199u32, 78u32));
+    require_true(!|comp|::renumber_assign_slice(@mutable renum_a[..], 1200u64, 1200u32, 79u32));
+
+    init_blocks(@mutable blocks[..], 0u64);
+    init_insts(@mutable insts[..], 0u64);
+    init_operands(@mutable operand_vregs[..], 0u64);
+    init_succs(@mutable succs[..], 0u64);
+    init_slots(@mutable slots[..], 0u64);
+    init_vregs(@mutable vregs[..], 0u64);
+    init_refs(
+        @mutable call_insts[..],
+        @mutable mem_access_insts[..],
+        @mutable mem_access_has_slot[..],
+        @mutable mem_access_slots[..],
+        @mutable settlement_blocks[..],
+        0u64
+    );
+    init_flags(@mutable reg_flags[..], 0u64);
+
+    // 1. Build origin instruction index across all 160 vregs:
+    // - vregs 0..139 (IDs 900..1039) are live ORIGIN_INST_SCOPED referenced by operands -> 140 pairs.
+    // - vregs 140..149 (IDs 1040..1049) are dead ORIGIN_INST_SCOPED -> excluded.
+    // - vregs 150..154 (IDs 1050..1054) are live ORIGIN_SPILL_ADDRESS pointing to vregs 155..159 (IDs 1055..1059) -> 5 + 5 = 10 pairs.
+    // Total: 150 anchored live vregs.
+    let idx_res: |comp|::OriginIndexResult = |comp|::build_origin_instruction_index_from(
+        @blocks[..],
+        40u64,
+        @insts[..],
+        160u64,
+        @operand_vregs[..],
+        280u64,
+        @succs[..],
+        80u64,
+        @vregs[..],
+        160u64,
+        @mutable live_vregs_words[..],
+        @mutable extra_vregs[..],
+        @mutable pairs[..]
+    );
+    require_true(idx_res.ok && idx_res.len == 150u64);
+    require_true(|comp|::origin_index_has_any(@pairs[..], idx_res.len, 800u32));
+    require_true(|comp|::origin_index_has_any(@pairs[..], idx_res.len, 959u32));
+    require_true(!|comp|::origin_index_has_any(@pairs[..], idx_res.len, 940u32));
+    require_true(|comp|::origin_index_has_other(@pairs[..], idx_res.len, 800u32, 900u32));
+
+    // Negative twin 1: undersized vreg_renum (<= 512) fails closed without mutating vregs or slots.
+    mutable short_renum: [u32; 512];
+    let bad_renum: |comp|::PruneMetadataResult = |comp|::prune_dead_metadata_into(
+        @blocks[..],
+        40u64,
+        @insts[..],
+        160u64,
+        @mutable operand_vregs[..],
+        280u64,
+        @mutable succs[..],
+        80u64,
+        @mutable slots[..],
+        80u64,
+        @mutable vregs[..],
+        160u64,
+        @mem_access_has_slot[..],
+        @mem_access_slots[..],
+        80u64,
+        @mutable live_blocks_words[..],
+        @mutable live_vregs_words[..],
+        @mutable live_slots_words[..],
+        @mutable extra_vregs[..],
+        @mutable short_renum[..]
+    );
+    require_true(!bad_renum.ok && bad_renum.slot_count == 80u64 && bad_renum.vreg_count == 160u64 && vregs[0u64].id == 900u32);
+
+    // Negative twin 2: undersized live_slots_words (16 words = 1024 bits, slots go up to 1129) fails closed.
+    mutable short_slot_words: [u64; 16];
+    let bad_slots: |comp|::PruneMetadataResult = |comp|::prune_dead_metadata_into(
+        @blocks[..],
+        40u64,
+        @insts[..],
+        160u64,
+        @mutable operand_vregs[..],
+        280u64,
+        @mutable succs[..],
+        80u64,
+        @mutable slots[..],
+        80u64,
+        @mutable vregs[..],
+        160u64,
+        @mem_access_has_slot[..],
+        @mem_access_slots[..],
+        80u64,
+        @mutable live_blocks_words[..],
+        @mutable live_vregs_words[..],
+        @mutable short_slot_words[..],
+        @mutable extra_vregs[..],
+        @mutable renum_a[..]
+    );
+    require_true(!bad_slots.ok && bad_slots.slot_count == 80u64 && bad_slots.vreg_count == 160u64);
+
+    // Negative twin 3: undersized old_vreg_ids_scratch fails closed before pruning.
+    mutable short_old_ids: [u32; 64];
+    let bad_snap: |comp|::PruneMetadataWithFlagsResult = |comp|::prune_dead_metadata_with_register_flags_into(
+        @blocks[..],
+        40u64,
+        @insts[..],
+        160u64,
+        @mutable operand_vregs[..],
+        280u64,
+        @mutable succs[..],
+        80u64,
+        @mutable slots[..],
+        80u64,
+        @mutable vregs[..],
+        160u64,
+        @mem_access_has_slot[..],
+        @mem_access_slots[..],
+        80u64,
+        @mutable live_blocks_words[..],
+        @mutable live_vregs_words[..],
+        @mutable live_slots_words[..],
+        @mutable extra_vregs[..],
+        @mutable renum_a[..],
+        @mutable short_old_ids[..],
+        @mutable reg_flags[..],
+        1200u64,
+        @mutable flags_scratch[..]
+    );
+    require_true(!bad_snap.ok && bad_snap.vreg_count == 160u64 && vregs[0u64].id == 900u32);
+
+    // 2. Positive: prune_dead_metadata_with_register_flags_into above all legacy caps!
+    // - Slots: 0..9 fixed (kept), 10..69 prunable referenced by mem_access_slots (kept), 70..79 prunable dead (dropped) -> 70 slots.
+    // - Vregs: 140..149 dead (dropped), 0..139 + 150..159 kept -> 150 vregs densely renumbered 0..149.
+    // - Spill target on new vreg 140 (old 1050) remaps from old 1055 -> new 145!
+    let prune_res: |comp|::PruneMetadataWithFlagsResult = |comp|::prune_dead_metadata_with_register_flags_into(
+        @blocks[..],
+        40u64,
+        @insts[..],
+        160u64,
+        @mutable operand_vregs[..],
+        280u64,
+        @mutable succs[..],
+        80u64,
+        @mutable slots[..],
+        80u64,
+        @mutable vregs[..],
+        160u64,
+        @mem_access_has_slot[..],
+        @mem_access_slots[..],
+        80u64,
+        @mutable live_blocks_words[..],
+        @mutable live_vregs_words[..],
+        @mutable live_slots_words[..],
+        @mutable extra_vregs[..],
+        @mutable renum_a[..],
+        @mutable old_vreg_ids[..],
+        @mutable reg_flags[..],
+        1200u64,
+        @mutable flags_scratch[..]
+    );
+    require_true(prune_res.ok && prune_res.slot_count == 70u64 && prune_res.vreg_count == 150u64 && prune_res.new_flags_len == 150u64);
+    require_true(slots[0u64].id == 1050u32 && slots[69u64].id == 1119u32);
+    require_true(vregs[0u64].id == 0u32 && vregs[140u64].id == 140u32 && vregs[140u64].spill_target_vreg == 145u32 && vregs[149u64].id == 149u32);
+    require_true(operand_vregs[0u64] == 0u32 && operand_vregs[279u64] == 144u32);
+    require_true(succs[0u64].arg_vreg == 0u32 && succs[0u64].param_vreg == 1u32);
+    // Register flags preserved: old even IDs were true, odd IDs were false.
+    // Old 900 -> new 0 (true), old 901 -> new 1 (false), old 1050 -> new 140 (true), old 1055 -> new 145 (false).
+    require_true(reg_flags[0u64] && !reg_flags[1u64] && reg_flags[140u64] && !reg_flags[145u64]);
+
+    // Negative twin 4: undersized block_renum (512 < block IDs 1030..1069) fails closed without mutating entry_block or blocks.
+    let bad_block_renum: |comp|::RenumberFunctionResult = |comp|::renumber_function_into(
+        1030u32,
+        @mutable blocks[..],
+        40u64,
+        @mutable insts[..],
+        160u64,
+        @mutable succs[..],
+        80u64,
+        @mutable vregs[..],
+        prune_res.vreg_count,
+        @mutable call_insts[..],
+        80u64,
+        @mutable mem_access_insts[..],
+        80u64,
+        @mutable settlement_blocks[..],
+        80u64,
+        @mutable short_renum[..],
+        @mutable renum_b[..]
+    );
+    require_true(!bad_block_renum.ok && bad_block_renum.entry_block == 1030u32 && blocks[0u64].id == 1030u32);
+
+    // 3. Positive: renumber_function_into renumbers 40 blocks (1030..1069 -> 0..39) and 160 insts (800..959 -> 0..159).
+    let renum_res: |comp|::RenumberFunctionResult = |comp|::renumber_function_into(
+        1030u32,
+        @mutable blocks[..],
+        40u64,
+        @mutable insts[..],
+        160u64,
+        @mutable succs[..],
+        80u64,
+        @mutable vregs[..],
+        prune_res.vreg_count,
+        @mutable call_insts[..],
+        80u64,
+        @mutable mem_access_insts[..],
+        80u64,
+        @mutable settlement_blocks[..],
+        80u64,
+        @mutable renum_a[..],
+        @mutable renum_b[..]
+    );
+    require_true(renum_res.ok && renum_res.entry_block == 0u32);
+    require_true(blocks[0u64].id == 0u32 && blocks[39u64].id == 39u32);
+    require_true(insts[0u64].id == 0u32 && insts[159u64].id == 159u32);
+    require_true(succs[0u64].target_block == 1u32 && succs[79u64].target_block == 0u32);
+    require_true(vregs[0u64].origin_inst_or_block == 0u32 && vregs[149u64].origin_inst_or_block == 159u32);
+    require_true(call_insts[0u64] == 0u32 && call_insts[79u64] == 79u32);
+    require_true(mem_access_insts[0u64] == 80u32 && mem_access_insts[79u64] == 159u32);
+    require_true(settlement_blocks[0u64] == 0u32 && settlement_blocks[79u64] == 39u32);
+
+    machine init_blocks(
+        arr: @mutable [|comp|::SelectedBlock],
+        i: u64
+    )
+        requires arr.length == 40u64 && i <= 40u64
+        terminates by 40u64 - i
+    {
+        transition i < 40u64 {
+            true -> {
+                let i32: u32 = i as u32;
+                arr[i] = |comp|::SelectedBlock {
+                    id: 1030u32 + i32,
+                    inst_start: i32 * 4u32,
+                    inst_len: 3u32,
+                    term_inst_idx: i32 * 4u32 + 3u32,
+                    succ_start: i32 * 2u32,
+                    succ_len: 2u32
+                };
+                init_blocks(arr, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine init_insts(
+        arr: @mutable [|comp|::SelectedInst],
+        i: u64
+    )
+        requires arr.length == 160u64 && i <= 160u64
+        terminates by 160u64 - i
+    {
+        transition i < 160u64 {
+            true -> {
+                let blk: u64 = i / 4u64;
+                let within: u64 = i % 4u64;
+                let op_start: u32 = match within == 3u64 {
+                    true -> (blk * 7u64 + 6u64) as u32,
+                    _ -> (blk * 7u64 + within * 2u64) as u32
+                };
+                let op_len: u32 = match within == 3u64 {
+                    true -> 1u32,
+                    _ -> 2u32
+                };
+                arr[i] = |comp|::SelectedInst {
+                    id: 800u32 + (i as u32),
+                    op_start: op_start,
+                    op_len: op_len,
+                    has_local_slot: false,
+                    local_slot: 0u32
+                };
+                init_insts(arr, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine init_operands(
+        arr: @mutable [u32],
+        i: u64
+    )
+        requires arr.length == 280u64 && i <= 280u64
+        terminates by 280u64 - i
+    {
+        transition i < 280u64 {
+            true -> {
+                // Operands 0..274 reference vregs 900..1039 (cycled); operands 275..279 reference spill vregs 1050..1054.
+                let v: u32 = match i < 275u64 {
+                    true -> 900u32 + ((i % 140u64) as u32),
+                    _ -> 1050u32 + ((i - 275u64) as u32)
+                };
+                arr[i] = v;
+                init_operands(arr, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine init_succs(
+        arr: @mutable [|comp|::SuccBinding],
+        i: u64
+    )
+        requires arr.length == 80u64 && i <= 80u64
+        terminates by 80u64 - i
+    {
+        transition i < 80u64 {
+            true -> {
+                let target_idx: u32 = (((i / 2u64) + 1u64) % 40u64) as u32;
+                arr[i] = |comp|::SuccBinding {
+                    target_block: 1030u32 + target_idx,
+                    has_arg_param: true,
+                    arg_vreg: 900u32 + ((i % 100u64) as u32),
+                    param_vreg: 901u32 + ((i % 100u64) as u32),
+                    has_struct_vreg: false,
+                    struct_vreg: 0u32,
+                    has_struct_dst_slot: false,
+                    struct_dst_slot: 0u32,
+                    has_struct_src_slot: false,
+                    struct_src_slot: 0u32
+                };
+                init_succs(arr, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine init_slots(
+        arr: @mutable [|comp|::LocalSlot],
+        i: u64
+    )
+        requires arr.length == 80u64 && i <= 80u64
+        terminates by 80u64 - i
+    {
+        transition i < 80u64 {
+            true -> {
+                let kind: u8 = match i < 10u64 {
+                    true -> |comp|::SLOT_FIXED,
+                    _ -> |comp|::SLOT_PRUNABLE
+                };
+                arr[i] = |comp|::LocalSlot { id: 1050u32 + (i as u32), kind: kind };
+                init_slots(arr, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine init_vregs(
+        arr: @mutable [|comp|::VirtualRegister],
+        i: u64
+    )
+        requires arr.length == 160u64 && i <= 160u64
+        terminates by 160u64 - i
+    {
+        transition i < 160u64 {
+            true -> {
+                let i32: u32 = i as u32;
+                let is_spill: bool = i >= 150u64 && i < 155u64;
+                let origin_kind: u8 = match is_spill {
+                    true -> |comp|::ORIGIN_SPILL_ADDRESS,
+                    _ -> |comp|::ORIGIN_INST_SCOPED
+                };
+                let origin_inst: u32 = match is_spill {
+                    true -> 800u32,
+                    _ -> 800u32 + i32
+                };
+                let spill_target: u32 = match is_spill {
+                    true -> 905u32 + i32,
+                    _ -> 0u32
+                };
+                arr[i] = |comp|::VirtualRegister {
+                    id: 900u32 + i32,
+                    origin_kind: origin_kind,
+                    origin_inst_or_block: origin_inst,
+                    spill_target_vreg: spill_target
+                };
+                init_vregs(arr, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine init_refs(
+        calls: @mutable [u32],
+        mem_insts: @mutable [u32],
+        mem_has_slot: @mutable [bool],
+        mem_slots: @mutable [u32],
+        settlements: @mutable [u32],
+        i: u64
+    )
+        requires calls.length == 80u64
+            && mem_insts.length == 80u64
+            && mem_has_slot.length == 80u64
+            && mem_slots.length == 80u64
+            && settlements.length == 80u64
+            && i <= 80u64
+        terminates by 80u64 - i
+    {
+        transition i < 80u64 {
+            true -> {
+                let i32: u32 = i as u32;
+                calls[i] = 800u32 + i32;
+                mem_insts[i] = 880u32 + i32;
+                let live_prunable: bool = i >= 10u64 && i < 70u64;
+                mem_has_slot[i] = live_prunable;
+                mem_slots[i] = 1050u32 + i32;
+                settlements[i] = 1030u32 + ((i % 40u64) as u32);
+                init_refs(calls, mem_insts, mem_has_slot, mem_slots, settlements, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine init_flags(
+        flags: @mutable [bool],
+        i: u64
+    )
+        requires flags.length == 1200u64 && i <= 1200u64
+        terminates by 1200u64 - i
+    {
+        transition i < 1200u64 {
+            true -> {
+                flags[i] = (i % 2u64) == 0u64;
+                init_flags(flags, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+}
