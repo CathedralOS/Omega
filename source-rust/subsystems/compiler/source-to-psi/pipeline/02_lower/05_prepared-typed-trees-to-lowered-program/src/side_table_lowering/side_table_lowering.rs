@@ -2301,6 +2301,10 @@ fn lower_from_side_tables_internal(
 
     elaboration.names = names;
     elaboration.callback_bound_violations = context.callback_bound_violations.clone();
+    elaboration.boundary_display_names = context.boundary_display_names.clone();
+    elaboration
+        .boundary_display_names
+        .sort_unstable_by_key(|(id, _)| *id);
     if !context.layout_observations.is_empty() {
         let u64_scalar = semantic_vocabulary::ScalarType::Integer(
             semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 64)
@@ -4751,6 +4755,10 @@ pub fn lower_side_table_declaration_forms(
             names.push(machine_names);
             elaboration.names = names;
             elaboration.callback_bound_violations = context.callback_bound_violations.clone();
+            elaboration.boundary_display_names = context.boundary_display_names.clone();
+            elaboration
+                .boundary_display_names
+                .sort_unstable_by_key(|(id, _)| *id);
 
             let symbol_idx = input
                 .resolved
@@ -4916,6 +4924,10 @@ pub fn lower_side_table_declaration_forms(
                 names.push(machine_names);
                 elaboration.names = names;
                 elaboration.callback_bound_violations = context.callback_bound_violations.clone();
+                elaboration.boundary_display_names = context.boundary_display_names.clone();
+                elaboration
+                    .boundary_display_names
+                    .sort_unstable_by_key(|(id, _)| *id);
 
                 let symbol_idx = input
                     .resolved

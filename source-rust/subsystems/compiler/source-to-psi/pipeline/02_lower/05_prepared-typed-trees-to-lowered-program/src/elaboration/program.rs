@@ -874,6 +874,7 @@ pub(super) fn lower_program_with_parallel(
         clause_applications,
         build_selection_calls,
         callback_bound_violations: Vec::new(),
+        boundary_display_names: Vec::new(),
     };
     crate::side_table_lowering::publish_machine_declarations(
         declarations,

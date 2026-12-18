@@ -3939,15 +3939,31 @@ pub(super) fn register_boundary_trait_method(
     {
         return None;
     }
-    let base_name = format!("{trait_name}::{method_name}");
+    let file_prefix = context.sources.and_then(|sources| {
+        let source_id = context
+            .syntax
+            .items
+            .state_signature(sig_handle)
+            .name
+            .source_span()
+            .source_id;
+        let file = sources.get(source_id)?;
+        if file.origin.is_toolchain() {
+            return None;
+        }
+        file.logical_filename().ok()
+    });
     let qualified = if type_args.is_empty() {
-        base_name
+        format!("{trait_name}::{method_name}")
     } else {
         format!(
-            "{base_name}#{}",
+            "{trait_name}::{method_name}#{}",
             context.specialized_boundary_methods.len() + 1
         )
     };
+    let display_name = file_prefix
+        .filter(|file_name| !file_name.is_empty())
+        .map(|file_name| format!("{file_name}::{qualified}"));
     let boundary_id = if let Some((symbol, operation)) = request {
         let boundary = context.allocate_boundary(&qualified, signature, Default::default());
         context.build_requests.push((boundary, symbol, operation));
@@ -3959,6 +3975,11 @@ pub(super) fn register_boundary_trait_method(
     } else {
         context.register_boundary(0, None, qualified, signature, Default::default())
     };
+    if let Some(display_name) = display_name {
+        context
+            .boundary_display_names
+            .push((boundary_id, display_name));
+    }
     if context
         .resolved
         .build_prelude_members

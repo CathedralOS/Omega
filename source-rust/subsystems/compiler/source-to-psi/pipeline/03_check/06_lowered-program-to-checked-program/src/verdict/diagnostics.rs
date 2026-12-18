@@ -295,7 +295,6 @@ pub(super) fn exceeded_reach(
     elaboration: &Elaboration,
     excess: crate::ceilings::Excess,
 ) -> Checked<ExceededReach> {
-    let module = &elaboration.module;
     let permissions = |row: &[crate::ceilings::Permission]| {
         if row.is_empty() {
             return "none".to_owned();
@@ -349,9 +348,8 @@ pub(super) fn exceeded_reach(
         Contributor::Call(Callee::Declared(
             semantic_vocabulary::TargetMachineCallable::Boundary(id),
         )) => {
-            let name = module
-                .boundary_machine(id)
-                .and_then(|declaration| module.identities.text(declaration.identity))
+            let name = elaboration
+                .boundary_display_name(id)
                 .unwrap_or("a boundary requirement");
             match elaboration
                 .boundary_files
@@ -394,9 +392,8 @@ pub(super) fn exceeded_reach(
             Contributor::Call(Callee::Declared(
                 semantic_vocabulary::TargetMachineCallable::Boundary(id),
             )) => {
-                let callee = module
-                    .boundary_machine(id)
-                    .and_then(|declaration| module.identities.text(declaration.identity))
+                let callee = elaboration
+                    .boundary_display_name(id)
                     .unwrap_or("a boundary service");
                 format!(
                     "machine `{caller}` guarantees termination but calls `{callee}`, which does not; declare `terminates?` on `{caller}`"

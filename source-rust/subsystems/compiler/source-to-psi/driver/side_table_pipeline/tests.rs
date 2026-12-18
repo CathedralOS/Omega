@@ -6560,3 +6560,76 @@ public machine main() -> u64 {
         "expected selected case payload refusal, got: {errors:?}"
     );
 }
+
+#[test]
+fn boundary_callable_identity_matches_calling_abi_while_reach_diagnostic_keeps_file_prefix() {
+    // Positive twin: a non-toolchain boundary trait keeps its canonical `Trait::method`
+    // callable identity so `CheckedBoundaryCallable::matches_calling_abi` succeeds against
+    // a native/provider CallingAbiIdentity.
+    let valid_source = r#"
+public boundary trait ConsoleIo {
+    machine read() -> u64
+        reaches ConsoleIo;
+}
+public machine main() -> u64 reaches ConsoleIo {
+    ConsoleIo::read()
+}
+"#;
+    let checked = check_additive_pipeline(valid_source)
+        .expect("boundary call with matching reaches ceiling must pass Stage 06");
+    let elaboration = checked.checked.program().elaboration();
+    let module = &elaboration.module;
+    let boundary = module
+        .interfaces
+        .boundary_machines
+        .iter()
+        .find(|row| {
+            row.declaration.as_ref().is_some_and(|decl| {
+                module.identities.text(decl.source.callable) == Some("ConsoleIo::read")
+            })
+        })
+        .expect("boundary machine must keep canonical `ConsoleIo::read` callable identity");
+    let declaration = boundary.declaration.as_ref().expect("boundary declaration");
+    let matching_abi = semantic_vocabulary::CallingAbiIdentity {
+        requirement_identity: "ConsoleIo::read".to_owned(),
+        declaring_application: "ConsoleIo".to_owned(),
+        operands: Vec::new(),
+    };
+    assert!(
+        elaboration
+            .boundary_display_name(boundary.id)
+            .is_some_and(|name| name.ends_with("::ConsoleIo::read")),
+        "diagnostic display name must preserve source file qualification, got {:?}",
+        elaboration.boundary_display_name(boundary.id)
+    );
+    assert_eq!(
+        declaration.matches_calling_abi(&module.identities, &matching_abi),
+        Ok(true),
+        "canonical boundary callable identity must match its CallingAbiIdentity"
+    );
+    let mismatched_abi = semantic_vocabulary::CallingAbiIdentity {
+        requirement_identity: "OtherIo::read".to_owned(),
+        declaring_application: "OtherIo".to_owned(),
+        operands: Vec::new(),
+    };
+    assert_eq!(
+        declaration.matches_calling_abi(&module.identities, &mismatched_abi),
+        Ok(false),
+        "mismatched declaration CallingAbiIdentity must still be rejected"
+    );
+
+    // Negative twin: exceeding service reach still reports the file-qualified display name.
+    let invalid_source = valid_source.replace("reaches ConsoleIo {", "reaches none {");
+    let errors = check_additive_pipeline(&invalid_source)
+        .err()
+        .expect("boundary call under `reaches none` must be rejected");
+    let rendered = errors
+        .iter()
+        .map(|diag| diag.message.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        rendered.contains("ConsoleIo::read") && rendered.contains("(service reach)"),
+        "expected file-qualified boundary service-reach diagnostic, got:\n{rendered}"
+    );
+}
