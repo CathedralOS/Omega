@@ -1216,41 +1216,34 @@ public machine sort_and_dedup_entry_range_provenance(
     machine sift_down(
         arr: @mutable [EntryContractRangeProvenance],
         root: u64,
-        heap_len: u64,
-        steps_remaining: u64
+        heap_len: u64
     )
         requires root < heap_len && heap_len <= arr.length
-        terminates by steps_remaining
+        terminates by heap_len - root
     {
-        match steps_remaining > 0u64 && root < 1073741824u64 {
+        let tail_count: u64 = heap_len - root;
+        transition tail_count > root + 1u64 {
             false -> {},
             true -> {
-                let left_child: u64 = root * 2u64 + 1u64;
-                match left_child < heap_len && left_child < arr.length {
+                let rem_after_left: u64 = tail_count - (root + 1u64);
+                let left_child: u64 = heap_len - rem_after_left;
+                let best_child: u64 = match rem_after_left > 1u64 {
+                    true -> {
+                        let right_child: u64 = heap_len - (rem_after_left - 1u64);
+                        match compare_entry_range_provenance(arr[right_child], arr[left_child]) > 0i8 {
+                            true -> right_child,
+                            _ -> left_child
+                        }
+                    },
+                    _ -> left_child
+                };
+                match best_child > root && heap_len - best_child < heap_len - root && compare_entry_range_provenance(arr[best_child], arr[root]) > 0i8 {
                     false -> {},
                     true -> {
-                        let right_child: u64 = left_child + 1u64;
-                        let largest_with_left: u64 = match compare_entry_range_provenance(arr[left_child], arr[root]) > 0i8 {
-                            true -> left_child,
-                            _ -> root
-                        };
-                        let largest_index: u64 = match right_child < heap_len && right_child < arr.length {
-                            true ->
-                                match compare_entry_range_provenance(arr[right_child], arr[largest_with_left]) > 0i8 {
-                                    true -> right_child,
-                                    _ -> largest_with_left
-                                },
-                            _ -> largest_with_left
-                        };
-                        match largest_index == root {
-                            true -> {},
-                            _ -> {
-                                let tmp: EntryContractRangeProvenance = arr[root];
-                                arr[root] = arr[largest_index];
-                                arr[largest_index] = tmp;
-                                sift_down(arr, largest_index, heap_len, steps_remaining - 1u64)
-                            }
-                        }
+                        let tmp: EntryContractRangeProvenance = arr[root];
+                        arr[root] = arr[best_child];
+                        arr[best_child] = tmp;
+                        sift_down(arr, best_child, heap_len)
                     }
                 }
             }
@@ -1267,7 +1260,7 @@ public machine sort_and_dedup_entry_range_provenance(
     {
         transition next_pos > 0u64 {
             true -> {
-                sift_down(arr, next_pos - 1u64, heap_len, 64u64);
+                sift_down(arr, next_pos - 1u64, heap_len);
                 build_heap(arr, heap_len, next_pos - 1u64)
             },
             _ -> {}
@@ -1287,7 +1280,7 @@ public machine sort_and_dedup_entry_range_provenance(
                 let tmp: EntryContractRangeProvenance = arr[0u64];
                 arr[0u64] = arr[last];
                 arr[last] = tmp;
-                sift_down(arr, 0u64, last, 64u64);
+                sift_down(arr, 0u64, last);
                 drain_heap(arr, last)
             },
             _ -> {}
@@ -1337,41 +1330,34 @@ public machine sort_and_dedup_entry_order_provenance(
     machine sift_down(
         arr: @mutable [EntryContractOrderProvenance],
         root: u64,
-        heap_len: u64,
-        steps_remaining: u64
+        heap_len: u64
     )
         requires root < heap_len && heap_len <= arr.length
-        terminates by steps_remaining
+        terminates by heap_len - root
     {
-        match steps_remaining > 0u64 && root < 1073741824u64 {
+        let tail_count: u64 = heap_len - root;
+        transition tail_count > root + 1u64 {
             false -> {},
             true -> {
-                let left_child: u64 = root * 2u64 + 1u64;
-                match left_child < heap_len && left_child < arr.length {
+                let rem_after_left: u64 = tail_count - (root + 1u64);
+                let left_child: u64 = heap_len - rem_after_left;
+                let best_child: u64 = match rem_after_left > 1u64 {
+                    true -> {
+                        let right_child: u64 = heap_len - (rem_after_left - 1u64);
+                        match compare_entry_order_provenance(arr[right_child], arr[left_child]) > 0i8 {
+                            true -> right_child,
+                            _ -> left_child
+                        }
+                    },
+                    _ -> left_child
+                };
+                match best_child > root && heap_len - best_child < heap_len - root && compare_entry_order_provenance(arr[best_child], arr[root]) > 0i8 {
                     false -> {},
                     true -> {
-                        let right_child: u64 = left_child + 1u64;
-                        let largest_with_left: u64 = match compare_entry_order_provenance(arr[left_child], arr[root]) > 0i8 {
-                            true -> left_child,
-                            _ -> root
-                        };
-                        let largest_index: u64 = match right_child < heap_len && right_child < arr.length {
-                            true ->
-                                match compare_entry_order_provenance(arr[right_child], arr[largest_with_left]) > 0i8 {
-                                    true -> right_child,
-                                    _ -> largest_with_left
-                                },
-                            _ -> largest_with_left
-                        };
-                        match largest_index == root {
-                            true -> {},
-                            _ -> {
-                                let tmp: EntryContractOrderProvenance = arr[root];
-                                arr[root] = arr[largest_index];
-                                arr[largest_index] = tmp;
-                                sift_down(arr, largest_index, heap_len, steps_remaining - 1u64)
-                            }
-                        }
+                        let tmp: EntryContractOrderProvenance = arr[root];
+                        arr[root] = arr[best_child];
+                        arr[best_child] = tmp;
+                        sift_down(arr, best_child, heap_len)
                     }
                 }
             }
@@ -1388,7 +1374,7 @@ public machine sort_and_dedup_entry_order_provenance(
     {
         transition next_pos > 0u64 {
             true -> {
-                sift_down(arr, next_pos - 1u64, heap_len, 64u64);
+                sift_down(arr, next_pos - 1u64, heap_len);
                 build_heap(arr, heap_len, next_pos - 1u64)
             },
             _ -> {}
@@ -1408,7 +1394,7 @@ public machine sort_and_dedup_entry_order_provenance(
                 let tmp: EntryContractOrderProvenance = arr[0u64];
                 arr[0u64] = arr[last];
                 arr[last] = tmp;
-                sift_down(arr, 0u64, last, 64u64);
+                sift_down(arr, 0u64, last);
                 drain_heap(arr, last)
             },
             _ -> {}
@@ -1458,41 +1444,34 @@ public machine sort_and_dedup_sealed_site_facts(
     machine sift_down(
         arr: @mutable [SealedSiteFact],
         root: u64,
-        heap_len: u64,
-        steps_remaining: u64
+        heap_len: u64
     )
         requires root < heap_len && heap_len <= arr.length
-        terminates by steps_remaining
+        terminates by heap_len - root
     {
-        match steps_remaining > 0u64 && root < 1073741824u64 {
+        let tail_count: u64 = heap_len - root;
+        transition tail_count > root + 1u64 {
             false -> {},
             true -> {
-                let left_child: u64 = root * 2u64 + 1u64;
-                match left_child < heap_len && left_child < arr.length {
+                let rem_after_left: u64 = tail_count - (root + 1u64);
+                let left_child: u64 = heap_len - rem_after_left;
+                let best_child: u64 = match rem_after_left > 1u64 {
+                    true -> {
+                        let right_child: u64 = heap_len - (rem_after_left - 1u64);
+                        match compare_sealed_site_fact(arr[right_child], arr[left_child]) > 0i8 {
+                            true -> right_child,
+                            _ -> left_child
+                        }
+                    },
+                    _ -> left_child
+                };
+                match best_child > root && heap_len - best_child < heap_len - root && compare_sealed_site_fact(arr[best_child], arr[root]) > 0i8 {
                     false -> {},
                     true -> {
-                        let right_child: u64 = left_child + 1u64;
-                        let largest_with_left: u64 = match compare_sealed_site_fact(arr[left_child], arr[root]) > 0i8 {
-                            true -> left_child,
-                            _ -> root
-                        };
-                        let largest_index: u64 = match right_child < heap_len && right_child < arr.length {
-                            true ->
-                                match compare_sealed_site_fact(arr[right_child], arr[largest_with_left]) > 0i8 {
-                                    true -> right_child,
-                                    _ -> largest_with_left
-                                },
-                            _ -> largest_with_left
-                        };
-                        match largest_index == root {
-                            true -> {},
-                            _ -> {
-                                let tmp: SealedSiteFact = arr[root];
-                                arr[root] = arr[largest_index];
-                                arr[largest_index] = tmp;
-                                sift_down(arr, largest_index, heap_len, steps_remaining - 1u64)
-                            }
-                        }
+                        let tmp: SealedSiteFact = arr[root];
+                        arr[root] = arr[best_child];
+                        arr[best_child] = tmp;
+                        sift_down(arr, best_child, heap_len)
                     }
                 }
             }
@@ -1509,7 +1488,7 @@ public machine sort_and_dedup_sealed_site_facts(
     {
         transition next_pos > 0u64 {
             true -> {
-                sift_down(arr, next_pos - 1u64, heap_len, 64u64);
+                sift_down(arr, next_pos - 1u64, heap_len);
                 build_heap(arr, heap_len, next_pos - 1u64)
             },
             _ -> {}
@@ -1529,7 +1508,7 @@ public machine sort_and_dedup_sealed_site_facts(
                 let tmp: SealedSiteFact = arr[0u64];
                 arr[0u64] = arr[last];
                 arr[last] = tmp;
-                sift_down(arr, 0u64, last, 64u64);
+                sift_down(arr, 0u64, last);
                 drain_heap(arr, last)
             },
             _ -> {}
@@ -1574,41 +1553,34 @@ public machine sort_sealed_index_orders(
     machine sift_down(
         arr: @mutable [|vr|::SealedIndexOrder],
         root: u64,
-        heap_len: u64,
-        steps_remaining: u64
+        heap_len: u64
     )
         requires root < heap_len && heap_len <= arr.length
-        terminates by steps_remaining
+        terminates by heap_len - root
     {
-        match steps_remaining > 0u64 && root < 1073741824u64 {
+        let tail_count: u64 = heap_len - root;
+        transition tail_count > root + 1u64 {
             false -> {},
             true -> {
-                let left_child: u64 = root * 2u64 + 1u64;
-                match left_child < heap_len && left_child < arr.length {
+                let rem_after_left: u64 = tail_count - (root + 1u64);
+                let left_child: u64 = heap_len - rem_after_left;
+                let best_child: u64 = match rem_after_left > 1u64 {
+                    true -> {
+                        let right_child: u64 = heap_len - (rem_after_left - 1u64);
+                        match compare_sealed_index_order(arr[right_child], arr[left_child]) > 0i8 {
+                            true -> right_child,
+                            _ -> left_child
+                        }
+                    },
+                    _ -> left_child
+                };
+                match best_child > root && heap_len - best_child < heap_len - root && compare_sealed_index_order(arr[best_child], arr[root]) > 0i8 {
                     false -> {},
                     true -> {
-                        let right_child: u64 = left_child + 1u64;
-                        let largest_with_left: u64 = match compare_sealed_index_order(arr[left_child], arr[root]) > 0i8 {
-                            true -> left_child,
-                            _ -> root
-                        };
-                        let largest_index: u64 = match right_child < heap_len && right_child < arr.length {
-                            true ->
-                                match compare_sealed_index_order(arr[right_child], arr[largest_with_left]) > 0i8 {
-                                    true -> right_child,
-                                    _ -> largest_with_left
-                                },
-                            _ -> largest_with_left
-                        };
-                        match largest_index == root {
-                            true -> {},
-                            _ -> {
-                                let tmp: |vr|::SealedIndexOrder = arr[root];
-                                arr[root] = arr[largest_index];
-                                arr[largest_index] = tmp;
-                                sift_down(arr, largest_index, heap_len, steps_remaining - 1u64)
-                            }
-                        }
+                        let tmp: |vr|::SealedIndexOrder = arr[root];
+                        arr[root] = arr[best_child];
+                        arr[best_child] = tmp;
+                        sift_down(arr, best_child, heap_len)
                     }
                 }
             }
@@ -1625,7 +1597,7 @@ public machine sort_sealed_index_orders(
     {
         transition next_pos > 0u64 {
             true -> {
-                sift_down(arr, next_pos - 1u64, heap_len, 64u64);
+                sift_down(arr, next_pos - 1u64, heap_len);
                 build_heap(arr, heap_len, next_pos - 1u64)
             },
             _ -> {}
@@ -1645,7 +1617,7 @@ public machine sort_sealed_index_orders(
                 let tmp: |vr|::SealedIndexOrder = arr[0u64];
                 arr[0u64] = arr[last];
                 arr[last] = tmp;
-                sift_down(arr, 0u64, last, 64u64);
+                sift_down(arr, 0u64, last);
                 drain_heap(arr, last)
             },
             _ -> {}
@@ -1673,41 +1645,34 @@ public machine sort_and_dedup_subjects(
     machine sift_down(
         arr: @mutable [|ft|::FactSubjectIdentity],
         root: u64,
-        heap_len: u64,
-        steps_remaining: u64
+        heap_len: u64
     )
         requires root < heap_len && heap_len <= arr.length
-        terminates by steps_remaining
+        terminates by heap_len - root
     {
-        match steps_remaining > 0u64 && root < 1073741824u64 {
+        let tail_count: u64 = heap_len - root;
+        transition tail_count > root + 1u64 {
             false -> {},
             true -> {
-                let left_child: u64 = root * 2u64 + 1u64;
-                match left_child < heap_len && left_child < arr.length {
+                let rem_after_left: u64 = tail_count - (root + 1u64);
+                let left_child: u64 = heap_len - rem_after_left;
+                let best_child: u64 = match rem_after_left > 1u64 {
+                    true -> {
+                        let right_child: u64 = heap_len - (rem_after_left - 1u64);
+                        match compare_subject(arr[right_child], arr[left_child]) > 0i8 {
+                            true -> right_child,
+                            _ -> left_child
+                        }
+                    },
+                    _ -> left_child
+                };
+                match best_child > root && heap_len - best_child < heap_len - root && compare_subject(arr[best_child], arr[root]) > 0i8 {
                     false -> {},
                     true -> {
-                        let right_child: u64 = left_child + 1u64;
-                        let largest_with_left: u64 = match compare_subject(arr[left_child], arr[root]) > 0i8 {
-                            true -> left_child,
-                            _ -> root
-                        };
-                        let largest_index: u64 = match right_child < heap_len && right_child < arr.length {
-                            true ->
-                                match compare_subject(arr[right_child], arr[largest_with_left]) > 0i8 {
-                                    true -> right_child,
-                                    _ -> largest_with_left
-                                },
-                            _ -> largest_with_left
-                        };
-                        match largest_index == root {
-                            true -> {},
-                            _ -> {
-                                let tmp: |ft|::FactSubjectIdentity = arr[root];
-                                arr[root] = arr[largest_index];
-                                arr[largest_index] = tmp;
-                                sift_down(arr, largest_index, heap_len, steps_remaining - 1u64)
-                            }
-                        }
+                        let tmp: |ft|::FactSubjectIdentity = arr[root];
+                        arr[root] = arr[best_child];
+                        arr[best_child] = tmp;
+                        sift_down(arr, best_child, heap_len)
                     }
                 }
             }
@@ -1724,7 +1689,7 @@ public machine sort_and_dedup_subjects(
     {
         transition next_pos > 0u64 {
             true -> {
-                sift_down(arr, next_pos - 1u64, heap_len, 64u64);
+                sift_down(arr, next_pos - 1u64, heap_len);
                 build_heap(arr, heap_len, next_pos - 1u64)
             },
             _ -> {}
@@ -1744,7 +1709,7 @@ public machine sort_and_dedup_subjects(
                 let tmp: |ft|::FactSubjectIdentity = arr[0u64];
                 arr[0u64] = arr[last];
                 arr[last] = tmp;
-                sift_down(arr, 0u64, last, 64u64);
+                sift_down(arr, 0u64, last);
                 drain_heap(arr, last)
             },
             _ -> {}
@@ -1794,41 +1759,34 @@ public machine sort_and_dedup_retained_proofs(
     machine sift_down(
         arr: @mutable [RetainedProofIdentity],
         root: u64,
-        heap_len: u64,
-        steps_remaining: u64
+        heap_len: u64
     )
         requires root < heap_len && heap_len <= arr.length
-        terminates by steps_remaining
+        terminates by heap_len - root
     {
-        match steps_remaining > 0u64 && root < 1073741824u64 {
+        let tail_count: u64 = heap_len - root;
+        transition tail_count > root + 1u64 {
             false -> {},
             true -> {
-                let left_child: u64 = root * 2u64 + 1u64;
-                match left_child < heap_len && left_child < arr.length {
+                let rem_after_left: u64 = tail_count - (root + 1u64);
+                let left_child: u64 = heap_len - rem_after_left;
+                let best_child: u64 = match rem_after_left > 1u64 {
+                    true -> {
+                        let right_child: u64 = heap_len - (rem_after_left - 1u64);
+                        match compare_retained_proof(arr[right_child], arr[left_child]) > 0i8 {
+                            true -> right_child,
+                            _ -> left_child
+                        }
+                    },
+                    _ -> left_child
+                };
+                match best_child > root && heap_len - best_child < heap_len - root && compare_retained_proof(arr[best_child], arr[root]) > 0i8 {
                     false -> {},
                     true -> {
-                        let right_child: u64 = left_child + 1u64;
-                        let largest_with_left: u64 = match compare_retained_proof(arr[left_child], arr[root]) > 0i8 {
-                            true -> left_child,
-                            _ -> root
-                        };
-                        let largest_index: u64 = match right_child < heap_len && right_child < arr.length {
-                            true ->
-                                match compare_retained_proof(arr[right_child], arr[largest_with_left]) > 0i8 {
-                                    true -> right_child,
-                                    _ -> largest_with_left
-                                },
-                            _ -> largest_with_left
-                        };
-                        match largest_index == root {
-                            true -> {},
-                            _ -> {
-                                let tmp: RetainedProofIdentity = arr[root];
-                                arr[root] = arr[largest_index];
-                                arr[largest_index] = tmp;
-                                sift_down(arr, largest_index, heap_len, steps_remaining - 1u64)
-                            }
-                        }
+                        let tmp: RetainedProofIdentity = arr[root];
+                        arr[root] = arr[best_child];
+                        arr[best_child] = tmp;
+                        sift_down(arr, best_child, heap_len)
                     }
                 }
             }
@@ -1845,7 +1803,7 @@ public machine sort_and_dedup_retained_proofs(
     {
         transition next_pos > 0u64 {
             true -> {
-                sift_down(arr, next_pos - 1u64, heap_len, 64u64);
+                sift_down(arr, next_pos - 1u64, heap_len);
                 build_heap(arr, heap_len, next_pos - 1u64)
             },
             _ -> {}
@@ -1865,7 +1823,7 @@ public machine sort_and_dedup_retained_proofs(
                 let tmp: RetainedProofIdentity = arr[0u64];
                 arr[0u64] = arr[last];
                 arr[last] = tmp;
-                sift_down(arr, 0u64, last, 64u64);
+                sift_down(arr, 0u64, last);
                 drain_heap(arr, last)
             },
             _ -> {}
@@ -1910,41 +1868,34 @@ machine sort_pending_batches(
     machine sift_down(
         arr: @mutable [PendingCarrierBatch],
         root: u64,
-        heap_len: u64,
-        steps_remaining: u64
+        heap_len: u64
     )
         requires root < heap_len && heap_len <= arr.length
-        terminates by steps_remaining
+        terminates by heap_len - root
     {
-        match steps_remaining > 0u64 && root < 1073741824u64 {
+        let tail_count: u64 = heap_len - root;
+        transition tail_count > root + 1u64 {
             false -> {},
             true -> {
-                let left_child: u64 = root * 2u64 + 1u64;
-                match left_child < heap_len && left_child < arr.length {
+                let rem_after_left: u64 = tail_count - (root + 1u64);
+                let left_child: u64 = heap_len - rem_after_left;
+                let best_child: u64 = match rem_after_left > 1u64 {
+                    true -> {
+                        let right_child: u64 = heap_len - (rem_after_left - 1u64);
+                        match compare_pending_batch_key(arr[right_child], arr[left_child]) > 0i8 {
+                            true -> right_child,
+                            _ -> left_child
+                        }
+                    },
+                    _ -> left_child
+                };
+                match best_child > root && heap_len - best_child < heap_len - root && compare_pending_batch_key(arr[best_child], arr[root]) > 0i8 {
                     false -> {},
                     true -> {
-                        let right_child: u64 = left_child + 1u64;
-                        let largest_with_left: u64 = match compare_pending_batch_key(arr[left_child], arr[root]) > 0i8 {
-                            true -> left_child,
-                            _ -> root
-                        };
-                        let largest_index: u64 = match right_child < heap_len && right_child < arr.length {
-                            true ->
-                                match compare_pending_batch_key(arr[right_child], arr[largest_with_left]) > 0i8 {
-                                    true -> right_child,
-                                    _ -> largest_with_left
-                                },
-                            _ -> largest_with_left
-                        };
-                        match largest_index == root {
-                            true -> {},
-                            _ -> {
-                                let tmp: PendingCarrierBatch = arr[root];
-                                arr[root] = arr[largest_index];
-                                arr[largest_index] = tmp;
-                                sift_down(arr, largest_index, heap_len, steps_remaining - 1u64)
-                            }
-                        }
+                        let tmp: PendingCarrierBatch = arr[root];
+                        arr[root] = arr[best_child];
+                        arr[best_child] = tmp;
+                        sift_down(arr, best_child, heap_len)
                     }
                 }
             }
@@ -1961,7 +1912,7 @@ machine sort_pending_batches(
     {
         transition next_pos > 0u64 {
             true -> {
-                sift_down(arr, next_pos - 1u64, heap_len, 64u64);
+                sift_down(arr, next_pos - 1u64, heap_len);
                 build_heap(arr, heap_len, next_pos - 1u64)
             },
             _ -> {}
@@ -1981,7 +1932,7 @@ machine sort_pending_batches(
                 let tmp: PendingCarrierBatch = arr[0u64];
                 arr[0u64] = arr[last];
                 arr[last] = tmp;
-                sift_down(arr, 0u64, last, 64u64);
+                sift_down(arr, 0u64, last);
                 drain_heap(arr, last)
             },
             _ -> {}
@@ -1994,29 +1945,35 @@ public machine find_sorted_subject(
     subjects: @[|ft|::FactSubjectIdentity],
     target: |ft|::FactSubjectIdentity
 ) -> u64 {
-    bsearch(subjects, target, 0u64, subjects.length, 64u64)
+    bsearch(subjects, target, 0u64, subjects.length)
 
     machine bsearch(
         arr: @[|ft|::FactSubjectIdentity],
         key: |ft|::FactSubjectIdentity,
         low_index: u64,
-        high_index: u64,
-        steps_remaining: u64
+        span: u64
     ) -> u64
-        requires low_index <= high_index && high_index <= arr.length
-        terminates by steps_remaining
+        requires low_index <= arr.length && span <= arr.length - low_index
+        terminates by span
     {
-        transition low_index < high_index && steps_remaining > 0u64 {
+        transition span > 0u64 {
             true -> {
-                let mid: u64 = low_index + (high_index - low_index) / 2u64;
-                let cmp: i8 = compare_subject(arr[mid], key);
-                match cmp == 0i8 {
-                    true -> mid,
-                    _ ->
-                        match cmp < 0i8 {
-                            true -> bsearch(arr, key, mid + 1u64, high_index, steps_remaining - 1u64),
-                            _ -> bsearch(arr, key, low_index, mid, steps_remaining - 1u64)
+                let span_m1: u64 = span - 1u64;
+                let half: u64 = span / 2u64;
+                match half <= span_m1 && half < arr.length - low_index {
+                    false -> arr.length,
+                    true -> {
+                        let mid: u64 = low_index + half;
+                        let cmp: i8 = compare_subject(arr[mid], key);
+                        match cmp == 0i8 {
+                            true -> mid,
+                            _ ->
+                                match cmp < 0i8 {
+                                    true -> bsearch(arr, key, mid + 1u64, span_m1 - half),
+                                    _ -> bsearch(arr, key, low_index, half)
+                                }
                         }
+                    }
                 }
             },
             _ -> arr.length
@@ -2057,7 +2014,6 @@ public machine merge_carrier_origin_batches(
                 pending_batches,
                 batch_count,
                 0u64,
-                batch_count,
                 raw_subjects,
                 raw_proofs,
                 entries_out,
@@ -2413,7 +2369,6 @@ public machine merge_carrier_origin_batches(
         batches: @[PendingCarrierBatch],
         total: u64,
         cursor: u64,
-        steps_remaining: u64,
         raw_subjs: @[|ft|::FactSubjectIdentity],
         raw_prfs: @[RetainedProofIdentity],
         entries_dst: @mutable [PhysicalCarrierEntry],
@@ -2427,9 +2382,9 @@ public machine merge_carrier_origin_batches(
         proof_cnt: @mutable u64
     )
         requires cursor <= total && total <= batches.length
-        terminates by steps_remaining
+        terminates by total - cursor
     {
-        transition cursor < total && steps_remaining > 0u64 && $ok_flag {
+        transition cursor < total && $ok_flag {
             true -> {
                 let next_end: u64 = find_group_end(batches, total, cursor + 1u64, batches[cursor].machine_id, batches[cursor].carrier);
                 process_one_group(
@@ -2448,23 +2403,26 @@ public machine merge_carrier_origin_batches(
                     subject_cnt,
                     proof_cnt
                 );
-                group_loop(
-                    batches,
-                    total,
-                    next_end,
-                    steps_remaining - 1u64,
-                    raw_subjs,
-                    raw_prfs,
-                    entries_dst,
-                    subjects_dst,
-                    proofs_dst,
-                    scratch_subjs,
-                    scratch_prfs,
-                    ok_flag,
-                    entry_cnt,
-                    subject_cnt,
-                    proof_cnt
-                )
+                match next_end > cursor && next_end <= total && total - next_end < total - cursor {
+                    true ->
+                        group_loop(
+                            batches,
+                            total,
+                            next_end,
+                            raw_subjs,
+                            raw_prfs,
+                            entries_dst,
+                            subjects_dst,
+                            proofs_dst,
+                            scratch_subjs,
+                            scratch_prfs,
+                            ok_flag,
+                            entry_cnt,
+                            subject_cnt,
+                            proof_cnt
+                        ),
+                    _ -> {}
+                }
             },
             _ -> {}
         }
@@ -2480,30 +2438,39 @@ public machine entry_range_provenance_span(
     machine_id: u64,
     value_id: u64
 ) -> TableIndexSpan {
-    let start: u64 = lower_bound(rows, machine_id, value_id, 0u64, rows.length, 64u64);
-    let end: u64 = upper_bound(rows, machine_id, value_id, start, rows.length, 64u64);
-    TableIndexSpan { start: start, count: end - start }
+    let start: u64 = lower_bound(rows, machine_id, value_id, 0u64, rows.length);
+    let end: u64 = upper_bound(rows, machine_id, value_id, start, rows.length - start);
+    match start <= end {
+        true -> TableIndexSpan { start: start, count: end - start },
+        _ -> TableIndexSpan { start: start, count: 0u64 }
+    }
 
     machine lower_bound(
         arr: @[EntryContractRangeProvenance],
         m_id: u64,
         v_id: u64,
         low: u64,
-        high: u64,
-        steps_remaining: u64
+        span: u64
     ) -> u64
-        requires low <= high && high <= arr.length
+        requires low <= arr.length && span <= arr.length - low
         ensures result <= arr.length
-        terminates by steps_remaining
+        terminates by span
     {
-        transition low < high && steps_remaining > 0u64 {
+        transition span > 0u64 {
             true -> {
-                let mid: u64 = low + (high - low) / 2u64;
-                let row: EntryContractRangeProvenance = arr[mid];
-                let less: bool = row.machine_id < m_id || (row.machine_id == m_id && row.value_id < v_id);
-                match less {
-                    true -> lower_bound(arr, m_id, v_id, mid + 1u64, high, steps_remaining - 1u64),
-                    _ -> lower_bound(arr, m_id, v_id, low, mid, steps_remaining - 1u64)
+                let span_m1: u64 = span - 1u64;
+                let half: u64 = span / 2u64;
+                match half <= span_m1 && half < arr.length - low {
+                    false -> low,
+                    true -> {
+                        let mid: u64 = low + half;
+                        let row: EntryContractRangeProvenance = arr[mid];
+                        let less: bool = row.machine_id < m_id || (row.machine_id == m_id && row.value_id < v_id);
+                        match less {
+                            true -> lower_bound(arr, m_id, v_id, mid + 1u64, span_m1 - half),
+                            _ -> lower_bound(arr, m_id, v_id, low, half)
+                        }
+                    }
                 }
             },
             _ -> low
@@ -2515,20 +2482,26 @@ public machine entry_range_provenance_span(
         m_id: u64,
         v_id: u64,
         low: u64,
-        high: u64,
-        steps_remaining: u64
+        span: u64
     ) -> u64
-        requires low <= high && high <= arr.length
-        ensures result >= low && result <= arr.length
-        terminates by steps_remaining
+        requires low <= arr.length && span <= arr.length - low
+        ensures result <= arr.length
+        terminates by span
     {
-        transition low < high && steps_remaining > 0u64 {
+        transition span > 0u64 {
             true -> {
-                let mid: u64 = low + (high - low) / 2u64;
-                let row: EntryContractRangeProvenance = arr[mid];
-                match row.machine_id == m_id && row.value_id == v_id {
-                    true -> upper_bound(arr, m_id, v_id, mid + 1u64, high, steps_remaining - 1u64),
-                    _ -> upper_bound(arr, m_id, v_id, low, mid, steps_remaining - 1u64)
+                let span_m1: u64 = span - 1u64;
+                let half: u64 = span / 2u64;
+                match half <= span_m1 && half < arr.length - low {
+                    false -> low,
+                    true -> {
+                        let mid: u64 = low + half;
+                        let row: EntryContractRangeProvenance = arr[mid];
+                        match row.machine_id == m_id && row.value_id == v_id {
+                            true -> upper_bound(arr, m_id, v_id, mid + 1u64, span_m1 - half),
+                            _ -> upper_bound(arr, m_id, v_id, low, half)
+                        }
+                    }
                 }
             },
             _ -> low
@@ -2540,27 +2513,36 @@ public machine machine_entry_range_provenance_span(
     rows: @[EntryContractRangeProvenance],
     machine_id: u64
 ) -> TableIndexSpan {
-    let start: u64 = lower_bound(rows, machine_id, 0u64, rows.length, 64u64);
-    let end: u64 = upper_bound(rows, machine_id, start, rows.length, 64u64);
-    TableIndexSpan { start: start, count: end - start }
+    let start: u64 = lower_bound(rows, machine_id, 0u64, rows.length);
+    let end: u64 = upper_bound(rows, machine_id, start, rows.length - start);
+    match start <= end {
+        true -> TableIndexSpan { start: start, count: end - start },
+        _ -> TableIndexSpan { start: start, count: 0u64 }
+    }
 
     machine lower_bound(
         arr: @[EntryContractRangeProvenance],
         m_id: u64,
         low: u64,
-        high: u64,
-        steps_remaining: u64
+        span: u64
     ) -> u64
-        requires low <= high && high <= arr.length
+        requires low <= arr.length && span <= arr.length - low
         ensures result <= arr.length
-        terminates by steps_remaining
+        terminates by span
     {
-        transition low < high && steps_remaining > 0u64 {
+        transition span > 0u64 {
             true -> {
-                let mid: u64 = low + (high - low) / 2u64;
-                match arr[mid].machine_id < m_id {
-                    true -> lower_bound(arr, m_id, mid + 1u64, high, steps_remaining - 1u64),
-                    _ -> lower_bound(arr, m_id, low, mid, steps_remaining - 1u64)
+                let span_m1: u64 = span - 1u64;
+                let half: u64 = span / 2u64;
+                match half <= span_m1 && half < arr.length - low {
+                    false -> low,
+                    true -> {
+                        let mid: u64 = low + half;
+                        match arr[mid].machine_id < m_id {
+                            true -> lower_bound(arr, m_id, mid + 1u64, span_m1 - half),
+                            _ -> lower_bound(arr, m_id, low, half)
+                        }
+                    }
                 }
             },
             _ -> low
@@ -2571,19 +2553,25 @@ public machine machine_entry_range_provenance_span(
         arr: @[EntryContractRangeProvenance],
         m_id: u64,
         low: u64,
-        high: u64,
-        steps_remaining: u64
+        span: u64
     ) -> u64
-        requires low <= high && high <= arr.length
-        ensures result >= low && result <= arr.length
-        terminates by steps_remaining
+        requires low <= arr.length && span <= arr.length - low
+        ensures result <= arr.length
+        terminates by span
     {
-        transition low < high && steps_remaining > 0u64 {
+        transition span > 0u64 {
             true -> {
-                let mid: u64 = low + (high - low) / 2u64;
-                match arr[mid].machine_id == m_id {
-                    true -> upper_bound(arr, m_id, mid + 1u64, high, steps_remaining - 1u64),
-                    _ -> upper_bound(arr, m_id, low, mid, steps_remaining - 1u64)
+                let span_m1: u64 = span - 1u64;
+                let half: u64 = span / 2u64;
+                match half <= span_m1 && half < arr.length - low {
+                    false -> low,
+                    true -> {
+                        let mid: u64 = low + half;
+                        match arr[mid].machine_id == m_id {
+                            true -> upper_bound(arr, m_id, mid + 1u64, span_m1 - half),
+                            _ -> upper_bound(arr, m_id, low, half)
+                        }
+                    }
                 }
             },
             _ -> low
@@ -2605,9 +2593,12 @@ public machine entry_order_provenance_span(
         true -> right_value_id,
         _ -> left_value_id
     };
-    let start: u64 = lower_bound(rows, machine_id, canonical_left, canonical_right, 0u64, rows.length, 64u64);
-    let end: u64 = upper_bound(rows, machine_id, canonical_left, canonical_right, start, rows.length, 64u64);
-    TableIndexSpan { start: start, count: end - start }
+    let start: u64 = lower_bound(rows, machine_id, canonical_left, canonical_right, 0u64, rows.length);
+    let end: u64 = upper_bound(rows, machine_id, canonical_left, canonical_right, start, rows.length - start);
+    match start <= end {
+        true -> TableIndexSpan { start: start, count: end - start },
+        _ -> TableIndexSpan { start: start, count: 0u64 }
+    }
 
     machine lower_bound(
         arr: @[EntryContractOrderProvenance],
@@ -2615,21 +2606,28 @@ public machine entry_order_provenance_span(
         l_id: u64,
         r_id: u64,
         low: u64,
-        high: u64,
-        steps_remaining: u64
+        span: u64
     ) -> u64
-        requires low <= high && high <= arr.length
+        requires low <= arr.length && span <= arr.length - low
         ensures result <= arr.length
-        terminates by steps_remaining
+        terminates by span
     {
-        transition low < high && steps_remaining > 0u64 {
+        transition span > 0u64 {
             true -> {
-                let mid: u64 = low + (high - low) / 2u64;
-                let row: EntryContractOrderProvenance = arr[mid];
-                let less: bool = row.machine_id < m_id || (row.machine_id == m_id && (row.left_value_id < l_id || (row.left_value_id == l_id && row.right_value_id < r_id)));
-                match less {
-                    true -> lower_bound(arr, m_id, l_id, r_id, mid + 1u64, high, steps_remaining - 1u64),
-                    _ -> lower_bound(arr, m_id, l_id, r_id, low, mid, steps_remaining - 1u64)
+                let span_m1: u64 = span - 1u64;
+                let half: u64 = span / 2u64;
+                match half <= span_m1 && half < arr.length - low {
+                    false -> low,
+                    true -> {
+                        let mid: u64 = low + half;
+                        let row: EntryContractOrderProvenance = arr[mid];
+                        let less: bool = row.machine_id < m_id || (row.machine_id == m_id && (row.left_value_id < l_id || (row.left_value_id == l_id
+                            && row.right_value_id < r_id)));
+                        match less {
+                            true -> lower_bound(arr, m_id, l_id, r_id, mid + 1u64, span_m1 - half),
+                            _ -> lower_bound(arr, m_id, l_id, r_id, low, half)
+                        }
+                    }
                 }
             },
             _ -> low
@@ -2642,20 +2640,26 @@ public machine entry_order_provenance_span(
         l_id: u64,
         r_id: u64,
         low: u64,
-        high: u64,
-        steps_remaining: u64
+        span: u64
     ) -> u64
-        requires low <= high && high <= arr.length
-        ensures result >= low && result <= arr.length
-        terminates by steps_remaining
+        requires low <= arr.length && span <= arr.length - low
+        ensures result <= arr.length
+        terminates by span
     {
-        transition low < high && steps_remaining > 0u64 {
+        transition span > 0u64 {
             true -> {
-                let mid: u64 = low + (high - low) / 2u64;
-                let row: EntryContractOrderProvenance = arr[mid];
-                match row.machine_id == m_id && row.left_value_id == l_id && row.right_value_id == r_id {
-                    true -> upper_bound(arr, m_id, l_id, r_id, mid + 1u64, high, steps_remaining - 1u64),
-                    _ -> upper_bound(arr, m_id, l_id, r_id, low, mid, steps_remaining - 1u64)
+                let span_m1: u64 = span - 1u64;
+                let half: u64 = span / 2u64;
+                match half <= span_m1 && half < arr.length - low {
+                    false -> low,
+                    true -> {
+                        let mid: u64 = low + half;
+                        let row: EntryContractOrderProvenance = arr[mid];
+                        match row.machine_id == m_id && row.left_value_id == l_id && row.right_value_id == r_id {
+                            true -> upper_bound(arr, m_id, l_id, r_id, mid + 1u64, span_m1 - half),
+                            _ -> upper_bound(arr, m_id, l_id, r_id, low, half)
+                        }
+                    }
                 }
             },
             _ -> low
@@ -2667,27 +2671,36 @@ public machine sealed_site_facts_span(
     facts: @[SealedSiteFact],
     machine_id: u64
 ) -> TableIndexSpan {
-    let start: u64 = lower_bound(facts, machine_id, 0u64, facts.length, 64u64);
-    let end: u64 = upper_bound(facts, machine_id, start, facts.length, 64u64);
-    TableIndexSpan { start: start, count: end - start }
+    let start: u64 = lower_bound(facts, machine_id, 0u64, facts.length);
+    let end: u64 = upper_bound(facts, machine_id, start, facts.length - start);
+    match start <= end {
+        true -> TableIndexSpan { start: start, count: end - start },
+        _ -> TableIndexSpan { start: start, count: 0u64 }
+    }
 
     machine lower_bound(
         arr: @[SealedSiteFact],
         m_id: u64,
         low: u64,
-        high: u64,
-        steps_remaining: u64
+        span: u64
     ) -> u64
-        requires low <= high && high <= arr.length
+        requires low <= arr.length && span <= arr.length - low
         ensures result <= arr.length
-        terminates by steps_remaining
+        terminates by span
     {
-        transition low < high && steps_remaining > 0u64 {
+        transition span > 0u64 {
             true -> {
-                let mid: u64 = low + (high - low) / 2u64;
-                match arr[mid].machine_id < m_id {
-                    true -> lower_bound(arr, m_id, mid + 1u64, high, steps_remaining - 1u64),
-                    _ -> lower_bound(arr, m_id, low, mid, steps_remaining - 1u64)
+                let span_m1: u64 = span - 1u64;
+                let half: u64 = span / 2u64;
+                match half <= span_m1 && half < arr.length - low {
+                    false -> low,
+                    true -> {
+                        let mid: u64 = low + half;
+                        match arr[mid].machine_id < m_id {
+                            true -> lower_bound(arr, m_id, mid + 1u64, span_m1 - half),
+                            _ -> lower_bound(arr, m_id, low, half)
+                        }
+                    }
                 }
             },
             _ -> low
@@ -2698,19 +2711,25 @@ public machine sealed_site_facts_span(
         arr: @[SealedSiteFact],
         m_id: u64,
         low: u64,
-        high: u64,
-        steps_remaining: u64
+        span: u64
     ) -> u64
-        requires low <= high && high <= arr.length
-        ensures result >= low && result <= arr.length
-        terminates by steps_remaining
+        requires low <= arr.length && span <= arr.length - low
+        ensures result <= arr.length
+        terminates by span
     {
-        transition low < high && steps_remaining > 0u64 {
+        transition span > 0u64 {
             true -> {
-                let mid: u64 = low + (high - low) / 2u64;
-                match arr[mid].machine_id == m_id {
-                    true -> upper_bound(arr, m_id, mid + 1u64, high, steps_remaining - 1u64),
-                    _ -> upper_bound(arr, m_id, low, mid, steps_remaining - 1u64)
+                let span_m1: u64 = span - 1u64;
+                let half: u64 = span / 2u64;
+                match half <= span_m1 && half < arr.length - low {
+                    false -> low,
+                    true -> {
+                        let mid: u64 = low + half;
+                        match arr[mid].machine_id == m_id {
+                            true -> upper_bound(arr, m_id, mid + 1u64, span_m1 - half),
+                            _ -> upper_bound(arr, m_id, low, half)
+                        }
+                    }
                 }
             },
             _ -> low
@@ -2722,27 +2741,36 @@ public machine sealed_index_orders_span(
     orders: @[|vr|::SealedIndexOrder],
     machine_id: u64
 ) -> TableIndexSpan {
-    let start: u64 = lower_bound(orders, machine_id, 0u64, orders.length, 64u64);
-    let end: u64 = upper_bound(orders, machine_id, start, orders.length, 64u64);
-    TableIndexSpan { start: start, count: end - start }
+    let start: u64 = lower_bound(orders, machine_id, 0u64, orders.length);
+    let end: u64 = upper_bound(orders, machine_id, start, orders.length - start);
+    match start <= end {
+        true -> TableIndexSpan { start: start, count: end - start },
+        _ -> TableIndexSpan { start: start, count: 0u64 }
+    }
 
     machine lower_bound(
         arr: @[|vr|::SealedIndexOrder],
         m_id: u64,
         low: u64,
-        high: u64,
-        steps_remaining: u64
+        span: u64
     ) -> u64
-        requires low <= high && high <= arr.length
+        requires low <= arr.length && span <= arr.length - low
         ensures result <= arr.length
-        terminates by steps_remaining
+        terminates by span
     {
-        transition low < high && steps_remaining > 0u64 {
+        transition span > 0u64 {
             true -> {
-                let mid: u64 = low + (high - low) / 2u64;
-                match arr[mid].machine_id < m_id {
-                    true -> lower_bound(arr, m_id, mid + 1u64, high, steps_remaining - 1u64),
-                    _ -> lower_bound(arr, m_id, low, mid, steps_remaining - 1u64)
+                let span_m1: u64 = span - 1u64;
+                let half: u64 = span / 2u64;
+                match half <= span_m1 && half < arr.length - low {
+                    false -> low,
+                    true -> {
+                        let mid: u64 = low + half;
+                        match arr[mid].machine_id < m_id {
+                            true -> lower_bound(arr, m_id, mid + 1u64, span_m1 - half),
+                            _ -> lower_bound(arr, m_id, low, half)
+                        }
+                    }
                 }
             },
             _ -> low
@@ -2753,19 +2781,25 @@ public machine sealed_index_orders_span(
         arr: @[|vr|::SealedIndexOrder],
         m_id: u64,
         low: u64,
-        high: u64,
-        steps_remaining: u64
+        span: u64
     ) -> u64
-        requires low <= high && high <= arr.length
-        ensures result >= low && result <= arr.length
-        terminates by steps_remaining
+        requires low <= arr.length && span <= arr.length - low
+        ensures result <= arr.length
+        terminates by span
     {
-        transition low < high && steps_remaining > 0u64 {
+        transition span > 0u64 {
             true -> {
-                let mid: u64 = low + (high - low) / 2u64;
-                match arr[mid].machine_id == m_id {
-                    true -> upper_bound(arr, m_id, mid + 1u64, high, steps_remaining - 1u64),
-                    _ -> upper_bound(arr, m_id, low, mid, steps_remaining - 1u64)
+                let span_m1: u64 = span - 1u64;
+                let half: u64 = span / 2u64;
+                match half <= span_m1 && half < arr.length - low {
+                    false -> low,
+                    true -> {
+                        let mid: u64 = low + half;
+                        match arr[mid].machine_id == m_id {
+                            true -> upper_bound(arr, m_id, mid + 1u64, span_m1 - half),
+                            _ -> upper_bound(arr, m_id, low, half)
+                        }
+                    }
                 }
             },
             _ -> low
@@ -2778,35 +2812,41 @@ public machine find_carrier_entry(
     machine_id: u64,
     carrier: PhysicalCarrier
 ) -> CarrierEntryLookup {
-    bsearch(entries, machine_id, carrier, 0u64, entries.length, 64u64)
+    bsearch(entries, machine_id, carrier, 0u64, entries.length)
 
     machine bsearch(
         arr: @[PhysicalCarrierEntry],
         m_id: u64,
         target: PhysicalCarrier,
         low: u64,
-        high: u64,
-        steps_remaining: u64
+        span: u64
     ) -> CarrierEntryLookup
-        requires low <= high && high <= arr.length
-        terminates by steps_remaining
+        requires low <= arr.length && span <= arr.length - low
+        terminates by span
     {
-        transition low < high && steps_remaining > 0u64 {
+        transition span > 0u64 {
             true -> {
-                let mid: u64 = low + (high - low) / 2u64;
-                let entry: PhysicalCarrierEntry = arr[mid];
-                let m_cmp: i8 = compare_u64(entry.machine_id, m_id);
-                let cmp: i8 = match m_cmp != 0i8 {
-                    true -> m_cmp,
-                    _ -> compare_physical_carrier(entry.carrier, target)
-                };
-                match cmp == 0i8 {
-                    true -> CarrierEntryLookup { found: true, entry_index: mid },
-                    _ ->
-                        match cmp < 0i8 {
-                            true -> bsearch(arr, m_id, target, mid + 1u64, high, steps_remaining - 1u64),
-                            _ -> bsearch(arr, m_id, target, low, mid, steps_remaining - 1u64)
+                let span_m1: u64 = span - 1u64;
+                let half: u64 = span / 2u64;
+                match half <= span_m1 && half < arr.length - low {
+                    false -> CarrierEntryLookup { found: false, entry_index: 0u64 },
+                    true -> {
+                        let mid: u64 = low + half;
+                        let entry: PhysicalCarrierEntry = arr[mid];
+                        let m_cmp: i8 = compare_u64(entry.machine_id, m_id);
+                        let cmp: i8 = match m_cmp != 0i8 {
+                            true -> m_cmp,
+                            _ -> compare_physical_carrier(entry.carrier, target)
+                        };
+                        match cmp == 0i8 {
+                            true -> CarrierEntryLookup { found: true, entry_index: mid },
+                            _ ->
+                                match cmp < 0i8 {
+                                    true -> bsearch(arr, m_id, target, mid + 1u64, span_m1 - half),
+                                    _ -> bsearch(arr, m_id, target, low, half)
+                                }
                         }
+                    }
                 }
             },
             _ -> CarrierEntryLookup { found: false, entry_index: 0u64 }
@@ -2818,27 +2858,36 @@ public machine machine_carrier_entries_span(
     entries: @[PhysicalCarrierEntry],
     machine_id: u64
 ) -> TableIndexSpan {
-    let start: u64 = lower_bound(entries, machine_id, 0u64, entries.length, 64u64);
-    let end: u64 = upper_bound(entries, machine_id, start, entries.length, 64u64);
-    TableIndexSpan { start: start, count: end - start }
+    let start: u64 = lower_bound(entries, machine_id, 0u64, entries.length);
+    let end: u64 = upper_bound(entries, machine_id, start, entries.length - start);
+    match start <= end {
+        true -> TableIndexSpan { start: start, count: end - start },
+        _ -> TableIndexSpan { start: start, count: 0u64 }
+    }
 
     machine lower_bound(
         arr: @[PhysicalCarrierEntry],
         m_id: u64,
         low: u64,
-        high: u64,
-        steps_remaining: u64
+        span: u64
     ) -> u64
-        requires low <= high && high <= arr.length
+        requires low <= arr.length && span <= arr.length - low
         ensures result <= arr.length
-        terminates by steps_remaining
+        terminates by span
     {
-        transition low < high && steps_remaining > 0u64 {
+        transition span > 0u64 {
             true -> {
-                let mid: u64 = low + (high - low) / 2u64;
-                match arr[mid].machine_id < m_id {
-                    true -> lower_bound(arr, m_id, mid + 1u64, high, steps_remaining - 1u64),
-                    _ -> lower_bound(arr, m_id, low, mid, steps_remaining - 1u64)
+                let span_m1: u64 = span - 1u64;
+                let half: u64 = span / 2u64;
+                match half <= span_m1 && half < arr.length - low {
+                    false -> low,
+                    true -> {
+                        let mid: u64 = low + half;
+                        match arr[mid].machine_id < m_id {
+                            true -> lower_bound(arr, m_id, mid + 1u64, span_m1 - half),
+                            _ -> lower_bound(arr, m_id, low, half)
+                        }
+                    }
                 }
             },
             _ -> low
@@ -2849,19 +2898,25 @@ public machine machine_carrier_entries_span(
         arr: @[PhysicalCarrierEntry],
         m_id: u64,
         low: u64,
-        high: u64,
-        steps_remaining: u64
+        span: u64
     ) -> u64
-        requires low <= high && high <= arr.length
-        ensures result >= low && result <= arr.length
-        terminates by steps_remaining
+        requires low <= arr.length && span <= arr.length - low
+        ensures result <= arr.length
+        terminates by span
     {
-        transition low < high && steps_remaining > 0u64 {
+        transition span > 0u64 {
             true -> {
-                let mid: u64 = low + (high - low) / 2u64;
-                match arr[mid].machine_id == m_id {
-                    true -> upper_bound(arr, m_id, mid + 1u64, high, steps_remaining - 1u64),
-                    _ -> upper_bound(arr, m_id, low, mid, steps_remaining - 1u64)
+                let span_m1: u64 = span - 1u64;
+                let half: u64 = span / 2u64;
+                match half <= span_m1 && half < arr.length - low {
+                    false -> low,
+                    true -> {
+                        let mid: u64 = low + half;
+                        match arr[mid].machine_id == m_id {
+                            true -> upper_bound(arr, m_id, mid + 1u64, span_m1 - half),
+                            _ -> upper_bound(arr, m_id, low, half)
+                        }
+                    }
                 }
             },
             _ -> low
@@ -3620,12 +3675,12 @@ machine find_downstream_carrier_proof(
     downstream_subjects: @[|ft|::FactSubjectIdentity],
     downstream_proofs: @[RetainedProofIdentity]
 ) -> DownstreamProofMatch {
-    let exact_start: u64 = lower_bound_exact(downstream_proofs, upstream_proof, 0u64, downstream_proofs.length, 64u64);
+    let exact_start: u64 = lower_bound_exact(downstream_proofs, upstream_proof, 0u64, downstream_proofs.length);
     let exact_match: DownstreamProofMatch = scan_exact(upstream_subjects, upstream_proof, downstream_subjects, downstream_proofs, exact_start);
     match exact_match.found {
         true -> exact_match,
         _ -> {
-            let ob_start: u64 = lower_bound_obligation(downstream_proofs, upstream_proof.obligation_id, 0u64, downstream_proofs.length, 64u64);
+            let ob_start: u64 = lower_bound_obligation(downstream_proofs, upstream_proof.obligation_id, 0u64, downstream_proofs.length);
             scan_obligation(upstream_proof, downstream_proofs, ob_start)
         }
     }
@@ -3663,19 +3718,25 @@ machine find_downstream_carrier_proof(
         arr: @[RetainedProofIdentity],
         target: RetainedProofIdentity,
         low: u64,
-        high: u64,
-        steps_remaining: u64
+        span: u64
     ) -> u64
-        requires low <= high && high <= arr.length
+        requires low <= arr.length && span <= arr.length - low
         ensures result <= arr.length
-        terminates by steps_remaining
+        terminates by span
     {
-        transition low < high && steps_remaining > 0u64 {
+        transition span > 0u64 {
             true -> {
-                let mid: u64 = low + (high - low) / 2u64;
-                match compare_exact_prefix(arr[mid], target) < 0i8 {
-                    true -> lower_bound_exact(arr, target, mid + 1u64, high, steps_remaining - 1u64),
-                    _ -> lower_bound_exact(arr, target, low, mid, steps_remaining - 1u64)
+                let span_m1: u64 = span - 1u64;
+                let half: u64 = span / 2u64;
+                match half <= span_m1 && half < arr.length - low {
+                    false -> low,
+                    true -> {
+                        let mid: u64 = low + half;
+                        match compare_exact_prefix(arr[mid], target) < 0i8 {
+                            true -> lower_bound_exact(arr, target, mid + 1u64, span_m1 - half),
+                            _ -> lower_bound_exact(arr, target, low, half)
+                        }
+                    }
                 }
             },
             _ -> low
@@ -3706,19 +3767,25 @@ machine find_downstream_carrier_proof(
         arr: @[RetainedProofIdentity],
         obligation_id: u64,
         low: u64,
-        high: u64,
-        steps_remaining: u64
+        span: u64
     ) -> u64
-        requires low <= high && high <= arr.length
+        requires low <= arr.length && span <= arr.length - low
         ensures result <= arr.length
-        terminates by steps_remaining
+        terminates by span
     {
-        transition low < high && steps_remaining > 0u64 {
+        transition span > 0u64 {
             true -> {
-                let mid: u64 = low + (high - low) / 2u64;
-                match arr[mid].obligation_id < obligation_id {
-                    true -> lower_bound_obligation(arr, obligation_id, mid + 1u64, high, steps_remaining - 1u64),
-                    _ -> lower_bound_obligation(arr, obligation_id, low, mid, steps_remaining - 1u64)
+                let span_m1: u64 = span - 1u64;
+                let half: u64 = span / 2u64;
+                match half <= span_m1 && half < arr.length - low {
+                    false -> low,
+                    true -> {
+                        let mid: u64 = low + half;
+                        match arr[mid].obligation_id < obligation_id {
+                            true -> lower_bound_obligation(arr, obligation_id, mid + 1u64, span_m1 - half),
+                            _ -> lower_bound_obligation(arr, obligation_id, low, half)
+                        }
+                    }
                 }
             },
             _ -> low
@@ -3930,11 +3997,11 @@ machine find_downstream_sealed_index_order(
     let span: TableIndexSpan = sealed_index_orders_span(downstream_orders, target.machine_id);
     match span.start <= downstream_orders.length && span.count <= downstream_orders.length - span.start {
         true -> {
-            let exact: u64 = bsearch_exact(downstream_orders, target, span.start, span.start + span.count, 64u64);
+            let exact: u64 = bsearch_exact(downstream_orders, target, span.start, span.count);
             match exact < downstream_orders.length {
                 true -> exact,
                 _ -> {
-                    let fb: u64 = lower_bound_op_ob(downstream_orders, target.operation_id, target.obligation_id, span.start, span.start + span.count, 64u64);
+                    let fb: u64 = lower_bound_op_ob(downstream_orders, target.operation_id, target.obligation_id, span.start, span.count);
                     match fb < span.start + span.count && fb < downstream_orders.length && downstream_orders[fb].operation_id == target.operation_id
                             && downstream_orders[fb].obligation_id == target.obligation_id {
                         true -> fb,
@@ -3950,23 +4017,29 @@ machine find_downstream_sealed_index_order(
         arr: @[|vr|::SealedIndexOrder],
         key: |vr|::SealedIndexOrder,
         low: u64,
-        high: u64,
-        steps_remaining: u64
+        span: u64
     ) -> u64
-        requires low <= high && high <= arr.length
-        terminates by steps_remaining
+        requires low <= arr.length && span <= arr.length - low
+        terminates by span
     {
-        transition low < high && steps_remaining > 0u64 {
+        transition span > 0u64 {
             true -> {
-                let mid: u64 = low + (high - low) / 2u64;
-                let cmp: i8 = compare_sealed_index_order(arr[mid], key);
-                match cmp == 0i8 {
-                    true -> mid,
-                    _ ->
-                        match cmp < 0i8 {
-                            true -> bsearch_exact(arr, key, mid + 1u64, high, steps_remaining - 1u64),
-                            _ -> bsearch_exact(arr, key, low, mid, steps_remaining - 1u64)
+                let span_m1: u64 = span - 1u64;
+                let half: u64 = span / 2u64;
+                match half <= span_m1 && half < arr.length - low {
+                    false -> arr.length,
+                    true -> {
+                        let mid: u64 = low + half;
+                        let cmp: i8 = compare_sealed_index_order(arr[mid], key);
+                        match cmp == 0i8 {
+                            true -> mid,
+                            _ ->
+                                match cmp < 0i8 {
+                                    true -> bsearch_exact(arr, key, mid + 1u64, span_m1 - half),
+                                    _ -> bsearch_exact(arr, key, low, half)
+                                }
                         }
+                    }
                 }
             },
             _ -> arr.length
@@ -3978,21 +4051,27 @@ machine find_downstream_sealed_index_order(
         op_id: u64,
         ob_id: u64,
         low: u64,
-        high: u64,
-        steps_remaining: u64
+        span: u64
     ) -> u64
-        requires low <= high && high <= arr.length
+        requires low <= arr.length && span <= arr.length - low
         ensures result <= arr.length
-        terminates by steps_remaining
+        terminates by span
     {
-        transition low < high && steps_remaining > 0u64 {
+        transition span > 0u64 {
             true -> {
-                let mid: u64 = low + (high - low) / 2u64;
-                let c: |vr|::SealedIndexOrder = arr[mid];
-                let less: bool = c.operation_id < op_id || (c.operation_id == op_id && c.obligation_id < ob_id);
-                match less {
-                    true -> lower_bound_op_ob(arr, op_id, ob_id, mid + 1u64, high, steps_remaining - 1u64),
-                    _ -> lower_bound_op_ob(arr, op_id, ob_id, low, mid, steps_remaining - 1u64)
+                let span_m1: u64 = span - 1u64;
+                let half: u64 = span / 2u64;
+                match half <= span_m1 && half < arr.length - low {
+                    false -> low,
+                    true -> {
+                        let mid: u64 = low + half;
+                        let c: |vr|::SealedIndexOrder = arr[mid];
+                        let less: bool = c.operation_id < op_id || (c.operation_id == op_id && c.obligation_id < ob_id);
+                        match less {
+                            true -> lower_bound_op_ob(arr, op_id, ob_id, mid + 1u64, span_m1 - half),
+                            _ -> lower_bound_op_ob(arr, op_id, ob_id, low, half)
+                        }
+                    }
                 }
             },
             _ -> low
@@ -4008,18 +4087,18 @@ machine find_downstream_entry_range(
     match span.start <= downstream_rows.length && span.count <= downstream_rows.length - span.start {
         true -> {
             let end: u64 = span.start + span.count;
-            let exact: u64 = bsearch_exact(downstream_rows, row, span.start, end, 64u64);
+            let exact: u64 = bsearch_exact(downstream_rows, row, span.start, span.count);
             match exact < downstream_rows.length {
                 true -> exact,
                 _ -> {
-                    let fb_digest: u64 = lower_bound_digest(downstream_rows, row, span.start, end, 64u64);
+                    let fb_digest: u64 = lower_bound_digest(downstream_rows, row, span.start, span.count);
                     match fb_digest < end && fb_digest < downstream_rows.length && downstream_rows[fb_digest].contract_id == row.contract_id && clause_origin_eq(
                             downstream_rows[fb_digest].clause_origin,
                             row.clause_origin
                         ) && digests_equal(@downstream_rows[fb_digest].clause_digest[..], @row.clause_digest[..]) {
                         true -> fb_digest,
                         _ -> {
-                            let fb_origin: u64 = lower_bound_origin(downstream_rows, row, span.start, end, 64u64);
+                            let fb_origin: u64 = lower_bound_origin(downstream_rows, row, span.start, span.count);
                             match fb_origin < end && fb_origin < downstream_rows.length && downstream_rows[fb_origin].contract_id == row.contract_id
                                     && clause_origin_eq(downstream_rows[fb_origin].clause_origin, row.clause_origin) {
                                 true -> fb_origin,
@@ -4037,23 +4116,29 @@ machine find_downstream_entry_range(
         arr: @[EntryContractRangeProvenance],
         key: EntryContractRangeProvenance,
         low: u64,
-        high: u64,
-        steps_remaining: u64
+        span: u64
     ) -> u64
-        requires low <= high && high <= arr.length
-        terminates by steps_remaining
+        requires low <= arr.length && span <= arr.length - low
+        terminates by span
     {
-        transition low < high && steps_remaining > 0u64 {
+        transition span > 0u64 {
             true -> {
-                let mid: u64 = low + (high - low) / 2u64;
-                let cmp: i8 = compare_entry_range_provenance(arr[mid], key);
-                match cmp == 0i8 {
-                    true -> mid,
-                    _ ->
-                        match cmp < 0i8 {
-                            true -> bsearch_exact(arr, key, mid + 1u64, high, steps_remaining - 1u64),
-                            _ -> bsearch_exact(arr, key, low, mid, steps_remaining - 1u64)
+                let span_m1: u64 = span - 1u64;
+                let half: u64 = span / 2u64;
+                match half <= span_m1 && half < arr.length - low {
+                    false -> arr.length,
+                    true -> {
+                        let mid: u64 = low + half;
+                        let cmp: i8 = compare_entry_range_provenance(arr[mid], key);
+                        match cmp == 0i8 {
+                            true -> mid,
+                            _ ->
+                                match cmp < 0i8 {
+                                    true -> bsearch_exact(arr, key, mid + 1u64, span_m1 - half),
+                                    _ -> bsearch_exact(arr, key, low, half)
+                                }
                         }
+                    }
                 }
             },
             _ -> arr.length
@@ -4081,19 +4166,25 @@ machine find_downstream_entry_range(
         arr: @[EntryContractRangeProvenance],
         key: EntryContractRangeProvenance,
         low: u64,
-        high: u64,
-        steps_remaining: u64
+        span: u64
     ) -> u64
-        requires low <= high && high <= arr.length
+        requires low <= arr.length && span <= arr.length - low
         ensures result <= arr.length
-        terminates by steps_remaining
+        terminates by span
     {
-        transition low < high && steps_remaining > 0u64 {
+        transition span > 0u64 {
             true -> {
-                let mid: u64 = low + (high - low) / 2u64;
-                match cmp_digest_key(arr[mid], key) < 0i8 {
-                    true -> lower_bound_digest(arr, key, mid + 1u64, high, steps_remaining - 1u64),
-                    _ -> lower_bound_digest(arr, key, low, mid, steps_remaining - 1u64)
+                let span_m1: u64 = span - 1u64;
+                let half: u64 = span / 2u64;
+                match half <= span_m1 && half < arr.length - low {
+                    false -> low,
+                    true -> {
+                        let mid: u64 = low + half;
+                        match cmp_digest_key(arr[mid], key) < 0i8 {
+                            true -> lower_bound_digest(arr, key, mid + 1u64, span_m1 - half),
+                            _ -> lower_bound_digest(arr, key, low, half)
+                        }
+                    }
                 }
             },
             _ -> low
@@ -4104,21 +4195,27 @@ machine find_downstream_entry_range(
         arr: @[EntryContractRangeProvenance],
         key: EntryContractRangeProvenance,
         low: u64,
-        high: u64,
-        steps_remaining: u64
+        span: u64
     ) -> u64
-        requires low <= high && high <= arr.length
+        requires low <= arr.length && span <= arr.length - low
         ensures result <= arr.length
-        terminates by steps_remaining
+        terminates by span
     {
-        transition low < high && steps_remaining > 0u64 {
+        transition span > 0u64 {
             true -> {
-                let mid: u64 = low + (high - low) / 2u64;
-                let c_cmp: i8 = compare_u64(arr[mid].contract_id, key.contract_id);
-                let less: bool = c_cmp < 0i8 || (c_cmp == 0i8 && compare_clause_origin(arr[mid].clause_origin, key.clause_origin) < 0i8);
-                match less {
-                    true -> lower_bound_origin(arr, key, mid + 1u64, high, steps_remaining - 1u64),
-                    _ -> lower_bound_origin(arr, key, low, mid, steps_remaining - 1u64)
+                let span_m1: u64 = span - 1u64;
+                let half: u64 = span / 2u64;
+                match half <= span_m1 && half < arr.length - low {
+                    false -> low,
+                    true -> {
+                        let mid: u64 = low + half;
+                        let c_cmp: i8 = compare_u64(arr[mid].contract_id, key.contract_id);
+                        let less: bool = c_cmp < 0i8 || (c_cmp == 0i8 && compare_clause_origin(arr[mid].clause_origin, key.clause_origin) < 0i8);
+                        match less {
+                            true -> lower_bound_origin(arr, key, mid + 1u64, span_m1 - half),
+                            _ -> lower_bound_origin(arr, key, low, half)
+                        }
+                    }
                 }
             },
             _ -> low
@@ -4134,18 +4231,18 @@ machine find_downstream_entry_order(
     match span.start <= downstream_rows.length && span.count <= downstream_rows.length - span.start {
         true -> {
             let end: u64 = span.start + span.count;
-            let exact: u64 = bsearch_exact(downstream_rows, row, span.start, end, 64u64);
+            let exact: u64 = bsearch_exact(downstream_rows, row, span.start, span.count);
             match exact < downstream_rows.length {
                 true -> exact,
                 _ -> {
-                    let fb_digest: u64 = lower_bound_digest(downstream_rows, row, span.start, end, 64u64);
+                    let fb_digest: u64 = lower_bound_digest(downstream_rows, row, span.start, span.count);
                     match fb_digest < end && fb_digest < downstream_rows.length && downstream_rows[fb_digest].contract_id == row.contract_id && clause_origin_eq(
                             downstream_rows[fb_digest].clause_origin,
                             row.clause_origin
                         ) && digests_equal(@downstream_rows[fb_digest].clause_digest[..], @row.clause_digest[..]) {
                         true -> fb_digest,
                         _ -> {
-                            let fb_origin: u64 = lower_bound_origin(downstream_rows, row, span.start, end, 64u64);
+                            let fb_origin: u64 = lower_bound_origin(downstream_rows, row, span.start, span.count);
                             match fb_origin < end && fb_origin < downstream_rows.length && downstream_rows[fb_origin].contract_id == row.contract_id
                                     && clause_origin_eq(downstream_rows[fb_origin].clause_origin, row.clause_origin) {
                                 true -> fb_origin,
@@ -4163,23 +4260,29 @@ machine find_downstream_entry_order(
         arr: @[EntryContractOrderProvenance],
         key: EntryContractOrderProvenance,
         low: u64,
-        high: u64,
-        steps_remaining: u64
+        span: u64
     ) -> u64
-        requires low <= high && high <= arr.length
-        terminates by steps_remaining
+        requires low <= arr.length && span <= arr.length - low
+        terminates by span
     {
-        transition low < high && steps_remaining > 0u64 {
+        transition span > 0u64 {
             true -> {
-                let mid: u64 = low + (high - low) / 2u64;
-                let cmp: i8 = compare_entry_order_provenance(arr[mid], key);
-                match cmp == 0i8 {
-                    true -> mid,
-                    _ ->
-                        match cmp < 0i8 {
-                            true -> bsearch_exact(arr, key, mid + 1u64, high, steps_remaining - 1u64),
-                            _ -> bsearch_exact(arr, key, low, mid, steps_remaining - 1u64)
+                let span_m1: u64 = span - 1u64;
+                let half: u64 = span / 2u64;
+                match half <= span_m1 && half < arr.length - low {
+                    false -> arr.length,
+                    true -> {
+                        let mid: u64 = low + half;
+                        let cmp: i8 = compare_entry_order_provenance(arr[mid], key);
+                        match cmp == 0i8 {
+                            true -> mid,
+                            _ ->
+                                match cmp < 0i8 {
+                                    true -> bsearch_exact(arr, key, mid + 1u64, span_m1 - half),
+                                    _ -> bsearch_exact(arr, key, low, half)
+                                }
                         }
+                    }
                 }
             },
             _ -> arr.length
@@ -4207,19 +4310,25 @@ machine find_downstream_entry_order(
         arr: @[EntryContractOrderProvenance],
         key: EntryContractOrderProvenance,
         low: u64,
-        high: u64,
-        steps_remaining: u64
+        span: u64
     ) -> u64
-        requires low <= high && high <= arr.length
+        requires low <= arr.length && span <= arr.length - low
         ensures result <= arr.length
-        terminates by steps_remaining
+        terminates by span
     {
-        transition low < high && steps_remaining > 0u64 {
+        transition span > 0u64 {
             true -> {
-                let mid: u64 = low + (high - low) / 2u64;
-                match cmp_digest_key(arr[mid], key) < 0i8 {
-                    true -> lower_bound_digest(arr, key, mid + 1u64, high, steps_remaining - 1u64),
-                    _ -> lower_bound_digest(arr, key, low, mid, steps_remaining - 1u64)
+                let span_m1: u64 = span - 1u64;
+                let half: u64 = span / 2u64;
+                match half <= span_m1 && half < arr.length - low {
+                    false -> low,
+                    true -> {
+                        let mid: u64 = low + half;
+                        match cmp_digest_key(arr[mid], key) < 0i8 {
+                            true -> lower_bound_digest(arr, key, mid + 1u64, span_m1 - half),
+                            _ -> lower_bound_digest(arr, key, low, half)
+                        }
+                    }
                 }
             },
             _ -> low
@@ -4230,21 +4339,27 @@ machine find_downstream_entry_order(
         arr: @[EntryContractOrderProvenance],
         key: EntryContractOrderProvenance,
         low: u64,
-        high: u64,
-        steps_remaining: u64
+        span: u64
     ) -> u64
-        requires low <= high && high <= arr.length
+        requires low <= arr.length && span <= arr.length - low
         ensures result <= arr.length
-        terminates by steps_remaining
+        terminates by span
     {
-        transition low < high && steps_remaining > 0u64 {
+        transition span > 0u64 {
             true -> {
-                let mid: u64 = low + (high - low) / 2u64;
-                let c_cmp: i8 = compare_u64(arr[mid].contract_id, key.contract_id);
-                let less: bool = c_cmp < 0i8 || (c_cmp == 0i8 && compare_clause_origin(arr[mid].clause_origin, key.clause_origin) < 0i8);
-                match less {
-                    true -> lower_bound_origin(arr, key, mid + 1u64, high, steps_remaining - 1u64),
-                    _ -> lower_bound_origin(arr, key, low, mid, steps_remaining - 1u64)
+                let span_m1: u64 = span - 1u64;
+                let half: u64 = span / 2u64;
+                match half <= span_m1 && half < arr.length - low {
+                    false -> low,
+                    true -> {
+                        let mid: u64 = low + half;
+                        let c_cmp: i8 = compare_u64(arr[mid].contract_id, key.contract_id);
+                        let less: bool = c_cmp < 0i8 || (c_cmp == 0i8 && compare_clause_origin(arr[mid].clause_origin, key.clause_origin) < 0i8);
+                        match less {
+                            true -> lower_bound_origin(arr, key, mid + 1u64, span_m1 - half),
+                            _ -> lower_bound_origin(arr, key, low, half)
+                        }
+                    }
                 }
             },
             _ -> low
@@ -4260,11 +4375,11 @@ machine find_downstream_sealed_site_fact(
     match span.start <= downstream_facts.length && span.count <= downstream_facts.length - span.start {
         true -> {
             let end: u64 = span.start + span.count;
-            let exact: u64 = bsearch_exact(downstream_facts, site_fact, span.start, end, 64u64);
+            let exact: u64 = bsearch_exact(downstream_facts, site_fact, span.start, span.count);
             match exact < downstream_facts.length {
                 true -> exact,
                 _ -> {
-                    let fb: u64 = lower_bound_owner_ob(downstream_facts, site_fact, span.start, end, 64u64);
+                    let fb: u64 = lower_bound_owner_ob(downstream_facts, site_fact, span.start, span.count);
                     match fb < end && fb < downstream_facts.length && sealed_owner_eq(downstream_facts[fb].owner, site_fact.owner) && downstream_facts[fb].obligation_id == site_fact.obligation_id {
                         true -> fb,
                         _ -> downstream_facts.length
@@ -4279,23 +4394,29 @@ machine find_downstream_sealed_site_fact(
         arr: @[SealedSiteFact],
         key: SealedSiteFact,
         low: u64,
-        high: u64,
-        steps_remaining: u64
+        span: u64
     ) -> u64
-        requires low <= high && high <= arr.length
-        terminates by steps_remaining
+        requires low <= arr.length && span <= arr.length - low
+        terminates by span
     {
-        transition low < high && steps_remaining > 0u64 {
+        transition span > 0u64 {
             true -> {
-                let mid: u64 = low + (high - low) / 2u64;
-                let cmp: i8 = compare_sealed_site_fact(arr[mid], key);
-                match cmp == 0i8 {
-                    true -> mid,
-                    _ ->
-                        match cmp < 0i8 {
-                            true -> bsearch_exact(arr, key, mid + 1u64, high, steps_remaining - 1u64),
-                            _ -> bsearch_exact(arr, key, low, mid, steps_remaining - 1u64)
+                let span_m1: u64 = span - 1u64;
+                let half: u64 = span / 2u64;
+                match half <= span_m1 && half < arr.length - low {
+                    false -> arr.length,
+                    true -> {
+                        let mid: u64 = low + half;
+                        let cmp: i8 = compare_sealed_site_fact(arr[mid], key);
+                        match cmp == 0i8 {
+                            true -> mid,
+                            _ ->
+                                match cmp < 0i8 {
+                                    true -> bsearch_exact(arr, key, mid + 1u64, span_m1 - half),
+                                    _ -> bsearch_exact(arr, key, low, half)
+                                }
                         }
+                    }
                 }
             },
             _ -> arr.length
@@ -4306,21 +4427,27 @@ machine find_downstream_sealed_site_fact(
         arr: @[SealedSiteFact],
         key: SealedSiteFact,
         low: u64,
-        high: u64,
-        steps_remaining: u64
+        span: u64
     ) -> u64
-        requires low <= high && high <= arr.length
+        requires low <= arr.length && span <= arr.length - low
         ensures result <= arr.length
-        terminates by steps_remaining
+        terminates by span
     {
-        transition low < high && steps_remaining > 0u64 {
+        transition span > 0u64 {
             true -> {
-                let mid: u64 = low + (high - low) / 2u64;
-                let o_cmp: i8 = compare_sealed_owner(arr[mid].owner, key.owner);
-                let less: bool = o_cmp < 0i8 || (o_cmp == 0i8 && arr[mid].obligation_id < key.obligation_id);
-                match less {
-                    true -> lower_bound_owner_ob(arr, key, mid + 1u64, high, steps_remaining - 1u64),
-                    _ -> lower_bound_owner_ob(arr, key, low, mid, steps_remaining - 1u64)
+                let span_m1: u64 = span - 1u64;
+                let half: u64 = span / 2u64;
+                match half <= span_m1 && half < arr.length - low {
+                    false -> low,
+                    true -> {
+                        let mid: u64 = low + half;
+                        let o_cmp: i8 = compare_sealed_owner(arr[mid].owner, key.owner);
+                        let less: bool = o_cmp < 0i8 || (o_cmp == 0i8 && arr[mid].obligation_id < key.obligation_id);
+                        match less {
+                            true -> lower_bound_owner_ob(arr, key, mid + 1u64, span_m1 - half),
+                            _ -> lower_bound_owner_ob(arr, key, low, half)
+                        }
+                    }
                 }
             },
             _ -> low
