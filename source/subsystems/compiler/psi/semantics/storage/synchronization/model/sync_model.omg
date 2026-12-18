@@ -1976,6 +1976,16 @@ public machine check_lock_order_acyclic_csr(
 public const ENABLED_SIGNAL_DENSE_LIMIT: u64 = 576u64;
 public const ENABLED_SIGNAL_SPARSE_SLOTS: u64 = 32u64;
 
+public data EnabledSignalSliceMeta [copy] {
+    low_mask: u64;
+    sparse_count: u64;
+}
+
+public machine enabled_signals_slice_meta_init(
+) -> EnabledSignalSliceMeta {
+    EnabledSignalSliceMeta { low_mask: 0u64, sparse_count: 0u64 }
+}
+
 public data EnabledSignalBitset {
     low_mask: u64;
     extra_words: [u64; 8];
@@ -1984,62 +1994,165 @@ public data EnabledSignalBitset {
     sparse_count: u64;
 }
 
-machine enabled_signal_sparse_slot(
-    signal_id: u64
+machine enabled_signal_sparse_slot_for(
+    signal_id: u64,
+    slot_count: u64
 ) -> u64
-    ensures result < ENABLED_SIGNAL_SPARSE_SLOTS
+    requires slot_count > 0u64
+    ensures result < slot_count
 {
     let folded: u64 = (signal_id & 0xFFFF_FFFFu64) ^ (signal_id >> 32u64);
-    (folded ^ (folded >> 5u64) ^ (folded >> 11u64) ^ (folded >> 17u64)) & 31u64
+    (folded ^ (folded >> 5u64) ^ (folded >> 11u64) ^ (folded >> 17u64)) % slot_count
 }
 
-machine enabled_signal_sparse_contains_loop(
-    signals: @EnabledSignalBitset,
+machine enabled_signal_sparse_next_slot(
+    slot_index: u64,
+    slot_count: u64
+) -> u64
+    requires slot_count > 0u64 && slot_index < slot_count
+    ensures result < slot_count
+{
+    match slot_index + 1u64 < slot_count {
+        true -> slot_index + 1u64,
+        false -> 0u64
+    }
+}
+
+machine enabled_signal_sparse_contains_slices_loop(
+    sparse_slots: @[u64],
+    sparse_occupied: @[bool],
     signal_id: u64,
     slot_index: u64,
     steps_remaining: u64
 ) -> bool
-    requires slot_index < ENABLED_SIGNAL_SPARSE_SLOTS
+    requires sparse_slots.length > 0u64 && sparse_occupied.length == sparse_slots.length && slot_index < sparse_slots.length
     terminates by steps_remaining
 {
     match steps_remaining == 0u64 {
         true -> false,
         false ->
-            match signals.sparse_occupied[slot_index] {
+            match sparse_occupied[slot_index] {
                 false -> false,
                 true ->
-                    match signals.sparse_slots[slot_index] == signal_id {
+                    match sparse_slots[slot_index] == signal_id {
                         true -> true,
-                        false -> enabled_signal_sparse_contains_loop(signals, signal_id, (slot_index + 1u64) & 31u64, steps_remaining - 1u64)
+                        false ->
+                            enabled_signal_sparse_contains_slices_loop(
+                                sparse_slots,
+                                sparse_occupied,
+                                signal_id,
+                                enabled_signal_sparse_next_slot(slot_index, sparse_slots.length),
+                                steps_remaining - 1u64
+                            )
                     }
             }
     }
 }
 
-machine enabled_signal_sparse_insert_loop(
-    signals: @mutable EnabledSignalBitset,
+machine enabled_signal_sparse_insert_slices_loop(
+    meta: @mutable EnabledSignalSliceMeta,
+    sparse_slots: @mutable [u64],
+    sparse_occupied: @mutable [bool],
     signal_id: u64,
     slot_index: u64,
     steps_remaining: u64
 ) -> bool
-    requires slot_index < ENABLED_SIGNAL_SPARSE_SLOTS
+    requires sparse_slots.length > 0u64 && sparse_occupied.length == sparse_slots.length && slot_index < sparse_slots.length
     terminates by steps_remaining
 {
     match steps_remaining == 0u64 {
         true -> false,
         false ->
-            match signals.sparse_occupied[slot_index] {
+            match sparse_occupied[slot_index] {
                 false -> {
-                    signals.sparse_occupied[slot_index] = true;
-                    signals.sparse_slots[slot_index] = signal_id;
-                    signals.sparse_count = saturating_add(signals.sparse_count, 1u64);
+                    sparse_occupied[slot_index] = true;
+                    sparse_slots[slot_index] = signal_id;
+                    meta.sparse_count = saturating_add(meta.sparse_count, 1u64);
                     true
                 },
                 true ->
-                    match signals.sparse_slots[slot_index] == signal_id {
+                    match sparse_slots[slot_index] == signal_id {
                         true -> true,
-                        false -> enabled_signal_sparse_insert_loop(signals, signal_id, (slot_index + 1u64) & 31u64, steps_remaining - 1u64)
+                        false ->
+                            enabled_signal_sparse_insert_slices_loop(
+                                meta,
+                                sparse_slots,
+                                sparse_occupied,
+                                signal_id,
+                                enabled_signal_sparse_next_slot(slot_index, sparse_slots.length),
+                                steps_remaining - 1u64
+                            )
                     }
+            }
+    }
+}
+
+public machine enabled_signals_contains_slices(
+    meta: @EnabledSignalSliceMeta,
+    extra_words: @[u64],
+    sparse_slots: @[u64],
+    sparse_occupied: @[bool],
+    signal_id: u64
+) -> bool {
+    match sparse_slots.length == sparse_occupied.length {
+        false -> false,
+        true ->
+            match signal_id < 64u64 {
+                true -> (meta.low_mask & (1u64 << signal_id)) != 0u64,
+                false -> {
+                    let word_index: u64 = (signal_id >> 6u64) - 1u64;
+                    match word_index < extra_words.length {
+                        true -> {
+                            let bit_offset: u64 = signal_id & 63u64;
+                            (extra_words[word_index] & (1u64 << bit_offset)) != 0u64
+                        },
+                        false ->
+                            match sparse_slots.length > 0u64 {
+                                false -> false,
+                                true -> {
+                                    let start_slot: u64 = enabled_signal_sparse_slot_for(signal_id, sparse_slots.length);
+                                    enabled_signal_sparse_contains_slices_loop(sparse_slots, sparse_occupied, signal_id, start_slot, sparse_slots.length)
+                                }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+public machine enabled_signals_insert_slices(
+    meta: @mutable EnabledSignalSliceMeta,
+    extra_words: @mutable [u64],
+    sparse_slots: @mutable [u64],
+    sparse_occupied: @mutable [bool],
+    signal_id: u64
+) -> bool {
+    match sparse_slots.length == sparse_occupied.length {
+        false -> false,
+        true ->
+            match signal_id < 64u64 {
+                true -> {
+                    meta.low_mask = meta.low_mask | (1u64 << signal_id);
+                    true
+                },
+                false -> {
+                    let word_index: u64 = (signal_id >> 6u64) - 1u64;
+                    match word_index < extra_words.length {
+                        true -> {
+                            let bit_offset: u64 = signal_id & 63u64;
+                            extra_words[word_index] = extra_words[word_index] | (1u64 << bit_offset);
+                            true
+                        },
+                        false ->
+                            match sparse_slots.length > 0u64 {
+                                false -> false,
+                                true -> {
+                                    let start_slot: u64 = enabled_signal_sparse_slot_for(signal_id, sparse_slots.length);
+                                    enabled_signal_sparse_insert_slices_loop(meta, sparse_slots, sparse_occupied, signal_id, start_slot, sparse_slots.length)
+                                }
+                            }
+                    }
+                }
             }
     }
 }
@@ -2048,44 +2161,29 @@ public machine enabled_signals_contains(
     signals: @EnabledSignalBitset,
     signal_id: u64
 ) -> bool {
-    match signal_id < 64u64 {
-        true -> (signals.low_mask & (1u64 << signal_id)) != 0u64,
-        false ->
-            match signal_id < ENABLED_SIGNAL_DENSE_LIMIT {
-                true -> {
-                    let word_index: u64 = (signal_id >> 6u64) - 1u64;
-                    let bit_offset: u64 = signal_id & 63u64;
-                    (signals.extra_words[word_index] & (1u64 << bit_offset)) != 0u64
-                },
-                false -> {
-                    let start_slot: u64 = enabled_signal_sparse_slot(signal_id);
-                    enabled_signal_sparse_contains_loop(signals, signal_id, start_slot, ENABLED_SIGNAL_SPARSE_SLOTS)
-                }
-            }
-    }
+    let meta: EnabledSignalSliceMeta = EnabledSignalSliceMeta {
+        low_mask: signals.low_mask,
+        sparse_count: signals.sparse_count
+    };
+    enabled_signals_contains_slices(@meta, @signals.extra_words[..], @signals.sparse_slots[..], @signals.sparse_occupied[..], signal_id)
 }
 
 public machine enabled_signals_insert(
     signals: @mutable EnabledSignalBitset,
     signal_id: u64
 ) -> bool {
-    match signal_id < 64u64 {
-        true -> {
-            signals.low_mask = signals.low_mask | (1u64 << signal_id);
-            true
-        },
-        false ->
-            match signal_id < ENABLED_SIGNAL_DENSE_LIMIT {
-                true -> {
-                    let word_index: u64 = (signal_id >> 6u64) - 1u64;
-                    let bit_offset: u64 = signal_id & 63u64;
-                    signals.extra_words[word_index] = signals.extra_words[word_index] | (1u64 << bit_offset);
-                    true
-                },
-                false -> {
-                    let start_slot: u64 = enabled_signal_sparse_slot(signal_id);
-                    enabled_signal_sparse_insert_loop(signals, signal_id, start_slot, ENABLED_SIGNAL_SPARSE_SLOTS)
-                }
-            }
-    }
+    mutable meta: EnabledSignalSliceMeta = EnabledSignalSliceMeta {
+        low_mask: signals.low_mask,
+        sparse_count: signals.sparse_count
+    };
+    let inserted: bool = enabled_signals_insert_slices(
+        @mutable meta,
+        @mutable signals.extra_words[..],
+        @mutable signals.sparse_slots[..],
+        @mutable signals.sparse_occupied[..],
+        signal_id
+    );
+    signals.low_mask = meta.low_mask;
+    signals.sparse_count = meta.sparse_count;
+    inserted
 }
