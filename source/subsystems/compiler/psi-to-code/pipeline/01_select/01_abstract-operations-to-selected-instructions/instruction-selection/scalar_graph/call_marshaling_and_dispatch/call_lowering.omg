@@ -2369,8 +2369,9 @@ public data ForeignSortedOperand [copy] {
     vreg: u64;
 }
 
-// Insertion sort preserving relative order of equal keys: exact match to
-// Rust `operands.sort_by_key(|(pos, _)| (class == Float, *pos))`.
+// Stable key order matching Rust
+// `operands.sort_by_key(|(pos, _)| (class == Float, *pos))`,
+// tie-broken by original index when sorting an index permutation.
 machine foreign_op_less(
     a: ForeignSortedOperand,
     b: ForeignSortedOperand
@@ -2381,47 +2382,205 @@ machine foreign_op_less(
     }
 }
 
-machine insert_foreign_op_loop(
-    arr: @mutable [ForeignSortedOperand],
-    j: u64,
-    key_item: ForeignSortedOperand
-)
-    requires j < arr.length
-    terminates by j
+machine foreign_op_index_less(
+    arr: @[ForeignSortedOperand],
+    left_index: u64,
+    right_index: u64
+) -> bool
+    requires left_index < arr.length && right_index < arr.length
 {
-    match j == 0u64 {
+    let left_item: ForeignSortedOperand = arr[left_index];
+    let right_item: ForeignSortedOperand = arr[right_index];
+    match foreign_op_less(left_item, right_item) {
+        true -> true,
+        false -> !foreign_op_less(right_item, left_item) && left_index < right_index
+    }
+}
+
+machine init_foreign_op_order(
+    order: @mutable [u64],
+    len: u64,
+    index: u64
+)
+    requires len <= order.length && index <= len
+    terminates by len - index
+{
+    transition index < len {
+        false -> {},
         true -> {
-            arr[0u64] = key_item;
-        },
-        false -> {
-            let prev: ForeignSortedOperand = arr[j - 1u64];
-            match foreign_op_less(key_item, prev) {
+            order[index] = index;
+            init_foreign_op_order(order, len, index + 1u64)
+        }
+    }
+}
+
+machine sift_foreign_op_order_down(
+    arr: @[ForeignSortedOperand],
+    order: @mutable [u64],
+    heap_size: u64,
+    root_index: u64
+)
+    requires heap_size <= arr.length && heap_size <= order.length && root_index < heap_size
+    terminates by heap_size - root_index
+{
+    let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+    transition root_index < remaining_after_root {
+        false -> {},
+        true -> {
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = heap_size - tail_count;
+            let largest_child: u64 = match tail_count > 1u64 {
                 true -> {
-                    arr[j] = prev;
-                    insert_foreign_op_loop(arr, j - 1u64, key_item)
+                    let right_child: u64 = heap_size - (tail_count - 1u64);
+                    let left_slot: u64 = order[left_child];
+                    let right_slot: u64 = order[right_child];
+                    match left_slot < arr.length && right_slot < arr.length && foreign_op_index_less(arr, left_slot, right_slot) {
+                        true -> right_child,
+                        false -> left_child
+                    }
                 },
-                false -> {
-                    arr[j] = key_item;
+                false -> left_child
+            };
+            let root_slot: u64 = order[root_index];
+            let child_slot: u64 = order[largest_child];
+            transition heap_size - largest_child < heap_size - root_index && root_slot < arr.length && child_slot < arr.length && foreign_op_index_less(
+                    arr,
+                    root_slot,
+                    child_slot
+                ) {
+                false -> {},
+                true -> {
+                    order[root_index] = child_slot;
+                    order[largest_child] = root_slot;
+                    sift_foreign_op_order_down(arr, order, heap_size, largest_child)
                 }
             }
         }
     }
 }
 
-machine sort_foreign_ops_loop(
-    arr: @mutable [ForeignSortedOperand],
-    len: u64,
-    i: u64
+machine build_foreign_op_order_heap(
+    arr: @[ForeignSortedOperand],
+    order: @mutable [u64],
+    heap_size: u64,
+    parent_index: u64
 )
-    requires i <= len && len <= arr.length
-    terminates by len - i
+    requires heap_size <= arr.length && heap_size <= order.length && parent_index < heap_size
+    terminates by parent_index
 {
-    match i >= len {
+    sift_foreign_op_order_down(arr, order, heap_size, parent_index);
+    transition parent_index == 0u64 {
+        true -> {},
+        false -> build_foreign_op_order_heap(arr, order, heap_size, parent_index - 1u64)
+    }
+}
+
+machine drain_foreign_op_order_heap(
+    arr: @[ForeignSortedOperand],
+    order: @mutable [u64],
+    remaining_size: u64
+)
+    requires remaining_size <= arr.length && remaining_size <= order.length
+    terminates by remaining_size
+{
+    transition remaining_size <= 1u64 {
         true -> {},
         false -> {
-            let item: ForeignSortedOperand = arr[i];
-            insert_foreign_op_loop(arr, i, item);
-            sort_foreign_ops_loop(arr, len, i + 1u64)
+            let swap_index: u64 = remaining_size - 1u64;
+            let largest_slot: u64 = order[0u64];
+            order[0u64] = order[swap_index];
+            order[swap_index] = largest_slot;
+            sift_foreign_op_order_down(arr, order, swap_index, 0u64);
+            drain_foreign_op_order_heap(arr, order, swap_index)
+        }
+    }
+}
+
+machine chase_foreign_op_cycle(
+    arr: @mutable [ForeignSortedOperand],
+    order: @mutable [u64],
+    len: u64,
+    start_slot: u64,
+    current_slot: u64,
+    saved_item: ForeignSortedOperand,
+    unplaced_count: u64
+) -> u64
+    requires len <= arr.length && len <= order.length
+    requires start_slot < len && current_slot < len
+    ensures result <= unplaced_count
+    terminates by unplaced_count
+{
+    transition unplaced_count == 0u64 {
+        true -> 0u64,
+        false -> {
+            let next_slot: u64 = order[current_slot];
+            order[current_slot] = len;
+            transition next_slot == start_slot || next_slot >= len {
+                true -> {
+                    arr[current_slot] = saved_item;
+                    unplaced_count - 1u64
+                },
+                false -> {
+                    arr[current_slot] = arr[next_slot];
+                    chase_foreign_op_cycle(arr, order, len, start_slot, next_slot, saved_item, unplaced_count - 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine apply_foreign_op_permutation(
+    arr: @mutable [ForeignSortedOperand],
+    order: @mutable [u64],
+    len: u64,
+    scan_index: u64,
+    unplaced_count: u64
+)
+    requires len <= arr.length && len <= order.length && scan_index <= len
+    terminates by len - scan_index
+{
+    transition scan_index < len {
+        false -> {},
+        true -> {
+            let source_slot: u64 = order[scan_index];
+            transition source_slot >= len {
+                true -> apply_foreign_op_permutation(arr, order, len, scan_index + 1u64, unplaced_count),
+                false ->
+                    match source_slot == scan_index {
+                        true -> {
+                            order[scan_index] = len;
+                            let next_unplaced: u64 = match unplaced_count > 0u64 {
+                                true -> unplaced_count - 1u64,
+                                false -> 0u64
+                            };
+                            apply_foreign_op_permutation(arr, order, len, scan_index + 1u64, next_unplaced)
+                        },
+                        false -> {
+                            let saved_item: ForeignSortedOperand = arr[scan_index];
+                            let next_unplaced: u64 = chase_foreign_op_cycle(arr, order, len, scan_index, scan_index, saved_item, unplaced_count);
+                            apply_foreign_op_permutation(arr, order, len, scan_index + 1u64, next_unplaced)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine sort_foreign_ops_stable_using_order(
+    arr: @mutable [ForeignSortedOperand],
+    order: @mutable [u64],
+    len: u64
+)
+    requires len <= arr.length && len <= order.length
+{
+    transition len > 1u64 {
+        false -> {},
+        true -> {
+            init_foreign_op_order(order, len, 0u64);
+            let last_parent: u64 = (len - 2u64) / 2u64;
+            build_foreign_op_order_heap(@arr[..], order, len, last_parent);
+            drain_foreign_op_order_heap(@arr[..], order, len);
+            apply_foreign_op_permutation(arr, order, len, 0u64, len);
         }
     }
 }
@@ -2457,7 +2616,7 @@ public machine sort_normalized_foreign_operands(
         false -> false,
         true -> {
             match len > 1u64 && !foreign_ops_sorted_loop(@arr[..], len, 1u64) {
-                true -> sort_foreign_ops_loop(arr, len, 1u64),
+                true -> sort_foreign_ops_stable_using_order(arr, out_regs, len),
                 false -> {}
             };
             copy_sorted_foreign_regs_loop(arr, len, 0u64, out_regs);
@@ -2538,21 +2697,29 @@ machine merge_foreign_ops_pass(
     width: u64,
     pos: u64
 )
-    requires len <= src.length && len <= dst.length && len <= 4611686018427387903u64
+    requires len <= src.length && len <= dst.length
     requires width > 0u64 && width <= len && pos <= len
     terminates by len - pos
 {
-    transition len - pos <= width {
+    let rem_after_pos: u64 = len - pos;
+    transition rem_after_pos <= width {
         true -> copy_foreign_ops_range(src, dst, pos, len),
         false -> {
-            let mid: u64 = pos + width;
-            transition len - mid <= width {
+            let rem_after_mid: u64 = rem_after_pos - width;
+            let mid: u64 = len - rem_after_mid;
+            transition rem_after_mid <= width {
                 true -> merge_foreign_ops_run(src, dst, mid, len, pos, mid, pos),
                 false -> {
-                    let right: u64 = mid + width;
-                    merge_foreign_ops_run(src, dst, mid, right, pos, mid, pos);
-                    match right <= len && len - right < len - pos {
-                        true -> merge_foreign_ops_pass(src, dst, len, width, right),
+                    let rem_after_right: u64 = rem_after_mid - width;
+                    let right: u64 = len - rem_after_right;
+                    transition pos <= mid && mid <= right && right <= len {
+                        true -> {
+                            merge_foreign_ops_run(src, dst, mid, right, pos, mid, pos);
+                            match len - right < len - pos {
+                                true -> merge_foreign_ops_pass(src, dst, len, width, right),
+                                false -> {}
+                            }
+                        },
                         false -> {}
                     }
                 }
@@ -2566,14 +2733,13 @@ machine mergesort_foreign_ops_rounds(
     b: @mutable [ForeignSortedOperand],
     len: u64,
     width: u64,
-    in_b: bool,
-    rounds_left: u64
+    in_b: bool
 )
-    requires len <= a.length && len <= b.length && len <= 4611686018427387903u64
+    requires len <= a.length && len <= b.length
     requires width > 0u64 && width <= len
-    terminates by rounds_left
+    terminates by len - width
 {
-    transition width >= len || rounds_left == 0u64 {
+    transition width >= len {
         true ->
             match in_b {
                 true -> copy_foreign_ops_range(@b[..], a, 0u64, len),
@@ -2588,7 +2754,10 @@ machine mergesort_foreign_ops_rounds(
                 true -> width + width,
                 false -> len
             };
-            mergesort_foreign_ops_rounds(a, b, len, next_width, !in_b, rounds_left - 1u64)
+            transition len - next_width < len - width {
+                true -> mergesort_foreign_ops_rounds(a, b, len, next_width, !in_b),
+                false -> {}
+            }
         }
     }
 }
@@ -2611,10 +2780,10 @@ public machine sort_normalized_foreign_operands_with_scratch(
                     true
                 },
                 false ->
-                    match len <= scratch.length && len <= 4611686018427387903u64 {
+                    match len <= scratch.length {
                         false -> false,
                         true -> {
-                            mergesort_foreign_ops_rounds(arr, scratch, len, 1u64, false, 64u64);
+                            mergesort_foreign_ops_rounds(arr, scratch, len, 1u64, false);
                             copy_sorted_foreign_regs_loop(arr, len, 0u64, out_regs);
                             true
                         }

@@ -1964,3 +1964,100 @@ public machine test_sort_normalized_foreign_operands_with_scratch_stable_and_fai
     let presorted_ok: bool = |cl|::sort_normalized_foreign_operands_with_scratch(@mutable ops[..], 8u64, @mutable small_scratch[..], @mutable out_regs[..]);
     assert_true(presorted_ok && out_regs[0u64] == 104u64 && out_regs[7u64] == 201u64);
 }
+
+machine fill_reverse_stable_foreign_ops(
+    ops_a: @mutable [|cl|::ForeignSortedOperand],
+    ops_b: @mutable [|cl|::ForeignSortedOperand],
+    count: u64,
+    index: u64
+)
+    requires count <= 128u64
+    requires count <= ops_a.length && count <= ops_b.length
+    requires index <= count
+    terminates by count - index
+{
+    transition index < count {
+        false -> {},
+        true -> {
+            let reverse_slot: u64 = (count - 1u64) - index;
+            // Alternate float/non-float and repeat each position twice across halves
+            // to verify both reverse sorting and tie-breaking stability.
+            let is_float: bool = (index % 2u64) == 0u64;
+            let key_pos: u32 = ((reverse_slot / 2u64) % 16u64) as u32;
+            let row: |cl|::ForeignSortedOperand = |cl|::ForeignSortedOperand {
+                is_float_class: is_float,
+                position: key_pos,
+                vreg: 1000u64 + index
+            };
+            ops_a[index] = row;
+            ops_b[index] = row;
+            fill_reverse_stable_foreign_ops(ops_a, ops_b, count, index + 1u64)
+        }
+    }
+}
+
+machine verify_foreign_ops_parity_and_order(
+    ops_a: @[|cl|::ForeignSortedOperand],
+    ops_b: @[|cl|::ForeignSortedOperand],
+    regs_a: @[u64],
+    regs_b: @[u64],
+    count: u64,
+    index: u64
+)
+    requires count <= 128u64
+    requires count <= ops_a.length && count <= ops_b.length
+    requires count <= regs_a.length && count <= regs_b.length
+    requires index <= count
+    terminates by count - index
+    crashes? Trap
+{
+    transition index < count {
+        false -> {},
+        true -> {
+            assert_true(regs_a[index] == regs_b[index]);
+            assert_true(ops_a[index].vreg == regs_a[index]);
+            assert_true(ops_a[index].is_float_class == ops_b[index].is_float_class);
+            assert_true(ops_a[index].position == ops_b[index].position);
+            assert_true(ops_a[index].vreg == ops_b[index].vreg);
+            match index > 0u64 {
+                true -> {
+                    let prev: |cl|::ForeignSortedOperand = ops_a[index - 1u64];
+                    let curr: |cl|::ForeignSortedOperand = ops_a[index];
+                    match prev.is_float_class == curr.is_float_class {
+                        true -> {
+                            assert_true(prev.position <= curr.position);
+                            match prev.position == curr.position {
+                                true -> assert_true(prev.vreg < curr.vreg),
+                                false -> {}
+                            };
+                        },
+                        false -> assert_true(!prev.is_float_class && curr.is_float_class)
+                    };
+                },
+                false -> {}
+            };
+            verify_foreign_ops_parity_and_order(ops_a, ops_b, regs_a, regs_b, count, index + 1u64)
+        }
+    }
+}
+
+public machine test_sort_normalized_foreign_operands_large_stable_parity()
+    satisfies CallMarshalingAndDispatchTests::run
+    crashes? Trap
+{
+    mutable ops_in_place: [|cl|::ForeignSortedOperand; 64];
+    mutable ops_mergesort: [|cl|::ForeignSortedOperand; 64];
+    mutable scratch: [|cl|::ForeignSortedOperand; 64];
+    mutable regs_in_place: [u64; 64];
+    mutable regs_mergesort: [u64; 64];
+
+    fill_reverse_stable_foreign_ops(@mutable ops_in_place[..], @mutable ops_mergesort[..], 64u64, 0u64);
+
+    assert_true(|cl|::sort_normalized_foreign_operands(@mutable ops_in_place[..], 64u64, @mutable regs_in_place[..]));
+    assert_true(|cl|::sort_normalized_foreign_operands_with_scratch(@mutable ops_mergesort[..], 64u64, @mutable scratch[..], @mutable regs_mergesort[..]));
+    verify_foreign_ops_parity_and_order(@ops_in_place[..], @ops_mergesort[..], @regs_in_place[..], @regs_mergesort[..], 64u64, 0u64);
+
+    // Negative twin: undersized out_regs fails closed.
+    mutable short_regs: [u64; 32];
+    assert_true(!|cl|::sort_normalized_foreign_operands(@mutable ops_in_place[..], 64u64, @mutable short_regs[..]));
+}
