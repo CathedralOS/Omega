@@ -97,3 +97,123 @@ public machine test_multiple_zero_bound_matching()
     assert_true(!|ar|::matches_multiple_zero_bound(true, false, true, true, false, false));
     assert_true(!|ar|::matches_multiple_zero_bound(true, true, true, false, false, false));
 }
+
+public machine test_affine_remainder_unbounded_slices()
+    satisfies BoundedAffineRemainderTests::run
+    crashes? Trap
+{
+    // Build 120 sorted entries:
+    // - 20 cancelling pairs (40 entries): keys 0..19 with coeffs (+(k+1), -(k+1)) -> 20 cancellations
+    // - 72 distinct surviving keys (72 entries): keys 100..171 with coeff (k + 1) -> 72 kept (> 8 and > MAX_MULTIPLE_MONOMIALS=64)
+    // - 8 duplicate pairs on key 171 (merged into 171? No, let's put 4 zero entries + 4 merging entries on key 200)
+    //   Total: 40 + 72 + 4 (zeros) + 4 (merging to key 200 with coeff 10) = 120 entries -> 73 kept, 20 cancelled.
+    mutable keys: [u64; 120] = zero_value::<[u64; 120]>();
+    mutable coeffs: [i64; 120] = zero_value::<[i64; 120]>();
+    fill_cancelling(@mutable keys[..], @mutable coeffs[..], 0u64);
+    fill_distinct(@mutable keys[..], @mutable coeffs[..], 0u64);
+    // 4 zeroes at indices 112..115
+    keys[112u64] = 199u64;
+    coeffs[112u64] = 0i64;
+    keys[113u64] = 199u64;
+    coeffs[113u64] = 0i64;
+    keys[114u64] = 200u64;
+    coeffs[114u64] = 0i64;
+    keys[115u64] = 200u64;
+    coeffs[115u64] = 0i64;
+    // 4 merging entries on key 200 at indices 116..119 -> 1 + 2 + 3 + 4 = 10
+    keys[116u64] = 200u64;
+    coeffs[116u64] = 1i64;
+    keys[117u64] = 200u64;
+    coeffs[117u64] = 2i64;
+    keys[118u64] = 200u64;
+    coeffs[118u64] = 3i64;
+    keys[119u64] = 200u64;
+    coeffs[119u64] = 4i64;
+
+    // 1. Summarize with max_monomials = 128 succeeds (73 kept, 20 cancelled).
+    let sum_ok: |ar|::MonomialSummary = |ar|::summarize_normalized_polynomial_slice(@keys[..], @coeffs[..], 128u64);
+    assert_true(sum_ok.valid && sum_ok.kept_count == 73u64 && sum_ok.cancelled_count == 20u64);
+
+    // 2. Summarize with MAX_MULTIPLE_MONOMIALS (64) rejects 73 kept monomials fail-closed.
+    let sum_cap: |ar|::MonomialSummary = |ar|::summarize_normalized_polynomial_slice(@keys[..], @coeffs[..], |ar|::MAX_MULTIPLE_MONOMIALS);
+    assert_true(!sum_cap.valid && sum_cap.kept_count == 73u64);
+
+    // 3. Mismatched input slice lengths fail closed.
+    let sum_bad_len: |ar|::MonomialSummary = |ar|::summarize_normalized_polynomial_slice(@keys[..119u64], @coeffs[..], 128u64);
+    assert_true(!sum_bad_len.valid);
+
+    // 4. normalize_sorted_polynomial_into writes all 73 normalized monomials accurately.
+    mutable out_keys: [u64; 80] = zero_value::<[u64; 80]>();
+    mutable out_coeffs: [i64; 80] = zero_value::<[i64; 80]>();
+    let norm_ok: |ar|::MonomialSummary = |ar|::normalize_sorted_polynomial_into(@keys[..], @coeffs[..], @mutable out_keys[..], @mutable out_coeffs[..], 128u64);
+    assert_true(norm_ok.valid && norm_ok.kept_count == 73u64 && norm_ok.cancelled_count == 20u64);
+    assert_true(out_keys[0u64] == 100u64 && out_coeffs[0u64] == 1i64);
+    assert_true(out_keys[71u64] == 171u64 && out_coeffs[71u64] == 72i64);
+    assert_true(out_keys[72u64] == 200u64 && out_coeffs[72u64] == 10i64);
+
+    // 5. Undersized output buffer (72 < 73) fails closed.
+    mutable small_keys: [u64; 72] = zero_value::<[u64; 72]>();
+    mutable small_coeffs: [i64; 72] = zero_value::<[i64; 72]>();
+    let norm_oom: |ar|::MonomialSummary = |ar|::normalize_sorted_polynomial_into(
+        @keys[..],
+        @coeffs[..],
+        @mutable small_keys[..],
+        @mutable small_coeffs[..],
+        128u64
+    );
+    assert_true(!norm_oom.valid);
+
+    // 6. Negative signed overflow (i64::MIN + -1) fails closed.
+    let neg_keys: [u64; 2] = [5u64, 5u64];
+    let neg_coeffs: [i64; 2] = [-9223372036854775807i64 - 1i64, -1i64];
+    let norm_neg_ov: |ar|::MonomialSummary = |ar|::normalize_sorted_polynomial_into(
+        @neg_keys[..],
+        @neg_coeffs[..],
+        @mutable out_keys[..],
+        @mutable out_coeffs[..],
+        128u64
+    );
+    assert_true(!norm_neg_ov.valid);
+
+    machine fill_cancelling(
+        keys: @mutable [u64],
+        coeffs: @mutable [i64],
+        pair: u64
+    )
+        requires keys.length >= 40u64 && coeffs.length >= 40u64
+        requires pair <= 20u64
+        terminates by 20u64 - pair
+    {
+        transition pair < 20u64 {
+            false -> {},
+            true -> {
+                let p: u64 = pair * 2u64;
+                let v: i64 = (pair + 1u64) as i64;
+                keys[p] = pair;
+                coeffs[p] = v;
+                keys[p + 1u64] = pair;
+                coeffs[p + 1u64] = -v;
+                fill_cancelling(keys, coeffs, pair + 1u64)
+            }
+        }
+    }
+
+    machine fill_distinct(
+        keys: @mutable [u64],
+        coeffs: @mutable [i64],
+        i: u64
+    )
+        requires keys.length >= 112u64 && coeffs.length >= 112u64
+        requires i <= 72u64
+        terminates by 72u64 - i
+    {
+        transition i < 72u64 {
+            false -> {},
+            true -> {
+                keys[40u64 + i] = 100u64 + i;
+                coeffs[40u64 + i] = (i + 1u64) as i64;
+                fill_distinct(keys, coeffs, i + 1u64)
+            }
+        }
+    }
+}
