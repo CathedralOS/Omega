@@ -181,11 +181,15 @@ and borrowed views and appends one LF, including for an empty view.
 [Shared Console output](../interpreter/execution/console/output.delta) ·
 [Literal and borrowed-view test](../../../tests/bootstrap/independent/epsilon/programs/console_lines.epsilon)
 
-String lowering copies a Delta-compatible literal directly. For a literal with
-hexadecimal escapes it scans the checked source once more, coalesces quoted
-text and lowers each remaining binary octet to `bytes_single`. Merging groups
-of equal size bounds the generated concatenation depth logarithmically. The
-compiled and interpreted controls compare all 256 byte values and mixed runs.
+Large deployment literals used to allocate a fresh leaf per byte and form
+a left-deep rope. A publisher that indexes each byte from the root can
+therefore traverse a quadratic number of nodes. String lowering now copies
+Delta-compatible source spans with the pool's balanced range encoder and
+shares its ASCII leaves. It combines equal-sized groups of spans and
+printable hexadecimal escapes inside each quoted run. A second level joins
+quoted runs and binary `bytes_single` expressions in source order. Both
+levels have logarithmic depth. The compiled and interpreted controls compare
+all 256 byte values and mixed runs.
 [String lowering](emission/text.delta)
 
 A machine or state taking a read-only view carries its descriptor directly

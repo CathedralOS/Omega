@@ -37,38 +37,45 @@
 
 ; The two checked languages share the quoted spellings except for Epsilon's
 ; hexadecimal escape. Skip a whole escape so a quoted backslash stays literal.
-(def epsilon_emit_string_needs_octets ((source EpsilonSourceView) (cursor Int) (end Int)) Int
-  (if (eq cursor end) 0
+(def epsilon_next_hex_escape ((source EpsilonSourceView) (cursor Int) (end Int)) Int
+  (if (eq cursor end) end
     (if (eq (epsilon_source_byte source cursor) 92)
-      (if (eq (epsilon_source_byte source (+ cursor 1)) 120) 1
-        (epsilon_emit_string_needs_octets source (+ cursor 2) end))
-      (epsilon_emit_string_needs_octets source (+ cursor 1) end))))
+      (if (eq (epsilon_source_byte source (+ cursor 1)) 120) cursor
+        (epsilon_next_hex_escape source (+ cursor 2) end))
+      (epsilon_next_hex_escape source (+ cursor 1) end))))
 
-; Each piece is either a quoted Delta run or one binary octet. Combine adjacent
-; equal-sized groups as they arrive so even all-binary input has logarithmic
-; expression depth. Source bytes are decoded in order, never indexed in a rope.
-(def epsilon_emit_string_join ((left Bytes) (right Bytes)) Bytes
-  (epsilon_emit_call "bytes_concat" (epsilon_emit_spaced left right)))
+; Use the same binary carry for two levels. Within a quoted run join the
+; spellings directly. Between expressions emit a Delta concatenation.
+(def epsilon_emit_string_join ((expressions Int) (left Bytes) (right Bytes)) Bytes
+  (if expressions
+    (epsilon_emit_call "bytes_concat" (epsilon_emit_spaced left right))
+    (bytes_concat left right)))
 
-(def epsilon_emit_string_push ((size Int) (piece Bytes) (pieces EpsilonStringPieces)) EpsilonStringPieces
-  (match pieces
-    ((NoEpsilonStringPieces) (EpsilonStringGroup size piece pieces))
-    ((EpsilonStringGroup prior left rest)
-      (if (eq prior size)
-        (epsilon_emit_string_push (+ size size) (epsilon_emit_string_join left piece) rest)
-        (EpsilonStringGroup size piece pieces)))))
-
-(def epsilon_emit_string_flush ((run Bytes) (pieces EpsilonStringPieces)) EpsilonStringPieces
-  (if (bytes_length run)
-    (epsilon_emit_string_push 1 (bytes_concat "\"" (bytes_concat run "\"")) pieces)
+(def epsilon_emit_string_push ((expressions Int) (size Int) (piece Bytes)
+  (pieces EpsilonStringPieces)) EpsilonStringPieces
+  (if (bytes_length piece)
+    (match pieces
+      ((NoEpsilonStringPieces) (EpsilonStringGroup size piece pieces))
+      ((EpsilonStringGroup prior left rest)
+        (if (eq prior size)
+          (epsilon_emit_string_push expressions (+ size size)
+            (epsilon_emit_string_join expressions left piece) rest)
+          (EpsilonStringGroup size piece pieces))))
     pieces))
 
-(def epsilon_emit_string_finish ((pieces EpsilonStringPieces) (suffix Bytes)) Bytes
+(def epsilon_emit_string_finish ((expressions Int) (pieces EpsilonStringPieces) (suffix Bytes)) Bytes
   (match pieces
-    ((NoEpsilonStringPieces) (if (bytes_length suffix) suffix "\"\""))
+    ((NoEpsilonStringPieces) suffix)
     ((EpsilonStringGroup count left rest)
-      (epsilon_emit_string_finish rest
-        (if (bytes_length suffix) (epsilon_emit_string_join left suffix) left)))))
+      (epsilon_emit_string_finish expressions rest
+        (if (bytes_length suffix) (epsilon_emit_string_join expressions left suffix) left)))))
+
+(def epsilon_emit_string_flush ((run EpsilonStringPieces) (pieces EpsilonStringPieces)) EpsilonStringPieces
+  (match run
+    ((NoEpsilonStringPieces) pieces)
+    ((EpsilonStringGroup count left rest)
+      (epsilon_emit_string_push 1 1
+        (bytes_concat "\"" (bytes_concat (epsilon_emit_string_finish 0 rest left) "\"")) pieces))))
 
 ; Quote bytes with Delta's escape alphabet. An empty spelling means the byte
 ; needs an ordinary bytes_single expression.
@@ -79,27 +86,31 @@
         (if (eq value 10) "\\n"
           (if (eq value 13) "\\r" (if (eq value 9) "\\t" "")))))))
 
-(def epsilon_emit_binary_string ((source EpsilonSourceView) (cursor Int) (end Int)
-  (run Bytes) (pieces EpsilonStringPieces)) Bytes
-  (if (eq cursor end)
-    (epsilon_emit_string_finish (epsilon_emit_string_flush run pieces) "")
-    (let c Int (epsilon_source_byte source cursor)
-      (if (eq c 92)
-        (let escape Int (epsilon_source_byte source (+ cursor 1))
-          (if (eq escape 'x')
-            (let value Int (+ (* 16 (epsilon_hex_value (epsilon_source_byte source (+ cursor 2))))
-                               (epsilon_hex_value (epsilon_source_byte source (+ cursor 3))))
-              (let spelling Bytes (epsilon_delta_octet_spelling value)
-                (if (bytes_length spelling)
-                  (epsilon_emit_binary_string source (+ cursor 4) end (bytes_concat run spelling) pieces)
-                  (epsilon_emit_binary_string source (+ cursor 4) end ""
-                    (epsilon_emit_string_push 1 (epsilon_emit_call "bytes_single" (epsilon_emit_decimal value))
-                      (epsilon_emit_string_flush run pieces))))))
-            (epsilon_emit_binary_string source (+ cursor 2) end
-              (bytes_concat run (bytes_concat "\\" (bytes_single escape))) pieces)))
-        (epsilon_emit_binary_string source (+ cursor 1) end (bytes_concat run (bytes_single c)) pieces)))))
+; The caller found a checked hexadecimal escape or the closing quote.
+; Copy the intervening Delta-compatible spans with the shared ASCII pool.
+(def epsilon_emit_binary_string ((ascii EpsilonBytesTree) (source EpsilonSourceView)
+  (start Int) (escape Int) (end Int) (run EpsilonStringPieces) (pieces EpsilonStringPieces)) Bytes
+  (let current EpsilonStringPieces (epsilon_emit_string_push 0 1
+      (epsilon_pool_source_range ascii source start escape) run)
+    (if (eq escape end)
+      (epsilon_emit_string_finish 1 (epsilon_emit_string_flush current pieces) "")
+      (let value Int (+ (* 16 (epsilon_hex_value (epsilon_source_byte source (+ escape 2))))
+                         (epsilon_hex_value (epsilon_source_byte source (+ escape 3))))
+        (let spelling Bytes (epsilon_delta_octet_spelling value)
+          (let next Int (+ escape 4)
+            (let following Int (epsilon_next_hex_escape source next end)
+              (if (bytes_length spelling)
+                (epsilon_emit_binary_string ascii source next following end
+                  (epsilon_emit_string_push 0 1 spelling current) pieces)
+                (epsilon_emit_binary_string ascii source next following end (NoEpsilonStringPieces)
+                  (epsilon_emit_string_push 1 1 (epsilon_emit_call "bytes_single" (epsilon_emit_decimal value))
+                    (epsilon_emit_string_flush current pieces)))))))))))
 
-(def epsilon_emit_string ((source EpsilonSourceView) (start Int) (end Int)) Bytes
-  (if (epsilon_emit_string_needs_octets source (+ start 1) (- end 1))
-    (epsilon_emit_binary_string source (+ start 1) (- end 1) "" (NoEpsilonStringPieces))
-    (epsilon_emit_source_bytes source start end "")))
+(def epsilon_emit_string ((pool EpsilonDeltaPool) (source EpsilonSourceView) (start Int) (end Int)) Bytes
+  (match pool
+    ((EpsilonDeltaPoolAt ascii digits2 atoms names gen steps steps2 bind places mach ops)
+      (let escape Int (epsilon_next_hex_escape source (+ start 1) (- end 1))
+        (if (eq escape (- end 1))
+          (epsilon_pool_source_range ascii source start end)
+          (epsilon_emit_binary_string ascii source (+ start 1) escape (- end 1)
+            (NoEpsilonStringPieces) (NoEpsilonStringPieces)))))))
