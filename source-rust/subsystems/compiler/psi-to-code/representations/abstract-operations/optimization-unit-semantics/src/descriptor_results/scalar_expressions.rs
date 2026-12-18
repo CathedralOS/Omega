@@ -66,8 +66,8 @@ fn build_last_wins<K: Copy + Ord, V>(mut rows: Vec<(K, V)>) -> Vec<(K, V)> {
 
 #[inline]
 fn lookup<K: DenseKey, V>(rows: &[(K, V)], key: K) -> Option<&V> {
-    let direct_index = key.raw() as usize;
-    if let Some((candidate, value)) = rows.get(direct_index)
+    if let Some(direct_index) = (key.raw() as usize).checked_sub(1)
+        && let Some((candidate, value)) = rows.get(direct_index)
         && *candidate == key
     {
         return Some(value);
@@ -143,17 +143,6 @@ pub(crate) struct ScalarExpressions<'function> {
 
 impl<'function> ScalarExpressions<'function> {
     pub(crate) fn new(function: &'function PsiOptimizationFunction) -> Self {
-        let types = build_last_wins(
-            function
-                .parameters
-                .iter()
-                .chain(function.blocks.iter().flat_map(|block| &block.parameters))
-                .chain(function.block_nodes().flat_map(|node| &node.definitions))
-                .map(|value| (value.value, value.scalar_type))
-                .collect(),
-        );
-        let constants =
-            terminal_semantics::ScalarConstants::for_values(types.iter().map(|(value, _)| *value));
         let mut formals: Vec<_> = function
             .parameters
             .iter()
@@ -162,24 +151,28 @@ impl<'function> ScalarExpressions<'function> {
         if formals.len() > 1 && !formals.is_sorted() {
             formals.sort_unstable();
         }
+        let mut types: Vec<(ValueId, ScalarType)> = Vec::with_capacity(function.parameters.len());
+        for parameter in &function.parameters {
+            types.push((parameter.value, parameter.scalar_type));
+        }
+        let mut blocks = Vec::with_capacity(function.blocks.len());
+        let mut owners = Vec::new();
+        for block in &function.blocks {
+            blocks.push((block.id, block));
+            for parameter in &block.parameters {
+                types.push((parameter.value, parameter.scalar_type));
+                owners.push((parameter.value, block.id));
+            }
+        }
+        let blocks = build_last_wins(blocks);
         let mut definitions = Vec::new();
         let mut booleans = Vec::new();
         let mut integers = Vec::new();
-        let mut owners = Vec::new();
         let mut incoming = Vec::new();
-        let blocks = build_last_wins(
-            function
-                .blocks
-                .iter()
-                .map(|block| (block.id, block))
-                .collect(),
-        );
         for block in &function.blocks {
-            for parameter in &block.parameters {
-                owners.push((parameter.value, block.id));
-            }
             for (index, node) in block.nodes.iter().enumerate() {
                 for definition in &node.definitions {
+                    types.push((definition.value, definition.scalar_type));
                     definitions.push((
                         definition.value,
                         ScalarDefinition {
@@ -213,6 +206,9 @@ impl<'function> ScalarExpressions<'function> {
                 }
             }
         }
+        let types = build_last_wins(types);
+        let constants =
+            terminal_semantics::ScalarConstants::for_values(types.iter().map(|(value, _)| *value));
         if incoming.len() > 1 && !incoming.is_sorted_by_key(|row| row.0) {
             incoming.sort_by_key(|row| row.0);
         }
@@ -256,8 +252,10 @@ impl<'function> ScalarExpressions<'function> {
     }
 
     pub(super) fn is_formal(&self, value: ValueId) -> bool {
-        let direct_index = value.get() as usize;
-        self.formals.get(direct_index) == Some(&value) || self.formals.binary_search(&value).is_ok()
+        let direct_hit = (value.get() as usize)
+            .checked_sub(1)
+            .is_some_and(|index| self.formals.get(index) == Some(&value));
+        direct_hit || self.formals.binary_search(&value).is_ok()
     }
 
     pub(super) fn native_address(
@@ -454,5 +452,46 @@ impl<'function> ScalarExpressions<'function> {
             });
             Some((scalar_type, denotation))
         })
+    }
+}
+
+#[cfg(test)]
+mod lookup_tests {
+    use super::{build_first_wins, build_last_wins, lookup};
+    use semantic_vocabulary::ValueId;
+
+    #[test]
+    fn dense_one_based_lookup_and_large_first_last_wins_tables() {
+        let mut raw = Vec::new();
+        // 80 keys (>64) in reverse order with duplicate entries for even keys.
+        for key in (1u64..=80).rev() {
+            let id = ValueId::new(key).unwrap();
+            raw.push((id, key * 10 + 1));
+            if key % 2 == 0 {
+                raw.push((id, key * 10 + 2));
+            }
+        }
+        let first = build_first_wins(raw.clone());
+        let last = build_last_wins(raw);
+        assert_eq!(first.len(), 80);
+        assert_eq!(last.len(), 80);
+        for key in 1u64..=80 {
+            let id = ValueId::new(key).unwrap();
+            assert_eq!(lookup(&first, id), Some(&(key * 10 + 1)));
+            let expected_last = if key % 2 == 0 {
+                key * 10 + 2
+            } else {
+                key * 10 + 1
+            };
+            assert_eq!(lookup(&last, id), Some(&expected_last));
+        }
+        assert_eq!(lookup(&first, ValueId::new(81).unwrap()), None);
+
+        // Sparse keys fall back to binary search cleanly.
+        let sparse: Vec<_> = (1u64..=80)
+            .map(|i| (ValueId::new(i * 5).unwrap(), i))
+            .collect();
+        assert_eq!(lookup(&sparse, ValueId::new(400).unwrap()), Some(&80));
+        assert_eq!(lookup(&sparse, ValueId::new(399).unwrap()), None);
     }
 }

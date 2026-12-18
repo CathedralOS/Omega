@@ -589,3 +589,135 @@ public machine test_wired_all_optimization_unit_semantics_entrypoints(
     // 5. unit_flow_operations_and_calls.omg (unknown slot kind fails closed)
     require_ok(!|ouse|::ous_slot_kind_tracks_views(255u8));
 }
+
+public machine test_unbounded_loan_freedom_and_stable_kv_slices_over_64(
+    bufs: @mutable OusTestBufs
+)
+    satisfies OptimizationUnitSemanticsTests::run
+    crashes? Trap
+{
+    require_ok(bufs.kv.count <= 1000000u64);
+    // 1. 80-type DAG + cycle (> legacy MAX_TYPES = 64):
+    //    - type 1: primitive scalar (loan-free)
+    //    - types 2..78: FixedArray wrapping type (id - 1) -> all 78 loan-free!
+    //    - types 79 <-> 80: 2-cycle of FixedArrays -> both fail closed (false)!
+    mutable types: [|sa|::LoanTypeDecl; 80];
+    init_80_types(@mutable types[..], 0u64);
+    let empty_fields: [|sa|::LoanFieldDecl; 0] = [];
+    let empty_cases: [|sa|::LoanCaseDecl; 0] = [];
+    mutable loan_free: [bool; 80];
+    require_ok(|ouse|::ous_compute_loan_freedom_slices(@types[..], @empty_fields[..], @empty_cases[..], @mutable loan_free[..]));
+    require_ok(|ouse|::ous_query_loan_freedom_slices(@types[..], @loan_free[..], 1u64));
+    require_ok(|ouse|::ous_query_loan_freedom_slices(@types[..], @loan_free[..], 70u64));
+    require_ok(|ouse|::ous_query_loan_freedom_slices(@types[..], @loan_free[..], 78u64));
+    require_ok(!|ouse|::ous_query_loan_freedom_slices(@types[..], @loan_free[..], 79u64));
+    require_ok(!|ouse|::ous_query_loan_freedom_slices(@types[..], @loan_free[..], 80u64));
+    require_ok(!|ouse|::ous_query_loan_freedom_slices(@types[..], @loan_free[..], 999u64));
+
+    // 2. 120 raw KV rows collapsing to 80 unique 1-based keys (> legacy MAX_KV_ROWS = 64):
+    //    keys 1..=80 in reverse order, with a second entry for every even key.
+    mutable raw_kv: [|rc|::KvPair; 120];
+    init_120_kv_rows(@mutable raw_kv[..], 0u64, 0u64);
+    mutable out_first: [|rc|::KvPair; 120];
+    mutable out_last: [|rc|::KvPair; 120];
+    mutable scratch_kv: [|rc|::KvPair; 120];
+    let res_first: |rc|::KvBuildResult = |ouse|::ous_build_kv_slices(@raw_kv[..], false, @mutable out_first[..], @mutable scratch_kv[..]);
+    let res_last: |rc|::KvBuildResult = |ouse|::ous_build_kv_slices(@raw_kv[..], true, @mutable out_last[..], @mutable scratch_kv[..]);
+    require_ok(res_first.ok && res_first.count == 80u64);
+    require_ok(res_last.ok && res_last.count == 80u64);
+
+    // 1-based dense direct-index fast path hits for keys 1, 40, 79, 80; key 81 absent.
+    let f1: |rc|::OptU64 = |ouse|::ous_lookup_kv_slices(@out_first[..], res_first.count, 1u64);
+    let f40: |rc|::OptU64 = |ouse|::ous_lookup_kv_slices(@out_first[..], res_first.count, 40u64);
+    let l40: |rc|::OptU64 = |ouse|::ous_lookup_kv_slices(@out_last[..], res_last.count, 40u64);
+    let f80: |rc|::OptU64 = |ouse|::ous_lookup_kv_slices(@out_first[..], res_first.count, 80u64);
+    let l80: |rc|::OptU64 = |ouse|::ous_lookup_kv_slices(@out_last[..], res_last.count, 80u64);
+    let miss: |rc|::OptU64 = |ouse|::ous_lookup_kv_slices(@out_first[..], res_first.count, 81u64);
+    require_ok(f1.some && f1.value == 11u64);
+    require_ok(f40.some && f40.value == 401u64);
+    require_ok(l40.some && l40.value == 402u64);
+    require_ok(f80.some && f80.value == 801u64);
+    require_ok(l80.some && l80.value == 802u64);
+    require_ok(!miss.some);
+
+    machine init_80_types(
+        types: @mutable [|sa|::LoanTypeDecl],
+        i: u64
+    )
+        requires types.length == 80u64 && i <= 80u64
+        terminates by 80u64 - i
+    {
+        transition i < 80u64 {
+            true -> {
+                let tid: u64 = i + 1u64;
+                match i == 0u64 {
+                    true -> {
+                        types[0u64] = |sa|::LoanTypeDecl {
+                            type_id: 1u64,
+                            shape_kind: |sa|::SHAPE_PRIMITIVE_OR_ATOMIC,
+                            is_borrowed: false,
+                            element_type_id: 0u64,
+                            field_offset: 0u64,
+                            field_count: 0u64,
+                            case_offset: 0u64,
+                            case_count: 0u64
+                        };
+                    },
+                    _ -> {
+                        let elem: u64 = match tid == 79u64 {
+                            true -> 80u64,
+                            _ ->
+                                match tid == 80u64 {
+                                    true -> 79u64,
+                                    _ -> tid - 1u64
+                                }
+                        };
+                        types[i] = |sa|::LoanTypeDecl {
+                            type_id: tid,
+                            shape_kind: |sa|::SHAPE_FIXED_ARRAY,
+                            is_borrowed: false,
+                            element_type_id: elem,
+                            field_offset: 0u64,
+                            field_count: 0u64,
+                            case_offset: 0u64,
+                            case_count: 0u64
+                        };
+                    }
+                };
+                init_80_types(types, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine init_120_kv_rows(
+        raw: @mutable [|rc|::KvPair],
+        step: u64,
+        w: u64
+    )
+        requires raw.length == 120u64 && step <= 80u64 && w <= 120u64
+        terminates by 80u64 - step
+    {
+        transition step < 80u64 {
+            true -> {
+                let key: u64 = 80u64 - step;
+                let w1: u64 = match w < 120u64 {
+                    true -> {
+                        raw[w] = |rc|::KvPair { key: key, value: key * 10u64 + 1u64 };
+                        w + 1u64
+                    },
+                    _ -> w
+                };
+                let w2: u64 = match (key % 2u64) == 0u64 && w1 < 120u64 {
+                    true -> {
+                        raw[w1] = |rc|::KvPair { key: key, value: key * 10u64 + 2u64 };
+                        w1 + 1u64
+                    },
+                    _ -> w1
+                };
+                init_120_kv_rows(raw, step + 1u64, w2)
+            },
+            _ -> {}
+        }
+    }
+}
