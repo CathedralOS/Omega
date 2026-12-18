@@ -1,0 +1,4 @@
+public boundary trait StandardInput {
+    machine poll() reaches none;
+}
+public boundary trait StandardOutput {}

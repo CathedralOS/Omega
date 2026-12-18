@@ -1,0 +1,3 @@
+use {system}/console.omg;
+
+machine main() -> u8 { 42 }

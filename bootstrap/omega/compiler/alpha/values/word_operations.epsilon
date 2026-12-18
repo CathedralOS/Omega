@@ -1,3 +1,9 @@
+// Alpha WRITE already wraps the signed i32 to its low byte. Evaluate the
+// argument exactly once, without emitting a software bitwise helper.
+machine OmegaScalarCompiler::emit_console_write_byte(@mutable self, argument: i32) -> i32 {
+    return (self.emit_value(argument) == 1) && (self.tape.emit_write_byte(0) == 1);
+}
+
 // Ordinary word operations use Alpha subroutines. Reserve a label on first use
 // and append each referenced body after all source machines have been emitted.
 machine OmegaScalarCompiler::emit_word_operation(@mutable self, expression: i32) -> i32 {

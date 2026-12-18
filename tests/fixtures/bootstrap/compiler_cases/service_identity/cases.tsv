@@ -16,3 +16,4 @@ reserved-type	refuse	1	0	u97
 retired-marker	refuse	1	0	Block {relay()}
 private-import	refuse	1	0	|read|::read_value
 uninstalled-exit	refuse	2	1	boundary trait ProcessExit
+console-nonmarker	refuse	2	1	boundary trait Console
