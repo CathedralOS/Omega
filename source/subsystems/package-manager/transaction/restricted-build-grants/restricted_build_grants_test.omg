@@ -394,3 +394,133 @@ public machine test_review_document_render_and_decisions_round_trip(
     require_true(|rbg|::recover_review_decisions(@review_rows[..], pool, expected_edited, @mutable tiny_acc[..]).err == |rbg|::ERR_CAPACITY);
     let _bufs_used: u64 = bufs.dep_masks.length;
 }
+
+machine make_key32(
+    tag: u8
+) -> [u8; 32] {
+    mutable k: [u8; 32];
+    k[0u64] = tag;
+    k[31u64] = tag;
+    k
+}
+
+machine upsert_descending_evens(
+    rows: @mutable [|rbg|::RequestRow],
+    cur_len: u64,
+    step: u64,
+    count: u64
+) -> |rbg|::UpsertResult
+    requires count <= rows.length && count <= 100u64 && cur_len <= count && step <= count
+    terminates by count - step
+{
+    transition step < count {
+        false -> |rbg|::UpsertResult { err: |rbg|::GRANT_OK, new_len: cur_len },
+        true -> {
+            // Insert descending even keys: 48, 46, ..., 2 -> exercises binary search + shift on every step.
+            let tag: u8 = ((count - step) * 2u64) as u8;
+            let res: |rbg|::UpsertResult = |rbg|::upsert_request_slice(rows, cur_len, make_key32(tag), 1000u64 + (tag as u64));
+            transition res.err == |rbg|::GRANT_OK && res.new_len <= count {
+                true -> upsert_descending_evens(rows, res.new_len, step + 1u64, count),
+                false -> res
+            }
+        }
+    }
+}
+
+machine fill_incoming_rows(
+    rows: @mutable [|rbg|::RequestRow],
+    idx: u64,
+    count: u64
+)
+    requires count <= rows.length && count <= 100u64 && idx <= count
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> {},
+        true -> {
+            // Strictly ascending keys 1, 2, ..., 24 (overlaps 12 even keys 2..24 with incoming-wins hash 9000 + tag).
+            let tag: u8 = (idx + 1u64) as u8;
+            rows[idx] = |rbg|::RequestRow { key: make_key32(tag), text_hash: 9000u64 + (tag as u64) };
+            fill_incoming_rows(rows, idx + 1u64, count)
+        }
+    }
+}
+
+machine fill_sections(
+    sections: @mutable [|rbg|::SectionOriginMatch],
+    idx: u64,
+    count: u64
+)
+    requires count <= sections.length && count <= 64u64 && idx <= count
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> {},
+        true -> {
+            sections[idx] = |rbg|::SectionOriginMatch {
+                match_count: 1u64,
+                package_name_id: 77u64,
+                has_occurrence: true,
+                accepted_row_mask: 3u64
+            };
+            fill_sections(sections, idx + 1u64, count)
+        }
+    }
+}
+
+// Test 6: Unbounded slice-backed upsert (>16 rows), merge (>16 -> 36 rows), and deployment selection (>8 deployments).
+public machine test_unbounded_grant_upsert_merge_and_deployment_selection(
+    bufs: @mutable GrantTestBufs
+)
+    satisfies RestrictedBuildGrantsTests::run
+    crashes? Trap
+{
+    // 1. Upsert 24 descending even keys (> MAX_REQUEST_ROWS = 16).
+    mutable existing: [|rbg|::RequestRow; 24];
+    let up_res: |rbg|::UpsertResult = upsert_descending_evens(@mutable existing[..], 0u64, 0u64, 24u64);
+    require_true(up_res.err == |rbg|::GRANT_OK && up_res.new_len == 24u64);
+    require_true(existing[0u64].key[0u64] == 2u8 && existing[23u64].key[0u64] == 48u8);
+
+    // Binary-search admission check on sorted 24-row slice.
+    let probe_k: [u8; 32] = make_key32(26u8);
+    require_true(|rbg|::build_phase_admits_target(@existing[..], 24u64, @probe_k, 1026u64));
+    require_true(!|rbg|::build_phase_admits_target(@existing[..], 24u64, @probe_k, 9999u64));
+
+    // In-place overwrite at full capacity (24/24) succeeds; inserting a 25th key fails closed with ERR_CAPACITY.
+    let upd_res: |rbg|::UpsertResult = |rbg|::upsert_request_slice(@mutable existing[..], 24u64, probe_k, 5026u64);
+    require_true(upd_res.err == |rbg|::GRANT_OK && upd_res.new_len == 24u64);
+    require_true(|rbg|::build_phase_admits_target(@existing[..], 24u64, @probe_k, 5026u64));
+    let full_res: |rbg|::UpsertResult = |rbg|::upsert_request_slice(@mutable existing[..], 24u64, make_key32(99u8), 1u64);
+    require_true(full_res.err == |rbg|::ERR_CAPACITY && full_res.new_len == 24u64);
+
+    // 2. Merge 24 existing (evens 2..48) + 24 incoming (1..24) -> 36 sorted rows with incoming-wins on evens 2..24.
+    mutable incoming: [|rbg|::RequestRow; 24];
+    fill_incoming_rows(@mutable incoming[..], 0u64, 24u64);
+    mutable merged: [|rbg|::RequestRow; 40];
+    let merge_ok: |rbg|::UpsertResult = |rbg|::merge_sorted_requests_into(@existing[..], 24u64, @incoming[..], 24u64, @mutable merged[..]);
+    require_true(merge_ok.err == |rbg|::GRANT_OK && merge_ok.new_len == 36u64);
+    require_true(merged[0u64].key[0u64] == 1u8 && merged[0u64].text_hash == 9001u64);
+    require_true(merged[1u64].key[0u64] == 2u8 && merged[1u64].text_hash == 9002u64);
+    require_true(merged[35u64].key[0u64] == 48u8 && merged[35u64].text_hash == 1048u64);
+
+    // Negative twin: undersized merged buffer (20 < 36) fails closed with ERR_CAPACITY.
+    mutable short_merged: [|rbg|::RequestRow; 20];
+    let merge_short: |rbg|::UpsertResult = |rbg|::merge_sorted_requests_into(@existing[..], 24u64, @incoming[..], 24u64, @mutable short_merged[..]);
+    require_true(merge_short.err == |rbg|::ERR_CAPACITY && merge_short.new_len == 0u64);
+
+    // 3. Select 12 deployments (> MAX_DEPLOYMENTS = 8) via unbounded slice API.
+    mutable sections: [|rbg|::SectionOriginMatch; 12];
+    fill_sections(@mutable sections[..], 0u64, 12u64);
+    mutable out_masks: [u64; 12];
+    let sel_ok: |rbg|::SelectGrantsResult = |rbg|::select_occurrence_build_grants_into(@sections[..], 12u64, @mutable out_masks[..]);
+    require_true(sel_ok.selected && sel_ok.deployment_count == 12u64);
+    require_true(|rbg|::occurrence_build_grants_admits(false, @out_masks[..], 12u64, 2u64));
+    require_true(!|rbg|::occurrence_build_grants_admits(false, @out_masks[..], 12u64, 4u64));
+
+    // Negative twins: undersized out_masks (8 < 12) and inconsistent package name both fail closed.
+    mutable short_masks: [u64; 8];
+    require_true(!|rbg|::select_occurrence_build_grants_into(@sections[..], 12u64, @mutable short_masks[..]).selected);
+    sections[11u64].package_name_id = 88u64;
+    require_true(!|rbg|::select_occurrence_build_grants_into(@sections[..], 12u64, @mutable out_masks[..]).selected);
+    let _bufs_used: u64 = bufs.dep_masks.length;
+}
