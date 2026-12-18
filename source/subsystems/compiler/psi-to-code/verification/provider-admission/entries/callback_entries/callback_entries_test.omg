@@ -297,3 +297,300 @@ public machine test_prepare_and_admit_in_order_and_permuted_formals()
     let dup_abi_res: |ce|::AdmissionResult = |ce|::admit_callback_entries(@ctx, @prepared, @proposals[..], 2);
     require_true(dup_abi_res.status == |ce|::STATUS_MISSING_CALLING && dup_abi_res.count == 0);
 }
+
+machine init_formals_and_params_24(
+    formals: @mutable [u64],
+    params: @mutable [|ce|::EntryParameterSpec],
+    idx: u64
+)
+    requires 48u64 <= formals.length && 24u64 <= params.length && idx <= 24u64
+    terminates by 24u64 - idx
+{
+    transition idx < 24u64 {
+        true -> {
+            formals[idx] = idx;
+            formals[24u64 + idx] = 23u64 - idx;
+            params[idx] = |ce|::EntryParameterSpec {
+                is_semantic_formal: true,
+                formal_ordinal: idx,
+                parameter_identity: 1000u64 + idx,
+                native_ordinal: 100u64 + idx,
+                placement_id: 2000u64 + idx,
+                shape_id: 1u64
+            };
+            init_formals_and_params_24(formals, params, idx + 1u64)
+        },
+        false -> {}
+    }
+}
+
+machine init_unbounded_80(
+    machines: @mutable [|ce|::UnboundedCanonicalBody],
+    apps: @mutable [|ce|::CallbackApplication],
+    placements: @mutable [|ce|::CallbackPlacement],
+    occs: @mutable [|ce|::UnboundedCallbackOccurrence],
+    calling: @mutable [|ce|::UnboundedInstalledCalling],
+    boundary_abis: @mutable [|ce|::BoundaryAbiBinding],
+    idx: u64
+)
+    requires 80u64 <= machines.length
+        && 80u64 <= apps.length
+        && 80u64 <= placements.length
+        && 80u64 <= occs.length
+        && 80u64 <= calling.length
+        && 80u64 <= boundary_abis.length
+        && idx <= 80u64
+    terminates by 80u64 - idx
+{
+    transition idx < 80u64 {
+        true -> {
+            let rev: u64 = 79u64 - idx;
+            let f_start: u64 = match rev == 0u64 {
+                true -> 24u64,
+                false -> 0u64
+            };
+            machines[idx] = |ce|::UnboundedCanonicalBody {
+                machine_id: 1000u64 + rev,
+                declaration_id: 5000u64 + rev,
+                formal_start: f_start,
+                formal_count: 24u32,
+                has_declaration: 1u32
+            };
+            apps[idx] = |ce|::CallbackApplication {
+                entry_admitted: true,
+                application_index: idx,
+                registrar_operation: 7000u64 + idx,
+                registrar_machine: 3000u64 + idx,
+                body_declaration_id: 5000u64 + idx,
+                has_boundary: true,
+                boundary_id: 100u64 + idx,
+                calling_owner_id: 900u64 + idx
+            };
+            placements[idx] = |ce|::CallbackPlacement {
+                has_materialization: true,
+                registrar_invokes_callback: true,
+                destination_id: 4000u64 + idx,
+                registrar_application_commitment: 6000u64 + idx,
+                binder_id: 8000u64 + idx
+            };
+            let occ_f_start: u32 = match rev == 0u64 {
+                true -> 24u32,
+                false -> 0u32
+            };
+            occs[idx] = |ce|::UnboundedCallbackOccurrence {
+                placement_index: rev,
+                application_index: rev,
+                terminal_operation: 7000u64 + rev,
+                callback_thunk_id: 9000u64 + rev,
+                thunk_caller_psi: 777u64,
+                thunk_placement_index: rev,
+                thunk_artifact_psi: 777u64,
+                thunk_entry_machine: 1000u64 + rev,
+                boundary_entry_plan_id: 8800u64 + rev,
+                has_thunk_placement_index: 1u64,
+                thunk_formal_start: occ_f_start,
+                thunk_formal_count: 24u32,
+                entry_param_start: 0u32,
+                entry_param_count: 24u32
+            };
+            calling[idx] = |ce|::UnboundedInstalledCalling {
+                abi_id: 200u64 + rev,
+                owner_id: 900u64 + rev,
+                target_id: 1u64,
+                commitment: 555u64 + rev,
+                recomputed_commitment: 555u64 + rev,
+                plan_id: 8800u64 + rev,
+                param_start: 0u32,
+                param_count: 24u32,
+                has_owner: 1u32,
+                has_dispatch_only_formal: 0u32
+            };
+            boundary_abis[idx] = |ce|::BoundaryAbiBinding { boundary_id: 100u64 + idx, abi_id: 200u64 + idx };
+            init_unbounded_80(machines, apps, placements, occs, calling, boundary_abis, idx + 1u64)
+        },
+        false -> {}
+    }
+}
+
+public machine test_unbounded_callback_entries_80_items_24_formals_and_fail_closed()
+    satisfies CallbackEntriesTests::run
+    crashes? Trap
+    reaches none
+{
+    mutable formals: [u64; 48];
+    mutable params: [|ce|::EntryParameterSpec; 24];
+    init_formals_and_params_24(@mutable formals[..], @mutable params[..], 0u64);
+
+    mutable machines: [|ce|::UnboundedCanonicalBody; 80];
+    mutable apps: [|ce|::CallbackApplication; 80];
+    mutable placements: [|ce|::CallbackPlacement; 80];
+    mutable occs: [|ce|::UnboundedCallbackOccurrence; 80];
+    mutable calling: [|ce|::UnboundedInstalledCalling; 80];
+    mutable boundary_abis: [|ce|::BoundaryAbiBinding; 80];
+    init_unbounded_80(
+        @mutable machines[..],
+        @mutable apps[..],
+        @mutable placements[..],
+        @mutable occs[..],
+        @mutable calling[..],
+        @mutable boundary_abis[..],
+        0u64
+    );
+
+    mutable seen_placements: [u8; 80];
+    mutable proposals: [|ce|::ProjectedCallbackArgument; 80];
+    let proj: |ce|::UnboundedProjectionResult = |ce|::project_native_callback_arguments_unbounded(
+        @apps[..],
+        @placements[..],
+        @occs[..],
+        @mutable seen_placements[..],
+        @mutable proposals[..]
+    );
+    require_true(proj.status == (|ce|::STATUS_OK as u64) && proj.count == 80u64);
+    require_true(proposals[0u64].placement_index == 79u64 && proposals[79u64].placement_index == 0u64);
+
+    mutable m_order: [u64; 80];
+    mutable o_order: [u64; 80];
+    mutable c_order: [u64; 80];
+    mutable app_scratch: [u64; 80];
+    let prep: |ce|::UnboundedPrepareResult = |ce|::prepare_callback_entries_unbounded(
+        @machines[..],
+        @occs[..],
+        @calling[..],
+        false,
+        @mutable m_order[..],
+        @mutable o_order[..],
+        @mutable c_order[..],
+        @mutable app_scratch[..]
+    );
+    require_true(prep.status == (|ce|::STATUS_OK as u64) && prep.machine_order_count == 80u64 && prep.occurrence_order_count == 80u64 && prep.calling_order_count == 80u64);
+
+    mutable seen_occ: [u8; 80];
+    mutable pair_scratch: [|ce|::FormalPair; 24];
+    mutable out_entries: [|ce|::UnboundedAdmittedEntry; 80];
+    mutable out_ordinals: [u64; 1920];
+    let adm: |ce|::UnboundedAdmissionResult = |ce|::admit_callback_entries_unbounded(
+        777u64,
+        1u64,
+        @machines[..],
+        @formals[..],
+        @apps[..],
+        @occs[..],
+        @formals[..],
+        @params[..],
+        @calling[..],
+        @params[..],
+        @boundary_abis[..],
+        @prep,
+        @m_order[..],
+        @o_order[..],
+        @c_order[..],
+        @proposals[..],
+        @mutable seen_occ[..],
+        @mutable pair_scratch[..],
+        @mutable out_entries[..],
+        @mutable out_ordinals[..]
+    );
+    require_true(adm.status == (|ce|::STATUS_OK as u64) && adm.entry_count == 80u64 && adm.ordinal_count == 1920u64);
+    // Entry 0 (placement 79, in-order fast path): native ordinals [100..123].
+    let s0: u64 = out_entries[0u64].inbound_ordinal_start as u64;
+    require_true(out_entries[0u64].machine_id == 1079u64 && out_entries[0u64].inbound_ordinal_count == 24u32);
+    require_true(s0 == 0u64 && out_ordinals[0u64] == 100u64 && out_ordinals[23u64] == 123u64);
+    // Entry 79 (placement 0, reversed 24-formal binary-search remap): native ordinals [123..100].
+    let s79: u64 = out_entries[79u64].inbound_ordinal_start as u64;
+    require_true(out_entries[79u64].machine_id == 1000u64 && out_entries[79u64].inbound_ordinal_count == 24u32);
+    require_true(s79 == 1896u64 && out_ordinals[1896u64] == 123u64 && out_ordinals[1919u64] == 100u64);
+
+    // Fail-closed twin 1: undersized seen_placements scratch -> STATUS_CAPACITY_EXCEEDED.
+    mutable small_seen: [u8; 79];
+    require_true(|ce|::project_native_callback_arguments_unbounded(@apps[..], @placements[..], @occs[..], @mutable small_seen[..], @mutable proposals[..]).status == (|ce|::STATUS_CAPACITY_EXCEEDED as u64));
+
+    // Fail-closed twin 2: undersized pair_scratch (23 < 24 formals) -> STATUS_CAPACITY_EXCEEDED.
+    mutable small_pairs: [|ce|::FormalPair; 23];
+    require_true(|ce|::admit_callback_entries_unbounded(
+        777u64,
+        1u64,
+        @machines[..],
+        @formals[..],
+        @apps[..],
+        @occs[..],
+        @formals[..],
+        @params[..],
+        @calling[..],
+        @params[..],
+        @boundary_abis[..],
+        @prep,
+        @m_order[..],
+        @o_order[..],
+        @c_order[..],
+        @proposals[..],
+        @mutable seen_occ[..],
+        @mutable small_pairs[..],
+        @mutable out_entries[..],
+        @mutable out_ordinals[..]
+    ).status == (|ce|::STATUS_CAPACITY_EXCEEDED as u64));
+
+    // Fail-closed twin 3: undersized out_ordinals (1919 < 1920) -> STATUS_CAPACITY_EXCEEDED.
+    mutable small_ordinals: [u64; 1919];
+    require_true(|ce|::admit_callback_entries_unbounded(
+        777u64,
+        1u64,
+        @machines[..],
+        @formals[..],
+        @apps[..],
+        @occs[..],
+        @formals[..],
+        @params[..],
+        @calling[..],
+        @params[..],
+        @boundary_abis[..],
+        @prep,
+        @m_order[..],
+        @o_order[..],
+        @c_order[..],
+        @proposals[..],
+        @mutable seen_occ[..],
+        @mutable pair_scratch[..],
+        @mutable out_entries[..],
+        @mutable small_ordinals[..]
+    ).status == (|ce|::STATUS_CAPACITY_EXCEEDED as u64));
+
+    // Fail-closed twin 4: duplicate semantic formal at ordinal 23 -> STATUS_DUPLICATE_SEMANTIC_FORMAL.
+    params[23u64].formal_ordinal = 0u64;
+    require_true(|ce|::admit_callback_entries_unbounded(
+        777u64,
+        1u64,
+        @machines[..],
+        @formals[..],
+        @apps[..],
+        @occs[..],
+        @formals[..],
+        @params[..],
+        @calling[..],
+        @params[..],
+        @boundary_abis[..],
+        @prep,
+        @m_order[..],
+        @o_order[..],
+        @c_order[..],
+        @proposals[..],
+        @mutable seen_occ[..],
+        @mutable pair_scratch[..],
+        @mutable out_entries[..],
+        @mutable out_ordinals[..]
+    ).status == (|ce|::STATUS_DUPLICATE_SEMANTIC_FORMAL as u64));
+    params[23u64].formal_ordinal = 23u64;
+
+    // Fail-closed twin 5: duplicate placement at index 79 -> STATUS_DUPLICATE_PLACEMENT.
+    occs[79u64].placement_index = 79u64;
+    require_true(|ce|::prepare_callback_entries_unbounded(
+        @machines[..],
+        @occs[..],
+        @calling[..],
+        false,
+        @mutable m_order[..],
+        @mutable o_order[..],
+        @mutable c_order[..],
+        @mutable app_scratch[..]
+    ).status == (|ce|::STATUS_DUPLICATE_PLACEMENT as u64));
+}
