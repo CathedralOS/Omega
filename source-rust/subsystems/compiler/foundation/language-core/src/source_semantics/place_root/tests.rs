@@ -1,3 +1,6 @@
+// Unit tests verifying `place_field` splits only exact root-prefixed member
+// paths and rejects bare roots or shared-prefix identifiers.
+
 use super::place_field;
 
 #[test]

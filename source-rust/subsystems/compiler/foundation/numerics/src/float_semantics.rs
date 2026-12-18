@@ -1,14 +1,6 @@
-/*
-We implement host-independent IEEE floating-point meanings (`FloatMeaning`,
-`FloatSemantics`, `FloatFormat`) and the closed catalog of representation-free
-semantic definitions (`FLOAT_SEMANTIC_OPERATIONS`, `FloatSemanticOperation`)
-declared under `FloatSemantics::<name>` in the sealed toolchain source. Integer
-conversions retain their sign and width in a parameterized operation identity,
-so they do not allocate or search a catalog entry for each admitted width. Every
-operation decodes its landed operands to exact rational or special-value
-meanings, performs exact arithmetic, and rounds once through the selected
-format record.
-*/
+// Support module for `numerics`: implements host-independent IEEE-754 floating-point
+// meanings (`FloatMeaning`, `FloatSemantics`, `FloatFormat`) and the closed catalog
+// of representation-free `FloatSemantics::<name>` operations and kernel discharge.
 
 use std::cmp::Ordering;
 use std::fmt;
@@ -711,6 +703,10 @@ impl FloatSemantics {
     }
 }
 
+// Binary-searches over IEEE positive-finite bit patterns (which are order-preserving
+// as unsigned integers) to find the exact floor `lower`, then decides nearest-even
+// midpoint ties by comparing `4 * input` against `(floor + ceiling)^2` in exact
+// rationals so we never rely on host `f32::sqrt`/`f64::sqrt`.
 fn correctly_rounded_square_root_bits(
     input: &BigRational,
     maximum_finite_bits: u64,
@@ -822,16 +818,16 @@ impl fmt::Display for FloatSemanticName {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
 pub struct FloatSemanticContractIdentity {
-    pub operation: FloatSemanticOperationIdentity,
-    pub catalog_version: u16,
-    pub commitment: [u8; 32],
+    pub operation: FloatSemanticOperationIdentity, // Closed catalog index or width-parameterized integer conversion identity.
+    pub catalog_version: u16,                      // Must match `FLOAT_SEMANTICS_CATALOG_VERSION`.
+    pub commitment: [u8; 32], // Domain-separated digest over version, canonical name, parameter kinds, and result kind.
 }
 
 #[derive(Debug, Clone, Copy)]
 pub struct FloatSemanticOperation {
     pub name: FloatSemanticName,
-    parameters: [FloatSemanticValueKind; 4],
-    parameter_count: u8,
+    parameters: [FloatSemanticValueKind; 4], // Only `parameters[..parameter_count]` are live; trailing slots hold dummy `Meaning`.
+    parameter_count: u8,                     // Number of active parameter kinds (1..=4).
     pub result: FloatSemanticValueKind,
     kernel: FloatSemanticKernel,
 }
@@ -1299,6 +1295,8 @@ pub const FLOAT_SEMANTIC_OPERATIONS: &[FloatSemanticOperation] = &[
     ternary!(fused_multiply_add_toward_negative),
 ];
 
+// @Volatile: indices returned here must stay in 1:1 correspondence with
+// `FLOAT_SEMANTIC_OPERATIONS` above.
 const fn fixed_operation_index_by_name(name: &str) -> Option<usize> {
     match name.as_bytes() {
         b"add" => Some(0),

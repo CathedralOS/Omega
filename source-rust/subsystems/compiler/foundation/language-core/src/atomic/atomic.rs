@@ -1,10 +1,18 @@
-/*
-We define compiler-owned atomic memory-order vocabulary, operation legality,
-and compare-exchange outcome schemas. These names are semantic commitments that
-survive carrier lowering so later phases do not have to rediscover atomic
-semantics from an expression shape; source admission first rejects orderings
-that the operation cannot mean.
-*/
+// We define compiler-owned atomic memory-order vocabulary, operation legality,
+// and compare-exchange outcome schemas. These types are semantic commitments
+// that survive carrier lowering so later phases do not have to rediscover
+// atomic semantics from an expression shape. Compare-exchange outcomes sit on
+// two orthogonal axes -- attempt (`Decisive` vs. `SingleAttempt`) and
+// observation (`Observing` vs. `NonObserving`) -- which together determine the
+// exact outcome type name, variant tags, and payload fields.
+
+// Scope boundary: this module owns only the closed vocabulary, C11-style
+// ordering legality predicates, and outcome schemas. Source admission enforces
+// these rules on typed calls, and native lowering maps them to target
+// instructions and barriers.
+
+// Provenance: unit tests covering the legality matrix and two-axis outcome
+// schema live in `tests.rs` beside this file.
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, record_storage::Record)]
 pub enum MemoryOrdering {
@@ -88,9 +96,9 @@ pub enum AtomicExpressionResultCustody {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, record_storage::Record)]
 pub struct AtomicCompareExchangeOnceResultCustody {
-    pub attempt: AtomicCompareExchangeAttemptAxis,
+    pub attempt: AtomicCompareExchangeAttemptAxis, // Always `SingleAttempt` in canonical instances.
     pub observation: AtomicCompareExchangeObservationAxis,
-    pub outcome_identity: AtomicCompareExchangeOutcomeIdentity,
+    pub outcome_identity: AtomicCompareExchangeOutcomeIdentity, // Must equal `from_axes(attempt, observation)`.
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
@@ -147,8 +155,8 @@ impl AtomicCompareExchangeOutcomePayload {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct AtomicCompareExchangeOutcomeCaseSchema {
     pub case: AtomicCompareExchangeOutcomeCase,
-    pub tag: u8,
-    pub payload: Option<AtomicCompareExchangeOutcomePayload>,
+    pub tag: u8, // Dense 0-based discriminant tag shared by lowering and layout.
+    pub payload: Option<AtomicCompareExchangeOutcomePayload>, // `None` only for observing `Exchanged`.
 }
 
 macro_rules! exchange_case {
@@ -419,6 +427,9 @@ impl MemoryOrdering {
         matches!(self, Self::NoOrdering | Self::Publish | Self::GlobalOrder)
     }
 
+    // A failed compare-exchange performs a load only, so `Publish` and
+    // `ReceivePublish` are never legal failure orderings, and the failure
+    // ordering cannot be stronger than the success ordering.
     pub const fn valid_compare_exchange_failure(self, success: Self) -> bool {
         match success {
             Self::NoOrdering => matches!(self, Self::NoOrdering),

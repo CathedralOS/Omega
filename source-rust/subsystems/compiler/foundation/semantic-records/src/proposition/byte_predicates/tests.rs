@@ -1,3 +1,6 @@
+// Exhaustive soundness tests for `ByteSequencePredicateSet` concatenation and
+// subslice transfer rules.
+
 use super::*;
 
 #[test]

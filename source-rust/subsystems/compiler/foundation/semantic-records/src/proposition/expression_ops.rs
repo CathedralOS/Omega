@@ -1,5 +1,7 @@
-//! Compare, order, and hash proof operands without using one Rust stack frame
-//! per nested expression.
+// Implements stack-safe `Drop`, `PartialEq`, `Eq`, `PartialOrd`, `Ord`, and
+// `Hash` for `IntegerMathTerm` and `ScalarTerm` using 32-frame bounded
+// recursion with iterative fallbacks.
+
 use crate::{IntegerMathTerm, ScalarReadProjection, ScalarTerm};
 use std::cell::RefCell;
 use std::cmp::Ordering;
@@ -7,6 +9,9 @@ use std::hash::{Hash, Hasher};
 
 const INLINE_DEPTH: u8 = 32;
 
+// Thread-local scratch stacks let deep iterative drops reuse one allocation;
+// we fall back to a local `Vec` on re-entrancy or TLS teardown and shrink
+// oversized buffers back to 256 so one huge tree does not pin memory.
 thread_local! {
     static INTEGER_MATH_DROP_STACK: RefCell<Vec<IntegerMathTerm>> = const { RefCell::new(Vec::new()) };
     static SCALAR_TERM_DROP_STACK: RefCell<Vec<ScalarTerm>> = const { RefCell::new(Vec::new()) };
@@ -73,6 +78,8 @@ fn drop_integer_math_bounded(node: &mut IntegerMathTerm, depth: u8) {
         } => {
             if !is_integer_math_leaf(left) {
                 drop_integer_math_bounded(left, depth - 1);
+                // :DropLeafSentinel — overwrite drained children with a leaf so
+                // Rust's implicit field drop does not re-enter `Drop` recursively.
                 *left.as_mut() = IntegerMathTerm::literal(crate::IntegerValue::Unsigned(0));
             }
             if !is_integer_math_leaf(right) {
@@ -125,6 +132,7 @@ fn drop_scalar_term_bounded(node: &mut ScalarTerm, depth: u8) {
             if !is_trivial_drop_scalar_term(operand) {
                 drop_scalar_term_bounded(operand, depth - 1);
                 if !is_trivial_drop_scalar_term(operand) {
+                    // :DropLeafSentinel
                     *operand.as_mut() = ScalarTerm::Boolean(false);
                 }
             }
@@ -3146,6 +3154,9 @@ fn hash_scalar_term_bounded<H: Hasher>(term: &ScalarTerm, state: &mut H, depth: 
             root.hash(state);
             path.len().hash(state);
             scalar_type.hash(state);
+            // :HashStreamParity — bounded and iterative `Hash` must feed the exact
+            // same token order: all projection ranks/static selectors first, then
+            // all `Index` terms in forward order.
             for segment in path {
                 scalar_read_projection_rank(segment).hash(state);
                 if let ScalarReadProjection::Static(selector) = segment {
@@ -3432,6 +3443,7 @@ fn hash_scalar_term_iterative<H: Hasher>(root: &ScalarTerm, state: &mut H) {
                 root.hash(state);
                 path.len().hash(state);
                 scalar_type.hash(state);
+                // :HashStreamParity
                 for segment in path {
                     scalar_read_projection_rank(segment).hash(state);
                     if let ScalarReadProjection::Static(selector) = segment {

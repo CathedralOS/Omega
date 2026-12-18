@@ -1,6 +1,11 @@
+// Type queries (`scalar_type`) and closed-term constant evaluation
+// (`integer_value`, `integer_big`, `boolean_value`) for `ScalarTerm`.
+
 use super::{ScalarTerm, ScalarType, Step};
 use crate::proposition::{IntegerType, IntegerValue};
 
+// Caps stack recursion before spilling to the cold iterative evaluators so
+// shallow constant folding allocates no `Vec`s while deep chains stay stack-safe.
 const INLINE_QUERY_DEPTH: u8 = 32;
 
 impl ScalarTerm {
@@ -644,6 +649,9 @@ impl ScalarTerm {
         }
     }
 
+    // Borrow `WideInteger` directly to avoid cloning multi-limb `BigInt`s on
+    // comparisons, and reject unadmitted compact literals up front before
+    // falling back to full evaluation.
     fn comparison_operand(&self) -> Option<(IntegerType, std::borrow::Cow<'_, bignum::BigInt>)> {
         use std::borrow::Cow;
         match self {

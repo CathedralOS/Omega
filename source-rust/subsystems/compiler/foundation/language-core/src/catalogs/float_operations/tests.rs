@@ -1,3 +1,6 @@
+// Unit tests verifying canonical float declaration forms, uniqueness, and
+// strict single-declaration requirement parsing in `float_operations.rs`.
+
 use super::*;
 
 #[test]

@@ -1,3 +1,27 @@
+// Single-pass structural and context validation for `ScalarTerm`.
+//
+// `validate_and_type` and `validate_with_context` share one bottom-up pass that
+// returns `ScalarType` as it validates each node, avoiding a separate typing
+// walk. We parameterize the pass over a `Copy` `ValidationContext` trait
+// implemented for both `()` (context-free) and `&PropositionContext` so
+// monomorphization eliminates per-node context checks when no context is given.
+//
+// Ordinary expressions validate on the call stack up to `INLINE_VALIDATE_DEPTH`
+// (32 frames), with `validate_leaf_or_bounded` fast-pathing common leaf
+// variants before entering the full match. Once `depth` reaches zero, we spill
+// to the cold iterative post-order pass (`validate_iterative` plus
+// `ctx.validate_deep_context`) so arbitrarily deep chains never overflow the
+// thread stack and shallow trees allocate no work `Vec`s.
+
+// Scope boundary: this module checks term shape, literal ranges, canonical
+// projection spelling, operand carrier rules, and that opaque `Callable` values
+// never enter proofs. It does not fold constants (see `value_queries.rs`) or
+// prove runtime arithmetic overflow/bounds.
+
+// Provenance: canonical `ScalarReadProjection` tests live in
+// `scalar_read_projection_tests.rs`; deep-tree and operand-rule tests live in
+// `proposition/tests.rs`.
+
 use super::{
     ScalarTerm, ScalarType, Step, validate_exact_integer_operand_types,
     validate_exact_integer_operands, validate_integer_comparison_operand_types,
@@ -8,6 +32,7 @@ use super::{
 use crate::proposition::{IntegerType, PropositionContext, PropositionError};
 use crate::{ContentPlaceVersion, PlaceId, ValueId};
 
+// Bounds stack recursion before spilling to the heap-backed iterative pass.
 const INLINE_VALIDATE_DEPTH: u8 = 32;
 
 trait ValidationContext: Copy {
@@ -229,6 +254,10 @@ impl ScalarTerm {
                 scalar_type,
             } => {
                 ctx.check_place(*root)?;
+                // We validate every index subterm first and defer reporting an
+                // invalid index type until after the structural/canonicality
+                // checks below, matching the error precedence of
+                // `validate_after_operands`.
                 let mut invalid_index_ty = None;
                 for segment in path {
                     if let super::ScalarReadProjection::Index(index) = segment {
@@ -248,6 +277,11 @@ impl ScalarTerm {
                 if path.is_empty() {
                     return Err(PropositionError::EmptyStructuralReadPath);
                 }
+                // :StructuralReadCanonicality
+                // `Alignment` is only valid as the final segment of a `u64`
+                // read, and `Referent` must use the dedicated variant rather
+                // than `Static(Referent)`. Keep in sync with
+                // `validate_after_operands`.
                 if path.iter().enumerate().any(|(position, projection)| {
                     if matches!(projection, super::ScalarReadProjection::Alignment) {
                         return position + 1 != path.len()
@@ -552,6 +586,7 @@ impl ScalarTerm {
                 if path.is_empty() {
                     return Err(PropositionError::EmptyStructuralReadPath);
                 }
+                // :StructuralReadCanonicality
                 if path.iter().enumerate().any(|(position, projection)| {
                     if matches!(projection, super::ScalarReadProjection::Alignment) {
                         return position + 1 != path.len()

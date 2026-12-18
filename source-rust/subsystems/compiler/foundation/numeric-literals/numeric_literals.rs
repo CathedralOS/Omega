@@ -1,11 +1,24 @@
-/*
-We represent canonical integer and floating-point source literals (`IntegerLiteral`,
-`FloatLiteral`) with their landed carrier metadata (`IntegerLanding`,
-`LandedIntegerType`, `FloatFormat`). Small integer magnitudes stay inline as
-`u64` while arbitrary-width literals retain canonical text, and float literals
-preserve their exact decimal spelling so every format read rounds once through
-`FloatSemantics` without double-rounding.
-*/
+// Mechanism (Notes Last Updated: 2026-12-17)
+//
+// We represent canonical integer and floating-point source literals
+// (`IntegerLiteral`, `FloatLiteral`) together with their landed carrier metadata
+// (`IntegerLanding`, `LandedIntegerType`, `FloatFormat`) and compile-time
+// constant results (`EvaluatedConstant`).
+//
+// `IntegerLiteral` keeps small magnitudes (<= u64::MAX) inline as
+// `(magnitude, radix, negative)` so common literals avoid heap allocation,
+// retains canonical text for oversized authored literals, and holds `Arc<BigInt>`
+// limbs for wide computed constants. `FloatLiteral` preserves its authored
+// decimal text so every format read rounds once through `FloatSemantics` without
+// double-rounding, while `presented` bit patterns (e.g. NaN payloads or exact
+// bit constants) round-trip without re-parsing text.
+
+// Scope Boundary
+//
+// We own literal representation, canonical spelling, carrier membership queries,
+// and record serialization. We do not perform source lexing, type inference, or
+// floating-point arithmetic; those live in the frontend lexer/typer and
+// `numerics::float_semantics`.
 
 mod evaluated_constant;
 pub use evaluated_constant::EvaluatedConstant;
@@ -14,11 +27,9 @@ use numerics::integer_carrier::{FixedInteger, IntegerSign};
 use std::borrow::Cow;
 use std::sync::Arc;
 
-/*
-    The carrier an integer literal lands in: a fixed-width integer of any
-    sign and width, or the pointer-width address, which holds the unsigned
-    64-bit range but is not an integer count.
-*/
+// The carrier an integer literal lands in: a fixed-width integer of any
+// sign and width, or the pointer-width address, which holds the unsigned
+// 64-bit range but is not an integer count.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, record_storage::Record)]
 pub enum LandedIntegerType {
     Fixed(FixedInteger),
@@ -103,17 +114,17 @@ impl std::fmt::Display for LandedIntegerType {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, record_storage::Record)]
 pub struct IntegerLanding {
-    pub landed_type: LandedIntegerType,
-    pub domain: numerics::arithmetic::ArithmeticDomain,
+    pub landed_type: LandedIntegerType, // Target carrier chosen by suffix or typing context.
+    pub domain: numerics::arithmetic::ArithmeticDomain, // Arithmetic policy attached to the landed literal.
 }
 
 pub use numerics::intrinsics::FloatFormat;
 
 #[derive(Debug, Clone)]
 pub struct FloatLiteral {
-    text: Arc<str>,
-    landing: Option<FloatFormat>,
-    presented: Option<(FloatFormat, u64)>,
+    text: Arc<str>, // Canonical decimal spelling without underscores or format suffix (or Debug spelling when `presented` is Some).
+    landing: Option<FloatFormat>, // Explicit format suffix or landed format; ignored by `PartialEq` when `presented` is None.
+    presented: Option<(FloatFormat, u64)>, // Exact IEEE bit pattern when constructed via `from_bits`; pins `landing` to this format.
 }
 
 impl record_storage::Record for FloatLiteral {
@@ -155,6 +166,8 @@ impl record_storage::Record for FloatLiteral {
     }
 }
 
+// Equality compares literal spelling and exact presented bits; `landing` metadata
+// is excluded so an unsuffixed literal and its landed form compare equal.
 impl PartialEq for FloatLiteral {
     fn eq(&self, other: &Self) -> bool {
         self.text == other.text && self.presented == other.presented
@@ -372,18 +385,18 @@ pub struct IntegerLiteral {
 #[derive(Clone, record_storage::Record)]
 enum IntegerRepresentation {
     Small {
-        magnitude: u64,
-        radix: IntegerRadix,
-        negative: bool,
-        landing: Option<IntegerLanding>,
+        magnitude: u64,      // Inline magnitude for all literals fitting in 64 bits.
+        radix: IntegerRadix, // Authored radix preserved so `canonical_spelling` and `PartialEq` distinguish e.g. `255` from `0xff`.
+        negative: bool, // Always false for decimal zero; non-decimal zero retains sign on `negated()`.
+        landing: Option<IntegerLanding>, // Ignored by `PartialEq`; rides along on clones and negation.
     },
     Large {
-        text: Arc<String>,
+        text: Arc<String>, // Canonical lowercase spelling with optional `-` and radix prefix, no underscores or leading zeros.
         landing: Option<IntegerLanding>,
     },
     /// A computed value wider than the inline magnitude already has exact limbs.
     Computed {
-        value: Arc<bignum::BigInt>,
+        value: Arc<bignum::BigInt>, // Exact multi-word magnitude; never used for 0- or 1-word values.
         landing: Option<IntegerLanding>,
     },
 }
@@ -395,7 +408,10 @@ pub struct CanonicalIntegerSpelling<'literal> {
 enum IntegerSpellingStorage<'literal> {
     Borrowed(&'literal str),
     Computed(String),
-    Inline { bytes: [u8; 67], start: u8 },
+    Inline {
+        bytes: [u8; 67], // Worst-case inline u64 spelling: `-` (1) + `0b` (2) + 64 binary digits = 67 ASCII bytes.
+        start: u8,       // First valid byte index in `bytes` (filled right-to-left).
+    },
 }
 
 impl CanonicalIntegerSpelling<'_> {
@@ -601,6 +617,8 @@ impl IntegerLiteral {
                     magnitude: *magnitude,
                     radix: *radix,
                     landing: *landing,
+                    // Decimal zero never carries a negative sign, while non-decimal zero
+                    // keeps its sign so `-0x0` preserves spelling identity and round-trips.
                     negative: !(*magnitude == 0 && *radix == IntegerRadix::Decimal) && !negative,
                 },
             },

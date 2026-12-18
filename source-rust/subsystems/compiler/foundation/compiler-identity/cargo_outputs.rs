@@ -1,13 +1,14 @@
-//! Cargo may put its outputs inside the source tree. A nonempty --target-dir
-//! has no cache tag, and the command-line option is not exported as an environment
-//! variable. Use Cargo's locked profile directory in that case.
+// Identifies Cargo output directories located inside the source tree so `build.rs` omits them from the compiler fingerprint.
+
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
+// A nonempty `--target-dir` has no `CACHEDIR.TAG` and Cargo does not export the
+// CLI flag as an env var, so we fall back to the locked profile directory.
 pub(crate) struct CargoOutputs<'a> {
-    dedicated: Option<PathBuf>,
-    profile: Option<&'a Path>,
-    target_root: Option<&'a Path>,
+    dedicated: Option<PathBuf>, // Configured `CARGO_TARGET_DIR` or `CACHEDIR.TAG` ancestor, never a package root.
+    profile: Option<&'a Path>, // Active `<profile>` directory holding `.cargo-lock` above `build/`.
+    target_root: Option<&'a Path>, // Shared target root derived from `profile` (stripping `<TARGET>` when cross-compiling).
 }
 
 impl<'a> CargoOutputs<'a> {

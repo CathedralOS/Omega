@@ -4,6 +4,8 @@
 //! acyclic joins vs ranked loops, `DataDomain`, `May` vs `Must` crash modality,
 //! `PSIOEXE\0` empty-optimization literal identity, and `ValueRange`/`ValueOrder`
 //! arithmetic corners.
+// Support test module for `fact_transport`: exercises Tier 2 edge cases in
+// signedness, float identity, aliasing, joins/loops, load limits, and `PSIOEXE\0`.
 
 use crate::harness::{
     compile_fixture_expect_rejected, compile_fixture_to_psi, saved_scalar_route_psi_bytes,

@@ -1,9 +1,4 @@
-//! Flat open-addressed FNV-1a hash table keyed by `(span, parent_decl)` with
-//! `dirty_buckets` O(dirty) resets and power-of-2 growth (zero hard caps).
-//!
-//! Designed for per-scope / per-machine symbol and declaration lookups where
-//! the table capacity stays hot in L1/L2 across resets without allocating or
-//! clearing untouched buckets.
+// Flat open-addressed FNV-1a hash table keyed by `(span, parent_decl)` with O(dirty) resets for per-scope and per-machine declaration lookups.
 
 use std::num::NonZeroU32;
 
@@ -15,9 +10,9 @@ const MIN_TABLE_CAPACITY: usize = 16;
 /// its enclosing declaration identifier `parent_decl`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub struct SpanDeclKey {
-    pub span_start: u32,
-    pub span_len: u32,
-    pub parent_decl: u32,
+    pub span_start: u32,  // Byte offset of the source span start.
+    pub span_len: u32,    // Byte length of the source span.
+    pub parent_decl: u32, // Enclosing declaration ID disambiguating identical spans.
 }
 
 impl SpanDeclKey {
@@ -89,10 +84,10 @@ impl SpanDeclBucket {
 ///   allocated backing buffer hot in cache across per-machine passes.
 #[derive(Debug, Clone)]
 pub struct SpanDeclHashTable {
-    buckets: Vec<SpanDeclBucket>,
-    dirty_buckets: Vec<u32>,
-    mask: usize,
-    occupied_count: usize,
+    buckets: Vec<SpanDeclBucket>, // Power-of-two flat table; `value == 0` marks an empty slot.
+    dirty_buckets: Vec<u32>, // Indices written since the last `reset()`, enabling O(dirty) clears.
+    mask: usize,             // `buckets.len() - 1` for single-cycle bitmask indexing.
+    occupied_count: usize,   // Live entry count; kept at or below 70% of `buckets.len()`.
 }
 
 impl Default for SpanDeclHashTable {
@@ -169,6 +164,7 @@ impl SpanDeclHashTable {
         loop {
             let bucket = &mut self.buckets[probe_slot];
             if bucket.value == 0 {
+                // Integer cross-multiplication checks the 70% load threshold without division or floats.
                 if (self.occupied_count + 1) * 10 > bucket_len * 7 {
                     self.grow();
                     return self.insert_fresh(hash, key, raw_value);
@@ -225,6 +221,7 @@ impl SpanDeclHashTable {
         if self.occupied_count == 0 {
             return;
         }
+        // At 25% or higher occupancy, a contiguous `fill` beats scattering writes through `dirty_buckets`.
         if self.dirty_buckets.len() * 4 >= self.buckets.len() {
             self.buckets.fill(SpanDeclBucket::EMPTY);
         } else {

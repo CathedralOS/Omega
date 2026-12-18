@@ -1,6 +1,8 @@
 //! Compact 1-byte packed IEEE-754 floating-point dataflow facts (`FloatFactFlags`)
 //! with O(1) bit-level classification, lattice join/meet, branch refinement, and
 //! sound arithmetic transfer functions.
+// Support module for `numerics`: tracks per-value IEEE-754 classification bits
+// across CFG joins and arithmetic/conversion transfers.
 
 #![forbid(unsafe_code)]
 
@@ -253,6 +255,8 @@ impl FloatFactFlags {
     /// may overflow to `±Inf` and tiny nonzero values may underflow to `±0.0`).
     #[inline]
     pub const fn transfer_f64_to_f32(self) -> Self {
+        // Mask out FINITE and NONZERO because narrowing can overflow large finites
+        // to ±Inf or underflow tiny nonzeros to ±0.0; NaN, Inf, Zero, and Const survive.
         Self(self.0 & (FLT_KNOWN_NAN | FLT_KNOWN_INF | FLT_KNOWN_ZERO | FLT_KNOWN_CONST))
     }
 

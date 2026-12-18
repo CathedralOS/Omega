@@ -1,16 +1,5 @@
-/*
-A fixed-width integer type is a sign and a positive width, nothing else.
-`u32`, `i8` and every other built-in name are spellings of that pair
-(`wiki/spec/language/numeric_values.md#width-indexed-integers`), so every
-stage states an integer type as one `FixedInteger` and no stage keeps a list
-of the widths it happens to know. A stage that can only serve some widths
-asks for the width and refuses the others by name.
-
-The width is numerical meaning, not storage: it may exceed any machine word
-and any host integer. Range questions are therefore answered from bit lengths
-(`admits`), and the host-integer endpoints (`bounds_i128`) exist only for
-widths whose endpoints a host integer can hold.
-*/
+// Support module for `numerics`: represents width-indexed fixed integer carriers
+// (`FixedInteger`, `IntegerSign`) with bit-length membership and host-endpoint queries.
 
 use bignum::BigInt;
 use std::fmt;
@@ -25,7 +14,7 @@ pub enum IntegerSign {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
 pub struct FixedInteger {
     sign: IntegerSign,
-    width: NonZeroU64,
+    width: NonZeroU64, // Positive mathematical bit width; may exceed any machine word or host integer.
 }
 
 impl FixedInteger {
@@ -92,6 +81,8 @@ impl FixedInteger {
             return None;
         }
         let mut width = 0u64;
+        // Any 19-digit decimal number is <= 10^19 - 1 < u64::MAX, so we only need
+        // checked arithmetic on the 20-digit boundary.
         if bytes.len() <= 19 {
             for &byte in bytes {
                 if !byte.is_ascii_digit() {

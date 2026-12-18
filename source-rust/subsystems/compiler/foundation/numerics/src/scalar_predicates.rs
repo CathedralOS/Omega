@@ -1,3 +1,6 @@
+// Support module for `numerics`: represents and iteratively evaluates Boolean and
+// exact-integer scalar predicate graphs with cycle detection and short-circuiting.
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, record_storage::Record)]
 pub enum ScalarValue {
     #[default]
@@ -37,6 +40,9 @@ impl PredicateOperator {
         })
     }
 }
+
+// Support module for `numerics`: represents and iteratively evaluates Boolean and
+// exact-integer scalar predicate graphs with cycle detection and short-circuiting.
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, record_storage::Record)]
 pub enum PredicateNode<Reference, Leaf> {
@@ -126,9 +132,9 @@ const INLINE_PENDING_STACK: usize = 16;
 const INLINE_ACTIVE_STACK: usize = 16;
 
 struct InlineStack<T, const N: usize> {
-    inline: [Option<T>; N],
-    inline_len: usize,
-    overflow: Vec<T>,
+    inline: [Option<T>; N], // Stack-allocated fast path avoiding heap allocation for predicate depth <= N.
+    inline_len: usize,      // Active count in `inline`; always <= N.
+    overflow: Vec<T>,       // Spilled entries above depth N; popped before `inline`.
 }
 
 impl<T, const N: usize> InlineStack<T, N> {
@@ -162,7 +168,7 @@ impl<T, const N: usize> InlineStack<T, N> {
 }
 
 struct InlineActiveStack<Reference: Copy + PartialEq> {
-    inline: [Option<Reference>; INLINE_ACTIVE_STACK],
+    inline: [Option<Reference>; INLINE_ACTIVE_STACK], // Currently entered references along the active DFS path for cycle detection.
     inline_len: usize,
     overflow: Vec<Reference>,
 }
@@ -285,6 +291,8 @@ pub fn evaluate_nodes<Reference: Copy + PartialEq, Leaf>(
             }
             Step::Left(operator, right) => {
                 let left = value.take()?;
+                // Short-circuit `false && _` and `true || _` without entering or
+                // resolving the right subtree (or observing its leaves).
                 match (&left, operator) {
                     (ScalarValue::Boolean(false), PredicateOperator::And)
                     | (ScalarValue::Boolean(true), PredicateOperator::Or) => value = Some(left),
@@ -296,6 +304,8 @@ pub fn evaluate_nodes<Reference: Copy + PartialEq, Leaf>(
             }
             Step::Right(operator, left) => {
                 let right = value.take()?;
+                // Logical And/Or never require comparison authority; all relational
+                // and equality operators (including Boolean == / !=) must be admitted.
                 if !matches!(operator, PredicateOperator::And | PredicateOperator::Or)
                     && !comparison_is_admitted(&left, &right)
                 {

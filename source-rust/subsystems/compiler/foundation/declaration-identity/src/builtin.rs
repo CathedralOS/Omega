@@ -1,7 +1,4 @@
-/*
-    The builtin roster: source-free types, their members and
-    fixed core declarations, each installed at an exact root-child ordinal.
-*/
+// Source-free builtin types, their members, and fixed `core::*` mathematical declarations installed at exact root-child ordinals.
 
 use numerics::integer_carrier::{FixedInteger, IntegerSign};
 use std::borrow::Cow;
@@ -73,6 +70,8 @@ impl BuiltinTypeAtom {
         }
     }
 
+    // :BuiltinRosterOrder — `ALL`, `roster_ordinal`, and `SPELLINGS` must stay in
+    // lockstep at indices `0..BUILTIN_TYPE_COUNT`; published root-child slots depend on it.
     pub const ALL: [Self; BUILTIN_TYPE_COUNT] = [
         Self::Bool,
         Self::Integer(FixedInteger::signed(8)),
@@ -124,7 +123,7 @@ impl BuiltinTypeAtom {
         }
     }
 
-    /* The root slot of a roster member in O(1), matching [`Self::ALL`] order. */
+    // :BuiltinRosterOrder
     pub const fn roster_ordinal(self) -> Option<usize> {
         match self {
             Self::Bool => Some(0),
@@ -236,11 +235,7 @@ impl BuiltinTypeAtom {
         matches!(self, Self::Integer(_))
     }
 
-    /*
-        One roster row per member in [`Self::ALL`] order: the atom's
-        diagnostic identity and its installed symbol spelling. Both readers
-        index this roster instead of restating the variant list once each.
-    */
+    // :BuiltinRosterOrder — one row per member: `(atom, diagnostic_identity, installed_symbol_name)`.
     pub const SPELLINGS: [(Self, &'static str, &'static str); BUILTIN_TYPE_COUNT] = [
         (Self::Bool, "bool", "bool"),
         (Self::Integer(FixedInteger::signed(8)), "i8", "i8"),

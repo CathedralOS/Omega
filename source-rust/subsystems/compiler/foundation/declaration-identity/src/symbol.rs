@@ -1,7 +1,4 @@
-/*
-    One symbol: the durable handle and span, with the name, path and kind
-    metadata that lookup and display carry around it.
-*/
+// Symbol hierarchy records (`Symbol`, `SymbolHandle`), kinds (`SymbolKind`), paths (`SymbolPath`), and retained spellings (`SymbolName`).
 
 pub(crate) mod kind {
     #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, record_storage::Record)]
@@ -120,6 +117,8 @@ pub(crate) mod name {
         }
     }
 
+    // `SourceSlice` and `OwnedSource` represent the same retained `(spelling, span)`
+    // pair so borrowing from `Arc<str>` is transparent to equality and `Debug`.
     impl PartialEq for SymbolNameStorage {
         fn eq(&self, other: &Self) -> bool {
             if let (Some(left), Some(right)) = (self.retained_spelling(), other.retained_spelling())
@@ -276,8 +275,8 @@ pub(crate) mod path {
 
     #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
     pub struct SymbolPath {
-        pub root: SymbolHandle,
-        pub members: SymbolSpan,
+        pub root: SymbolHandle,  // Leading namespace or declaration handle.
+        pub members: SymbolSpan, // Contiguous handle span of trailing path segments.
     }
 }
 
@@ -291,20 +290,15 @@ pub type SymbolNameHandle = Handle<SymbolName>;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, record_storage::Record)]
 pub struct Symbol {
-    pub parent: SymbolHandle,
-    /*
-        Authored declaration scope when physical allocation uses another parent.
-        Inline implementation members retain their map here without changing
-        namespace paths, runtime arguments or source-selection authority.
-    */
+    pub parent: SymbolHandle, // Physical hierarchy parent in the symbol arena.
+    // Authored declaration scope when physical allocation uses another parent;
+    // inline implementation members keep their map here without altering namespace paths.
     pub declaration_owner: SymbolHandle,
-    pub children: HandleSpan<Symbol>,
-    pub kind: SymbolKind,
-    pub name: SymbolNameHandle,
-    /*
-        Exact earlier symbol whose declaration provenance this compiler-created
-        symbol derives from. Authored symbols use the invalid handle.
-    */
+    pub children: HandleSpan<Symbol>, // Contiguous child-symbol span under `parent`.
+    pub kind: SymbolKind,             // Semantic declaration category.
+    pub name: SymbolNameHandle,       // Handle into the retained symbol-name table.
+    // Earlier symbol whose declaration provenance this compiler-created symbol
+    // derives from; authored symbols carry the invalid handle.
     pub generated_from: SymbolHandle,
 }
 

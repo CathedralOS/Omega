@@ -1,3 +1,6 @@
+// AArch64 CPU target feature enum, wire tags, bitset, baselines, and ISA
+// implication closure for `cpu_features`.
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
 pub enum Aarch64TargetFeature {
     Neon,
@@ -36,6 +39,7 @@ impl Aarch64TargetFeature {
         }
     }
 
+    // 1-based wire tag so `tag() - 1` indexes the bit in `Aarch64FeatureSet(u32)`.
     pub const fn tag(self) -> u8 {
         match self {
             Self::Neon => 1,
@@ -104,6 +108,8 @@ impl Aarch64FeatureSet {
     /// Expands this set with all features architecturally implied by its members.
     pub const fn with_implied(self) -> Self {
         let mut bits = self.0;
+        // AdvSIMD/NEON is mandatory in ARMv8-A, so any non-empty AArch64
+        // feature set implies NEON.
         if bits != 0 {
             bits |= Aarch64TargetFeature::Neon.bit();
         }

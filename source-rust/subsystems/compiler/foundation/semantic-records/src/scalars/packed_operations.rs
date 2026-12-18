@@ -1,3 +1,8 @@
+// Target-neutral packed SIMD integer, packed IEEE-754 float, and scalar
+// bit-manipulation operation vocabularies carried in semantic records; variants
+// with payload fields (`lanes`, `count`, `imm`, `control`) hold compile-time
+// immediates rather than runtime operands.
+
 /// Two eight-lane arrays supply the signed lanes for arithmetic or a constant shuffle.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum PackedIntegerBinaryOperation {

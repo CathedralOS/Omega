@@ -1,10 +1,29 @@
-//! Target-neutral semantic fact identity, transformation history,
-//! anti-escape-hatch boundary dispositions, and canonical stage-boundary
-//! accounting reports shared across source checking, Psi publication, native
-//! lowering, optimization, and independent verification.
-//!
-//! All tables use flat dense-ID slices and `u16` bitmasks with zero map/set
-//! structures and zero default-build runtime cost.
+// We define the opt-in stage-boundary semantic fact accounting ledger,
+// anti-escape-hatch validator, and canonical `fact_accounting_v1` line codec
+// shared across source checking, Psi publication, native lowering, optimization,
+// and independent verification. Every table uses flat dense-ID slices and `u16`
+// bitmasks with zero map/set containers and zero default-build runtime cost.
+//
+// `validate_boundary_ledger` checks one `FactBoundaryLedger` deterministically:
+// 1. Firewall A: no boundary, fact origin, or transform step may touch
+//    `FactOriginStage::PsiOptimize` (Stage 06 re-verifies optimized Psi fresh).
+// 2. Firewall C: `TargetSpecificDerivation` evidence cannot appear at
+//    target-independent stages or cross out of one without an explicit
+//    `TargetLoweringLegalization` translation step.
+// 3. No escape hatches: `UNASSIGNED_SITE_ID` / `UNASSIGNED_CARRIER_ID`
+//    sentinels, all-zero proof digests, blank rule names, and `UnexplainedLoss`
+//    all fail closed.
+// 4. Continuity: transform steps move forward in stage order, never widen
+//    `FactValidityScope`, never silently swap evidence or drop leaves from a
+//    `MultiSubject` set, and consumer uses cannot cross invalidation barriers
+//    or reuse dead-discharged facts.
+// 5. Conservation: `facts_in` must equal the exact `u128` sum of the six
+//    disposition counters, preventing `u64` wrap-around laundering.
+
+// This module only models, validates, summarizes, merges, and serializes opt-in
+// boundary ledgers. It does not run compiler passes, emit facts automatically,
+// or cryptographically verify proof seals (it checks non-zero witness presence
+// and lineage continuity).
 
 use std::fmt;
 use std::ops::Range;
@@ -960,6 +979,8 @@ impl fmt::Display for FactReportParseError {
 }
 
 impl FactBoundaryAccountingReport {
+    // Sum in `u128` so overflow in `u64` cannot wrap back to `facts_in` and
+    // mask a disposition conservation violation.
     const fn exact_disposition_sum(&self) -> u128 {
         (self.preserved as u128)
             + (self.translated as u128)
@@ -1092,6 +1113,9 @@ impl FactBoundaryAccountingReport {
             "inapplicable_cases",
         )?;
 
+        // Any family inventoried by either report but left unaccounted in that
+        // report stays unaccounted in the merged result so a clean machine
+        // cannot hide a leaky machine's missing family coverage.
         let unaccounted_self = self.inventoried_families_mask & !self.accounted_families_mask;
         let unaccounted_other = other.inventoried_families_mask & !other.accounted_families_mask;
         let merged_inventoried_mask =
@@ -1418,6 +1442,8 @@ fn parse_key_value<'token>(
     Ok(value)
 }
 
+// Reject leading zeros and `+` prefixes so canonical integer fields have a
+// single unique ASCII representation for lossless round-tripping.
 fn parse_u16_field(token: &str, expected_key: &'static str) -> Result<u16, FactReportParseError> {
     let raw = parse_key_value(token, expected_key)?;
     if raw.is_empty()
@@ -2036,6 +2062,9 @@ fn analyze_boundary_ledger(
     (report, errors)
 }
 
+// Below 16 members, linear slice scans avoid heap allocation and hashing
+// overhead; above 16 members, `members_subset_of` and `validate_subject` switch
+// to a power-of-two open-addressed index table to avoid O(n^2) validation.
 const MULTI_SUBJECT_INLINE_THRESHOLD: usize = 16;
 
 fn subject_hash(subject: FactSubjectIdentity) -> usize {

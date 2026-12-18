@@ -1,3 +1,6 @@
+// Source-authored record geometry and bit-fragment transfer recipes, including
+// big-endian physical byte decomposition and source-bit tiling validation.
+
 use crate::ScalarType;
 use arena::{Arena, HandleSpan};
 use std::cmp::Ordering;
@@ -7,11 +10,11 @@ use std::hash::{Hash, Hasher};
     Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record,
 )]
 pub struct AuthoredBitFragment {
-    pub container_byte_offset: u64,
-    pub container_width_bits: u64,
-    pub destination_lsb: u64,
-    pub source_lsb: u64,
-    pub width: u64,
+    pub container_byte_offset: u64, // Byte offset of the transfer container within the enclosing record.
+    pub container_width_bits: u64, // Non-zero multiple of 8; big-endian reversal reflects bytes within this width.
+    pub destination_lsb: u64,      // Bit offset inside the logical transfer container.
+    pub source_lsb: u64,           // Bit offset inside the declared scalar value.
+    pub width: u64,                // Non-zero bit count transferred by this fragment.
 }
 
 impl AuthoredBitFragment {
@@ -45,6 +48,10 @@ impl AuthoredBitFragment {
         let ranges = if little_endian || first == last {
             [Some((start, start + u128::from(self.width))), None, None]
         } else {
+            // In big-endian layout `last_byte` sits at a lower physical address
+            // than `first_byte`, so we emit intervals in ascending physical bit
+            // order: the partial high byte, any full interior bytes, then the
+            // partial low byte.
             let last_width = (self.destination_lsb + self.width - 1) % 8 + 1;
             [
                 Some((last_byte, last_byte + u128::from(last_width))),
@@ -83,7 +90,7 @@ impl AuthoredBitFragment {
 #[derive(Debug, Clone, record_storage::Record)]
 pub struct AuthoredBitFragments {
     storage: Arena<AuthoredBitFragment>,
-    fragments: HandleSpan<AuthoredBitFragment>,
+    fragments: HandleSpan<AuthoredBitFragment>, // Kept sorted by `AuthoredBitFragment`'s `Ord` for canonical equality/hashing.
 }
 
 impl AuthoredBitFragments {
@@ -141,6 +148,9 @@ impl AuthoredBitFragments {
             }
             return Ok(());
         }
+        // Fragments are stored sorted by destination container order, so
+        // non-monotonic source ranges fall back to sorting `(source_lsb, end)`
+        // intervals to check for gaps or overlaps.
         let mut source_intervals = Vec::with_capacity(fragments.len());
         for fragment in fragments {
             source_intervals.push((fragment.source_lsb, fragment.source_lsb + fragment.width));
@@ -179,6 +189,8 @@ impl AuthoredBitFragments {
     }
 }
 
+// Structural equality, ordering, and hashing compare the canonical fragment
+// slice directly so arena allocation details never leak into record identity.
 impl PartialEq for AuthoredBitFragments {
     fn eq(&self, other: &Self) -> bool {
         self.fragments() == other.fragments()

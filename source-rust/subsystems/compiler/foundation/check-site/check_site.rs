@@ -1,11 +1,15 @@
 // `CompilerCheckSite`: `#[track_caller]` source location of an internal
 // compiler custody or shape check.
 //
-// We retain the Rust file and line as data on stage refusal variants so two
-// distinct internal checks compare unequal and developers inspecting an error
-// value can read `site.location()`, while `Debug` and `Display` withhold the
-// compiler source path unless `OMEGA_COMPILER_CHECK_SITES` is set in the
-// environment.
+// We store `&'static std::panic::Location<'static>` as data on stage refusal
+// variants so two distinct internal checks compare unequal and callers
+// inspecting an error value can read `site.location()`, `file()`, `line()`,
+// and `column()` directly. `Debug` and `Display` delegate to
+// `fmt_with_policy`, withholding the Rust source path unless
+// `OMEGA_COMPILER_CHECK_SITES` is set in the environment.
+
+// Unit tests for the withheld/revealed formatting contract live in
+// `refusal_site_tests.rs`.
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct CompilerCheckSite {

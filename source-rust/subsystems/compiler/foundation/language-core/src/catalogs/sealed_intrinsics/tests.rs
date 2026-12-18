@@ -1,3 +1,6 @@
+// Unit tests verifying `SealedIntrinsicCatalog` row paths, packed-integer
+// round-trips, and byte-check short-circuiting in `sealed_intrinsics.rs`.
+
 use super::*;
 
 #[test]

@@ -1,12 +1,22 @@
-/*
-We define compiler-owned source-assembly catalog metadata, scratch-register
-views, and register/processor-control/memory-ordering event operations. Source
-parsing is target-agnostic because target selection follows syntax construction,
-so this catalog makes the accepted instruction shape, target applicability,
-authority requirement, operand constraints, machine-state changes, availability,
-and register clobbers explicit while keeping recognized instructions without a
-complete source contract as refusal entries.
-*/
+// We define compiler-owned source-assembly catalog metadata (`asm_catalog_entry`),
+// modeled scratch-register views (`AsmRegisterView`), instruction contracts and
+// refusal entries (`AsmInstructionContract`, `AsmInstructionRefusal`),
+// architectural x86-64 trap-frame/control constants, and `X86FlagsEnvironment`.
+// Source parsing is target-agnostic because target selection follows syntax
+// construction, so this catalog makes accepted instruction shape, target
+// applicability, authority requirements, operand constraints, machine-state
+// effects, availability, and register clobbers explicit while recording
+// recognized instructions without a complete source contract as refusal entries.
+// The `instruction_kinds!` and `register_table!` macros keep each mnemonic,
+// its `asm#` intrinsic name, and reverse lookups in one table.
+
+// Scope boundary: this module owns only the closed instruction/register catalog
+// and contract predicates. Assembly parsing, proof checking, and native code
+// emission live in downstream compiler stages.
+
+// Provenance: Psi/native register-event operation tags live in
+// `register_operations/register_operations.rs`, scratch register slot tables
+// live in `scratch_registers.rs`, and catalog unit tests live in `tests.rs`.
 
 pub use register_operations::{AsmRegisterCarrier, AsmRegisterOperation};
 pub use scratch_registers::{
@@ -113,12 +123,10 @@ pub enum AsmInstructionShape {
     DerivedExit,
 }
 
-/*
-Each instruction kind below names one source mnemonic, and its intrinsic is
-that mnemonic under the `asm#` prefix unless a row spells a distinct suffix
-(the AArch64 `dmb` options). One table per kind keeps the mnemonic, the
-intrinsic name and the reverse lookup from drifting apart.
-*/
+// Each instruction kind below names one source mnemonic, and its intrinsic is
+// that mnemonic under the `asm#` prefix unless a row spells a distinct suffix
+// (the AArch64 `dmb` options). One table per kind keeps the mnemonic, the
+// intrinsic name, and the reverse lookup from drifting apart.
 macro_rules! instruction_kinds {
     ($kind:ident { $($variant:ident => $mnemonic:literal $(as $suffix:literal)?,)+ }) => {
         impl $kind {
@@ -165,12 +173,10 @@ macro_rules! some_or_none {
     };
 }
 
-/*
-A register row names the register, its read mnemonic and, when source may
-write it, its write mnemonic. Intrinsics prefix those mnemonics with `asm#`,
-and the catalog operands carry the register name as the target register. A
-`via` variant forwards every query to the wrapped register family.
-*/
+// A register row names the register, its read mnemonic, and (when source may
+// write it) its write mnemonic. Intrinsics prefix those mnemonics with `asm#`,
+// and the catalog operands carry the register name as the target register. A
+// `via` variant forwards every query to the wrapped register family.
 macro_rules! register_table {
     ($register:ident $(via $family:ident ($family_ty:ty))? {
         $($variant:ident: $name:literal, $read:literal $(, $write:literal)?;)+
@@ -1061,12 +1067,10 @@ const SYSRET_OPERANDS: &[AsmOperandConstraint] = &[
 ];
 const SYSRET_CLOBBERS: &[&str] = &["rcx", "r10", "r11"];
 
-/*
-The packed-integer instruction contracts live in core
-`assembly_packed_integer.omg`. A file whose `asm` regions spell one of those
-instructions imports it under this alias; the `#` keeps source code from
-naming the alias or writing the import itself.
-*/
+// The packed-integer instruction contracts live in core
+// `assembly_packed_integer.omg`. A file whose `asm` regions spell one of those
+// instructions imports it under this alias; the `#` keeps source code from
+// naming the alias or writing the import itself.
 pub const PACKED_INTEGER_CONTRACTS_ALIAS: &str = "asm#packed_integer";
 pub const PACKED_INTEGER_CONTRACTS_ROOT: &str = "omega";
 pub const PACKED_INTEGER_CONTRACTS_COMPONENTS: [&str; 4] =
@@ -1641,6 +1645,8 @@ impl core::fmt::Display for X86FlagsEnvironmentError {
 }
 
 impl X86FlagsEnvironment {
+    // Bit 1 is architecturally fixed-1 in RFLAGS; `!0x3f7fd7` rejects all
+    // reserved bits above bit 21 and the reserved gaps below it.
     pub fn new(rflags: u64) -> Result<Self, X86FlagsEnvironmentError> {
         if rflags & 2 == 0 || rflags & !0x3f7fd7 != 0 {
             return Err(X86FlagsEnvironmentError);
@@ -1648,10 +1654,13 @@ impl X86FlagsEnvironment {
         Ok(Self { rflags })
     }
 
+    // Clears RF (bit 16) and VM (bit 17) to match x86-64 `PUSHFQ` semantics.
     pub fn snapshot(self) -> u64 {
         self.rflags & !((1 << 16) | (1 << 17))
     }
 
+    // `0x8d5` masks the six arithmetic status flags: CF(0), PF(2), AF(4),
+    // ZF(6), SF(7), and OF(11).
     pub fn restore_arithmetic_bits(&mut self, image: u64) {
         const ARITHMETIC: u64 = 0x8d5;
         self.rflags = (self.rflags & !ARITHMETIC) | (image & ARITHMETIC);

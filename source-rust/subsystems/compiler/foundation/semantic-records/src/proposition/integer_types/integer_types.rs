@@ -1,8 +1,25 @@
+// We define the three integer carrier families (`Fixed`, `Address`, `Unbounded`)
+// in `IntegerType`, compact 128-bit host values (`IntegerValue`), canonical
+// signed-magnitude mathematical literals (`IntegerMathLiteral`), and
+// arbitrary-precision mathematical expressions (`IntegerMathTerm`). Concrete fixed
+// widths run from 1 to `MAXIMUM_FIXED_INTEGER_WIDTH` (4096 bits, matching the
+// predicate bit budget and staying below the `0xFFFF` wire sentinel reserved for
+// symbolic `WidthParameter` widths). Arithmetic comes in both a compact 128-bit
+// host path and an exact `BigInt` (`*_big`) path so widths above 128 bits and
+// unbounded integers evaluate without silent narrowing.
+
+// Symbolic `WidthParameter` widths have no concrete bit count here; host-side
+// bounds and compact arithmetic return `None`, leaving width-indexed range
+// reasoning to `IntegerMathTerm::carrier_minimum`/`carrier_maximum` and the
+// lowered-form checker.
+
+// Exact address-offset and fixed-addition tests live in `exact_offsets_tests.rs`.
+
 use crate::proposition::{PropositionError, ScalarTerm, ScalarType};
 use crate::{MachineId, ValueId};
 use std::cmp::Ordering;
 
-/* The sign belongs to the one integer carrier identity in `numerics`. */
+// The sign belongs to the single integer carrier identity in `numerics`.
 use numerics::integer_carrier::FixedInteger;
 pub use numerics::integer_carrier::IntegerSign;
 
@@ -20,7 +37,7 @@ pub enum IntegerCarrier {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct IntegerType {
-    kind: IntegerKind,
+    kind: IntegerKind, // `Address` is always `Unsigned`; `Fixed(Bits(b))` has `1 <= b <= 4096`.
     sign: IntegerSign,
 }
 
@@ -36,8 +53,8 @@ enum IntegerKind {
 // cannot identify another declaration's static width binder.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
 pub struct WidthParameter {
-    pub owner: MachineId,
-    pub value: ValueId,
+    pub owner: MachineId, // Owning machine; required because `ValueId` is machine-local.
+    pub value: ValueId,   // Static `u64` width binder within `owner`.
 }
 
 impl PartialOrd for IntegerType {
@@ -57,8 +74,8 @@ impl Ord for IntegerType {
     }
 }
 
-// Existing compiler records store kind, sign, then width. Unbounded integers
-// store a kind tag and no width field.
+// @Volatile: existing compiler records store `carrier`, `sign`, then optional
+// `width` (omitted for `Unbounded`). Keep in sync with `Hash` and wire codecs.
 impl record_storage::Record for IntegerType {
     fn write(
         &self,
@@ -117,14 +134,11 @@ impl std::hash::Hash for IntegerType {
     }
 }
 
-/*
-    How many bits an integer type has. A closed width is a number from 1
-    to 128. A generic form's `u<N>` or `i<N>` has the rigid `const`
-    parameter `N` as its width (numeric_values.md, "Integer carrier
-    families"): its value is not known, so no host-side answer that needs
-    the number of bits exists for it, and every such accessor answers
-    only for a closed width.
-*/
+// How many bits an integer type has. A closed fixed width is in
+// `1..=MAXIMUM_FIXED_INTEGER_WIDTH` (addresses in `1..=128`). A generic form's
+// `u<N>` or `i<N>` carries its rigid `const` parameter `N` (`numeric_values.md`,
+// "Integer carrier families"): its bit count is unknown here, so every accessor
+// that needs a concrete width returns `None`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
 pub enum IntegerWidth {
     Bits(u16),
@@ -435,11 +449,8 @@ impl IntegerType {
         }
     }
 
-    /*
-        The checker's statement of a source carrier. Its values are host
-        128-bit integers, so a wider carrier has no statement here yet
-        and its reader refuses it rather than narrowing it.
-    */
+    // The checker's statement of a source carrier. Widths above
+    // `MAXIMUM_FIXED_INTEGER_WIDTH` are refused rather than narrowed.
     pub fn from_fixed(carrier: FixedInteger) -> Option<Self> {
         Self::new(carrier.sign(), u16::try_from(carrier.width()).ok()?).ok()
     }
@@ -1471,7 +1482,7 @@ impl IntegerValue {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
 pub struct IntegerMathLiteral {
-    negative: bool,
+    negative: bool, // Invariant: never `true` when `magnitude == 0` (no negative zero).
     magnitude: u128,
 }
 

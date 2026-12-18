@@ -1,11 +1,14 @@
+// Exhaustive x86-64 and AArch64 CPU feature requirements for every
+// `PackedIntegerPrimitive` in `cpu_features`.
+
 use super::{Aarch64FeatureSet, Aarch64TargetFeature, X86FeatureSet, X86TargetFeature};
 use crate::sealed_intrinsics::PackedIntegerPrimitive;
 
 /// Minimum x86-64 and AArch64 CPU features required to execute a packed SIMD primitive.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SimdTargetFeatureRequirement {
-    pub x86_64: X86FeatureSet,
-    pub aarch64: Aarch64FeatureSet,
+    pub x86_64: X86FeatureSet, // Minimum x86-64 feature(s) before implication closure.
+    pub aarch64: Aarch64FeatureSet, // Minimum AArch64 feature(s) before implication closure.
 }
 
 /// Exhaustive CPU feature contract for every sealed packed SIMD instruction.

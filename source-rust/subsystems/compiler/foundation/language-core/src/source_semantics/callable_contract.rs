@@ -1,11 +1,7 @@
-//! Canonical per-axis ceiling state for callable contracts
-//! (`wiki/spec/language/effects.md#open-callable-contracts`).
-//!
-//! Requirements, trait members, callable types, and machine-shaped logical
-//! hypotheses all share this single representation. Omitted `reaches` and
-//! omitted `crashes` are `Open`; an explicit clause (including `reaches none`
-//! or `crashes none`) is `Closed`. Closed positions (runtime callable types
-//! and boundary requirements) reject any open axis using one check.
+// Canonical per-axis ceiling state for callable contracts
+// (`wiki/spec/language/effects.md#open-callable-contracts`), shared by
+// requirements, trait members, callable types, and machine-shaped logical
+// hypotheses so closed positions reject any open axis with one check.
 
 /// Whether a callable contract authored an explicit `reaches` ceiling
 /// (`reaches none`, `reaches Service + ...`, or `reaches <= Bound`) or left
@@ -91,8 +87,8 @@ impl OpenContractAxis {
 /// callable contract.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash, record_storage::Record)]
 pub struct CallableContractAxes {
-    pub reaches: ReachAxis,
-    pub crashes: CrashAxis,
+    pub reaches: ReachAxis, // Default `Open`: omitted `reaches` leaves service reach open for compile-time selection.
+    pub crashes: CrashAxis, // Default `Open`: omitted `crashes` leaves crash routes open until explicitly closed.
 }
 
 impl CallableContractAxes {

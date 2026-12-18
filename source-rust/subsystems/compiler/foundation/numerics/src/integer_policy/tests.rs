@@ -1,3 +1,6 @@
+// Support test module for `numerics::integer_policy`: verifies result laws,
+// formation conditions, trap predicates, and shift-count rules across all four policies.
+
 use super::{
     ArithmeticDomain, EXACT_DIVIDE, EXACT_SHIFT, IntegerPolicyBridge, IntegerPolicyPrimitive,
     IntegerResultLaw, IntegerTrapPredicate, NONZERO_DIVISOR, SHIFT_COUNT, ShiftCountLaw,

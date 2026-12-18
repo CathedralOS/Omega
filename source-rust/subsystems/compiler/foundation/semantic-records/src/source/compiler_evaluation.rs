@@ -1,3 +1,6 @@
+// Custody, effect summaries, and package-edge authority requests for
+// declarations evaluated at build time.
+
 use crate::PackageKeyIdentity;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, record_storage::Record)]
@@ -35,6 +38,7 @@ pub struct CompilerEvaluationDeclaration {
     pub entry_requires: bool,
     pub linear_carrier: Option<String>,
     pub invocation_refusal: Option<String>,
+    // `Err` carries the refusal reason when selection provenance could not be reconciled.
     pub selections: Result<Vec<DeclarationAuthorityRequest>, String>,
 }
 
@@ -51,6 +55,9 @@ pub fn declaration_authority_request(
     requester: DeclarationCustody,
     owner: DeclarationCustody,
 ) -> Result<Option<DeclarationAuthorityRequest>, &'static str> {
+    // Missing or unreconciled user provenance fails closed. `ToolchainContract`
+    // stays sealed against user `Package` edges so an issued contract closure
+    // cannot smuggle a package selection; only `Toolchain` is ambiently reachable.
     match (requester, owner) {
         (DeclarationCustody::Missing, _) | (_, DeclarationCustody::Missing) => {
             Err("build-time invocation lacks compiler-owned source/package provenance")

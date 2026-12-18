@@ -1,5 +1,7 @@
 //! Core integer policy declarations retain their exact applied signatures.
 //! Selecting one never makes its qualified operands eligible for builtin fallback.
+// Support module for `numerics::intrinsics`: selects and validates policy-qualified
+// binary integer operator signatures across arbitrary fixed widths.
 
 use crate::arithmetic::ArithmeticDomain;
 use crate::integer_carrier::FixedInteger;
@@ -60,8 +62,8 @@ impl ScalarBinaryOperation {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
 pub struct CoreIntegerOperand {
-    pub carrier: FixedInteger,
-    pub policy: ArithmeticDomain,
+    pub carrier: FixedInteger,    // Sign and bit width of this operand.
+    pub policy: ArithmeticDomain, // Explicit policy wrapper or `Exact` for an unadorned operand.
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -85,9 +87,13 @@ impl CoreIntegerOperatorSignature {
     ) -> Option<Self> {
         use ArithmeticDomain::Exact;
         let [left, right] = operands;
+        // Pure Exact-Exact operations are handled directly as primitive integer ops,
+        // not through policy-qualified Core declarations.
         if left.policy == Exact && right.policy == Exact {
             return None;
         }
+        // Shifts permit a different integer width for the shift count; all other
+        // binary integer operators require matching left and right carriers.
         if !operation.is_shift() && left.carrier != right.carrier {
             return None;
         }

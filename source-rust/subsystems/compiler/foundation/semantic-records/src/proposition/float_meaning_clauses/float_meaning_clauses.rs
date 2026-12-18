@@ -1,7 +1,19 @@
-//! The checker records what a float operation returns before a caller supplies
-//! its actual values. Calls substitute those values into this equation. Flat,
-//! connected rows retain exact projection and semantic catalog commitments;
-//! declaration templates do not invent runtime values or projection owners.
+// We represent structural equality over `FloatMeaning` values as a
+// `ClauseIdentity` whose rows are unique, topologically ordered
+// `FloatMeaningClauseValue` entries (either a `Projection` from an IEEE scalar
+// or an `Application` of a `FloatSemantics` catalog operation over earlier
+// slots). Every row must be reachable from `left` or `right`, with
+// `left <= right` canonicalized after re-interning. When a call substitutes
+// actual arguments via `map_float_sources`, `Table::intern_sources` resolves
+// each source once and deduplicates rows so aliased actuals share a slot
+// without re-substituting actuals as formals.
+
+// These equations state semantic equality over `FloatMeaning` carriers, kept
+// separate from IEEE floating-point comparison and raw bit-pattern identity.
+// Constructing or naming an equation (such as `float_conversion_roundtrip`)
+// does not prove it or authorize runtime execution.
+
+// Substitution and value-remapping tests live in `tests.rs`.
 
 use numerics::float_projection::{FloatProjectionContractIdentity, FloatProjectionOperation};
 use numerics::float_semantics::{
@@ -49,9 +61,9 @@ impl FloatMeaningClauseValue {
 /// re-interns them. An Identity at the FloatMeaning carrier holds exactly these
 /// rows as its values, so this table never outlives one call.
 struct Table {
-    values: Vec<FloatMeaningClauseValue>,
-    left: FloatMeaningSlot,
-    right: FloatMeaningSlot,
+    values: Vec<FloatMeaningClauseValue>, // Unique, topological, reachable from `left`/`right`.
+    left: FloatMeaningSlot,               // Canonicalized so `left <= right` after interning.
+    right: FloatMeaningSlot,              // Same format as `left`.
 }
 
 impl Table {

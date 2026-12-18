@@ -1,3 +1,8 @@
+// Cargo build script for `language-core`: hashes the pinned bundled `core`
+// source files at compile time and emits `$OUT_DIR/core_revisions.rs` so saved
+// programs can verify toolchain-owned declaration revisions without needing the
+// original `.omg` files on disk.
+
 use std::fmt::Write;
 use std::path::Path;
 
@@ -7,6 +12,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Saved programs carry these owners past the point where source files are available.
     let core = Path::new("../../../../../source/library/core");
     let mut constants = String::new();
+    // @Volatile: keep this list in sync with `BundledFile::core_revision_digest`
+    // in `src/catalogs/bundled_files.rs`; a missing entry fails to compile, while
+    // an extra entry is silently unused.
     for (name, components) in [
         ("ACTIVATION", &["concurrency", "activation.omg"][..]),
         ("EXTENT", &["memory", "extent.omg"]),

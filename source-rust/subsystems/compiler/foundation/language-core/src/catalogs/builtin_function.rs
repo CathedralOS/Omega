@@ -1,63 +1,49 @@
-/*
-    Closed identities for compiler-installed functions. The function ordinal indexes
-    this catalog. Source resolution installs the catalog after the built-in types
-    in the root namespace.
-*/
+// We define the closed inventory of compiler-installed builtin functions
+// (`BuiltinFunction`). A single `define_builtin_roster!` table generates `ALL`,
+// `ordinal`, `from_ordinal`, `name`, and `from_name` so slot ordinals,
+// installation spellings, and root-namespace symbol rows never drift apart.
+// Source resolution installs this catalog after the built-in types in the root
+// namespace. Spellings containing `#` (`float#...`, `asm#...`, `cpu#...`,
+// `level#...`) are not valid source identifiers, so user code cannot name them
+// directly; only parser desugaring or compiler lowering can reference them.
+
+// Scope boundary: this module owns only builtin identities, append-only slot
+// ordinals, spellings, and family membership predicates. Signatures, proof
+// contracts, and code generation live in source typing and backend stages.
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
 pub enum BuiltinFunction {
-    /*
-        Unnameable execution identities selected only by admitted floating
-        requirements. Ordinary library helpers have no builtin source identity.
-    */
+    // Unnameable execution identities selected only by admitted floating
+    // requirements. Ordinary library helpers have no builtin source identity.
     FloatMaximum,
     FloatMinimum,
     FloatSquareRoot,
-    /*
-        `hlt`: the x86 privileged halt instruction as a known-contract
-        asm intrinsic (wiki/spec/build/permissions.md). Reaches the
-        canonical `MachineControl` service. The `#` in the symbol name is not an
-        identifier character, so the intrinsic is UNNAMEABLE from source --
-        only the parser's asm-block desugar can reference it.
-    */
+    // `hlt`: x86 privileged halt instruction as a known-contract asm intrinsic
+    // (wiki/spec/build/permissions.md). Reaches the canonical `MachineControl`
+    // service; `#` keeps it unnameable from source so only asm-block desugaring
+    // can emit it.
     AsmHlt,
-    /*
-        `out <port>, <value>`: x86 port write (`out dx, al`). Reaches
-        the canonical `PortIo` service. Unnameable from source (see AsmHlt).
-    */
+    // `out <port>, <value>`: x86 port write (`out dx, al`). Reaches `PortIo`.
     AsmPortOut,
-    /*
-        `in <destination>, <port>`: x86 port read (`in al, dx`).
-        Reaches the canonical `PortIo` service. Unnameable from source (see AsmHlt).
-    */
+    // `in <destination>, <port>`: x86 port read (`in al, dx`). Reaches `PortIo`.
     AsmPortIn,
-    /*
-        x86 memory-ordering fences. They are unnameable zero-operand asm
-        intrinsics and carry no service-reach effect.
-    */
+    // Zero-operand x86 and AArch64 memory-ordering fences; no service-reach effect.
     AsmLoadFence,
     AsmStoreFence,
     AsmFullFence,
     AsmAarch64LoadFence,
     AsmAarch64StoreFence,
     AsmAarch64FullFence,
-    /*
-        x86 interrupt-enable flag control. Both are unnameable, zero-operand
-        asm intrinsics with canonical `MachineControl` reach.
-    */
+    // Zero-operand x86 interrupt-enable flag control; reaches `MachineControl`.
     AsmDisableInterrupts,
     AsmEnableInterrupts,
-    /*
-        Compiler-balanced RFLAGS snapshot/restore intrinsics. The source
-        spelling uses explicit u64 places; raw stack-mutating push/pop is not
-        an admitted intrinsic.
-    */
+    // Compiler-balanced RFLAGS snapshot/restore intrinsics over explicit `u64`
+    // places; raw stack-mutating push/pop is not admitted.
     AsmSnapshotFlags,
     AsmRestoreFlags,
-    /*
-        Structured x86 model-specific-register access. `rdmsr` returns a u64;
-        `wrmsr` consumes a u32 index and u64 value. Both are unnameable
-        machine-control intrinsics.
-    */
+    // Structured x86 MSR access (`rdmsr` returns `u64`; `wrmsr` takes `u32`
+    // index and `u64` value) and control-register reads/writes; reaches
+    // `MachineControl`.
     AsmReadMsr,
     AsmWriteMsr,
     AsmReadCr0,
@@ -67,13 +53,9 @@ pub enum BuiltinFunction {
     AsmWriteCr0,
     AsmWriteCr3,
     AsmWriteCr4,
-    /*
-        Instruction-stream serialization and scheduling-hint directives
-        (`serialize`/`isb`, `pause`/`yield`/`nop`, AArch64
-        `wfe`/`wfi`/`sev`/`sevl`). Zero-operand asm intrinsics with no
-        service-reach effect and no modeled machine-state write; legal
-        pipeline behavior is pinned by the catalog contract.
-    */
+    // Zero-operand instruction-stream serialization and scheduling hints
+    // (`serialize`/`isb`, `pause`/`yield`/`nop`, AArch64 `wfe`/`wfi`/`sev`/
+    // `sevl`). No service-reach effect and no modeled machine-state write.
     AsmSerialize,
     AsmInstructionSyncBarrier,
     AsmSpinPause,
@@ -83,23 +65,16 @@ pub enum BuiltinFunction {
     AsmWaitForInterrupt,
     AsmSendEvent,
     AsmSendEventLocal,
-    /*
-        x86 cache-maintenance operations (`wbinvd`/`invd`/`wbnoinvd`):
-        serializing privileged operations that act on the cache hierarchy
-        rather than a modeled place. Each reaches the canonical
-        `MachineControl` service and requires machine-owner authority.
-        Unnameable from source (see AsmHlt).
-    */
+    // Privileged x86 cache-maintenance instructions (`wbinvd`/`invd`/
+    // `wbnoinvd`); serializing operations on the cache hierarchy rather than a
+    // modeled place. Reaches `MachineControl` and requires machine-owner
+    // authority.
     AsmWriteBackInvalidate,
     AsmInvalidate,
     AsmWriteBackNoInvalidate,
-    /*
-        AArch64 system-register access (`read_sctlr_el1 dst` /
-        `write_sctlr_el1 src` lowers to `mrs`/`msr`): each reaches the
-        canonical `MachineControl` service and requires machine-owner
-        authority. Syndrome registers (ESR/FAR) are read-only in the catalog.
-        Unnameable from source (see AsmHlt).
-    */
+    // AArch64 system-register access (`mrs`/`msr`); reaches `MachineControl`
+    // and requires machine-owner authority. Syndrome registers (`ESR`/`FAR`)
+    // are read-only in the catalog.
     AsmReadSctlrEl1,
     AsmReadTcrEl1,
     AsmReadTtbr0El1,
@@ -116,16 +91,11 @@ pub enum BuiltinFunction {
     AsmWriteMairEl1,
     AsmWriteVbarEl1,
     AsmWriteTpidrEl1,
-    /*
-        Internal unary predicate used only by selected named-float plans. The The
-        `#` keeps it unnameable from source during the provider migration.
-    */
+    // Internal unary predicate used only by selected named-float plans.
     FloatIsNan,
-    /*
-        Internal ternary operations selected only by exact named-float plans.
-        Separate symbols retain the source format after expression tables copy
-        the checked call into state-local lowering tables.
-    */
+    // Internal ternary/classification operations selected by exact named-float
+    // plans; separate symbols retain the source format after state-local
+    // expression copying.
     FloatMultiplyThenAddF32,
     FloatMultiplyThenAddF64,
     FloatFusedMultiplyAddF32,
@@ -136,24 +106,15 @@ pub enum BuiltinFunction {
     FloatIsSubnormal,
     FloatClassifyF32,
     FloatClassifyF64,
-    /*
-        Proof-only callable-entry versioning for content-conservation
-        contracts. This is source-nameable as contextual `old(place)` only in
-        proof facts and never has a runtime implementation.
-    */
+    // Proof-only callable-entry versioning (`old(place)`) for content
+    // conservation contracts; never has a runtime implementation.
     ContentOld,
-    /*
-        Proof-only partial n-ary composition for the compiler-owned content
-        algebras. Validation selects the algebra from the exact projection
-        terms; packages cannot implement or override this operation.
-    */
+    // Proof-only partial n-ary composition for compiler-owned content algebras.
+    // Packages cannot implement or override this operation.
     ContentSeparate,
-    /*
-        Internal binary operations selected only by exact directed-float plans.
-        The format and rounding direction remain explicit in the symbol after
-        state-local expression copying. These append to the stable builtin
-        ordinal sequence rather than renumbering existing content operations.
-    */
+    // Internal directed-rounding binary/unary/FMA operations selected by exact
+    // directed-float plans; format and rounding direction stay explicit in the
+    // symbol after state-local expression copying.
     FloatAddTowardZeroF32,
     FloatAddTowardZeroF64,
     FloatAddTowardPositiveF32,
@@ -190,10 +151,8 @@ pub enum BuiltinFunction {
     FloatFusedMultiplyAddTowardPositiveF64,
     FloatFusedMultiplyAddTowardNegativeF32,
     FloatFusedMultiplyAddTowardNegativeF64,
-    /*
-        Total, proof-only projection of a fixed-width integer or address into
-        mathematical Int. This has no callable implementation or runtime ABI.
-    */
+    // Total, proof-only projection of a fixed-width integer or address into
+    // mathematical Int. Has no callable implementation or runtime ABI.
     IntegerEmbed,
     AsmStoreGdtr,
     AsmLoadGdtr,
@@ -206,11 +165,9 @@ pub enum BuiltinFunction {
     LevelSuccessor,
     /// Proof-only difference in the algebra of an exact content projection.
     ContentResidual,
-    /*
-        Checked x86-64 privilege-transition exits (`iretq`, `sysret`/`sysretq`)
-        and unprivileged 512-byte FPU/SSE/MXCSR state save/restore
-        (`fxsave64`/`fxrstor64`). Unnameable from source (`asm#` prefix).
-    */
+    // Checked x86-64 privilege-transition exits (`iretq`, `sysret`/`sysretq`)
+    // and unprivileged 512-byte FPU/SSE/MXCSR state save/restore
+    // (`fxsave64`/`fxrstor64`). Unnameable from source (`asm#` prefix).
     AsmInterruptReturn,
     AsmSystemReturn,
     AsmFxSave64,
@@ -238,18 +195,10 @@ macro_rules! define_builtin_roster {
     ($(($index:literal, $variant:ident, $spelling:literal)),+ $(,)?) => {
         pub const COUNT: usize = 126;
 
-        /*
-            The closed inventory in slot order: every compiler-installed builtin
-            function paired with its exact spelling. The array position is the
-            slot ordinal ([`Self::ordinal`]) and the root-child slot the symbol
-            table installs, so ordinals, spellings and symbol rows all read this
-            one roster instead of parallel transcriptions of it.
-
-            Package review evidence records a builtin function by this ordinal,
-            so the roster is append-only: a new builtin takes the next free slot
-            at the end, never a position beside its relatives, or recorded
-            evidence would silently decode as a different function.
-        */
+        // @Volatile: package review evidence records builtin functions by this
+        // slot ordinal, so the roster is strictly append-only. Always assign
+        // new builtins the next free index at the end; renumbering an existing
+        // slot would silently decode recorded evidence as a different function.
         pub const ALL: [(Self, &'static str); Self::COUNT] = [
             $((Self::$variant, $spelling)),+
         ];
@@ -261,11 +210,8 @@ macro_rules! define_builtin_roster {
             }
         }
 
-        /*
-            The builtin function spelled `name`, or `None` when no compiler-installed
-            function carries that name. Stages that only hold a call's target
-            spelling ask here instead of keeping their own copy of the names.
-        */
+        // Stages holding only a call's target spelling query here instead of
+        // keeping parallel copies of builtin names.
         pub fn from_name(name: &str) -> Option<Self> {
             match name {
                 $($spelling => Some(Self::$variant),)+
@@ -273,20 +219,14 @@ macro_rules! define_builtin_roster {
             }
         }
 
-        /*
-            The installation spelling paired with this function in the closed
-            inventory.
-        */
         pub const fn name(self) -> &'static str {
             match self {
                 $(Self::$variant => $spelling,)+
             }
         }
 
-        /*
-            The function's slot ordinal: its position in [`Self::ALL`], which is
-            also the root-child slot `builtin_function_symbol` resolves.
-        */
+        // Position in `Self::ALL`, which also matches the root-child slot
+        // resolved by `builtin_function_symbol`.
         pub const fn ordinal(self) -> usize {
             match self {
                 $(Self::$variant => $index,)+
@@ -397,7 +337,7 @@ impl BuiltinFunction {
         (97, AsmWriteMairEl1, "asm#write_mair_el1"),
         (98, AsmWriteVbarEl1, "asm#write_vbar_el1"),
         (99, AsmWriteTpidrEl1, "asm#write_tpidr_el1"),
-        /* Slots 100..=102: appended after the published 0..=99 roster. */
+        // Slots 100..=102: appended after the published 0..=99 roster.
         (100, AsmAarch64LoadFence, "asm#dmb_ld"),
         (101, AsmAarch64StoreFence, "asm#dmb_st"),
         (102, AsmAarch64FullFence, "asm#dmb_sy"),
@@ -441,18 +381,12 @@ impl BuiltinFunction {
         )
     }
 
-    /*
-        Whether this builtin is one of the value-position asm intrinsics
-        (`in`, `inw`, `inl`, `pushfq`, `rdmsr`, `rdtsc`): the parser desugars
-        the instruction to `<dest> = asm#...(..)`, so the call yields a value
-        in expression position where every other asm intrinsic is a statement
-        call. A receiverless value call to one of these is therefore not an
-        unresolved machine call. The control- and system-register reads
-        (`read_crN`, `read_<sysreg>`) are value-position too, but their names,
-        mnemonics and operand contracts are owned by
-        `language_core::inline_assembly`'s register catalogs, which the same
-        sites ask beside this predicate.
-    */
+    // Value-position asm intrinsics (`in`, `inw`, `inl`, `pushfq`, `rdmsr`,
+    // `rdtsc`) desugar to `<dest> = asm#...(..)`, yielding a value in
+    // expression position where other asm intrinsics are statement calls.
+    // Control- and system-register reads (`read_crN`, `read_<sysreg>`) are also
+    // value-position, but their contracts live in `inline_assembly`'s register
+    // catalogs, which callers check alongside this predicate.
     pub const fn is_value_position_asm_intrinsic(self) -> bool {
         matches!(
             self,
@@ -465,11 +399,8 @@ impl BuiltinFunction {
         )
     }
 
-    /*
-        Unnameable selected floating operations, predicates, classifications, and
-        every directed-rounding arithmetic and fused-multiply-add spelling.
-        Classifiers list the family once; consumers select membership only.
-    */
+    // Unnameable selected floating operations, predicates, classifications, and
+    // all directed-rounding arithmetic and FMA spellings.
     pub const fn is_float_family(self) -> bool {
         matches!(
             self,

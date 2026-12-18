@@ -1,3 +1,5 @@
+// Integration test verifying that `CargoOutputs` excludes Cargo profile directories and `.rustc_info.json` inside an unmarked target directory while keeping neighboring source files.
+
 #[path = "../cargo_outputs.rs"]
 mod cargo_outputs;
 

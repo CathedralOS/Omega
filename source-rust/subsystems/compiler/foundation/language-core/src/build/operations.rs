@@ -1,4 +1,13 @@
-//! Authored Build operations and the declaration references each one selects in the Product.
+// We define the closed catalog of authored Build operations (`BuildOperation`),
+// the Product declaration roles each operand position selects
+// (`ProductOperandRole`), and the prelude facets/methods (`BuildFacet`,
+// `BuildFacetMethod`) authenticated on Build receivers. Keeping authored
+// spellings, operand counts, roles, and recording-protocol pairs in one table
+// ensures source typing, preparation, and validation agree on every Build call.
+
+// Scope boundary: this module owns only the operation/facet vocabulary and
+// static shape predicates. Call lowering, protocol emission, and host execution
+// live in source typing and the Build host.
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, record_storage::Record)]
 pub enum BuildOperation {
@@ -55,6 +64,9 @@ impl BuildOperation {
         )
     }
 
+    // @Note: excludes `ParameterDescription`, `FieldDescription`, and
+    // `CaseDescription`, which are reached via `reflect::*` spellings rather
+    // than bare Build call targets (matching `from_call_target`).
     pub const ALL: [Self; 16] = [
         Self::ProviderReadiness,
         Self::ServiceDescription,

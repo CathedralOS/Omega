@@ -1,9 +1,9 @@
-/*
-Portable source-review vocabulary shared by records and source representations.
-These kinds describe data; they neither run a checker nor establish a verdict.
-Variant order and classification remain the existing encoded vocabulary.
-*/
+// Portable source-review vocabulary shared by records and source
+// representations; these kinds classify operations and dependencies without
+// running a checker or establishing a verdict.
 
+// @Volatile: variant order is the encoded `record_storage::Record` discriminant
+// table; append only and never reorder existing variants.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, record_storage::Record)]
 pub enum IntegerBinaryKind {
     ExactAdd,

@@ -1,3 +1,5 @@
+// Verifies non-zero sentinel enforcement on `WorkScheduleIdentity` and `PackageKeyIdentity`.
+
 use super::{PackageKeyIdentity, WorkScheduleIdentity};
 
 #[test]

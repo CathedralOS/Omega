@@ -1,6 +1,8 @@
 //! Tier 1 (`tier1_*`): Core spec invariants and positive/negative twins across
 //! arithmetic & contracts, relational value ranges, ownership/fields/borrows,
 //! trust boundaries & `PSIOEVD\0`, and opt-in stage validators.
+// Support test module for `fact_transport`: verifies Tier 1 core spec invariants
+// and positive/negative twins across checking, value ranges, seals, and validators.
 
 use crate::harness::{
     FactTransportReportRow, compile_fixture_expect_rejected, compile_fixture_to_psi,

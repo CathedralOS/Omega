@@ -1,3 +1,6 @@
+// Support test module for `numerics::float_projection`: verifies format-exact
+// projection rules, closed source identities, sign preservation, and NaN payload erasure.
+
 use super::{
     FLOAT_PROJECTION_CATALOG_VERSION, FloatFormat, FloatMeaning, FloatProjectionOperation,
 };

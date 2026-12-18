@@ -1,3 +1,6 @@
+// Unit tests verifying the atomic memory-ordering legality matrix, operation
+// plans, and two-axis compare-exchange outcome schemas in `atomic.rs`.
+
 use super::MemoryOrdering as O;
 
 #[test]

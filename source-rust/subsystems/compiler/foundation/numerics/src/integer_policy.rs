@@ -1,3 +1,6 @@
+// Support module for `numerics`: maps each `(IntegerPolicyPrimitive, ArithmeticDomain)`
+// pair to its result law, static formation conditions, runtime trap predicates, and shift law.
+
 use crate::arithmetic::ArithmeticDomain;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -43,10 +46,10 @@ pub enum ShiftCountLaw {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct IntegerPolicyBridge {
-    pub result_law: IntegerResultLaw,
-    pub formation_conditions: &'static [IntegerFormationCondition],
-    pub trap_predicates: &'static [IntegerTrapPredicate],
-    pub shift_count_law: ShiftCountLaw,
+    pub result_law: IntegerResultLaw, // Mathematical, wrap, or clamp semantics for the result value.
+    pub formation_conditions: &'static [IntegerFormationCondition], // Static proof obligations required before execution (empty for `Trapping`).
+    pub trap_predicates: &'static [IntegerTrapPredicate], // Runtime trap checks enforced under `Trapping` (empty for non-trapping policies).
+    pub shift_count_law: ShiftCountLaw, // How shift counts are constrained, reduced, or trapped.
 }
 
 const REPRESENTABLE: &[IntegerFormationCondition] =

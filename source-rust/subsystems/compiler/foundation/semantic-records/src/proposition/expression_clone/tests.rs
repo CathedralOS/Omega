@@ -1,3 +1,5 @@
+// Unit tests verifying leaf cloning and declaration-order traversal for `ScalarTerm`.
+
 use crate::{
     IntegerSign, IntegerType, IntegerValue, ScalarApplicationId, ScalarTerm, ScalarType, ValueId,
 };

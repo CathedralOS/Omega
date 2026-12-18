@@ -1,6 +1,24 @@
-//! Keep the source declarations a program used beside its emitted code. These
-//! rows grant no permission on their own: production binds them to the accepted
-//! program before a receiver checks which declarations its packages may select.
+// We keep the source declarations a program used beside its emitted code,
+// along with the target, composition, and wire-compatibility vocabularies
+// shared across Build requests and host records. `SelectionQuestions` splits
+// the packet into three layers:
+// - `declarations`: dense table of referenced declarations and their custody
+//   and Build/Product namespace (`SelectionPurpose`).
+// - `questions`: each lexical selection occurrence (`SelectionOccurrence`),
+//   what it selected (`SelectionReference`), and whether it belongs to the
+//   published module (`SelectionForm::Published`) or a source-only generic
+//   check form (`SelectionForm::Semantic`).
+// - `joins`: physical links (`SelectionJoin`) binding declarations and
+//   questions to emitted machines, boundaries, invocations, descriptors,
+//   folded calls, and structural types in the published module.
+
+// These rows are purely descriptive provenance and grant no declaration, call,
+// or execution permission on their own. Production binds them to the accepted
+// program before a receiver checks which declarations its packages may select,
+// and the canonical Build producer separately authenticates any
+// `SelectionProductDesignation` against the actual request and selected input.
+
+// `ProductTarget` wire-code stability tests live in the sibling `tests.rs`.
 
 use crate::compiler_evaluation::DeclarationCustody;
 use crate::{
@@ -31,6 +49,9 @@ pub enum ProductTarget {
 }
 
 impl ProductTarget {
+    // @Volatile: a target's persisted wire code is its index in `ALL` and must
+    // stay in lockstep with `code()`, `from_canonical_name()`, and `tests.rs`;
+    // append new targets at the end only.
     /// A target's code is its position here, so new targets append.
     pub const ALL: [Self; 16] = [
         Self::LinuxArm64,
@@ -386,9 +407,9 @@ pub enum SelectionJoin {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SelectionQuestions {
     pub dependency_calls: crate::dependency_reach::DependencyCallOrigins,
-    pub declarations: IdTable<SelectionDeclarationId, SelectionDeclaration>,
-    pub questions: IdTable<SelectionQuestionId, SelectionQuestion>,
-    pub joins: Vec<SelectionJoin>,
+    pub declarations: IdTable<SelectionDeclarationId, SelectionDeclaration>, // Referenced declarations indexed by dense `SelectionDeclarationId`.
+    pub questions: IdTable<SelectionQuestionId, SelectionQuestion>, // Both published and source-only generic selection questions.
+    pub joins: Vec<SelectionJoin>, // Physical associations into the published module only.
 }
 
 #[cfg(test)]

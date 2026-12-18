@@ -1,6 +1,4 @@
-// Unit tests verifying that `CompilerCheckSite` withholds compiler source paths
-// from `Debug`/`Display` unless `OMEGA_COMPILER_CHECK_SITES` is set, while
-// retaining `site.location()` as inspectable data.
+// Unit tests verifying that `CompilerCheckSite` withholds Rust source paths unless `OMEGA_COMPILER_CHECK_SITES` is set while keeping `location()` readable as data.
 
 use super::CompilerCheckSite;
 

@@ -1,3 +1,6 @@
+// Unit tests verifying `AsmRegisterOperation` catalog tags, intrinsic lookups,
+// carrier signatures, and authority predicates in `register_operations.rs`.
+
 use super::*;
 
 #[test]

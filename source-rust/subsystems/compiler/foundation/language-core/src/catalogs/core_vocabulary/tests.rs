@@ -1,3 +1,6 @@
+// Unit tests verifying `CoreVocabularyCatalog`, `CoreSource`, `BundledFile`,
+// `BuildCompanionFile`, and `BuildOperation` path/lookup invariants.
+
 use super::*;
 
 #[test]

@@ -1,3 +1,7 @@
+// Closed catalog of checked packed-integer and SIMD primitives, their x86-64
+// `asm` mnemonics, operand/immediate arities, and interleave lane maps for
+// `sealed_intrinsics`.
+
 /// The checked packed-integer instructions. Each one is the contract of one
 /// `asm` mnemonic in core `assembly_packed_integer.omg`: shared fixed arrays in,
 /// one owned array out.

@@ -1,4 +1,19 @@
-//! CPU feature identities, architectural implications and instruction requirements.
+// We define architecture-dispatched CPU feature identities (`CpuFeature`),
+// runtime feature observations (`CpuFeatureSet`), and target policy resolution
+// (`TargetCpuFeaturePolicies` -> `CpuFeaturePolicy`). Wire tags pair an
+// architecture discriminant (`0` = x86-64, `1` = AArch64) with each ISA's
+// per-feature tag. Policy resolution checks `guaranteed` directly, while
+// `disabled` is checked across the queried feature's architectural implication
+// closure so disabling a prerequisite (for example AVX) disables every feature
+// that implies it (such as AVX2 or FMA3).
+
+// Scope boundary: this module owns feature identities, bitsets, implication
+// closures, policies, and SIMD primitive feature requirements (`simd.rs`).
+// Runtime CPUID/sysctl probing and target instruction selection live in runtime
+// and backend crates.
+
+// Provenance: per-ISA feature sets live in `x86.rs` and `aarch64.rs`, and the
+// exhaustive SIMD primitive feature contract lives in `simd.rs`.
 
 mod aarch64;
 mod simd;
@@ -124,12 +139,12 @@ pub enum CpuFeaturePolicy {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TargetCpuFeaturePolicies {
     X86_64 {
-        guaranteed: X86FeatureSet,
-        disabled: X86FeatureSet,
+        guaranteed: X86FeatureSet, // Assumed present at compile time; takes precedence over `disabled`.
+        disabled: X86FeatureSet, // Forbidden at compile/run time, including features that imply it.
     },
     Aarch64 {
-        guaranteed: Aarch64FeatureSet,
-        disabled: Aarch64FeatureSet,
+        guaranteed: Aarch64FeatureSet, // Assumed present at compile time; takes precedence over `disabled`.
+        disabled: Aarch64FeatureSet, // Forbidden at compile/run time, including features that imply it.
     },
 }
 

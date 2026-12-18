@@ -1,8 +1,21 @@
-//! The checker records a float conversion's integer result as a total relation.
-//! A failed conversion makes the relation false; it does not form a partial
-//! integer term. Calls import this guarantee only after the converter's actual
-//! preconditions and normal completion. Exact casts owe a stronger source-only
-//! predicate before making that call.
+// We record a float-to-integer conversion's result as a total relation
+// (`FloatIntegerConversion`) pairing an IEEE float `source`, an integer
+// `result`, the float's projection contract, and the sealed `FloatSemantics`
+// catalog operation. A failed conversion makes the relation false rather than
+// forming a partial integer term. `float_integer_preconditions` computes the
+// three canonical IEEE comparison guards (`source == source`, `source < upper`,
+// and the exclusive/inclusive lower bound) from exact `BigInt` powers of two
+// converted into the source format; `float_integer_failure_condition` reverses
+// those bounds into the trapping converter's disjunction.
+
+// Calls import this guarantee only after proving the converter's actual entry
+// preconditions and normal completion. Exact-cast eligibility
+// (`IeeeFloatIntegerExact`) is a separate, stronger source-only predicate, and
+// `float_integer_failure_condition` is specifically a conversion guard rather
+// than a general IEEE comparison complement.
+
+// Validation tests authenticating projection, operation, and carrier
+// commitments live in `tests.rs`.
 
 use numerics::float_projection::{FloatProjectionContractIdentity, FloatProjectionOperation};
 use numerics::float_semantics::{
@@ -41,10 +54,10 @@ impl From<&'static str> for FloatIntegerConversionError {
 /// the meaning of one actual IEEE scalar. This is not a FloatMeaning value.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
 pub struct FloatIntegerConversion {
-    pub source: ScalarTerm,
-    pub result: ScalarTerm,
-    pub projection: FloatProjectionContractIdentity,
-    pub operation: FloatSemanticContractIdentity,
+    pub source: ScalarTerm,                          // Valid IEEE float scalar.
+    pub result: ScalarTerm,                          // Valid closed fixed-width integer.
+    pub projection: FloatProjectionContractIdentity, // Matches `source`'s IEEE format.
+    pub operation: FloatSemanticContractIdentity,    // Sealed `[Meaning] -> Integer` op.
 }
 
 impl FloatIntegerConversion {
@@ -153,7 +166,8 @@ fn float_integer_conditions(
         left,
         right,
     };
-    // The three rows are in canonical wire order: equality, upper <, lower.
+    // @Volatile: wire order (equality, upper <, lower) is relied on by
+    // `float_integer_failure_condition` and wire codecs.
     Ok([
         predicate(
             IeeeFloatComparisonKind::Equal,

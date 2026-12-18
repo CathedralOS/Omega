@@ -5,6 +5,29 @@
 
 #![forbid(unsafe_code)]
 
+// Mechanism (Notes Last Updated: 2026-12-17)
+//
+// We house the compiler's shared scalar numeric laws so every stage (typing,
+// lowering, lowered-form checking, Psi publication, interpreter, and native
+// lowering) agrees on the same types, policies, bounds, and wire tags:
+//   - `integer_carrier`: sign + positive arbitrary bit-width `FixedInteger`.
+//   - `arithmetic` & `integer_policy`: `ArithmeticDomain` and the formation/trap
+//     laws bridging each integer primitive to its policy.
+//   - `integer_bounds` & `scalar_predicates`: stack-based exact interval and
+//     Boolean/integer predicate evaluators used during contract checking.
+//   - `float_semantics`, `float_facts`, `float_projection`: host-independent
+//     IEEE-754 meanings, 1-byte dataflow facts, and `Float::meaning32/64`
+//     projection contract identities.
+//   - `intrinsics`: Psi-retained `NumericIntrinsic` signatures, canonical wire
+//     encodings, and Core integer operator selection.
+
+// Scope Boundary
+//
+// We define pure value-level numeric laws and sealed contract identities only.
+// Arbitrary-precision integer/rational arithmetic lives in `bignum`, source
+// literal spelling/landing records live in `numeric-literals`, and compilation
+// verdicts or target provider selection live in downstream compiler stages.
+
 pub(crate) use ::wire::digest_encoder;
 
 pub mod float_facts;

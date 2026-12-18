@@ -1,3 +1,5 @@
+// Unit tests covering `Optimization` tag contiguity, canonical ordering, policy digests, phase projections, and `partition_subtract`.
+
 use super::{
     Optimization, OptimizationExecutionPhase, OptimizationSelections,
     PostTerminalOptimizationSelections,

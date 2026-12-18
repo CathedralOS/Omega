@@ -1,9 +1,31 @@
+// We represent content-algebra projections (`ContentProjectionScalar`,
+// `ContentProjectionExpression`), versioned structural place paths
+// (`ContentStructuralPlace`, `ContentPlaceSegment`), separated content terms
+// (`ContentTerm`), and canonicalized conservation equations
+// (`ContentConservation`), along with their deterministic FNV-1a report
+// fingerprints.
+//
+// Two invariants keep canonicalization and traversal well-behaved:
+// - `ContentTerm::separate` flattens nested `Separate` operands, sorts them,
+//   and rejects arity < 2 or duplicates so duplicate authority cannot be
+//   hidden under nesting. `ContentConservation::new` orders `left <= right`
+//   so symmetric equations share one representation.
+// - `ContentProjectionScalar` is recursive via `Box<Self>`, so derived
+//   `Clone`/`PartialEq`/`Ord`/`Hash`/`Drop` would blow a 1 MiB stack on deep
+//   expressions. Every tree walk runs recursively up to `INLINE_DEPTH` (32)
+//   with zero heap allocation, then switches to a `#[cold]` iterative `Vec`
+//   worklist (:BoundedScalarWalk).
+
+// Unit tests for canonicalization, place-context validation, and streaming
+// fingerprint bytes live in the sibling `tests.rs`; 32,768-deep 1 MiB stack
+// stress tests live in `tests/expression_clone.rs`.
+
 use crate::{ContentDomainId, PlaceId, PropositionError, StructuralPlaceKind};
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
 pub struct ContentAlgebra {
     pub kind: ContentAlgebraKind,
-    pub parameter: String,
+    pub parameter: String, // Must be non-empty; checked by `ContentConservation::validate`.
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
@@ -15,7 +37,7 @@ pub enum ContentAlgebraKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
 pub struct ContentProjectionIdentity {
     pub domain: ContentDomainId,
-    pub projection_report_fingerprint: u64,
+    pub projection_report_fingerprint: u64, // Must be non-zero; checked by `validate_projection_leaf`.
 }
 
 #[derive(Debug, record_storage::Record)]
@@ -35,6 +57,10 @@ pub enum ContentProjectionExpression {
     CountedQuantity(ContentProjectionScalar),
 }
 
+// :BoundedScalarWalk
+// Keep shallow scalar trees (depth <= 32) on the call stack with zero heap
+// allocation, and hand deeper trees off to a `#[cold]` iterative worklist so
+// 32k-deep expressions cannot overflow a 1 MiB thread stack.
 const INLINE_DEPTH: u8 = 32;
 
 const fn content_projection_scalar_rank(scalar: &ContentProjectionScalar) -> u8 {
@@ -59,6 +85,7 @@ const fn is_content_projection_scalar_leaf(scalar: &ContentProjectionScalar) -> 
     )
 }
 
+// :BoundedScalarWalk
 #[cold]
 fn clone_nested_content_projection_scalar(
     root: &ContentProjectionScalar,
@@ -149,6 +176,7 @@ impl Clone for ContentProjectionScalar {
     }
 }
 
+// :BoundedScalarWalk
 #[cold]
 fn eq_content_projection_scalar_iterative(
     left: &ContentProjectionScalar,
@@ -238,6 +266,7 @@ impl PartialOrd for ContentProjectionScalar {
     }
 }
 
+// :BoundedScalarWalk
 #[cold]
 fn cmp_content_projection_scalar_iterative(
     left: &ContentProjectionScalar,
@@ -329,6 +358,7 @@ impl Ord for ContentProjectionScalar {
     }
 }
 
+// :BoundedScalarWalk
 #[cold]
 fn hash_content_projection_scalar_iterative<H: std::hash::Hasher>(
     root: &ContentProjectionScalar,
@@ -391,6 +421,10 @@ impl std::hash::Hash for ContentProjectionScalar {
     }
 }
 
+// :BoundedScalarWalk
+// Leaf-only nodes and depth-1 wrappers drop inline; deeper trees replace child
+// boxes with an empty `Natural` sentinel and drain them iteratively so `Drop`
+// never recurses past depth 1.
 #[cold]
 fn drop_content_projection_scalar_iterative(root: &mut ContentProjectionScalar) {
     use ContentProjectionScalar::*;
@@ -435,6 +469,10 @@ impl Drop for ContentProjectionScalar {
 }
 
 impl ContentProjectionScalar {
+    // :BoundedScalarWalk
+    // @Volatile: the byte tags (1..=5, op tags 1..=3) and string framing must
+    // match `hash_report_bounded` and the materialized wire bytes pinned in
+    // `tests.rs` (`streaming_content_fingerprints_match_materialized_wire_bytes`).
     #[cold]
     fn hash_report_iterative(&self, hash: &mut wire::fnv1a::Fnv1a) {
         let mut pending = Vec::new();
@@ -688,7 +726,7 @@ impl ContentTerm {
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
 pub struct ContentConservation {
     algebra: ContentAlgebra,
-    left: ContentTerm,
+    left: ContentTerm, // Canonicalized so `left <= right` by `ContentConservation::new`.
     right: ContentTerm,
 }
 
@@ -793,6 +831,9 @@ impl ContentConservation {
     }
 }
 
+// @Volatile: algebra kind tags (IntervalSet = 3, CountedQuantity = 2) and term
+// tags in `hash_fingerprint_term` are pinned by published domain reports and
+// `tests.rs`.
 fn hash_fingerprint_algebra(algebra: &ContentAlgebra, hash: &mut wire::fnv1a::Fnv1a) {
     hash.byte(match algebra.kind {
         ContentAlgebraKind::IntervalSet => 3,

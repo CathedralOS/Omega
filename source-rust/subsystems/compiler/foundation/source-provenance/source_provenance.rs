@@ -1,6 +1,23 @@
-//! Source provenance and its canonical identity encoding, without source custody.
-//! These records contain content digests and coordinates, never file contents,
-//! filesystem authority, declaration lookup or a source compiler continuation.
+// Source provenance records and their canonical length-prefixed identity encoding.
+//
+// We define the immutable provenance types shared across source admission and
+// package verification: `PackageKeyIdentity` (rejecting the reserved all-zero
+// digest), `PackageSourceConsumptionCommitment`, and `ConsumedSourceUnit` with
+// its `ConsumedSourceUnitKind` coordinates. Each unit serializes to a canonical
+// little-endian, length-prefixed byte sequence (`canonical_consumed_unit_bytes`,
+// `append_canonical_consumed_unit`) and has a zero-allocation streaming hasher
+// (`hash_canonical_consumed_unit`) plus BLAKE3 revision helpers
+// (`source_content_digest`, `toolchain_source_revision_digest`,
+// `toolchain_owned_identity_digest`).
+
+// These records carry only content digests and validated coordinates — never
+// file contents, filesystem authority, declaration lookup, or a source compiler
+// continuation.
+
+// Entry-contract source hashing lives in `entry_contract.rs`; streaming vs.
+// materialized parity and coordinate validation tests live at the bottom of
+// this file.
+
 #![forbid(unsafe_code)]
 
 mod entry_contract;
@@ -73,12 +90,12 @@ pub enum ConsumedSourceUnitKind {
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ConsumedSourceUnit {
-    kind: ConsumedSourceUnitKind,
-    package: Option<PackageKeyIdentity>,
-    toolchain_namespace: Option<String>,
-    relative_path: Vec<String>,
-    byte_count: u64,
-    content_digest: [u8; 32],
+    kind: ConsumedSourceUnitKind, // Origin class; determines whether `package` or `toolchain_namespace` must be `Some`.
+    package: Option<PackageKeyIdentity>, // `Some` iff `kind` is `PackageAuthored` or `PackageGenerated(_)`.
+    toolchain_namespace: Option<String>, // Non-empty `Some` iff `kind` is `ToolchainOwned` or `ToolchainContract`.
+    relative_path: Vec<String>,          // Non-empty path components; each component is non-empty.
+    byte_count: u64,                     // Byte length of the consumed source unit.
+    content_digest: [u8; 32], // Domain-separated BLAKE3 digest from `source_content_digest`.
 }
 
 impl ConsumedSourceUnit {
@@ -147,6 +164,9 @@ impl ConsumedSourceUnit {
     }
 }
 
+// :ConsumedUnitWireFormat — `canonical_consumed_unit_len`, `append_canonical_consumed_unit`,
+// `hash_canonical_consumed_unit`, and `toolchain_owned_identity_digest` must emit the exact
+// same little-endian length-prefixed layout byte-for-byte.
 fn canonical_consumed_unit_len(unit: &ConsumedSourceUnit) -> usize {
     let mut len = 1 // kind
         + 1 // package tag
@@ -169,6 +189,7 @@ pub fn canonical_consumed_unit_bytes(unit: &ConsumedSourceUnit) -> Vec<u8> {
     bytes
 }
 
+// :ConsumedUnitWireFormat
 pub fn append_canonical_consumed_unit(bytes: &mut Vec<u8>, unit: &ConsumedSourceUnit) {
     bytes.reserve(canonical_consumed_unit_len(unit));
     bytes.push(match unit.kind {
@@ -205,6 +226,7 @@ pub fn append_canonical_consumed_unit(bytes: &mut Vec<u8>, unit: &ConsumedSource
     append_field(bytes, &unit.content_digest);
 }
 
+// :ConsumedUnitWireFormat
 /// Stream a length-prefixed canonical `ConsumedSourceUnit` directly into
 /// `digest` without allocating an intermediate byte buffer. Matches
 /// `digest.bytes(&canonical_consumed_unit_bytes(unit))` byte-for-byte.
@@ -282,6 +304,7 @@ pub fn source_content_digest(source: &[u8]) -> [u8; 32] {
     digest.finalize().into()
 }
 
+// :ConsumedUnitWireFormat
 /// Identify one immutable bundled definition using the same framing that
 /// source admission publishes. The caller supplies explicit bytes; this does
 /// not open a source file, admit a declaration or establish package authority.

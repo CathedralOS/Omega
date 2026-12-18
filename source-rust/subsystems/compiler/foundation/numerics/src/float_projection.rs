@@ -1,3 +1,6 @@
+// Support module for `numerics`: defines the sealed `Float::meaning32` and
+// `Float::meaning64` projection contract identities and projection rules.
+
 use crate::float_semantics::FloatFormat;
 #[cfg(test)]
 use crate::float_semantics::FloatMeaning;
@@ -6,15 +9,17 @@ pub const FLOAT_PROJECTION_CORE_SOURCE: &str = "float_operations.omg";
 pub const FLOAT_MEANING_CORE_SOURCE: &str = "float_meaning.omg";
 pub const FLOAT_PROJECTION_CATALOG_VERSION: u16 = 1;
 pub const FLOAT_MEANING_RESULT_IDENTITY: &str = "toolchain::FloatMeaning";
+// @Volatile: domain tag, catalog version, and owner strings must stay in sync
+// with the sealed declarations in `float_operations.omg` and `float_meaning.omg`.
 const FLOAT_PROJECTION_CONTRACT_DOMAIN: &[u8] = b"psi-float-projection-contract\0";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
 pub struct FloatProjectionContractIdentity {
-    pub format: u16,
-    pub operation: u8,
-    pub declaration: u8, // Rooted-checker declaration tag for the recognized projection.
-    pub catalog_version: u16,
-    pub commitment: [u8; 32],
+    pub format: u16,          // IEEE binary bit width (32 or 64).
+    pub operation: u8,        // Closed catalog ordinal (1 = meaning32, 2 = meaning64).
+    pub declaration: u8,      // Rooted-checker declaration tag for the recognized projection.
+    pub catalog_version: u16, // Must match `FLOAT_PROJECTION_CATALOG_VERSION`.
+    pub commitment: [u8; 32], // Domain-separated digest binding format, tags, and toolchain owner names.
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, record_storage::Record)]

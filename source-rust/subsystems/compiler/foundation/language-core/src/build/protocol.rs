@@ -1,4 +1,11 @@
-//! Operation names carried between source typing, publication and the Build host.
+// We define the `BuildBindingOperations` protocol name and its closed set of
+// `SelectionProtocolOperation` variants carried between source typing,
+// publication, and the Build host. Typing selects the protocol operation once
+// when lowering a Build request and records it beside that request; downstream
+// stages read the recorded variant so requirement names are resolved here once.
+
+// Scope boundary: this module owns only the protocol identity and requirement
+// spelling table, not call synthesis or Build-host dispatch.
 
 /// The toolchain protocol whose operations carry a Build selection's
 /// designated operands (`Build::bind`, `Build::select_provider`, ...).

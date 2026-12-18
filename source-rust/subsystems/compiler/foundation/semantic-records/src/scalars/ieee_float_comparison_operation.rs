@@ -1,3 +1,6 @@
+// Defines the six IEEE-754 scalar comparison operations and their dense
+// `0..=5` ordinal mapping.
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
 pub enum IeeeFloatComparisonOperation {
     Equal,
@@ -9,6 +12,8 @@ pub enum IeeeFloatComparisonOperation {
 }
 
 impl IeeeFloatComparisonOperation {
+    // @Volatile: `ALL` and `ordinal()` must stay in lockstep because callers
+    // index fixed six-element tables by `ordinal()`.
     pub const ALL: [Self; 6] = [
         Self::Equal,
         Self::NotEqual,

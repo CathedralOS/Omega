@@ -1,20 +1,22 @@
-/*
-The sealed intrinsic catalog is the one list of bundled declarations that may
-receive compiler custody: the compiler, not an authored body or foreign symbol,
-supplies their behaviour. Every stage that asks "is this declaration compiler
-owned?" reads this table instead of keeping its own file-name or member-name
-recognizer, so adding or removing compiler custody is one row here.
+// We maintain the single catalog of bundled `core` declarations that receive
+// compiler custody (`SealedIntrinsic`): the compiler, rather than an authored
+// body or foreign symbol, supplies their behavior. Every stage that asks
+// whether a declaration is compiler-owned queries `SealedIntrinsicCatalog`
+// instead of keeping its own file-name or member-name recognizer, so adding or
+// removing compiler custody is one row here. During source compilation,
+// `match_declaration` resolves the bundled file and classifies the declaration
+// before calling the caller's byte-comparison predicate; saved-program
+// consumers compare the retained Psi owner revision against the installed
+// catalog. Packed-integer SIMD primitives are dispatched directly to
+// `PackedIntegerPrimitive` rather than duplicating 312 rows in `ROWS`.
 
-Each row identifies a bundled file and a declaration inside it. During source
-compilation, source_symbols checks toolchain origin and bundled-declarations
-compares every byte. A saved-program consumer already has the exact owner
-revision and declaration in Psi. It compares that revision with its installed
-catalog before realizing the operation.
+// Scope boundary: matching a row grants identity only; each consumer still
+// authenticates the declaration's signature, supply mode, and contracts before
+// realizing the operation. Bundled declarations that need identity recognition
+// without compiler custody belong in `core_vocabulary`, not here.
 
-Matching a row grants identity only. Each consumer still authenticates the
-declaration's signature, supply mode and contracts against the operation it
-realizes before it uses the row.
-*/
+// Provenance: the 312 packed-integer/SIMD primitives live in `packed_integer.rs`,
+// and catalog consistency tests live in `tests.rs` beside this file.
 
 use crate::bundled_files::BundledFile;
 use crate::byte_predicates::ByteSequencePredicate;
@@ -364,7 +366,7 @@ impl SealedDeclaration {
 }
 
 struct SealedIntrinsicRow {
-    file: &'static str,
+    file: &'static str, // Must match `source.core_relative_path()` (verified in `tests.rs`).
     declaration: SealedDeclaration,
     source: BundledFile,
     intrinsic: SealedIntrinsic,
@@ -1295,8 +1297,8 @@ const ROWS: &[SealedIntrinsicRow] = &[
 
 /// Location of a declaration known to the catalog.
 pub struct BundledDeclaration {
-    pub file: &'static Path,
-    pub declaration: &'static str,
+    pub file: &'static Path,       // Package-relative path under `core/`.
+    pub declaration: &'static str, // Exact package-relative declaration path inside `file`.
     pub source: BundledFile,
 }
 

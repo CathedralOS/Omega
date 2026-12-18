@@ -1,8 +1,4 @@
-//! Lightweight indexed parallel iterators executed on `worker_budget`'s fixed
-//! worker pool. Supports the narrow set of operations used across the compiler:
-//! `par_iter`, `par_iter_mut`, `into_par_iter`, `par_chunks`, `enumerate`,
-//! `zip`, `with_min_len`, `with_max_len`, `map`, `map_init`, `filter`,
-//! `filter_map`, `flat_map`, `for_each`, `try_for_each`, `collect`, and `sum`.
+// Narrow Rayon-compatible indexed parallel iterator traits and combinators driven over `worker_budget::execute_indexed`.
 
 use std::cell::UnsafeCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -16,7 +12,7 @@ use crate::execute_indexed;
 /// Disjoint per-index slot storage allowing lock-free parallel writes or moves
 /// where each index is claimed by at most one worker via `AtomicUsize::fetch_add`.
 struct SlotVec<T> {
-    slots: Vec<UnsafeCell<Option<T>>>,
+    slots: Vec<UnsafeCell<Option<T>>>, // Disjoint per-index slots; each index is claimed by at most one worker via `fetch_add`.
 }
 
 // SAFETY: Every index `0..slots.len()` is accessed by strictly one worker at a time
@@ -100,9 +96,9 @@ impl<T: Send> SlotVec<Vec<T>> {
 
 /// Disjoint mutable slice wrapper for `par_iter_mut` and `par_chunks_mut`.
 struct MutSliceRef<'a, T> {
-    ptr: *mut T,
-    len: usize,
-    _marker: PhantomData<&'a mut [T]>,
+    ptr: *mut T,                       // Base pointer of the borrowed mutable slice.
+    len: usize, // Element count; every `get_mut`/`range_mut` index must stay within `0..len`.
+    _marker: PhantomData<&'a mut [T]>, // Ties lifetime `'a` and variance to the original `&'a mut [T]`.
 }
 
 // SAFETY: Each index or disjoint range within `0..len` is handed out mutably to at most one worker.
@@ -986,8 +982,8 @@ impl<'a, T: Send> IndexedParallelIterator for ParChunksMut<'a, T> {
 // --- Combinators ---
 
 pub struct WithChunk<I> {
-    base: I,
-    step: usize,
+    base: I,     // Underlying indexed parallel iterator.
+    step: usize, // Items claimed per atomic `fetch_add` (`>= 1`).
 }
 
 impl<I: IndexedParallelIterator> ParallelIterator for WithChunk<I> {

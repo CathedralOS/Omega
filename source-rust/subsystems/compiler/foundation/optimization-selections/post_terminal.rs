@@ -1,10 +1,4 @@
-// Post-Terminal optimization selection vocabulary (`PostTerminalOptimizationSelections`)
-// and projection (`PostTerminalOptimizationSelectionProjection`).
-//
-// Sealed Terminal Psi artifacts have already executed `Psi` optimizations
-// prior to publication, so post-Terminal lowering accepts only
-// phases where `is_post_terminal()` holds while retaining `complete_selection`
-// and `complete_selections` for compiler-private custody verification.
+// Post-Terminal optimization selection wrappers (`PostTerminalOptimizationSelections`, `PostTerminalOptimizationSelectionProjection`) that exclude `Psi`-phase rules while retaining full authored-policy custody.
 
 use super::{Optimization, OptimizationSelectionIdentity, OptimizationSelections};
 use std::fmt;

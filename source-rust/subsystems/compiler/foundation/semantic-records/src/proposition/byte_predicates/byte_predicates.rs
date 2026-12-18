@@ -1,3 +1,15 @@
+// We pack the four byte-sequence predicates (`ValidUtf8`, `NoNul`, `AsciiOnly`,
+// `NonEmpty`) into the low four bits of a `u8`. `AsciiOnly` implies `ValidUtf8`,
+// so `closed_bits` folds bit 2 down into bit 0 on demand before checking
+// implication or concatenation, keeping `insert` a single bitwise OR.
+// `subslice` retains only properties preserved by arbitrary byte windows
+// (`NoNul` and `AsciiOnly`), dropping `ValidUtf8` (a slice can split a
+// multibyte sequence) and `NonEmpty` (a slice can be empty). `concatenation`
+// preserves `ValidUtf8`, `NoNul`, and `AsciiOnly` only when both operands
+// guarantee them, and preserves `NonEmpty` when either operand does.
+
+// Exhaustive soundness tests for concatenation and subslice live in `tests.rs`.
+
 pub use language_core::byte_predicates::ByteSequencePredicate;
 
 #[derive(
@@ -8,6 +20,9 @@ pub struct ByteSequencePredicateSet(u8);
 impl ByteSequencePredicateSet {
     pub const EMPTY: Self = Self(0);
 
+    // @Volatile: bit positions must stay in sync with
+    // `ByteSequencePredicate::mask_bit()` in `language_core::byte_predicates`
+    // and the `>> 2` implication shift in `closed_bits`.
     const VALID_UTF8_BIT: u8 = 1 << 0;
     const NO_NUL_BIT: u8 = 1 << 1;
     const ASCII_ONLY_BIT: u8 = 1 << 2;
