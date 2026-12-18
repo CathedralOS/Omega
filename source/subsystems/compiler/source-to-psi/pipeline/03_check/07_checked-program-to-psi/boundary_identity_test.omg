@@ -4,9 +4,7 @@ use production/boundary_identity.omg as identities;
 use publish_canonical_psiart_test.omg as fixtures;
 
 public trait BoundaryIdentityTests {
-    machine run(
-        bufs: @mutable |fixtures|::CanonicalPsiartTestBufs
-    )
+    machine run()
         crashes? Trap;
 }
 
@@ -40,12 +38,11 @@ machine locator(
 // One requirement has two locator widths in the installed Darwin bindings.
 // Its closed identity tracks both the local argument and the substituted
 // parameter. Reassigning the storage slot alone cannot change either.
-public machine test_distinguish_same_member_with_different_locator_applications(
-    bufs: @mutable |fixtures|::CanonicalPsiartTestBufs
-)
+public machine test_distinguish_same_member_with_different_locator_applications()
     satisfies BoundaryIdentityTests::run
     crashes? Trap
 {
+    mutable bufs: |fixtures|::CanonicalPsiartTestBufs;
     let get: @[u8] = "generic(name(nominal\\(toolchain-owner\\,path\\(ForeignBinding\\)\\)),integer(24),integer(14),integer(0))";
     let register: @[u8] = "generic(name(nominal\\(toolchain-owner\\,path\\(ForeignBinding\\)\\)),integer(24),integer(17),integer(0))";
     |codec|::reset_publish_input(@mutable bufs.workspace.input);
@@ -90,12 +87,11 @@ public machine test_distinguish_same_member_with_different_locator_applications(
     }
 }
 
-public machine test_reject_missing_or_borrowed_argument_identity(
-    bufs: @mutable |fixtures|::CanonicalPsiartTestBufs
-)
+public machine test_reject_missing_or_borrowed_argument_identity()
     satisfies BoundaryIdentityTests::run
     crashes? Trap
 {
+    mutable bufs: |fixtures|::CanonicalPsiartTestBufs;
     |codec|::reset_publish_input(@mutable bufs.workspace.input);
     let coordinate: @[u8] = "generic(name(nominal\\(toolchain-owner\\,path\\(ForeignBinding\\)\\)),integer(24),integer(14),integer(0))";
     let end: u64 = locator(@mutable bufs.workspace.input, coordinate, 1);

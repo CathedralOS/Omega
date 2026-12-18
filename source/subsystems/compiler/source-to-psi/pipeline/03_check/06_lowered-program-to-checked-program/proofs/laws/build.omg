@@ -9,5 +9,5 @@ machine build(
 ) {
     builder.product = BuildProduct::Package { name: "stage06_proof_laws" };
     _ = builder.tests.group::<|test_mod|::LawsTests::run>();
-    _ = builder.tests.group::<|proving_family_test_mod|::ProvingAndFamilyTests::run, |proving_family_test_mod|::with_proving_family_workspace>();
+    _ = builder.tests.group::<|proving_family_test_mod|::ProvingAndFamilyTests::run>();
 }

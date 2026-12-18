@@ -11,9 +11,7 @@ use {checked_program}/checked_program_verdict.omg as checked;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 
 public trait StaticCandidateTests {
-    machine run(
-        bufs: @mutable |fixtures|::CanonicalPsiartTestBufs
-    )
+    machine run()
         crashes? Trap;
 }
 
@@ -65,22 +63,20 @@ machine matches(
     }
 }
 
-public machine test_publish_only_the_selected_provider_for_a_repeated_boundary(
-    bufs: @mutable |fixtures|::CanonicalPsiartTestBufs
-)
+public machine test_publish_only_the_selected_provider_for_a_repeated_boundary()
     satisfies StaticCandidateTests::run
     crashes? Trap
 {
-    check_selection(bufs, false);
+    mutable bufs: |fixtures|::CanonicalPsiartTestBufs;
+    check_selection(@mutable bufs, false);
 }
 
-public machine test_publish_provider_from_an_imported_product_file(
-    bufs: @mutable |fixtures|::CanonicalPsiartTestBufs
-)
+public machine test_publish_provider_from_an_imported_product_file()
     satisfies StaticCandidateTests::run
     crashes? Trap
 {
-    check_selection(bufs, true);
+    mutable bufs: |fixtures|::CanonicalPsiartTestBufs;
+    check_selection(@mutable bufs, true);
 }
 
 machine check_selection(
@@ -236,12 +232,11 @@ machine check_selection(
     |fixtures|::require_ok(!conflict.result.ok);
 }
 
-public machine test_application_publication_discharges_provider_and_native_bindings_fail_closed(
-    bufs: @mutable |fixtures|::CanonicalPsiartTestBufs
-)
+public machine test_application_publication_discharges_provider_and_native_bindings_fail_closed()
     satisfies StaticCandidateTests::run
     crashes? Trap
 {
+    mutable bufs: |fixtures|::CanonicalPsiartTestBufs;
     mutable resolved: |symbols|::ResolvedSyntaxSideTable;
     mutable typed: |types|::TypedSyntaxSideTable;
     mutable program: |ir|::LoweredProgram;

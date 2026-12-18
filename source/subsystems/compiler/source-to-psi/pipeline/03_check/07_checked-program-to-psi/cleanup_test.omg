@@ -7,18 +7,15 @@ use {psi_artifact_codec}/publication/declaration_tags.omg as tags;
 use {psi_wire_structural_type_wire}/structural_type_wire.omg as types;
 
 public trait CleanupTests {
-    machine run(
-        bufs: @mutable |fixtures|::CanonicalPsiartTestBufs
-    )
+    machine run()
         crashes? Trap;
 }
 
-public machine test_only_consuming_arguments_change_the_parameter_set_at_a_join(
-    bufs: @mutable |fixtures|::CanonicalPsiartTestBufs
-)
+public machine test_only_consuming_arguments_change_the_parameter_set_at_a_join()
     satisfies CleanupTests::run
     crashes? Trap
 {
+    mutable bufs: |fixtures|::CanonicalPsiartTestBufs;
     let input: @mutable |codec|::CanonicalPublishInput = @mutable bufs.workspace.input;
     input.structural_types[0] = |codec|::PublishedStructuralTypeSpec { id: 1, multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED, .. };
     input.structural_types[1] = |codec|::PublishedStructuralTypeSpec { id: 2, multiplicity: |tags|::MULTIPLICITY_AFFINE, .. };
@@ -43,12 +40,11 @@ public machine test_only_consuming_arguments_change_the_parameter_set_at_a_join(
     |fixtures|::require_ok(!|cleanup|::carry(input, moved, @mutable bufs.workspace.ownership, 4));
 }
 
-public machine test_return_transfers_one_root_and_settles_remaining_call_results(
-    bufs: @mutable |fixtures|::CanonicalPsiartTestBufs
-)
+public machine test_return_transfers_one_root_and_settles_remaining_call_results()
     satisfies CleanupTests::run
     crashes? Trap
 {
+    mutable bufs: |fixtures|::CanonicalPsiartTestBufs;
     let input: @mutable |codec|::CanonicalPublishInput = @mutable bufs.workspace.input;
     input.structural_types[0] = |codec|::PublishedStructuralTypeSpec {
         id: 1,
@@ -79,12 +75,11 @@ public machine test_return_transfers_one_root_and_settles_remaining_call_results
     |fixtures|::require_ok(input.cleanup_action_count == 2 && input.cleanup_actions[0].place_id == 4 && input.cleanup_actions[1].place_id == 3);
 }
 
-public machine test_short_circuit_carries_roots_only_along_continuing_edges(
-    bufs: @mutable |fixtures|::CanonicalPsiartTestBufs
-)
+public machine test_short_circuit_carries_roots_only_along_continuing_edges()
     satisfies CleanupTests::run
     crashes? Trap
 {
+    mutable bufs: |fixtures|::CanonicalPsiartTestBufs;
     // The right-hand tests are allocated in reverse order. Both early
     // exits can be reached again after evaluating the last condition.
     mutable program: |ir|::LoweredProgram;
@@ -159,12 +154,11 @@ public machine test_short_circuit_carries_roots_only_along_continuing_edges(
     |fixtures|::require_ok(layout.order[1] == 1 && |edges|::block_id(@layout, 4) == 4);
 }
 
-public machine test_retained_sum_parameters_discard_only_live_owned_roots(
-    bufs: @mutable |fixtures|::CanonicalPsiartTestBufs
-)
+public machine test_retained_sum_parameters_discard_only_live_owned_roots()
     satisfies CleanupTests::run
     crashes? Trap
 {
+    mutable bufs: |fixtures|::CanonicalPsiartTestBufs;
     let input: @mutable |codec|::CanonicalPublishInput = @mutable bufs.workspace.input;
     input.structural_types[0] = |codec|::PublishedStructuralTypeSpec {
         id: 1,

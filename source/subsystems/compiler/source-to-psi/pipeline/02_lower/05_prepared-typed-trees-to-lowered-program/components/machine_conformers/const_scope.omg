@@ -202,15 +202,14 @@ public machine validate_const_binders_with_scratch(
                     false -> {},
                     true -> {
                         let right: u64 = left + 1u64;
-                        let child: u64 =
-                            match right < end {
-                                true ->
-                                    match arr[left] < arr[right] {
-                                        true -> right,
-                                        false -> left
-                                    },
-                                false -> left
-                            };
+                        let child: u64 = match right < end {
+                            true ->
+                                match arr[left] < arr[right] {
+                                    true -> right,
+                                    false -> left
+                                },
+                            false -> left
+                        };
                         match child < end && arr[root] < arr[child] {
                             false -> {},
                             true -> {
@@ -645,16 +644,18 @@ public machine topo_dfs_loop(
                                                         true -> TopoResult { status: CS_FOREIGN, order_count: 0u64 },
                                                         false -> {
                                                             let eq: TypeEquationRow = eqs[eq_idx];
-                                                            match eq.dep_start > dep_pool.length || eq.dep_len > dep_pool.length - eq.dep_start {
+                                                            let dependency_start: u64 = eq.dep_start;
+                                                            let dependency_count: u64 = eq.dep_len;
+                                                            match dependency_start > dep_pool.length || dependency_count > dep_pool.length - dependency_start {
                                                                 true -> TopoResult { status: CS_FOREIGN, order_count: 0u64 },
                                                                 false -> {
-                                                                    let dep_end: u64 = eq.dep_start + eq.dep_len;
+                                                                    let dep_end: u64 = dependency_start + dependency_count;
                                                                     let pushed: PushDepResult = push_dep_nodes_checked(
                                                                         eqs,
                                                                         dep_pool,
                                                                         rigid_indices,
                                                                         rigid_count,
-                                                                        eq.dep_start,
+                                                                        dependency_start,
                                                                         dep_end,
                                                                         stack_node,
                                                                         stack_fin,
@@ -788,18 +789,7 @@ public machine assume_type_equations_with_scratch(
                         false -> TopoResult { status: CS_FOREIGN, order_count: 0u64 },
                         true -> {
                             zero_u64_prefix(states, 0u64, rigid_count);
-                            topo_roots_loop(
-                                eqs,
-                                dep_pool,
-                                @rigid_indices[..],
-                                rigid_count,
-                                states,
-                                stack_node,
-                                stack_fin,
-                                order,
-                                0u64,
-                                0u64
-                            )
+                            topo_roots_loop(eqs, dep_pool, @rigid_indices[..], rigid_count, states, stack_node, stack_fin, order, 0u64, 0u64)
                         }
                     }
                 }
@@ -835,4 +825,3 @@ public machine assume_type_equations(
         }
     }
 }
-
