@@ -94,3 +94,33 @@ fn overflowing_native_span_rejects() {
         Err(NativeCodeLayoutError::InvalidInstructionSpan(machine))
     );
 }
+
+#[test]
+fn machine_index_uses_direct_slice_when_sorted_and_matches_unsorted_fallback() {
+    let m2 = MachineId::new(2).unwrap();
+    let m5 = MachineId::new(5).unwrap();
+    let m7 = MachineId::new(7).unwrap();
+    let m9 = MachineId::new(9).unwrap();
+
+    let sorted = [m2, m5, m5, m9];
+    let direct = MachineIndex::build(&sorted, |&machine| machine);
+    assert!(matches!(direct, MachineIndex::Direct(_)));
+    assert_eq!(direct.lookup_unique(m2, |&m| m), Ok(Some(0)));
+    assert_eq!(
+        direct.lookup_unique(m5, |&m| m),
+        Err(NativeCodeLayoutError::AmbiguousRealization(m5))
+    );
+    assert_eq!(direct.lookup_unique(m7, |&m| m), Ok(None));
+    assert_eq!(direct.lookup_unique(m9, |&m| m), Ok(Some(3)));
+
+    let unsorted = [m9, m5, m2, m5];
+    let fallback = MachineIndex::build(&unsorted, |&machine| machine);
+    assert!(matches!(fallback, MachineIndex::Sorted(_)));
+    assert_eq!(fallback.lookup_unique(m2, |&m| m), Ok(Some(2)));
+    assert_eq!(
+        fallback.lookup_unique(m5, |&m| m),
+        Err(NativeCodeLayoutError::AmbiguousRealization(m5))
+    );
+    assert_eq!(fallback.lookup_unique(m7, |&m| m), Ok(None));
+    assert_eq!(fallback.lookup_unique(m9, |&m| m), Ok(Some(0)));
+}

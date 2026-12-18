@@ -264,6 +264,37 @@ machine coalesce_regions_loop(
     }
 }
 
+machine regions_sorted_by_offset_loop(
+    regions: @[NativeCodeRegion],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= regions.length
+    requires idx >= 1u64 && idx <= count
+    terminates by count - idx
+{
+    match idx < count {
+        false -> true,
+        true ->
+            match regions[idx - 1u64].section_offset <= regions[idx].section_offset {
+                false -> false,
+                true -> regions_sorted_by_offset_loop(regions, count, idx + 1u64)
+            }
+    }
+}
+
+public machine regions_sorted_by_offset(
+    regions: @[NativeCodeRegion],
+    count: u64
+) -> bool
+    requires count <= regions.length
+{
+    match count <= 1u64 {
+        true -> true,
+        false -> regions_sorted_by_offset_loop(regions, count, 1u64)
+    }
+}
+
 public machine canonical_regions(
     regions: @mutable [NativeCodeRegion],
     count: u64
@@ -271,7 +302,7 @@ public machine canonical_regions(
     match count <= regions.length {
         false -> CanonicalRegionsResult { ok: false, count: 0u64 },
         true -> {
-            match count > 1u64 {
+            match count > 1u64 && !regions_sorted_by_offset(@regions[..], count) {
                 true -> sort_regions_heapsort(regions, count),
                 false -> {}
             };
@@ -512,6 +543,72 @@ machine is_identity_indexed_loop(
     }
 }
 
+machine block_ids_strictly_sorted_loop(
+    block_ids: @[u64],
+    idx: u64,
+    count: u64
+) -> bool
+    requires count <= block_ids.length
+    requires idx >= 1u64 && idx <= count
+    terminates by count - idx
+{
+    match idx < count {
+        false -> true,
+        true ->
+            match block_ids[idx - 1u64] < block_ids[idx] {
+                false -> false,
+                true -> block_ids_strictly_sorted_loop(block_ids, idx + 1u64, count)
+            }
+    }
+}
+
+public machine block_ids_strictly_sorted(
+    block_ids: @[u64],
+    count: u64
+) -> bool
+    requires count <= block_ids.length
+{
+    match count <= 1u64 {
+        true -> true,
+        false -> block_ids_strictly_sorted_loop(block_ids, 1u64, count)
+    }
+}
+
+machine find_block_index_binary(
+    block_ids: @[u64],
+    target: u64,
+    lo: u64,
+    len: u64,
+    count: u64
+) -> u64
+    requires count <= block_ids.length
+    requires lo <= count
+    requires len <= count - lo
+    terminates by len
+{
+    match len == 0u64 {
+        true -> count,
+        false -> {
+            let half: u64 = len / 2u64;
+            match half < len && half < count - lo {
+                false -> count,
+                true -> {
+                    let mid: u64 = lo + half;
+                    let cur: u64 = block_ids[mid];
+                    match cur == target {
+                        true -> mid,
+                        false ->
+                            match cur < target {
+                                true -> find_block_index_binary(block_ids, target, mid + 1u64, len - half - 1u64, count),
+                                false -> find_block_index_binary(block_ids, target, lo, half, count)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine find_block_index_loop(
     block_ids: @[u64],
     target: u64,
@@ -536,6 +633,7 @@ machine mark_loop_headers_loop(
     block_ids: @[u64],
     block_count: u64,
     identity_indexed: bool,
+    sorted_ids: bool,
     edges: @[BranchEdge],
     idx: u64,
     edge_count: u64,
@@ -557,7 +655,11 @@ machine mark_loop_headers_loop(
                         true -> e.target_block_id,
                         false -> block_count
                     },
-                false -> find_block_index_loop(block_ids, e.target_block_id, 0u64, block_count)
+                false ->
+                    match sorted_ids {
+                        true -> find_block_index_binary(block_ids, e.target_block_id, 0u64, block_count, block_count),
+                        false -> find_block_index_loop(block_ids, e.target_block_id, 0u64, block_count)
+                    }
             };
             match dst < block_count && dst > 0u64 && dst <= e.src_index {
                 true -> {
@@ -565,7 +667,7 @@ machine mark_loop_headers_loop(
                 },
                 false -> {}
             };
-            mark_loop_headers_loop(block_ids, block_count, identity_indexed, edges, idx + 1u64, edge_count, headers)
+            mark_loop_headers_loop(block_ids, block_count, identity_indexed, sorted_ids, edges, idx + 1u64, edge_count, headers)
         }
     }
 }
@@ -588,7 +690,11 @@ public machine detect_x86_64_loop_headers_into(
         true -> false,
         false -> {
             let identity: bool = is_identity_indexed_loop(block_ids, 0u64, block_count);
-            mark_loop_headers_loop(block_ids, block_count, identity, edges, 0u64, edge_count, headers);
+            let sorted_ids: bool = match identity {
+                true -> true,
+                false -> block_ids_strictly_sorted(block_ids, block_count)
+            };
+            mark_loop_headers_loop(block_ids, block_count, identity, sorted_ids, edges, 0u64, edge_count, headers);
             identity
         }
     }

@@ -1,5 +1,20 @@
 use super::*;
 
+#[derive(Clone, Copy)]
+enum BlockOffsets<'a> {
+    Direct(&'a [machine_code::FunctionFragmentBlockSpan]),
+    Sorted(&'a [(SelectedBlockId, u64)]),
+}
+
+impl BlockOffsets<'_> {
+    fn lookup(self, block: SelectedBlockId) -> Option<u64> {
+        match self {
+            Self::Direct(blocks) => lookup_sorted_block_offset(blocks, block),
+            Self::Sorted(offsets) => lookup_block_offset(offsets, block),
+        }
+    }
+}
+
 fn fill_block_offsets(
     function: &FunctionFragment,
     block_offsets: &mut Vec<(SelectedBlockId, u64)>,
@@ -12,6 +27,21 @@ fn fill_block_offsets(
     if !block_offsets.is_sorted_by_key(|(id, _)| *id) {
         block_offsets.sort_unstable_by_key(|(id, _)| *id);
     }
+}
+
+fn lookup_sorted_block_offset(
+    blocks: &[machine_code::FunctionFragmentBlockSpan],
+    block: SelectedBlockId,
+) -> Option<u64> {
+    if let Some(entry) = blocks.get(block.0 as usize)
+        && entry.block == block
+    {
+        return Some(entry.offset);
+    }
+    blocks
+        .binary_search_by_key(&block, |entry| entry.block)
+        .ok()
+        .map(|pos| blocks[pos].offset)
 }
 
 fn lookup_block_offset(
@@ -118,13 +148,20 @@ pub(super) fn x86_64_loop_header_blocks(
     if architecture != Architecture::X86_64 || block_count <= 1 {
         return headers;
     }
-    let identity_indexed = function
+    enum BlockIndex<'a> {
+        Identity,
+        DirectSorted(&'a [machine_code::FunctionFragmentBlockSpan]),
+        Sorted(Vec<(SelectedBlockId, usize)>),
+    }
+    let block_index = if function
         .blocks
         .iter()
         .enumerate()
-        .all(|(idx, block)| block.block.0 as usize == idx);
-    let id_to_idx = if identity_indexed {
-        Vec::new()
+        .all(|(idx, block)| block.block.0 as usize == idx)
+    {
+        BlockIndex::Identity
+    } else if function.blocks.is_sorted_by_key(|block| block.block) {
+        BlockIndex::DirectSorted(&function.blocks)
     } else {
         let mut table: Vec<(SelectedBlockId, usize)> = function
             .blocks
@@ -132,10 +169,8 @@ pub(super) fn x86_64_loop_header_blocks(
             .enumerate()
             .map(|(idx, block)| (block.block, idx))
             .collect();
-        if !table.is_sorted_by_key(|&(id, _)| id) {
-            table.sort_unstable_by_key(|&(id, _)| id);
-        }
-        table
+        table.sort_unstable_by_key(|&(id, _)| id);
+        BlockIndex::Sorted(table)
     };
     for (src, block) in function.blocks.iter().enumerate() {
         for row in &block.instructions {
@@ -146,14 +181,23 @@ pub(super) fn x86_64_loop_header_blocks(
                 FunctionFragmentBranchEvidence::Jump(jump) => jump.target_block,
                 FunctionFragmentBranchEvidence::Conditional(cond) => cond.when_taken_block,
             };
-            let dst = if identity_indexed {
-                let candidate = target.0 as usize;
-                (candidate < block_count).then_some(candidate)
-            } else {
-                id_to_idx
+            let dst = match &block_index {
+                BlockIndex::Identity => {
+                    let candidate = target.0 as usize;
+                    (candidate < block_count).then_some(candidate)
+                }
+                BlockIndex::DirectSorted(blocks) => {
+                    let candidate = target.0 as usize;
+                    if blocks.get(candidate).is_some_and(|b| b.block == target) {
+                        Some(candidate)
+                    } else {
+                        blocks.binary_search_by_key(&target, |b| b.block).ok()
+                    }
+                }
+                BlockIndex::Sorted(id_to_idx) => id_to_idx
                     .binary_search_by_key(&target, |&(bid, _)| bid)
                     .ok()
-                    .map(|pos| id_to_idx[pos].1)
+                    .map(|pos| id_to_idx[pos].1),
             };
             if let Some(dst) = dst
                 && dst > 0
@@ -193,23 +237,77 @@ pub(crate) fn patch_branches(
     architecture: Architecture,
     controls: &crate::pgo_layout::ResolvedControls,
 ) -> Result<(), FunctionFragmentFrameApplicationError> {
+    enum BranchTargets {
+        Jump(SelectedBlockId),
+        Conditional {
+            taken: SelectedBlockId,
+            fallthrough: SelectedBlockId,
+        },
+    }
+
     let loop_headers = x86_64_loop_header_blocks(function, architecture);
-    let mut block_offsets = Vec::with_capacity(function.blocks.len());
-    // `widen_out_of_range_branches` populates `block_offsets` for the final
-    // layout on its terminating `out_of_reach_short_rows` pass.
+    let blocks_sorted = function.blocks.is_sorted_by_key(|block| block.block);
+    let mut block_offsets = if blocks_sorted {
+        Vec::new()
+    } else {
+        Vec::with_capacity(function.blocks.len())
+    };
+    // When blocks are unsorted, `widen_out_of_range_branches` populates
+    // `block_offsets` for the final layout on its terminating pass.
     widen_out_of_range_branches(
         function,
         epilogues,
         architecture,
         controls,
         &loop_headers,
+        blocks_sorted,
         &mut block_offsets,
     )?;
-    let function_bytes = &mut function.bytes;
-    for block in &mut function.blocks {
-        for row in &mut block.instructions {
+    for block_index in 0..function.blocks.len() {
+        for row_index in 0..function.blocks[block_index].instructions.len() {
+            let targets = {
+                let row = &function.blocks[block_index].instructions[row_index];
+                let Some(branch) = row.branch.as_deref() else {
+                    continue;
+                };
+                match branch {
+                    FunctionFragmentBranchEvidence::Jump(jump) => {
+                        BranchTargets::Jump(jump.target_block)
+                    }
+                    FunctionFragmentBranchEvidence::Conditional(condition) => {
+                        BranchTargets::Conditional {
+                            taken: condition.when_taken_block,
+                            fallthrough: condition.when_fallthrough_block,
+                        }
+                    }
+                }
+            };
+            let lookup_offsets = if blocks_sorted {
+                BlockOffsets::Direct(&function.blocks)
+            } else {
+                BlockOffsets::Sorted(&block_offsets)
+            };
+            let resolved_offsets = match targets {
+                BranchTargets::Jump(target_block) => {
+                    let target = lookup_offsets.lookup(target_block).ok_or(
+                        FunctionFragmentFrameApplicationError::MissingTargetBlock(target_block),
+                    )?;
+                    (target, 0u64)
+                }
+                BranchTargets::Conditional { taken, fallthrough } => {
+                    let taken_offset = lookup_offsets.lookup(taken).ok_or(
+                        FunctionFragmentFrameApplicationError::MissingTargetBlock(taken),
+                    )?;
+                    let fallthrough_offset = lookup_offsets.lookup(fallthrough).ok_or(
+                        FunctionFragmentFrameApplicationError::MissingTargetBlock(fallthrough),
+                    )?;
+                    (taken_offset, fallthrough_offset)
+                }
+            };
+            let machine = function.machine;
+            let row = &mut function.blocks[block_index].instructions[row_index];
             let Some(branch) = row.branch.as_mut() else {
-                continue;
+                return Err(FunctionFragmentFrameApplicationError::ArtifactMismatch);
             };
             if row.bytes.is_empty() {
                 if architecture == Architecture::Aarch64
@@ -222,16 +320,15 @@ pub(crate) fn patch_branches(
                         0,
                         condition,
                         architecture,
-                        &block_offsets,
+                        resolved_offsets.0,
+                        resolved_offsets.1,
                     )?;
                     continue;
                 }
                 let FunctionFragmentBranchEvidence::Jump(jump) = branch.as_mut() else {
                     return Err(FunctionFragmentFrameApplicationError::ArtifactMismatch);
                 };
-                let target = lookup_block_offset(&block_offsets, jump.target_block).ok_or(
-                    FunctionFragmentFrameApplicationError::MissingTargetBlock(jump.target_block),
-                )?;
+                let target = resolved_offsets.0;
                 let valid_fallthrough = target == row.offset
                     || (architecture == Architecture::X86_64
                         && target > row.offset
@@ -254,11 +351,7 @@ pub(crate) fn patch_branches(
                 .ok_or(FunctionFragmentFrameApplicationError::ArtifactMismatch)?;
             let target = match branch.as_mut() {
                 FunctionFragmentBranchEvidence::Jump(branch) => {
-                    let target = lookup_block_offset(&block_offsets, branch.target_block).ok_or(
-                        FunctionFragmentFrameApplicationError::MissingTargetBlock(
-                            branch.target_block,
-                        ),
-                    )?;
+                    let target = resolved_offsets.0;
                     let reference = match architecture {
                         Architecture::X86_64 => row
                             .offset
@@ -287,7 +380,8 @@ pub(crate) fn patch_branches(
                         row.bytes.len(),
                         branch,
                         architecture,
-                        &block_offsets,
+                        resolved_offsets.0,
+                        resolved_offsets.1,
                     )?;
                     if template.footprint.encoded != branch.decoded_effects
                         || template.footprint.register_reads != branch.decoded_register_reads
@@ -311,10 +405,11 @@ pub(crate) fn patch_branches(
             let end = start
                 .checked_add(encoded.len())
                 .ok_or(FunctionFragmentFrameApplicationError::OffsetOverflow)?;
-            function_bytes
+            function
+                .bytes
                 .get_mut(start..end)
                 .ok_or(FunctionFragmentFrameApplicationError::SourceShapeMismatch(
-                    function.machine,
+                    machine,
                 ))?
                 .copy_from_slice(&encoded);
             row.bytes = encoded;
@@ -329,14 +424,9 @@ fn rewrite_branch_coordinates(
     row_byte_count: usize,
     branch: &mut FunctionFragmentConditionalBranchEvidence,
     architecture: Architecture,
-    block_offsets: &[(SelectedBlockId, u64)],
+    taken: u64,
+    fallthrough: u64,
 ) -> Result<(), FunctionFragmentFrameApplicationError> {
-    let taken = lookup_block_offset(block_offsets, branch.when_taken_block).ok_or(
-        FunctionFragmentFrameApplicationError::MissingTargetBlock(branch.when_taken_block),
-    )?;
-    let fallthrough = lookup_block_offset(block_offsets, branch.when_fallthrough_block).ok_or(
-        FunctionFragmentFrameApplicationError::MissingTargetBlock(branch.when_fallthrough_block),
-    )?;
     let row_len = u64::try_from(row_byte_count)
         .map_err(|_| FunctionFragmentFrameApplicationError::OffsetOverflow)?;
     let end = row_offset
@@ -381,6 +471,7 @@ fn widen_out_of_range_branches(
     architecture: Architecture,
     controls: &crate::pgo_layout::ResolvedControls,
     loop_headers: &LoopHeaderSet,
+    blocks_sorted: bool,
     block_offsets: &mut Vec<(SelectedBlockId, u64)>,
 ) -> Result<(), FunctionFragmentFrameApplicationError> {
     let align_loops = architecture == Architecture::X86_64 && loop_headers.has_any();
@@ -389,7 +480,7 @@ fn widen_out_of_range_branches(
         if align_loops {
             rebuild_with_x86_64_loop_alignment(function, epilogues, loop_headers)?;
         }
-        out_of_reach_short_rows(function, controls, block_offsets, &mut rows)?;
+        out_of_reach_short_rows(function, controls, blocks_sorted, block_offsets, &mut rows)?;
         if rows.is_empty() {
             return Ok(());
         }
@@ -539,10 +630,18 @@ struct BranchWidening<'forms> {
 fn out_of_reach_short_rows<'forms>(
     function: &FunctionFragment,
     controls: &'forms crate::pgo_layout::ResolvedControls,
+    blocks_sorted: bool,
     block_offsets: &mut Vec<(SelectedBlockId, u64)>,
     rows: &mut Vec<BranchWidening<'forms>>,
 ) -> Result<(), FunctionFragmentFrameApplicationError> {
-    fill_block_offsets(function, block_offsets);
+    if !blocks_sorted {
+        fill_block_offsets(function, block_offsets);
+    }
+    let lookup_offsets = if blocks_sorted {
+        BlockOffsets::Direct(&function.blocks)
+    } else {
+        BlockOffsets::Sorted(block_offsets)
+    };
     rows.clear();
     for (block_index, block) in function.blocks.iter().enumerate() {
         for (row_index, row) in block.instructions.iter().enumerate() {
@@ -550,7 +649,7 @@ fn out_of_reach_short_rows<'forms>(
             else {
                 continue;
             };
-            let target = lookup_block_offset(block_offsets, branch.when_taken_block).ok_or(
+            let target = lookup_offsets.lookup(branch.when_taken_block).ok_or(
                 FunctionFragmentFrameApplicationError::MissingTargetBlock(branch.when_taken_block),
             )?;
             if let Some(form) = required_widening(
@@ -714,5 +813,140 @@ mod loop_header_set_tests {
         assert!(large.contains(599));
         assert!(!large.contains(257));
         assert!(!large.contains(600));
+    }
+
+    #[test]
+    fn block_offsets_direct_and_sorted_agree_for_dense_sparse_and_unsorted_blocks() {
+        use super::{BlockOffsets, fill_block_offsets};
+        use machine_code::{FunctionFragment, FunctionFragmentBlockSpan};
+        use selected_instructions::SelectedBlockId;
+        use semantic_vocabulary::MachineId;
+
+        let make_block = |id: u32, offset: u64| FunctionFragmentBlockSpan {
+            block: SelectedBlockId(id),
+            offset,
+            byte_count: 4,
+            instructions: Vec::new(),
+        };
+
+        let sorted_blocks = vec![
+            make_block(10, 16),
+            make_block(20, 32),
+            make_block(30, 48),
+            make_block(40, 64),
+        ];
+        let direct = BlockOffsets::Direct(&sorted_blocks);
+        assert_eq!(direct.lookup(SelectedBlockId(10)), Some(16));
+        assert_eq!(direct.lookup(SelectedBlockId(30)), Some(48));
+        assert_eq!(direct.lookup(SelectedBlockId(25)), None);
+
+        let unsorted_fragment = FunctionFragment {
+            machine: MachineId::new(1).unwrap(),
+            attachment: None,
+            provenance: target_vocabulary::TerminalPsiProvenance::default(),
+            byte_count: 64,
+            blocks: vec![
+                make_block(40, 64),
+                make_block(10, 16),
+                make_block(30, 48),
+                make_block(20, 32),
+            ],
+            bytes: Vec::new(),
+        };
+        let mut sorted_vec = Vec::new();
+        fill_block_offsets(&unsorted_fragment, &mut sorted_vec);
+        let sorted = BlockOffsets::Sorted(&sorted_vec);
+        assert_eq!(sorted.lookup(SelectedBlockId(10)), Some(16));
+        assert_eq!(sorted.lookup(SelectedBlockId(30)), Some(48));
+        assert_eq!(sorted.lookup(SelectedBlockId(25)), None);
+    }
+
+    #[test]
+    fn loop_header_detection_agrees_across_identity_sparse_sorted_and_unsorted_block_ids() {
+        use super::x86_64_loop_header_blocks;
+        use machine_code::{
+            FunctionFragment, FunctionFragmentBlockSpan, FunctionFragmentBranchEvidence,
+            FunctionFragmentControlProvenance, FunctionFragmentInstructionSpan,
+            ResolvedJumpEvidence,
+        };
+        use selected_instructions::{
+            MachineAlternativeFamily, MachineAlternativeKey, SelectedBlockId,
+            SelectedInstructionId, SelectedInstructionProvenance,
+        };
+        use semantic_vocabulary::MachineId;
+        use target::Architecture;
+
+        let make_fragment = |ids: [u32; 4]| {
+            let jump_row = FunctionFragmentInstructionSpan {
+                instruction: SelectedInstructionId(1),
+                alternative: MachineAlternativeKey {
+                    family: MachineAlternativeFamily::Jump,
+                    variant: 0,
+                },
+                offset: 12,
+                bytes: vec![0xe9, 0, 0, 0, 0],
+                provenance: SelectedInstructionProvenance::default(),
+                control: FunctionFragmentControlProvenance::None,
+                branch: Some(Box::new(FunctionFragmentBranchEvidence::Jump(
+                    ResolvedJumpEvidence {
+                        source_block: SelectedBlockId(ids[3]),
+                        target_edge: None,
+                        target_block: SelectedBlockId(ids[1]),
+                        target_offset: 4,
+                        byte_displacement: -13,
+                        decoded_effects:
+                            selected_instructions::MachineEncodedEffects::fallthrough_v1(
+                                Vec::new(),
+                                Vec::new(),
+                            ),
+                    },
+                ))),
+                internal_machine_fixup: None,
+                normalized_foreign_call_fixup: None,
+                image_address_fixup: None,
+            };
+            FunctionFragment {
+                machine: MachineId::new(1).unwrap(),
+                attachment: None,
+                provenance: target_vocabulary::TerminalPsiProvenance::default(),
+                byte_count: 17,
+                blocks: vec![
+                    FunctionFragmentBlockSpan {
+                        block: SelectedBlockId(ids[0]),
+                        offset: 0,
+                        byte_count: 4,
+                        instructions: Vec::new(),
+                    },
+                    FunctionFragmentBlockSpan {
+                        block: SelectedBlockId(ids[1]),
+                        offset: 4,
+                        byte_count: 4,
+                        instructions: Vec::new(),
+                    },
+                    FunctionFragmentBlockSpan {
+                        block: SelectedBlockId(ids[2]),
+                        offset: 8,
+                        byte_count: 4,
+                        instructions: Vec::new(),
+                    },
+                    FunctionFragmentBlockSpan {
+                        block: SelectedBlockId(ids[3]),
+                        offset: 12,
+                        byte_count: 5,
+                        instructions: vec![jump_row],
+                    },
+                ],
+                bytes: vec![0; 17],
+            }
+        };
+
+        for ids in [[0, 1, 2, 3], [10, 20, 30, 40], [40, 20, 10, 30]] {
+            let headers = x86_64_loop_header_blocks(&make_fragment(ids), Architecture::X86_64);
+            assert!(headers.has_any());
+            assert!(!headers.contains(0));
+            assert!(headers.contains(1));
+            assert!(!headers.contains(2));
+            assert!(!headers.contains(3));
+        }
     }
 }
