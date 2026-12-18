@@ -20,6 +20,26 @@ public machine provider_cohorts_require_answer(
     |hl|::require_answer(answers, operation, kind)
 }
 
+public machine provider_cohorts_validate_helper_group_into(
+    group: @[|co|::AdmittedInstalledInterruptHelper],
+    kind: u8,
+    sorted_scopes: @[|co|::AdmittedInstalledInterruptScopeView],
+    sorted_entries: @[|co|::AdmittedInstalledInterruptEntryView],
+    root_scratch: @mutable [|hl|::EntryKey]
+) -> u8 {
+    |hl|::validate_helper_group_into(group, kind, sorted_scopes, sorted_entries, root_scratch)
+}
+
+public machine provider_cohorts_checked_helpers_into(
+    sorted_helpers: @[|co|::AdmittedInstalledInterruptHelper],
+    sorted_scopes: @[|co|::AdmittedInstalledInterruptScopeView],
+    sorted_entries: @[|co|::AdmittedInstalledInterruptEntryView],
+    root_scratch: @mutable [|hl|::EntryKey],
+    out: @mutable [|hl|::HelperAnswer]
+) -> u64 {
+    |hl|::checked_helpers_into(sorted_helpers, sorted_scopes, sorted_entries, root_scratch, out)
+}
+
 public machine provider_cohorts_dest_app_direct(
     application_hash: u64
 ) -> |pl|::PrivateCallbackDestinationApplication {

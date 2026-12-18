@@ -421,7 +421,13 @@ public machine test_heapsort_and_checked_helpers_into_48()
 
     mutable answers_48: [|hl|::HelperAnswer; 48];
     mutable empty_scratch: [|hl|::EntryKey; 0];
-    let n_sites: u64 = |hl|::checked_helpers_into(@site_helpers[..], @scopes[..], @entries[..], @mutable empty_scratch[..], @mutable answers_48[..]);
+    let n_sites: u64 = |entry|::provider_cohorts_checked_helpers_into(
+        @site_helpers[..],
+        @scopes[..],
+        @entries[..],
+        @mutable empty_scratch[..],
+        @mutable answers_48[..]
+    );
     require_true(n_sites == 48u64);
     require_true(check_48_answers_ok(@answers_48[..], 0u64));
 
@@ -429,7 +435,13 @@ public machine test_heapsort_and_checked_helpers_into_48()
     mutable group_helpers: [|co|::AdmittedInstalledInterruptHelper; 48];
     fill_48_single_site_helpers(@mutable group_helpers[..], false, 0u64);
     mutable one_answer: [|hl|::HelperAnswer; 1];
-    let n_asc: u64 = |hl|::checked_helpers_into(@group_helpers[..], @scopes[..], @entries[..], @mutable empty_scratch[..], @mutable one_answer[..]);
+    let n_asc: u64 = |entry|::provider_cohorts_checked_helpers_into(
+        @group_helpers[..],
+        @scopes[..],
+        @entries[..],
+        @mutable empty_scratch[..],
+        @mutable one_answer[..]
+    );
     require_true(n_asc == 1u64 && one_answer[0u64].status == |hl|::HELPER_OK);
 
     // Single group of 48 reversed roots: undersized 47-slot scratch fails atomically without mutating out.
@@ -437,18 +449,49 @@ public machine test_heapsort_and_checked_helpers_into_48()
     mutable scratch_47: [|hl|::EntryKey; 47];
     mutable scratch_48: [|hl|::EntryKey; 48];
     one_answer[0u64].status = 99u8;
-    let n_short: u64 = |hl|::checked_helpers_into(@group_helpers[..], @scopes[..], @entries[..], @mutable scratch_47[..], @mutable one_answer[..]);
+    let n_short: u64 = |entry|::provider_cohorts_checked_helpers_into(
+        @group_helpers[..],
+        @scopes[..],
+        @entries[..],
+        @mutable scratch_47[..],
+        @mutable one_answer[..]
+    );
     require_true(n_short == 0u64 && one_answer[0u64].status == 99u8);
-    require_true(|hl|::validate_helper_group_into(@group_helpers[..], |co|::INTERRUPT_OP_CONTEXT, @scopes[..], @entries[..], @mutable scratch_47[..]) == |hl|::HELPER_ERR_CAPACITY);
+    require_true(|entry|::provider_cohorts_validate_helper_group_into(
+        @group_helpers[..],
+        |co|::INTERRUPT_OP_CONTEXT,
+        @scopes[..],
+        @entries[..],
+        @mutable scratch_47[..]
+    ) == |hl|::HELPER_ERR_CAPACITY);
 
     // Exact 48-slot scratch validates all 48 reversed roots in O(G log G).
-    let n_rev: u64 = |hl|::checked_helpers_into(@group_helpers[..], @scopes[..], @entries[..], @mutable scratch_48[..], @mutable one_answer[..]);
+    require_true(|entry|::provider_cohorts_validate_helper_group_into(
+        @group_helpers[..],
+        |co|::INTERRUPT_OP_CONTEXT,
+        @scopes[..],
+        @entries[..],
+        @mutable scratch_48[..]
+    ) == |hl|::HELPER_OK);
+    let n_rev: u64 = |entry|::provider_cohorts_checked_helpers_into(
+        @group_helpers[..],
+        @scopes[..],
+        @entries[..],
+        @mutable scratch_48[..],
+        @mutable one_answer[..]
+    );
     require_true(n_rev == 1u64 && one_answer[0u64].status == |hl|::HELPER_OK);
 
     // Duplicate root in the 48 reversed helpers is caught after sorting root_scratch.
     group_helpers[30u64].installation_machine = group_helpers[5u64].installation_machine;
     group_helpers[30u64].installation_operation = group_helpers[5u64].installation_operation;
     group_helpers[30u64].callback_application = group_helpers[5u64].callback_application;
-    let n_dup: u64 = |hl|::checked_helpers_into(@group_helpers[..], @scopes[..], @entries[..], @mutable scratch_48[..], @mutable one_answer[..]);
+    let n_dup: u64 = |entry|::provider_cohorts_checked_helpers_into(
+        @group_helpers[..],
+        @scopes[..],
+        @entries[..],
+        @mutable scratch_48[..],
+        @mutable one_answer[..]
+    );
     require_true(n_dup == 1u64 && one_answer[0u64].status == |hl|::HELPER_ERR_CHANGED_KIND_OR_DUP_ROOT);
 }
