@@ -247,3 +247,106 @@ public machine test_wired_all_memory_references_entrypoints()
     let keys: [|rr|::ReferentKey; 8] = [rk, rk, rk, rk, rk, rk, rk, rk];
     assert_true(|mrefe|::mref_count_resident_referents(keys, 0u64, rk) == 0u64);
 }
+
+machine populate_16_bit_fragments(
+    fragments: @mutable [|av|::ScalarFragment],
+    fragment_index: u64,
+    fragment_count: u64
+)
+    requires fragment_index <= fragment_count
+    requires fragment_count == 12u64
+    requires fragments.length >= 12u64
+    terminates by fragment_count - fragment_index
+{
+    transition fragment_index < fragment_count {
+        false -> {},
+        true -> {
+            // Cover bits [32 .. 128) (bytes 4..16, length 12) across 12 contiguous 8-bit fragments.
+            fragments[fragment_index] = |av|::ScalarFragment {
+                path_tag: 100u64 + fragment_index,
+                bit_offset: 32u64 + fragment_index * 8u64,
+                source_bit_offset: 0u64,
+                bit_length: 8u64,
+                addressable_cell: true,
+                stored_byte_width: 1u64
+            };
+            populate_16_bit_fragments(fragments, fragment_index + 1u64, fragment_count)
+        }
+    }
+}
+
+machine populate_16_referent_keys(
+    keys: @mutable [|rr|::ReferentKey],
+    source_lens: @mutable [u64],
+    key_index: u64,
+    key_count: u64
+)
+    requires key_index <= key_count
+    requires key_count == 16u64
+    requires keys.length >= 16u64
+    requires source_lens.length >= 16u64
+    terminates by key_count - key_index
+{
+    transition key_index < key_count {
+        false -> {},
+        true -> {
+            let group_id: u64 = 10u64 + (key_index / 4u64) * 10u64;
+            let seg_in_group: u64 = key_index % 4u64;
+            keys[key_index] = |rr|::ReferentKey {
+                opaque_identity: group_id,
+                path_len: 2u64,
+                seg0: seg_in_group / 2u64,
+                seg1: seg_in_group % 2u64
+            };
+            source_lens[key_index] = 2u64;
+            populate_16_referent_keys(keys, source_lens, key_index + 1u64, key_count)
+        }
+    }
+}
+
+public machine test_memory_references_unbounded_slices()
+    satisfies InterpreterMemoryReferencesTests::run
+    crashes? Trap
+{
+    // 1. Aggregate view fragment coverage across 12 contiguous 8-bit fragments (> legacy MAX_FRAGS = 8).
+    mutable frags_12: [|av|::ScalarFragment; 12];
+    populate_16_bit_fragments(@mutable frags_12[..], 0u64, 12u64);
+    assert_true(|mrefe|::mref_verify_fragment_coverage_slice(@frags_12[..], 12u64, 4u64, 12u64));
+    let view: |av|::AggregateViewRegion = |av|::AggregateViewRegion { structural_type: 1u64, byte_offset: 4u64, byte_length: 12u64 };
+    let tip_ok: |av|::TranslatedViewTip = |mrefe|::mref_translate_aggregate_view_path_slice(
+        view,
+        12u64,
+        32u64,
+        0u64,
+        12u64,
+        true,
+        99u64,
+        false,
+        @frags_12[..],
+        12u64
+    );
+    assert_true(tip_ok.kind == |av|::TIP_SCALAR_REGION && tip_ok.byte_offset == 4u64 && tip_ok.byte_length == 12u64);
+    // Negative twin: gap in fragment 11 breaks coverage and fails closed.
+    frags_12[11u64].bit_offset = 128u64;
+    assert_true(!|mrefe|::mref_verify_fragment_coverage_slice(@frags_12[..], 12u64, 4u64, 12u64));
+
+    // 2. Reference returns over 16 sorted referent keys (> legacy MAX_REFERENTS = 8).
+    mutable keys_16: [|rr|::ReferentKey; 16];
+    mutable source_lens_16: [u64; 16];
+    populate_16_referent_keys(@mutable keys_16[..], @mutable source_lens_16[..], 0u64, 16u64);
+    let prefix_40_1: |rr|::ReferentKey = |rr|::ReferentKey {
+        opaque_identity: 40u64,
+        path_len: 1u64,
+        seg0: 1u64,
+        seg1: 0u64
+    };
+    assert_true(|mrefe|::mref_count_resident_referents_slice(@keys_16[..], 16u64, prefix_40_1) == 2u64);
+    let ret_ok: |rr|::ReturnValidationResult = |mrefe|::mref_validate_return_counts_slice(@keys_16[..], 16u64, prefix_40_1, 3u64, true, 3u64, 2u64);
+    assert_true(ret_ok.ok && ret_ok.resident_count == 2u64 && ret_ok.error_code == |rr|::RET_OK);
+    // Negative twin: mismatched active_matched_count fails closed.
+    let ret_bad: |rr|::ReturnValidationResult = |mrefe|::mref_validate_return_counts_slice(@keys_16[..], 16u64, prefix_40_1, 3u64, true, 3u64, 1u64);
+    assert_true(!ret_bad.ok && ret_bad.error_code == |rr|::RET_MISSING_OR_EXTRA_LEAVES);
+
+    // Entry backing cell budget over 16 origins: 16 * (1 + 2) + 5 = 53.
+    assert_true(|mrefe|::mref_entry_backing_cell_budget_slice(@source_lens_16[..], 16u64, 5u64) == 53u64);
+}

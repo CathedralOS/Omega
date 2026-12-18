@@ -77,3 +77,74 @@ public machine mref_count_resident_referents(
 {
     |rr|::count_resident_referents(sorted_keys, key_count, carrier_prefix)
 }
+
+public machine mref_verify_fragment_coverage_slice(
+    fragments: @[|av|::ScalarFragment],
+    fragment_count: u64,
+    byte_offset: u64,
+    byte_length: u64
+) -> bool {
+    |av|::verify_fragment_coverage_slice(fragments, fragment_count, byte_offset, byte_length)
+}
+
+public machine mref_translate_aggregate_view_path_slice(
+    view: |av|::AggregateViewRegion,
+    view_type_size: u64,
+    backing_type_size: u64,
+    selected_offset: u64,
+    selected_length: u64,
+    selected_is_scalar: bool,
+    selected_structural_type: u64,
+    needs_case: bool,
+    fragments: @[|av|::ScalarFragment],
+    fragment_count: u64
+) -> |av|::TranslatedViewTip {
+    |av|::translate_aggregate_view_path_slice(
+        view,
+        view_type_size,
+        backing_type_size,
+        selected_offset,
+        selected_length,
+        selected_is_scalar,
+        selected_structural_type,
+        needs_case,
+        fragments,
+        fragment_count
+    )
+}
+
+public machine mref_count_resident_referents_slice(
+    sorted_keys: @[|rr|::ReferentKey],
+    key_count: u64,
+    carrier_prefix: |rr|::ReferentKey
+) -> u64 {
+    |rr|::count_resident_referents_slice(sorted_keys, key_count, carrier_prefix)
+}
+
+public machine mref_validate_return_counts_slice(
+    sorted_keys: @[|rr|::ReferentKey],
+    key_count: u64,
+    carrier_prefix: |rr|::ReferentKey,
+    declared_sources_len: u64,
+    result_is_reference_shape: bool,
+    expected_backings_len: u64,
+    active_matched_count: u64
+) -> |rr|::ReturnValidationResult {
+    |rr|::validate_return_counts_slice(
+        sorted_keys,
+        key_count,
+        carrier_prefix,
+        declared_sources_len,
+        result_is_reference_shape,
+        expected_backings_len,
+        active_matched_count
+    )
+}
+
+public machine mref_entry_backing_cell_budget_slice(
+    source_lens: @[u64],
+    origin_count: u64,
+    structural_param_count: u64
+) -> u64 {
+    |rr|::entry_backing_cell_budget_slice(source_lens, origin_count, structural_param_count)
+}
