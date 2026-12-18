@@ -566,3 +566,408 @@ public machine unique_handles_in_order(
         }
     }
 }
+
+// Unbounded slice-backed insertion-ordered handle set with inline-to-open-addressed
+// spill and 2x grow/rehash into caller-supplied backing slices (zero 256-item cap).
+public data HandleSetView [copy] {
+    len: u64;
+    spilled: bool;
+    item_cap: u64;
+    bucket_cap: u64;
+}
+
+public machine hset_view_init(
+    items: @[|h|::Handle],
+    buckets: @mutable [u32]
+) -> HandleSetView {
+    let is_pow2: bool = buckets.length >= 2u64 && ((buckets.length & (buckets.length - 1u64)) == 0u64);
+    transition items.length > 0u64 && is_pow2 {
+        true -> {
+            zero_buckets(buckets, 0u64);
+            HandleSetView {
+                len: 0u64,
+                spilled: false,
+                item_cap: items.length,
+                bucket_cap: buckets.length
+            }
+        },
+        _ -> HandleSetView { len: 0u64, spilled: false, item_cap: 0u64, bucket_cap: 0u64 }
+    }
+
+    machine zero_buckets(
+        buckets: @mutable [u32],
+        bucket_index: u64
+    )
+        requires bucket_index <= buckets.length
+        terminates by buckets.length - bucket_index
+    {
+        transition bucket_index < buckets.length {
+            true -> {
+                buckets[bucket_index] = 0u32;
+                zero_buckets(buckets, bucket_index + 1u64)
+            },
+            _ -> {}
+        }
+    }
+}
+
+public machine hset_view_clear(
+    view: @mutable HandleSetView,
+    buckets: @mutable [u32]
+) {
+    let had_items: bool = view.len > 0u64;
+    let bucket_count: u64 = match view.bucket_cap <= buckets.length {
+        true -> view.bucket_cap,
+        _ -> buckets.length
+    };
+    view.len = 0u64;
+    match view.spilled && had_items {
+        true -> zero_slice(buckets, 0u64, bucket_count),
+        _ -> {}
+    }
+
+    machine zero_slice(
+        buckets: @mutable [u32],
+        bucket_index: u64,
+        bucket_count: u64
+    )
+        requires bucket_index <= bucket_count && bucket_count <= buckets.length
+        terminates by bucket_count - bucket_index
+    {
+        transition bucket_index < bucket_count {
+            true -> {
+                buckets[bucket_index] = 0u32;
+                zero_slice(buckets, bucket_index + 1u64, bucket_count)
+            },
+            _ -> {}
+        }
+    }
+}
+
+public machine hset_view_contains(
+    view: @HandleSetView,
+    items: @[|h|::Handle],
+    buckets: @[u32],
+    handle: |h|::Handle
+) -> bool {
+    let is_pow2: bool = view.bucket_cap >= 2u64 && ((view.bucket_cap & (view.bucket_cap - 1u64)) == 0u64);
+    transition view.len > 0u64 && view.len <= view.item_cap && view.len <= items.length {
+        false -> false,
+        true ->
+            match !view.spilled {
+                true -> scan_inline(items, handle, 0u64, view.len),
+                _ -> {
+                    transition is_pow2 && view.bucket_cap <= buckets.length {
+                        true -> {
+                            let mask: u64 = view.bucket_cap - 1u64;
+                            let start_slot: u64 = |h|::handle_hash(handle) & mask;
+                            probe_contains(items, buckets, handle, start_slot, 0u64, view.len, view.bucket_cap, mask)
+                        },
+                        _ -> false
+                    }
+                }
+            }
+    }
+
+    machine scan_inline(
+        items: @[|h|::Handle],
+        handle: |h|::Handle,
+        item_index: u64,
+        item_count: u64
+    ) -> bool
+        requires item_index <= item_count && item_count <= items.length
+        terminates by item_count - item_index
+    {
+        transition item_index < item_count {
+            true ->
+                match |h|::handle_eq(items[item_index], handle) {
+                    true -> true,
+                    _ -> scan_inline(items, handle, item_index + 1u64, item_count)
+                },
+            _ -> false
+        }
+    }
+
+    machine probe_contains(
+        items: @[|h|::Handle],
+        buckets: @[u32],
+        handle: |h|::Handle,
+        bucket_slot: u64,
+        probe_steps: u64,
+        item_count: u64,
+        bucket_cap: u64,
+        mask: u64
+    ) -> bool
+        requires bucket_slot < bucket_cap && bucket_cap <= buckets.length
+        requires probe_steps <= bucket_cap && item_count <= items.length
+        requires mask == bucket_cap - 1u64
+        terminates by bucket_cap - probe_steps
+    {
+        transition probe_steps < bucket_cap {
+            true -> {
+                let entry: u32 = buckets[bucket_slot];
+                match entry == 0u32 {
+                    true -> false,
+                    _ -> {
+                        let stored_index: u64 = (entry - 1u32) as u64;
+                        match stored_index < item_count {
+                            true ->
+                                match |h|::handle_eq(items[stored_index], handle) {
+                                    true -> true,
+                                    _ -> {
+                                        let next_slot: u64 = (bucket_slot + 1u64) & mask;
+                                        transition next_slot < bucket_cap {
+                                            true -> probe_contains(items, buckets, handle, next_slot, probe_steps + 1u64, item_count, bucket_cap, mask),
+                                            _ -> false
+                                        }
+                                    }
+                                },
+                            _ -> false
+                        }
+                    }
+                }
+            },
+            _ -> false
+        }
+    }
+}
+
+machine hset_view_insert_bucket_entry(
+    buckets: @mutable [u32],
+    bucket_cap: u64,
+    handle: |h|::Handle,
+    item_index: u64
+) -> bool
+    requires bucket_cap >= 2u64 && bucket_cap <= buckets.length
+    requires item_index < 4294967295u64
+{
+    let mask: u64 = bucket_cap - 1u64;
+    let start_slot: u64 = |h|::handle_hash(handle) & mask;
+    transition start_slot < bucket_cap {
+        true -> probe_place(buckets, start_slot, 0u64, (item_index + 1u64) as u32, bucket_cap, mask),
+        _ -> false
+    }
+
+    machine probe_place(
+        buckets: @mutable [u32],
+        bucket_slot: u64,
+        probe_steps: u64,
+        encoded_entry: u32,
+        bucket_cap: u64,
+        mask: u64
+    ) -> bool
+        requires bucket_slot < bucket_cap && bucket_cap <= buckets.length
+        requires probe_steps <= bucket_cap
+        requires mask == bucket_cap - 1u64
+        terminates by bucket_cap - probe_steps
+    {
+        transition probe_steps < bucket_cap {
+            true ->
+                match buckets[bucket_slot] == 0u32 {
+                    true -> {
+                        buckets[bucket_slot] = encoded_entry;
+                        true
+                    },
+                    _ -> {
+                        let next_slot: u64 = (bucket_slot + 1u64) & mask;
+                        transition next_slot < bucket_cap {
+                            true -> probe_place(buckets, next_slot, probe_steps + 1u64, encoded_entry, bucket_cap, mask),
+                            _ -> false
+                        }
+                    }
+                },
+            _ -> false
+        }
+    }
+}
+
+machine hset_view_rehash_all(
+    items: @[|h|::Handle],
+    buckets: @mutable [u32],
+    item_count: u64,
+    bucket_cap: u64
+) -> bool
+    requires item_count <= items.length
+    requires bucket_cap >= 2u64 && bucket_cap <= buckets.length
+{
+    zero_buckets(buckets, 0u64, bucket_cap);
+    insert_all(items, buckets, 0u64, item_count, bucket_cap)
+
+    machine zero_buckets(
+        buckets: @mutable [u32],
+        bucket_index: u64,
+        bucket_cap: u64
+    )
+        requires bucket_index <= bucket_cap && bucket_cap <= buckets.length
+        terminates by bucket_cap - bucket_index
+    {
+        transition bucket_index < bucket_cap {
+            true -> {
+                buckets[bucket_index] = 0u32;
+                zero_buckets(buckets, bucket_index + 1u64, bucket_cap)
+            },
+            _ -> {}
+        }
+    }
+
+    machine insert_all(
+        items: @[|h|::Handle],
+        buckets: @mutable [u32],
+        item_index: u64,
+        item_count: u64,
+        bucket_cap: u64
+    ) -> bool
+        requires item_index <= item_count && item_count <= items.length
+        requires bucket_cap >= 2u64 && bucket_cap <= buckets.length
+        terminates by item_count - item_index
+    {
+        transition item_index < item_count {
+            true -> {
+                transition item_index < 4294967295u64 {
+                    true ->
+                        match hset_view_insert_bucket_entry(buckets, bucket_cap, items[item_index], item_index) {
+                            true -> insert_all(items, buckets, item_index + 1u64, item_count, bucket_cap),
+                            _ -> false
+                        },
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
+// Inserts `handle` into the slice-backed view. Returns `ok: false` if caller
+// backing slices are exhausted (caller should call `hset_view_grow` and retry).
+public machine hset_view_insert(
+    view: @mutable HandleSetView,
+    items: @mutable [|h|::Handle],
+    buckets: @mutable [u32],
+    handle: |h|::Handle
+) -> HandleInsertResult {
+    let is_pow2: bool = view.bucket_cap >= 2u64 && ((view.bucket_cap & (view.bucket_cap - 1u64)) == 0u64);
+    transition view.item_cap > 0u64 && view.item_cap <= items.length && view.len <= view.item_cap && is_pow2 && view.bucket_cap <= buckets.length {
+        false -> HandleInsertResult { ok: false, inserted: false },
+        true ->
+            match hset_view_contains(view, items, buckets, handle) {
+                true -> HandleInsertResult { ok: true, inserted: false },
+                _ -> {
+                    transition view.len < view.item_cap && view.len < 4294967295u64 {
+                        false -> HandleInsertResult { ok: false, inserted: false },
+                        true ->
+                            match !view.spilled {
+                                true ->
+                                    match view.len < HSET_INLINE_LIMIT {
+                                        true -> {
+                                            items[view.len] = handle;
+                                            view.len = view.len + 1u64;
+                                            HandleInsertResult { ok: true, inserted: true }
+                                        },
+                                        _ -> {
+                                            let spilled_ok: bool = hset_view_rehash_all(items, buckets, view.len, view.bucket_cap);
+                                            match spilled_ok {
+                                                false -> HandleInsertResult { ok: false, inserted: false },
+                                                true -> {
+                                                    view.spilled = true;
+                                                    let slot_index: u64 = view.len;
+                                                    match hset_view_insert_bucket_entry(buckets, view.bucket_cap, handle, slot_index) {
+                                                        true -> {
+                                                            items[slot_index] = handle;
+                                                            view.len = slot_index + 1u64;
+                                                            HandleInsertResult { ok: true, inserted: true }
+                                                        },
+                                                        _ -> HandleInsertResult { ok: false, inserted: false }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    },
+                                _ -> {
+                                    // Keep load factor <= 50% when spilled so probing stays O(1).
+                                    match view.len + 1u64 <= view.bucket_cap / 2u64 {
+                                        false -> HandleInsertResult { ok: false, inserted: false },
+                                        true -> {
+                                            let slot_index: u64 = view.len;
+                                            match hset_view_insert_bucket_entry(buckets, view.bucket_cap, handle, slot_index) {
+                                                true -> {
+                                                    items[slot_index] = handle;
+                                                    view.len = slot_index + 1u64;
+                                                    HandleInsertResult { ok: true, inserted: true }
+                                                },
+                                                _ -> HandleInsertResult { ok: false, inserted: false }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+// Migrates all live handles into larger caller-supplied `new_items` and
+// power-of-two `new_buckets`, rehashing if spilled. Fails closed on invalid sizes.
+public machine hset_view_grow(
+    view: @mutable HandleSetView,
+    old_items: @[|h|::Handle],
+    new_items: @mutable [|h|::Handle],
+    new_buckets: @mutable [u32]
+) -> bool {
+    let new_pow2: bool = new_buckets.length >= 2u64 && ((new_buckets.length & (new_buckets.length - 1u64)) == 0u64);
+    transition view.len <= old_items.length && view.len <= new_items.length && new_items.length >= view.item_cap && new_pow2 && new_buckets.length >= view.bucket_cap {
+        false -> false,
+        true -> {
+            copy_items(old_items, new_items, 0u64, view.len);
+            let rehash_ok: bool = match view.spilled {
+                true -> hset_view_rehash_all(new_items, new_buckets, view.len, new_buckets.length),
+                _ -> {
+                    zero_buckets(new_buckets, 0u64);
+                    true
+                }
+            };
+            match rehash_ok {
+                true -> {
+                    view.item_cap = new_items.length;
+                    view.bucket_cap = new_buckets.length;
+                    true
+                },
+                _ -> false
+            }
+        }
+    }
+
+    machine copy_items(
+        src: @[|h|::Handle],
+        dst: @mutable [|h|::Handle],
+        item_index: u64,
+        item_count: u64
+    )
+        requires item_index <= item_count && item_count <= src.length && item_count <= dst.length
+        terminates by item_count - item_index
+    {
+        transition item_index < item_count {
+            true -> {
+                dst[item_index] = src[item_index];
+                copy_items(src, dst, item_index + 1u64, item_count)
+            },
+            _ -> {}
+        }
+    }
+
+    machine zero_buckets(
+        buckets: @mutable [u32],
+        bucket_index: u64
+    )
+        requires bucket_index <= buckets.length
+        terminates by buckets.length - bucket_index
+    {
+        transition bucket_index < buckets.length {
+            true -> {
+                buckets[bucket_index] = 0u32;
+                zero_buckets(buckets, bucket_index + 1u64)
+            },
+            _ -> {}
+        }
+    }
+}

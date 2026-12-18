@@ -1507,3 +1507,202 @@ public machine test_wired_all_arena_entrypoints(
     |ae|::arena_ordered_roots_init(@mutable bufs.ordered);
     require_true(|ae|::arena_ordered_roots_len(@bufs.ordered) == 0u64);
 }
+
+public machine test_unbounded_slice_views_and_index_hasher(
+    bufs: @mutable ArenaTestBufs
+)
+    satisfies ArenaTests::run
+    crashes? Trap
+{
+    // 1. IndexHasher typed writers match Rust `IndexHasher` (`index_map.rs`).
+    let ih0: |ih|::IndexHasher = |ih|::index_hasher_new();
+    let ih_u8: |ih|::IndexHasher = |ih|::index_hasher_write_u8(ih0, 42u8);
+    let ih_u16: |ih|::IndexHasher = |ih|::index_hasher_write_u16(ih_u8, 1025u16);
+    let ih_u64: |ih|::IndexHasher = |ih|::index_hasher_write_u64(ih_u16, 9876543210u64);
+    let ih_u128: |ih|::IndexHasher = |ih|::index_hasher_write_u128(ih_u64, 11u64, 22u64);
+    let ih_usize: |ih|::IndexHasher = |ih|::index_hasher_write_usize(ih_u128, 77u64);
+    let expected_ih: |ih|::IndexHasher = |ih|::index_hasher_add(
+        |ih|::index_hasher_add(
+            |ih|::index_hasher_add(|ih|::index_hasher_add(|ih|::index_hasher_add(|ih|::index_hasher_add(ih0, 42u64), 1025u64), 9876543210u64), 11u64),
+            22u64
+        ),
+        77u64
+    );
+    require_true(|ih|::index_hasher_finish(ih_usize) == |ih|::index_hasher_finish(expected_ih));
+
+    // 2. HandleSetView: grow past old 256-item cap (300 handles) + negative non-pow2 twin.
+    mutable bad_items: [|h|::Handle; 4];
+    mutable bad_buckets: [u32; 6];
+    let bad_hview: |hs|::HandleSetView = |hs|::hset_view_init(@bad_items[..], @mutable bad_buckets[..]);
+    require_true(bad_hview.item_cap == 0u64);
+
+    mutable h_small_items: [|h|::Handle; 24];
+    mutable h_small_buckets: [u32; 64];
+    mutable h_big_items: [|h|::Handle; 320];
+    mutable h_big_buckets: [u32; 1024];
+    mutable hview: |hs|::HandleSetView = |hs|::hset_view_init(@h_small_items[..], @mutable h_small_buckets[..]);
+    require_true(hview.item_cap == 24u64 && hview.bucket_cap == 64u64);
+    insert_handle_range(@mutable hview, @mutable h_small_items[..], @mutable h_small_buckets[..], 1u64, 25u64);
+    require_true(hview.len == 24u64 && hview.spilled);
+    let overflow_h: |hs|::HandleInsertResult = |hs|::hset_view_insert(
+        @mutable hview,
+        @mutable h_small_items[..],
+        @mutable h_small_buckets[..],
+        |h|::handle_from_parts(25u32, 1u32)
+    );
+    require_true(!overflow_h.ok);
+    require_true(|hs|::hset_view_grow(@mutable hview, @h_small_items[..], @mutable h_big_items[..], @mutable h_big_buckets[..]));
+    insert_handle_range(@mutable hview, @mutable h_big_items[..], @mutable h_big_buckets[..], 25u64, 301u64);
+    require_true(hview.len == 300u64);
+    require_true(|hs|::hset_view_contains(@hview, @h_big_items[..], @h_big_buckets[..], |h|::handle_from_parts(1u32, 1u32)));
+    require_true(|hs|::hset_view_contains(@hview, @h_big_items[..], @h_big_buckets[..], |h|::handle_from_parts(300u32, 1u32)));
+    require_true(!|hs|::hset_view_contains(@hview, @h_big_items[..], @h_big_buckets[..], |h|::handle_from_parts(301u32, 1u32)));
+    let dup_h: |hs|::HandleInsertResult = |hs|::hset_view_insert(
+        @mutable hview,
+        @mutable h_big_items[..],
+        @mutable h_big_buckets[..],
+        |h|::handle_from_parts(275u32, 1u32)
+    );
+    require_true(dup_h.ok && !dup_h.inserted && hview.len == 300u64);
+
+    // 3. IdSetView: grow past old 1024-bit dense cap and iterate with next_from.
+    mutable id_small_words: [u64; 16];
+    mutable id_big_words: [u64; 40];
+    mutable idview: |idt|::IdSetView = |idt|::idset_view_init(@mutable id_small_words[..]);
+    require_true(|idt|::idset_view_insert(@mutable idview, @mutable id_small_words[..], 5u64));
+    require_true(!|idt|::idset_view_insert(@mutable idview, @mutable id_small_words[..], 2000u64));
+    require_true(|idt|::idset_view_grow(@mutable idview, @id_small_words[..], @mutable id_big_words[..]));
+    require_true(|idt|::idset_view_insert(@mutable idview, @mutable id_big_words[..], 1025u64));
+    require_true(|idt|::idset_view_insert(@mutable idview, @mutable id_big_words[..], 2000u64));
+    require_true(|idt|::idset_view_insert(@mutable idview, @mutable id_big_words[..], 2559u64));
+    require_true(idview.count == 4u64);
+    require_true(|idt|::idset_view_contains(@idview, @id_big_words[..], 2559u64));
+    let n0: |idt|::OptU64 = |idt|::idset_view_next_from(@idview, @id_big_words[..], 0u64);
+    let n1: |idt|::OptU64 = |idt|::idset_view_next_from(@idview, @id_big_words[..], 6u64);
+    let n2: |idt|::OptU64 = |idt|::idset_view_next_from(@idview, @id_big_words[..], 1026u64);
+    let n3: |idt|::OptU64 = |idt|::idset_view_next_from(@idview, @id_big_words[..], 2001u64);
+    require_true(n0.some && n0.value == 5u64 && n1.some && n1.value == 1025u64);
+    require_true(n2.some && n2.value == 2000u64 && n3.some && n3.value == 2559u64);
+    require_true(|idt|::idset_view_remove(@mutable idview, @mutable id_big_words[..], 1025u64));
+    require_true(!|idt|::idset_view_contains(@idview, @id_big_words[..], 1025u64) && idview.count == 3u64);
+
+    // 4. SlotArenaView: free/reuse generation bump + grow past old 256-slot cap (270 slots).
+    mutable s_small_gens: [u32; 8];
+    mutable s_small_occ: [bool; 8];
+    mutable s_small_free: [u32; 8];
+    mutable s_big_gens: [u32; 280];
+    mutable s_big_occ: [bool; 280];
+    mutable s_big_free: [u32; 280];
+    mutable sview: |sa|::SlotArenaView = |sa|::slot_arena_view_init(@mutable s_small_gens[..], @mutable s_small_occ[..], @mutable s_small_free[..]);
+    let s1: |h|::OptHandle = |sa|::slot_arena_view_alloc(@mutable sview, @mutable s_small_gens[..], @mutable s_small_occ[..], @mutable s_small_free[..]);
+    let s2: |h|::OptHandle = |sa|::slot_arena_view_alloc(@mutable sview, @mutable s_small_gens[..], @mutable s_small_occ[..], @mutable s_small_free[..]);
+    require_true(s1.some && s2.some && |sa|::slot_arena_view_free(
+        @mutable sview,
+        @mutable s_small_gens[..],
+        @mutable s_small_occ[..],
+        @mutable s_small_free[..],
+        s1.handle
+    ));
+    require_true(!|sa|::slot_arena_view_resolve(@sview, @s_small_gens[..], @s_small_occ[..], s1.handle).valid);
+    let s1_reused: |h|::OptHandle = |sa|::slot_arena_view_alloc(@mutable sview, @mutable s_small_gens[..], @mutable s_small_occ[..], @mutable s_small_free[..]);
+    require_true(s1_reused.some && s1_reused.handle.arena_index == s1.handle.arena_index && s1_reused.handle.generation == 2u32);
+    require_true(|sa|::slot_arena_view_grow(
+        @mutable sview,
+        @s_small_gens[..],
+        @s_small_occ[..],
+        @s_small_free[..],
+        @mutable s_big_gens[..],
+        @mutable s_big_occ[..],
+        @mutable s_big_free[..]
+    ));
+    alloc_slot_count(@mutable sview, @mutable s_big_gens[..], @mutable s_big_occ[..], @mutable s_big_free[..], 268u64);
+    require_true(sview.len == 270u64 && sview.active_count == 270u64);
+    require_true(|sa|::slot_arena_view_resolve(@sview, @s_big_gens[..], @s_big_occ[..], s1_reused.handle).valid);
+    require_true(!|sa|::slot_arena_view_resolve(@sview, @s_big_gens[..], @s_big_occ[..], s1.handle).valid);
+
+    // 5. NormalizedIdentitySetView: grow past old 64-item cap (70 IDs) + union merge.
+    mutable n_small: [u64; 8];
+    mutable n_big: [u64; 80];
+    mutable n_right: [u64; 4];
+    mutable n_merged: [u64; 80];
+    mutable n_tiny_out: [u64; 4];
+    mutable nview: |ns|::NormalizedIdentitySetView = |ns|::norm_set_view_init(@n_small[..]);
+    insert_norm_range(@mutable nview, @mutable n_small[..], 0u64, 8u64);
+    require_true(!|ns|::norm_set_view_insert(@mutable nview, @mutable n_small[..], 99u64));
+    require_true(|ns|::norm_set_view_grow(@mutable nview, @n_small[..], @mutable n_big[..]));
+    insert_norm_range(@mutable nview, @mutable n_big[..], 8u64, 70u64);
+    require_true(nview.len == 70u64);
+    require_true(|ns|::norm_set_view_contains_id(@nview, @n_big[..], 69u64));
+    require_true(!|ns|::norm_set_view_contains_id(@nview, @n_big[..], 70u64));
+
+    mutable rview: |ns|::NormalizedIdentitySetView = |ns|::norm_set_view_init(@n_right[..]);
+    require_true(|ns|::norm_set_view_insert(@mutable rview, @mutable n_right[..], 100u64));
+    require_true(|ns|::norm_set_view_insert(@mutable rview, @mutable n_right[..], 5u64));
+    let merged: |ns|::NormSetViewMergeResult = |ns|::norm_set_view_union_into(@nview, @n_big[..], @rview, @n_right[..], @mutable n_merged[..]);
+    require_true(merged.ok && merged.view.len == 71u64 && n_merged[70u64] == 100u64);
+    let merged_fail: |ns|::NormSetViewMergeResult = |ns|::norm_set_view_union_into(@nview, @n_big[..], @rview, @n_right[..], @mutable n_tiny_out[..]);
+    require_true(!merged_fail.ok);
+
+    // Silence unused bufs warning by touching one scratch field.
+    require_true(bufs.arena.len <= |sa|::ARENA_MAX_SLOTS);
+
+    machine insert_handle_range(
+        view: @mutable |hs|::HandleSetView,
+        items: @mutable [|h|::Handle],
+        buckets: @mutable [u32],
+        current: u64,
+        end_exclusive: u64
+    )
+        requires current <= end_exclusive && end_exclusive <= 1000u64
+        terminates by end_exclusive - current
+        crashes? Trap
+    {
+        transition current < end_exclusive {
+            true -> {
+                let res: |hs|::HandleInsertResult = |hs|::hset_view_insert(view, items, buckets, |h|::handle_from_parts(current as u32, 1u32));
+                require_true(res.ok && res.inserted);
+                insert_handle_range(view, items, buckets, current + 1u64, end_exclusive)
+            },
+            _ -> {}
+        }
+    }
+
+    machine alloc_slot_count(
+        view: @mutable |sa|::SlotArenaView,
+        gens: @mutable [u32],
+        occ: @mutable [bool],
+        free_indices: @mutable [u32],
+        remaining: u64
+    )
+        terminates by remaining
+        crashes? Trap
+    {
+        transition remaining > 0u64 {
+            true -> {
+                let allocated: |h|::OptHandle = |sa|::slot_arena_view_alloc(view, gens, occ, free_indices);
+                require_true(allocated.some);
+                alloc_slot_count(view, gens, occ, free_indices, remaining - 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine insert_norm_range(
+        view: @mutable |ns|::NormalizedIdentitySetView,
+        items: @mutable [u64],
+        current: u64,
+        end_exclusive: u64
+    )
+        requires current <= end_exclusive
+        terminates by end_exclusive - current
+        crashes? Trap
+    {
+        transition current < end_exclusive {
+            true -> {
+                require_true(|ns|::norm_set_view_insert(view, items, current));
+                insert_norm_range(view, items, current + 1u64, end_exclusive)
+            },
+            _ -> {}
+        }
+    }
+}

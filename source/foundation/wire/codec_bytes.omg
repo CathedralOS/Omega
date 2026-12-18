@@ -28,6 +28,12 @@ public data OptU128 [copy] {
     hi: u64;
 }
 
+public data OptI128 [copy] {
+    some: bool;
+    lo: u64;
+    hi: i64;
+}
+
 public machine u16_from_le_bytes(
     b0: u8,
     b1: u8
@@ -284,6 +290,19 @@ public machine write_u128(
     }
 }
 
+public machine write_i128(
+    out: @mutable [u8],
+    pos: u64,
+    lo: u64,
+    hi: i64
+) -> WriteResult {
+    let hi_bits: u64 = match hi >= 0i64 {
+        true -> hi as u64,
+        _ -> ((hi + 9223372036854775807i64 + 1i64) as u64) + 9223372036854775808u64
+    };
+    write_u128(out, pos, lo, hi_bits)
+}
+
 public machine patch_bytes(
     bytes: @mutable [u8],
     offset: u64,
@@ -391,6 +410,17 @@ public machine u128_at(
                 )
             },
         _ -> OptU128 { some: false, lo: 0u64, hi: 0u64 }
+    }
+}
+
+public machine i128_at(
+    bytes: @[u8],
+    offset: u64
+) -> OptI128 {
+    let raw: OptU128 = u128_at(bytes, offset);
+    match raw.some {
+        true -> OptI128 { some: true, lo: raw.lo, hi: i64_from_u64_bits(raw.hi) },
+        _ -> OptI128 { some: false, lo: 0u64, hi: 0i64 }
     }
 }
 

@@ -135,6 +135,13 @@ public machine fnv1a_string_framed(
     fnv1a_bytes_framed(hasher, value);
 }
 
+public machine fnv1a_usize(
+    hasher: @mutable Fnv1a,
+    value: u64
+) {
+    fnv1a_u64(hasher, value);
+}
+
 public machine fnv1a_finish(
     hasher: Fnv1a
 ) -> u64 {

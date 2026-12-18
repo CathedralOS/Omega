@@ -34,11 +34,47 @@ public machine index_hasher_add(
     IndexHasher { state: mixed }
 }
 
+public machine index_hasher_write_u8(
+    hasher: IndexHasher,
+    value: u8
+) -> IndexHasher {
+    index_hasher_add(hasher, value as u64)
+}
+
+public machine index_hasher_write_u16(
+    hasher: IndexHasher,
+    value: u16
+) -> IndexHasher {
+    index_hasher_add(hasher, value as u64)
+}
+
 public machine index_hasher_write_u32(
     h: IndexHasher,
     value: u32
 ) -> IndexHasher {
     index_hasher_add(h, value as u64)
+}
+
+public machine index_hasher_write_u64(
+    hasher: IndexHasher,
+    value: u64
+) -> IndexHasher {
+    index_hasher_add(hasher, value)
+}
+
+public machine index_hasher_write_u128(
+    hasher: IndexHasher,
+    low_word: u64,
+    high_word: u64
+) -> IndexHasher {
+    index_hasher_add(index_hasher_add(hasher, low_word), high_word)
+}
+
+public machine index_hasher_write_usize(
+    hasher: IndexHasher,
+    value: u64
+) -> IndexHasher {
+    index_hasher_add(hasher, value)
 }
 
 public machine index_hasher_write_bytes(
@@ -85,8 +121,7 @@ public machine index_hasher_write_bytes(
                 tail[tail_index] = bytes[byte_position];
                 copy_tail(bytes, byte_position + 1u64, tail, tail_index + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }

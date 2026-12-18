@@ -840,3 +840,247 @@ public machine idset_next_from(
         }
     }
 }
+
+// Unbounded slice-backed dynamic bitset over caller-supplied `words: @mutable [u64]`,
+// lifting the fixed 1024-bit / 64-overflow cap of inline `IdSet`.
+public data IdSetView [copy] {
+    word_count: u64;
+    count: u64;
+}
+
+public machine idset_view_init(
+    words: @mutable [u64]
+) -> IdSetView {
+    zero_words(words, 0u64);
+    IdSetView { word_count: words.length, count: 0u64 }
+
+    machine zero_words(
+        words: @mutable [u64],
+        word_index: u64
+    )
+        requires word_index <= words.length
+        terminates by words.length - word_index
+    {
+        transition word_index < words.length {
+            true -> {
+                words[word_index] = 0u64;
+                zero_words(words, word_index + 1u64)
+            },
+            _ -> {}
+        }
+    }
+}
+
+public machine idset_view_clear(
+    view: @mutable IdSetView,
+    words: @mutable [u64]
+) {
+    let limit: u64 = match view.word_count <= words.length {
+        true -> view.word_count,
+        _ -> words.length
+    };
+    zero_words(words, 0u64, limit);
+    view.count = 0u64;
+
+    machine zero_words(
+        words: @mutable [u64],
+        word_index: u64,
+        limit: u64
+    )
+        requires word_index <= limit && limit <= words.length
+        terminates by limit - word_index
+    {
+        transition word_index < limit {
+            true -> {
+                words[word_index] = 0u64;
+                zero_words(words, word_index + 1u64, limit)
+            },
+            _ -> {}
+        }
+    }
+}
+
+public machine idset_view_contains(
+    view: @IdSetView,
+    words: @[u64],
+    id: u64
+) -> bool {
+    let word_index: u64 = id >> 6u64;
+    let bit_mask: u64 = 1u64 << (id & 63u64);
+    transition word_index < view.word_count && word_index < words.length {
+        true -> (words[word_index] & bit_mask) != 0u64,
+        _ -> false
+    }
+}
+
+// Inserts `id` into the slice-backed bitset. Returns `false` if `id >> 6`
+// exceeds the backing `words` slice (caller should call `idset_view_grow`).
+public machine idset_view_insert(
+    view: @mutable IdSetView,
+    words: @mutable [u64],
+    id: u64
+) -> bool {
+    let word_index: u64 = id >> 6u64;
+    let bit_mask: u64 = 1u64 << (id & 63u64);
+    transition word_index < view.word_count && word_index < words.length {
+        false -> false,
+        true -> {
+            let previous: u64 = words[word_index];
+            match (previous & bit_mask) == 0u64 {
+                true -> {
+                    words[word_index] = previous | bit_mask;
+                    match view.count < 18446744073709551615u64 {
+                        true -> {
+                            view.count = view.count + 1u64;
+                        },
+                        _ -> {}
+                    };
+                    true
+                },
+                _ -> true
+            }
+        }
+    }
+}
+
+public machine idset_view_remove(
+    view: @mutable IdSetView,
+    words: @mutable [u64],
+    id: u64
+) -> bool {
+    let word_index: u64 = id >> 6u64;
+    let bit_mask: u64 = 1u64 << (id & 63u64);
+    transition word_index < view.word_count && word_index < words.length {
+        false -> false,
+        true -> {
+            let previous: u64 = words[word_index];
+            match (previous & bit_mask) != 0u64 {
+                true -> {
+                    words[word_index] = previous ^ bit_mask;
+                    match view.count > 0u64 {
+                        true -> {
+                            view.count = view.count - 1u64;
+                        },
+                        _ -> {}
+                    };
+                    true
+                },
+                _ -> false
+            }
+        }
+    }
+}
+
+// Migrates bitset words into a larger caller-supplied `new_words` slice and
+// zeroes the newly added tail words.
+public machine idset_view_grow(
+    view: @mutable IdSetView,
+    old_words: @[u64],
+    new_words: @mutable [u64]
+) -> bool {
+    transition view.word_count <= old_words.length && view.word_count <= new_words.length {
+        false -> false,
+        true -> {
+            copy_words(old_words, new_words, 0u64, view.word_count);
+            zero_tail(new_words, view.word_count);
+            view.word_count = new_words.length;
+            true
+        }
+    }
+
+    machine copy_words(
+        src: @[u64],
+        dst: @mutable [u64],
+        word_index: u64,
+        word_count: u64
+    )
+        requires word_index <= word_count && word_count <= src.length && word_count <= dst.length
+        terminates by word_count - word_index
+    {
+        transition word_index < word_count {
+            true -> {
+                dst[word_index] = src[word_index];
+                copy_words(src, dst, word_index + 1u64, word_count)
+            },
+            _ -> {}
+        }
+    }
+
+    machine zero_tail(
+        dst: @mutable [u64],
+        word_index: u64
+    )
+        requires word_index <= dst.length
+        terminates by dst.length - word_index
+    {
+        transition word_index < dst.length {
+            true -> {
+                dst[word_index] = 0u64;
+                zero_tail(dst, word_index + 1u64)
+            },
+            _ -> {}
+        }
+    }
+}
+
+public machine idset_view_next_from(
+    view: @IdSetView,
+    words: @[u64],
+    start_id: u64
+) -> OptU64 {
+    let limit: u64 = match view.word_count <= words.length {
+        true -> view.word_count,
+        _ -> words.length
+    };
+    let start_word: u64 = start_id >> 6u64;
+    let start_bit: u64 = start_id & 63u64;
+    transition start_word < limit && limit <= words.length {
+        false -> OptU64 { some: false, value: 0u64 },
+        true -> {
+            let shifted: u64 = words[start_word] >> start_bit;
+            match shifted != 0u64 {
+                true -> {
+                    let tz: u64 = ctz_nonzero_u64(shifted);
+                    match tz <= 18446744073709551615u64 - start_id {
+                        true -> OptU64 { some: true, value: start_id + tz },
+                        _ -> OptU64 { some: false, value: 0u64 }
+                    }
+                },
+                _ -> {
+                    let next_word: u64 = start_word + 1u64;
+                    transition next_word <= limit {
+                        true -> scan_words(words, next_word, limit),
+                        _ -> OptU64 { some: false, value: 0u64 }
+                    }
+                }
+            }
+        }
+    }
+
+    machine scan_words(
+        words: @[u64],
+        word_index: u64,
+        limit: u64
+    ) -> OptU64
+        requires word_index <= limit && limit <= words.length
+        terminates by limit - word_index
+    {
+        transition word_index < limit {
+            true -> {
+                let word_value: u64 = words[word_index];
+                match word_value != 0u64 {
+                    true ->
+                        match word_index <= 288230376151711743u64 {
+                            true -> OptU64 {
+                                    some: true,
+                                    value: (word_index << 6u64) | ctz_nonzero_u64(word_value)
+                                },
+                            _ -> OptU64 { some: false, value: 0u64 }
+                        },
+                    _ -> scan_words(words, word_index + 1u64, limit)
+                }
+            },
+            _ -> OptU64 { some: false, value: 0u64 }
+        }
+    }
+}
