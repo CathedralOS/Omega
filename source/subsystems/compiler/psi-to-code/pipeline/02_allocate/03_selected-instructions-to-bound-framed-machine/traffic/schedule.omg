@@ -23,7 +23,7 @@ public data MinimumTrafficResult [copy] {
     optimum: TrafficCount;
 }
 
-data StateEntry [copy] {
+public data StateEntry [copy] {
     valid: bool;
     stores: u64;
     reloads: u64;
@@ -75,41 +75,37 @@ machine empty_entry(
     StateEntry { valid: false, stores: 0u64, reloads: 0u64 }
 }
 
-// 1:1 port of `schedule::minimum`.
-public machine minimum_spill_traffic(
+// Unbounded caller-scratch version of `schedule::minimum`, lifting the
+// 256-request / 513-state caps to arbitrary caller-owned slices.
+public machine minimum_spill_traffic_with_scratch(
     requests: @[SpillRequest],
-    request_count: u64
+    request_count: u64,
+    slots: @mutable [u32],
+    dp_a: @mutable [StateEntry],
+    dp_b: @mutable [StateEntry]
 ) -> MinimumTrafficResult
     requires request_count <= requests.length
 {
     let unsupported: MinimumTrafficResult = MinimumTrafficResult { supported: false, optimum: zero_traffic() };
-    match request_count > MAX_SCHEDULE_REQUESTS {
-        true -> unsupported,
+    match request_count == 0u64 {
+        true -> MinimumTrafficResult { supported: true, optimum: zero_traffic() },
         false ->
-            match request_count == 0u64 {
-                true -> MinimumTrafficResult { supported: true, optimum: zero_traffic() },
+            match request_count > 524280u64 || request_count > slots.length {
+                true -> unsupported,
                 false -> {
-                    mutable slots: [u32; 256];
-                    let slot_count: u64 = collect_unique_slots(requests, request_count, 0u64, 0u64, @mutable slots[..]);
+                    let slot_count: u64 = collect_unique_slots(requests, request_count, 0u64, 0u64, slots);
                     let state_count: u64 = 1u64 + 2u64 * slot_count;
-                    mutable dp_a: [StateEntry; 513];
-                    mutable dp_b: [StateEntry; 513];
-                    clear_states(@mutable dp_a[..], state_count, 0u64);
-                    dp_a[0u64] = StateEntry { valid: true, stores: 0u64, reloads: 0u64 };
-                    let a_is_current: bool = run_requests(
-                        requests,
-                        request_count,
-                        @slots[..],
-                        slot_count,
-                        state_count,
-                        0u64,
-                        true,
-                        @mutable dp_a[..],
-                        @mutable dp_b[..]
-                    );
-                    match a_is_current {
-                        true -> pick_final_minimum(@dp_a[..], state_count, 0u64, false, 0u64, 0u64),
-                        false -> pick_final_minimum(@dp_b[..], state_count, 0u64, false, 0u64, 0u64)
+                    match state_count > dp_a.length || state_count > dp_b.length {
+                        true -> unsupported,
+                        false -> {
+                            clear_states(dp_a, state_count, 0u64);
+                            dp_a[0u64] = StateEntry { valid: true, stores: 0u64, reloads: 0u64 };
+                            let a_is_current: bool = run_requests(requests, request_count, @slots[..], slot_count, state_count, 0u64, true, dp_a, dp_b);
+                            match a_is_current {
+                                true -> pick_final_minimum(@dp_a[..], state_count, 0u64, false, 0u64, 0u64),
+                                false -> pick_final_minimum(@dp_b[..], state_count, 0u64, false, 0u64, 0u64)
+                            }
+                        }
                     }
                 }
             }
@@ -142,12 +138,8 @@ public machine minimum_spill_traffic(
         slot_count: u64,
         slots: @mutable [u32]
     ) -> u64
-        requires request_count <= MAX_SCHEDULE_REQUESTS
-            && request_count <= requests.length
-            && slots.length >= MAX_SCHEDULE_REQUESTS
-            && idx <= request_count
-            && slot_count <= idx
-        ensures result <= MAX_SCHEDULE_REQUESTS
+        requires request_count <= requests.length && request_count <= slots.length && idx <= request_count && slot_count <= idx
+        ensures result <= request_count
         terminates by request_count - idx
     {
         transition idx < request_count {
@@ -216,10 +208,9 @@ public machine minimum_spill_traffic(
         writes: bool,
         state: u64
     )
-        requires state_count <= MAX_SCHEDULE_STATES
-            && state_count <= cur_table.length
+        requires state_count <= cur_table.length
             && state_count <= next_table.length
-            && clean_state < MAX_SCHEDULE_STATES
+            && clean_state < 18446744073709551615u64
             && clean_state + 1u64 < state_count
             && state <= state_count
         terminates by state_count - state
@@ -285,14 +276,12 @@ public machine minimum_spill_traffic(
         dp_a: @mutable [StateEntry],
         dp_b: @mutable [StateEntry]
     ) -> bool
-        requires request_count <= MAX_SCHEDULE_REQUESTS
-            && request_count <= requests.length
-            && slot_count <= MAX_SCHEDULE_REQUESTS
+        requires request_count <= requests.length
+            && slot_count <= 524280u64
             && slot_count <= slots.length
             && state_count == 1u64 + 2u64 * slot_count
-            && state_count <= MAX_SCHEDULE_STATES
-            && dp_a.length >= MAX_SCHEDULE_STATES
-            && dp_b.length >= MAX_SCHEDULE_STATES
+            && state_count <= dp_a.length
+            && state_count <= dp_b.length
             && req_idx <= request_count
         terminates by request_count - req_idx
     {
@@ -305,7 +294,7 @@ public machine minimum_spill_traffic(
                     false -> a_is_current,
                     true -> {
                         let clean_state: u64 = 1u64 + 2u64 * slot_pos;
-                        match clean_state < MAX_SCHEDULE_STATES && clean_state + 1u64 < state_count {
+                        match clean_state + 1u64 < state_count {
                             false -> a_is_current,
                             true ->
                                 match a_is_current {
@@ -362,6 +351,24 @@ public machine minimum_spill_traffic(
                     }
                 }
             }
+        }
+    }
+}
+
+// 1:1 port of `schedule::minimum`.
+public machine minimum_spill_traffic(
+    requests: @[SpillRequest],
+    request_count: u64
+) -> MinimumTrafficResult
+    requires request_count <= requests.length
+{
+    match request_count > MAX_SCHEDULE_REQUESTS {
+        true -> MinimumTrafficResult { supported: false, optimum: zero_traffic() },
+        false -> {
+            mutable slots: [u32; 256];
+            mutable dp_a: [StateEntry; 513];
+            mutable dp_b: [StateEntry; 513];
+            minimum_spill_traffic_with_scratch(requests, request_count, @mutable slots[..], @mutable dp_a[..], @mutable dp_b[..])
         }
     }
 }

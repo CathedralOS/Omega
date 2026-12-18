@@ -1162,3 +1162,96 @@ public machine test_select_hoisted_float_constants_beyond_32()
     let zero_count: u64 = |fch|::select_hoisted_float_constants_with_scratch(@candidates[..], 0u64, @mutable visited[..], @mutable actions[..]);
     require_true(zero_count == 0u64);
 }
+
+machine fill_264_loop_blocks(
+    blocks: @mutable [|vdl|::BlockEdges],
+    succ_pool: @mutable [u64],
+    in_loop: @mutable [bool],
+    loop_blocks: @mutable [|fch|::LoopBlockLivenessInfo],
+    i: u64
+)
+    requires
+    blocks.length == 264u64 && succ_pool.length == 264u64 && in_loop.length == 264u64 && loop_blocks.length == 264u64 && i <= 264u64
+    terminates by 264u64 - i
+{
+    transition i < 264u64 {
+        false -> {},
+        true -> {
+            let next_blk: u64 = match i + 1u64 < 264u64 {
+                true -> i + 1u64,
+                false -> 0u64
+            };
+            blocks[i] = |vdl|::BlockEdges {
+                succ_start: i,
+                succ_count: 1u64,
+                pred_start: 0u64,
+                pred_count: 0u64
+            };
+            succ_pool[i] = next_blk;
+            in_loop[i] = true;
+            let use_mask: u64 = match i == 263u64 {
+                true -> 2u64,
+                false -> 0u64
+            };
+            let inst_cnt: u32 = match i == 0u64 {
+                true -> 1u32,
+                false -> 0u32
+            };
+            loop_blocks[i] = |fch|::LoopBlockLivenessInfo {
+                block_index: i,
+                block_param_mask: 0u64,
+                block_use_mask: use_mask,
+                block_def_mask: 0u64,
+                edge_arg_mask: 0u64,
+                term_use_mask: 0u64,
+                inst_start: 0u32,
+                inst_count: inst_cnt
+            };
+            fill_264_loop_blocks(blocks, succ_pool, in_loop, loop_blocks, i + 1u64)
+        }
+    }
+}
+
+public machine test_compute_loop_fp_liveness_beyond_256()
+    satisfies ViewDescriptorLoadsTests::run
+    crashes? Trap
+{
+    // 264-block loop cycle (exceeding old 256-block cap): B263 uses FP reg 1 (bit 1),
+    // which must propagate backward through all 263 predecessors across the call in B0.
+    mutable blocks: [|vdl|::BlockEdges; 264];
+    mutable succ_pool: [u64; 264];
+    mutable in_loop: [bool; 264];
+    mutable loop_blocks: [|fch|::LoopBlockLivenessInfo; 264];
+    fill_264_loop_blocks(@mutable blocks[..], @mutable succ_pool[..], @mutable in_loop[..], @mutable loop_blocks[..], 0u64);
+    let fp_insts: [|fch|::LoopFpInst; 1] = [|fch|::LoopFpInst { is_machine_call: true, def_mask: 0u64, use_mask: 0u64 }];
+    mutable param_mask_by_block: [u64; 264];
+    mutable live_in: [u64; 264];
+    mutable live_out: [u64; 264];
+
+    let peaks: |fch|::PeakFpLiveness = |fch|::compute_loop_fp_liveness_and_peaks_with_scratch(
+        @blocks[..],
+        @succ_pool[..],
+        @in_loop[..],
+        @loop_blocks[..],
+        @fp_insts[..],
+        @mutable param_mask_by_block[..],
+        @mutable live_in[..],
+        @mutable live_out[..]
+    );
+    require_true(live_in[0u64] == 2u64 && live_out[0u64] == 2u64);
+    require_true(peaks.peak_live_across_call == 1u64 && peaks.peak_live_fp == 1u64);
+
+    // Negative twin: marking bit 1 as a block parameter of B1 blocks propagation into B0.
+    loop_blocks[1u64].block_param_mask = 2u64;
+    let masked: |fch|::PeakFpLiveness = |fch|::compute_loop_fp_liveness_and_peaks_with_scratch(
+        @blocks[..],
+        @succ_pool[..],
+        @in_loop[..],
+        @loop_blocks[..],
+        @fp_insts[..],
+        @mutable param_mask_by_block[..],
+        @mutable live_in[..],
+        @mutable live_out[..]
+    );
+    require_true(live_out[0u64] == 0u64 && masked.peak_live_across_call == 0u64);
+}

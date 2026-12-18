@@ -239,12 +239,12 @@ public machine slp_encodable_offset(
     byte_offset <= 255u32 || ((byte_offset % 16u32 == 0u32) && (byte_offset / 16u32 <= 4095u32))
 }
 
-data MatchPair [copy] {
+public data MatchPair [copy] {
     pattern_node: u64;
     candidate_node: u64;
 }
 
-data CommutativeCheckpoint [copy] {
+public data CommutativeCheckpoint [copy] {
     saved_worklist_len: u64;
     swap_a_pat: u64;
     swap_a_cand: u64;
@@ -253,18 +253,20 @@ data CommutativeCheckpoint [copy] {
 }
 
 // Mirrors `Tree::matches_lane` with commutative operand orientation checked down to leaves,
-// using an explicit worklist and backtracking checkpoint stack (pure tail recursion).
-public machine slp_trees_match_lane(
+// using caller-supplied worklist and backtracking checkpoint slices (pure tail recursion).
+public machine slp_trees_match_lane_with_scratch(
     pool: @[SlpTreeNode],
     pattern_root: u64,
     candidate_root: u64,
     displacement: u32,
-    step_budget: u64
-) -> bool {
-    mutable worklist: [MatchPair; 64];
-    mutable checkpoints: [CommutativeCheckpoint; 32];
+    step_budget: u64,
+    worklist: @mutable [MatchPair],
+    checkpoints: @mutable [CommutativeCheckpoint]
+) -> bool
+    requires worklist.length >= 1u64
+{
     worklist[0u64] = MatchPair { pattern_node: pattern_root, candidate_node: candidate_root };
-    run_match(pool, displacement, @mutable worklist[..], 1u64, @mutable checkpoints[..], 0u64, false, step_budget)
+    run_match(pool, displacement, worklist, 1u64, checkpoints, 0u64, false, step_budget)
 
     machine run_match(
         pool: @[SlpTreeNode],
@@ -387,6 +389,18 @@ public machine slp_trees_match_lane(
     }
 }
 
+public machine slp_trees_match_lane(
+    pool: @[SlpTreeNode],
+    pattern_root: u64,
+    candidate_root: u64,
+    displacement: u32,
+    step_budget: u64
+) -> bool {
+    mutable worklist: [MatchPair; 64];
+    mutable checkpoints: [CommutativeCheckpoint; 32];
+    slp_trees_match_lane_with_scratch(pool, pattern_root, candidate_root, displacement, step_budget, @mutable worklist[..], @mutable checkpoints[..])
+}
+
 machine find_defining_row_before(
     rows: @[SlpInstructionRow],
     before: u64,
@@ -413,7 +427,7 @@ const FRAME_WAIT_BRIDGE: u8 = 1u8;
 const FRAME_WAIT_LEFT: u8 = 2u8;
 const FRAME_WAIT_RIGHT: u8 = 3u8;
 
-data TraceFrame [copy] {
+public data TraceFrame [copy] {
     stage: u8;
     value_register: u32;
     before: u64;
@@ -426,7 +440,7 @@ data TraceFrame [copy] {
     left_root: u64;
 }
 
-machine trace_lane_tree(
+public machine trace_lane_tree_with_scratch(
     window_rows: @[SlpInstructionRow],
     occurrences: @[u32],
     store_base: u32,
@@ -440,14 +454,16 @@ machine trace_lane_tree(
     tree_pool: @mutable [SlpTreeNode],
     initial_node_count: u64,
     packs: @mutable [SlpPackStep],
-    initial_pack_count: u64
+    initial_pack_count: u64,
+    frames: @mutable [TraceFrame],
+    step_budget: u64
 ) -> SlpTraceResult
     requires initial_before <= window_rows.length
     requires window_rows.length <= used.length
     requires initial_node_count <= tree_pool.length
     requires initial_pack_count <= packs.length
+    requires frames.length >= 1u64
 {
-    mutable frames: [TraceFrame; 16];
     frames[0u64] = TraceFrame {
         stage: FRAME_ENTER,
         value_register: root_value_register,
@@ -473,11 +489,11 @@ machine trace_lane_tree(
         initial_node_count,
         packs,
         initial_pack_count,
-        @mutable frames[..],
+        frames,
         1u64,
         false,
         0u64,
-        512u64
+        step_budget
     )
 
     machine run_trace(
@@ -944,6 +960,48 @@ machine trace_lane_tree(
             }
         }
     }
+}
+
+machine trace_lane_tree(
+    window_rows: @[SlpInstructionRow],
+    occurrences: @[u32],
+    store_base: u32,
+    store_place: u32,
+    store_offset: u32,
+    lane_width: u32,
+    root_value_register: u32,
+    initial_before: u64,
+    emit_packs: bool,
+    used: @mutable [bool],
+    tree_pool: @mutable [SlpTreeNode],
+    initial_node_count: u64,
+    packs: @mutable [SlpPackStep],
+    initial_pack_count: u64
+) -> SlpTraceResult
+    requires initial_before <= window_rows.length
+    requires window_rows.length <= used.length
+    requires initial_node_count <= tree_pool.length
+    requires initial_pack_count <= packs.length
+{
+    mutable frames: [TraceFrame; 16];
+    trace_lane_tree_with_scratch(
+        window_rows,
+        occurrences,
+        store_base,
+        store_place,
+        store_offset,
+        lane_width,
+        root_value_register,
+        initial_before,
+        emit_packs,
+        used,
+        tree_pool,
+        initial_node_count,
+        packs,
+        initial_pack_count,
+        @mutable frames[..],
+        512u64
+    )
 }
 
 machine verify_store_run(

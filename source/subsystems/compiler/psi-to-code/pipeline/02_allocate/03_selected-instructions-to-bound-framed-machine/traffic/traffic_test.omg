@@ -428,3 +428,84 @@ public machine test_traffic_entrypoints_wiring()
     let counts: |tr|::RecoveryRewriteCounts = |ep|::traffic_count_recovery_rewrites(@transforms[..], 0u64);
     require_ok(counts.spills == 1u64 && counts.splits == 1u64);
 }
+
+machine fill_280_spill_rows(
+    rows: @mutable [|sc|::TrafficInstructionRow],
+    reqs: @mutable [|sch|::SpillRequest],
+    i: u64
+)
+    requires rows.length == 280u64 && reqs.length == 280u64 && i <= 280u64
+    terminates by 280u64 - i
+{
+    transition i < 280u64 {
+        false -> {},
+        true -> {
+            let is_store: bool = (i % 2u64) == 0u64;
+            rows[i] = |sc|::TrafficInstructionRow {
+                kind: match is_store {
+                    true -> |sc|::INST_STORE64,
+                    false -> |sc|::INST_LOAD64_FRAME
+                },
+                is_spill_slot: true,
+                slot_register: 0u32,
+                byte_offset: 0u32,
+                direct_access_bytes: 8u64,
+                direct_access_writes: is_store,
+                first_def_vreg: |sc|::NO_VREG,
+                first_use_vreg: |sc|::NO_VREG
+            };
+            reqs[i] = |sch|::SpillRequest { slot: 0u32, writes: is_store };
+            fill_280_spill_rows(rows, reqs, i + 1u64)
+        }
+    }
+}
+
+public machine test_spill_traffic_and_schedule_beyond_256()
+    satisfies AllocationTrafficTests::run
+    crashes? Trap
+{
+    // 280 alternating store/load requests to slot 0 (exceeding old 256-request cap).
+    mutable rows: [|sc|::TrafficInstructionRow; 280];
+    mutable reqs: [|sch|::SpillRequest; 280];
+    fill_280_spill_rows(@mutable rows[..], @mutable reqs[..], 0u64);
+    mutable window_reqs: [|sch|::SpillRequest; 280];
+    mutable slots: [u32; 280];
+    mutable dp_a: [|sch|::StateEntry; 561];
+    mutable dp_b: [|sch|::StateEntry; 561];
+
+    // Direct schedule DP beyond 256 requests: all 280 accesses hit the carried slot -> 1 final dirty flush store, 0 reloads.
+    let sched: |sch|::MinimumTrafficResult = |sch|::minimum_spill_traffic_with_scratch(
+        @reqs[..],
+        280u64,
+        @mutable slots[..],
+        @mutable dp_a[..],
+        @mutable dp_b[..]
+    );
+    require_ok(sched.supported && sched.optimum.stores == 1u64 && sched.optimum.reloads == 0u64);
+
+    // Block traffic measurement beyond 256-request carry window.
+    mutable totals: |tr|::TrafficTotals = |tr|::empty_traffic_totals();
+    |tr|::measure_block_traffic_with_scratch(
+        @rows[..],
+        280u64,
+        @mutable window_reqs[..],
+        @mutable slots[..],
+        @mutable dp_a[..],
+        @mutable dp_b[..],
+        @mutable totals
+    );
+    require_ok(totals.windows == 1u64 && totals.unsupported == 0u64);
+    require_ok(totals.model.stores == 140u64 && totals.model.reloads == 140u64);
+    require_ok(totals.optimum.stores == 1u64 && totals.optimum.reloads == 0u64);
+
+    // Negative twin: undersized dp_a (length 2 < 3 states needed for 1 slot) fails closed.
+    mutable tiny_dp: [|sch|::StateEntry; 2];
+    let bad_sched: |sch|::MinimumTrafficResult = |sch|::minimum_spill_traffic_with_scratch(
+        @reqs[..],
+        280u64,
+        @mutable slots[..],
+        @mutable tiny_dp[..],
+        @mutable dp_b[..]
+    );
+    require_ok(!bad_sched.supported);
+}
