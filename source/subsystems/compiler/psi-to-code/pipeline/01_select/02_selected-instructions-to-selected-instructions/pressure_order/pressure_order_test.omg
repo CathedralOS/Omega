@@ -2043,3 +2043,146 @@ public machine test_latency_and_feedback_unbounded_slices()
         }
     }
 }
+
+public machine test_interactions_and_predicates_unbounded_slices()
+    satisfies PressureOrderTests::run
+    crashes? Trap
+{
+    // 1. Dense rule interaction screening over 12 rules (> legacy MAX_INTERACTION_RULES = 8, 66 pairs > 28).
+    mutable single_costs: [u64; 12];
+    fill_u64_const(@mutable single_costs[..], 0u64, 12u64, 105u64);
+    mutable pair_costs: [u64; 66];
+    fill_u64_const(@mutable pair_costs[..], 0u64, 66u64, 102u64);
+    // Pair (left=3, right=10) sits at triangular index (10 * 9) / 2 + 3 = 48.
+    pair_costs[48u64] = 70u64;
+    mutable comparisons: [|inter|::InteractionPairRecord; 66];
+
+    let dense_ok: |inter|::DenseDiscoveryResult = |po_ep|::po_screen_rule_interactions_slices(
+        12u64,
+        128u64,
+        100u64,
+        @single_costs[..],
+        @pair_costs[..],
+        @mutable comparisons[..]
+    );
+    require_true(dense_ok.valid && dense_ok.winner_rule_count == 2u64 && dense_ok.winner_left_rule == 3u64 && dense_ok.winner_right_rule == 10u64
+        && dense_ok.winner_cost == 70u64 && dense_ok.comparison_count == 66u64);
+    require_true(comparisons[48u64].left_rule == 3u64 && comparisons[48u64].right_rule == 10u64 && comparisons[48u64].improves_on_both && comparisons[48u64].requires_both
+        && !comparisons[48u64].extra_savings.negative && comparisons[48u64].extra_savings.magnitude_lo == 40u64);
+
+    // Budget cap fail-closed twin: 79 needed cells > 78 budget.
+    let dense_over_budget: |inter|::DenseDiscoveryResult = |po_ep|::po_screen_rule_interactions_slices(
+        12u64,
+        78u64,
+        100u64,
+        @single_costs[..],
+        @pair_costs[..],
+        @mutable comparisons[..]
+    );
+    require_true(!dense_over_budget.valid);
+
+    // 2. Predicate trace scheduling over 300 events (> legacy MAX_PRED_EVENTS = 256)
+    //    and 40 predicate tests (> legacy MAX_PRED_TERMS = 32).
+    require_true(!|po_ep|::po_trace_fits_budget(300u64, 40u64, 0u64, 400u64));
+    require_true(|po_ep|::po_trace_fits_budget_unbounded(300u64, 40u64, 0u64, 400u64));
+
+    mutable events300: [u8; 300];
+    fill_predicate_events_300(@mutable events300[..], 0u64, 300u64);
+    mutable tests40: [|pred|::PredicateTest; 40];
+    fill_predicate_tests_40(@mutable tests40[..], 0u64, 40u64);
+    let empty_lazy: [u32; 0] = [];
+    mutable event_test_slots: [u64; 300];
+    mutable test_ready: [bool; 40];
+    mutable out_steps: [|pred|::PredicateStep; 340];
+
+    // Legacy fixed-cap API rejects 300 events / 40 tests.
+    let legacy_sched: |pred|::PredicateScheduleResult = |pred|::schedule_predicate_trace(
+        @events300[..],
+        300u64,
+        |pred|::PRED_OP_AND,
+        @tests40[..],
+        40u64,
+        @empty_lazy[..],
+        0u64,
+        400u64,
+        @mutable out_steps[..]
+    );
+    require_true(!legacy_sched.improved);
+
+    // Unbounded slice API schedules and proves optimality over 300 events and 40 tests.
+    // All 40 tests arrive at events 0..40, followed by calls at events 40..60 (20 calls).
+    // Before: 40 live across each of 20 calls = 800; After: 1 live across each of 20 calls = 20.
+    let slice_sched: |pred|::PredicateScheduleResult = |po_ep|::po_schedule_predicate_trace_slices(
+        @events300[..],
+        300u64,
+        |pred|::PRED_OP_AND,
+        @tests40[..],
+        40u64,
+        @empty_lazy[..],
+        0u64,
+        400u64,
+        @mutable event_test_slots[..],
+        @mutable test_ready[..],
+        @mutable out_steps[..]
+    );
+    require_true(slice_sched.improved && slice_sched.step_count == 340u64 && slice_sched.before_cost == 800u64 && slice_sched.after_cost == 20u64);
+
+    machine fill_u64_const(
+        dst: @mutable [u64],
+        index: u64,
+        count: u64,
+        value: u64
+    )
+        requires count <= dst.length && index <= count
+        terminates by count - index
+    {
+        transition index < count {
+            false -> {},
+            true -> {
+                dst[index] = value;
+                fill_u64_const(dst, index + 1u64, count, value)
+            }
+        }
+    }
+
+    machine fill_predicate_events_300(
+        dst: @mutable [u8],
+        index: u64,
+        count: u64
+    )
+        requires count <= dst.length && index <= count
+        terminates by count - index
+    {
+        transition index < count {
+            false -> {},
+            true -> {
+                dst[index] = match index < 40u64 {
+                    true -> |pred|::EVENT_BOOLEAN,
+                    false ->
+                        match index < 60u64 {
+                            true -> |pred|::EVENT_CALL,
+                            false -> |pred|::EVENT_BARRIER
+                        }
+                };
+                fill_predicate_events_300(dst, index + 1u64, count)
+            }
+        }
+    }
+
+    machine fill_predicate_tests_40(
+        dst: @mutable [|pred|::PredicateTest],
+        index: u64,
+        count: u64
+    )
+        requires count <= dst.length && index <= count
+        terminates by count - index
+    {
+        transition index < count {
+            false -> {},
+            true -> {
+                dst[index] = |pred|::PredicateTest { event_pos: index, has_equals: false, equals_value: 0u64 };
+                fill_predicate_tests_40(dst, index + 1u64, count)
+            }
+        }
+    }
+}
