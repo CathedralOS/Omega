@@ -407,26 +407,63 @@ machine is_formal_value_loop(
     }
 }
 
+public const MAX_UNBOUNDED_TRACE_FRAMES: u64 = 65536u64;
+public const MAX_UNBOUNDED_TRACE_EDGES: u64 = 1000000u64;
+public const MAX_UNBOUNDED_TRACE_PUSHES: u64 = 1000000u64;
+
+const TRACE_MARK_UNVISITED: u8 = 0u8;
+const TRACE_MARK_ACTIVE: u8 = 1u8;
+const TRACE_MARK_DONE: u8 = 2u8;
+
+public data TraceFrame [copy] {
+    param_index: u64;
+    block_id: u64;
+    param_position: u64;
+    remaining_budget: u64;
+    edge_cursor: u64;
+    matched_any: bool;
+    max_child_height: u64;
+}
+
 data BlockParamHit [copy] {
     found: bool;
     block_id: u64;
     position: u64;
+    param_index: u64;
+}
+
+machine clear_trace_param_marks(
+    param_marks: @mutable [u8],
+    mark_cursor: u64,
+    param_count: u64
+)
+    requires mark_cursor <= param_count
+    requires param_count <= param_marks.length
+    terminates by param_count - mark_cursor
+{
+    transition mark_cursor == param_count {
+        true -> {},
+        false -> {
+            param_marks[mark_cursor] = TRACE_MARK_UNVISITED;
+            clear_trace_param_marks(param_marks, mark_cursor + 1u64, param_count)
+        }
+    }
 }
 
 machine find_in_block_params_loop(
     params: @[u64],
     value_id: u64,
-    off: u64
+    param_cursor: u64
 ) -> LookupU64
-    requires off <= params.length
-    terminates by params.length - off
+    requires param_cursor <= params.length
+    terminates by params.length - param_cursor
 {
-    match off < params.length {
+    match param_cursor < params.length {
         false -> LookupU64 { found: false, value: 0u64 },
         true ->
-            match params[off] == value_id {
-                true -> LookupU64 { found: true, value: off },
-                false -> find_in_block_params_loop(params, value_id, off + 1u64)
+            match params[param_cursor] == value_id {
+                true -> LookupU64 { found: true, value: param_cursor },
+                false -> find_in_block_params_loop(params, value_id, param_cursor + 1u64)
             }
     }
 }
@@ -435,28 +472,39 @@ machine find_block_param_loop(
     blocks: @[BlockRow],
     block_params: @[u64],
     value_id: u64,
-    idx: u64
+    block_cursor: u64
 ) -> BlockParamHit
-    requires idx <=
+    requires block_cursor <=
     blocks.length
     terminates by
-    blocks.length - idx
+    blocks.length - block_cursor
 {
-    match idx < blocks.length {
-        false -> BlockParamHit { found: false, block_id: 0u64, position: 0u64 },
+    match block_cursor < blocks.length {
+        false -> BlockParamHit {
+                found: false,
+                block_id: 0u64,
+                position: 0u64,
+                param_index: 0u64
+            },
         true -> {
-            let b: BlockRow = blocks[idx];
-            match b.params_start <= block_params.length {
-                false -> find_block_param_loop(blocks, block_params, value_id, idx + 1u64),
+            let block_row: BlockRow = blocks[block_cursor];
+            match block_row.params_start <= block_params.length {
+                false -> find_block_param_loop(blocks, block_params, value_id, block_cursor + 1u64),
                 true -> {
-                    let tail: @[u64] = @block_params[b.params_start..];
-                    match b.params_len <= tail.length {
-                        false -> find_block_param_loop(blocks, block_params, value_id, idx + 1u64),
+                    let tail: @[u64] = @block_params[block_row.params_start..];
+                    match block_row.params_len <= tail.length {
+                        false -> find_block_param_loop(blocks, block_params, value_id, block_cursor + 1u64),
                         true -> {
-                            let hit: LookupU64 = find_in_block_params_loop(@tail[..b.params_len], value_id, 0u64);
-                            match hit.found {
-                                true -> BlockParamHit { found: true, block_id: b.id, position: hit.value },
-                                false -> find_block_param_loop(blocks, block_params, value_id, idx + 1u64)
+                            let hit: LookupU64 = find_in_block_params_loop(@tail[..block_row.params_len], value_id, 0u64);
+                            match hit.found && hit.value < block_row.params_len {
+                                true ->
+                                    BlockParamHit {
+                                        found: true,
+                                        block_id: block_row.id,
+                                        position: hit.value,
+                                        param_index: block_row.params_start + hit.value
+                                    },
+                                false -> find_block_param_loop(blocks, block_params, value_id, block_cursor + 1u64)
                             }
                         }
                     }
@@ -466,198 +514,273 @@ machine find_block_param_loop(
     }
 }
 
-data PushEdgesOutcome [copy] {
-    ok: bool;
-    matched_any: bool;
-    stack_len: u64;
-}
-
-machine push_incoming_edges_loop(
-    edges: @[IncomingEdgeRow],
-    edge_args: @[u64],
-    target_block: u64,
-    position: u64,
-    next_budget: u64,
-    stack_val: @mutable [u64],
-    stack_bud: @mutable [u64],
-    stack_len: u64,
-    matched_any: bool,
-    idx: u64
-) -> PushEdgesOutcome
-    requires idx <= edges.length
-    terminates by edges.length - idx
-{
-    match idx < edges.length {
-        false -> PushEdgesOutcome {
-                ok: matched_any,
-                matched_any: matched_any,
-                stack_len: stack_len
-            },
-        true -> {
-            let e: IncomingEdgeRow = edges[idx];
-            match e.target_block == target_block {
-                false ->
-                    push_incoming_edges_loop(edges, edge_args, target_block, position, next_budget, stack_val, stack_bud, stack_len, matched_any, idx + 1u64),
-                true ->
-                    match e.edge_kind == EDGE_FORWARD && e.args_start <= edge_args.length {
-                        false -> PushEdgesOutcome { ok: false, matched_any: false, stack_len: stack_len },
-                        true -> {
-                            let tail: @[u64] = @edge_args[e.args_start..];
-                            match e.args_len <= tail.length && position < e.args_len && position < tail.length && stack_len < stack_val.length
-                                    && stack_len < stack_bud.length {
-                                false -> PushEdgesOutcome { ok: false, matched_any: false, stack_len: stack_len },
-                                true -> {
-                                    stack_val[stack_len] = tail[position];
-                                    stack_bud[stack_len] = next_budget;
-                                    push_incoming_edges_loop(
-                                        edges,
-                                        edge_args,
-                                        target_block,
-                                        position,
-                                        next_budget,
-                                        stack_val,
-                                        stack_bud,
-                                        stack_len + 1u64,
-                                        true,
-                                        idx + 1u64
-                                    )
-                                }
-                            }
-                        }
-                    }
-            }
-        }
-    }
-}
-
-machine checked_mul_u64(
-    a: u64,
-    b: u64
-) -> LookupU64 {
-    let prod: u128 = (a as u128) * (b as u128);
-    match prod <= 0xFFFF_FFFF_FFFF_FFFFu128 {
-        false -> LookupU64 { found: false, value: 0u64 },
-        true -> LookupU64 { found: true, value: prod as u64 }
-    }
-}
-
-machine checked_pow_u64(
-    base: u64,
-    exp: u64,
-    acc: u64
-) -> LookupU64
-    requires base >= 2u64
-    terminates by exp
-{
-    match exp == 0u64 {
-        true -> LookupU64 { found: true, value: acc },
-        false -> {
-            let next: LookupU64 = checked_mul_u64(acc, base);
-            match next.found {
-                false -> LookupU64 { found: false, value: 0u64 },
-                true -> checked_pow_u64(base, exp - 1u64, next.value)
-            }
-        }
-    }
-}
-
+// O(V + E) explicit-stack 3-color DFS with exact hop-height memoization matching
+// Rust `external_completions::received_value` for any `budget` without `base^budget` overflow.
 machine trace_received_dfs(
     formals: @[u64],
     blocks: @[BlockRow],
     block_params: @[u64],
     edges: @[IncomingEdgeRow],
     edge_args: @[u64],
-    stack_val: @mutable [u64],
-    stack_bud: @mutable [u64],
-    stack_len: u64,
+    frames: @mutable [TraceFrame],
+    stack_depth: u64,
+    param_marks: @mutable [u8],
+    param_heights: @mutable [u64],
+    return_phase: u64,
+    child_height: u64,
     has_origin: bool,
     origin_val: u64,
-    base: u64,
-    stack_weight: u64
+    remaining_edges: u64,
+    remaining_pushes: u64
 ) -> LookupU64
-    requires base >= 2u64 && base <= 33u64
-    terminates by stack_weight
+    requires block_params.length <= param_marks.length
+    requires block_params.length <= param_heights.length
+    requires stack_depth <= frames.length && stack_depth <= MAX_UNBOUNDED_TRACE_FRAMES
+    requires return_phase <= 1u64
+    requires remaining_edges <= MAX_UNBOUNDED_TRACE_EDGES
+    requires remaining_pushes <= MAX_UNBOUNDED_TRACE_PUSHES
+    terminates by 4294967296u64 * remaining_pushes + 4u64 * remaining_edges + 2u64 * stack_depth + return_phase
 {
-    match stack_len == 0u64 {
+    transition stack_depth == 0u64 {
         true -> LookupU64 { found: has_origin, value: origin_val },
         false -> {
-            let top: u64 = stack_len - 1u64;
-            match top < stack_val.length && top < stack_bud.length {
-                false -> LookupU64 { found: false, value: 0u64 },
+            let top_index: u64 = stack_depth - 1u64;
+            let top: TraceFrame = frames[top_index];
+            transition return_phase == 1u64 {
                 true -> {
-                    let val: u64 = stack_val[top];
-                    let bud: u64 = stack_bud[top];
-                    let w_cur: LookupU64 = checked_pow_u64(base, bud, 1u64);
-                    match !w_cur.found || w_cur.value == 0u64 || w_cur.value > stack_weight {
-                        true -> LookupU64 { found: false, value: 0u64 },
-                        false ->
-                            match is_formal_value_loop(formals, val, 0u64) {
-                                true ->
-                                    match has_origin && origin_val != val {
-                                        true -> LookupU64 { found: false, value: 0u64 },
-                                        false ->
+                    transition child_height < top.remaining_budget {
+                        false -> LookupU64 { found: false, value: 0u64 },
+                        true -> {
+                            let next_max_height: u64 = match child_height > top.max_child_height {
+                                true -> child_height,
+                                false -> top.max_child_height
+                            };
+                            frames[top_index] = TraceFrame {
+                                param_index: top.param_index,
+                                block_id: top.block_id,
+                                param_position: top.param_position,
+                                remaining_budget: top.remaining_budget,
+                                edge_cursor: top.edge_cursor,
+                                matched_any: true,
+                                max_child_height: next_max_height
+                            };
+                            trace_received_dfs(
+                                formals,
+                                blocks,
+                                block_params,
+                                edges,
+                                edge_args,
+                                frames,
+                                stack_depth,
+                                param_marks,
+                                param_heights,
+                                0u64,
+                                0u64,
+                                has_origin,
+                                origin_val,
+                                remaining_edges,
+                                remaining_pushes
+                            )
+                        }
+                    }
+                },
+                false -> {
+                    transition top.edge_cursor >= edges.length {
+                        true -> {
+                            let max_child: u64 = top.max_child_height;
+                            let rem_budget: u64 = top.remaining_budget;
+                            transition top.matched_any && max_child < rem_budget {
+                                false -> LookupU64 { found: false, value: 0u64 },
+                                true -> {
+                                    let frame_height: u64 = max_child + 1u64;
+                                    match top.param_index < block_params.length {
+                                        true -> {
+                                            param_heights[top.param_index] = frame_height;
+                                            param_marks[top.param_index] = TRACE_MARK_DONE;
+                                        },
+                                        false -> {}
+                                    };
+                                    trace_received_dfs(
+                                        formals,
+                                        blocks,
+                                        block_params,
+                                        edges,
+                                        edge_args,
+                                        frames,
+                                        top_index,
+                                        param_marks,
+                                        param_heights,
+                                        1u64,
+                                        frame_height,
+                                        has_origin,
+                                        origin_val,
+                                        remaining_edges,
+                                        remaining_pushes
+                                    )
+                                }
+                            }
+                        },
+                        false -> {
+                            transition remaining_edges == 0u64 {
+                                true -> LookupU64 { found: false, value: 0u64 },
+                                false -> {
+                                    let next_edges: u64 = remaining_edges - 1u64;
+                                    let edge_row: IncomingEdgeRow = edges[top.edge_cursor];
+                                    frames[top_index] = TraceFrame {
+                                        param_index: top.param_index,
+                                        block_id: top.block_id,
+                                        param_position: top.param_position,
+                                        remaining_budget: top.remaining_budget,
+                                        edge_cursor: top.edge_cursor + 1u64,
+                                        matched_any: top.matched_any,
+                                        max_child_height: top.max_child_height
+                                    };
+                                    transition edge_row.target_block != top.block_id {
+                                        true ->
                                             trace_received_dfs(
                                                 formals,
                                                 blocks,
                                                 block_params,
                                                 edges,
                                                 edge_args,
-                                                stack_val,
-                                                stack_bud,
-                                                top,
-                                                true,
-                                                val,
-                                                base,
-                                                stack_weight - w_cur.value
-                                            )
-                                    },
-                                false ->
-                                    match bud == 0u64 {
-                                        true -> LookupU64 { found: false, value: 0u64 },
+                                                frames,
+                                                stack_depth,
+                                                param_marks,
+                                                param_heights,
+                                                0u64,
+                                                0u64,
+                                                has_origin,
+                                                origin_val,
+                                                next_edges,
+                                                remaining_pushes
+                                            ),
                                         false -> {
-                                            let hit: BlockParamHit = find_block_param_loop(blocks, block_params, val, 0u64);
-                                            match hit.found {
+                                            let args_start: u64 = edge_row.args_start;
+                                            let args_len: u64 = edge_row.args_len;
+                                            transition edge_row.edge_kind == EDGE_FORWARD && args_start <= edge_args.length {
                                                 false -> LookupU64 { found: false, value: 0u64 },
                                                 true -> {
-                                                    let pushed: PushEdgesOutcome = push_incoming_edges_loop(
-                                                        edges,
-                                                        edge_args,
-                                                        hit.block_id,
-                                                        hit.position,
-                                                        bud - 1u64,
-                                                        stack_val,
-                                                        stack_bud,
-                                                        top,
-                                                        false,
-                                                        0u64
-                                                    );
-                                                    match pushed.ok && pushed.stack_len >= top {
+                                                    let arg_tail: @[u64] = @edge_args[args_start..];
+                                                    let param_pos: u64 = top.param_position;
+                                                    transition args_len <= arg_tail.length && param_pos < args_len && param_pos < arg_tail.length {
                                                         false -> LookupU64 { found: false, value: 0u64 },
                                                         true -> {
-                                                            let pushed_k: u64 = pushed.stack_len - top;
-                                                            let w_child: LookupU64 = checked_pow_u64(base, bud - 1u64, 1u64);
-                                                            match w_child.found && pushed_k < base {
-                                                                false -> LookupU64 { found: false, value: 0u64 },
+                                                            let incoming_val: u64 = arg_tail[param_pos];
+                                                            transition is_formal_value_loop(formals, incoming_val, 0u64) {
                                                                 true -> {
-                                                                    let added: LookupU64 = checked_mul_u64(pushed_k, w_child.value);
-                                                                    match added.found && added.value < w_cur.value {
-                                                                        false -> LookupU64 { found: false, value: 0u64 },
-                                                                        true -> {
-                                                                            let diff: u64 = w_cur.value - added.value;
+                                                                    transition has_origin && origin_val != incoming_val {
+                                                                        true -> LookupU64 { found: false, value: 0u64 },
+                                                                        false ->
                                                                             trace_received_dfs(
                                                                                 formals,
                                                                                 blocks,
                                                                                 block_params,
                                                                                 edges,
                                                                                 edge_args,
-                                                                                stack_val,
-                                                                                stack_bud,
-                                                                                pushed.stack_len,
-                                                                                has_origin,
-                                                                                origin_val,
-                                                                                base,
-                                                                                stack_weight - diff
+                                                                                frames,
+                                                                                stack_depth,
+                                                                                param_marks,
+                                                                                param_heights,
+                                                                                1u64,
+                                                                                0u64,
+                                                                                true,
+                                                                                incoming_val,
+                                                                                next_edges,
+                                                                                remaining_pushes
                                                                             )
+                                                                    }
+                                                                },
+                                                                false -> {
+                                                                    transition top.remaining_budget <= 1u64 {
+                                                                        true -> LookupU64 { found: false, value: 0u64 },
+                                                                        false -> {
+                                                                            let child_budget: u64 = top.remaining_budget - 1u64;
+                                                                            let hit: BlockParamHit = find_block_param_loop(
+                                                                                blocks,
+                                                                                block_params,
+                                                                                incoming_val,
+                                                                                0u64
+                                                                            );
+                                                                            transition hit.found && hit.param_index < block_params.length {
+                                                                                false -> LookupU64 { found: false, value: 0u64 },
+                                                                                true -> {
+                                                                                    let child_mark: u8 = param_marks[hit.param_index];
+                                                                                    transition child_mark == TRACE_MARK_ACTIVE {
+                                                                                        true -> LookupU64 { found: false, value: 0u64 },
+                                                                                        false -> {
+                                                                                            transition child_mark == TRACE_MARK_DONE {
+                                                                                                true -> {
+                                                                                                    let cached_height: u64 = param_heights[hit.param_index];
+                                                                                                    transition cached_height <= child_budget {
+                                                                                                        false -> LookupU64 { found: false, value: 0u64 },
+                                                                                                        true ->
+                                                                                                            trace_received_dfs(
+                                                                                                                formals,
+                                                                                                                blocks,
+                                                                                                                block_params,
+                                                                                                                edges,
+                                                                                                                edge_args,
+                                                                                                                frames,
+                                                                                                                stack_depth,
+                                                                                                                param_marks,
+                                                                                                                param_heights,
+                                                                                                                1u64,
+                                                                                                                cached_height,
+                                                                                                                has_origin,
+                                                                                                                origin_val,
+                                                                                                                next_edges,
+                                                                                                                remaining_pushes
+                                                                                                            )
+                                                                                                    }
+                                                                                                },
+                                                                                                false -> {
+                                                                                                    transition stack_depth < frames.length && stack_depth < MAX_UNBOUNDED_TRACE_FRAMES
+                                                                                                            && remaining_pushes > 0u64 && edges.length <= MAX_UNBOUNDED_TRACE_EDGES - next_edges {
+                                                                                                        false -> LookupU64 { found: false, value: 0u64 },
+                                                                                                        true -> {
+                                                                                                            let pushed_edges: u64 = next_edges + edges.length;
+                                                                                                            let next_pushes: u64 = remaining_pushes - 1u64;
+                                                                                                            let next_depth: u64 = stack_depth + 1u64;
+                                                                                                            param_marks[hit.param_index] = TRACE_MARK_ACTIVE;
+                                                                                                            frames[stack_depth] = TraceFrame {
+                                                                                                                param_index: hit.param_index,
+                                                                                                                block_id: hit.block_id,
+                                                                                                                param_position: hit.position,
+                                                                                                                remaining_budget: child_budget,
+                                                                                                                edge_cursor: 0u64,
+                                                                                                                matched_any: false,
+                                                                                                                max_child_height: 0u64
+                                                                                                            };
+                                                                                                            transition pushed_edges <= MAX_UNBOUNDED_TRACE_EDGES
+                                                                                                                    && 4294967296u64 * next_pushes + 4u64 * pushed_edges + 2u64 * next_depth + 0u64 < 4294967296u64 * remaining_pushes + 4u64 * remaining_edges + 2u64 * stack_depth + return_phase {
+                                                                                                                false -> LookupU64 { found: false, value: 0u64 },
+                                                                                                                true ->
+                                                                                                                    trace_received_dfs(
+                                                                                                                        formals,
+                                                                                                                        blocks,
+                                                                                                                        block_params,
+                                                                                                                        edges,
+                                                                                                                        edge_args,
+                                                                                                                        frames,
+                                                                                                                        next_depth,
+                                                                                                                        param_marks,
+                                                                                                                        param_heights,
+                                                                                                                        0u64,
+                                                                                                                        0u64,
+                                                                                                                        has_origin,
+                                                                                                                        origin_val,
+                                                                                                                        pushed_edges,
+                                                                                                                        next_pushes
+                                                                                                                    )
+                                                                                                            }
+                                                                                                        }
+                                                                                                    }
+                                                                                                }
+                                                                                            }
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                            }
                                                                         }
                                                                     }
                                                                 }
@@ -668,7 +791,75 @@ machine trace_received_dfs(
                                             }
                                         }
                                     }
+                                }
                             }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Traces `value_id` back to a unique machine formal parameter using caller-owned
+// scratch slices (`param_marks` and `param_heights` sized >= `block_params.length`).
+// Clears `param_marks[0..block_params.length]` on entry for safe dirty-buffer reuse.
+public machine trace_received_value_with_scratch(
+    formals: @[u64],
+    blocks: @[BlockRow],
+    block_params: @[u64],
+    edges: @[IncomingEdgeRow],
+    edge_args: @[u64],
+    value_id: u64,
+    budget: u64,
+    frames: @mutable [TraceFrame],
+    param_marks: @mutable [u8],
+    param_heights: @mutable [u64]
+) -> LookupU64 {
+    transition is_formal_value_loop(formals, value_id, 0u64) {
+        true -> LookupU64 { found: true, value: value_id },
+        false -> {
+            transition budget == 0u64 {
+                true -> LookupU64 { found: false, value: 0u64 },
+                false -> {
+                    let hit: BlockParamHit = find_block_param_loop(blocks, block_params, value_id, 0u64);
+                    transition hit.found && hit.param_index < block_params.length && frames.length > 0u64 && param_marks.length >= block_params.length
+                            && param_heights.length >= block_params.length && edges.length <= MAX_UNBOUNDED_TRACE_EDGES {
+                        false -> LookupU64 { found: false, value: 0u64 },
+                        true -> {
+                            clear_trace_param_marks(param_marks, 0u64, block_params.length);
+                            param_marks[hit.param_index] = TRACE_MARK_ACTIVE;
+                            frames[0u64] = TraceFrame {
+                                param_index: hit.param_index,
+                                block_id: hit.block_id,
+                                param_position: hit.position,
+                                remaining_budget: budget,
+                                edge_cursor: 0u64,
+                                matched_any: false,
+                                max_child_height: 0u64
+                            };
+                            let push_budget: u64 = match block_params.length <= MAX_UNBOUNDED_TRACE_PUSHES {
+                                true -> block_params.length,
+                                false -> MAX_UNBOUNDED_TRACE_PUSHES
+                            };
+                            trace_received_dfs(
+                                formals,
+                                blocks,
+                                block_params,
+                                edges,
+                                edge_args,
+                                frames,
+                                1u64,
+                                param_marks,
+                                param_heights,
+                                0u64,
+                                0u64,
+                                false,
+                                0u64,
+                                edges.length,
+                                push_budget
+                            )
+                        }
                     }
                 }
             }
@@ -685,134 +876,78 @@ public machine trace_received_value(
     value_id: u64,
     budget: u64
 ) -> LookupU64 {
-    mutable stack_val: [u64; 32] = [
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
-    ];
-    mutable stack_bud: [u64; 32] = [
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
-    ];
-    stack_val[0u64] = value_id;
-    stack_bud[0u64] = budget;
-    let base: u64 = match edges.length == 0u64 {
-        true -> 2u64,
-        false ->
-            match edges.length < 32u64 {
-                true -> edges.length + 1u64,
-                false -> 33u64
-            }
-    };
-    let init_w: LookupU64 = checked_pow_u64(base, budget, 1u64);
-    match init_w.found {
-        false -> LookupU64 { found: false, value: 0u64 },
-        true ->
-            trace_received_dfs(
-                formals,
-                blocks,
-                block_params,
-                edges,
-                edge_args,
-                @mutable stack_val[..],
-                @mutable stack_bud[..],
-                1u64,
-                false,
-                0u64,
-                base,
-                init_w.value
-            )
-    }
+    mutable frames: [TraceFrame; 64];
+    mutable param_marks: [u8; 64];
+    mutable param_heights: [u64; 64];
+    trace_received_value_with_scratch(
+        formals,
+        blocks,
+        block_params,
+        edges,
+        edge_args,
+        value_id,
+        budget,
+        @mutable frames[..],
+        @mutable param_marks[..],
+        @mutable param_heights[..]
+    )
 }
 
-machine check_ext_args_loop(
+machine check_ext_args_loop_with_scratch(
     formals: @[u64],
     blocks: @[BlockRow],
     block_params: @[u64],
     edges: @[IncomingEdgeRow],
     edge_args: @[u64],
     ext_slice: @[u64],
-    off: u64
+    arg_cursor: u64,
+    frames: @mutable [TraceFrame],
+    param_marks: @mutable [u8],
+    param_heights: @mutable [u64]
 ) -> bool
-    requires off <= ext_slice.length
-    terminates by ext_slice.length - off
+    requires arg_cursor <= ext_slice.length
+    terminates by ext_slice.length - arg_cursor
 {
-    match off < ext_slice.length {
+    match arg_cursor < ext_slice.length {
         false -> true,
         true ->
-            match off < formals.length {
+            match arg_cursor < formals.length {
                 false -> false,
                 true -> {
-                    let traced: LookupU64 = trace_received_value(formals, blocks, block_params, edges, edge_args, ext_slice[off], blocks.length);
-                    match traced.found && traced.value == formals[off] {
+                    let traced: LookupU64 = trace_received_value_with_scratch(
+                        formals,
+                        blocks,
+                        block_params,
+                        edges,
+                        edge_args,
+                        ext_slice[arg_cursor],
+                        blocks.length,
+                        frames,
+                        param_marks,
+                        param_heights
+                    );
+                    match traced.found && traced.value == formals[arg_cursor] {
                         false -> false,
-                        true -> check_ext_args_loop(formals, blocks, block_params, edges, edge_args, ext_slice, off + 1u64)
+                        true ->
+                            check_ext_args_loop_with_scratch(
+                                formals,
+                                blocks,
+                                block_params,
+                                edges,
+                                edge_args,
+                                ext_slice,
+                                arg_cursor + 1u64,
+                                frames,
+                                param_marks,
+                                param_heights
+                            )
                     }
                 }
             }
     }
 }
 
-machine validate_ext_blocks_loop(
+machine validate_ext_blocks_loop_with_scratch(
     required_kind: u64,
     formals: @[u64],
     blocks: @[BlockRow],
@@ -820,45 +955,64 @@ machine validate_ext_blocks_loop(
     edges: @[IncomingEdgeRow],
     edge_args: @[u64],
     ext_args: @[u64],
-    idx: u64
+    block_cursor: u64,
+    frames: @mutable [TraceFrame],
+    param_marks: @mutable [u8],
+    param_heights: @mutable [u64]
 ) -> u8
-    requires idx <=
+    requires block_cursor <=
     blocks.length
     terminates by
-    blocks.length - idx
+    blocks.length - block_cursor
 {
-    match idx < blocks.length {
+    match block_cursor < blocks.length {
         false -> EXT_OK,
         true -> {
-            let b: BlockRow = blocks[idx];
-            match b.term_kind == TERM_INTERNAL {
-                true -> validate_ext_blocks_loop(required_kind, formals, blocks, block_params, edges, edge_args, ext_args, idx + 1u64),
+            let block_row: BlockRow = blocks[block_cursor];
+            match block_row.term_kind == TERM_INTERNAL {
+                true ->
+                    validate_ext_blocks_loop_with_scratch(
+                        required_kind,
+                        formals,
+                        blocks,
+                        block_params,
+                        edges,
+                        edge_args,
+                        ext_args,
+                        block_cursor + 1u64,
+                        frames,
+                        param_marks,
+                        param_heights
+                    ),
                 false ->
-                    match b.term_kind == TERM_RETURN {
+                    match block_row.term_kind == TERM_RETURN {
                         true -> EXT_RETURNS,
                         false ->
-                            match b.term_kind == TERM_EXTERNAL {
+                            match block_row.term_kind == TERM_EXTERNAL {
                                 false -> EXT_UNFOLLOWED,
                                 true ->
-                                    match b.ext_kind == required_kind {
+                                    match block_row.ext_kind == required_kind {
                                         false -> EXT_OTHER_KIND,
                                         true ->
-                                            match !b.ext_has_struct_args && b.ext_args_len == formals.length && b.ext_args_start <= ext_args.length {
+                                            match !block_row.ext_has_struct_args && block_row.ext_args_len == formals.length && block_row.ext_args_start <= ext_args.length {
                                                 false -> EXT_CHANGED_ARGS,
                                                 true -> {
-                                                    let ext_tail: @[u64] = @ext_args[b.ext_args_start..];
-                                                    match b.ext_args_len <= ext_tail.length && check_ext_args_loop(
+                                                    let ext_tail: @[u64] = @ext_args[block_row.ext_args_start..];
+                                                    match block_row.ext_args_len <= ext_tail.length && check_ext_args_loop_with_scratch(
                                                             formals,
                                                             blocks,
                                                             block_params,
                                                             edges,
                                                             edge_args,
-                                                            @ext_tail[..b.ext_args_len],
-                                                            0u64
+                                                            @ext_tail[..block_row.ext_args_len],
+                                                            0u64,
+                                                            frames,
+                                                            param_marks,
+                                                            param_heights
                                                         ) {
                                                         false -> EXT_CHANGED_ARGS,
                                                         true ->
-                                                            validate_ext_blocks_loop(
+                                                            validate_ext_blocks_loop_with_scratch(
                                                                 required_kind,
                                                                 formals,
                                                                 blocks,
@@ -866,7 +1020,10 @@ machine validate_ext_blocks_loop(
                                                                 edges,
                                                                 edge_args,
                                                                 ext_args,
-                                                                idx + 1u64
+                                                                block_cursor + 1u64,
+                                                                frames,
+                                                                param_marks,
+                                                                param_heights
                                                             )
                                                     }
                                                 }
@@ -876,6 +1033,39 @@ machine validate_ext_blocks_loop(
                     }
             }
         }
+    }
+}
+
+// Validates external completion passthrough reusing caller-owned scratch slices across all blocks.
+public machine validate_external_completion_machine_with_scratch(
+    required_kind: u64,
+    has_struct_params: bool,
+    formals: @[u64],
+    blocks: @[BlockRow],
+    block_params: @[u64],
+    edges: @[IncomingEdgeRow],
+    edge_args: @[u64],
+    ext_args: @[u64],
+    frames: @mutable [TraceFrame],
+    param_marks: @mutable [u8],
+    param_heights: @mutable [u64]
+) -> u8 {
+    match has_struct_params {
+        true -> EXT_UNFOLLOWED,
+        false ->
+            validate_ext_blocks_loop_with_scratch(
+                required_kind,
+                formals,
+                blocks,
+                block_params,
+                edges,
+                edge_args,
+                ext_args,
+                0u64,
+                frames,
+                param_marks,
+                param_heights
+            )
     }
 }
 
@@ -889,8 +1079,20 @@ public machine validate_external_completion_machine(
     edge_args: @[u64],
     ext_args: @[u64]
 ) -> u8 {
-    match has_struct_params {
-        true -> EXT_UNFOLLOWED,
-        false -> validate_ext_blocks_loop(required_kind, formals, blocks, block_params, edges, edge_args, ext_args, 0u64)
-    }
+    mutable frames: [TraceFrame; 64];
+    mutable param_marks: [u8; 64];
+    mutable param_heights: [u64; 64];
+    validate_external_completion_machine_with_scratch(
+        required_kind,
+        has_struct_params,
+        formals,
+        blocks,
+        block_params,
+        edges,
+        edge_args,
+        ext_args,
+        @mutable frames[..],
+        @mutable param_marks[..],
+        @mutable param_heights[..]
+    )
 }

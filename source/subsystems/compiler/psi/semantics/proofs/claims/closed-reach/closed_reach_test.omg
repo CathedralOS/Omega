@@ -317,3 +317,243 @@ public machine test_external_completion_passthrough()
         @ext_args[..]
     ) == |cr|::EXT_CHANGED_ARGS);
 }
+
+machine fill_dirty_trace_scratch(
+    param_marks: @mutable [u8],
+    param_heights: @mutable [u64],
+    slot_cursor: u64
+)
+    requires slot_cursor <= param_marks.length
+    requires param_marks.length <= param_heights.length
+    terminates by param_marks.length - slot_cursor
+{
+    transition slot_cursor == param_marks.length {
+        true -> {},
+        false -> {
+            param_marks[slot_cursor] = 2u8;
+            param_heights[slot_cursor] = 0u64;
+            fill_dirty_trace_scratch(param_marks, param_heights, slot_cursor + 1u64)
+        }
+    }
+}
+
+// Builds a `stages`-stage diamond CFG (`stages + 1` blocks, `stages` block params, `2 * stages` edges)
+// where block `k` (`1..=stages`) receives two parallel forward edges from block `k - 1`.
+machine build_diamond_cfg(
+    blocks: @mutable [|cr|::BlockRow],
+    block_params: @mutable [u64],
+    edges: @mutable [|cr|::IncomingEdgeRow],
+    edge_args: @mutable [u64],
+    stage_cursor: u64,
+    stages: u64,
+    formal_val: u64
+)
+    requires stages >= 1u64 && stages <= 200u64
+    requires stage_cursor <= stages
+    requires stages + 1u64 <=
+    blocks.length
+    requires stages <= block_params.length
+    requires 2u64 * stages <= edges.length
+    requires 2u64 * stages <= edge_args.length
+    terminates by stages - stage_cursor
+{
+    transition stage_cursor == stages {
+        true -> {},
+        false -> {
+            let block_id: u64 = stage_cursor + 1u64;
+            let param_val: u64 = 100u64 + block_id;
+            let incoming_val: u64 = match stage_cursor == 0u64 {
+                true -> formal_val,
+                false -> 100u64 + stage_cursor
+            };
+            let term_kind: u8 = match block_id == stages {
+                true -> |cr|::TERM_EXTERNAL,
+                false -> |cr|::TERM_INTERNAL
+            };
+            let ext_args_len: u64 = match block_id == stages {
+                true -> 1u64,
+                false -> 0u64
+            };
+            blocks[block_id] = |cr|::BlockRow {
+                id: block_id,
+                params_start: stage_cursor,
+                params_len: 1u64,
+                term_kind: term_kind,
+                ext_kind: 1u64,
+                ext_has_struct_args: false,
+                ext_args_start: 0u64,
+                ext_args_len: ext_args_len
+            };
+            block_params[stage_cursor] = param_val;
+            let edge_base: u64 = 2u64 * stage_cursor;
+            match edge_base < edges.length && edge_base + 1u64 < edges.length && edge_base < edge_args.length && edge_base + 1u64 < edge_args.length {
+                true -> {
+                    edges[edge_base] = |cr|::IncomingEdgeRow {
+                        target_block: block_id,
+                        edge_kind: |cr|::EDGE_FORWARD,
+                        args_start: edge_base,
+                        args_len: 1u64
+                    };
+                    edges[edge_base + 1u64] = |cr|::IncomingEdgeRow {
+                        target_block: block_id,
+                        edge_kind: |cr|::EDGE_FORWARD,
+                        args_start: edge_base + 1u64,
+                        args_len: 1u64
+                    };
+                    edge_args[edge_base] = incoming_val;
+                    edge_args[edge_base + 1u64] = incoming_val;
+                },
+                false -> {}
+            };
+            build_diamond_cfg(blocks, block_params, edges, edge_args, stage_cursor + 1u64, stages, formal_val)
+        }
+    }
+}
+
+public machine test_external_completion_diamond_and_unbounded_scratch()
+    satisfies ClosedReachTests::run
+    crashes? Trap
+{
+    // 45-stage diamond CFG (46 blocks, 45 block params, 90 edges):
+    // 2^45 paths (~35 trillion without memoization) and 33^45 would overflow u64.
+    let formals: [u64; 2] = [10u64, 20u64];
+    mutable blocks: [|cr|::BlockRow; 46];
+    blocks[0u64] = |cr|::BlockRow {
+        id: 0u64,
+        params_start: 0u64,
+        params_len: 0u64,
+        term_kind: |cr|::TERM_INTERNAL,
+        ext_kind: 0u64,
+        ext_has_struct_args: false,
+        ext_args_start: 0u64,
+        ext_args_len: 0u64
+    };
+    mutable block_params: [u64; 45];
+    mutable edges: [|cr|::IncomingEdgeRow; 90];
+    mutable edge_args: [u64; 90];
+    build_diamond_cfg(@mutable blocks[..], @mutable block_params[..], @mutable edges[..], @mutable edge_args[..], 0u64, 45u64, 10u64);
+
+    let ext_args: [u64; 1] = [145u64];
+    let single_formal: [u64; 1] = [10u64];
+
+    mutable frames: [|cr|::TraceFrame; 50];
+    mutable param_marks: [u8; 45];
+    mutable param_heights: [u64; 45];
+    fill_dirty_trace_scratch(@mutable param_marks[..], @mutable param_heights[..], 0u64);
+
+    // Exact budget == 45 succeeds across 45-stage diamond even with dirty scratch.
+    let traced_ok: |cr|::LookupU64 = |cr|::trace_received_value_with_scratch(
+        @single_formal[..],
+        @blocks[..],
+        @block_params[..],
+        @edges[..],
+        @edge_args[..],
+        145u64,
+        45u64,
+        @mutable frames[..],
+        @mutable param_marks[..],
+        @mutable param_heights[..]
+    );
+    require_true(traced_ok.found && traced_ok.value == 10u64);
+
+    // Tight budget == 44 fails cleanly via exact hop-height tracking.
+    let traced_short: |cr|::LookupU64 = |cr|::trace_received_value_with_scratch(
+        @single_formal[..],
+        @blocks[..],
+        @block_params[..],
+        @edges[..],
+        @edge_args[..],
+        145u64,
+        44u64,
+        @mutable frames[..],
+        @mutable param_marks[..],
+        @mutable param_heights[..]
+    );
+    require_true(!traced_short.found);
+
+    // Full machine validation passes using caller scratch slices.
+    require_true(|cr|::validate_external_completion_machine_with_scratch(
+        1u64,
+        false,
+        @single_formal[..],
+        @blocks[..],
+        @block_params[..],
+        @edges[..],
+        @edge_args[..],
+        @ext_args[..],
+        @mutable frames[..],
+        @mutable param_marks[..],
+        @mutable param_heights[..]
+    ) == |cr|::EXT_OK);
+
+    // Undersized scratch fails closed (`found == false`).
+    mutable small_frames: [|cr|::TraceFrame; 16];
+    mutable small_marks: [u8; 16];
+    mutable small_heights: [u64; 16];
+    require_true(!|cr|::trace_received_value_with_scratch(
+        @single_formal[..],
+        @blocks[..],
+        @block_params[..],
+        @edges[..],
+        @edge_args[..],
+        145u64,
+        45u64,
+        @mutable small_frames[..],
+        @mutable param_marks[..],
+        @mutable param_heights[..]
+    ).found);
+    require_true(!|cr|::trace_received_value_with_scratch(
+        @single_formal[..],
+        @blocks[..],
+        @block_params[..],
+        @edges[..],
+        @edge_args[..],
+        145u64,
+        45u64,
+        @mutable frames[..],
+        @mutable small_marks[..],
+        @mutable param_heights[..]
+    ).found);
+    require_true(!|cr|::trace_received_value_with_scratch(
+        @single_formal[..],
+        @blocks[..],
+        @block_params[..],
+        @edges[..],
+        @edge_args[..],
+        145u64,
+        45u64,
+        @mutable frames[..],
+        @mutable param_marks[..],
+        @mutable small_heights[..]
+    ).found);
+
+    // Conflicting formal on one arm of stage 20 rejects cleanly.
+    edge_args[41u64] = 20u64;
+    require_true(!|cr|::trace_received_value_with_scratch(
+        @formals[..],
+        @blocks[..],
+        @block_params[..],
+        @edges[..],
+        @edge_args[..],
+        145u64,
+        45u64,
+        @mutable frames[..],
+        @mutable param_marks[..],
+        @mutable param_heights[..]
+    ).found);
+
+    // Deep cycle (stage 20 edge pointing forward to stage 40) rejects via active mark.
+    edge_args[41u64] = 140u64;
+    require_true(!|cr|::trace_received_value_with_scratch(
+        @single_formal[..],
+        @blocks[..],
+        @block_params[..],
+        @edges[..],
+        @edge_args[..],
+        145u64,
+        45u64,
+        @mutable frames[..],
+        @mutable param_marks[..],
+        @mutable param_heights[..]
+    ).found);
+}
