@@ -803,3 +803,147 @@ public machine test_unified_bundled_build_store_entrypoints(
     require_true(|entry|::file(@empty_cat[..], @empty_mem[..], "build.omg") in |member|::FileLookup::Missing);
     require_true(|entry|::entry_in(@empty_cat[..], @empty_mem[..], 0u64) in |member|::EntryPath::Missing);
 }
+
+machine fill_rev_targets(
+    dst: @mutable [u32],
+    idx: u64
+)
+    requires dst.length == 20u64 && idx <= 20u64
+    terminates by 20u64 - idx
+{
+    transition idx < 20u64 {
+        true -> {
+            // Descending with duplicates: 100 + (idx % 12) reversed.
+            dst[idx] = (120u64 - (idx % 12u64)) as u32;
+            fill_rev_targets(dst, idx + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine fill_payload300(
+    dst: @mutable [u8],
+    idx: u64
+)
+    requires dst.length == 300u64 && idx <= 300u64
+    terminates by 300u64 - idx
+{
+    transition idx < 300u64 {
+        true -> {
+            dst[idx] = ((idx * 7u64 + 3u64) & 255u64) as u8;
+            fill_payload300(dst, idx + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine insert_retained32(
+    entries: @mutable [|bs|::RetainedEntry],
+    cur_len: u64,
+    idx: u64
+) -> |bs|::StoreCountResult
+    requires entries.length == 32u64 && cur_len <= 32u64 && idx <= 32u64
+    ensures result.len <= 32u64
+    terminates by 32u64 - idx
+{
+    transition idx < 32u64 {
+        true -> {
+            // Insert descending keys (1000 - idx * 10) to exercise front shifts across > MAX_RETAINED (16).
+            let step: |bs|::StoreCountResult = |entry|::retain_in_memory_slice(entries, cur_len, 1000u64 - idx * 10u64, idx + 1u64);
+            match step.ok {
+                true -> insert_retained32(entries, step.len, idx + 1u64),
+                _ -> step
+            }
+        },
+        _ -> |bs|::StoreCountResult { ok: true, len: cur_len }
+    }
+}
+
+machine fill_prep_targets16(
+    req: @mutable [u32],
+    lock_t: @mutable [u32],
+    lock_c: @mutable [u64],
+    idx: u64
+)
+    requires req.length == 16u64 && lock_t.length == 16u64 && lock_c.length == 16u64 && idx <= 16u64
+    terminates by 16u64 - idx
+{
+    transition idx < 16u64 {
+        true -> {
+            req[idx] = (10u64 + idx) as u32;
+            lock_t[idx] = (18u64 + idx) as u32; // overlaps 18..25, adds 26..33 (8 extras -> 24 total)
+            lock_c[idx] = match idx % 2u64 == 0u64 {
+                true -> 777u64,
+                _ -> 888u64
+            };
+            fill_prep_targets16(req, lock_t, lock_c, idx + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+public machine test_unbounded_bundled_store_and_prep_slices(
+    bufs: @mutable StoreTestBufs
+)
+    satisfies BundledBuildStoreTests::run
+    crashes? Trap
+{
+    // 1. Target canonicalization past MAX_STORE_TARGETS = 8: 20 inputs with 12 unique values.
+    mutable raw20: [u32; 20];
+    fill_rev_targets(@mutable raw20[..], 0u64);
+    mutable canon12: [u32; 12];
+    let can_ok: |bs|::StoreCountResult = |entry|::canonicalize_targets_into(@raw20[..], @mutable canon12[..]);
+    require_true(can_ok.ok && can_ok.len == 12u64 && |bs|::targets_already_canonical(@canon12[..], 12u64));
+    require_true(canon12[0u64] == 109u32 && canon12[11u64] == 120u32);
+    // Negative twin: undersized output slice (8 < 12) fails closed.
+    mutable short_canon: [u32; 8];
+    require_true(!|entry|::canonicalize_targets_into(@raw20[..], @mutable short_canon[..]).ok);
+
+    // 2. OMGBUND2 envelope encoding past fixed 256-byte buffer (300-byte payload -> 372-byte envelope).
+    bufs.key[0u64] = 9u8;
+    bufs.key[31u64] = 42u8;
+    mutable payload300: [u8; 300];
+    fill_payload300(@mutable payload300[..], 0u64);
+    mutable env384: [u8; 384];
+    let enc_ok: |bs|::EnvelopeEncodeResult = |entry|::encode_verified_envelope_into(@mutable bufs.hasher, @bufs.key, @payload300[..], @mutable env384[..]);
+    require_true(enc_ok.err == |bs|::STORE_OK && enc_ok.total_len == 372u64);
+    require_true(|bs|::verify_envelope(@mutable bufs.hasher, @bufs.key, @env384[..], enc_ok.total_len) == |bs|::STORE_OK);
+    // Negative twins: tampered tail byte and undersized output buffer fail closed.
+    env384[371u64] = env384[371u64] ^ 1u8;
+    require_true(|bs|::verify_envelope(@mutable bufs.hasher, @bufs.key, @env384[..], enc_ok.total_len) == |bs|::ERR_PAYLOAD_DIGEST_MISMATCH);
+    mutable small_env: [u8; 256];
+    let enc_over: |bs|::EnvelopeEncodeResult = |entry|::encode_verified_envelope_into(@mutable bufs.hasher, @bufs.key, @payload300[..], @mutable small_env[..]);
+    require_true(enc_over.err == |bs|::ERR_CAPACITY);
+
+    // 3. Retained in-memory table past MAX_RETAINED = 16: 32 sorted entries + upsert + overflow refusal.
+    mutable ret32: [|bs|::RetainedEntry; 32];
+    let ins_ok: |bs|::StoreCountResult = insert_retained32(@mutable ret32[..], 0u64, 0u64);
+    require_true(ins_ok.ok && ins_ok.len == 32u64);
+    let lk_first: |bs|::RetainedLookup = |entry|::load_retained_revision_slice(@ret32[..], 32u64, 690u64);
+    let lk_last: |bs|::RetainedLookup = |entry|::load_retained_revision_slice(@ret32[..], 32u64, 1000u64);
+    require_true(lk_first.found && lk_first.revision == 32u64 && lk_last.found && lk_last.revision == 1u64);
+    // Upsert existing key at full capacity succeeds without growing length.
+    let ups_ok: |bs|::StoreCountResult = |entry|::retain_in_memory_slice(@mutable ret32[..], 32u64, 690u64, 999u64);
+    require_true(ups_ok.ok && ups_ok.len == 32u64 && |entry|::load_retained_revision_slice(@ret32[..], 32u64, 690u64).revision == 999u64);
+    // Negative twin: inserting a 33rd distinct key into full 32-slot table fails closed.
+    require_true(!|entry|::retain_in_memory_slice(@mutable ret32[..], 32u64, 5555u64, 1u64).ok);
+
+    // 4. Preparation target rows & policy target union past MAX_STORE_TARGETS = 8: 16 req + 16 lock (8 overlap) -> 24 policy targets.
+    mutable req16: [u32; 16];
+    mutable lock_t16: [u32; 16];
+    mutable lock_c16: [u64; 16];
+    fill_prep_targets16(@mutable req16[..], @mutable lock_t16[..], @mutable lock_c16[..], 0u64);
+    mutable prep_rows16: [|bs|::TargetPrepRow; 16];
+    require_true(|entry|::begin_preparation_targets_into(@req16[..], true, @lock_t16[..], @lock_c16[..], 777u64, @mutable prep_rows16[..]) == |bs|::PREP_OK);
+    require_true(!prep_rows16[0u64].accepted_ok && prep_rows16[8u64].accepted_ok && !prep_rows16[9u64].accepted_ok);
+    // Negative twin: undersized rows_out (8 < 16) fails closed with ERR_CAPACITY.
+    mutable short_prep: [|bs|::TargetPrepRow; 8];
+    require_true(|entry|::begin_preparation_targets_into(@req16[..], true, @lock_t16[..], @lock_c16[..], 777u64, @mutable short_prep[..]) == |bs|::ERR_CAPACITY);
+
+    mutable policy24: [u32; 24];
+    let pol_ok: |bs|::StoreCountResult = |entry|::collect_policy_targets_into(@req16[..], @lock_t16[..], @mutable policy24[..]);
+    require_true(pol_ok.ok && pol_ok.len == 24u64 && policy24[0u64] == 10u32 && policy24[15u64] == 25u32 && policy24[23u64] == 33u32);
+    // Negative twin: undersized policy output (20 < 24) fails closed.
+    mutable short_pol: [u32; 20];
+    require_true(!|entry|::collect_policy_targets_into(@req16[..], @lock_t16[..], @mutable short_pol[..]).ok);
+}

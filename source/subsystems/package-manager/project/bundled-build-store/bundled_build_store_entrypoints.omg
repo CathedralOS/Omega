@@ -2,6 +2,7 @@
 // wires bundled store eligibility/preparation policy, catalog indexing, and
 // frozen member file/entry lookup behind one surface.
 
+use {wire}/hashes/sha256.omg as sha;
 use bundled_store_and_prep.omg as bs;
 use catalog.omg as cat;
 use member.omg as mem;
@@ -26,6 +27,71 @@ public machine should_isolate_bundled_product_catalogue(
     child: |bs|::BundledChildInfo
 ) -> bool {
     |bs|::should_isolate_bundled_product_catalogue(has_dependency, purpose, keep_live_bundled_builds, child)
+}
+
+public machine canonicalize_targets_into(
+    targets: @[u32],
+    out: @mutable [u32]
+) -> |bs|::StoreCountResult
+    ensures result.len <= out.length
+{
+    |bs|::canonicalize_targets_into(targets, out)
+}
+
+public machine encode_verified_envelope_into(
+    h: @mutable |sha|::Sha256,
+    key: @[u8; 32],
+    payload: @[u8],
+    out: @mutable [u8]
+) -> |bs|::EnvelopeEncodeResult
+    ensures result.total_len <= out.length
+{
+    |bs|::encode_verified_envelope_into(h, key, payload, out)
+}
+
+public machine load_retained_revision_slice(
+    entries: @[|bs|::RetainedEntry],
+    len: u64,
+    key_tag: u64
+) -> |bs|::RetainedLookup
+    requires len <= entries.length
+{
+    |bs|::load_retained_revision_slice(entries, len, key_tag)
+}
+
+public machine retain_in_memory_slice(
+    entries: @mutable [|bs|::RetainedEntry],
+    len: u64,
+    key_tag: u64,
+    revision: u64
+) -> |bs|::StoreCountResult
+    requires len <= entries.length
+    ensures result.len <= entries.length
+{
+    |bs|::retain_in_memory_slice(entries, len, key_tag, revision)
+}
+
+public machine begin_preparation_targets_into(
+    req_targets: @[u32],
+    has_lock: bool,
+    lock_targets: @[u32],
+    lock_compilers: @[u64],
+    current_compiler: u64,
+    rows_out: @mutable [|bs|::TargetPrepRow]
+) -> u8
+    requires lock_targets.length == lock_compilers.length
+{
+    |bs|::begin_preparation_targets_into(req_targets, has_lock, lock_targets, lock_compilers, current_compiler, rows_out)
+}
+
+public machine collect_policy_targets_into(
+    req_targets: @[u32],
+    lock_targets: @[u32],
+    out: @mutable [u32]
+) -> |bs|::StoreCountResult
+    ensures result.len <= out.length
+{
+    |bs|::collect_policy_targets_into(req_targets, lock_targets, out)
 }
 
 public machine index_catalog(

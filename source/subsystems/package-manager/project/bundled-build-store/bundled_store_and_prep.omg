@@ -228,14 +228,31 @@ public data StoreCountResult [copy] {
     len: u64;
 }
 
-machine insert_sorted_target_loop(
-    out: @mutable [u32; 8],
+machine shift_targets_right_slice(
+    out: @mutable [u32],
+    pos: u64,
+    cur: u64
+)
+    requires pos <= cur, cur < out.length
+    terminates by cur - pos
+{
+    transition cur > pos {
+        true -> {
+            out[cur] = out[cur - 1u64];
+            shift_targets_right_slice(out, pos, cur - 1u64)
+        },
+        false -> {}
+    }
+}
+
+machine insert_sorted_target_slice(
+    out: @mutable [u32],
     cur_len: u64,
     val: u32,
     idx: u64
 ) -> StoreCountResult
-    requires cur_len <= MAX_STORE_TARGETS, idx <= cur_len
-    ensures result.len <= MAX_STORE_TARGETS
+    requires cur_len <= out.length, idx <= cur_len
+    ensures result.len <= out.length
     terminates by cur_len - idx
 {
     transition idx < cur_len {
@@ -246,22 +263,22 @@ machine insert_sorted_target_loop(
                 false -> {
                     match cur > val {
                         true -> {
-                            transition cur_len < MAX_STORE_TARGETS {
+                            transition cur_len < out.length {
                                 true -> {
-                                    shift_targets_right(out, idx, cur_len);
+                                    shift_targets_right_slice(out, idx, cur_len);
                                     out[idx] = val;
                                     StoreCountResult { ok: true, len: cur_len + 1u64 }
                                 },
                                 false -> StoreCountResult { ok: false, len: cur_len }
                             }
                         },
-                        false -> insert_sorted_target_loop(out, cur_len, val, idx + 1u64)
+                        false -> insert_sorted_target_slice(out, cur_len, val, idx + 1u64)
                     }
                 }
             }
         },
         false -> {
-            transition cur_len < MAX_STORE_TARGETS {
+            transition cur_len < out.length {
                 true -> {
                     out[cur_len] = val;
                     StoreCountResult { ok: true, len: cur_len + 1u64 }
@@ -272,44 +289,35 @@ machine insert_sorted_target_loop(
     }
 }
 
-machine shift_targets_right(
-    out: @mutable [u32; 8],
-    pos: u64,
-    cur: u64
-)
-    requires pos <= cur, cur < MAX_STORE_TARGETS
-    terminates by cur - pos
-{
-    transition cur > pos {
-        true -> {
-            out[cur] = out[cur - 1u64];
-            shift_targets_right(out, pos, cur - 1u64)
-        },
-        false -> {}
-    }
-}
-
-machine canonicalize_targets_loop(
+machine canonicalize_targets_slice_loop(
     targets: @[u32],
-    len: u64,
     idx: u64,
-    out: @mutable [u32; 8],
+    out: @mutable [u32],
     out_len: u64
 ) -> StoreCountResult
-    requires len <= targets.length, idx <= len, out_len <= MAX_STORE_TARGETS
-    ensures result.len <= MAX_STORE_TARGETS
-    terminates by len - idx
+    requires idx <= targets.length, out_len <= out.length
+    ensures result.len <= out.length
+    terminates by targets.length - idx
 {
-    transition idx < len {
+    transition idx < targets.length {
         true -> {
-            let step: StoreCountResult = insert_sorted_target_loop(out, out_len, targets[idx], 0u64);
+            let step: StoreCountResult = insert_sorted_target_slice(out, out_len, targets[idx], 0u64);
             match step.ok {
-                true -> canonicalize_targets_loop(targets, len, idx + 1u64, out, step.len),
+                true -> canonicalize_targets_slice_loop(targets, idx + 1u64, out, step.len),
                 false -> StoreCountResult { ok: false, len: step.len }
             }
         },
         false -> StoreCountResult { ok: true, len: out_len }
     }
+}
+
+public machine canonicalize_targets_into(
+    targets: @[u32],
+    out: @mutable [u32]
+) -> StoreCountResult
+    ensures result.len <= out.length
+{
+    canonicalize_targets_slice_loop(targets, 0u64, out, 0u64)
 }
 
 public machine canonicalize_targets(
@@ -320,22 +328,21 @@ public machine canonicalize_targets(
     requires len <= targets.length
     ensures result.len <= MAX_STORE_TARGETS
 {
-    canonicalize_targets_loop(targets, len, 0u64, out, 0u64)
+    canonicalize_targets_into(@targets[0u64..len], @mutable out[..])
 }
 
-machine copy_slice_loop(
+machine copy_bytes_into_slice(
     src: @[u8],
-    dst: @mutable [u8; 256],
-    dst_base: u64,
+    dst: @mutable [u8],
     idx: u64
 )
-    requires dst_base <= 256u64, src.length <= 256u64 - dst_base, idx <= src.length
+    requires src.length == dst.length, idx <= src.length
     terminates by src.length - idx
 {
     transition idx < src.length {
         true -> {
-            dst[dst_base + idx] = src[idx];
-            copy_slice_loop(src, dst, dst_base, idx + 1u64)
+            dst[idx] = src[idx];
+            copy_bytes_into_slice(src, dst, idx + 1u64)
         },
         false -> {}
     }
@@ -366,24 +373,36 @@ public data EnvelopeEncodeResult [copy] {
     total_len: u64;
 }
 
-// Encodes `OMGBUND2 || key[32] || DomainSha256(PAYLOAD_DOMAIN, payload)[32] || payload`.
+// Encodes `OMGBUND2 || key[32] || DomainSha256(PAYLOAD_DOMAIN, payload)[32] || payload` into an unbounded caller slice.
+public machine encode_verified_envelope_into(
+    h: @mutable |sha|::Sha256,
+    key: @[u8; 32],
+    payload: @[u8],
+    out: @mutable [u8]
+) -> EnvelopeEncodeResult
+    ensures result.total_len <= out.length
+{
+    transition out.length >= HEADER_LEN && payload.length <= out.length - HEADER_LEN {
+        false -> EnvelopeEncodeResult { err: ERR_CAPACITY, total_len: 0 },
+        true -> {
+            let dig: [u8; 32] = payload_digest(h, payload);
+            copy_bytes_into_slice("OMGBUND2", @mutable out[0u64..8u64], 0u64);
+            copy_bytes_into_slice(@key[..], @mutable out[8u64..40u64], 0u64);
+            copy_bytes_into_slice(@dig[..], @mutable out[40u64..72u64], 0u64);
+            copy_bytes_into_slice(payload, @mutable out[HEADER_LEN..HEADER_LEN + payload.length], 0u64);
+            EnvelopeEncodeResult { err: STORE_OK, total_len: HEADER_LEN + payload.length }
+        }
+    }
+}
+
+// Fixed-256 compatibility wrapper delegating to `encode_verified_envelope_into`.
 public machine encode_verified_envelope(
     h: @mutable |sha|::Sha256,
     key: @[u8; 32],
     payload: @[u8],
     out: @mutable [u8; 256]
 ) -> EnvelopeEncodeResult {
-    transition payload.length <= 256u64 - HEADER_LEN {
-        false -> EnvelopeEncodeResult { err: ERR_CAPACITY, total_len: 0 },
-        true -> {
-            let dig: [u8; 32] = payload_digest(h, payload);
-            copy_slice_loop("OMGBUND2", out, 0u64, 0u64);
-            copy_slice_loop(@key[..], out, 8u64, 0u64);
-            copy_slice_loop(@dig[..], out, 40u64, 0u64);
-            copy_slice_loop(payload, out, 72u64, 0u64);
-            EnvelopeEncodeResult { err: STORE_OK, total_len: HEADER_LEN + payload.length }
-        }
-    }
+    encode_verified_envelope_into(h, key, payload, @mutable out[..])
 }
 
 public machine verify_envelope(
@@ -507,21 +526,40 @@ machine lower_bound_retained_fast(
     }
 }
 
-machine shift_retained_right(
-    entries: @mutable [RetainedEntry; 16],
+machine shift_retained_right_slice(
+    entries: @mutable [RetainedEntry],
     dst: u64,
     slot: u64
 )
-    requires slot <= dst, dst < MAX_RETAINED
+    requires slot <= dst, dst < entries.length
     terminates by dst - slot
 {
     transition dst > slot {
         true -> {
             let prev: u64 = dst - 1u64;
             entries[dst] = entries[prev];
-            shift_retained_right(entries, prev, slot)
+            shift_retained_right_slice(entries, prev, slot)
         },
         false -> {}
+    }
+}
+
+public machine load_retained_revision_slice(
+    entries: @[RetainedEntry],
+    len: u64,
+    key_tag: u64
+) -> RetainedLookup
+    requires len <= entries.length
+{
+    let slot: u64 = lower_bound_retained_fast(entries, len, key_tag);
+    transition slot < len {
+        true -> {
+            match entries[slot].key_tag == key_tag {
+                true -> RetainedLookup { found: true, revision: entries[slot].revision },
+                false -> RetainedLookup { found: false, revision: 0u64 }
+            }
+        },
+        false -> RetainedLookup { found: false, revision: 0u64 }
     }
 }
 
@@ -532,15 +570,47 @@ public machine load_retained_revision(
 ) -> RetainedLookup
     requires len <= MAX_RETAINED
 {
+    load_retained_revision_slice(@entries[..], len, key_tag)
+}
+
+public machine retain_in_memory_slice(
+    entries: @mutable [RetainedEntry],
+    len: u64,
+    key_tag: u64,
+    revision: u64
+) -> StoreCountResult
+    requires len <= entries.length
+    ensures result.len <= entries.length
+{
     let slot: u64 = lower_bound_retained_fast(@entries[..], len, key_tag);
-    transition slot < len && slot < MAX_RETAINED {
+    transition slot < len {
         true -> {
             match entries[slot].key_tag == key_tag {
-                true -> RetainedLookup { found: true, revision: entries[slot].revision },
-                false -> RetainedLookup { found: false, revision: 0u64 }
+                true -> {
+                    entries[slot] = RetainedEntry { key_tag: key_tag, revision: revision };
+                    StoreCountResult { ok: true, len: len }
+                },
+                false -> {
+                    transition len < entries.length {
+                        true -> {
+                            shift_retained_right_slice(entries, len, slot);
+                            entries[slot] = RetainedEntry { key_tag: key_tag, revision: revision };
+                            StoreCountResult { ok: true, len: len + 1u64 }
+                        },
+                        false -> StoreCountResult { ok: false, len: len }
+                    }
+                }
             }
         },
-        false -> RetainedLookup { found: false, revision: 0u64 }
+        false -> {
+            transition len < entries.length {
+                true -> {
+                    entries[len] = RetainedEntry { key_tag: key_tag, revision: revision };
+                    StoreCountResult { ok: true, len: len + 1u64 }
+                },
+                false -> StoreCountResult { ok: false, len: len }
+            }
+        }
     }
 }
 
@@ -553,36 +623,7 @@ public machine retain_in_memory(
     requires len <= MAX_RETAINED
     ensures result.len <= MAX_RETAINED
 {
-    let slot: u64 = lower_bound_retained_fast(@entries[..], len, key_tag);
-    transition slot < len && slot < MAX_RETAINED {
-        true -> {
-            match entries[slot].key_tag == key_tag {
-                true -> {
-                    entries[slot] = RetainedEntry { key_tag: key_tag, revision: revision };
-                    StoreCountResult { ok: true, len: len }
-                },
-                false -> {
-                    transition len < MAX_RETAINED {
-                        true -> {
-                            shift_retained_right(entries, len, slot);
-                            entries[slot] = RetainedEntry { key_tag: key_tag, revision: revision };
-                            StoreCountResult { ok: true, len: len + 1u64 }
-                        },
-                        false -> StoreCountResult { ok: false, len: len }
-                    }
-                }
-            }
-        },
-        false -> {
-            transition len < MAX_RETAINED {
-                true -> {
-                    entries[len] = RetainedEntry { key_tag: key_tag, revision: revision };
-                    StoreCountResult { ok: true, len: len + 1u64 }
-                },
-                false -> StoreCountResult { ok: false, len: len }
-            }
-        }
-    }
+    retain_in_memory_slice(@mutable entries[..], len, key_tag, revision)
 }
 
 // =========================================================================
@@ -618,29 +659,27 @@ machine target_in_lock_with_compiler_loop(
     }
 }
 
-machine prepare_target_rows_loop(
+machine prepare_target_rows_slice_loop(
     req_targets: @[u32],
-    req_len: u64,
     has_lock: bool,
     lock_targets: @[u32],
     lock_compilers: @[u64],
-    lock_len: u64,
     current_compiler: u64,
     idx: u64,
-    rows_out: @mutable [TargetPrepRow; 8]
+    rows_out: @mutable [TargetPrepRow]
 )
-    requires req_len <= req_targets.length, req_len <= MAX_STORE_TARGETS, lock_len <= lock_targets.length, lock_len <= lock_compilers.length, idx <= req_len
-    terminates by req_len - idx
+    requires req_targets.length <= rows_out.length, lock_targets.length == lock_compilers.length, idx <= req_targets.length
+    terminates by req_targets.length - idx
 {
-    transition idx < req_len {
+    transition idx < req_targets.length {
         true -> {
             let tid: u32 = req_targets[idx];
             let ok: bool = match has_lock {
                 false -> true,
-                true -> target_in_lock_with_compiler_loop(lock_targets, lock_compilers, lock_len, tid, current_compiler, 0u64)
+                true -> target_in_lock_with_compiler_loop(lock_targets, lock_compilers, lock_targets.length, tid, current_compiler, 0u64)
             };
             rows_out[idx] = TargetPrepRow { target_id: tid, accepted_ok: ok };
-            prepare_target_rows_loop(req_targets, req_len, has_lock, lock_targets, lock_compilers, lock_len, current_compiler, idx + 1u64, rows_out)
+            prepare_target_rows_slice_loop(req_targets, has_lock, lock_targets, lock_compilers, current_compiler, idx + 1u64, rows_out)
         },
         false -> {}
     }
@@ -648,6 +687,33 @@ machine prepare_target_rows_loop(
 
 // Single-target request rejects immediately when its accepted section is missing or stale;
 // multi-target request retains per-target status so sibling targets still compile.
+public machine begin_preparation_targets_into(
+    req_targets: @[u32],
+    has_lock: bool,
+    lock_targets: @[u32],
+    lock_compilers: @[u64],
+    current_compiler: u64,
+    rows_out: @mutable [TargetPrepRow]
+) -> u8
+    requires lock_targets.length == lock_compilers.length
+{
+    transition req_targets.length == 0u64 {
+        true -> ERR_EMPTY_TARGETS,
+        false -> {
+            transition req_targets.length <= rows_out.length {
+                false -> ERR_CAPACITY,
+                true -> {
+                    prepare_target_rows_slice_loop(req_targets, has_lock, lock_targets, lock_compilers, current_compiler, 0u64, rows_out);
+                    transition req_targets.length == 1u64 && !rows_out[0].accepted_ok {
+                        true -> ERR_LOCKED_TARGET_REJECTED,
+                        false -> PREP_OK
+                    }
+                }
+            }
+        }
+    }
+}
+
 public machine begin_preparation_targets(
     req_targets: @[u32],
     req_len: u64,
@@ -660,21 +726,14 @@ public machine begin_preparation_targets(
 ) -> u8
     requires req_len <= req_targets.length, lock_len <= lock_targets.length, lock_len <= lock_compilers.length
 {
-    transition req_len == 0u64 {
-        true -> ERR_EMPTY_TARGETS,
-        false -> {
-            transition req_len <= MAX_STORE_TARGETS {
-                false -> ERR_CAPACITY,
-                true -> {
-                    prepare_target_rows_loop(req_targets, req_len, has_lock, lock_targets, lock_compilers, lock_len, current_compiler, 0u64, rows_out);
-                    transition req_len == 1u64 && !rows_out[0].accepted_ok {
-                        true -> ERR_LOCKED_TARGET_REJECTED,
-                        false -> PREP_OK
-                    }
-                }
-            }
-        }
-    }
+    begin_preparation_targets_into(
+        @req_targets[0u64..req_len],
+        has_lock,
+        @lock_targets[0u64..lock_len],
+        @lock_compilers[0u64..lock_len],
+        current_compiler,
+        @mutable rows_out[..]
+    )
 }
 
 machine any_row_ok_loop(
@@ -763,52 +822,66 @@ machine target_in_slice_loop(
     }
 }
 
-machine copy_req_targets_loop(
+machine copy_req_targets_slice_loop(
     req_targets: @[u32],
-    req_len: u64,
     idx: u64,
-    out: @mutable [u32; 8]
+    out: @mutable [u32]
 )
-    requires req_len <= req_targets.length, req_len <= MAX_STORE_TARGETS, idx <= req_len
-    terminates by req_len - idx
+    requires req_targets.length <= out.length, idx <= req_targets.length
+    terminates by req_targets.length - idx
 {
-    transition idx < req_len {
+    transition idx < req_targets.length {
         true -> {
             out[idx] = req_targets[idx];
-            copy_req_targets_loop(req_targets, req_len, idx + 1u64, out)
+            copy_req_targets_slice_loop(req_targets, idx + 1u64, out)
         },
         false -> {}
     }
 }
 
-machine append_extra_lock_targets_loop(
+machine append_extra_lock_targets_slice_loop(
     lock_targets: @[u32],
-    lock_len: u64,
     idx: u64,
     out_len: u64,
-    out: @mutable [u32; 8]
+    out: @mutable [u32]
 ) -> StoreCountResult
-    requires lock_len <= lock_targets.length, idx <= lock_len, out_len <= MAX_STORE_TARGETS
-    ensures result.len <= MAX_STORE_TARGETS
-    terminates by lock_len - idx
+    requires idx <= lock_targets.length, out_len <= out.length
+    ensures result.len <= out.length
+    terminates by lock_targets.length - idx
 {
-    transition idx < lock_len {
+    transition idx < lock_targets.length {
         false -> StoreCountResult { ok: true, len: out_len },
         true -> {
             let tid: u32 = lock_targets[idx];
             let dup: bool = target_in_slice_loop(@out[..], out_len, tid, 0u64);
             match dup {
-                true -> append_extra_lock_targets_loop(lock_targets, lock_len, idx + 1u64, out_len, out),
+                true -> append_extra_lock_targets_slice_loop(lock_targets, idx + 1u64, out_len, out),
                 false -> {
-                    transition out_len < MAX_STORE_TARGETS {
+                    transition out_len < out.length {
                         true -> {
                             out[out_len] = tid;
-                            append_extra_lock_targets_loop(lock_targets, lock_len, idx + 1u64, out_len + 1u64, out)
+                            append_extra_lock_targets_slice_loop(lock_targets, idx + 1u64, out_len + 1u64, out)
                         },
                         false -> StoreCountResult { ok: false, len: out_len }
                     }
                 }
             }
+        }
+    }
+}
+
+public machine collect_policy_targets_into(
+    req_targets: @[u32],
+    lock_targets: @[u32],
+    out: @mutable [u32]
+) -> StoreCountResult
+    ensures result.len <= out.length
+{
+    transition req_targets.length <= out.length {
+        false -> StoreCountResult { ok: false, len: 0u64 },
+        true -> {
+            copy_req_targets_slice_loop(req_targets, 0u64, out);
+            append_extra_lock_targets_slice_loop(lock_targets, 0u64, req_targets.length, out)
         }
     }
 }
@@ -823,8 +896,7 @@ public machine collect_policy_targets(
     requires req_len <= req_targets.length, req_len <= MAX_STORE_TARGETS, lock_len <= lock_targets.length
     ensures result.len <= MAX_STORE_TARGETS
 {
-    copy_req_targets_loop(req_targets, req_len, 0u64, out);
-    append_extra_lock_targets_loop(lock_targets, lock_len, 0u64, req_len, out)
+    collect_policy_targets_into(@req_targets[0u64..req_len], @lock_targets[0u64..lock_len], @mutable out[..])
 }
 
 // =========================================================================
