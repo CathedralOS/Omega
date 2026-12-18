@@ -338,6 +338,25 @@ machine push_children(
     }
 }
 
+const MAX_EXCLUDED_CLAUSES: u64 = 1000000000u64;
+
+machine clear_visited_clauses_loop(
+    visited: @mutable [bool],
+    idx: u64,
+    len: u64
+)
+    requires len <= visited.length && idx <= len
+    terminates by len - idx
+{
+    match idx >= len {
+        true -> {},
+        false -> {
+            visited[idx] = false;
+            clear_visited_clauses_loop(visited, idx + 1u64, len)
+        }
+    }
+}
+
 machine excluded_by_loop(
     cond: SpinCondition,
     input_id: u64,
@@ -350,10 +369,10 @@ machine excluded_by_loop(
     visited: @mutable [bool],
     rem_unvisited: u64
 ) -> bool
-    requires top_idx <= top_len && top_len <= 256u64 && top_len <= clauses.length
-    requires cap <= 256u64 && cap <= stack.length && sp <= cap
-    requires visited.length == 256u64 && rem_unvisited <= 256u64
-    terminates by 513u64 * rem_unvisited + sp + (top_len - top_idx)
+    requires top_idx <= top_len && top_len <= clauses.length && clauses.length <= MAX_EXCLUDED_CLAUSES
+    requires cap <= MAX_EXCLUDED_CLAUSES && cap <= stack.length && sp <= cap
+    requires clauses.length <= visited.length && rem_unvisited <= clauses.length
+    terminates by 1000000001u64 * rem_unvisited + sp + (top_len - top_idx)
 {
     let has_item: bool = sp > 0u64 || top_idx < top_len;
     match !has_item {
@@ -372,7 +391,7 @@ machine excluded_by_loop(
                 true -> stack[next_sp],
                 false -> top_idx
             };
-            match clause_idx < clauses.length && clause_idx < 256u64 {
+            match clause_idx < clauses.length {
                 false -> excluded_by_loop(cond, input_id, clauses, stack, cap, next_sp, next_top, top_len, visited, rem_unvisited),
                 true ->
                     match visited[clause_idx] {
@@ -387,7 +406,7 @@ machine excluded_by_loop(
                                     match c.is_conjunction {
                                         true -> {
                                             let pushed_sp: u64 = push_children(stack, cap, next_sp, c.child_start, c.child_len, 0u64);
-                                            match 513u64 * next_rem + pushed_sp + (top_len - next_top) < 513u64 * rem_unvisited + sp + (top_len - top_idx) {
+                                            match 1000000001u64 * next_rem + pushed_sp + (top_len - next_top) < 1000000001u64 * rem_unvisited + sp + (top_len - top_idx) {
                                                 false -> false,
                                                 true -> excluded_by_loop(cond, input_id, clauses, stack, cap, pushed_sp, next_top, top_len, visited, next_rem)
                                             }
@@ -422,6 +441,30 @@ machine excluded_by_loop(
     }
 }
 
+/// Caller-owned unbounded slice variant of `spin_excluded_by` lifting the 256-clause cap.
+/// Clears `visited[0..clauses.length]` on entry; fails closed (`false`) if `top_len > clauses.length`
+/// or `visited.length < clauses.length`.
+public machine spin_excluded_by_slice(
+    cond: SpinCondition,
+    input_id: u64,
+    clauses: @[BoundClause],
+    top_len: u64,
+    scratch_stack: @mutable [u64],
+    visited: @mutable [bool]
+) -> bool {
+    match top_len <= clauses.length && clauses.length <= MAX_EXCLUDED_CLAUSES && clauses.length <= visited.length {
+        false -> false,
+        true -> {
+            clear_visited_clauses_loop(visited, 0u64, clauses.length);
+            let cap: u64 = match scratch_stack.length <= MAX_EXCLUDED_CLAUSES {
+                true -> scratch_stack.length,
+                false -> MAX_EXCLUDED_CLAUSES
+            };
+            excluded_by_loop(cond, input_id, clauses, scratch_stack, cap, 0u64, 0u64, top_len, visited, clauses.length)
+        }
+    }
+}
+
 public machine spin_excluded_by(
     cond: SpinCondition,
     input_id: u64,
@@ -432,20 +475,16 @@ public machine spin_excluded_by(
     match top_len <= clauses.length {
         false -> false,
         true -> {
-            let cap: u64 = match scratch_stack.length <= 256u64 {
-                true -> scratch_stack.length,
-                false -> 256u64
-            };
-            let eff_top: u64 = match top_len <= 256u64 {
-                true -> top_len,
-                false -> 256u64
-            };
-            let rem: u64 = match clauses.length <= 256u64 {
+            let eff_len: u64 = match clauses.length <= 256u64 {
                 true -> clauses.length,
                 false -> 256u64
             };
-            mutable visited: [bool; 256];
-            excluded_by_loop(cond, input_id, clauses, scratch_stack, cap, 0u64, 0u64, eff_top, @mutable visited[..], rem)
+            let eff_top: u64 = match top_len <= eff_len {
+                true -> top_len,
+                false -> eff_len
+            };
+            mutable visited: [bool; 256] = zero_value::<[bool; 256]>();
+            spin_excluded_by_slice(cond, input_id, @clauses[0u64..eff_len], eff_top, scratch_stack, @mutable visited[..])
         }
     }
 }
