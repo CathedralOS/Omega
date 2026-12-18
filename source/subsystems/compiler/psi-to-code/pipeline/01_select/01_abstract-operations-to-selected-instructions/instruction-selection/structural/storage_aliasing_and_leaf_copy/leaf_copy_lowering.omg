@@ -544,32 +544,24 @@ machine collect_overlapping_fragments_loop(
     }
 }
 
-machine sort_fragments_insert(
-    arr: @mutable [|salc|::TransportFragmentEntry],
-    pos: u64
-) -> bool
-    requires pos < arr.length
-    terminates by pos
-{
-    transition pos > 0u64 {
-        false -> true,
-        true -> {
-            let prev: |salc|::TransportFragmentEntry = arr[pos - 1u64];
-            let curr: |salc|::TransportFragmentEntry = arr[pos];
-            match prev.byte_offset > curr.byte_offset {
-                false -> true,
-                true -> {
-                    arr[pos - 1u64] = curr;
-                    arr[pos] = prev;
-                    sort_fragments_insert(arr, pos - 1u64)
-                }
+machine fragment_less(
+    a: |salc|::TransportFragmentEntry,
+    b: |salc|::TransportFragmentEntry
+) -> bool {
+    match a.byte_offset != b.byte_offset {
+        true -> a.byte_offset < b.byte_offset,
+        false -> match a.byte_size != b.byte_size {
+            true -> a.byte_size < b.byte_size,
+            false -> match a.register_id != b.register_id {
+                true -> a.register_id < b.register_id,
+                false -> a.slot_id < b.slot_id
             }
         }
     }
 }
 
-machine sort_fragments_loop(
-    arr: @mutable [|salc|::TransportFragmentEntry],
+machine fragments_is_sorted_loop(
+    arr: @[|salc|::TransportFragmentEntry],
     len: u64,
     idx: u64
 ) -> bool
@@ -577,12 +569,110 @@ machine sort_fragments_loop(
     requires idx <= len
     terminates by len - idx
 {
-    transition idx < len {
-        false -> true,
+    transition idx >= len {
+        true -> true,
+        false ->
+            match idx > 0u64 && fragment_less(arr[idx], arr[idx - 1u64]) {
+                true -> false,
+                false -> fragments_is_sorted_loop(arr, len, idx + 1u64)
+            }
+    }
+}
+
+machine fragments_sift_down(
+    arr: @mutable [|salc|::TransportFragmentEntry],
+    root: u64,
+    heap_len: u64,
+    steps_remaining: u64
+)
+    requires heap_len <= arr.length && root < heap_len
+    terminates by steps_remaining
+{
+    transition steps_remaining > 0u64 && root < 4611686018427387903u64 {
         true -> {
-            _ = sort_fragments_insert(arr, idx);
-            sort_fragments_loop(arr, len, idx + 1u64)
-        }
+            let left: u64 = root * 2u64 + 1u64;
+            let right: u64 = left + 1u64;
+            let best_left: u64 = match left < heap_len {
+                true -> match fragment_less(arr[root], arr[left]) {
+                    true -> left,
+                    false -> root
+                },
+                false -> root
+            };
+            let best: u64 = match right < heap_len {
+                true -> match fragment_less(arr[best_left], arr[right]) {
+                    true -> right,
+                    false -> best_left
+                },
+                false -> best_left
+            };
+            match best != root {
+                true -> {
+                    let tmp: |salc|::TransportFragmentEntry = arr[root];
+                    arr[root] = arr[best];
+                    arr[best] = tmp;
+                    fragments_sift_down(arr, best, heap_len, steps_remaining - 1u64)
+                },
+                false -> {}
+            }
+        },
+        false -> {}
+    }
+}
+
+machine fragments_heapify_loop(
+    arr: @mutable [|salc|::TransportFragmentEntry],
+    idx: u64,
+    len: u64
+)
+    requires len <= arr.length && idx <= len
+    terminates by idx
+{
+    transition idx > 0u64 {
+        true -> {
+            let parent: u64 = idx - 1u64;
+            fragments_sift_down(arr, parent, len, 64u64);
+            fragments_heapify_loop(arr, parent, len)
+        },
+        false -> {}
+    }
+}
+
+machine fragments_extract_loop(
+    arr: @mutable [|salc|::TransportFragmentEntry],
+    end: u64
+)
+    requires end <= arr.length
+    terminates by end
+{
+    transition end > 1u64 {
+        true -> {
+            let last: u64 = end - 1u64;
+            let tmp: |salc|::TransportFragmentEntry = arr[0u64];
+            arr[0u64] = arr[last];
+            arr[last] = tmp;
+            fragments_sift_down(arr, 0u64, last, 64u64);
+            fragments_extract_loop(arr, last)
+        },
+        false -> {}
+    }
+}
+
+machine sort_fragments_loop(
+    arr: @mutable [|salc|::TransportFragmentEntry],
+    len: u64,
+    _idx: u64
+) -> bool
+    requires len <= arr.length
+    requires _idx <= len
+{
+    match len > 1u64 && !fragments_is_sorted_loop(arr, len, 1u64) {
+        true -> {
+            fragments_heapify_loop(arr, len / 2u64, len);
+            fragments_extract_loop(arr, len);
+            true
+        },
+        false -> true
     }
 }
 
