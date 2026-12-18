@@ -6,6 +6,8 @@
 
 public const MAX_MACHINES: u64 = 32u64;
 public const MAX_SITES: u64 = 32u64;
+public const MAX_MASK_MACHINES: u64 = 64u64;
+public const MAX_UNBOUNDED_SITES: u64 = 1048576u64;
 
 public const TARGET_DIRECT: u32 = 0u32;
 public const TARGET_DYNAMIC_CONSTRUCTED: u32 = 1u32;
@@ -33,6 +35,11 @@ public data ReachSummary [copy] {
     formal_ceiling_mask: u64;
 }
 
+public data ReachSolveResult [copy] {
+    ok: bool;
+    summary: ReachSummary;
+}
+
 public machine bit_u64(
     idx: u64
 ) -> u64 {
@@ -42,185 +49,111 @@ public machine bit_u64(
     }
 }
 
-/// 1:1 port of `reachable_callable_invocations_with_roots` over a compact machine
-/// and call-site graph (each machine `m in 0..num_machines` carries one callable
-/// formal input slot `m`, and each descriptor `m` selects machine `m`).
-///
-/// Writes per-site `out_selected[site_idx]` (bitmask of selected callee machines)
-/// and `out_unresolved[site_idx]` (whether the dynamic call site retains an
-/// unresolved callable ceiling), and returns `ReachSummary`.
-public machine solve_reachable_callables(
+machine popcount16(
+    mask: u64
+) -> u64
+    ensures result <= 510u64
+{
+    let m: u64 = mask & 65535u64;
+    let b1: u64 = (m & 21845u64) + ((m >> 1u64) & 21845u64);
+    let b2: u64 = (b1 & 13107u64) + ((b1 >> 2u64) & 13107u64);
+    let b4: u64 = (b2 & 3855u64) + ((b2 >> 4u64) & 3855u64);
+    (b4 & 255u64) + ((b4 >> 8u64) & 255u64)
+}
+
+machine popcount64(
+    mask: u64
+) -> u64
+    ensures result <= 64u64
+{
+    let total: u64 = popcount16(mask) + popcount16(mask >> 16u64) + popcount16(mask >> 32u64) + popcount16(mask >> 48u64);
+    match total <= 64u64 {
+        true -> total,
+        false -> 64u64
+    }
+}
+
+/// 1:1 port of `reachable_callable_invocations_with_roots` over caller-owned slices
+/// supporting up to 64 machines (full `u64` bitmask) and unbounded call sites (up to
+/// `MAX_UNBOUNDED_SITES`) without stack-array caps.
+/// Fails closed (`ok == false`) if `num_machines > 64`, `sites.length > MAX_UNBOUNDED_SITES`,
+/// or any output/scratch slice is undersized.
+public machine solve_reachable_callables_into(
     num_machines: u64,
     sites: @[CallSiteDesc],
     initial_roots_mask: u64,
     out_selected: @mutable [u64],
-    out_unresolved: @mutable [bool]
-) -> ReachSummary
-    requires num_machines <= MAX_MACHINES && sites.length <= MAX_SITES && out_selected.length >= sites.length && out_unresolved.length >= sites.length
-{
-    mutable formal_desc: [u64; 32] = [
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
-    ];
-    mutable formal_inputs: [u64; 32] = [
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
-    ];
-    mutable formal_active: [bool; 32] = [
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false
-    ];
-    mutable formal_ceiling: [bool; 32] = [
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false
-    ];
-    clear_outputs(sites.length, out_selected, out_unresolved, 0u64);
-    let valid_roots_mask: u64 = initial_roots_mask & machine_mask_limit(num_machines);
-    let init_rank: u64 = reach_lattice_rank(
-        num_machines,
-        sites.length,
-        valid_roots_mask,
-        valid_roots_mask,
-        @formal_desc[..],
-        @formal_inputs[..],
-        @formal_active[..],
-        @formal_ceiling[..],
-        @out_selected[..]
-    );
-    let summary: ReachSummary = fixpoint(
-        num_machines,
-        sites,
-        valid_roots_mask,
-        valid_roots_mask,
-        @mutable formal_desc[..],
-        @mutable formal_inputs[..],
-        @mutable formal_active[..],
-        @mutable formal_ceiling[..],
-        out_selected,
-        init_rank
-    );
-    finalize_sites(num_machines, sites, summary.reached_mask, @formal_desc[..], @formal_inputs[..], @formal_ceiling[..], out_unresolved, 0u64);
-    summary
+    out_unresolved: @mutable [bool],
+    formal_desc: @mutable [u64],
+    formal_inputs: @mutable [u64],
+    formal_active: @mutable [bool],
+    formal_ceiling: @mutable [bool]
+) -> ReachSolveResult {
+    let empty_summary: ReachSummary = ReachSummary {
+        reached_mask: 0u64,
+        roots_mask: 0u64,
+        formal_ceiling_mask: 0u64
+    };
+    match num_machines > MAX_MASK_MACHINES || sites.length > MAX_UNBOUNDED_SITES || out_selected.length < sites.length || out_unresolved.length < sites.length
+            || formal_desc.length < num_machines || formal_inputs.length < num_machines || formal_active.length < num_machines || formal_ceiling.length < num_machines {
+        true -> ReachSolveResult { ok: false, summary: empty_summary },
+        false -> {
+            clear_formals(num_machines, formal_desc, formal_inputs, formal_active, formal_ceiling, 0u64);
+            clear_outputs(sites.length, out_selected, out_unresolved, 0u64);
+            let valid_roots_mask: u64 = initial_roots_mask & machine_mask_limit(num_machines);
+            let max_rank: u64 = 128u64 + num_machines * 130u64 + sites.length * 64u64;
+            let init_rank: u64 = reach_lattice_rank(
+                num_machines,
+                sites.length,
+                max_rank,
+                valid_roots_mask,
+                valid_roots_mask,
+                @formal_desc[..],
+                @formal_inputs[..],
+                @formal_active[..],
+                @formal_ceiling[..],
+                @out_selected[..]
+            );
+            let summary: ReachSummary = fixpoint(
+                num_machines,
+                sites,
+                max_rank,
+                valid_roots_mask,
+                valid_roots_mask,
+                formal_desc,
+                formal_inputs,
+                formal_active,
+                formal_ceiling,
+                out_selected,
+                max_rank - init_rank
+            );
+            finalize_sites(num_machines, sites, summary.reached_mask, @formal_desc[..], @formal_inputs[..], @formal_ceiling[..], out_unresolved, 0u64);
+            ReachSolveResult { ok: true, summary: summary }
+        }
+    }
+
+    machine clear_formals(
+        n: u64,
+        formal_desc: @mutable [u64],
+        formal_inputs: @mutable [u64],
+        formal_active: @mutable [bool],
+        formal_ceiling: @mutable [bool],
+        idx: u64
+    )
+        requires n <= formal_desc.length && n <= formal_inputs.length && n <= formal_active.length && n <= formal_ceiling.length && idx <= n
+        terminates by n - idx
+    {
+        transition idx < n {
+            true -> {
+                formal_desc[idx] = 0u64;
+                formal_inputs[idx] = 0u64;
+                formal_active[idx] = false;
+                formal_ceiling[idx] = false;
+                clear_formals(n, formal_desc, formal_inputs, formal_active, formal_ceiling, idx + 1u64)
+            },
+            _ -> {}
+        }
+    }
 
     machine clear_outputs(
         n: u64,
@@ -244,9 +177,12 @@ public machine solve_reachable_callables(
     machine machine_mask_limit(
         num_machines: u64
     ) -> u64
-        requires num_machines <= MAX_MACHINES
+        requires num_machines <= MAX_MASK_MACHINES
     {
-        (1u64 << num_machines) - 1u64
+        match num_machines == 64u64 {
+            true -> 18446744073709551615u64,
+            false -> (1u64 << num_machines) - 1u64
+        }
     }
 
     machine eval_sites(
@@ -262,10 +198,10 @@ public machine solve_reachable_callables(
         next_roots: u64,
         changed: bool
     ) -> ReachSummary
-        requires num_machines <= MAX_MACHINES
+        requires num_machines <= MAX_MASK_MACHINES
             && sites.length <= out_selected.length
-            && formal_desc.length == MAX_MACHINES
-            && formal_active.length == MAX_MACHINES
+            && num_machines <= formal_desc.length
+            && num_machines <= formal_active.length
             && idx <= sites.length
         terminates by sites.length - idx
     {
@@ -307,9 +243,7 @@ public machine solve_reachable_callables(
                                     _ ->
                                         match s.target_kind == TARGET_DYNAMIC_FORMAL {
                                             true -> {
-                                                let was_active: bool = formal_active[s.caller];
                                                 formal_active[s.caller] = true;
-                                                let _unused: bool = was_active;
                                                 formal_desc[s.caller] & valid_mask
                                             },
                                             _ -> 0u64
@@ -355,13 +289,13 @@ public machine solve_reachable_callables(
         site_idx: u64,
         changed: bool
     ) -> bool
-        requires num_machines <= MAX_MACHINES
+        requires num_machines <= MAX_MASK_MACHINES
             && callee < num_machines
             && sites.length <= out_selected.length
-            && formal_desc.length == MAX_MACHINES
-            && formal_inputs.length == MAX_MACHINES
-            && formal_active.length == MAX_MACHINES
-            && formal_ceiling.length == MAX_MACHINES
+            && num_machines <= formal_desc.length
+            && num_machines <= formal_inputs.length
+            && num_machines <= formal_active.length
+            && num_machines <= formal_ceiling.length
             && site_idx <= sites.length
         terminates by sites.length - site_idx
     {
@@ -400,9 +334,7 @@ public machine solve_reachable_callables(
                                     _ ->
                                         match s.actual_kind == ACTUAL_FORMAL {
                                             true -> {
-                                                let was_act: bool = formal_active[s.caller];
                                                 formal_active[s.caller] = true;
-                                                let _unused: bool = was_act;
                                                 formal_desc[callee] = prev_d | formal_desc[s.caller];
                                                 formal_inputs[callee] = prev_i | formal_inputs[s.caller];
                                                 formal_ceiling[callee] = prev_c || formal_ceiling[s.caller];
@@ -447,12 +379,12 @@ public machine solve_reachable_callables(
         callee: u64,
         changed: bool
     ) -> bool
-        requires num_machines <= MAX_MACHINES
+        requires num_machines <= MAX_MASK_MACHINES
             && sites.length <= out_selected.length
-            && formal_desc.length == MAX_MACHINES
-            && formal_inputs.length == MAX_MACHINES
-            && formal_active.length == MAX_MACHINES
-            && formal_ceiling.length == MAX_MACHINES
+            && num_machines <= formal_desc.length
+            && num_machines <= formal_inputs.length
+            && num_machines <= formal_active.length
+            && num_machines <= formal_ceiling.length
             && callee <= num_machines
         terminates by num_machines - callee
     {
@@ -523,11 +455,11 @@ public machine solve_reachable_callables(
         idx: u64,
         promoted: bool
     ) -> bool
-        requires num_machines <= MAX_MACHINES
-            && formal_desc.length == MAX_MACHINES
-            && formal_inputs.length == MAX_MACHINES
-            && formal_active.length == MAX_MACHINES
-            && formal_ceiling.length == MAX_MACHINES
+        requires num_machines <= MAX_MASK_MACHINES
+            && num_machines <= formal_desc.length
+            && num_machines <= formal_inputs.length
+            && num_machines <= formal_active.length
+            && num_machines <= formal_ceiling.length
             && idx <= num_machines
         terminates by num_machines - idx
     {
@@ -550,7 +482,7 @@ public machine solve_reachable_callables(
         idx: u64,
         acc: u64
     ) -> u64
-        requires num_machines <= MAX_MACHINES && formal_ceiling.length == MAX_MACHINES && idx <= num_machines
+        requires num_machines <= MAX_MASK_MACHINES && num_machines <= formal_ceiling.length && idx <= num_machines
         terminates by num_machines - idx
     {
         transition idx < num_machines {
@@ -571,7 +503,7 @@ public machine solve_reachable_callables(
         idx: u64,
         acc: u64
     ) -> u64
-        requires num_machines <= MAX_MACHINES && formal_active.length == MAX_MACHINES && idx <= num_machines && acc <= idx
+        requires num_machines <= MAX_MASK_MACHINES && num_machines <= formal_active.length && idx <= num_machines && acc <= idx
         terminates by num_machines - idx
     {
         transition idx < num_machines {
@@ -586,27 +518,6 @@ public machine solve_reachable_callables(
         }
     }
 
-    machine popcount_u64_loop(
-        mask: u64,
-        bit: u64,
-        acc: u64
-    ) -> u64
-        requires bit <= 64u64 && acc <= bit
-        ensures result <= 64u64
-        terminates by 64u64 - bit
-    {
-        transition bit < 64u64 {
-            false -> acc,
-            true -> {
-                let inc: u64 = match (mask & (1u64 << bit)) != 0u64 {
-                    true -> 1u64,
-                    _ -> 0u64
-                };
-                popcount_u64_loop(mask, bit + 1u64, acc + inc)
-            }
-        }
-    }
-
     machine formals_rank_loop(
         num_machines: u64,
         formal_desc: @[u64],
@@ -616,21 +527,21 @@ public machine solve_reachable_callables(
         idx: u64,
         acc: u64
     ) -> u64
-        requires num_machines <= MAX_MACHINES
-            && formal_desc.length == MAX_MACHINES
-            && formal_inputs.length == MAX_MACHINES
-            && formal_active.length == MAX_MACHINES
-            && formal_ceiling.length == MAX_MACHINES
+        requires num_machines <= MAX_MASK_MACHINES
+            && num_machines <= formal_desc.length
+            && num_machines <= formal_inputs.length
+            && num_machines <= formal_active.length
+            && num_machines <= formal_ceiling.length
             && idx <= num_machines
-            && acc <= 4160u64
-        ensures result <= 4160u64
+            && acc <= num_machines * 130u64
+        ensures result <= num_machines * 130u64
         terminates by num_machines - idx
     {
         transition idx < num_machines {
             false -> acc,
             true -> {
-                let d_bits: u64 = popcount_u64_loop(formal_desc[idx], 0u64, 0u64);
-                let i_bits: u64 = popcount_u64_loop(formal_inputs[idx], 0u64, 0u64);
+                let d_bits: u64 = popcount64(formal_desc[idx]);
+                let i_bits: u64 = popcount64(formal_inputs[idx]);
                 let a_bit: u64 = match formal_active[idx] {
                     true -> 1u64,
                     _ -> 0u64
@@ -639,10 +550,11 @@ public machine solve_reachable_callables(
                     true -> 1u64,
                     _ -> 0u64
                 };
-                let next_acc: u64 = acc +% d_bits +% i_bits +% a_bit +% c_bit;
-                let clamped: u64 = match next_acc <= 4160u64 {
-                    true -> next_acc,
-                    _ -> 4160u64
+                let cap: u64 = num_machines * 130u64;
+                let row: u64 = d_bits + i_bits + a_bit + c_bit;
+                let clamped: u64 = match acc + row <= cap {
+                    true -> acc + row,
+                    _ -> cap
                 };
                 formals_rank_loop(num_machines, formal_desc, formal_inputs, formal_active, formal_ceiling, idx + 1u64, clamped)
             }
@@ -655,18 +567,18 @@ public machine solve_reachable_callables(
         idx: u64,
         acc: u64
     ) -> u64
-        requires num_sites <= MAX_SITES && num_sites <= out_selected.length && idx <= num_sites && acc <= 2048u64
-        ensures result <= 2048u64
+        requires num_sites <= MAX_UNBOUNDED_SITES && num_sites <= out_selected.length && idx <= num_sites && acc <= num_sites * 64u64
+        ensures result <= num_sites * 64u64
         terminates by num_sites - idx
     {
         transition idx < num_sites {
             false -> acc,
             true -> {
-                let s_bits: u64 = popcount_u64_loop(out_selected[idx], 0u64, 0u64);
-                let next_acc: u64 = acc +% s_bits;
-                let clamped: u64 = match next_acc <= 2048u64 {
-                    true -> next_acc,
-                    _ -> 2048u64
+                let s_bits: u64 = popcount64(out_selected[idx]);
+                let cap: u64 = num_sites * 64u64;
+                let clamped: u64 = match acc + s_bits <= cap {
+                    true -> acc + s_bits,
+                    _ -> cap
                 };
                 sites_rank_loop(num_sites, out_selected, idx + 1u64, clamped)
             }
@@ -676,6 +588,7 @@ public machine solve_reachable_callables(
     machine reach_lattice_rank(
         num_machines: u64,
         num_sites: u64,
+        max_rank: u64,
         reached_mask: u64,
         roots_mask: u64,
         formal_desc: @[u64],
@@ -684,25 +597,31 @@ public machine solve_reachable_callables(
         formal_ceiling: @[bool],
         out_selected: @[u64]
     ) -> u64
-        requires num_machines <= MAX_MACHINES
-            && num_sites <= MAX_SITES
+        requires num_machines <= MAX_MASK_MACHINES
+            && num_sites <= MAX_UNBOUNDED_SITES
+            && max_rank == 128u64 + num_machines * 130u64 + num_sites * 64u64
             && num_sites <= out_selected.length
-            && formal_desc.length == MAX_MACHINES
-            && formal_inputs.length == MAX_MACHINES
-            && formal_active.length == MAX_MACHINES
-            && formal_ceiling.length == MAX_MACHINES
-        ensures result <= 6400u64
+            && num_machines <= formal_desc.length
+            && num_machines <= formal_inputs.length
+            && num_machines <= formal_active.length
+            && num_machines <= formal_ceiling.length
+        ensures result <= max_rank
     {
-        let r_bits: u64 = popcount_u64_loop(reached_mask, 0u64, 0u64);
-        let rt_bits: u64 = popcount_u64_loop(roots_mask, 0u64, 0u64);
+        let r_bits: u64 = popcount64(reached_mask);
+        let rt_bits: u64 = popcount64(roots_mask);
         let f_rank: u64 = formals_rank_loop(num_machines, formal_desc, formal_inputs, formal_active, formal_ceiling, 0u64, 0u64);
         let s_rank: u64 = sites_rank_loop(num_sites, out_selected, 0u64, 0u64);
-        r_bits + rt_bits + f_rank + s_rank
+        let total: u64 = r_bits + rt_bits + f_rank + s_rank;
+        match total <= max_rank {
+            true -> total,
+            _ -> max_rank
+        }
     }
 
     machine fixpoint(
         num_machines: u64,
         sites: @[CallSiteDesc],
+        max_rank: u64,
         reached_mask: u64,
         roots_mask: u64,
         formal_desc: @mutable [u64],
@@ -710,17 +629,18 @@ public machine solve_reachable_callables(
         formal_active: @mutable [bool],
         formal_ceiling: @mutable [bool],
         out_selected: @mutable [u64],
-        prev_rank: u64
+        rem_rank: u64
     ) -> ReachSummary
-        requires num_machines <= MAX_MACHINES
-            && sites.length <= MAX_SITES
+        requires num_machines <= MAX_MASK_MACHINES
+            && sites.length <= MAX_UNBOUNDED_SITES
+            && max_rank == 128u64 + num_machines * 130u64 + sites.length * 64u64
             && sites.length <= out_selected.length
-            && formal_desc.length == MAX_MACHINES
-            && formal_inputs.length == MAX_MACHINES
-            && formal_active.length == MAX_MACHINES
-            && formal_ceiling.length == MAX_MACHINES
-            && prev_rank <= 6400u64
-        terminates by 6400u64 - prev_rank
+            && num_machines <= formal_desc.length
+            && num_machines <= formal_inputs.length
+            && num_machines <= formal_active.length
+            && num_machines <= formal_ceiling.length
+            && rem_rank <= max_rank
+        terminates by rem_rank
     {
         let active_before: u64 = count_active(num_machines, @formal_active[..], 0u64, 0u64);
         let step: ReachSummary = eval_sites(
@@ -756,6 +676,7 @@ public machine solve_reachable_callables(
                 let next_rank: u64 = reach_lattice_rank(
                     num_machines,
                     sites.length,
+                    max_rank,
                     step.reached_mask,
                     step.roots_mask,
                     @formal_desc[..],
@@ -764,11 +685,13 @@ public machine solve_reachable_callables(
                     @formal_ceiling[..],
                     @out_selected[..]
                 );
-                match next_rank > prev_rank && 6400u64 - next_rank < 6400u64 - prev_rank {
+                let next_rem: u64 = max_rank - next_rank;
+                match next_rem < rem_rank {
                     true ->
                         fixpoint(
                             num_machines,
                             sites,
+                            max_rank,
                             step.reached_mask,
                             step.roots_mask,
                             formal_desc,
@@ -776,7 +699,7 @@ public machine solve_reachable_callables(
                             formal_active,
                             formal_ceiling,
                             out_selected,
-                            next_rank
+                            next_rem
                         ),
                     _ ->
                         ReachSummary {
@@ -793,6 +716,7 @@ public machine solve_reachable_callables(
                         let next_rank: u64 = reach_lattice_rank(
                             num_machines,
                             sites.length,
+                            max_rank,
                             step.reached_mask,
                             step.roots_mask,
                             @formal_desc[..],
@@ -801,11 +725,13 @@ public machine solve_reachable_callables(
                             @formal_ceiling[..],
                             @out_selected[..]
                         );
-                        match next_rank > prev_rank && 6400u64 - next_rank < 6400u64 - prev_rank {
+                        let next_rem: u64 = max_rank - next_rank;
+                        match next_rem < rem_rank {
                             true ->
                                 fixpoint(
                                     num_machines,
                                     sites,
+                                    max_rank,
                                     step.reached_mask,
                                     step.roots_mask,
                                     formal_desc,
@@ -813,7 +739,7 @@ public machine solve_reachable_callables(
                                     formal_active,
                                     formal_ceiling,
                                     out_selected,
-                                    next_rank
+                                    next_rem
                                 ),
                             _ ->
                                 ReachSummary {
@@ -844,11 +770,11 @@ public machine solve_reachable_callables(
         out_unresolved: @mutable [bool],
         idx: u64
     )
-        requires num_machines <= MAX_MACHINES
+        requires num_machines <= MAX_MASK_MACHINES
             && sites.length <= out_unresolved.length
-            && formal_desc.length == MAX_MACHINES
-            && formal_inputs.length == MAX_MACHINES
-            && formal_ceiling.length == MAX_MACHINES
+            && num_machines <= formal_desc.length
+            && num_machines <= formal_inputs.length
+            && num_machines <= formal_ceiling.length
             && idx <= sites.length
         terminates by sites.length - idx
     {
@@ -886,6 +812,40 @@ public machine solve_reachable_callables(
             }
         }
     }
+}
+
+/// 1:1 port of `reachable_callable_invocations_with_roots` over a compact machine
+/// and call-site graph (each machine `m in 0..num_machines` carries one callable
+/// formal input slot `m`, and each descriptor `m` selects machine `m`).
+///
+/// Writes per-site `out_selected[site_idx]` (bitmask of selected callee machines)
+/// and `out_unresolved[site_idx]` (whether the dynamic call site retains an
+/// unresolved callable ceiling), and returns `ReachSummary`.
+public machine solve_reachable_callables(
+    num_machines: u64,
+    sites: @[CallSiteDesc],
+    initial_roots_mask: u64,
+    out_selected: @mutable [u64],
+    out_unresolved: @mutable [bool]
+) -> ReachSummary
+    requires num_machines <= MAX_MACHINES && sites.length <= MAX_SITES && out_selected.length >= sites.length && out_unresolved.length >= sites.length
+{
+    mutable formal_desc: [u64; 32] = zero_value::<[u64; 32]>();
+    mutable formal_inputs: [u64; 32] = zero_value::<[u64; 32]>();
+    mutable formal_active: [bool; 32] = zero_value::<[bool; 32]>();
+    mutable formal_ceiling: [bool; 32] = zero_value::<[bool; 32]>();
+    let res: ReachSolveResult = solve_reachable_callables_into(
+        num_machines,
+        sites,
+        initial_roots_mask,
+        out_selected,
+        out_unresolved,
+        @mutable formal_desc[..],
+        @mutable formal_inputs[..],
+        @mutable formal_active[..],
+        @mutable formal_ceiling[..]
+    );
+    res.summary
 }
 
 public const NO_INCOMING_EDGE: u32 = 4294967295u32;
