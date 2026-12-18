@@ -576,6 +576,24 @@ machine rejoin_supplied_loop(
     }
 }
 
+machine plan_rows_req_sorted(
+    rows: @[PlanRow],
+    i: u64,
+    n: u64
+) -> bool
+    requires i <= n && n <= rows.length
+    terminates by n - i
+{
+    transition i < n {
+        true ->
+            match i > 0 && rows[i].requirement_id < rows[i - 1].requirement_id {
+                true -> false,
+                _ -> plan_rows_req_sorted(rows, i + 1, n)
+            },
+        _ -> true
+    }
+}
+
 machine count_rows_for_req(
     rows: @[PlanRow],
     i: u64,
@@ -601,6 +619,7 @@ machine prepare_syscalls_loop(
     demanded: @[u64],
     i: u64,
     rows_n: u64,
+    rows_sorted: bool,
     dem_n: u64,
     dem_sorted: bool,
     out_settlements: @mutable [PreparedSettlement],
@@ -613,10 +632,14 @@ machine prepare_syscalls_loop(
         true -> {
             let row: PlanRow = plan_rows[i];
             match row.binding_kind != BIND_SYSCALL || !demanded_contains(demanded, dem_n, dem_sorted, row.requirement_id) {
-                true -> prepare_syscalls_loop(plan_rows, demanded, i + 1, rows_n, dem_n, dem_sorted, out_settlements, out_count),
+                true -> prepare_syscalls_loop(plan_rows, demanded, i + 1, rows_n, rows_sorted, dem_n, dem_sorted, out_settlements, out_count),
                 _ -> {
-                    let cnt: u64 = count_rows_for_req(plan_rows, 0, rows_n, row.requirement_id, 0);
-                    match cnt != 1 {
+                    let unique_ok: bool = match rows_sorted {
+                        true ->
+                            (i == 0 || plan_rows[i - 1].requirement_id != row.requirement_id) && (i + 1 >= rows_n || plan_rows[i + 1].requirement_id != row.requirement_id),
+                        _ -> count_rows_for_req(plan_rows, 0, rows_n, row.requirement_id, 0) == 1
+                    };
+                    match !unique_ok {
                         true -> SEB_ERR_SYSCALL_AMBIGUOUS,
                         _ ->
                             match $out_count >= out_settlements.length {
@@ -632,7 +655,7 @@ machine prepare_syscalls_loop(
                                         execution_identity: nonzero_u64(row.requirement_id ^ row.plan_commitment ^ row.syscall_number)
                                     };
                                     $out_count = s_n + 1;
-                                    prepare_syscalls_loop(plan_rows, demanded, i + 1, rows_n, dem_n, dem_sorted, out_settlements, out_count)
+                                    prepare_syscalls_loop(plan_rows, demanded, i + 1, rows_n, rows_sorted, dem_n, dem_sorted, out_settlements, out_count)
                                 }
                             }
                     }
@@ -674,7 +697,7 @@ public machine prepare_source_evaluated_bindings_into(
                     header
                 },
                 _ -> {
-                    let dem_sorted: bool = dem_n > 8 && u64_slice_is_sorted(demanded, 1, dem_n);
+                    let dem_sorted: bool = dem_n > 8 && u64_slice_is_sorted(demanded, 0, dem_n);
                     mutable exact_len: u64 = 0;
                     let imp_st: u64 = match dem_n == 0 || rows_n == 0 {
                         true -> SEB_OK,
@@ -696,11 +719,11 @@ public machine prepare_source_evaluated_bindings_into(
                                     mutable dup_imp: bool = false;
                                     match exact_n > 1 {
                                         true -> {
-                                            match exact_is_sorted(@exact_scratch[..], 1, exact_n) {
+                                            match exact_is_sorted(@exact_scratch[..], 0, exact_n) {
                                                 true -> {},
                                                 _ -> sort_exact_heapsort(exact_scratch, exact_n)
                                             };
-                                            dup_imp = exact_has_dup(@exact_scratch[..], 1, exact_n);
+                                            dup_imp = exact_has_dup(@exact_scratch[..], 0, exact_n);
                                         },
                                         _ -> {}
                                     };
@@ -716,7 +739,7 @@ public machine prepare_source_evaluated_bindings_into(
                                                 _ ->
                                                     match sup_n == 0 {
                                                         true -> {
-                                                            let id_sorted: bool = id_n > 8 && u64_slice_is_sorted(identities, 1, id_n);
+                                                            let id_sorted: bool = id_n > 8 && u64_slice_is_sorted(identities, 0, id_n);
                                                             mint_imports_loop(
                                                                 plan_rows,
                                                                 identities,
@@ -760,6 +783,7 @@ public machine prepare_source_evaluated_bindings_into(
                                                     header
                                                 },
                                                 _ -> {
+                                                    let rows_sorted: bool = plan_rows_req_sorted(plan_rows, 0, rows_n);
                                                     let sys_st: u64 = match dem_n == 0 || rows_n == 0 {
                                                         true -> SEB_OK,
                                                         _ ->
@@ -768,11 +792,507 @@ public machine prepare_source_evaluated_bindings_into(
                                                                 demanded,
                                                                 0,
                                                                 rows_n,
+                                                                rows_sorted,
                                                                 dem_n,
                                                                 dem_sorted,
                                                                 out_settlements,
                                                                 @mutable out_count
                                                             )
+                                                    };
+                                                    header.status = sys_st;
+                                                    match sys_st != SEB_OK {
+                                                        true -> {
+                                                            header.settlement_count = 0;
+                                                        },
+                                                        _ -> {
+                                                            header.settlement_count = out_count;
+                                                        }
+                                                    };
+                                                    header
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// =========================================================================
+// Inline-bitmask + O(R log R) indexed preparation
+// =========================================================================
+
+machine rejoin_supplied_inline_loop(
+    supplied: @[SuppliedSettlement],
+    i: u64,
+    sup_n: u64,
+    exact: @[ExactPlanEntry],
+    exact_n: u64,
+    seen_mask: u64,
+    remaining: u64,
+    out_settlements: @mutable [PreparedSettlement],
+    out_count: @mutable u64
+) -> u64
+    requires i <= sup_n && sup_n <= supplied.length && exact_n <= exact.length && exact_n <= 64
+    terminates by sup_n - i
+{
+    transition i < sup_n {
+        true -> {
+            let sup: SuppliedSettlement = supplied[i];
+            let idx: u64 = bsearch_exact(exact, 0, exact_n, sup.requirement_id);
+            match idx >= exact_n || idx >= exact.length || idx >= 64 {
+                true -> SEB_ERR_SUPPLIED_NOT_DEMANDED,
+                _ -> {
+                    let bit: u64 = 1u64 << idx;
+                    match (seen_mask & bit) != 0u64 {
+                        true -> SEB_ERR_SUPPLIED_DUPLICATE,
+                        _ ->
+                            match exact[idx].plan_report_fingerprint != sup.provider_plan_report_identity {
+                                true -> SEB_ERR_SUPPLIED_REPORT_MISMATCH,
+                                _ ->
+                                    match $out_count >= out_settlements.length {
+                                        true -> SEB_ERR_CAPACITY,
+                                        _ -> {
+                                            let next_rem: u64 = match remaining > 0 {
+                                                true -> remaining - 1,
+                                                _ -> 0
+                                            };
+                                            let s_n: u64 = $out_count;
+                                            out_settlements[s_n] = PreparedSettlement {
+                                                requirement_id: sup.requirement_id,
+                                                plan_report_fingerprint: exact[idx].plan_report_fingerprint,
+                                                realization_kind: REAL_FOREIGN,
+                                                same_stack_bytes: sup.same_stack_bytes,
+                                                same_stack_alignment: SAME_STACK_ALIGNMENT,
+                                                execution_identity: nonzero_u64(sup.requirement_id ^ sup.provider_plan_report_identity)
+                                            };
+                                            $out_count = s_n + 1;
+                                            rejoin_supplied_inline_loop(
+                                                supplied,
+                                                i + 1,
+                                                sup_n,
+                                                exact,
+                                                exact_n,
+                                                seen_mask | bit,
+                                                next_rem,
+                                                out_settlements,
+                                                out_count
+                                            )
+                                        }
+                                    }
+                            }
+                    }
+                }
+            }
+        },
+        _ ->
+            match remaining > 0 {
+                true -> SEB_ERR_SUPPLIED_MISSING_DEMANDED,
+                _ -> SEB_OK
+            }
+    }
+}
+
+machine sift_down_u64(
+    arr: @mutable [u64],
+    heap_len: u64,
+    root_index: u64,
+    steps_remaining: u64
+)
+    requires heap_len <= arr.length && root_index < heap_len
+    terminates by steps_remaining
+{
+    transition steps_remaining > 0u64 && root_index < 1073741824u64 {
+        true -> {
+            let left_child: u64 = (root_index * 2u64) + 1u64;
+            match left_child < heap_len && left_child < arr.length {
+                true -> {
+                    let right_child: u64 = left_child + 1u64;
+                    let largest_child: u64 = match right_child < heap_len && right_child < arr.length && arr[right_child] > arr[left_child] {
+                        true -> right_child,
+                        false -> left_child
+                    };
+                    match largest_child < heap_len && largest_child < arr.length && arr[largest_child] > arr[root_index] {
+                        true -> {
+                            let tmp: u64 = arr[root_index];
+                            arr[root_index] = arr[largest_child];
+                            arr[largest_child] = tmp;
+                            sift_down_u64(arr, heap_len, largest_child, steps_remaining - 1u64)
+                        },
+                        false -> {}
+                    }
+                },
+                false -> {}
+            }
+        },
+        false -> {}
+    }
+}
+
+machine build_u64_heap(
+    arr: @mutable [u64],
+    n: u64,
+    remaining: u64
+)
+    requires n <= arr.length && remaining <= n
+    terminates by remaining
+{
+    transition remaining > 0u64 {
+        true -> {
+            let node_index: u64 = remaining - 1u64;
+            sift_down_u64(arr, n, node_index, n);
+            build_u64_heap(arr, n, node_index)
+        },
+        false -> {}
+    }
+}
+
+machine extract_u64_heap(
+    arr: @mutable [u64],
+    heap_len: u64
+)
+    requires heap_len <= arr.length
+    terminates by heap_len
+{
+    transition heap_len > 1u64 {
+        true -> {
+            let last_index: u64 = heap_len - 1u64;
+            let top_val: u64 = arr[0u64];
+            arr[0u64] = arr[last_index];
+            arr[last_index] = top_val;
+            sift_down_u64(arr, last_index, 0u64, last_index);
+            extract_u64_heap(arr, last_index)
+        },
+        false -> {}
+    }
+}
+
+machine sort_u64_heapsort(
+    arr: @mutable [u64],
+    n: u64
+)
+    requires n <= arr.length
+{
+    match n <= 1u64 {
+        true -> {},
+        false -> {
+            build_u64_heap(arr, n, n / 2u64);
+            extract_u64_heap(arr, n)
+        }
+    }
+}
+
+machine lower_bound_u64(
+    arr: @[u64],
+    lo: u64,
+    hi: u64,
+    target: u64
+) -> u64
+    requires lo <= hi && hi <= arr.length
+    ensures result <= hi && result <= arr.length
+    terminates by hi - lo
+{
+    transition lo < hi {
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2;
+            match mid >= lo && mid < hi && hi - (mid + 1) < hi - lo && mid - lo < hi - lo {
+                true ->
+                    match arr[mid] < target {
+                        true -> lower_bound_u64(arr, mid + 1, hi, target),
+                        _ -> lower_bound_u64(arr, lo, mid, target)
+                    },
+                _ -> lo
+            }
+        },
+        _ -> lo
+    }
+}
+
+machine has_demanded_syscall(
+    plan_rows: @[PlanRow],
+    demanded: @[u64],
+    i: u64,
+    rows_n: u64,
+    dem_n: u64,
+    dem_sorted: bool
+) -> bool
+    requires i <= rows_n && rows_n <= plan_rows.length && dem_n <= demanded.length
+    terminates by rows_n - i
+{
+    transition i < rows_n {
+        true ->
+            match plan_rows[i].binding_kind == BIND_SYSCALL && demanded_contains(demanded, dem_n, dem_sorted, plan_rows[i].requirement_id) {
+                true -> true,
+                _ -> has_demanded_syscall(plan_rows, demanded, i + 1, rows_n, dem_n, dem_sorted)
+            },
+        _ -> false
+    }
+}
+
+machine collect_plan_row_reqs(
+    plan_rows: @[PlanRow],
+    dst: @mutable [u64],
+    i: u64,
+    n: u64
+)
+    requires i <= n && n <= plan_rows.length && n <= dst.length
+    terminates by n - i
+{
+    transition i < n {
+        true -> {
+            dst[i] = plan_rows[i].requirement_id;
+            collect_plan_row_reqs(plan_rows, dst, i + 1, n)
+        },
+        _ -> {}
+    }
+}
+
+machine req_unique_in_sorted_u64(
+    sorted_reqs: @[u64],
+    n: u64,
+    req_id: u64
+) -> bool
+    requires n <= sorted_reqs.length
+{
+    let idx: u64 = lower_bound_u64(sorted_reqs, 0, n, req_id);
+    idx < n && sorted_reqs[idx] == req_id && (idx + 1 >= n || sorted_reqs[idx + 1] != req_id)
+}
+
+machine prepare_syscalls_indexed_loop(
+    plan_rows: @[PlanRow],
+    sorted_row_reqs: @[u64],
+    demanded: @[u64],
+    i: u64,
+    rows_n: u64,
+    dem_n: u64,
+    dem_sorted: bool,
+    out_settlements: @mutable [PreparedSettlement],
+    out_count: @mutable u64
+) -> u64
+    requires i <= rows_n && rows_n <= plan_rows.length && rows_n <= sorted_row_reqs.length && dem_n <= demanded.length
+    terminates by rows_n - i
+{
+    transition i < rows_n {
+        true -> {
+            let row: PlanRow = plan_rows[i];
+            match row.binding_kind != BIND_SYSCALL || !demanded_contains(demanded, dem_n, dem_sorted, row.requirement_id) {
+                true -> prepare_syscalls_indexed_loop(plan_rows, sorted_row_reqs, demanded, i + 1, rows_n, dem_n, dem_sorted, out_settlements, out_count),
+                _ ->
+                    match !req_unique_in_sorted_u64(sorted_row_reqs, rows_n, row.requirement_id) {
+                        true -> SEB_ERR_SYSCALL_AMBIGUOUS,
+                        _ ->
+                            match $out_count >= out_settlements.length {
+                                true -> SEB_ERR_CAPACITY,
+                                _ -> {
+                                    let s_n: u64 = $out_count;
+                                    out_settlements[s_n] = PreparedSettlement {
+                                        requirement_id: row.requirement_id,
+                                        plan_report_fingerprint: row.plan_report_fingerprint,
+                                        realization_kind: REAL_SYSCALL,
+                                        same_stack_bytes: 0,
+                                        same_stack_alignment: 0,
+                                        execution_identity: nonzero_u64(row.requirement_id ^ row.plan_commitment ^ row.syscall_number)
+                                    };
+                                    $out_count = s_n + 1;
+                                    prepare_syscalls_indexed_loop(
+                                        plan_rows,
+                                        sorted_row_reqs,
+                                        demanded,
+                                        i + 1,
+                                        rows_n,
+                                        dem_n,
+                                        dem_sorted,
+                                        out_settlements,
+                                        out_count
+                                    )
+                                }
+                            }
+                    }
+            }
+        },
+        _ -> SEB_OK
+    }
+}
+
+public machine prepare_source_evaluated_bindings_indexed_into(
+    demanded: @[u64],
+    demanded_count: u64,
+    plan_rows: @[PlanRow],
+    plan_row_count: u64,
+    supplied: @[SuppliedSettlement],
+    supplied_count: u64,
+    identities: @[u64],
+    identity_count: u64,
+    same_stack_admission_ok: bool,
+    exact_scratch: @mutable [ExactPlanEntry],
+    row_reqs_scratch: @mutable [u64],
+    seen_scratch: @mutable [bool],
+    out_settlements: @mutable [PreparedSettlement]
+) -> PrepareHeader {
+    mutable header: PrepareHeader;
+    match demanded_count > demanded.length || plan_row_count > plan_rows.length || supplied_count > supplied.length || identity_count > identities.length {
+        true -> {
+            header.status = SEB_ERR_CAPACITY;
+            header
+        },
+        _ -> {
+            let dem_n: u64 = demanded_count;
+            let rows_n: u64 = plan_row_count;
+            let sup_n: u64 = supplied_count;
+            let id_n: u64 = identity_count;
+            match !validate_plan_rows(plan_rows, 0, rows_n) {
+                true -> {
+                    header.status = SEB_ERR_INVALID_BINDING_KIND;
+                    header
+                },
+                _ -> {
+                    let dem_sorted: bool = dem_n > 8 && u64_slice_is_sorted(demanded, 0, dem_n);
+                    mutable exact_len: u64 = 0;
+                    let imp_st: u64 = match dem_n == 0 || rows_n == 0 {
+                        true -> SEB_OK,
+                        _ -> collect_demanded_imports(plan_rows, demanded, 0, rows_n, dem_n, dem_sorted, exact_scratch, @mutable exact_len)
+                    };
+                    match imp_st != SEB_OK {
+                        true -> {
+                            header.status = imp_st;
+                            header
+                        },
+                        _ -> {
+                            let exact_n: u64 = exact_len;
+                            match exact_n > exact_scratch.length {
+                                true -> {
+                                    header.status = SEB_ERR_CAPACITY;
+                                    header
+                                },
+                                _ -> {
+                                    mutable dup_imp: bool = false;
+                                    match exact_n > 1 {
+                                        true -> {
+                                            match exact_is_sorted(@exact_scratch[..], 0, exact_n) {
+                                                true -> {},
+                                                _ -> sort_exact_heapsort(exact_scratch, exact_n)
+                                            };
+                                            dup_imp = exact_has_dup(@exact_scratch[..], 0, exact_n);
+                                        },
+                                        _ -> {}
+                                    };
+                                    match dup_imp {
+                                        true -> {
+                                            header.status = SEB_ERR_DUPLICATE_IMPORT_PLAN;
+                                            header
+                                        },
+                                        _ -> {
+                                            mutable out_count: u64 = 0;
+                                            let ev_st: u64 = match exact_n == 0 && sup_n == 0 {
+                                                true -> SEB_OK,
+                                                _ ->
+                                                    match sup_n == 0 {
+                                                        true -> {
+                                                            let id_sorted: bool = id_n > 8 && u64_slice_is_sorted(identities, 0, id_n);
+                                                            mint_imports_loop(
+                                                                plan_rows,
+                                                                identities,
+                                                                id_sorted,
+                                                                same_stack_admission_ok,
+                                                                @exact_scratch[..],
+                                                                0,
+                                                                exact_n,
+                                                                rows_n,
+                                                                id_n,
+                                                                out_settlements,
+                                                                @mutable out_count
+                                                            )
+                                                        },
+                                                        _ -> {
+                                                            header.used_supplied = true;
+                                                            match exact_n <= 64 {
+                                                                true ->
+                                                                    rejoin_supplied_inline_loop(
+                                                                        supplied,
+                                                                        0,
+                                                                        sup_n,
+                                                                        @exact_scratch[..],
+                                                                        exact_n,
+                                                                        0u64,
+                                                                        exact_n,
+                                                                        out_settlements,
+                                                                        @mutable out_count
+                                                                    ),
+                                                                _ ->
+                                                                    match exact_n > seen_scratch.length {
+                                                                        true -> SEB_ERR_CAPACITY,
+                                                                        _ -> {
+                                                                            clear_bool_slice(seen_scratch, 0, exact_n);
+                                                                            mutable remaining: u64 = exact_n;
+                                                                            rejoin_supplied_loop(
+                                                                                supplied,
+                                                                                0,
+                                                                                sup_n,
+                                                                                @exact_scratch[..],
+                                                                                exact_n,
+                                                                                seen_scratch,
+                                                                                @mutable remaining,
+                                                                                out_settlements,
+                                                                                @mutable out_count
+                                                                            )
+                                                                        }
+                                                                    }
+                                                            }
+                                                        }
+                                                    }
+                                            };
+                                            match ev_st != SEB_OK {
+                                                true -> {
+                                                    header.status = ev_st;
+                                                    header.settlement_count = 0;
+                                                    header
+                                                },
+                                                _ -> {
+                                                    let sys_st: u64 = match dem_n == 0 || rows_n == 0 {
+                                                        true -> SEB_OK,
+                                                        _ ->
+                                                            match plan_rows_req_sorted(plan_rows, 0, rows_n) {
+                                                                true ->
+                                                                    prepare_syscalls_loop(
+                                                                        plan_rows,
+                                                                        demanded,
+                                                                        0,
+                                                                        rows_n,
+                                                                        true,
+                                                                        dem_n,
+                                                                        dem_sorted,
+                                                                        out_settlements,
+                                                                        @mutable out_count
+                                                                    ),
+                                                                _ ->
+                                                                    match !has_demanded_syscall(plan_rows, demanded, 0, rows_n, dem_n, dem_sorted) {
+                                                                        true -> SEB_OK,
+                                                                        _ ->
+                                                                            match rows_n > row_reqs_scratch.length {
+                                                                                true -> SEB_ERR_CAPACITY,
+                                                                                _ -> {
+                                                                                    collect_plan_row_reqs(plan_rows, row_reqs_scratch, 0, rows_n);
+                                                                                    sort_u64_heapsort(row_reqs_scratch, rows_n);
+                                                                                    prepare_syscalls_indexed_loop(
+                                                                                        plan_rows,
+                                                                                        @row_reqs_scratch[..],
+                                                                                        demanded,
+                                                                                        0,
+                                                                                        rows_n,
+                                                                                        dem_n,
+                                                                                        dem_sorted,
+                                                                                        out_settlements,
+                                                                                        @mutable out_count
+                                                                                    )
+                                                                                }
+                                                                            }
+                                                                    }
+                                                            }
                                                     };
                                                     header.status = sys_st;
                                                     match sys_st != SEB_OK {
