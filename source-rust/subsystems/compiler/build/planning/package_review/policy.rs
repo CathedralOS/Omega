@@ -164,6 +164,7 @@ pub(super) fn project(
     let mut callables = Vec::new();
     let mut retained = Vec::new();
     let mut entries = Vec::new();
+    let mut generic_public_entries = Vec::new();
     let mut deferred_helpers = Vec::new();
     let mut public_data = Vec::new();
     let mut public_domains = Vec::new();
@@ -274,14 +275,19 @@ pub(super) fn project(
                     // mathematical proof-only machine), so it has no runtime body.
                     continue;
                 }
-                let body = declarations
+                if let Some(body) = declarations
                     .bodies
                     .iter()
                     .find(|(candidate, _)| *candidate == symbol.raw())
                     .map(|(_, body)| *body)
-                    .ok_or_else(|| unavailable(format!("a checked body for {path}")))?;
-                retained.push(body);
-                entries.push((machine, identity, body));
+                {
+                    retained.push(body);
+                    entries.push((machine, identity, body));
+                } else if machine.is_public && !machine.type_parameters.is_empty() {
+                    generic_public_entries.push((machine, identity));
+                } else {
+                    return Err(unavailable(format!("a checked body for {path}")));
+                }
             }
             Item::Conformance(witness) if !witness.is_public => {
                 let symbol = syntax
@@ -542,6 +548,9 @@ pub(super) fn project(
             PackagePolicyCallableRole::PrivateChecked
         };
         callables.push(inventory.callable(machine, identity, role, body)?);
+    }
+    for (machine, identity) in generic_public_entries {
+        callables.push(inventory.public_generic_callable(machine, identity)?);
     }
     callables.sort_by(|left, right| left.identity.cmp(&right.identity));
     let policy = &checked.prepared.policy;
@@ -1049,14 +1058,8 @@ fn data_shape(
     owner: syntax_trees::item::ItemHandle,
     definition: &syntax_trees::item::DataDefinition,
 ) -> Result<PackagePolicyDataShape, Vec<Diagnostic>> {
-    use application_identity::type_identity::{
-        encoding::{atom, compound},
-        vocabulary::{Label, TypeForm},
-    };
     use syntax_trees::item::{DataField, DataMember, TypeParameterKind};
-    use syntax_trees::types::TypeReferenceNode;
-    if !definition.lifetime_parameters.is_empty()
-        || definition.generic_instance.is_some()
+    if definition.generic_instance.is_some()
         || !definition.conformance_bounds.is_empty()
         || definition.quotient.is_some()
     {
@@ -1069,14 +1072,26 @@ fn data_shape(
     let raw_parameters = syntax.items.type_parameters(definition.type_parameters);
     let mut type_parameters = Vec::with_capacity(raw_parameters.len());
     for parameter in raw_parameters {
-        let TypeParameterKind::Type = parameter.kind else {
-            return Err(unavailable(format!(
-                "the public data contract of {}",
-                identity.path
-            )));
+        let kind = match parameter.kind {
+            TypeParameterKind::Type => PackagePolicyTypeParameterKind::Type,
+            TypeParameterKind::Const { type_reference } => {
+                let canonical = callables::declared_type(
+                    declarations,
+                    files,
+                    type_reference,
+                    Some(&identity.path),
+                )?;
+                PackagePolicyTypeParameterKind::Const(PackageReviewTypeIdentity { canonical })
+            }
+            _ => {
+                return Err(unavailable(format!(
+                    "the public data contract of {}",
+                    identity.path
+                )));
+            }
         };
         type_parameters.push(PackagePolicyTypeParameter {
-            kind: PackagePolicyTypeParameterKind::Type,
+            kind,
             bounds: PackageReviewDataProperties {
                 multiplicity: parameter.bounds.multiplicity,
             },
@@ -1084,25 +1099,25 @@ fn data_shape(
     }
     let invariants =
         super::contracts::invariants(declarations, files, &identity, owner, definition)?;
-    let field = |field: &DataField| {
+    let mut lifetimes = super::traits::TraitRegions {
+        names: &definition.lifetime_parameters,
+        count: definition.lifetime_parameters.len(),
+    };
+    let mut field = |field: &DataField| {
         if field.mathematical_type.is_some() {
             return Err(unavailable("a mathematical field"));
         }
-        let canonical = match syntax.type_references.type_reference(field.type_reference) {
-            TypeReferenceNode::Named(name)
-                if raw_parameters
-                    .iter()
-                    .any(|parameter| parameter.name.as_str(syntax) == name.as_str(syntax)) =>
-            {
-                compound(TypeForm::Named, [atom(Label::Name, name.as_str(syntax))])
-            }
-            _ => callables::declared_type(
-                declarations,
-                files,
-                field.type_reference,
-                Some(&identity.path),
-            )?,
-        };
+        let canonical = super::traits::trait_member_type(
+            declarations,
+            files,
+            &[],
+            raw_parameters,
+            field.type_reference,
+            &identity.path,
+            &mut lifetimes,
+            false,
+            0,
+        )?;
         Ok(PackageReviewDataField {
             identity: field.identity,
             name: field.name.as_str(syntax).to_owned(),
@@ -1126,7 +1141,7 @@ fn data_shape(
                         .items
                         .data_payload_fields(variant.payload)
                         .iter()
-                        .map(field)
+                        .map(&mut field)
                         .collect::<Result<_, _>>()?,
                     retired_payload_identities: variant.retired_payload_identities.clone(),
                 });
@@ -1140,7 +1155,7 @@ fn data_shape(
         kind: PackageReviewDataKind::Ordinary,
         cleanup: None,
         supply: definition.supply_mode,
-        lifetime_parameter_count: 0,
+        lifetime_parameter_count: lifetimes.count,
         type_parameters,
         properties: PackageReviewDataProperties {
             multiplicity: definition.properties.multiplicity,

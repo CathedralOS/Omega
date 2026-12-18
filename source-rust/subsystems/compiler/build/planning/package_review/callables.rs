@@ -321,6 +321,182 @@ impl Inventory<'_> {
             mutation: mutation(module, header)?,
         })
     }
+
+    pub(super) fn public_generic_callable(
+        &self,
+        machine: &syntax_trees::item::Machine,
+        identity: PackageReviewNominalIdentity,
+    ) -> Result<PackagePolicyCallable, Vec<Diagnostic>> {
+        use syntax_trees::item::TypeParameterKind;
+        let syntax = &self.declarations.syntax.ast;
+        let state = syntax
+            .items
+            .state_handles(machine.states)
+            .first()
+            .map(|&handle| syntax.items.state(handle))
+            .ok_or_else(|| unavailable("the callable entry state"))?;
+        let incomplete = || unavailable(format!("the complete contract of {}", identity.path));
+        if !machine.is_public
+            || machine.type_parameters.is_empty()
+            || !machine.conformance_bounds.is_empty()
+            || !machine.satisfies.is_empty()
+            || !machine.invokes.is_empty()
+            || machine.admitted_same_stack_bytes != 0
+            || machine.service_reach_is_installation_bound
+            || (machine.suspends
+                && machine.suspend_modality != language_core::OperationalModality::May)
+            || (machine.blocks && machine.block_modality != language_core::OperationalModality::May)
+        {
+            return Err(incomplete());
+        }
+        let raw_type_parameters = syntax.items.type_parameters(machine.type_parameters);
+        let mut type_parameters = Vec::with_capacity(raw_type_parameters.len());
+        for parameter in raw_type_parameters {
+            let kind = match parameter.kind {
+                TypeParameterKind::Type => PackagePolicyTypeParameterKind::Type,
+                TypeParameterKind::Const { type_reference } => {
+                    let canonical = declared_type(
+                        self.declarations,
+                        self.files,
+                        type_reference,
+                        Some(&identity.path),
+                    )?;
+                    PackagePolicyTypeParameterKind::Const(PackageReviewTypeIdentity { canonical })
+                }
+                _ => return Err(incomplete()),
+            };
+            type_parameters.push(PackagePolicyTypeParameter {
+                kind,
+                bounds: PackageReviewDataProperties {
+                    multiplicity: parameter.bounds.multiplicity,
+                },
+            });
+        }
+        let mut lifetimes = super::traits::TraitRegions {
+            names: &machine.lifetime_parameters,
+            count: machine.lifetime_parameters.len(),
+        };
+        let parameters = syntax
+            .items
+            .state_parameters(state.parameters)
+            .iter()
+            .map(|&handle| {
+                let parameter = syntax.items.state_parameter(handle);
+                let canonical = super::traits::trait_member_type(
+                    self.declarations,
+                    self.files,
+                    &[],
+                    raw_type_parameters,
+                    parameter.type_reference,
+                    &identity.path,
+                    &mut lifetimes,
+                    false,
+                    0,
+                )?;
+                Ok(PackageReviewSignatureParameter {
+                    name: parameter.name.as_str(syntax).to_owned(),
+                    type_identity: PackageReviewTypeIdentity { canonical },
+                    is_const: parameter.is_const,
+                    is_mutable: parameter.is_mutable,
+                })
+            })
+            .collect::<Result<Vec<_>, Vec<Diagnostic>>>()?;
+        let return_type = state
+            .return_type
+            .is_valid()
+            .then(|| {
+                let canonical = super::traits::trait_member_type(
+                    self.declarations,
+                    self.files,
+                    &[],
+                    raw_type_parameters,
+                    state.return_type,
+                    &identity.path,
+                    &mut lifetimes,
+                    true,
+                    0,
+                )?;
+                Ok::<_, Vec<Diagnostic>>(PackageReviewTypeIdentity { canonical })
+            })
+            .transpose()?;
+        let contracts =
+            super::contracts::generic_clauses(self.declarations, self.files, machine, state)?;
+        let mut reaches = Vec::new();
+        for &reach_ref in syntax
+            .type_references
+            .type_reference_handles(machine.service_reaches)
+        {
+            reaches.push(super::traits::resolved_public_service_reach(
+                self.declarations,
+                self.files,
+                reach_ref,
+                &identity.path,
+            )?);
+        }
+        reaches.sort();
+        reaches.dedup();
+        let published_crash =
+            super::contracts::crash_routes(self.declarations, self.files, machine, state)?;
+        let termination = if machine.terminates_guarantee {
+            PackagePolicyTermination::Terminates {
+                premises: Vec::new(),
+            }
+        } else {
+            PackagePolicyTermination::NoGuarantee
+        };
+        Ok(PackagePolicyCallable {
+            target_context: PackagePolicyTargetContext::TargetIndependent,
+            role: PackagePolicyCallableRole::Public,
+            identity,
+            supply: PackageReviewCallableSupply::CheckedBody,
+            spelling: machine.spelling,
+            lifetime_parameter_count: lifetimes.count,
+            type_parameters,
+            conformance_bounds: Vec::new(),
+            parameters,
+            native_callback_parameters: Vec::new(),
+            return_type,
+            conformances: Vec::new(),
+            operator_realizations: Vec::new(),
+            requirement_realizations: Vec::new(),
+            contracts,
+            declared_service_reach: Some(reaches.clone()),
+            service_reach_dependency: PackagePolicyServiceReachDependency {
+                concrete: reaches.clone(),
+                parameters: Vec::new(),
+                members: Vec::new(),
+            },
+            checked_service_reach: PackageReviewCheckedServiceReach::CheckedBody {
+                realized: reaches.clone(),
+                concrete: reaches,
+            },
+            unresolved_installation_reaches: Vec::new(),
+            declared_synchronous_invocations: Some(Vec::new()),
+            realized_synchronous_invocations: Vec::new(),
+            capability_flows: Vec::new(),
+            reachable_capability_flows: Vec::new(),
+            checked_may_suspend: machine.suspends,
+            checked_may_block: machine.blocks,
+            declared_may_suspend: Some(machine.suspends),
+            declared_may_block: Some(machine.blocks),
+            declared_termination: machine.terminates_guarantee.then(|| {
+                PackagePolicyTermination::Terminates {
+                    premises: Vec::new(),
+                }
+            }),
+            checked_termination: termination,
+            checked_crash: PackagePolicyCrash {
+                interface: PackageReviewCrashInterface::PublishedCeiling,
+                published: published_crash,
+                structural_runtime_requirements: None,
+                inferred: PackagePolicyInferredCrash::Unknown,
+            },
+            mutation: PackagePolicyMutation {
+                completeness: PackageReviewWriteFrameCompleteness::Opaque,
+                paths: Vec::new(),
+            },
+        })
+    }
 }
 /// A domain-constrained signature type carries its membership in the
 /// reviewed type identity, so the checked header may expand it into
@@ -1041,6 +1217,9 @@ pub(super) fn declared_type(
                     if data.generic_instance.is_none() && data.type_parameters.is_empty() =>
                 {
                     (&data.name, data.is_public)
+                }
+                Item::Trait(trait_def) if trait_def.type_parameters.is_empty() => {
+                    (&trait_def.name, trait_def.is_public)
                 }
                 Item::Conformance(conformance) if conformance.type_parameters.is_empty() => {
                     let Some(alias) = &conformance.alias else {

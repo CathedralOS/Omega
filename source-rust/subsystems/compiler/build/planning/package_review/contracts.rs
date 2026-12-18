@@ -35,6 +35,8 @@ enum Scope<'a> {
         PackageReviewContractKind,
         &'a SourceMap,
         Option<&'a str>, // Some(owner) for public callables; rejects private domains/callees in public contracts.
+        &'a [syntax_trees::item::TypeParameter],
+        &'a [syntax_trees::item::TypeParameter],
     ),
 }
 
@@ -93,7 +95,33 @@ pub(super) fn clauses(
         machine
             .is_public
             .then_some(machine.name.as_str(&declarations.syntax.ast)),
+        &[],
+        items.type_parameters(machine.type_parameters),
         Some(header),
+        items
+            .capability_contracts(machine.contracts)
+            .iter()
+            .chain(items.capability_contracts(state.contracts)),
+    )
+}
+
+pub(super) fn generic_clauses(
+    declarations: &PackageDeclarations,
+    files: &SourceMap,
+    machine: &Machine,
+    state: &State,
+) -> Result<Vec<PackageReviewCallableContract>, Vec<Diagnostic>> {
+    let items = &declarations.syntax.ast.items;
+    reviewed_clauses(
+        declarations,
+        files,
+        state,
+        machine
+            .is_public
+            .then_some(machine.name.as_str(&declarations.syntax.ast)),
+        &[],
+        items.type_parameters(machine.type_parameters),
+        None,
         items
             .capability_contracts(machine.contracts)
             .iter()
@@ -104,6 +132,7 @@ pub(super) fn clauses(
 pub(super) fn requirement_clauses(
     declarations: &PackageDeclarations,
     files: &SourceMap,
+    owner_parameters: &[syntax_trees::item::TypeParameter],
     signature: &syntax_trees::item::StateSignature,
     owner: &str,
 ) -> Result<Vec<PackageReviewCallableContract>, Vec<Diagnostic>> {
@@ -112,18 +141,16 @@ pub(super) fn requirement_clauses(
         return_type: signature.return_type,
         ..Default::default()
     };
+    let items = &declarations.syntax.ast.items;
     reviewed_clauses(
         declarations,
         files,
         &state,
         Some(owner),
+        owner_parameters,
+        items.type_parameters(signature.type_parameters),
         None,
-        declarations
-            .syntax
-            .ast
-            .items
-            .capability_contracts(signature.contracts)
-            .iter(),
+        items.capability_contracts(signature.contracts).iter(),
     )
 }
 
@@ -141,6 +168,8 @@ pub(super) fn crash_routes(
         machine
             .is_public
             .then_some(machine.name.as_str(&declarations.syntax.ast)),
+        &[],
+        items.type_parameters(machine.type_parameters),
         items
             .capability_contracts(machine.contracts)
             .iter()
@@ -151,6 +180,7 @@ pub(super) fn crash_routes(
 pub(super) fn requirement_crash_routes(
     declarations: &PackageDeclarations,
     files: &SourceMap,
+    owner_parameters: &[syntax_trees::item::TypeParameter],
     signature: &syntax_trees::item::StateSignature,
     owner: &str,
 ) -> Result<Vec<PackagePolicyCrashRoute>, Vec<Diagnostic>> {
@@ -159,17 +189,15 @@ pub(super) fn requirement_crash_routes(
         return_type: signature.return_type,
         ..Default::default()
     };
+    let items = &declarations.syntax.ast.items;
     reviewed_crash_routes(
         declarations,
         files,
         &state,
         Some(owner),
-        declarations
-            .syntax
-            .ast
-            .items
-            .capability_contracts(signature.contracts)
-            .iter(),
+        owner_parameters,
+        items.type_parameters(signature.type_parameters),
+        items.capability_contracts(signature.contracts).iter(),
     )
 }
 
@@ -178,10 +206,19 @@ fn reviewed_crash_routes<'a>(
     files: &SourceMap,
     state: &State,
     owner: Option<&str>,
+    owner_parameters: &'a [syntax_trees::item::TypeParameter],
+    type_parameters: &'a [syntax_trees::item::TypeParameter],
     contracts: impl Iterator<Item = &'a syntax_trees::item::CapabilityContract>,
 ) -> Result<Vec<PackagePolicyCrashRoute>, Vec<Diagnostic>> {
     let items = &declarations.syntax.ast.items;
-    let scope = Scope::Callable(state, PackageReviewContractKind::Requires, files, owner);
+    let scope = Scope::Callable(
+        state,
+        PackageReviewContractKind::Requires,
+        files,
+        owner,
+        owner_parameters,
+        type_parameters,
+    );
     let mut routes: Vec<PackagePolicyCrashRoute> = Vec::new();
     for clause in contracts {
         let CapabilityContractKind::Crashes { cause, modality } = clause.kind else {
@@ -242,6 +279,8 @@ fn reviewed_clauses<'a>(
     files: &SourceMap,
     state: &State,
     owner: Option<&str>,
+    owner_parameters: &'a [syntax_trees::item::TypeParameter],
+    type_parameters: &'a [syntax_trees::item::TypeParameter],
     header: Option<&terminal_psi::MachineContract>,
     contracts: impl Iterator<Item = &'a syntax_trees::item::CapabilityContract>,
 ) -> Result<Vec<PackageReviewCallableContract>, Vec<Diagnostic>> {
@@ -295,7 +334,7 @@ fn reviewed_clauses<'a>(
         if clause.binding.is_some() || clause.facts.is_empty() {
             return Err(unavailable("the contract's result binder and facts"));
         }
-        let scope = Scope::Callable(state, kind, files, owner);
+        let scope = Scope::Callable(state, kind, files, owner, owner_parameters, type_parameters);
         for fact in items.proof_facts(clause.facts) {
             clauses.push(PackageReviewCallableContract {
                 kind,
@@ -330,7 +369,7 @@ impl<'a> Scope<'a> {
         let ast = &syntax.ast;
         match fact {
             ProofFact::Membership(membership) => {
-                let Scope::Callable(state, kind, files, public_owner) = self else {
+                let Scope::Callable(state, kind, files, public_owner, _, _) = self else {
                     return Err(unavailable("the exact predicate membership"));
                 };
                 if !membership.domain_arguments.is_empty() {
@@ -487,16 +526,28 @@ impl<'a> Scope<'a> {
             });
         }
         let ExpressionNode::Binary(binary) = syntax.ast.expressions.expression(handle) else {
-            if let (Scope::Callable(_, _, files, public_owner), ExpressionNode::Call(call)) =
-                (self, syntax.ast.expressions.expression(handle))
-            {
-                return self.machine_predicate_call(
-                    declarations,
-                    files,
-                    public_owner.is_some(),
-                    handle,
-                    call,
-                );
+            if let ExpressionNode::Call(call) = syntax.ast.expressions.expression(handle) {
+                match self {
+                    Scope::Callable(_, _, files, public_owner, _, _) => {
+                        return self.machine_predicate_call(
+                            declarations,
+                            files,
+                            public_owner.is_some(),
+                            handle,
+                            call,
+                        );
+                    }
+                    Scope::Domain(_, files) => {
+                        return self.machine_predicate_call(
+                            declarations,
+                            files,
+                            true,
+                            handle,
+                            call,
+                        );
+                    }
+                    Scope::Data(..) => {}
+                }
             }
             if matches!(
                 syntax.ast.expressions.expression(handle),
@@ -712,7 +763,7 @@ impl<'a> Scope<'a> {
         match self {
             Scope::Data(_, _, _, files)
             | Scope::Domain(_, files)
-            | Scope::Callable(_, _, files, _) => files,
+            | Scope::Callable(_, _, files, _, _, _) => files,
         }
     }
 
@@ -720,7 +771,7 @@ impl<'a> Scope<'a> {
         match self {
             Scope::Data(identity, _, _, _) => Some(identity.path.as_str()),
             Scope::Domain(..) => None,
-            Scope::Callable(_, _, _, public_owner) => *public_owner,
+            Scope::Callable(_, _, _, public_owner, _, _) => *public_owner,
         }
     }
 
@@ -813,6 +864,41 @@ impl<'a> Scope<'a> {
         let syntax_trees::item::Item::Machine(callee) = ast.root_item(owner) else {
             return Err(incomplete());
         };
+        let file = files
+            .file_at(callee.name.source_span())
+            .filter(|file| {
+                files.source_is_selected(file.source_id)
+                    && (file.origin.is_toolchain() || file.package_identity.is_some())
+            })
+            .ok_or_else(incomplete)?;
+        if callee.bodyless
+            && file.origin.is_toolchain()
+            && file.logical_filename().ok().as_deref() == Some("collections/byte_observation.omg")
+        {
+            use review_evidence::record::PackageReviewByteSequencePredicate;
+            let predicate = match callee.name.as_str(ast) {
+                "valid_utf8" => PackageReviewByteSequencePredicate::ValidUtf8,
+                "no_nul" => PackageReviewByteSequencePredicate::NoNul,
+                "ascii_only" => PackageReviewByteSequencePredicate::AsciiOnly,
+                "non_empty" => PackageReviewByteSequencePredicate::NonEmpty,
+                _ => return Err(incomplete()),
+            };
+            let actual = ast.expressions.expression_handles(call.arguments);
+            let [argument] = actual else {
+                return Err(incomplete());
+            };
+            let arg_expr = self.byte_slice_borrow_argument(declarations, *argument)?;
+            return Ok((
+                Expression::Call {
+                    receiver: None,
+                    target: PackageReviewContractCallTarget::ByteSequencePredicate(predicate),
+                    static_arguments: Vec::new(),
+                    evidence_arguments: Vec::new(),
+                    arguments: vec![arg_expr],
+                },
+                OperandType::Boolean,
+            ));
+        }
         if callee.bodyless
             || callee.boundary
             || !callee.type_parameters.is_empty()
@@ -823,13 +909,6 @@ impl<'a> Scope<'a> {
         {
             return Err(incomplete());
         }
-        let file = files
-            .file_at(callee.name.source_span())
-            .filter(|file| {
-                files.source_is_selected(file.source_id)
-                    && (file.origin.is_toolchain() || file.package_identity.is_some())
-            })
-            .ok_or_else(incomplete)?;
         let state = ast
             .items
             .state_handles(callee.states)
@@ -888,6 +967,72 @@ impl<'a> Scope<'a> {
             },
             return_carrier,
         ))
+    }
+
+    fn byte_slice_borrow_argument(
+        &self,
+        declarations: &PackageDeclarations,
+        handle: ExpressionHandle,
+    ) -> Result<Expression, Vec<Diagnostic>> {
+        use language_core::ReferenceAccess;
+        use review_evidence::record::PackageReviewReferenceAccess;
+
+        let ast = &declarations.syntax.ast;
+        let ExpressionNode::Borrow(borrow) = ast.expressions.expression(handle) else {
+            return Err(unavailable("a checked predicate operand"));
+        };
+        if borrow.access != ReferenceAccess::Shared {
+            return Err(unavailable("a checked predicate operand"));
+        }
+        let target_expr = match ast.expressions.expression(borrow.target) {
+            ExpressionNode::Indexed(indexed) => {
+                let ExpressionNode::Range(range) = ast.expressions.expression(indexed.index) else {
+                    return Err(unavailable("a checked predicate operand"));
+                };
+                if range.start.is_valid() || range.end.is_valid() || range.end_inclusive {
+                    return Err(unavailable("a checked predicate operand"));
+                }
+                let (collection_expr, collection_ref) =
+                    self.place_expression(declarations, indexed.collection)?;
+                let element_type = match ast.type_references.type_reference(collection_ref) {
+                    TypeReferenceNode::Slice { element_type }
+                    | TypeReferenceNode::FixedArray { element_type, .. } => *element_type,
+                    _ => return Err(unavailable("a checked predicate operand")),
+                };
+                if comparison_scalar(declarations, element_type)?
+                    != OperandType::Integer(LandedIntegerType::U8)
+                {
+                    return Err(unavailable("a checked predicate operand"));
+                }
+                Expression::Indexed {
+                    meaning: PackageReviewContractOperatorMeaning::Builtin,
+                    collection: Box::new(collection_expr),
+                    index: Box::new(Expression::Range {
+                        start: None,
+                        end: None,
+                        end_inclusive: false,
+                    }),
+                }
+            }
+            _ => {
+                let (place_expr, place_ref) = self.place_expression(declarations, borrow.target)?;
+                let TypeReferenceNode::Slice { element_type } =
+                    ast.type_references.type_reference(place_ref)
+                else {
+                    return Err(unavailable("a checked predicate operand"));
+                };
+                if comparison_scalar(declarations, *element_type)?
+                    != OperandType::Integer(LandedIntegerType::U8)
+                {
+                    return Err(unavailable("a checked predicate operand"));
+                }
+                place_expr
+            }
+        };
+        Ok(Expression::Reference {
+            access: PackageReviewReferenceAccess::Shared,
+            target: Box::new(target_expr),
+        })
     }
 
     fn non_scalar_argument(
@@ -1055,7 +1200,7 @@ impl<'a> Scope<'a> {
                 }
                 Ok((current, reference))
             }
-            Scope::Callable(state, kind, files, _) => {
+            Scope::Callable(state, kind, files, _, _, _) => {
                 let (mut current, mut reference) =
                     comparison_binding(declarations, state, *kind, receiver)?;
                 while let Some(next_field) = fields.pop() {
@@ -1265,7 +1410,7 @@ impl<'a> Scope<'a> {
         if let ExpressionNode::Cast(cast) = ast.expressions.expression(handle) {
             use language_core::cast_form::{CastEntryKind, CastForm};
             if matches!(cast.form, CastForm::Entry(entry) if entry.kind == CastEntryKind::Remove)
-                && let Scope::Callable(state, kind, files, _) = self
+                && let Scope::Callable(state, kind, files, _, _, _) = self
                 && let Some(subject) = name(cast.value)
             {
                 let (value, reference) = comparison_binding(declarations, state, *kind, subject)?;
@@ -1369,7 +1514,7 @@ impl<'a> Scope<'a> {
             ExpressionNode::Indexed(indexed)
                 if dereferenced.is_none() && matches!(self, Scope::Callable(..)) =>
             {
-                let Scope::Callable(state, kind, files, _) = self else {
+                let Scope::Callable(state, kind, files, _, _, _) = self else {
                     unreachable!();
                 };
                 let (collection, collection_ref) =
@@ -1476,7 +1621,14 @@ impl<'a> Scope<'a> {
                 }
                 _ => Err(unavailable("the domain predicate receiver")),
             },
-            Scope::Callable(state, kind, files, public_owner) => {
+            Scope::Callable(
+                state,
+                kind,
+                files,
+                public_owner,
+                owner_parameters,
+                type_parameters,
+            ) => {
                 let mut root = dereferenced.unwrap_or(handle);
                 let mut fields = Vec::new();
                 while let ExpressionNode::Member(field) = ast.expressions.expression(root) {
@@ -1499,6 +1651,28 @@ impl<'a> Scope<'a> {
                 }
                 let receiver =
                     name(root).ok_or_else(|| unavailable("the parameter of a comparison"))?;
+                if fields.is_empty()
+                    && dereferenced.is_none()
+                    && let Some((ordinal, type_reference)) = owner_parameters
+                        .iter()
+                        .chain(type_parameters.iter())
+                        .enumerate()
+                        .find_map(|(ordinal, parameter)| {
+                            (parameter.name.as_str(ast) == receiver)
+                                .then_some((ordinal, &parameter.kind))
+                        })
+                        .and_then(|(ordinal, kind)| match kind {
+                            syntax_trees::item::TypeParameterKind::Const { type_reference } => {
+                                Some((ordinal, *type_reference))
+                            }
+                            _ => None,
+                        })
+                {
+                    return Ok((
+                        Expression::GenericBinder(ordinal as u32),
+                        comparison_scalar(declarations, type_reference)?,
+                    ));
+                }
                 let (mut parameter, mut reference) =
                     comparison_binding(declarations, state, *kind, receiver)?;
                 if dereferenced.is_some() {
