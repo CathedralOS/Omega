@@ -805,8 +805,46 @@ impl BlockHeldStore for Vec<Vec<(LockResource, SpinCondition)>> {
     }
 }
 
+pub(super) trait BlockStoresTable {
+    fn intersect_store_entries(
+        &mut self,
+        block: usize,
+        incoming: &[(LockResource, Scalar)],
+    ) -> bool;
+}
+
+impl BlockStoresTable for [Option<Vec<(LockResource, Scalar)>>] {
+    fn intersect_store_entries(
+        &mut self,
+        block: usize,
+        incoming: &[(LockResource, Scalar)],
+    ) -> bool {
+        intersect_stores(&mut self[block], incoming)
+    }
+}
+
+impl<const N: usize> BlockStoresTable for [Option<Vec<(LockResource, Scalar)>>; N] {
+    fn intersect_store_entries(
+        &mut self,
+        block: usize,
+        incoming: &[(LockResource, Scalar)],
+    ) -> bool {
+        intersect_stores(&mut self[block], incoming)
+    }
+}
+
+impl BlockStoresTable for Vec<Option<Vec<(LockResource, Scalar)>>> {
+    fn intersect_store_entries(
+        &mut self,
+        block: usize,
+        incoming: &[(LockResource, Scalar)],
+    ) -> bool {
+        intersect_stores(&mut self[block], incoming)
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
-pub(super) fn propagate_edge<H: BlockHeldStore + ?Sized>(
+pub(super) fn propagate_edge<H: BlockHeldStore + ?Sized, S: BlockStoresTable + ?Sized>(
     successor: &terminal_psi::Block,
     succ_idx: usize,
     edge: &JoinEdge,
@@ -817,7 +855,7 @@ pub(super) fn propagate_edge<H: BlockHeldStore + ?Sized>(
     edge_mask: MaskState,
     block_flags: &mut [u16],
     block_held: &mut H,
-    block_stores: &mut [Option<Vec<(LockResource, Scalar)>>],
+    block_stores: &mut S,
     block_mask: &mut [Option<MaskState>],
     block_places: &mut [Facts<PlaceId, LockBinding>],
     worklist: &mut Vec<u32>,
@@ -854,7 +892,7 @@ pub(super) fn propagate_edge<H: BlockHeldStore + ?Sized>(
     if block_held.union_held_entries(succ_idx, edge_held) {
         changed = true;
     }
-    if intersect_stores(&mut block_stores[succ_idx], edge_stores) {
+    if block_stores.intersect_store_entries(succ_idx, edge_stores) {
         changed = true;
     }
     let joined_mask = block_mask[succ_idx].map_or(edge_mask, |prev| prev.join(edge_mask));
