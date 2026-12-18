@@ -1,0 +1,263 @@
+// Recover the interval of one SSA operand at a use site. A block
+// argument may be forwarded through several transfers without an
+// intervening operation. Follow the exact argument position on each
+// edge, retaining only facts already established at this point.
+use codecs/machines/scalar_machine_body.omg as scalar;
+use codecs/machines/scalar_intervals.omg as ranges;
+use codecs/machines/scalar_requirements.omg as conditions;
+use codecs/machines/structural_cases.omg as cases;
+
+data BlockParameter [copy] {
+    block: u64;
+    position: u64;
+    ty: |scalar|::ScalarType;
+}
+
+// A transfer preserves the scalar value, including when an edge
+// changes its arithmetic policy. Resolve every contributing parameter
+// once and merge the ranges of the actual definitions at the leaves.
+data RangeInputs {
+    ids: [u64; |scalar|::MAX_BLOCK_PARAMS];
+    count: u64;
+    forward: bool;
+    covered: bool;
+    ty: |scalar|::ScalarType;
+    bounds: |ranges|::ScalarInterval;
+}
+
+// A block parameter is an SSA value in its own right. Include the
+// argument at this position on every incoming edge, even when both
+// conditional arms enter the same block. Only consume established facts:
+// a missing definition or unresolved loop input leaves the join unknown.
+public machine of_value(
+    bytes: @[u8],
+    body: @|scalar|::ScalarBodyResult,
+    table: @|scalar|::ScalarBlocks,
+    arguments: @[u64],
+    params: @[|scalar|::ScalarValue],
+    prior: @[|scalar|::ScalarOperation],
+    id: u64
+) -> |ranges|::ScalarInterval {
+    let known: |ranges|::ScalarInterval = |scalar|::direct_range(bytes, body.requirements, params, prior, id);
+    transition {
+        known.valid || id == 0 || table.param_count == 0 -> known,
+        body.first_block > table.rows.length || body.block_count > table.rows.length - body.first_block -> known,
+        _ -> {
+            let blocks: @[|scalar|::ScalarBlock] = @table.rows[body.first_block..body.first_block + body.block_count];
+            mutable pending: RangeInputs;
+            // A repeated formal on an acyclic graph is a shared input.
+            // On a loop it could denote an unproved recurrence.
+            pending.forward = !body.cyclic;
+            pending.ids[0] = id;
+            pending.count = 1;
+            transition resolve(bytes, body, table, blocks, arguments, params, prior, @mutable pending, 0) {
+                true -> pending.bounds,
+                false -> known
+            }
+        }
+    }
+
+    machine resolve(
+        bytes: @[u8],
+        body: @|scalar|::ScalarBodyResult,
+        table: @|scalar|::ScalarBlocks,
+        blocks: @[|scalar|::ScalarBlock],
+        arguments: @[u64],
+        params: @[|scalar|::ScalarValue],
+        prior: @[|scalar|::ScalarOperation],
+        pending: @mutable RangeInputs,
+        index: u64
+    ) -> bool
+        requires index <= |scalar|::MAX_BLOCK_PARAMS
+        terminates by |scalar|::MAX_BLOCK_PARAMS - index
+    {
+        transition {
+            index == pending.count -> pending.bounds.valid,
+            index >= |scalar|::MAX_BLOCK_PARAMS -> false,
+            _ -> {
+                let formal: BlockParameter = find_parameter(table, blocks, pending.ids[index], blocks.length);
+                match index == 0 {
+                    true -> {
+                        pending.ty = formal.ty;
+                    },
+                    false -> {}
+                };
+                pending.covered = false;
+                transition {
+                    formal.block == 0 || formal.block == body.entry_block || !|scalar|::same_type(formal.ty, pending.ty) -> false,
+                    !incoming(bytes, body.requirements, @table.cases, blocks, arguments, params, prior, formal, blocks.length, pending) || !pending.covered ->
+                        false,
+                    _ -> resolve(bytes, body, table, blocks, arguments, params, prior, pending, index + 1)
+                }
+            }
+        }
+    }
+
+    machine enqueue(
+        pending: @mutable RangeInputs,
+        id: u64,
+        remaining: u64
+    ) -> bool
+        terminates by remaining
+    {
+        let end: u64 = pending.count;
+        transition {
+            id == 0 || !pending.forward || remaining > pending.ids.length -> false,
+            remaining == 0 && end < pending.ids.length -> {
+                pending.ids[end] = id;
+                pending.count = end + 1;
+                true
+            },
+            remaining == 0 -> false,
+            pending.ids[remaining - 1] == id -> true,
+            _ -> enqueue(pending, id, remaining - 1)
+        }
+    }
+
+    machine find_parameter(
+        table: @|scalar|::ScalarBlocks,
+        blocks: @[|scalar|::ScalarBlock],
+        id: u64,
+        count: u64
+    ) -> BlockParameter
+        terminates by count
+    {
+        transition {
+            count == 0 || count > blocks.length -> BlockParameter { .. },
+            _ -> {
+                let row: |scalar|::ScalarBlock = blocks[count - 1];
+                let first: u64 = row.first_param;
+                let end: u64 = first +| row.param_count;
+                transition {
+                    row.param_count == 0 -> find_parameter(table, blocks, id, count - 1),
+                    first > end || end > table.param_count || end > table.params.length -> BlockParameter { .. },
+                    _ -> {
+                        let values: @[|scalar|::ScalarValue] = @table.params[first..end];
+                        let slot: u64 = |scalar|::parameter_position(values, values.length, id);
+                        transition slot < values.length {
+                            true -> BlockParameter { block: row.id, position: slot, ty: values[slot].scalar_type },
+                            false -> find_parameter(table, blocks, id, count - 1)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine incoming(
+        bytes: @[u8],
+        facts: |conditions|::Conditions,
+        dispatches: @|cases|::Table,
+        blocks: @[|scalar|::ScalarBlock],
+        arguments: @[u64],
+        params: @[|scalar|::ScalarValue],
+        prior: @[|scalar|::ScalarOperation],
+        formal: BlockParameter,
+        count: u64,
+        pending: @mutable RangeInputs
+    ) -> bool
+        terminates by count
+    {
+        transition {
+            count == 0 -> true,
+            count > blocks.length -> false,
+            _ -> {
+                let block: |scalar|::ScalarBlock = blocks[count - 1];
+                let ok: bool = match block.exit {
+                    |scalar|::ScalarExit::StructuralCase { dispatch } -> payloads(dispatches, dispatch.first, dispatch.count, formal, pending),
+                    |scalar|::ScalarExit::Jump { successor } -> include(bytes, facts, arguments, params, prior, formal, successor, pending),
+                    |scalar|::ScalarExit::Conditional { when_true, when_false,.. } ->
+                        include(bytes, facts, arguments, params, prior, formal, when_true, pending) && include(
+                            bytes,
+                            facts,
+                            arguments,
+                            params,
+                            prior,
+                            formal,
+                            when_false,
+                            pending
+                        ),
+                    |scalar|::ScalarExit::Return { .. } -> true,
+                    |scalar|::ScalarExit::ReturnUnit { .. } -> true,
+                    |scalar|::ScalarExit::ReturnStructural { .. } -> true,
+                    |scalar|::ScalarExit::Crash { .. } -> true
+                };
+                transition ok {
+                    false -> false,
+                    true -> incoming(bytes, facts, dispatches, blocks, arguments, params, prior, formal, count - 1, pending)
+                }
+            }
+        }
+    }
+
+    machine include(
+        bytes: @[u8],
+        facts: |conditions|::Conditions,
+        arguments: @[u64],
+        params: @[|scalar|::ScalarValue],
+        prior: @[|scalar|::ScalarOperation],
+        formal: BlockParameter,
+        edge: |scalar|::ScalarSuccessor,
+        pending: @mutable RangeInputs
+    ) -> bool {
+        let index: u64 = edge.argument_start +| formal.position;
+        transition {
+            edge.target != formal.block -> true,
+            formal.position >= edge.argument_count || index >= arguments.length -> false,
+            _ -> {
+                let value: |ranges|::ScalarInterval = |scalar|::direct_range(bytes, facts, params, prior, arguments[index]);
+                transition value.valid {
+                    true -> merge_range(formal, value, pending),
+                    false -> {
+                        let count: u64 = pending.count;
+                        pending.covered = true;
+                        enqueue(pending, arguments[index], count)
+                    }
+                }
+            }
+        }
+    }
+
+    machine payloads(
+        table: @|cases|::Table,
+        first: u64,
+        count: u64,
+        formal: BlockParameter,
+        pending: @mutable RangeInputs
+    ) -> bool
+        terminates by count
+    {
+        transition {
+            count == 0 -> true,
+            first >= table.arms.length || count > table.arms.length - first || first >= table.count || count > table.count - first -> false,
+            _ -> {
+                let arm: |cases|::Arm = table.arms[first + count - 1];
+                let index: u64 = arm.first +| formal.position;
+                transition {
+                    arm.target != formal.block -> payloads(table, first, count - 1, formal, pending),
+                    formal.position >= arm.count || index >= table.used || index >= table.bounds.length -> false,
+                    !merge_range(formal, table.bounds[index], pending) -> false,
+                    _ -> payloads(table, first, count - 1, formal, pending)
+                }
+            }
+        }
+    }
+
+    machine merge_range(
+        formal: BlockParameter,
+        value: |ranges|::ScalarInterval,
+        pending: @mutable RangeInputs
+    ) -> bool {
+        transition {
+            !value.valid || value.lo > value.hi || !|scalar|::same_type(formal.ty, value.ty) -> false,
+            _ -> {
+                pending.covered = true;
+                pending.bounds = match pending.bounds.valid {
+                    true -> |ranges|::hull(pending.bounds, value),
+                    false -> value
+                };
+                true
+            }
+        }
+    }
+}
