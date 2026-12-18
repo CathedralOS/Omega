@@ -1393,3 +1393,139 @@ public machine test_frontier_bitset_over_64_peers()
         }
     }
 }
+
+public machine test_heapsort_compaction_neighbors_and_established_stores()
+    satisfies RuntimeSpillRecoveryTests::run
+    crashes? Trap
+{
+    // 1. collect_sorted_neighbors: 72 pairs (48 unique reverse-ordered + 24 duplicates) into an exact 48-slot buffer.
+    mutable pairs72: [|cand|::InterferencePair; 72];
+    mutable neighbors48: [u32; 48];
+    mutable neighbors32: [u32; 32];
+    fill_pairs72(@mutable pairs72[..], 0u64);
+    let n_ok: |cb|::OptU64 = |cand|::collect_sorted_neighbors(@pairs72[..], 72u64, 0u32, @mutable neighbors48[..]);
+    require_true(n_ok.some && n_ok.value == 48u64);
+    verify_neighbors48(@neighbors48[..], 0u64);
+    // Undersized 32-slot buffer fails closed.
+    let n_small: |cb|::OptU64 = |cand|::collect_sorted_neighbors(@pairs72[..], 72u64, 0u32, @mutable neighbors32[..]);
+    require_true(!n_small.some);
+
+    // 2. collect_established_stores_with_scratch: 144 accesses (72 address-local with 48 unique + 24 dup,
+    //    and 72 matching writes with 48 unique + 24 dup) into exact 48-slot scratch and 48-slot out_stores.
+    mutable accesses144: [|u|::MemoryAccessRow; 144];
+    mutable est48: [|u|::OpPlace; 48];
+    mutable est32: [|u|::OpPlace; 32];
+    mutable stores48: [u32; 48];
+    mutable stores32: [u32; 32];
+    fill_accesses144(@mutable accesses144[..], 0u64);
+    let s_ok: |cb|::OptU64 = |u|::collect_established_stores_with_scratch(@accesses144[..], 144u64, 7u32, @mutable stores48[..], @mutable est48[..]);
+    require_true(s_ok.some && s_ok.value == 48u64);
+    verify_stores48(@stores48[..], 0u64);
+    require_true(|u|::contains_u32(@stores48[..], 48u64, 500u32));
+    require_true(|u|::contains_u32(@stores48[..], 48u64, 547u32));
+    require_true(!|u|::contains_u32(@stores48[..], 48u64, 999u32));
+
+    // Undersized scratch (32 < 48) and undersized output (32 < 48) both fail closed.
+    let s_small_est: |cb|::OptU64 = |u|::collect_established_stores_with_scratch(@accesses144[..], 144u64, 7u32, @mutable stores48[..], @mutable est32[..]);
+    require_true(!s_small_est.some);
+    let s_small_out: |cb|::OptU64 = |u|::collect_established_stores_with_scratch(@accesses144[..], 144u64, 7u32, @mutable stores32[..], @mutable est48[..]);
+    require_true(!s_small_out.some);
+
+    machine fill_pairs72(
+        dst: @mutable [|cand|::InterferencePair],
+        idx: u64
+    )
+        requires dst.length == 72u64 && idx <= 72u64
+        terminates by 72u64 - idx
+    {
+        match idx < 72u64 {
+            true -> {
+                let nb: u32 = match idx < 48u64 {
+                    true -> (148u64 - idx) as u32,
+                    false -> (101u64 + (idx - 48u64)) as u32
+                };
+                dst[idx] = |cand|::InterferencePair { lower: 0u32, higher: nb };
+                fill_pairs72(dst, idx + 1u64)
+            },
+            false -> {}
+        }
+    }
+
+    machine verify_neighbors48(
+        src: @[u32],
+        idx: u64
+    )
+        requires src.length == 48u64 && idx <= 48u64
+        terminates by 48u64 - idx
+        crashes? Trap
+    {
+        match idx < 48u64 {
+            true -> {
+                require_true(src[idx] == ((101u64 + idx) as u32));
+                verify_neighbors48(src, idx + 1u64)
+            },
+            false -> {}
+        }
+    }
+
+    machine fill_accesses144(
+        dst: @mutable [|u|::MemoryAccessRow],
+        idx: u64
+    )
+        requires dst.length == 144u64 && idx <= 144u64
+        terminates by 144u64 - idx
+    {
+        match idx < 144u64 {
+            true -> {
+                match idx < 72u64 {
+                    true -> {
+                        let k: u64 = match idx < 48u64 {
+                            true -> 47u64 - idx,
+                            false -> idx - 48u64
+                        };
+                        dst[idx] = |u|::MemoryAccessRow {
+                            instruction_id: 7u32,
+                            role: |u|::ROLE_ADDRESS_LOCAL,
+                            has_operation_origin: true,
+                            operation_id: (10u64 + (k / 8u64)) as u32,
+                            place_id: (k % 8u64) as u32
+                        };
+                    },
+                    false -> {
+                        let widx: u64 = idx - 72u64;
+                        let k: u64 = match widx < 48u64 {
+                            true -> 47u64 - widx,
+                            false -> widx - 48u64
+                        };
+                        dst[idx] = |u|::MemoryAccessRow {
+                            instruction_id: (500u64 + k) as u32,
+                            role: |u|::ROLE_WRITE_PLACE,
+                            has_operation_origin: true,
+                            operation_id: (10u64 + (k / 8u64)) as u32,
+                            place_id: (k % 8u64) as u32
+                        };
+                    }
+                };
+                fill_accesses144(dst, idx + 1u64)
+            },
+            false -> {}
+        }
+    }
+
+    machine verify_stores48(
+        src: @[u32],
+        idx: u64
+    )
+        requires src.length == 48u64 && idx <= 48u64
+        terminates by 48u64 - idx
+        crashes? Trap
+    {
+        match idx < 48u64 {
+            true -> {
+                require_true(src[idx] == ((500u64 + idx) as u32));
+                verify_stores48(src, idx + 1u64)
+            },
+            false -> {}
+        }
+    }
+}
