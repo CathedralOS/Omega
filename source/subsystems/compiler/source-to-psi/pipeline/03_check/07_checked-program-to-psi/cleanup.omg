@@ -104,7 +104,8 @@ public machine carry(
         transition {
             left == 0 -> true,
             left > roots.inherited.places.length -> false,
-            transferred(input, roots.inherited.places[left - 1] as u64, roots.first_arg, input.struct_arg_count -| (roots.structural_jump as u64)) -> false,
+            transferred(input, roots.inherited.places[left - 1] as u64, roots.first_arg, input.struct_arg_count -| match roots.structural_jump { true -> 1u64, false -> 0u64 }) ->
+                false,
             _ -> intact(input, roots, left - 1)
         }
     }
