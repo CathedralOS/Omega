@@ -22,28 +22,28 @@ public data ActiveDispatchSelection [copy] {
 }
 
 // Chase parent links without allocating any path buffer to obtain the root
-// storage identifier of `place_handle`, or `PLACE_ABSENT` on invalid handles.
+// storage identifier of `place_handle`, or `PLACE_ABSENT` on invalid/cyclic handles.
 public machine root_place_of(
     places: @[ExactPlaceNode],
     place_handle: u32
 ) -> u32 {
-    walk_to_root(places, place_handle, 64u32)
+    walk_to_root(places, place_handle, places.length)
 
     machine walk_to_root(
         places: @[ExactPlaceNode],
         current_place: u32,
-        remaining_steps: u32
+        remaining_steps: u64
     ) -> u32
         terminates by remaining_steps
     {
         let slot: u64 = current_place as u64;
-        transition remaining_steps == 0u32 || current_place == PLACE_ABSENT || slot >= places.length {
+        transition remaining_steps == 0u64 || current_place == PLACE_ABSENT || slot >= places.length {
             true -> PLACE_ABSENT,
             false -> {
                 let node: ExactPlaceNode = places[slot];
                 match node.is_root {
                     true -> node.root_identifier,
-                    false -> walk_to_root(places, node.parent_place, remaining_steps - 1u32)
+                    false -> walk_to_root(places, node.parent_place, remaining_steps - 1u64)
                 }
             }
         }
@@ -55,17 +55,21 @@ data LineageOutcome [copy] {
     depth: u64;
 }
 
-// Decide whether writing `written_place` may affect `subject_place`:
+// Unbounded scratch-backed counterpart to `places_may_touch`:
 // 1. Different roots -> immediately false with zero path collection.
 // 2. Identical place handle -> immediately true with zero path collection.
-// 3. Same root -> collect both root-first paths into fixed stack buffers and
-//    compare segment-by-segment (distinct field/case/fixed-index segments are
-//    disjoint; dynamic indices or lineages exceeding the 16-segment buffer
+// 3. Same root -> collect both root-first paths into caller-owned scratch slices
+//    and compare segment-by-segment (distinct field/case/fixed-index segments
+//    are disjoint; dynamic indices or lineages exceeding the scratch slices
 //    conservatively overlap).
-public machine places_may_touch(
+public machine places_may_touch_with_scratch(
     places: @[ExactPlaceNode],
     subject_place: u32,
-    written_place: u32
+    written_place: u32,
+    subject_kinds: @mutable [u32],
+    subject_values: @mutable [u32],
+    written_kinds: @mutable [u32],
+    written_values: @mutable [u32]
 ) -> bool {
     let subject_root: u32 = root_place_of(places, subject_place);
     let written_root: u32 = root_place_of(places, written_place);
@@ -75,25 +79,21 @@ public machine places_may_touch(
             match subject_place == written_place {
                 true -> true,
                 false -> {
-                    mutable subject_kinds: [u32; 16];
-                    mutable subject_values: [u32; 16];
-                    mutable written_kinds: [u32; 16];
-                    mutable written_values: [u32; 16];
                     let subject_lineage: LineageOutcome = collect_lineage_reversed(
                         places,
                         subject_place,
-                        @mutable subject_kinds[..],
-                        @mutable subject_values[..],
+                        subject_kinds,
+                        subject_values,
                         0u64,
-                        17u32
+                        places.length
                     );
                     let written_lineage: LineageOutcome = collect_lineage_reversed(
                         places,
                         written_place,
-                        @mutable written_kinds[..],
-                        @mutable written_values[..],
+                        written_kinds,
+                        written_values,
                         0u64,
-                        17u32
+                        places.length
                     );
                     match subject_lineage.reached_root && written_lineage.reached_root {
                         false -> true,
@@ -117,12 +117,12 @@ public machine places_may_touch(
         kinds_buffer: @mutable [u32],
         values_buffer: @mutable [u32],
         depth: u64,
-        remaining_steps: u32
+        remaining_steps: u64
     ) -> LineageOutcome
         terminates by remaining_steps
     {
         let slot: u64 = current_place as u64;
-        transition remaining_steps == 0u32 || current_place == PLACE_ABSENT || slot >= places.length {
+        transition remaining_steps == 0u64 || current_place == PLACE_ABSENT || slot >= places.length {
             true -> LineageOutcome { reached_root: false, depth: depth },
             false -> {
                 let node: ExactPlaceNode = places[slot];
@@ -134,7 +134,7 @@ public machine places_may_touch(
                             true -> {
                                 kinds_buffer[depth] = node.segment_kind;
                                 values_buffer[depth] = node.segment_value;
-                                collect_lineage_reversed(places, node.parent_place, kinds_buffer, values_buffer, depth + 1u64, remaining_steps - 1u32)
+                                collect_lineage_reversed(places, node.parent_place, kinds_buffer, values_buffer, depth + 1u64, remaining_steps - 1u64)
                             }
                         }
                 }
@@ -189,21 +189,50 @@ public machine places_may_touch(
     }
 }
 
+// Legacy 16-segment stack-buffered wrapper over `places_may_touch_with_scratch`.
+public machine places_may_touch(
+    places: @[ExactPlaceNode],
+    subject_place: u32,
+    written_place: u32
+) -> bool {
+    mutable subject_kinds: [u32; 16];
+    mutable subject_values: [u32; 16];
+    mutable written_kinds: [u32; 16];
+    mutable written_values: [u32; 16];
+    places_may_touch_with_scratch(
+        places,
+        subject_place,
+        written_place,
+        @mutable subject_kinds[..],
+        @mutable subject_values[..],
+        @mutable written_kinds[..],
+        @mutable written_values[..]
+    )
+}
+
 // Clear cached payload parameter counts on every active dispatch whose subject
-// place may overlap `written_place`, returning how many dispatches were cleared.
-public machine invalidate_touched_dispatches(
+// place may overlap `written_place`, reusing caller scratch across selections.
+public machine invalidate_touched_dispatches_with_scratch(
     places: @[ExactPlaceNode],
     selections: @mutable [ActiveDispatchSelection],
-    written_place: u32
+    written_place: u32,
+    subject_kinds: @mutable [u32],
+    subject_values: @mutable [u32],
+    written_kinds: @mutable [u32],
+    written_values: @mutable [u32]
 ) -> u32 {
-    scan_selections(places, selections, written_place, 0u64, 0u32)
+    scan_selections(places, selections, written_place, 0u64, 0u32, subject_kinds, subject_values, written_kinds, written_values)
 
     machine scan_selections(
         places: @[ExactPlaceNode],
         selections: @mutable [ActiveDispatchSelection],
         written_place: u32,
         selection_index: u64,
-        cleared_count: u32
+        cleared_count: u32,
+        subject_kinds: @mutable [u32],
+        subject_values: @mutable [u32],
+        written_kinds: @mutable [u32],
+        written_values: @mutable [u32]
     ) -> u32
         requires selection_index <= selections.length
         terminates by selections.length - selection_index
@@ -212,7 +241,15 @@ public machine invalidate_touched_dispatches(
             true -> cleared_count,
             false -> {
                 let current: ActiveDispatchSelection = selections[selection_index];
-                let should_clear: bool = current.payload_parameter_count > 0u32 && places_may_touch(places, current.subject_place, written_place);
+                let should_clear: bool = current.payload_parameter_count > 0u32 && places_may_touch_with_scratch(
+                    places,
+                    current.subject_place,
+                    written_place,
+                    subject_kinds,
+                    subject_values,
+                    written_kinds,
+                    written_values
+                );
                 let next_cleared: u32 = match should_clear {
                     true -> {
                         selections[selection_index] = ActiveDispatchSelection {
@@ -226,8 +263,40 @@ public machine invalidate_touched_dispatches(
                     },
                     false -> cleared_count
                 };
-                scan_selections(places, selections, written_place, selection_index + 1u64, next_cleared)
+                scan_selections(
+                    places,
+                    selections,
+                    written_place,
+                    selection_index + 1u64,
+                    next_cleared,
+                    subject_kinds,
+                    subject_values,
+                    written_kinds,
+                    written_values
+                )
             }
         }
     }
+}
+
+// Clear cached payload parameter counts on every active dispatch whose subject
+// place may overlap `written_place`, returning how many dispatches were cleared.
+public machine invalidate_touched_dispatches(
+    places: @[ExactPlaceNode],
+    selections: @mutable [ActiveDispatchSelection],
+    written_place: u32
+) -> u32 {
+    mutable subject_kinds: [u32; 16];
+    mutable subject_values: [u32; 16];
+    mutable written_kinds: [u32; 16];
+    mutable written_values: [u32; 16];
+    invalidate_touched_dispatches_with_scratch(
+        places,
+        selections,
+        written_place,
+        @mutable subject_kinds[..],
+        @mutable subject_values[..],
+        @mutable written_kinds[..],
+        @mutable written_values[..]
+    )
 }
