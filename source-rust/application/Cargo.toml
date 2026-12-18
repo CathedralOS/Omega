@@ -203,6 +203,10 @@ name = "psi_work_budget"
 path = "tests/commands/psi/psi_work_budget.rs"
 
 [[test]]
+name = "psi_wire_determinism_torture"
+path = "tests/commands/psi/psi_wire_determinism_torture.rs"
+
+[[test]]
 name = "saved_target_publication"
 path = "tests/commands/psi/saved_target_publication.rs"
 
