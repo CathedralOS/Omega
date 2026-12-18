@@ -289,34 +289,35 @@ machine canonicalize_file_order(
     machine sift_down(
         files: @[ParsedFileOccurrence],
         order: @mutable [u64],
-        end: u64,
-        root: u64
+        heap_size: u64,
+        root_index: u64
     )
-        requires root < end, end <= order.length
-        terminates by end - root
+        requires root_index < heap_size, heap_size <= order.length
+        terminates by heap_size - root_index
     {
-        // Only internal nodes have children. Bound both 2*root+1 and 2*root+2.
-        transition root < end / 2 && root < 9223372036854775807u64 {
+        let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+        transition root_index < remaining_after_root {
             false -> {},
             true -> {
-                let left: u64 = root * 2 + 1;
-                transition left < end && left < order.length {
+                let tail_count: u64 = remaining_after_root - root_index;
+                let left_child: u64 = heap_size - tail_count;
+                let largest_child: u64 = match tail_count > 1u64 {
+                    true -> {
+                        let right_child: u64 = heap_size - (tail_count - 1u64);
+                        match precedes(files, order[left_child], order[right_child]) {
+                            true -> right_child,
+                            false -> left_child
+                        }
+                    },
+                    false -> left_child
+                };
+                transition heap_size - largest_child < heap_size - root_index && precedes(files, order[root_index], order[largest_child]) {
                     false -> {},
                     true -> {
-                        let right: u64 = left + 1;
-                        let child: u64 = match right < end && right < order.length && precedes(files, order[left], order[right]) {
-                            true -> right,
-                            false -> left
-                        };
-                        transition child < end && end - child < end - root && precedes(files, order[root], order[child]) {
-                            false -> {},
-                            true -> {
-                                let saved: u64 = order[root];
-                                order[root] = order[child];
-                                order[child] = saved;
-                                sift_down(files, order, end, child)
-                            }
-                        }
+                        let saved_root: u64 = order[root_index];
+                        order[root_index] = order[largest_child];
+                        order[largest_child] = saved_root;
+                        sift_down(files, order, heap_size, largest_child)
                     }
                 }
             }

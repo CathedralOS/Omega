@@ -526,39 +526,34 @@ public machine sort_chosen_default_layouts(
 
     machine sift_down(
         rows: @mutable [ChosenDefaultLayoutRow],
-        heap_count: u64,
+        heap_size: u64,
         root_index: u64
     )
         reaches none
-        requires root_index < heap_count, heap_count <= rows.length
-        terminates by heap_count - root_index
+        requires root_index < heap_size, heap_size <= rows.length
+        terminates by heap_size - root_index
     {
-        transition root_index < heap_count / 2 && root_index < 9223372036854775807u64 {
+        let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+        transition root_index < remaining_after_root {
             true -> {
-                let left_child: u64 = root_index * 2u64 + 1u64;
-                match left_child < heap_count && left_child < rows.length {
+                let tail_count: u64 = remaining_after_root - root_index;
+                let left_child: u64 = heap_size - tail_count;
+                let largest_child: u64 = match tail_count > 1u64 {
                     true -> {
-                        let right_child: u64 = left_child + 1u64;
-                        let best_child: u64 = match right_child < heap_count && right_child < rows.length {
-                            true ->
-                                match layout_row_less(rows[left_child], rows[right_child]) {
-                                    true -> right_child,
-                                    false -> left_child
-                                },
+                        let right_child: u64 = heap_size - (tail_count - 1u64);
+                        match layout_row_less(rows[left_child], rows[right_child]) {
+                            true -> right_child,
                             false -> left_child
-                        };
-                        transition best_child < heap_count && heap_count - best_child < heap_count - root_index && layout_row_less(
-                                rows[root_index],
-                                rows[best_child]
-                            ) {
-                            true -> {
-                                let saved_root: ChosenDefaultLayoutRow = rows[root_index];
-                                rows[root_index] = rows[best_child];
-                                rows[best_child] = saved_root;
-                                sift_down(rows, heap_count, best_child)
-                            },
-                            false -> {}
                         }
+                    },
+                    false -> left_child
+                };
+                transition heap_size - largest_child < heap_size - root_index && layout_row_less(rows[root_index], rows[largest_child]) {
+                    true -> {
+                        let saved_root: ChosenDefaultLayoutRow = rows[root_index];
+                        rows[root_index] = rows[largest_child];
+                        rows[largest_child] = saved_root;
+                        sift_down(rows, heap_size, largest_child)
                     },
                     false -> {}
                 }

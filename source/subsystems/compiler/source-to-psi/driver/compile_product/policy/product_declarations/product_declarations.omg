@@ -415,44 +415,38 @@ machine is_sorted_nondecreasing_u64(
 
 machine sift_down_u64(
     values: @mutable [u64],
-    root: u64,
-    end: u64
-) -> u64
+    root_index: u64,
+    heap_size: u64
+)
     reaches none
-    requires end <= values.length
-    requires root <= end
-    terminates by end - root
+    requires heap_size <= values.length
+    requires root_index < heap_size
+    terminates by heap_size - root_index
 {
-    transition end >= 2u64 && root < end / 2u64 && root < 9223372036854775807u64 {
-        false -> root,
+    let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+    transition root_index < remaining_after_root {
+        false -> {},
         true -> {
-            let left: u64 = root * 2u64 + 1u64;
-            transition left < end && root < end && left < 18446744073709551615u64 {
-                false -> root,
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = heap_size - tail_count;
+            let largest_child: u64 = match tail_count > 1u64 {
                 true -> {
-                    let right: u64 = left + 1u64;
-                    let best_after_left: u64 = match values[left] > values[root] {
-                        true -> left,
-                        false -> root
-                    };
-                    let best: u64 = match right < end {
-                        true ->
-                            match values[right] > values[best_after_left] {
-                                true -> right,
-                                false -> best_after_left
-                            },
-                        false -> best_after_left
-                    };
-                    transition best > root && best < end && end - best < end - root {
-                        true -> {
-                            let tmp: u64 = values[root];
-                            values[root] = values[best];
-                            values[best] = tmp;
-                            sift_down_u64(values, best, end)
-                        },
-                        false -> root
+                    let right_child: u64 = heap_size - (tail_count - 1u64);
+                    match values[left_child] < values[right_child] {
+                        true -> right_child,
+                        false -> left_child
                     }
-                }
+                },
+                false -> left_child
+            };
+            transition heap_size - largest_child < heap_size - root_index && values[root_index] < values[largest_child] {
+                true -> {
+                    let saved_root: u64 = values[root_index];
+                    values[root_index] = values[largest_child];
+                    values[largest_child] = saved_root;
+                    sift_down_u64(values, largest_child, heap_size)
+                },
+                false -> {}
             }
         }
     }
@@ -462,39 +456,39 @@ machine heapify_u64(
     values: @mutable [u64],
     remaining: u64,
     count: u64
-) -> u64
+)
     reaches none
     requires count <= values.length
     requires remaining <= count
     terminates by remaining
 {
     transition remaining == 0u64 {
-        true -> count,
+        true -> {},
         false -> {
-            let root: u64 = remaining - 1u64;
-            let _: u64 = sift_down_u64(values, root, count);
-            heapify_u64(values, root, count)
+            let root_index: u64 = remaining - 1u64;
+            sift_down_u64(values, root_index, count);
+            heapify_u64(values, root_index, count)
         }
     }
 }
 
 machine drain_heap_u64(
     values: @mutable [u64],
-    end: u64
-) -> u64
+    heap_size: u64
+)
     reaches none
-    requires end <= values.length
-    terminates by end
+    requires heap_size <= values.length
+    terminates by heap_size
 {
-    transition end <= 1u64 {
-        true -> end,
+    transition heap_size <= 1u64 {
+        true -> {},
         false -> {
-            let last: u64 = end - 1u64;
-            let top: u64 = values[0u64];
-            values[0u64] = values[last];
-            values[last] = top;
-            let _: u64 = sift_down_u64(values, 0u64, last);
-            drain_heap_u64(values, last)
+            let last_index: u64 = heap_size - 1u64;
+            let saved_root: u64 = values[0u64];
+            values[0u64] = values[last_index];
+            values[last_index] = saved_root;
+            sift_down_u64(values, 0u64, last_index);
+            drain_heap_u64(values, last_index)
         }
     }
 }
@@ -544,8 +538,8 @@ machine sort_and_dedup_u64(
             match is_sorted_nondecreasing_u64(@values[..], count, 1u64) {
                 true -> {},
                 false -> {
-                    let _: u64 = heapify_u64(values, count / 2u64, count);
-                    let _: u64 = drain_heap_u64(values, count);
+                    heapify_u64(values, count / 2u64, count);
+                    drain_heap_u64(values, count);
                 }
             };
             dedup_sorted_u64(values, count, 1u64, 1u64)
@@ -627,8 +621,7 @@ public machine admit_service_audits(
                 };
                 DeclarationAdmission { status: DECL_OK, count: final_count }
             },
-            events[index].operation != OP_SERVICE_AUDIT ->
-                walk_executed(valid_activation, formations, events, index + 1, services, count, sorted_unique),
+            events[index].operation != OP_SERVICE_AUDIT -> walk_executed(valid_activation, formations, events, index + 1, services, count, sorted_unique),
             _ -> {
                 let matched: FormationMatchResult = find_executed_formation_index(valid_activation, formations, events[index]);
                 let formation_index: u64 = matched.formation_index;
