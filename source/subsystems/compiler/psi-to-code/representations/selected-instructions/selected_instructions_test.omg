@@ -1,7 +1,7 @@
 use compaction_and_catalog.omg as cc;
 use selected_instruction_program.omg as sip;
 use shifted_alu.omg as shifted;
-use selected_entrypoints.omg as se;
+use selected_instructions.omg as se;
 
 public data SiTestBufs {
     ws: |cc|::CompactionWorkspace;

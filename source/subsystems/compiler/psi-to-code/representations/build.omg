@@ -45,7 +45,7 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selected-instructions/analyses/precolored/segment-placement" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selected-instructions/analyses/precolored/split-requirements" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selected-instructions/analyses/recovery" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selected-instructions/analysis" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selected-instructions/compaction-analysis" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selected-instructions" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selected-instructions/effects" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selected-instructions/foreign-calls" }));

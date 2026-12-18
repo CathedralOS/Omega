@@ -1,4 +1,4 @@
-// Unit & parity tests for `source/subsystems/compiler/psi-to-code/representations/selected-instructions/analysis/`.
+// Unit & parity tests for `source/subsystems/compiler/psi-to-code/representations/selected-instructions/compaction-analysis/`.
 
 use compaction.omg as comp;
 

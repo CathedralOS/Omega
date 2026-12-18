@@ -5,7 +5,7 @@ use compaction.omg as cmp;
 use interference.omg as intf;
 use invariants.omg as inv;
 use scratch.omg as scr;
-use analysis_entrypoints.omg as ae;
+use compaction_analysis.omg as ae;
 
 public data PlansTestBufs {
     constraints: |pl|::SelectedSelectionConstraints;
