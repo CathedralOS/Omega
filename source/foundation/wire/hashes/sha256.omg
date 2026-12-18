@@ -10,17 +10,6 @@ public data Sha256 {
     total_bytes: u64;
 }
 
-data State8 [copy] {
-    a: u32;
-    b: u32;
-    c: u32;
-    d: u32;
-    e: u32;
-    f: u32;
-    g: u32;
-    h: u32;
-}
-
 machine wadd32(
     x: u32,
     y: u32
@@ -80,6 +69,114 @@ machine be_u32(
     wshl32(b0 as u32, 24u8) | wshl32(b1 as u32, 16u8) | wshl32(b2 as u32, 8u8) | (b3 as u32)
 }
 
+const ROUND_CONSTANTS: [u32; 64] = [
+    0x428a_2f98u32,
+    0x7137_4491u32,
+    0xb5c0_fbcfu32,
+    0xe9b5_dba5u32,
+    0x3956_c25bu32,
+    0x59f1_11f1u32,
+    0x923f_82a4u32,
+    0xab1c_5ed5u32,
+    0xd807_aa98u32,
+    0x1283_5b01u32,
+    0x2431_85beu32,
+    0x550c_7dc3u32,
+    0x72be_5d74u32,
+    0x80de_b1feu32,
+    0x9bdc_06a7u32,
+    0xc19b_f174u32,
+    0xe49b_69c1u32,
+    0xefbe_4786u32,
+    0x0fc1_9dc6u32,
+    0x240c_a1ccu32,
+    0x2de9_2c6fu32,
+    0x4a74_84aau32,
+    0x5cb0_a9dcu32,
+    0x76f9_88dau32,
+    0x983e_5152u32,
+    0xa831_c66du32,
+    0xb003_27c8u32,
+    0xbf59_7fc7u32,
+    0xc6e0_0bf3u32,
+    0xd5a7_9147u32,
+    0x06ca_6351u32,
+    0x1429_2967u32,
+    0x27b7_0a85u32,
+    0x2e1b_2138u32,
+    0x4d2c_6dfcu32,
+    0x5338_0d13u32,
+    0x650a_7354u32,
+    0x766a_0abbu32,
+    0x81c2_c92eu32,
+    0x9272_2c85u32,
+    0xa2bf_e8a1u32,
+    0xa81a_664bu32,
+    0xc24b_8b70u32,
+    0xc76c_51a3u32,
+    0xd192_e819u32,
+    0xd699_0624u32,
+    0xf40e_3585u32,
+    0x106a_a070u32,
+    0x19a4_c116u32,
+    0x1e37_6c08u32,
+    0x2748_774cu32,
+    0x34b0_bcb5u32,
+    0x391c_0cb3u32,
+    0x4ed8_aa4au32,
+    0x5b9c_ca4fu32,
+    0x682e_6ff3u32,
+    0x748f_82eeu32,
+    0x78a5_636fu32,
+    0x84c8_7814u32,
+    0x8cc7_0208u32,
+    0x90be_fffau32,
+    0xa450_6cebu32,
+    0xbef9_a3f7u32,
+    0xc671_78f2u32
+];
+
+machine sha256_step(
+    a: u32,
+    b: u32,
+    c: u32,
+    d: @mutable u32,
+    e: u32,
+    f: u32,
+    g: u32,
+    h: @mutable u32,
+    round_index: u64,
+    word: u32
+)
+    requires round_index < 64u64
+{
+    let big_s1: u32 = ror32(e, 6u8) ^ ror32(e, 11u8) ^ ror32(e, 25u8);
+    let ch: u32 = g ^ (e & (f ^ g));
+    let t1: u32 = wadd32(wadd32(wadd32($h, big_s1), ch), wadd32(ROUND_CONSTANTS[round_index], word));
+    let big_s0: u32 = ror32(a, 2u8) ^ ror32(a, 13u8) ^ ror32(a, 22u8);
+    let maj: u32 = (a & (b | c)) | (b & c);
+    let t2: u32 = wadd32(big_s0, maj);
+    $d = wadd32($d, t1);
+    $h = wadd32(t1, t2);
+}
+
+machine sha256_next_word(
+    schedule: @mutable [u32; 16],
+    round_index: u64
+) -> u32
+    requires round_index < 64u64
+{
+    let slot: u64 = round_index & 15u64;
+    let w15: u32 = schedule[(round_index + 1u64) & 15u64];
+    let w7: u32 = schedule[(round_index + 9u64) & 15u64];
+    let w2: u32 = schedule[(round_index + 14u64) & 15u64];
+    let s0: u32 = ror32(w15, 7u8) ^ ror32(w15, 18u8) ^ (w15 >> 3u8);
+    let s1: u32 = ror32(w2, 17u8) ^ ror32(w2, 19u8) ^ (w2 >> 10u8);
+    let next_w: u32 = wadd32(wadd32(schedule[slot], s0), wadd32(w7, s1));
+    schedule[slot] = next_w;
+    next_w
+}
+
 machine compress_block_slice(
     state: @mutable [u32; 8],
     block: @[u8],
@@ -87,94 +184,31 @@ machine compress_block_slice(
 )
     requires offset <= block.length && block.length - offset >= 64u64
 {
-    let k: [u32; 64] = [
-        0x428a_2f98u32,
-        0x7137_4491u32,
-        0xb5c0_fbcfu32,
-        0xe9b5_dba5u32,
-        0x3956_c25bu32,
-        0x59f1_11f1u32,
-        0x923f_82a4u32,
-        0xab1c_5ed5u32,
-        0xd807_aa98u32,
-        0x1283_5b01u32,
-        0x2431_85beu32,
-        0x550c_7dc3u32,
-        0x72be_5d74u32,
-        0x80de_b1feu32,
-        0x9bdc_06a7u32,
-        0xc19b_f174u32,
-        0xe49b_69c1u32,
-        0xefbe_4786u32,
-        0x0fc1_9dc6u32,
-        0x240c_a1ccu32,
-        0x2de9_2c6fu32,
-        0x4a74_84aau32,
-        0x5cb0_a9dcu32,
-        0x76f9_88dau32,
-        0x983e_5152u32,
-        0xa831_c66du32,
-        0xb003_27c8u32,
-        0xbf59_7fc7u32,
-        0xc6e0_0bf3u32,
-        0xd5a7_9147u32,
-        0x06ca_6351u32,
-        0x1429_2967u32,
-        0x27b7_0a85u32,
-        0x2e1b_2138u32,
-        0x4d2c_6dfcu32,
-        0x5338_0d13u32,
-        0x650a_7354u32,
-        0x766a_0abbu32,
-        0x81c2_c92eu32,
-        0x9272_2c85u32,
-        0xa2bf_e8a1u32,
-        0xa81a_664bu32,
-        0xc24b_8b70u32,
-        0xc76c_51a3u32,
-        0xd192_e819u32,
-        0xd699_0624u32,
-        0xf40e_3585u32,
-        0x106a_a070u32,
-        0x19a4_c116u32,
-        0x1e37_6c08u32,
-        0x2748_774cu32,
-        0x34b0_bcb5u32,
-        0x391c_0cb3u32,
-        0x4ed8_aa4au32,
-        0x5b9c_ca4fu32,
-        0x682e_6ff3u32,
-        0x748f_82eeu32,
-        0x78a5_636fu32,
-        0x84c8_7814u32,
-        0x8cc7_0208u32,
-        0x90be_fffau32,
-        0xa450_6cebu32,
-        0xbef9_a3f7u32,
-        0xc671_78f2u32
-    ];
     let blk: @[u8] = @block[offset..offset + 64u64];
     mutable schedule: [u32; 16];
     load_words(@mutable schedule, blk, 0u64);
-    let init_s: State8 = State8 {
-        a: state [0u64],
-        b: state [1u64],
-        c: state [2u64],
-        d: state [3u64],
-        e: state [4u64],
-        f: state [5u64],
-        g: state [6u64],
-        h: state [7u64]
-    };
-    let fin: State8 = run_rounds(@mutable schedule, @k, init_s, 0u64);
-    state [0u64] = wadd32(state [0u64], fin.a);
-    state [1u64] = wadd32(state [1u64], fin.b);
-    state [2u64] = wadd32(state [2u64], fin.c);
-    state [3u64] = wadd32(state [3u64], fin.d);
-    state [4u64] = wadd32(state [4u64], fin.e);
-    state [5u64] = wadd32(state [5u64], fin.f);
-    state [6u64] = wadd32(state [6u64], fin.g);
-    state [7u64] = wadd32(state [7u64], fin.h);
+    mutable a: u32 = state [0u64];
+    mutable b: u32 = state [1u64];
+    mutable c: u32 = state [2u64];
+    mutable d: u32 = state [3u64];
+    mutable e: u32 = state [4u64];
+    mutable f: u32 = state [5u64];
+    mutable g: u32 = state [6u64];
+    mutable h: u32 = state [7u64];
+
+    // Rounds 0..16: read loaded words directly (2 unrolled groups of 8, zero rotation copies).
+    run_initial_groups(@schedule, @mutable a, @mutable b, @mutable c, @mutable d, @mutable e, @mutable f, @mutable g, @mutable h, 0u64);
+    // Rounds 16..64: rolling 16-word schedule expansion (6 unrolled groups of 8).
+    run_expanded_groups(@mutable schedule, @mutable a, @mutable b, @mutable c, @mutable d, @mutable e, @mutable f, @mutable g, @mutable h, 2u64);
+
+    state [0u64] = wadd32(state [0u64], a);
+    state [1u64] = wadd32(state [1u64], b);
+    state [2u64] = wadd32(state [2u64], c);
+    state [3u64] = wadd32(state [3u64], d);
+    state [4u64] = wadd32(state [4u64], e);
+    state [5u64] = wadd32(state [5u64], f);
+    state [6u64] = wadd32(state [6u64], g);
+    state [7u64] = wadd32(state [7u64], h);
 
     machine load_words(
         schedule: @mutable [u32; 16],
@@ -197,50 +231,75 @@ machine compress_block_slice(
         }
     }
 
-    machine run_rounds(
-        schedule: @mutable [u32; 16],
-        k: @[u32; 64],
-        s: State8,
-        i: u64
-    ) -> State8
-        requires i <= 64u64
-        terminates by 64u64 - i
+    machine run_initial_groups(
+        schedule: @[u32; 16],
+        a: @mutable u32,
+        b: @mutable u32,
+        c: @mutable u32,
+        d: @mutable u32,
+        e: @mutable u32,
+        f: @mutable u32,
+        g: @mutable u32,
+        h: @mutable u32,
+        group: u64
+    )
+        requires group <= 2u64
+        terminates by 2u64 - group
     {
-        transition i < 64u64 {
+        transition group < 2u64 {
             true -> {
-                let word: u32 = match i < 16u64 {
-                    true -> schedule[i],
-                    _ -> {
-                        let slot: u64 = i & 15u64;
-                        let w15: u32 = schedule[(i + 1u64) & 15u64];
-                        let w7: u32 = schedule[(i + 9u64) & 15u64];
-                        let w2: u32 = schedule[(i + 14u64) & 15u64];
-                        let s0: u32 = ror32(w15, 7u8) ^ ror32(w15, 18u8) ^ (w15 >> 3u8);
-                        let s1: u32 = ror32(w2, 17u8) ^ ror32(w2, 19u8) ^ (w2 >> 10u8);
-                        let next_w: u32 = wadd32(wadd32(schedule[slot], s0), wadd32(w7, s1));
-                        schedule[slot] = next_w;
-                        next_w
-                    }
-                };
-                let big_s1: u32 = ror32(s.e, 6u8) ^ ror32(s.e, 11u8) ^ ror32(s.e, 25u8);
-                let ch: u32 = s.g ^ (s.e & (s.f ^ s.g));
-                let t1: u32 = wadd32(wadd32(wadd32(s.h, big_s1), ch), wadd32(k[i], word));
-                let big_s0: u32 = ror32(s.a, 2u8) ^ ror32(s.a, 13u8) ^ ror32(s.a, 22u8);
-                let maj: u32 = (s.a & (s.b | s.c)) | (s.b & s.c);
-                let t2: u32 = wadd32(big_s0, maj);
-                let next_s: State8 = State8 {
-                    a: wadd32(t1, t2),
-                    b: s.a,
-                    c: s.b,
-                    d: s.c,
-                    e: wadd32(s.d, t1),
-                    f: s.e,
-                    g: s.f,
-                    h: s.g
-                };
-                run_rounds(schedule, k, next_s, i + 1u64)
+                let first: u64 = group * 8u64;
+                sha256_step($a, $b, $c, d, $e, $f, $g, h, first, schedule[first]);
+                sha256_step($h, $a, $b, c, $d, $e, $f, g, first + 1u64, schedule[first + 1u64]);
+                sha256_step($g, $h, $a, b, $c, $d, $e, f, first + 2u64, schedule[first + 2u64]);
+                sha256_step($f, $g, $h, a, $b, $c, $d, e, first + 3u64, schedule[first + 3u64]);
+                sha256_step($e, $f, $g, h, $a, $b, $c, d, first + 4u64, schedule[first + 4u64]);
+                sha256_step($d, $e, $f, g, $h, $a, $b, c, first + 5u64, schedule[first + 5u64]);
+                sha256_step($c, $d, $e, f, $g, $h, $a, b, first + 6u64, schedule[first + 6u64]);
+                sha256_step($b, $c, $d, e, $f, $g, $h, a, first + 7u64, schedule[first + 7u64]);
+                run_initial_groups(schedule, a, b, c, d, e, f, g, h, group + 1u64)
             },
-            _ -> s
+            _ -> {}
+        }
+    }
+
+    machine run_expanded_groups(
+        schedule: @mutable [u32; 16],
+        a: @mutable u32,
+        b: @mutable u32,
+        c: @mutable u32,
+        d: @mutable u32,
+        e: @mutable u32,
+        f: @mutable u32,
+        g: @mutable u32,
+        h: @mutable u32,
+        group: u64
+    )
+        requires group >= 2u64 && group <= 8u64
+        terminates by 8u64 - group
+    {
+        transition group < 8u64 {
+            true -> {
+                let first: u64 = group * 8u64;
+                let w0: u32 = sha256_next_word(schedule, first);
+                sha256_step($a, $b, $c, d, $e, $f, $g, h, first, w0);
+                let w1: u32 = sha256_next_word(schedule, first + 1u64);
+                sha256_step($h, $a, $b, c, $d, $e, $f, g, first + 1u64, w1);
+                let w2: u32 = sha256_next_word(schedule, first + 2u64);
+                sha256_step($g, $h, $a, b, $c, $d, $e, f, first + 2u64, w2);
+                let w3: u32 = sha256_next_word(schedule, first + 3u64);
+                sha256_step($f, $g, $h, a, $b, $c, $d, e, first + 3u64, w3);
+                let w4: u32 = sha256_next_word(schedule, first + 4u64);
+                sha256_step($e, $f, $g, h, $a, $b, $c, d, first + 4u64, w4);
+                let w5: u32 = sha256_next_word(schedule, first + 5u64);
+                sha256_step($d, $e, $f, g, $h, $a, $b, c, first + 5u64, w5);
+                let w6: u32 = sha256_next_word(schedule, first + 6u64);
+                sha256_step($c, $d, $e, f, $g, $h, $a, b, first + 6u64, w6);
+                let w7: u32 = sha256_next_word(schedule, first + 7u64);
+                sha256_step($b, $c, $d, e, $f, $g, $h, a, first + 7u64, w7);
+                run_expanded_groups(schedule, a, b, c, d, e, f, g, h, group + 1u64)
+            },
+            _ -> {}
         }
     }
 }
