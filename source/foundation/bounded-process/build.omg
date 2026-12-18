@@ -16,5 +16,10 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "capture_and_syscalls" }));
     _ = builder.tests.group::<|bptest|::BoundedProcessTests::run>();
     let host_tests: TestGroup = builder.tests.group::<|bptest|::BoundedProcessHostTests::run>();
+    Build::select_provider::<|sys_time|::TimeHost, |bptest|::DeterministicTestTimeHost>(builder, windows_x86_64, host_tests);
+    Build::select_provider::<|sys_time|::TimeHost, |bptest|::DeterministicTestTimeHost>(builder, windows_arm64, host_tests);
     Build::select_provider::<|sys_time|::TimeHost, |bptest|::DeterministicTestTimeHost>(builder, linux_x86_64, host_tests);
+    Build::select_provider::<|sys_time|::TimeHost, |bptest|::DeterministicTestTimeHost>(builder, linux_arm64, host_tests);
+    Build::select_provider::<|sys_time|::TimeHost, |bptest|::DeterministicTestTimeHost>(builder, macos_arm64, host_tests);
+    Build::select_provider::<|sys_time|::TimeHost, |bptest|::DeterministicTestTimeHost>(builder, macos_x86_64, host_tests);
 }

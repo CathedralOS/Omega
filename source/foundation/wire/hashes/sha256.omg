@@ -271,8 +271,7 @@ public machine sha256_update(
     data: @[u8]
 ) {
     match data.length == 0u64 {
-        true -> {
-        },
+        true -> {},
         _ -> {
             h.total_bytes = wadd64(h.total_bytes, data.length);
             let pos0: u64 = match h.buffer_len > 0u64 && h.buffer_len < 64u64 {
@@ -284,12 +283,10 @@ public machine sha256_update(
                     let pos1: u64 = compress_chunks(h, data, pos0);
                     match pos1 <= data.length {
                         true -> stash_remainder(h, data, pos1),
-                        _ -> {
-                        }
+                        _ -> {}
                     }
                 },
-                _ -> {
-                }
+                _ -> {}
             }
         }
     }

@@ -173,8 +173,7 @@ public machine copy_slice_bytes(
             destination[byte_index] = source[byte_index];
             copy_slice_bytes(destination, source, byte_index + 1u64)
         },
-        false -> {
-        }
+        false -> {}
     }
 }
 
@@ -205,8 +204,7 @@ public machine write_u64_digits_reverse(
     let remaining: u64 = value / 10u64;
     transition remaining > 0u64 && write_index > 0u64 {
         true -> write_u64_digits_reverse(output, remaining, write_index - 1u64),
-        false -> {
-        }
+        false -> {}
     }
 }
 

@@ -270,8 +270,7 @@ public machine windows_job_process_notification(
                 1u32 -> {
                     state.limits_reached_mask = state.limits_reached_mask | LIMIT_MASK_AGGREGATE_CPU;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             JOB_NOTIFY_OK
         }
@@ -337,8 +336,7 @@ public machine windows_debug_observer_step(
                         true -> {
                             state.abnormal_termination = true;
                         },
-                        false -> {
-                        }
+                        false -> {}
                     };
                     DebugEventStepResult {
                         continue_disposition: DEBUG_CONTINUE_NOT_HANDLED,
