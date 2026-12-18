@@ -1,0 +1,260 @@
+use {virtual_memory}/memory.omg;
+
+public data Diff [copy] {
+    address: u64;
+    before: u64;
+    after: u64;
+}
+public data Target [copy] {
+    address: u64;
+    value: u64;
+}
+public data History {
+    entries: [Diff; 16];
+    cursor: u64;
+    length: u64;
+    targets: [Target; 4];
+    count: u64;
+}
+
+// Commit only after translation and the entire word write succeed. A new
+// edit after undo replaces the redo suffix.
+public machine patch(
+    image: @mutable |memory|::Image,
+    history: @mutable History,
+    address: u64,
+    value: u64
+) -> bool
+    terminates?
+{
+    let index: u64 = history.cursor;
+    let before: u64 = |memory|::read(image, address, 2);
+    transition index < 16 && before != value && before < 65536 {
+        true -> apply(image, history, index, address, before, value),
+        false -> false
+    }
+    machine apply(
+        image: @mutable |memory|::Image,
+        history: @mutable History,
+        index: u64,
+        address: u64,
+        before: u64,
+        value: u64
+    ) -> bool
+        terminates?
+        requires index < 16
+    {
+        let written: bool = |memory|::write(image, address, value);
+        transition written {
+            true -> commit(history, index, address, before, value),
+            false -> false
+        }
+    }
+    machine commit(
+        history: @mutable History,
+        index: u64,
+        address: u64,
+        before: u64,
+        value: u64
+    ) -> bool
+        requires index < 16
+    {
+        history.entries[index] = Diff { address: address, before: before, after: value };
+        history.cursor = index + 1;
+        history.length = index + 1;
+        true
+    }
+}
+
+public machine travel(
+    image: @mutable |memory|::Image,
+    history: @mutable History,
+    redo: bool
+) -> bool
+    terminates?
+{
+    let cursor: u64 = history.cursor;
+    transition {
+        redo && cursor < history.length && cursor < 16 -> forward(image, history, cursor),
+        !redo && cursor > 0 && cursor <= 16 -> backward(image, history, cursor - 1),
+        _ -> false
+    }
+    machine forward(
+        image: @mutable |memory|::Image,
+        history: @mutable History,
+        index: u64
+    ) -> bool
+        terminates?
+        requires index < 16
+    {
+        let edit: Diff = history.entries[index];
+        transition {
+            _ -> restore(image, history, edit.address, edit.before, edit.after, index + 1)
+        }
+    }
+    machine backward(
+        image: @mutable |memory|::Image,
+        history: @mutable History,
+        index: u64
+    ) -> bool
+        terminates?
+        requires index < 16
+    {
+        let edit: Diff = history.entries[index];
+        transition {
+            _ -> restore(image, history, edit.address, edit.after, edit.before, index)
+        }
+    }
+    machine restore(
+        image: @mutable |memory|::Image,
+        history: @mutable History,
+        address: u64,
+        expected: u64,
+        value: u64,
+        cursor: u64
+    ) -> bool
+        terminates?
+    {
+        let current: u64 = |memory|::read(image, address, 2);
+        transition current == expected {
+            true -> replace(image, history, address, value, cursor),
+            false -> false
+        }
+    }
+    machine replace(
+        image: @mutable |memory|::Image,
+        history: @mutable History,
+        address: u64,
+        value: u64,
+        cursor: u64
+    ) -> bool
+        terminates?
+    {
+        let written: bool = |memory|::write(image, address, value);
+        transition written {
+            true -> moved(history, cursor),
+            false -> false
+        }
+    }
+    machine moved(
+        history: @mutable History,
+        cursor: u64
+    ) -> bool {
+        history.cursor = cursor;
+        true
+    }
+}
+
+// Reject even one byte of overlap between active word targets.
+public machine freeze(
+    image: @mutable |memory|::Image,
+    history: @mutable History,
+    address: u64,
+    value: u64
+) -> bool
+    terminates?
+{
+    transition {
+        _ -> check(image, history, address, value, 0)
+    }
+    machine check(
+        image: @mutable |memory|::Image,
+        history: @mutable History,
+        address: u64,
+        value: u64,
+        index: u64
+    ) -> bool
+        terminates?
+    {
+        transition {
+            index >= 4 -> false,
+            index < history.count -> compare(image, history, address, value, index),
+            _ -> install(image, history, address, value, index)
+        }
+    }
+    machine compare(
+        image: @mutable |memory|::Image,
+        history: @mutable History,
+        address: u64,
+        value: u64,
+        index: u64
+    ) -> bool
+        terminates?
+        requires index < 4
+    {
+        let other: u64 = history.targets[index].address;
+        transition address < 65536 && other < 65536 && (address + 1 < other || other + 1 < address) {
+            true -> check(image, history, address, value, index + 1),
+            false -> false
+        }
+    }
+    machine install(
+        image: @mutable |memory|::Image,
+        history: @mutable History,
+        address: u64,
+        value: u64,
+        index: u64
+    ) -> bool
+        terminates?
+        requires index < 4
+    {
+        let changed: bool = patch(image, history, address, value);
+        transition changed {
+            true -> save(history, address, value, index),
+            false -> false
+        }
+    }
+    machine save(
+        history: @mutable History,
+        address: u64,
+        value: u64,
+        index: u64
+    ) -> bool
+        requires index < 4
+    {
+        history.targets[index] = Target { address: address, value: value };
+        history.count = index + 1;
+        true
+    }
+}
+
+// Each drift repair has its own before image, so undo can expose the drift.
+public machine tick(
+    image: @mutable |memory|::Image,
+    history: @mutable History
+) -> u64
+    terminates?
+{
+    transition {
+        _ -> visit(image, history, 0, 0)
+    }
+    machine visit(
+        image: @mutable |memory|::Image,
+        history: @mutable History,
+        index: u64,
+        repaired: u64
+    ) -> u64
+        terminates?
+    {
+        transition index < history.count && index < 4 && repaired < 4 {
+            true -> repair(image, history, index, repaired),
+            false -> repaired
+        }
+    }
+    machine repair(
+        image: @mutable |memory|::Image,
+        history: @mutable History,
+        index: u64,
+        repaired: u64
+    ) -> u64
+        terminates?
+        requires index < 4, repaired < 4
+    {
+        let target: Target = history.targets[index];
+        let changed: bool = patch(image, history, target.address, target.value);
+        transition changed {
+            true -> visit(image, history, index + 1, repaired + 1),
+            false -> visit(image, history, index + 1, repaired)
+        }
+    }
+}

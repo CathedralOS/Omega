@@ -1,0 +1,17 @@
+data Word {
+    bytes: [u8; 2];
+}
+data Patches<'a> {
+    first: @'a mutable Word;
+    second: @'a mutable Word;
+}
+data Main {
+    target: Word;
+}
+
+machine main(
+    main: @mutable Main
+) -> u8 {
+    let patches: Patches = Patches { first: @mutable main.target, second: @mutable main.target };
+    patches.second.bytes[0]
+}
