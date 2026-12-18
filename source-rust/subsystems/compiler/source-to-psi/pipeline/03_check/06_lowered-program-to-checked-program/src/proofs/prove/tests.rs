@@ -5333,3 +5333,59 @@ fn unit_disjunction_refutation_offsets_nested_binder_assumption_index() {
     let mut prover = Prover::new(&context, &negative, &[], &values, &mut activity);
     assert!(prover.prove(&goal).is_err());
 }
+
+#[test]
+fn integer_leaves_require_exact_evidence_before_search() {
+    let integer = IntegerType::new(IntegerSign::Signed, 8).unwrap();
+    let scalar_type = ScalarType::Integer(integer);
+    let mut values = IdTable::default();
+    let mut parameter = |position| {
+        values.push(ValueRow {
+            scalar_type,
+            origin: ValueOrigin::MachineParameter { position },
+            rigid: None,
+        })
+    };
+    let first = parameter(0);
+    let second = parameter(1);
+    let context =
+        PropositionContext::from_value_types([(first, scalar_type), (second, scalar_type)])
+            .unwrap();
+    let value = ScalarTerm::value(first, scalar_type);
+    let other = ScalarTerm::value(second, scalar_type);
+    let literal = |number| ScalarTerm::integer(integer, IntegerValue::Signed(number)).unwrap();
+    let math = |value| IntegerMathTerm::MathValue {
+        source_type: integer,
+        value,
+    };
+    let mut activity = ProofSearchActivity::default();
+    let mut prover = Prover::new(&context, &[], &[], &values, &mut activity);
+    for goal in [
+        Proposition::LessOrEqual(literal(-128), value.clone()),
+        Proposition::LessOrEqual(value.clone(), literal(127)),
+        Proposition::LessOrEqual(value.clone(), value.clone()),
+        Proposition::Equal(value.clone(), value.clone()),
+        Proposition::IntegerMathEqual(math(first), math(first)),
+        Proposition::LessThan(literal(-1), literal(0)),
+        Proposition::LessOrEqual(literal(0), literal(0)),
+        Proposition::Equal(literal(-1), literal(-1)),
+    ] {
+        let proof = prover.prove(&goal).unwrap();
+        proof_admission::accept_proof_evidence(&context, &goal, &[], &[], &proof).unwrap();
+        assert_eq!(prover.active_goals.capacity(), 0, "{goal:?}");
+        assert!(prover.order_graph.get().is_none());
+    }
+    for goal in [
+        Proposition::LessOrEqual(literal(-127), value.clone()),
+        Proposition::LessOrEqual(value.clone(), literal(126)),
+        Proposition::LessThan(value.clone(), value.clone()),
+        Proposition::Equal(value, other),
+        Proposition::IntegerMathEqual(math(first), math(second)),
+        Proposition::LessThan(literal(0), literal(0)),
+        Proposition::LessOrEqual(literal(0), literal(-1)),
+        Proposition::Equal(literal(-1), literal(0)),
+    ] {
+        assert!(prover.direct_leaf_proof(&goal).is_none());
+        assert!(prover.prove(&goal).is_err(), "{goal:?}");
+    }
+}

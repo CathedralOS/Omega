@@ -1895,11 +1895,11 @@ impl<'a> Prover<'a> {
             }
             return Ok(ex_falso(self.facts[index].proof(&self.facts), goal));
         }
-        if matches!(goal, Proposition::Truth) {
+        if let Some(proof) = self.direct_leaf_proof(goal) {
             if depth == 0 {
                 self.found_scalar_counterexample = false;
             }
-            return Ok(primitive(Proposition::Truth, PrimitiveJudgment::Truth));
+            return Ok(proof);
         }
         let saved_hit_mask = std::mem::replace(&mut self.active_goal_hit_mask, 0);
         let saved_hit_overflow = std::mem::replace(&mut self.active_goal_hit_overflow, false);
