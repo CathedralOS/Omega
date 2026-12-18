@@ -1,12 +1,19 @@
-// Crate-root register home plans, fixed-precolored segment homes, callee-saved
-// modification requirements, and weak handle comparisons.
-// Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/register-homes/src/lib.rs` 1:1.
+// Entry point for `source/subsystems/compiler/psi-to-code/representations/register-homes`.
+// Register home plans, fixed-precolored segment homes, callee-saved modification
+// requirements, and weak handle comparisons.
+//
+// Directory map:
+// - `register_homes.omg` — package entry point, home plans, and unified facade entrypoints
+// - `literal_fold.omg` — literal-folding policy bitsets
+// - `manifest/` — allocation legality constraints, post-allocation manifests, and recovery (`constraints`, `post_allocation_manifest`, `recovery`)
 
 use {backend_register_model}/register_vocabulary.omg as rv;
 use {backend_target}/target_profile.omg as tp;
 use {optimization_core}/budget.omg as bud;
-use post_allocation_manifest.omg as man;
-use recovery.omg as rec;
+use literal_fold.omg as lf;
+use manifest/constraints.omg as con;
+use manifest/post_allocation_manifest.omg as man;
+use manifest/recovery.omg as rec;
 
 public data AllocatedProgram [copy] {
     selected_handle: u64;
@@ -259,4 +266,46 @@ public machine count_modified_callee_saved_units(
             _ -> acc
         }
     }
+}
+
+// Unified package entrypoints.
+
+public machine register_homes_count_legality_virtual_registers(
+    plan: @|con|::AllocationLegalityPlan,
+    functions: @[|con|::FunctionAllocationLegality],
+    vreg_pool_len: u64
+) -> u64 {
+    |con|::count_legality_virtual_registers(plan, functions, vreg_pool_len)
+}
+
+public machine register_homes_literal_fold_policy_empty(
+) -> |lf|::LiteralFoldPolicy {
+    |lf|::literal_fold_policy_empty()
+}
+
+public machine register_homes_literal_fold_policy_single(
+    bit: u32
+) -> |lf|::LiteralFoldPolicy {
+    |lf|::literal_fold_policy_single(bit)
+}
+
+public machine register_homes_literal_fold_policy_contains(
+    self_policy: |lf|::LiteralFoldPolicy,
+    other: |lf|::LiteralFoldPolicy
+) -> bool {
+    |lf|::literal_fold_policy_contains(self_policy, other)
+}
+
+public machine register_homes_manifest_digest32_eq(
+    a: @[u8; 32],
+    b: @[u8; 32]
+) -> bool {
+    |man|::digest32_eq(a, b)
+}
+
+public machine register_homes_fixed_view_copy_destination_eq(
+    a: @|rec|::FixedViewCopyDestination,
+    b: @|rec|::FixedViewCopyDestination
+) -> bool {
+    |rec|::fixed_view_copy_destination_eq(a, b)
 }
