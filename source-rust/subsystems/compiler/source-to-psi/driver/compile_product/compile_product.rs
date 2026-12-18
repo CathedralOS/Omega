@@ -2260,6 +2260,35 @@ fn complete_native_supplies(
                 }
                 checked_commitment = Some(commitment);
             }
+            if checked_commitment.is_none()
+                && supply.selection.resolved.is_generic
+                && let Some(requirement_identity) = supply
+                    .selection
+                    .resolved
+                    .service
+                    .identity(supply.selection.resolved.requirement)
+            {
+                for schema in &summary.module().interfaces.service_schemas {
+                    let surface = &schema.surface;
+                    if surface.methods.iter().any(|method| {
+                        surface.identity_text(method.requirement_identity) == requirement_identity
+                    }) {
+                        let commitment = surface.declaration_commitment();
+                        if let Some(existing) = checked_commitment
+                            && existing != commitment
+                        {
+                            return Err(vec![
+                                Diagnostic::error(
+                                    "Build native binding has competing exact service declarations",
+                                )
+                                .with_refusal_kind(DriverRefusalKind::NativeBindingInvalid)
+                                .with_source_span(supply.selection.source_span),
+                            ]);
+                        }
+                        checked_commitment = Some(commitment);
+                    }
+                }
+            }
             let selection =
                 native_supply_selection(&supply.selection, formations, checked_commitment)
                     .map_err(|reason| {

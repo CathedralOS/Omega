@@ -13,7 +13,7 @@ use super::{
     calling,
 };
 use build_model::receipts::NativeBindingMaterialization;
-use build_providers::plans::{EvaluatedNativeBinding, ProviderBinding};
+use build_providers::plans::{EvaluatedForeignImport, EvaluatedNativeBinding, ProviderBinding};
 use calling_conventions::{
     BoundaryCallingApplication, BoundaryNativeParameterOrigin, BoundaryNativeParameterShape,
     BoundaryOpaqueRepresentationMovementRole,
@@ -35,6 +35,7 @@ pub(in crate::planning::package_review) struct ProjectedNativeBindings {
     pub bindings: Vec<PackagePolicyNativeBinding>,
     pub representation_demands: Vec<PackagePolicyRepresentationDemand>,
     pub covered_boundaries: Vec<BoundaryMachineId>,
+    pub covered_unused_generic_count: usize,
 }
 
 /// Convert a normalized target foreign locator into its canonical review record.
@@ -197,16 +198,12 @@ pub(in crate::planning::package_review) fn project(
         .ok_or_else(|| unavailable("the checked target review inventories"))?;
     let reviewed_bindings = review.bindings.as_ref().map_err(Clone::clone)?;
     let calling_applications = reviewed_bindings.calling.as_ref().map_err(Clone::clone)?;
-    if !reviewed_bindings.unused_generic_imports.is_empty() {
-        return Err(unavailable(
-            "the complete inventory of unused generic native imports",
-        ));
-    }
-    if reviewed_bindings.rows.is_empty() {
+    if reviewed_bindings.rows.is_empty() && reviewed_bindings.unused_generic_imports.is_empty() {
         return Ok(ProjectedNativeBindings {
             bindings: Vec::new(),
             representation_demands: Vec::new(),
             covered_boundaries: Vec::new(),
+            covered_unused_generic_count: 0,
         });
     }
 
@@ -322,6 +319,25 @@ pub(in crate::planning::package_review) fn project(
         return Err(unavailable("every validated target calling application"));
     }
 
+    let mut covered_unused_generic_count = 0usize;
+    for (materialization, import) in &reviewed_bindings.unused_generic_imports {
+        if let Some(binding) = project_unused_generic_import(
+            declarations,
+            files,
+            module,
+            reviewed_services,
+            materialization,
+            import,
+            build_identity,
+            exact_toolchain_sources,
+            package,
+            target,
+        )? {
+            projected_bindings.push(binding);
+        }
+        covered_unused_generic_count += 1;
+    }
+
     projected_bindings.sort_by(|left, right| left.key().cmp(&right.key()));
     projected_bindings.dedup();
     representation_demands.sort_by(PackagePolicyRepresentationDemand::compare_application);
@@ -333,6 +349,7 @@ pub(in crate::planning::package_review) fn project(
         bindings: projected_bindings,
         representation_demands,
         covered_boundaries,
+        covered_unused_generic_count,
     })
 }
 
@@ -395,7 +412,8 @@ fn resolve_boundary_requirement<'a>(
         .unwrap_or(requirement_text);
     fn candidate_method_name(text: &str) -> &str {
         let trimmed = text.split(['<', '#']).next().unwrap_or(text);
-        trimmed.rsplit("::").next().unwrap_or(trimmed)
+        let tail = trimmed.rsplit("::").next().unwrap_or(trimmed);
+        tail.split([')', ',', '\\']).next().unwrap_or(tail)
     }
     let expected_name = candidate_method_name(boundary_name);
     let mut sig_matches = ast
@@ -772,6 +790,10 @@ fn build_native_service_method_and_calling(
             .requirement_identity
             .starts_with(&format!("{short_req}#"))
         || abi.requirement_identity == requirement_identity.path
+        || (abi.requirement_identity.starts_with("named-callable(")
+            && !abi
+                .requirement_identity
+                .contains(&requirement_identity.path))
     {
         abi.requirement_identity = canonical_named_callable_key(
             requirement_identity,
@@ -1238,4 +1260,376 @@ fn canonical_named_callable_key(
         atom(CoordinateTag::Parameters, &encoded_params),
         atom(CoordinateTag::ResultDispatch, &result_dispatch),
     ))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn project_unused_generic_import(
+    declarations: &PackageDeclarations,
+    files: &SourceMap,
+    module: &TerminalModule,
+    reviewed_services: &[ReviewedService],
+    materialization: &NativeBindingMaterialization,
+    import: &EvaluatedForeignImport,
+    build_identity: &PackageReviewNominalIdentity,
+    exact_toolchain_sources: &[(source_text::SourceId, [u8; 32])],
+    package: PackageKeyIdentity,
+    target: TargetProfile,
+) -> Result<Option<PackagePolicyNativeBinding>, Vec<Diagnostic>> {
+    let syntax = &declarations.syntax;
+    let ast = &syntax.ast;
+    let incomplete = || {
+        unavailable(format!(
+            "the complete unused generic native binding `{}`",
+            materialization.requirement_identity
+        ))
+    };
+    if materialization.target != target.target_name()
+        || materialization.source_occurrence_digest == [0; 32]
+        || materialization.service_declaration == [0; 32]
+    {
+        return Err(incomplete());
+    }
+
+    let mut matched_schema: Option<(
+        &terminal_psi::TerminalServiceSchema,
+        &service_surface::ServiceMethod,
+    )> = None;
+    for schema in &module.interfaces.service_schemas {
+        if schema.surface.declaration_commitment() != materialization.service_declaration {
+            continue;
+        }
+        let mut methods = schema.surface.methods.iter().filter(|method| {
+            schema.surface.identity_text(method.requirement_identity)
+                == materialization.requirement_identity
+        });
+        let Some(method) = methods.next() else {
+            continue;
+        };
+        if methods.next().is_some() {
+            return Err(incomplete());
+        }
+        if let Some((existing_schema, _)) = matched_schema {
+            if existing_schema.application != schema.application
+                || !std::sync::Arc::ptr_eq(&existing_schema.surface, &schema.surface)
+            {
+                return Err(incomplete());
+            }
+        } else {
+            matched_schema = Some((schema, method));
+        }
+    }
+    let Some((schema, surface_method)) = matched_schema else {
+        return Err(incomplete());
+    };
+
+    let mut services = module
+        .interfaces
+        .services
+        .iter()
+        .filter(|service| service.identity == schema.application);
+    let (Some(service_row), None) = (services.next(), services.next()) else {
+        return Err(incomplete());
+    };
+    let reviewed_service = reviewed_services
+        .iter()
+        .find(|service| service.id == service_row.id)
+        .ok_or_else(|| unavailable("a checked service declaration"))?;
+    let owner_raw = declarations
+        .service_owners
+        .get((service_row.id.get() - 1) as usize)
+        .copied()
+        .flatten()
+        .ok_or_else(incomplete)?;
+    let mut trait_matches = ast.root_item_handles().iter().copied().filter(|&handle| {
+        syntax
+            .resolved
+            .item_symbol(&syntax.dense_index, handle)
+            .map(|symbol| symbol.raw())
+            == Some(owner_raw)
+    });
+    let (Some(trait_handle), None) = (trait_matches.next(), trait_matches.next()) else {
+        return Err(incomplete());
+    };
+    let Item::Trait(trait_def) = ast.root_item(trait_handle) else {
+        return Err(incomplete());
+    };
+    let trait_file = files
+        .file_at(trait_def.name.source_span())
+        .filter(|file| files.source_is_selected(file.source_id))
+        .ok_or_else(incomplete)?;
+    let trait_path = format!(
+        "{}::{}",
+        trait_file.logical_filename().map_err(unavailable)?,
+        trait_def.name.as_str(ast)
+    );
+    let schema_declaration =
+        nominal_identity_from_parts(trait_file, &trait_path, exact_toolchain_sources)?;
+    if schema_declaration != reviewed_service.identity.declaration {
+        return Err(incomplete());
+    }
+
+    let mut sig_matches = ast
+        .items
+        .state_signatures(trait_def.machines)
+        .iter()
+        .copied()
+        .map(|sig_handle| ast.items.state_signature(sig_handle))
+        .filter(|sig| sig.name.as_str(ast) == surface_method.name);
+    let (Some(signature), None) = (sig_matches.next(), sig_matches.next()) else {
+        return Err(incomplete());
+    };
+    if trait_def.type_parameters.is_empty() && signature.type_parameters.is_empty() {
+        return Err(incomplete());
+    }
+
+    let method_name = signature.name.as_str(ast).to_owned();
+    let mut requirement_identity = schema_declaration.clone();
+    requirement_identity.path.push_str("::");
+    requirement_identity.path.push_str(&method_name);
+
+    let custom_calling_policy = selected_unused_calling_policy(
+        declarations,
+        files,
+        module,
+        schema.application,
+        exact_toolchain_sources,
+    )?;
+
+    if materialization.supplier_package != package {
+        return Ok(None);
+    }
+
+    let trait_type_params = ast.items.type_parameters(trait_def.type_parameters);
+    let sig_type_params = ast.items.type_parameters(signature.type_parameters);
+    let mut lifetimes = super::providers::ProviderRegions {
+        names: &signature.lifetime_parameters,
+        count: signature.lifetime_parameters.len(),
+    };
+    let source_params = ast.items.state_parameters(signature.parameters);
+    let mut parameters = Vec::with_capacity(source_params.len());
+    let mut parameter_type_identities = Vec::with_capacity(source_params.len());
+    for &param_handle in source_params {
+        let param = ast.items.state_parameter(param_handle);
+        let canonical = super::providers::provider_member_type(
+            declarations,
+            files,
+            trait_type_params,
+            sig_type_params,
+            param.type_reference,
+            &mut lifetimes,
+            false,
+            0,
+        )?;
+        parameters.push(PackageReviewSignatureParameter {
+            name: param.name.as_str(ast).to_owned(),
+            type_identity: PackageReviewTypeIdentity {
+                canonical: canonical.clone(),
+            },
+            is_const: param.is_const,
+            is_mutable: param.is_mutable,
+        });
+        parameter_type_identities.push(canonical);
+    }
+    let (result, result_type_identity) = if signature.return_type.is_valid() {
+        let canonical = super::providers::provider_member_type(
+            declarations,
+            files,
+            trait_type_params,
+            sig_type_params,
+            signature.return_type,
+            &mut lifetimes,
+            true,
+            0,
+        )?;
+        (
+            Some(PackageReviewTypeIdentity {
+                canonical: canonical.clone(),
+            }),
+            Some(canonical),
+        )
+    } else {
+        (None, None)
+    };
+
+    let static_parameters = sig_type_params
+        .iter()
+        .map(|param| match &param.kind {
+            TypeParameterKind::Type => Ok(PackagePolicyTypeParameter {
+                kind: PackagePolicyTypeParameterKind::Type,
+                bounds: PackageReviewDataProperties {
+                    multiplicity: param.bounds.multiplicity,
+                },
+            }),
+            TypeParameterKind::Const { type_reference } => {
+                let canonical =
+                    callables::declared_type(declarations, files, *type_reference, None)?;
+                Ok(PackagePolicyTypeParameter {
+                    kind: PackagePolicyTypeParameterKind::Const(PackageReviewTypeIdentity {
+                        canonical,
+                    }),
+                    bounds: PackageReviewDataProperties {
+                        multiplicity: param.bounds.multiplicity,
+                    },
+                })
+            }
+            _ => Err(incomplete()),
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+
+    if signature.contract_axes.reaches.is_open() {
+        return Err(unavailable("the generic import's reach limit"));
+    }
+    let mut authority_reach = Vec::new();
+    for &reach_ref in ast
+        .type_references
+        .type_reference_handles(signature.service_reaches)
+    {
+        authority_reach.push(super::super::traits::resolved_public_service_reach(
+            declarations,
+            files,
+            reach_ref,
+            &schema_declaration.path,
+        )?);
+    }
+    authority_reach.sort();
+    authority_reach.dedup();
+
+    let declaration = canonical_named_callable_key(
+        &requirement_identity,
+        &parameters,
+        &parameter_type_identities,
+        result_type_identity.as_deref(),
+    )?;
+    let service_method = PackagePolicyServiceMethod {
+        completion: terminal_psi::BoundaryCompletion::default(),
+        name: method_name,
+        requirement_owner: schema_declaration,
+        requirement: requirement_identity,
+        signature: PackagePolicyServiceSignature {
+            schema_arguments: Vec::new(),
+            schema_lifetime_parameter_count: 0,
+            schema_lifetime_arguments: Vec::new(),
+            application_lifetime_parameter_count: 0,
+            requirement_arguments: Vec::new(),
+            requirement_lifetime_arguments: Vec::new(),
+            requirement_lifetime_parameter_count: u32::try_from(lifetimes.count)
+                .map_err(|_| incomplete())?,
+            static_parameters,
+            parameters,
+            result,
+        },
+        authority: PackagePolicyServiceAuthority {
+            service_reach: authority_reach,
+            synchronous_invocations: Vec::new(),
+            progress_premises: Vec::new(),
+        },
+        parameter_count: source_params.len(),
+        parameter_type_identities,
+        entry_claims: Vec::new(),
+        has_result: result_type_identity.is_some(),
+        result_type_identity,
+        domain_memberships: Vec::new(),
+        result_claims: Vec::new(),
+        service_reach: surface_method.service_reach.clone(),
+        synchronous_invocations: Vec::new(),
+        may_suspend: surface_method.may_suspend,
+        may_block: surface_method.may_block,
+        admitted_same_stack_bytes: surface_method.admitted_same_stack_bytes,
+        terminates_guarantee: surface_method.terminates_guarantee,
+        termination_premises: Vec::new(),
+        identities: Default::default(),
+        calling: Vec::new(),
+    };
+
+    let producer = producer_from_materialization(materialization, build_identity, package)?;
+    let projected_binding = evaluated_provider_binding(
+        &EvaluatedNativeBinding::Import(import.clone()),
+        producer,
+        target,
+    )?;
+
+    Ok(Some(PackagePolicyNativeBinding {
+        application: PackagePolicyNativeApplication::UnusedGeneric {
+            declaration,
+            unbound_parameters: sig_type_params
+                .iter()
+                .map(|param| param.name.as_str(ast).to_owned())
+                .collect(),
+            custom_calling_policy,
+            source_occurrence: materialization.source_occurrence_digest,
+            evaluation: import.receipt().identity_digest(),
+        },
+        method: service_method,
+        binding: projected_binding,
+    }))
+}
+
+fn selected_unused_calling_policy(
+    declarations: &PackageDeclarations,
+    files: &SourceMap,
+    module: &TerminalModule,
+    declaring_application: terminal_psi::TerminalIdentityIndex,
+    exact_toolchain_sources: &[(source_text::SourceId, [u8; 32])],
+) -> Result<Option<PackageReviewNominalIdentity>, Vec<Diagnostic>> {
+    let syntax = &declarations.syntax;
+    let ast = &syntax.ast;
+    let mut policy = None;
+    for request in &module.interfaces.calling_policy_requests {
+        for instance in request
+            .instances
+            .as_ref()
+            .map_err(|reasons| unavailable(reasons.join(", ")))?
+        {
+            if instance.declaring_application != declaring_application {
+                continue;
+            }
+            let terminal_psi::TargetMachineCallable::Machine(machine_id) =
+                *instance.policy.as_ref().map_err(unavailable)?
+            else {
+                return Err(unavailable(
+                    "the generic import's selected calling policy machine",
+                ));
+            };
+            let mut body_matches = declarations
+                .bodies
+                .iter()
+                .filter(|(_, candidate)| *candidate == machine_id);
+            let (Some((symbol_raw, _)), None) = (body_matches.next(), body_matches.next()) else {
+                return Err(unavailable(
+                    "the generic import's checked calling policy declaration",
+                ));
+            };
+            let mut item_matches = ast.root_item_handles().iter().copied().filter(|&handle| {
+                syntax
+                    .resolved
+                    .item_symbol(&syntax.dense_index, handle)
+                    .map(|symbol| symbol.raw())
+                    == Some(*symbol_raw)
+            });
+            let (Some(item_handle), None) = (item_matches.next(), item_matches.next()) else {
+                return Err(unavailable(
+                    "the generic import's checked calling policy declaration",
+                ));
+            };
+            let Item::Machine(machine_def) = ast.root_item(item_handle) else {
+                return Err(unavailable(
+                    "the generic import's checked calling policy declaration",
+                ));
+            };
+            let file = files
+                .file_at(machine_def.name.source_span())
+                .filter(|file| files.source_is_selected(file.source_id))
+                .ok_or_else(|| unavailable("the generic import's calling policy source file"))?;
+            let path = format!(
+                "{}::{}",
+                file.logical_filename().map_err(unavailable)?,
+                machine_def.name.as_str(ast)
+            );
+            let nominal = nominal_identity_from_parts(file, &path, exact_toolchain_sources)?;
+            if policy.replace(nominal).is_some() {
+                return Err(unavailable("one calling policy for the generic import"));
+            }
+        }
+    }
+    Ok(policy)
 }

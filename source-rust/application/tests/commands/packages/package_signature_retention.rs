@@ -815,3 +815,104 @@ public machine open_invoke(step: OpenStep, x: u32) -> u32 {
         "{diagnostic}"
     );
 }
+
+#[test]
+fn retains_unused_generic_native_binding_on_mixed_private_boundary_trait() {
+    let build = r#"use main.omg as app;
+use {omega}/language/core/process/external_binding.omg as native;
+
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Package { name: "mixed_generic_native" };
+    Build::bind_native::<|app|::MixedNativeIo::get_id>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_getpid",
+            },
+        },
+    );
+    Build::bind_native::<|app|::MixedNativeIo::send_bytes>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libobjc.A.dylib",
+                symbol: "_objc_msgSend",
+            },
+        },
+    );
+}
+"#;
+    let update = [
+        "packages",
+        "update",
+        "--offline",
+        "--target",
+        "macos_x86_64",
+        "--dangerously-accept-all",
+    ];
+    let positive = project::stage(
+        "pkgrev-mixed-generic-native-pos",
+        &[
+            ("build.omg", build),
+            (
+                "main.omg",
+                r#"boundary trait MixedNativeIo {
+    machine get_id() -> i32
+    reaches none;
+    machine send_bytes<const Count: u64>(text: @[u8; Count]) -> u64
+    requires Count > 0
+    reaches none;
+}
+
+public machine answer() -> u64 reaches none {
+    42
+}
+"#,
+            ),
+        ],
+    );
+    let (accepted, diagnostic) = project::status(&project::omega(positive.path(), &update));
+    assert!(accepted, "{diagnostic}");
+    let lock = std::fs::read_to_string(positive.path().join("omega.lock")).unwrap();
+    assert!(
+        lock.contains("MixedNativeIo::send_bytes") && lock.contains("Count"),
+        "expected retained unused generic native binding in lock:\n{lock}"
+    );
+    assert!(
+        lock.contains("MixedNativeIo::get_id"),
+        "expected retained concrete native binding in lock:\n{lock}"
+    );
+
+    let negative = project::stage(
+        "pkgrev-mixed-generic-native-neg",
+        &[
+            ("build.omg", build),
+            (
+                "main.omg",
+                r#"boundary trait MixedNativeIo {
+    machine get_id() -> i32
+    reaches none;
+    machine send_bytes<const Count: u64>(text: @[u8; Count]) -> u64
+    requires Count > 0;
+}
+
+public machine answer() -> u64 reaches none {
+    42
+}
+"#,
+            ),
+        ],
+    );
+    let (accepted, diagnostic) = project::status(&project::omega(negative.path(), &update));
+    assert!(
+        !accepted,
+        "unused generic native binding without a closed reach limit must fail closed"
+    );
+    assert!(
+        diagnostic.contains("reach") || diagnostic.contains("package review"),
+        "{diagnostic}"
+    );
+}

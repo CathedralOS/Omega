@@ -1244,6 +1244,26 @@ pub fn attach_native_services(
                     });
                 module.interfaces.boundary_machines[boundary_index].identity = closed_callable_id;
             }
+        } else if declaration.source.specialization.is_none()
+            && requirement_text.starts_with("named-callable(")
+        {
+            let suffix = identities
+                .text(declaration.source.callable)
+                .and_then(|text| text.rsplit_once('#'))
+                .filter(|(_, digits)| {
+                    !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit())
+                })
+                .map(|(_, digits)| digits);
+            let canonical_callable = match suffix {
+                Some(digits) => std::borrow::Cow::Owned(format!("{requirement_text}#{digits}")),
+                None => std::borrow::Cow::Borrowed(requirement_text),
+            };
+            if identities.text(declaration.source.callable) != Some(canonical_callable.as_ref()) {
+                let canonical_callable_id = identities.intern(canonical_callable.as_ref());
+                declaration.source.callable = canonical_callable_id;
+                module.interfaces.boundary_machines[boundary_index].identity =
+                    canonical_callable_id;
+            }
         }
         let declaration = module.interfaces.boundary_machines[boundary_index]
             .declaration

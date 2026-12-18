@@ -294,11 +294,18 @@ impl<'syntax> BoundaryServices<'syntax> {
             .resolved
             .boundary_member(requirement.signature)
             .ok_or("missing boundary member symbol")?;
+        let is_generic = !definition.type_parameters.is_empty()
+            || !syntax
+                .items
+                .state_signature(requirement.signature)
+                .type_parameters
+                .is_empty();
         Ok(ResolvedRequirement {
             arguments: Vec::new(),
             applied_identity: None,
             requirement,
             member,
+            is_generic,
             span,
             service,
         })
@@ -311,6 +318,7 @@ pub struct ResolvedRequirement {
     applied_identity: Option<String>,
     pub requirement: BoundaryRequirement,
     pub member: symbol_resolved_trees::side_table::SymbolId,
+    pub is_generic: bool,
     pub span: SourceSpan,
     pub service: Arc<BoundaryServiceFact>,
 }
