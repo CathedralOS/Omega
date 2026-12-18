@@ -1,0 +1,110 @@
+use raft.omg;
+
+machine equal(
+    left: @|raft|::Entry,
+    right: @|raft|::Entry
+) -> bool {
+    (left.term == right.term && left.command == right.command)
+}
+
+// Check the committed prefix both across time and across replicas.
+machine prefixes(
+    left: @|raft|::Node,
+    right: @|raft|::Node
+)
+    crashes? Trap
+{
+    let first: bool = equal(@left.log[1], @right.log[1]);
+    let second: bool = first && equal(@left.log[2], @right.log[2]);
+    let third: bool = second && equal(@left.log[3], @right.log[3]);
+    |raft|::check(left.committed < 1 || right.committed < 1 || first);
+    |raft|::check(left.committed < 2 || right.committed < 2 || second);
+    |raft|::check(left.committed < 3 || right.committed < 3 || third);
+    |raft|::check(left.last < 1 || right.last < 1 || left.log[1].term != right.log[1].term || first);
+    |raft|::check(left.last < 2 || right.last < 2 || left.log[2].term != right.log[2].term || second);
+    |raft|::check(left.last < 3 || right.last < 3 || left.log[3].term != right.log[3].term || third);
+}
+
+machine pairs(
+    cluster: @|raft|::Cluster,
+    left: @|raft|::Node,
+    peer: u64
+)
+    terminates?
+    crashes? Trap
+{
+    transition peer < 5 {
+        true -> compare(cluster, left, peer),
+        false -> done()
+    }
+    machine compare(
+        cluster: @|raft|::Cluster,
+        left: @|raft|::Node,
+        peer: u64
+    )
+        requires peer < 5
+        terminates?
+        crashes? Trap
+    {
+        let right: |raft|::Node = cluster.nodes[peer];
+        |raft|::check(left.term != right.term || !|raft|::is_leader(left) || !|raft|::is_leader(@right));
+        prefixes(left, @right);
+        transition {
+            _ -> pairs(cluster, left, peer + 1)
+        }
+    }
+    machine done() {
+    }
+}
+
+machine audit(
+    before: @|raft|::Cluster,
+    after: @|raft|::Cluster,
+    index: u64
+)
+    terminates?
+    crashes? Trap
+{
+    transition index < 5 {
+        true -> inspect(before, after, index),
+        false -> done()
+    }
+    machine inspect(
+        before: @|raft|::Cluster,
+        after: @|raft|::Cluster,
+        index: u64
+    )
+        requires index < 5
+        terminates?
+        crashes? Trap
+    {
+        let old: |raft|::Node = before.nodes[index];
+        let current: |raft|::Node = after.nodes[index];
+        |raft|::check(current.term >= old.term && current.committed >= old.committed);
+        |raft|::check(current.committed <= current.last && current.last <= 3);
+        |raft|::check(current.term > old.term || old.voted_for == 0 || current.voted_for == old.voted_for);
+        prefixes(@old, @current);
+        pairs(after, @current, index + 1);
+        transition {
+            _ -> audit(before, after, index + 1)
+        }
+    }
+    machine done() {
+    }
+}
+
+public machine step(
+    cluster: @mutable |raft|::Cluster,
+    source: u64,
+    election: bool,
+    expected: u64
+)
+    requires source < 5
+    terminates?
+    crashes? Trap
+{
+    let before: |raft|::Cluster = $cluster;
+    let replies: u64 = |raft|::run_round(cluster, source, election);
+    |raft|::check(replies == expected);
+    audit(@before, cluster, 0);
+}
