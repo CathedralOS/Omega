@@ -376,6 +376,53 @@ mod tests {
         }
     }
 
+    fn empty_trait(name: Identifier, is_public: bool, is_boundary: bool) -> TraitDefinition {
+        TraitDefinition {
+            is_boundary,
+            is_public,
+            name,
+            lifetime_parameters: Vec::new(),
+            type_parameters: HandleSpan::empty(),
+            conformance_bounds: Vec::new(),
+            parents: HandleSpan::empty(),
+            requires: HandleSpan::empty(),
+            machines: HandleSpan::empty(),
+            fields: HandleSpan::empty(),
+            requires_facts: HandleSpan::empty(),
+            refines: None,
+            refinement_clauses: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn bare_conformance_trait_requires_a_local_declaration() {
+        let owner = SourceId(1);
+        let resolve = |declaration| {
+            let mut syntax = SyntaxTrees::new(owner);
+            syntax.push_root_item(Item::Trait(empty_trait(
+                make_ident("Readable", declaration),
+                true,
+                false,
+            )));
+            syntax.push_root_item(Item::Conformance(syntax_trees::item::ConformanceItem {
+                alias: Some(make_ident("Reader", owner)),
+                trait_name: make_ident("Readable", owner),
+                ..Default::default()
+            }));
+            resolve_to_side_table(ResolutionRequest::new(syntax))
+        };
+        assert!(resolve(owner).is_ok());
+        let sibling = resolve(SourceId(2));
+        assert!(
+            sibling.resolution_diagnostics().iter().any(|diagnostic| {
+                diagnostic.message.contains("unknown trait `Readable`")
+                    && diagnostic.source_span == Some(make_ident("Readable", owner).source_span())
+            }),
+            "{:?}",
+            sibling.resolution_diagnostics()
+        );
+    }
+
     #[test]
     fn service_reach_resolves_transitively_loaded_public_trait_and_refuses_unknown_or_private() {
         let app_source = SourceId(2);
@@ -383,22 +430,11 @@ mod tests {
             let auth_source = SourceId(1);
             let mut syntax = SyntaxTrees::new(app_source);
 
-            let trait_name = make_ident("ClockObservation", auth_source);
-            syntax.push_root_item(Item::Trait(TraitDefinition {
-                is_boundary: true,
-                is_public: trait_is_public,
-                name: trait_name,
-                lifetime_parameters: Vec::new(),
-                type_parameters: HandleSpan::empty(),
-                conformance_bounds: Vec::new(),
-                parents: HandleSpan::empty(),
-                requires: HandleSpan::empty(),
-                machines: HandleSpan::empty(),
-                fields: HandleSpan::empty(),
-                requires_facts: HandleSpan::empty(),
-                refines: None,
-                refinement_clauses: Vec::new(),
-            }));
+            syntax.push_root_item(Item::Trait(empty_trait(
+                make_ident("ClockObservation", auth_source),
+                trait_is_public,
+                true,
+            )));
 
             let reach_ident = make_ident(reach_name, app_source);
             let reach_ref = syntax

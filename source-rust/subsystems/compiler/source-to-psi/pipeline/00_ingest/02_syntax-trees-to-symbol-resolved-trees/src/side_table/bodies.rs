@@ -13,7 +13,8 @@ use crate::source_symbols::is_builtin_type_spelling;
 use language_core::build_operations::BuildOperation;
 use source_text::{SourceId, SourceSpan};
 use symbol_resolved_trees::side_table::{
-    CallRoute, CallRouteKind, ResolveRefusalKind, StaticDescriptor, SymbolId,
+    CallRoute, CallRouteKind, ResolveRefusal, ResolveRefusalKind, StaticDescriptor, SymbolId,
+    TypeLookup,
 };
 use syntax_trees::SyntaxTrees;
 use syntax_trees::expression::{
@@ -706,13 +707,13 @@ pub(super) fn resolve_item_body(
                     QualifiedNameLookup::NotFound | QualifiedNameLookup::UnknownMember { .. }
                 )
             {
-                SideTableSymbolIndex::record_refusal(
-                    sink.side_table,
-                    ResolveRefusalKind::UndeclaredType,
-                    conformance.trait_name.source_span(),
-                    None,
-                    None,
-                );
+                sink.side_table.record_refusal(ResolveRefusal {
+                    kind: ResolveRefusalKind::UndeclaredType,
+                    span: conformance.trait_name.source_span(),
+                    existing_symbol: None,
+                    related_symbol: None,
+                    type_lookup: Some(TypeLookup::ConformanceTrait(item_handle)),
+                });
             }
             for &arg in ast
                 .type_references
