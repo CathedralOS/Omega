@@ -60,9 +60,9 @@ public machine verify_cycle_invariant_const(
     selected: @mutable [u32],
     worklist: @mutable [PendingSlot]
 ) -> bool
-    requires count <= 1024u64 && edge_count <= 4096u64
+    requires count <= |gr|::MAX_COMPONENT_NODES && edge_count <= |gr|::MAX_COMPONENT_EDGES
     requires first_member < count && candidate_slot < 64u32
-    requires member_start <= 1024u64 && member_len <= 1024u64 && member_start + member_len <= members.length
+    requires member_start <= |gr|::MAX_COMPONENT_NODES && member_len <= |gr|::MAX_COMPONENT_NODES && member_start + member_len <= members.length
     requires machine_components.length >= count
     requires caller_offsets.length >= count + 1u64 && callers.length >= edge_count
     requires site_arg_offsets.length >= edge_count + 1u64
@@ -156,7 +156,7 @@ public machine verify_cycle_invariant_const(
         end_edge: u64,
         stack_len: u64
     ) -> u64
-        requires count <= 1024u64 && edge_count <= 4096u64 && callee_slot <= 4294967295u64
+        requires count <= |gr|::MAX_COMPONENT_NODES && edge_count <= |gr|::MAX_COMPONENT_EDGES && callee_slot <= 4294967295u64
         requires machine_components.length >= count && callers.length >= edge_count
         requires site_arg_offsets.length >= edge_count + 1u64
         requires static_slot_masks.length >= count && selected.length >= count && worklist.length >= count
@@ -286,7 +286,7 @@ public machine verify_cycle_invariant_const(
         stack_len: u64,
         budget: u64
     ) -> bool
-        requires count <= 1024u64 && edge_count <= 4096u64
+        requires count <= |gr|::MAX_COMPONENT_NODES && edge_count <= |gr|::MAX_COMPONENT_EDGES
         requires machine_components.length >= count && caller_offsets.length >= count + 1u64
         requires callers.length >= edge_count && site_arg_offsets.length >= edge_count + 1u64
         requires static_slot_masks.length >= count && selected.length >= count && worklist.length >= count
@@ -375,9 +375,9 @@ public machine verify_cycle_invariant_const_csr(
     selected: @mutable [u32],
     worklist: @mutable [PendingSlot]
 ) -> bool
-    requires count <= 1024u64 && edge_count <= 4096u64
+    requires count <= |gr|::MAX_COMPONENT_NODES && edge_count <= |gr|::MAX_COMPONENT_EDGES
     requires first_member < count && candidate_slot != UNSELECTED_SLOT
-    requires member_start <= 1024u64 && member_len <= 1024u64 && member_start + member_len <= members.length
+    requires member_start <= |gr|::MAX_COMPONENT_NODES && member_len <= |gr|::MAX_COMPONENT_NODES && member_start + member_len <= members.length
     requires machine_components.length >= count
     requires caller_offsets.length >= count + 1u64 && callers.length >= edge_count
     requires site_arg_offsets.length >= edge_count + 1u64
@@ -496,7 +496,7 @@ public machine verify_cycle_invariant_const_csr(
         caller: u64,
         slot: u32
     ) -> bool
-        requires caller <= 1024u64 && caller + 1u64 < static_slot_offsets.length
+        requires caller <= |gr|::MAX_COMPONENT_NODES && caller + 1u64 < static_slot_offsets.length
         requires static_slot_pool.length <= 1000000u64
     {
         let start: u64 = static_slot_offsets[caller] as u64;
@@ -524,7 +524,7 @@ public machine verify_cycle_invariant_const_csr(
         end_edge: u64,
         stack_len: u64
     ) -> u64
-        requires count <= 1024u64 && edge_count <= 4096u64 && callee_slot <= 4294967295u64
+        requires count <= |gr|::MAX_COMPONENT_NODES && edge_count <= |gr|::MAX_COMPONENT_EDGES && callee_slot <= 4294967295u64
         requires machine_components.length >= count && callers.length >= edge_count
         requires site_arg_offsets.length >= edge_count + 1u64
         requires static_slot_offsets.length >= count + 1u64
@@ -663,7 +663,7 @@ public machine verify_cycle_invariant_const_csr(
         stack_len: u64,
         budget: u64
     ) -> bool
-        requires count <= 1024u64 && edge_count <= 4096u64
+        requires count <= |gr|::MAX_COMPONENT_NODES && edge_count <= |gr|::MAX_COMPONENT_EDGES
         requires machine_components.length >= count && caller_offsets.length >= count + 1u64
         requires callers.length >= edge_count && site_arg_offsets.length >= edge_count + 1u64
         requires static_slot_offsets.length >= count + 1u64

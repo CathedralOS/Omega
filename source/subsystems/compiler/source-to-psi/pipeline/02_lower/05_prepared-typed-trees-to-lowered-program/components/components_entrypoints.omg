@@ -89,9 +89,9 @@ public machine components_verify_cycle_invariant_const_csr(
     selected: @mutable [u32],
     worklist: @mutable [|ci|::PendingSlot]
 ) -> bool
-    requires count <= 1024u64 && edge_count <= 4096u64
+    requires count <= |gr|::MAX_COMPONENT_NODES && edge_count <= |gr|::MAX_COMPONENT_EDGES
     requires first_member < count && candidate_slot != |ci|::UNSELECTED_SLOT
-    requires member_start <= 1024u64 && member_len <= 1024u64 && member_start + member_len <= members.length
+    requires member_start <= |gr|::MAX_COMPONENT_NODES && member_len <= |gr|::MAX_COMPONENT_NODES && member_start + member_len <= members.length
     requires machine_components.length >= count
     requires caller_offsets.length >= count + 1u64 && callers.length >= edge_count
     requires site_arg_offsets.length >= edge_count + 1u64
@@ -123,6 +123,104 @@ public machine components_can_forward_entry(
     entry: u8
 ) -> bool {
     |gr|::can_forward_entry(entry)
+}
+
+public machine components_build_reverse_csr(
+    count: u64,
+    edge_count: u64,
+    call_offsets: @[u32],
+    call_callees: @[u32],
+    caller_offsets: @mutable [u32],
+    next_slot: @mutable [u32],
+    callers: @mutable [|gr|::ReverseCallSite]
+) -> bool
+    requires count <= |gr|::MAX_COMPONENT_NODES && edge_count <= |gr|::MAX_COMPONENT_EDGES
+    requires call_offsets.length >= count + 1u64
+    requires call_callees.length >= edge_count
+    requires caller_offsets.length >= count + 1u64
+    requires next_slot.length >= count
+    requires callers.length >= edge_count
+{
+    |gr|::build_reverse_csr(count, edge_count, call_offsets, call_callees, caller_offsets, next_slot, callers)
+}
+
+public machine components_discover_components(
+    count: u64,
+    edge_count: u64,
+    call_offsets: @[u32],
+    call_callees: @[u32],
+    caller_offsets: @mutable [u32],
+    callers: @mutable [|gr|::ReverseCallSite],
+    machine_components: @mutable [u32],
+    components: @mutable [|gr|::ComponentMeta],
+    members: @mutable [u32],
+    visited: @mutable [bool],
+    finished: @mutable [u32],
+    dfs_stack: @mutable [|gr|::DfsFrame],
+    work_stack: @mutable [u32],
+    scratch_slots: @mutable [u32]
+) -> |gr|::DiscoverySummary
+    requires count <= |gr|::MAX_COMPONENT_NODES && edge_count <= |gr|::MAX_COMPONENT_EDGES
+    requires call_offsets.length >= count + 1u64 && call_callees.length >= edge_count
+    requires caller_offsets.length >= count + 1u64 && callers.length >= edge_count
+    requires machine_components.length >= count && components.length >= count && members.length >= count
+    requires visited.length >= count && finished.length >= count
+    requires dfs_stack.length >= count && work_stack.length >= count && scratch_slots.length >= count
+{
+    |gr|::discover_components(
+        count,
+        edge_count,
+        call_offsets,
+        call_callees,
+        caller_offsets,
+        callers,
+        machine_components,
+        components,
+        members,
+        visited,
+        finished,
+        dfs_stack,
+        work_stack,
+        scratch_slots
+    )
+}
+
+public machine components_rank_components(
+    count: u64,
+    edge_count: u64,
+    comp_count: u64,
+    call_offsets: @[u32],
+    call_callees: @[u32],
+    machine_components: @[u32],
+    members: @[u32],
+    witnessed: @[bool],
+    components: @mutable [|gr|::ComponentMeta]
+)
+    requires count <= |gr|::MAX_COMPONENT_NODES && edge_count <= |gr|::MAX_COMPONENT_EDGES && comp_count <= count
+    requires call_offsets.length >= count + 1u64 && call_callees.length >= edge_count
+    requires machine_components.length >= count && members.length >= count
+    requires witnessed.length >= count && components.length >= comp_count
+{
+    |gr|::rank_components(count, edge_count, comp_count, call_offsets, call_callees, machine_components, members, witnessed, components)
+}
+
+public machine components_unranked_cycle_member(
+    count: u64,
+    edge_count: u64,
+    comp_count: u64,
+    call_offsets: @[u32],
+    call_callees: @[u32],
+    machine_components: @[u32],
+    members: @[u32],
+    components: @[|gr|::ComponentMeta],
+    node_id: u64
+) -> u32
+    requires count <= |gr|::MAX_COMPONENT_NODES && edge_count <= |gr|::MAX_COMPONENT_EDGES && comp_count <= count
+    requires call_offsets.length >= count + 1u64 && call_callees.length >= edge_count
+    requires machine_components.length >= count && members.length >= count
+    requires components.length >= comp_count && node_id < count
+{
+    |gr|::unranked_cycle_member(count, edge_count, comp_count, call_offsets, call_callees, machine_components, members, components, node_id)
 }
 
 public machine components_same_shape(
