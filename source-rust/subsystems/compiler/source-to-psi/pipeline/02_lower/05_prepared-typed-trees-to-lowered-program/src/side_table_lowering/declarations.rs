@@ -48,6 +48,7 @@ use crate::{Unserved, refuse};
 mod boundary_methods;
 mod boundary_specializations;
 mod data_and_indexing;
+mod positivity;
 #[cfg(test)]
 #[path = "declarations/tests.rs"]
 mod decl_tests;
@@ -136,6 +137,7 @@ pub(crate) fn lower_declarations_and_signatures(
     preregister_builtin_atomic_records(context);
     for &(symbol, handle) in &data_items {
         if let Item::Data(data) = context.syntax.items.item(handle) {
+            positivity::check(context, bootstrap_machine, symbol, data)?;
             super::indexed::declare(context, bootstrap_machine, symbol, data)?;
         }
     }
