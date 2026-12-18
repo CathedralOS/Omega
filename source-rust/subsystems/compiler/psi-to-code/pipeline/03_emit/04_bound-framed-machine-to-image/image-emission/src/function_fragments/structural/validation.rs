@@ -234,15 +234,22 @@ pub(in crate::function_fragments) fn validate_settlements(
             {
                 return Err(Error::Mismatch("structural settlement custody"));
             }
-            for (custody, receipt) in row
+            for (receipt_index, (custody, receipt)) in row
                 .completion_provider_custody
                 .iter()
                 .zip(&expected.completion_receipts)
+                .enumerate()
             {
                 let expected_source = expected
                     .completion_claim_sources
-                    .iter()
-                    .find(|source| source.claim() == receipt.claim)
+                    .get(receipt_index)
+                    .filter(|source| source.claim() == receipt.claim)
+                    .or_else(|| {
+                        expected
+                            .completion_claim_sources
+                            .iter()
+                            .find(|source| source.claim() == receipt.claim)
+                    })
                     .ok_or(Error::Mismatch("missing completion source"))?;
                 if custody.source != *expected_source
                     || custody.receipt != *receipt
@@ -268,24 +275,27 @@ fn semantic_code_site_key(site: SemanticCodeSite) -> (u8, u64) {
     }
 }
 
-struct SiteRowIndex {
-    sorted_rows: Option<Vec<((u8, u64), usize)>>,
+enum SiteRowIndex {
+    SmallLinear,
+    DirectSorted,
+    SortedIndex(Vec<((u8, u64), usize)>),
 }
 
 impl SiteRowIndex {
     fn build(rows: &[SemanticCodeAttribution], query_count: usize) -> Self {
-        let sorted_rows = (query_count > 1 && rows.len() > 8).then(|| {
+        if query_count <= 1 || rows.len() <= 8 {
+            Self::SmallLinear
+        } else if rows.is_sorted_by_key(|row| semantic_code_site_key(row.site)) {
+            Self::DirectSorted
+        } else {
             let mut order: Vec<((u8, u64), usize)> = rows
                 .iter()
                 .enumerate()
                 .map(|(row_index, row)| (semantic_code_site_key(row.site), row_index))
                 .collect();
-            if !order.is_sorted_by_key(|&(key, _)| key) {
-                order.sort_unstable_by_key(|&(key, _)| key);
-            }
-            order
-        });
-        Self { sorted_rows }
+            order.sort_unstable_by_key(|&(key, _)| key);
+            Self::SortedIndex(order)
+        }
     }
 
     fn unique_row_index(
@@ -293,29 +303,49 @@ impl SiteRowIndex {
         rows: &[SemanticCodeAttribution],
         site: SemanticCodeSite,
     ) -> Option<usize> {
-        let Some(order) = self.sorted_rows.as_deref() else {
-            let mut matching = rows
-                .iter()
-                .enumerate()
-                .filter_map(|(row_index, row)| (row.site == site).then_some(row_index));
-            return match (matching.next(), matching.next()) {
-                (Some(row_index), None) => Some(row_index),
-                _ => None,
-            };
-        };
-        let target_key = semantic_code_site_key(site);
-        let start_index = order.partition_point(|&(candidate, _)| candidate < target_key);
-        let &(found_key, row_index) = order.get(start_index)?;
-        if found_key != target_key {
-            return None;
+        match self {
+            Self::SmallLinear => {
+                let mut matching = rows
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(row_index, row)| (row.site == site).then_some(row_index));
+                match (matching.next(), matching.next()) {
+                    (Some(row_index), None) => Some(row_index),
+                    _ => None,
+                }
+            }
+            Self::DirectSorted => {
+                let target_key = semantic_code_site_key(site);
+                let start_index =
+                    rows.partition_point(|row| semantic_code_site_key(row.site) < target_key);
+                let found = rows.get(start_index)?;
+                if found.site != site {
+                    return None;
+                }
+                if rows
+                    .get(start_index + 1)
+                    .is_some_and(|next| next.site == site)
+                {
+                    return None;
+                }
+                Some(start_index)
+            }
+            Self::SortedIndex(order) => {
+                let target_key = semantic_code_site_key(site);
+                let start_index = order.partition_point(|&(candidate, _)| candidate < target_key);
+                let &(found_key, row_index) = order.get(start_index)?;
+                if found_key != target_key {
+                    return None;
+                }
+                if order
+                    .get(start_index + 1)
+                    .is_some_and(|&(next_key, _)| next_key == target_key)
+                {
+                    return None;
+                }
+                Some(row_index)
+            }
         }
-        if order
-            .get(start_index + 1)
-            .is_some_and(|&(next_key, _)| next_key == target_key)
-        {
-            return None;
-        }
-        Some(row_index)
     }
 }
 
@@ -422,7 +452,7 @@ mod site_row_index_tests {
             byte_count: 1,
         });
         let index = SiteRowIndex::build(&rows, 4);
-        assert!(index.sorted_rows.is_some());
+        assert!(matches!(index, SiteRowIndex::SortedIndex(_)));
         for id in 1..=10 {
             let site = SemanticCodeSite::Operation(OperationId::new(id).unwrap());
             let row_index = index.unique_row_index(&rows, site).unwrap();
@@ -437,9 +467,37 @@ mod site_row_index_tests {
             None
         );
 
-        // Duplicate site must return None.
+        // Already-sorted rows use the zero-alloc DirectSorted fast path.
+        let mut sorted_rows = rows.clone();
+        sorted_rows.sort_unstable_by_key(|row| semantic_code_site_key(row.site));
+        let direct_index = SiteRowIndex::build(&sorted_rows, 4);
+        assert!(matches!(direct_index, SiteRowIndex::DirectSorted));
+        for (expected_index, row) in sorted_rows.iter().enumerate() {
+            assert_eq!(
+                direct_index.unique_row_index(&sorted_rows, row.site),
+                Some(expected_index)
+            );
+        }
+        assert_eq!(
+            direct_index.unique_row_index(
+                &sorted_rows,
+                SemanticCodeSite::Operation(OperationId::new(99).unwrap())
+            ),
+            None
+        );
+
+        // Duplicate site must return None in both SortedIndex and DirectSorted modes.
         rows.push(rows[2]);
         let dup_index = SiteRowIndex::build(&rows, 4);
         assert_eq!(dup_index.unique_row_index(&rows, rows[2].site), None);
+
+        let mut dup_sorted = sorted_rows.clone();
+        dup_sorted.insert(3, sorted_rows[3]);
+        let dup_direct = SiteRowIndex::build(&dup_sorted, 4);
+        assert!(matches!(dup_direct, SiteRowIndex::DirectSorted));
+        assert_eq!(
+            dup_direct.unique_row_index(&dup_sorted, sorted_rows[3].site),
+            None
+        );
     }
 }
