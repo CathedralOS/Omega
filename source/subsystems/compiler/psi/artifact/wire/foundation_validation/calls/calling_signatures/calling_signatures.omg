@@ -470,8 +470,17 @@ public machine validate_telescope(
                                             let total: u64 = params.length + direct_callbacks.length;
                                             fill_params(params, scratch_positions, 0u64);
                                             fill_callbacks(direct_callbacks, scratch_positions, 0u64, params.length);
-                                            sort_positions(scratch_positions, total);
-                                            check_positions_contiguous_and_unique(scratch_positions, total, 0u64)
+                                            sort_positions_by_ordinal(scratch_positions, total);
+                                            match check_positions_contiguous(@scratch_positions[..], total, 0u64) {
+                                                false -> ERR_TELESCOPE_POSITIONS,
+                                                true -> {
+                                                    sort_positions_by_identity(scratch_positions, total);
+                                                    match total <= 1u64 || check_positions_unique_ids(@scratch_positions[..], total, 1u64) {
+                                                        true -> ERR_OK,
+                                                        false -> ERR_TELESCOPE_POSITIONS
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
                             }
@@ -681,57 +690,60 @@ public machine validate_telescope(
         }
     }
 
-    machine sort_positions(
-        buf: @mutable [NativePosEntry],
-        len: u64
-    )
-        requires len <= buf.length
+    machine is_sorted_by_ordinal(
+        buf: @[NativePosEntry],
+        len: u64,
+        idx: u64
+    ) -> bool
+        requires len <= buf.length && idx >= 1u64 && idx <= len
+        terminates by len - idx
     {
-        match len <= 1u64 {
-            true -> {},
-            false -> outer(buf, len, 1u64)
-        }
-
-        machine outer(
-            buf: @mutable [NativePosEntry],
-            len: u64,
-            i: u64
-        )
-            requires len <= buf.length
-            requires i <= len
-            terminates by len - i
-        {
-            match i >= len {
-                true -> {},
-                false -> {
-                    let key: NativePosEntry = buf[i];
-                    shift_down(buf, key, i);
-                    outer(buf, len, i + 1u64)
+        transition idx < len {
+            false -> true,
+            true ->
+                match buf[idx].native_ordinal < buf[idx - 1u64].native_ordinal {
+                    true -> false,
+                    false -> is_sorted_by_ordinal(buf, len, idx + 1u64)
                 }
-            }
         }
+    }
 
-        machine shift_down(
-            buf: @mutable [NativePosEntry],
-            key: NativePosEntry,
-            j: u64
-        )
-            requires j < buf.length
-            terminates by j
-        {
-            match j == 0u64 {
-                true -> {
-                    buf[0u64] = key;
-                },
-                false -> {
-                    let prev: NativePosEntry = buf[j - 1u64];
-                    match prev.native_ordinal > key.native_ordinal {
-                        true -> {
-                            buf[j] = prev;
-                            shift_down(buf, key, j - 1u64)
-                        },
-                        false -> {
-                            buf[j] = key;
+    machine sift_down_ordinal(
+        buf: @mutable [NativePosEntry],
+        heap_len: u64,
+        root: u64,
+        fuel: u64
+    )
+        requires heap_len <= buf.length && root < heap_len
+        terminates by fuel
+    {
+        transition fuel > 0u64 {
+            false -> {},
+            true -> {
+                let rem_m1: u64 = (heap_len - root) - 1u64;
+                match root < rem_m1 {
+                    false -> {},
+                    true -> {
+                        let tail: u64 = rem_m1 - root;
+                        let left: u64 = heap_len - tail;
+                        let best: u64 = match tail > 1u64 {
+                            true -> {
+                                let right: u64 = heap_len - (tail - 1u64);
+                                match buf[left].native_ordinal < buf[right].native_ordinal {
+                                    true -> right,
+                                    false -> left
+                                }
+                            },
+                            false -> left
+                        };
+                        match buf[root].native_ordinal < buf[best].native_ordinal {
+                            false -> {},
+                            true -> {
+                                let tmp: NativePosEntry = buf[root];
+                                buf[root] = buf[best];
+                                buf[best] = tmp;
+                                sift_down_ordinal(buf, heap_len, best, fuel - 1u64)
+                            }
                         }
                     }
                 }
@@ -739,43 +751,205 @@ public machine validate_telescope(
         }
     }
 
-    machine check_positions_contiguous_and_unique(
+    machine heapify_ordinal(
+        buf: @mutable [NativePosEntry],
+        len: u64,
+        remaining: u64
+    )
+        requires len <= buf.length && remaining <= len
+        terminates by remaining
+    {
+        transition remaining > 0u64 {
+            false -> {},
+            true -> {
+                let root: u64 = remaining - 1u64;
+                sift_down_ordinal(buf, len, root, 64u64);
+                heapify_ordinal(buf, len, root)
+            }
+        }
+    }
+
+    machine extract_ordinal(
+        buf: @mutable [NativePosEntry],
+        heap_len: u64
+    )
+        requires heap_len <= buf.length
+        terminates by heap_len
+    {
+        transition heap_len > 1u64 {
+            false -> {},
+            true -> {
+                let last: u64 = heap_len - 1u64;
+                let tmp: NativePosEntry = buf[0u64];
+                buf[0u64] = buf[last];
+                buf[last] = tmp;
+                sift_down_ordinal(buf, last, 0u64, 64u64);
+                extract_ordinal(buf, last)
+            }
+        }
+    }
+
+    machine sort_positions_by_ordinal(
+        buf: @mutable [NativePosEntry],
+        len: u64
+    )
+        requires len <= buf.length
+    {
+        transition len > 1u64 && !is_sorted_by_ordinal(@buf[..], len, 1u64) {
+            false -> {},
+            true -> {
+                heapify_ordinal(buf, len, len / 2u64);
+                extract_ordinal(buf, len)
+            }
+        }
+    }
+
+    machine check_positions_contiguous(
         buf: @[NativePosEntry],
         len: u64,
         idx: u64
-    ) -> u32
-        requires len <= buf.length
-        requires idx <= len
+    ) -> bool
+        requires len <= buf.length && idx <= len
         terminates by len - idx
     {
-        match idx >= len {
-            true -> ERR_OK,
-            false -> {
-                let cur: NativePosEntry = buf[idx];
-                match (cur.native_ordinal as u64) != idx || has_prior_pos_id(buf, idx, cur.identity, 0u64) {
-                    true -> ERR_TELESCOPE_POSITIONS,
-                    false -> check_positions_contiguous_and_unique(buf, len, idx + 1u64)
+        transition idx < len {
+            false -> true,
+            true ->
+                match (buf[idx].native_ordinal as u64) != idx {
+                    true -> false,
+                    false -> check_positions_contiguous(buf, len, idx + 1u64)
+                }
+        }
+    }
+
+    machine is_sorted_by_identity(
+        buf: @[NativePosEntry],
+        len: u64,
+        idx: u64
+    ) -> bool
+        requires len <= buf.length && idx >= 1u64 && idx <= len
+        terminates by len - idx
+    {
+        transition idx < len {
+            false -> true,
+            true ->
+                match buf[idx].identity < buf[idx - 1u64].identity {
+                    true -> false,
+                    false -> is_sorted_by_identity(buf, len, idx + 1u64)
+                }
+        }
+    }
+
+    machine sift_down_identity(
+        buf: @mutable [NativePosEntry],
+        heap_len: u64,
+        root: u64,
+        fuel: u64
+    )
+        requires heap_len <= buf.length && root < heap_len
+        terminates by fuel
+    {
+        transition fuel > 0u64 {
+            false -> {},
+            true -> {
+                let rem_m1: u64 = (heap_len - root) - 1u64;
+                match root < rem_m1 {
+                    false -> {},
+                    true -> {
+                        let tail: u64 = rem_m1 - root;
+                        let left: u64 = heap_len - tail;
+                        let best: u64 = match tail > 1u64 {
+                            true -> {
+                                let right: u64 = heap_len - (tail - 1u64);
+                                match buf[left].identity < buf[right].identity {
+                                    true -> right,
+                                    false -> left
+                                }
+                            },
+                            false -> left
+                        };
+                        match buf[root].identity < buf[best].identity {
+                            false -> {},
+                            true -> {
+                                let tmp: NativePosEntry = buf[root];
+                                buf[root] = buf[best];
+                                buf[best] = tmp;
+                                sift_down_identity(buf, heap_len, best, fuel - 1u64)
+                            }
+                        }
+                    }
                 }
             }
         }
     }
 
-    machine has_prior_pos_id(
+    machine heapify_identity(
+        buf: @mutable [NativePosEntry],
+        len: u64,
+        remaining: u64
+    )
+        requires len <= buf.length && remaining <= len
+        terminates by remaining
+    {
+        transition remaining > 0u64 {
+            false -> {},
+            true -> {
+                let root: u64 = remaining - 1u64;
+                sift_down_identity(buf, len, root, 64u64);
+                heapify_identity(buf, len, root)
+            }
+        }
+    }
+
+    machine extract_identity(
+        buf: @mutable [NativePosEntry],
+        heap_len: u64
+    )
+        requires heap_len <= buf.length
+        terminates by heap_len
+    {
+        transition heap_len > 1u64 {
+            false -> {},
+            true -> {
+                let last: u64 = heap_len - 1u64;
+                let tmp: NativePosEntry = buf[0u64];
+                buf[0u64] = buf[last];
+                buf[last] = tmp;
+                sift_down_identity(buf, last, 0u64, 64u64);
+                extract_identity(buf, last)
+            }
+        }
+    }
+
+    machine sort_positions_by_identity(
+        buf: @mutable [NativePosEntry],
+        len: u64
+    )
+        requires len <= buf.length
+    {
+        transition len > 1u64 && !is_sorted_by_identity(@buf[..], len, 1u64) {
+            false -> {},
+            true -> {
+                heapify_identity(buf, len, len / 2u64);
+                extract_identity(buf, len)
+            }
+        }
+    }
+
+    machine check_positions_unique_ids(
         buf: @[NativePosEntry],
-        limit: u64,
-        needle: u64,
+        len: u64,
         idx: u64
     ) -> bool
-        requires limit <= buf.length
-        requires idx <= limit
-        terminates by limit - idx
+        requires len <= buf.length && idx >= 1u64 && idx <= len
+        terminates by len - idx
     {
-        match idx >= limit {
-            true -> false,
-            false ->
-                match buf[idx].identity == needle {
-                    true -> true,
-                    false -> has_prior_pos_id(buf, limit, needle, idx + 1u64)
+        transition idx < len {
+            false -> true,
+            true ->
+                match buf[idx].identity == buf[idx - 1u64].identity {
+                    true -> false,
+                    false -> check_positions_unique_ids(buf, len, idx + 1u64)
                 }
         }
     }

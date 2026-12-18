@@ -181,3 +181,79 @@ public machine test_bijection_telescope_and_policy_instance()
     require_true(|cs|::validate_calling_policy_instance(inst_ok) == |cs|::ERR_OK);
     require_true(|cs|::validate_calling_policy_instance(inst_mismatch) == |cs|::ERR_POLICY_INSTANCE);
 }
+
+public machine test_telescope_48_positions_heapsort_and_uniqueness()
+    satisfies CallingSignaturesTests::run
+    crashes? Trap
+{
+    let binders: [|cs|::CallbackBinderSpec; 1] = [|cs|::CallbackBinderSpec { binder: 10u64, static_machine_ordinal: 0u32, requirement: 500u64, expected_requirement: 500u64, has_requirement_text: true }];
+    mutable params: [|cs|::RuntimeFormalSpec; 24];
+    mutable cbs: [|cs|::DirectCallbackSpec; 24];
+    mutable scratch: [|cs|::NativePosEntry; 48];
+
+    // 24 params at even ordinals (0, 2, ..., 46) + 24 callbacks at reversed odd ordinals (47, 45, ..., 1)
+    // with permuted unique identities across 0..48.
+    fill_params(@mutable params[..], 0u64);
+    fill_cbs(@mutable cbs[..], 0u64);
+    require_true(|cs|::validate_telescope(@params[..], @binders[..], @cbs[..], @mutable scratch[..]) == |cs|::ERR_OK);
+
+    // Fail-closed twin 1: ordinal gap/duplicate (change one odd ordinal to collide with even).
+    let saved_ord: u32 = cbs[12u64].native_ordinal;
+    cbs[12u64].native_ordinal = 24u32;
+    require_true(|cs|::validate_telescope(@params[..], @binders[..], @cbs[..], @mutable scratch[..]) == |cs|::ERR_TELESCOPE_POSITIONS);
+    cbs[12u64].native_ordinal = saved_ord;
+
+    // Fail-closed twin 2: duplicate identity between param and callback across 48 entries.
+    let saved_id: u64 = cbs[19u64].identity;
+    cbs[19u64].identity = params[7u64].identity;
+    require_true(|cs|::validate_telescope(@params[..], @binders[..], @cbs[..], @mutable scratch[..]) == |cs|::ERR_TELESCOPE_POSITIONS);
+    cbs[19u64].identity = saved_id;
+
+    // Fail-closed twin 3: undersized scratch buffer (47 < 48).
+    require_true(|cs|::validate_telescope(@params[..], @binders[..], @cbs[..], @mutable scratch[..47u64]) == |cs|::ERR_TELESCOPE_POSITIONS);
+
+    // Restored valid telescope succeeds again with reused dirty scratch.
+    require_true(|cs|::validate_telescope(@params[..], @binders[..], @cbs[..], @mutable scratch[..]) == |cs|::ERR_OK);
+
+    machine fill_params(
+        params: @mutable [|cs|::RuntimeFormalSpec],
+        i: u64
+    )
+        requires params.length == 24u64 && i <= 24u64
+        terminates by 24u64 - i
+    {
+        transition i < 24u64 {
+            false -> {},
+            true -> {
+                let ord: u64 = i * 2u64;
+                let perm_id: u64 = ((ord * 29u64 + 7u64) % 48u64) + 100u64;
+                params[i] = |cs|::RuntimeFormalSpec { identity: perm_id, native_ordinal: ord as u32 };
+                fill_params(params, i + 1u64)
+            }
+        }
+    }
+
+    machine fill_cbs(
+        cbs: @mutable [|cs|::DirectCallbackSpec],
+        i: u64
+    )
+        requires cbs.length == 24u64 && i <= 24u64
+        terminates by 24u64 - i
+    {
+        transition i < 24u64 {
+            false -> {},
+            true -> {
+                let rev: u64 = 23u64 - i;
+                let ord: u64 = rev * 2u64 + 1u64;
+                let perm_id: u64 = ((ord * 29u64 + 7u64) % 48u64) + 100u64;
+                cbs[i] = |cs|::DirectCallbackSpec {
+                    binder: 10u64,
+                    requirement: 500u64,
+                    identity: perm_id,
+                    native_ordinal: ord as u32
+                };
+                fill_cbs(cbs, i + 1u64)
+            }
+        }
+    }
+}
