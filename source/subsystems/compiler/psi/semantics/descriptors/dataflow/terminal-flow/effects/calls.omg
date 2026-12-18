@@ -8,7 +8,7 @@ psi/semantics/descriptor-terminal-flow/calls.omg:
 - opaque call occupancy borrowed-view skip classification (`mark_opaque_call_occupancy`).
 */
 
-use storage_and_writes.omg as storage_writes;
+use effects/storage_and_writes.omg as storage_writes;
 
 public const BOUNDARY_SELECTION_NONE: u8 = 0u8;
 public const BOUNDARY_SELECTION_UNIQUE: u8 = 1u8;

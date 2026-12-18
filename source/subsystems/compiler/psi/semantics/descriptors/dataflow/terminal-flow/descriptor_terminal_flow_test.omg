@@ -1,10 +1,10 @@
-use block_lookup_and_privacy.omg as flow_core;
-use native_borrows.omg as borrows;
-use storage_and_writes.omg as storage_writes;
-use terminators.omg as term_flow;
-use calls.omg as call_flow;
-use operations.omg as operation_flow;
-use terminal_flow_entrypoints.omg as tfe;
+use blocks/block_lookup_and_privacy.omg as flow_core;
+use effects/native_borrows.omg as borrows;
+use effects/storage_and_writes.omg as storage_writes;
+use blocks/terminators.omg as term_flow;
+use effects/calls.omg as call_flow;
+use effects/operations.omg as operation_flow;
+use terminal_flow.omg as tfe;
 
 public trait PsiSemanticsDescriptorTerminalFlowTests {
     machine run()

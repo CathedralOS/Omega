@@ -20,9 +20,9 @@ use {psi_semantics_descriptor_lifetimes_transport}/loc_set_and_arrivals.omg as l
 use {psi_semantics_descriptor_live_positions}/live_positions.omg;
 use {psi_semantics_descriptor_loan_choices}/loan_choices.omg;
 use {psi_semantics_descriptor_loan_choices}/flat_loan_choice_nodes.omg as flat_loans;
-use {psi_semantics_descriptor_terminal_flow}/terminators.omg as terminal_exit;
-use {psi_semantics_descriptor_terminal_flow}/calls.omg as terminal_calls;
-use {psi_semantics_descriptor_terminal_flow}/storage_and_writes.omg as terminal_writes;
+use {psi_semantics_descriptor_terminal_flow}/blocks/terminators.omg as terminal_exit;
+use {psi_semantics_descriptor_terminal_flow}/effects/calls.omg as terminal_calls;
+use {psi_semantics_descriptor_terminal_flow}/effects/storage_and_writes.omg as terminal_writes;
 
 public const DATAFLOW_ADMITTED: u32 = 0u32;
 public const DATAFLOW_REFUSED_ENGINE_DEPTH_OR_SUMMARY: u32 = 101u32;

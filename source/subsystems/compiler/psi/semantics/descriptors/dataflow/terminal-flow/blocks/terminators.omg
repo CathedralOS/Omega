@@ -9,7 +9,7 @@ psi/semantics/descriptor-terminal-flow/terminators.omg:
 - normal-exit exclusive-borrow handback validation.
 */
 
-use storage_and_writes.omg as storage_writes;
+use effects/storage_and_writes.omg as storage_writes;
 
 public const RETURN_EXIT_REFUSED: u8 = 0u8;
 public const RETURN_EXIT_NORMAL: u8 = 1u8;
