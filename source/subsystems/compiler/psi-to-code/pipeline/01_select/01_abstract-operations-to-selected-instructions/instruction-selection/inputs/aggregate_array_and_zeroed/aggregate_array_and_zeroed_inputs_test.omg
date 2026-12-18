@@ -329,3 +329,78 @@ public machine test_wired_all_aggregate_array_and_zeroed_entrypoints()
     let ind: |ari|::IndirectArgumentMatch = |entry|::aggregate_array_indirect_argument(shape, @no_locs[..]);
     assert_true(!ind.matched);
 }
+
+machine fill_128_stack_locs(
+    locs: @mutable [|ari|::PlacementLocation],
+    loc_index: u64,
+    reversed: bool
+)
+    requires locs.length == 128u64 && loc_index <= 128u64
+    terminates by 128u64 - loc_index
+{
+    transition loc_index < 128u64 {
+        false -> {},
+        true -> {
+            let slot: u64 = match reversed {
+                true -> 127u64 - loc_index,
+                false -> loc_index
+            };
+            let byte_off: u64 = slot * 8u64;
+            locs[loc_index] = |ari|::PlacementLocation {
+                kind: |ari|::LOC_STACK,
+                value_byte_offset: byte_off,
+                byte_size: 8u64,
+                stack_byte_offset: byte_off,
+                alignment: 8u64,
+                has_copy_stack_offset: false
+            };
+            fill_128_stack_locs(locs, loc_index + 1u64, reversed)
+        }
+    }
+}
+
+public machine test_owned_argument_placement_above_64_locations_fast_and_sorted()
+    satisfies AggregateArrayAndZeroedInputsTests::run
+    crashes? Trap
+{
+    let shape1024: |ari|::PlacementShape = |ari|::PlacementShape {
+        value_class: |ari|::CLASS_INTEGER,
+        byte_size: 1024u64,
+        alignment: 8u64
+    };
+    mutable ordered_locs: [|ari|::PlacementLocation; 128];
+    mutable reversed_locs: [|ari|::PlacementLocation; 128];
+    mutable scratch: [|ari|::PlacementLocation; 128];
+    fill_128_stack_locs(@mutable ordered_locs[..], 0u64, false);
+    fill_128_stack_locs(@mutable reversed_locs[..], 0u64, true);
+
+    // Poison scratch[0] to confirm the O(N) contiguous fast path does not touch scratch.
+    scratch[0u64] = |ari|::PlacementLocation {
+        kind: |ari|::LOC_STACK,
+        value_byte_offset: 777u64,
+        byte_size: 8u64,
+        stack_byte_offset: 0u64,
+        alignment: 8u64,
+        has_copy_stack_offset: false
+    };
+
+    // Positive twin 1: 128 in-order locations (> legacy 64 cap) via O(N) fast path.
+    assert_true(|entry|::aggregate_array_owned_argument_placement(shape1024, @ordered_locs[..]));
+    assert_true(|entry|::aggregate_array_owned_argument_placement_with_scratch(shape1024, @ordered_locs[..], @mutable scratch[..]));
+    assert_true(scratch[0u64].value_byte_offset == 777u64);
+
+    // Positive twin 2: 128 reverse-ordered locations via O(N log N) heapsort fallback.
+    assert_true(|entry|::aggregate_array_owned_argument_placement_with_scratch(shape1024, @reversed_locs[..], @mutable scratch[..]));
+    assert_true(scratch[0u64].value_byte_offset == 0u64);
+    assert_true(|entry|::aggregate_array_owned_argument_placement(shape1024, @reversed_locs[..]));
+
+    // Negative twin 1: duplicate/gap in reversed tiling fails closed.
+    reversed_locs[0u64].value_byte_offset = 0u64;
+    assert_true(!|entry|::aggregate_array_owned_argument_placement_with_scratch(shape1024, @reversed_locs[..], @mutable scratch[..]));
+    assert_true(!|entry|::aggregate_array_owned_argument_placement(shape1024, @reversed_locs[..]));
+
+    // Negative twin 2: misaligned stack offset in ordered slice fails closed in the O(N) prelude.
+    ordered_locs[64u64].stack_byte_offset = 515u64;
+    assert_true(!|entry|::aggregate_array_owned_argument_placement_with_scratch(shape1024, @ordered_locs[..], @mutable scratch[..]));
+    assert_true(!|entry|::aggregate_array_owned_argument_placement(shape1024, @ordered_locs[..]));
+}
