@@ -500,10 +500,125 @@ machine enqueue_preds_loop(
     }
 }
 
+machine edges_sorted_by_target_loop(
+    edges: @[BlockPlacePair],
+    idx: u64
+) -> bool
+    requires idx <= edges.length
+    terminates by edges.length - idx
+{
+    transition (idx == edges.length) {
+        true -> true,
+        false -> {
+            let sorted_here: bool = match idx == 0u64 {
+                true -> true,
+                false -> edges[idx - 1u64].block_id <= edges[idx].block_id
+            };
+            transition (sorted_here) {
+                false -> false,
+                true -> edges_sorted_by_target_loop(edges, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine edges_lower_bound_loop(
+    edges: @[BlockPlacePair],
+    lo: u64,
+    span: u64,
+    target_block: u64
+) -> u64
+    requires lo <= edges.length && span <= edges.length - lo
+    ensures result <= edges.length
+    terminates by span
+{
+    match span == 0u64 {
+        true -> lo,
+        false -> {
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_m1 && half < edges.length - lo {
+                true -> {
+                    let mid: u64 = lo + half;
+                    match edges[mid].block_id < target_block {
+                        true -> edges_lower_bound_loop(edges, mid + 1u64, span_m1 - half, target_block),
+                        false -> edges_lower_bound_loop(edges, lo, half, target_block)
+                    }
+                },
+                false -> lo
+            }
+        }
+    }
+}
+
+machine enqueue_preds_sorted_loop(
+    places: @[PlaceDecl],
+    forwards: @[EdgeForwardRow],
+    edges: @[BlockPlacePair],
+    edge_idx: u64,
+    block_id: u64,
+    root_place: u64,
+    pending: @mutable [BlockPlacePair],
+    pending_count: u64
+) -> EnqueuePredsResult
+    requires edge_idx <= edges.length
+    requires pending_count <= pending.length
+    ensures result.pending_count <= pending.length
+    terminates by edges.length - edge_idx
+{
+    transition (edge_idx == edges.length) {
+        true -> EnqueuePredsResult { ok: true, pending_count: pending_count },
+        false -> {
+            let edge: BlockPlacePair = edges[edge_idx];
+            transition (edge.block_id != block_id) {
+                true -> EnqueuePredsResult { ok: true, pending_count: pending_count },
+                false -> {
+                    let proj: ProjectionBeforeResult = projection_before_edge(places, forwards, block_id, edge.place_id, root_place);
+                    transition (!proj.found || !proj.path_empty) {
+                        true -> enqueue_preds_sorted_loop(places, forwards, edges, edge_idx + 1u64, block_id, root_place, pending, pending_count),
+                        false -> {
+                            transition (pending_count == pending.length) {
+                                true -> EnqueuePredsResult { ok: false, pending_count: pending_count },
+                                false -> {
+                                    pending[pending_count] = BlockPlacePair { block_id: edge.place_id, place_id: proj.root_place };
+                                    enqueue_preds_sorted_loop(places, forwards, edges, edge_idx + 1u64, block_id, root_place, pending, pending_count + 1u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine enqueue_preds_dispatch(
+    places: @[PlaceDecl],
+    forwards: @[EdgeForwardRow],
+    edges: @[BlockPlacePair],
+    edges_sorted: bool,
+    block_id: u64,
+    root_place: u64,
+    pending: @mutable [BlockPlacePair],
+    pending_count: u64
+) -> EnqueuePredsResult
+    requires pending_count <= pending.length
+    ensures result.pending_count <= pending.length
+{
+    transition (edges_sorted) {
+        false -> enqueue_preds_loop(places, forwards, edges, 0u64, block_id, root_place, pending, pending_count),
+        true -> {
+            let start_idx: u64 = edges_lower_bound_loop(edges, 0u64, edges.length, block_id);
+            enqueue_preds_sorted_loop(places, forwards, edges, start_idx, block_id, root_place, pending, pending_count)
+        }
+    }
+}
+
 machine storage_names_loop(
     places: @[PlaceDecl],
     forwards: @[EdgeForwardRow],
     edges: @[BlockPlacePair],
+    edges_sorted: bool,
     pending: @mutable [BlockPlacePair],
     pending_count: u64,
     behind: @mutable [BlockPlacePair],
@@ -511,20 +626,18 @@ machine storage_names_loop(
     steps: u64,
     max_steps: u64
 ) -> CollectStorageNamesResult
-    requires pending.length <= 4096u64
-    requires behind.length <= 4096u64
     requires pending_count <= pending.length
     requires behind_count <= behind.length
     requires steps <= max_steps
     ensures result.count <= behind.length
-    terminates by 4097u64 * (behind.length - behind_count) + pending_count
+    terminates by max_steps - steps
 {
     transition (pending_count == 0u64) {
         true -> CollectStorageNamesResult { ok: true, count: behind_count },
         false -> {
-            transition (steps >= max_steps) {
-                true -> CollectStorageNamesResult { ok: false, count: behind_count },
-                false -> {
+            transition (steps < max_steps) {
+                false -> CollectStorageNamesResult { ok: false, count: behind_count },
+                true -> {
                     let next_pending_count: u64 = pending_count - 1u64;
                     let cur: BlockPlacePair = pending[next_pending_count];
                     transition (behind_count > 0u64 && pair_lt(behind[behind_count - 1u64], cur)) {
@@ -533,22 +646,23 @@ machine storage_names_loop(
                                 false -> CollectStorageNamesResult { ok: false, count: behind_count },
                                 true -> {
                                     behind[behind_count] = cur;
-                                    let enq: EnqueuePredsResult = enqueue_preds_loop(
+                                    let enq: EnqueuePredsResult = enqueue_preds_dispatch(
                                         places,
                                         forwards,
                                         edges,
-                                        0u64,
+                                        edges_sorted,
                                         cur.block_id,
                                         cur.place_id,
                                         pending,
                                         next_pending_count
                                     );
-                                    transition (enq.ok && enq.pending_count <= pending.length && 4097u64 * (behind.length - (behind_count + 1u64)) + enq.pending_count < 4097u64 * (behind.length - behind_count) + pending_count) {
+                                    transition (enq.ok) {
                                         true ->
                                             storage_names_loop(
                                                 places,
                                                 forwards,
                                                 edges,
+                                                edges_sorted,
                                                 pending,
                                                 enq.pending_count,
                                                 behind,
@@ -568,29 +682,42 @@ machine storage_names_loop(
                                 false -> false
                             };
                             transition (exists) {
-                                true -> storage_names_loop(places, forwards, edges, pending, next_pending_count, behind, behind_count, steps + 1u64, max_steps),
+                                true ->
+                                    storage_names_loop(
+                                        places,
+                                        forwards,
+                                        edges,
+                                        edges_sorted,
+                                        pending,
+                                        next_pending_count,
+                                        behind,
+                                        behind_count,
+                                        steps + 1u64,
+                                        max_steps
+                                    ),
                                 false -> {
                                     transition (behind_count < behind.length && pos <= behind_count) {
                                         false -> CollectStorageNamesResult { ok: false, count: behind_count },
                                         true -> {
                                             pair_shift_right(behind, pos, behind_count);
                                             behind[pos] = cur;
-                                            let enq: EnqueuePredsResult = enqueue_preds_loop(
+                                            let enq: EnqueuePredsResult = enqueue_preds_dispatch(
                                                 places,
                                                 forwards,
                                                 edges,
-                                                0u64,
+                                                edges_sorted,
                                                 cur.block_id,
                                                 cur.place_id,
                                                 pending,
                                                 next_pending_count
                                             );
-                                            transition (enq.ok && enq.pending_count <= pending.length && 4097u64 * (behind.length - (behind_count + 1u64)) + enq.pending_count < 4097u64 * (behind.length - behind_count) + pending_count) {
+                                            transition (enq.ok) {
                                                 true ->
                                                     storage_names_loop(
                                                         places,
                                                         forwards,
                                                         edges,
+                                                        edges_sorted,
                                                         pending,
                                                         enq.pending_count,
                                                         behind,
@@ -653,11 +780,12 @@ public machine collect_storage_names(
                     CollectStorageNamesResult { ok: true, count: 1u64 }
                 },
                 false -> {
-                    transition (pending.length == 0u64 || pending.length > 4096u64 || behind.length > 4096u64) {
+                    transition (pending.length == 0u64) {
                         true -> CollectStorageNamesResult { ok: false, count: 0u64 },
                         false -> {
+                            let edges_sorted: bool = edges_sorted_by_target_loop(edges, 0u64);
                             pending[0u64] = BlockPlacePair { block_id: block_id, place_id: root_place };
-                            storage_names_loop(places, forwards, edges, pending, 1u64, behind, 0u64, 0u64, fuel)
+                            storage_names_loop(places, forwards, edges, edges_sorted, pending, 1u64, behind, 0u64, 0u64, fuel)
                         }
                     }
                 }
