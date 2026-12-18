@@ -549,43 +549,36 @@ machine sort_row_indices(
     machine sift_down_row_indices(
         rs: @[ProviderPlanRowRecord],
         ord: @mutable [u64],
-        heap_length: u64,
-        root_index: u64,
-        steps_remaining: u64
+        heap_size: u64,
+        root_index: u64
     )
-        requires heap_length <= ord.length
-        requires root_index < heap_length
-        terminates by steps_remaining
+        requires heap_size <= ord.length
+        requires root_index < heap_size
+        terminates by heap_size - root_index
     {
-        match steps_remaining > 0u64 && root_index < 1073741824u64 {
+        let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+        transition root_index < remaining_after_root {
             false -> done(),
             true -> {
-                let left_child: u64 = root_index * 2u64 + 1u64;
-                match left_child < heap_length && left_child < ord.length {
+                let tail_count: u64 = remaining_after_root - root_index;
+                let left_child: u64 = heap_size - tail_count;
+                let largest_child: u64 = match tail_count > 1u64 {
+                    true -> {
+                        let right_child: u64 = heap_size - (tail_count - 1u64);
+                        match row_index_less(rs, ord[left_child], ord[right_child]) {
+                            true -> right_child,
+                            false -> left_child
+                        }
+                    },
+                    false -> left_child
+                };
+                transition heap_size - largest_child < heap_size - root_index && row_index_less(rs, ord[root_index], ord[largest_child]) {
                     false -> done(),
                     true -> {
-                        let right_child: u64 = left_child + 1u64;
-                        let largest_with_left: u64 = match row_index_less(rs, ord[root_index], ord[left_child]) {
-                            true -> left_child,
-                            false -> root_index
-                        };
-                        let largest_index: u64 = match right_child < heap_length && right_child < ord.length {
-                            true ->
-                                match row_index_less(rs, ord[largest_with_left], ord[right_child]) {
-                                    true -> right_child,
-                                    false -> largest_with_left
-                                },
-                            false -> largest_with_left
-                        };
-                        match largest_index == root_index {
-                            true -> done(),
-                            false -> {
-                                let saved_root: u64 = ord[root_index];
-                                ord[root_index] = ord[largest_index];
-                                ord[largest_index] = saved_root;
-                                sift_down_row_indices(rs, ord, heap_length, largest_index, steps_remaining - 1u64)
-                            }
-                        }
+                        let saved_root: u64 = ord[root_index];
+                        ord[root_index] = ord[largest_child];
+                        ord[largest_child] = saved_root;
+                        sift_down_row_indices(rs, ord, heap_size, largest_child)
                     }
                 }
             }
@@ -595,19 +588,19 @@ machine sort_row_indices(
     machine build_row_indices_heap(
         rs: @[ProviderPlanRowRecord],
         ord: @mutable [u64],
-        heap_length: u64,
+        heap_size: u64,
         next_root: u64
     )
-        requires heap_length <= ord.length
-        requires next_root <= heap_length
+        requires heap_size <= ord.length
+        requires next_root <= heap_size
         terminates by next_root
     {
         match next_root == 0u64 {
             true -> done(),
             false -> {
                 let root_index: u64 = next_root - 1u64;
-                sift_down_row_indices(rs, ord, heap_length, root_index, 64u64);
-                build_row_indices_heap(rs, ord, heap_length, root_index)
+                sift_down_row_indices(rs, ord, heap_size, root_index);
+                build_row_indices_heap(rs, ord, heap_size, root_index)
             }
         }
     }
@@ -615,19 +608,19 @@ machine sort_row_indices(
     machine extract_row_indices_heap(
         rs: @[ProviderPlanRowRecord],
         ord: @mutable [u64],
-        heap_length: u64
+        heap_size: u64
     )
-        requires heap_length <= ord.length
-        terminates by heap_length
+        requires heap_size <= ord.length
+        terminates by heap_size
     {
-        match heap_length <= 1u64 {
+        match heap_size <= 1u64 {
             true -> done(),
             false -> {
-                let last_index: u64 = heap_length - 1u64;
+                let last_index: u64 = heap_size - 1u64;
                 let top_row_index: u64 = ord[0u64];
                 ord[0u64] = ord[last_index];
                 ord[last_index] = top_row_index;
-                sift_down_row_indices(rs, ord, last_index, 0u64, 64u64);
+                sift_down_row_indices(rs, ord, last_index, 0u64);
                 extract_row_indices_heap(rs, ord, last_index)
             }
         }

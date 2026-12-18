@@ -261,40 +261,34 @@ machine sort_resolved(
     machine sift_down(
         heap: @mutable [ResolvedConstantValue],
         heap_size: u64,
-        root_index: u64,
-        remaining_depth: u64
+        root_index: u64
     )
         requires heap_size <= heap.length && root_index < heap_size
-        terminates by remaining_depth
+        terminates by heap_size - root_index
     {
-        transition remaining_depth > 0u64 {
+        let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+        transition root_index < remaining_after_root {
             false -> {},
             true -> {
-                let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-                match root_index < remaining_after_root {
+                let tail_count: u64 = remaining_after_root - root_index;
+                let left_child: u64 = heap_size - tail_count;
+                let largest_child: u64 = match tail_count > 1u64 {
+                    true -> {
+                        let right_child: u64 = heap_size - (tail_count - 1u64);
+                        match resolved_key_less(heap[left_child], heap[right_child]) {
+                            true -> right_child,
+                            false -> left_child
+                        }
+                    },
+                    false -> left_child
+                };
+                transition heap_size - largest_child < heap_size - root_index && resolved_key_less(heap[root_index], heap[largest_child]) {
                     false -> {},
                     true -> {
-                        let tail_count: u64 = remaining_after_root - root_index;
-                        let left_child: u64 = heap_size - tail_count;
-                        let largest_child: u64 = match tail_count > 1u64 {
-                            true -> {
-                                let right_child: u64 = heap_size - (tail_count - 1u64);
-                                match resolved_key_less(heap[left_child], heap[right_child]) {
-                                    true -> right_child,
-                                    false -> left_child
-                                }
-                            },
-                            false -> left_child
-                        };
-                        match resolved_key_less(heap[root_index], heap[largest_child]) {
-                            true -> {
-                                let saved: ResolvedConstantValue = heap[root_index];
-                                heap[root_index] = heap[largest_child];
-                                heap[largest_child] = saved;
-                                sift_down(heap, heap_size, largest_child, remaining_depth - 1u64)
-                            },
-                            false -> {}
-                        }
+                        let saved: ResolvedConstantValue = heap[root_index];
+                        heap[root_index] = heap[largest_child];
+                        heap[largest_child] = saved;
+                        sift_down(heap, heap_size, largest_child)
                     }
                 }
             }
@@ -309,7 +303,7 @@ machine sort_resolved(
         requires heap_size <= heap.length && parent_index < heap_size
         terminates by parent_index
     {
-        sift_down(heap, heap_size, parent_index, 64u64);
+        sift_down(heap, heap_size, parent_index);
         transition parent_index > 0u64 {
             false -> {},
             true -> build_max_heap(heap, heap_size, parent_index - 1u64)
@@ -330,7 +324,7 @@ machine sort_resolved(
                 let saved: ResolvedConstantValue = heap[0u64];
                 heap[0u64] = heap[next_size];
                 heap[next_size] = saved;
-                sift_down(heap, next_size, 0u64, 64u64);
+                sift_down(heap, next_size, 0u64);
                 drain_max_heap(heap, next_size)
             }
         }
