@@ -53,6 +53,11 @@ public const PLAN_ERR_ALPHA_WORD: u8 = 39u8;
 public const PLAN_ERR_ALPHA_REGISTER: u8 = 40u8;
 public const PLAN_ERR_ALPHA_CLOBBER: u8 = 41u8;
 public const PLAN_ERR_BAD_RISCV_HFA: u8 = 42u8;
+public const PLAN_ERR_RISCV_ENTRY_CONTROL: u8 = 43u8;
+public const PLAN_ERR_RISCV_STACK_ALIGN: u8 = 44u8;
+public const PLAN_ERR_RISCV_ARGUMENT_LOCATION: u8 = 45u8;
+public const PLAN_ERR_RISCV_RESULT_LOCATION: u8 = 46u8;
+public const PLAN_ERR_RISCV_CLOBBER: u8 = 47u8;
 
 public const LARGE_ARGUMENTS_INLINE: u8 = 0u8;
 public const LARGE_ARGUMENTS_INDIRECT_COPY: u8 = 1u8;
@@ -111,6 +116,13 @@ data ValLoopState [copy] {
     error: u8;
     regs: RegBitset;
     stack_count: u64;
+}
+
+data RiscvValState [copy] {
+    error: u8;
+    int_cur: u8;
+    flt_cur: u8;
+    stack_off: u32;
 }
 
 public machine is_power_of_two_u16(
@@ -807,7 +819,36 @@ public machine validate_call_plan_structure(
                                     );
                                     transition pst.error != PLAN_OK {
                                         true -> pst.error,
-                                        _ -> check_tail(arch, plan_has_result, plan_result, loc_pool, ordinary_clobbers, entry_control, scratch_ranges)
+                                        _ -> {
+                                            let tail_err: u8 = check_tail(
+                                                arch,
+                                                plan_has_result,
+                                                plan_result,
+                                                loc_pool,
+                                                ordinary_clobbers,
+                                                entry_control,
+                                                scratch_ranges
+                                            );
+                                            transition tail_err != PLAN_OK {
+                                                true -> tail_err,
+                                                _ -> {
+                                                    transition arch == |tp|::ARCH_RISCV64 {
+                                                        true ->
+                                                            validate_riscv_registers(
+                                                                policy,
+                                                                stack_alignment,
+                                                                entry_control,
+                                                                plan_params,
+                                                                plan_has_result,
+                                                                plan_result,
+                                                                loc_pool,
+                                                                ordinary_clobbers
+                                                            ),
+                                                        _ -> PLAN_OK
+                                                    }
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -1217,6 +1258,398 @@ public machine validate_call_plan_structure(
                 }
             },
             _ -> PLAN_OK
+        }
+    }
+
+    machine riscv_caller_saved_x(
+        number: u8
+    ) -> bool {
+        number == 1u8 || (number >= 5u8 && number <= 7u8) || (number >= 10u8 && number <= 17u8) || (number >= 28u8 && number <= 31u8)
+    }
+
+    machine riscv_caller_saved_f(
+        number: u8
+    ) -> bool {
+        number <= 7u8 || (number >= 10u8 && number <= 17u8) || (number >= 28u8 && number <= 31u8)
+    }
+
+    // Mirrors Rust `validate_riscv_registers`: verifies LP64D / Linux RISC-V 64
+    // entry control, sequential register/stack argument homes, result registers,
+    // and caller-saved clobber discipline.
+    machine validate_riscv_registers(
+        policy: u8,
+        stack_alignment: u16,
+        entry_control: |voc|::EntryControl,
+        plan_params: @[|pi|::PlacementRef],
+        plan_has_result: bool,
+        plan_result: |pi|::PlacementRef,
+        loc_pool: @[|voc|::ValueLocation],
+        ordinary_clobbers: @[|na|::MachineRegister]
+    ) -> u8 {
+        let is_svc_a7: bool = entry_control.kind == |voc|::ENTRY_CTRL_SUPERVISOR_CALL && |voc|::reg_eq(entry_control.number_register, |na|::reg_riscv_x(17u8));
+        let process_entry: bool = is_svc_a7 && entry_control.immediate == 94u16;
+        let is_syscall_ctrl: bool = is_svc_a7 && entry_control.immediate == 0u16;
+        let res_start: u64 = plan_result.locations.start;
+        let res_end: u64 = plan_result.locations.end;
+        let indirect_result: bool = plan_has_result && res_start < res_end && res_end - res_start == 1u64 && res_start < loc_pool.length && loc_pool[res_start].kind == |voc|::LOC_INDIRECT
+            && loc_pool[res_start].pointer_kind == |voc|::INDIR_PTR_REGISTER && |voc|::reg_eq(loc_pool[res_start].register, |na|::reg_riscv_x(10u8));
+        let valid_ctrl: bool = (policy == |voc|::POLICY_RISCV_LP64D && (entry_control.kind == |voc|::ENTRY_CTRL_CALL_RETURN || process_entry))
+            || (policy == |voc|::POLICY_LINUX_SYSCALL_RISCV64 && is_syscall_ctrl);
+        transition !valid_ctrl {
+            true -> PLAN_ERR_RISCV_ENTRY_CONTROL,
+            _ -> {
+                transition stack_alignment != 16u16 {
+                    true -> PLAN_ERR_RISCV_STACK_ALIGN,
+                    _ -> {
+                        let int_start: u8 = match policy == |voc|::POLICY_RISCV_LP64D && entry_control.kind == |voc|::ENTRY_CTRL_CALL_RETURN && indirect_result {
+                            true -> 11u8,
+                            _ -> 10u8
+                        };
+                        let int_end: u8 = match policy == |voc|::POLICY_RISCV_LP64D && entry_control.kind == |voc|::ENTRY_CTRL_CALL_RETURN {
+                            true -> 18u8,
+                            _ ->
+                                match policy == |voc|::POLICY_LINUX_SYSCALL_RISCV64 {
+                                    true -> 16u8,
+                                    _ -> 10u8
+                                }
+                        };
+                        let flt_end: u8 = match policy == |voc|::POLICY_RISCV_LP64D && entry_control.kind == |voc|::ENTRY_CTRL_CALL_RETURN {
+                            true -> 18u8,
+                            _ -> 10u8
+                        };
+                        let init_st: RiscvValState = RiscvValState {
+                            error: PLAN_OK,
+                            int_cur: int_start,
+                            flt_cur: 10u8,
+                            stack_off: 0u32
+                        };
+                        let pst: RiscvValState = walk_rv_params(policy, int_end, flt_end, plan_params, loc_pool, 0u64, init_st);
+                        transition pst.error != PLAN_OK {
+                            true -> pst.error,
+                            _ -> {
+                                let rerr: u8 = check_rv_result(policy, entry_control, indirect_result, plan_has_result, plan_result, loc_pool);
+                                transition rerr != PLAN_OK {
+                                    true -> rerr,
+                                    _ -> check_rv_clobbers(policy, ordinary_clobbers, 0u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        machine walk_rv_params(
+            policy: u8,
+            int_end: u8,
+            flt_end: u8,
+            plan_params: @[|pi|::PlacementRef],
+            loc_pool: @[|voc|::ValueLocation],
+            param_index: u64,
+            st: RiscvValState
+        ) -> RiscvValState
+            requires param_index <= plan_params.length && int_end <= 18u8 && flt_end <= 18u8
+            terminates by plan_params.length - param_index
+        {
+            transition param_index < plan_params.length {
+                true -> {
+                    let p: |pi|::PlacementRef = plan_params[param_index];
+                    let start_index: u64 = p.locations.start;
+                    let end_index: u64 = p.locations.end;
+                    transition start_index <= end_index && end_index <= loc_pool.length {
+                        true -> {
+                            let aligned_int: u8 = match p.shape.alignment >= 16u16 && p.shape.byte_size > 8u32 && !borrowed_class(p.shape.class_kind)
+                                    && p.shape.byte_size <= 16u32 && st.int_cur < int_end && (st.int_cur & 1u8) == 1u8 {
+                                true -> st.int_cur + 1u8,
+                                _ -> st.int_cur
+                            };
+                            let aligned_st: RiscvValState = RiscvValState {
+                                error: PLAN_OK,
+                                int_cur: aligned_int,
+                                flt_cur: st.flt_cur,
+                                stack_off: st.stack_off
+                            };
+                            let locs: @[|voc|::ValueLocation] = loc_pool[start_index..end_index];
+                            let next_st: RiscvValState = walk_rv_param_locs(policy, int_end, flt_end, p.shape, locs, 0u64, aligned_st);
+                            transition next_st.error != PLAN_OK {
+                                true -> next_st,
+                                _ -> walk_rv_params(policy, int_end, flt_end, plan_params, loc_pool, param_index + 1u64, next_st)
+                            }
+                        },
+                        _ -> RiscvValState {
+                                error: PLAN_ERR_INVALID_LOC_RANGE,
+                                int_cur: st.int_cur,
+                                flt_cur: st.flt_cur,
+                                stack_off: st.stack_off
+                            }
+                    }
+                },
+                _ -> st
+            }
+        }
+
+        machine walk_rv_param_locs(
+            policy: u8,
+            int_end: u8,
+            flt_end: u8,
+            shape: |voc|::ValueShape,
+            locs: @[|voc|::ValueLocation],
+            loc_index: u64,
+            st: RiscvValState
+        ) -> RiscvValState
+            requires loc_index <= locs.length && int_end <= 18u8 && flt_end <= 18u8
+            terminates by locs.length - loc_index
+        {
+            transition loc_index < locs.length {
+                true -> {
+                    let loc: |voc|::ValueLocation = locs[loc_index];
+                    let next_st: RiscvValState = check_one_rv_loc(policy, int_end, flt_end, shape, loc_index, loc, st);
+                    transition next_st.error != PLAN_OK {
+                        true -> next_st,
+                        _ -> walk_rv_param_locs(policy, int_end, flt_end, shape, locs, loc_index + 1u64, next_st)
+                    }
+                },
+                _ -> st
+            }
+        }
+
+        machine check_one_rv_loc(
+            policy: u8,
+            int_end: u8,
+            flt_end: u8,
+            shape: |voc|::ValueShape,
+            fragment_index: u64,
+            loc: |voc|::ValueLocation,
+            st: RiscvValState
+        ) -> RiscvValState
+            requires int_end <= 18u8 && flt_end <= 18u8
+        {
+            transition loc.kind {
+                0u8 -> {
+                    transition {
+                        loc.register.wire_class == |na|::REG_CLASS_RISCV_F && (loc.byte_size == 4u32 || loc.byte_size == 8u32) -> {
+                            transition st.flt_cur < flt_end && loc.register.index == st.flt_cur {
+                                true -> RiscvValState {
+                                        error: PLAN_OK,
+                                        int_cur: st.int_cur,
+                                        flt_cur: st.flt_cur + 1u8,
+                                        stack_off: st.stack_off
+                                    },
+                                _ ->
+                                    RiscvValState {
+                                        error: PLAN_ERR_RISCV_ARGUMENT_LOCATION,
+                                        int_cur: st.int_cur,
+                                        flt_cur: st.flt_cur,
+                                        stack_off: st.stack_off
+                                    }
+                            }
+                        },
+                        loc.register.wire_class == |na|::REG_CLASS_RISCV_X && loc.byte_size >= 1u32 && loc.byte_size <= 8u32 -> {
+                            transition st.int_cur < int_end && loc.register.index == st.int_cur {
+                                true -> RiscvValState {
+                                        error: PLAN_OK,
+                                        int_cur: st.int_cur + 1u8,
+                                        flt_cur: st.flt_cur,
+                                        stack_off: st.stack_off
+                                    },
+                                _ ->
+                                    RiscvValState {
+                                        error: PLAN_ERR_RISCV_ARGUMENT_LOCATION,
+                                        int_cur: st.int_cur,
+                                        flt_cur: st.flt_cur,
+                                        stack_off: st.stack_off
+                                    }
+                            }
+                        },
+                        _ -> RiscvValState {
+                                error: PLAN_ERR_RISCV_ARGUMENT_LOCATION,
+                                int_cur: st.int_cur,
+                                flt_cur: st.flt_cur,
+                                stack_off: st.stack_off
+                            }
+                    }
+                },
+                1u8 -> {
+                    transition loc.byte_size >= 1u32 && loc.byte_size <= 8u32 {
+                        true -> check_rv_stack_slot(policy, int_end, shape, fragment_index, loc.stack_byte_offset, st),
+                        _ -> RiscvValState {
+                                error: PLAN_ERR_RISCV_ARGUMENT_LOCATION,
+                                int_cur: st.int_cur,
+                                flt_cur: st.flt_cur,
+                                stack_off: st.stack_off
+                            }
+                    }
+                },
+                _ -> {
+                    transition loc.pointer_kind == |voc|::INDIR_PTR_REGISTER {
+                        true -> {
+                            transition loc.register.wire_class == |na|::REG_CLASS_RISCV_X && st.int_cur < int_end && loc.register.index == st.int_cur {
+                                true -> RiscvValState {
+                                        error: PLAN_OK,
+                                        int_cur: st.int_cur + 1u8,
+                                        flt_cur: st.flt_cur,
+                                        stack_off: st.stack_off
+                                    },
+                                _ ->
+                                    RiscvValState {
+                                        error: PLAN_ERR_RISCV_ARGUMENT_LOCATION,
+                                        int_cur: st.int_cur,
+                                        flt_cur: st.flt_cur,
+                                        stack_off: st.stack_off
+                                    }
+                            }
+                        },
+                        _ -> check_rv_stack_slot(policy, int_end, shape, fragment_index, loc.stack_byte_offset, st)
+                    }
+                }
+            }
+        }
+
+        machine check_rv_stack_slot(
+            policy: u8,
+            int_end: u8,
+            shape: |voc|::ValueShape,
+            fragment_index: u64,
+            stack_byte_offset: u32,
+            st: RiscvValState
+        ) -> RiscvValState {
+            let al_chk: U32Checked = match fragment_index == 0u64 && shape.alignment >= 16u16 && !borrowed_class(shape.class_kind) && shape.byte_size <= 16u32 {
+                true -> u32_align_up(st.stack_off, 16u32),
+                _ -> U32Checked { ok: true, value: st.stack_off }
+            };
+            transition !al_chk.ok {
+                true -> RiscvValState {
+                        error: PLAN_ERR_STACK_EXTENT_OVERFLOW,
+                        int_cur: st.int_cur,
+                        flt_cur: st.flt_cur,
+                        stack_off: st.stack_off
+                    },
+                _ -> {
+                    let end_chk: U32Checked = u32_checked_add(al_chk.value, 8u32);
+                    transition !end_chk.ok {
+                        true -> RiscvValState {
+                                error: PLAN_ERR_STACK_EXTENT_OVERFLOW,
+                                int_cur: st.int_cur,
+                                flt_cur: st.flt_cur,
+                                stack_off: st.stack_off
+                            },
+                        _ -> {
+                            transition st.int_cur == int_end && stack_byte_offset == al_chk.value && policy != |voc|::POLICY_LINUX_SYSCALL_RISCV64 {
+                                true -> RiscvValState {
+                                        error: PLAN_OK,
+                                        int_cur: st.int_cur,
+                                        flt_cur: st.flt_cur,
+                                        stack_off: end_chk.value
+                                    },
+                                _ ->
+                                    RiscvValState {
+                                        error: PLAN_ERR_RISCV_ARGUMENT_LOCATION,
+                                        int_cur: st.int_cur,
+                                        flt_cur: st.flt_cur,
+                                        stack_off: end_chk.value
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        machine check_rv_result(
+            policy: u8,
+            entry_control: |voc|::EntryControl,
+            indirect_result: bool,
+            plan_has_result: bool,
+            plan_result: |pi|::PlacementRef,
+            loc_pool: @[|voc|::ValueLocation]
+        ) -> u8 {
+            transition plan_has_result {
+                true -> {
+                    transition indirect_result {
+                        true -> {
+                            transition policy == |voc|::POLICY_RISCV_LP64D && entry_control.kind == |voc|::ENTRY_CTRL_CALL_RETURN && plan_result.shape.byte_size > 16u32 {
+                                true -> PLAN_OK,
+                                _ -> PLAN_ERR_RISCV_RESULT_LOCATION
+                            }
+                        },
+                        _ -> {
+                            let start_index: u64 = plan_result.locations.start;
+                            let end_index: u64 = plan_result.locations.end;
+                            transition start_index <= end_index && end_index <= loc_pool.length {
+                                true -> {
+                                    let locs: @[|voc|::ValueLocation] = loc_pool[start_index..end_index];
+                                    let uses_float: bool = locs.length > 0u64 && locs[0u64].kind == |voc|::LOC_REGISTER && locs[0u64].register.wire_class == |na|::REG_CLASS_RISCV_F;
+                                    let res_end: u8 = match entry_control.kind == |voc|::ENTRY_CTRL_CALL_RETURN {
+                                        true -> 12u8,
+                                        _ -> 11u8
+                                    };
+                                    walk_rv_result_locs(policy, uses_float, res_end, locs, 0u64, 10u8)
+                                },
+                                _ -> PLAN_ERR_INVALID_LOC_RANGE
+                            }
+                        }
+                    }
+                },
+                _ -> PLAN_OK
+            }
+        }
+
+        machine walk_rv_result_locs(
+            policy: u8,
+            uses_float: bool,
+            res_end: u8,
+            locs: @[|voc|::ValueLocation],
+            loc_index: u64,
+            res_cur: u8
+        ) -> u8
+            requires loc_index <= locs.length && res_end <= 12u8
+            terminates by locs.length - loc_index
+        {
+            transition loc_index < locs.length {
+                true -> {
+                    let loc: |voc|::ValueLocation = locs[loc_index];
+                    let valid: bool = match uses_float {
+                        true ->
+                            policy == |voc|::POLICY_RISCV_LP64D && loc.kind == |voc|::LOC_REGISTER && loc.register.wire_class == |na|::REG_CLASS_RISCV_F
+                                && (loc.byte_size == 4u32 || loc.byte_size == 8u32) && res_cur < res_end && loc.register.index == res_cur,
+                        _ ->
+                            loc.kind == |voc|::LOC_REGISTER && loc.register.wire_class == |na|::REG_CLASS_RISCV_X && loc.byte_size >= 1u32 && loc.byte_size <= 8u32
+                                && res_cur < res_end && loc.register.index == res_cur
+                    };
+                    transition valid && res_cur < res_end {
+                        true -> walk_rv_result_locs(policy, uses_float, res_end, locs, loc_index + 1u64, res_cur + 1u8),
+                        _ -> PLAN_ERR_RISCV_RESULT_LOCATION
+                    }
+                },
+                _ -> PLAN_OK
+            }
+        }
+
+        machine check_rv_clobbers(
+            policy: u8,
+            clobbers: @[|na|::MachineRegister],
+            clobber_index: u64
+        ) -> u8
+            requires clobber_index <=
+            clobbers.length
+            terminates by
+            clobbers.length - clobber_index
+        {
+            transition clobber_index < clobbers.length {
+                true -> {
+                    let reg: |na|::MachineRegister = clobbers[clobber_index];
+                    let valid: bool = match {
+                        reg.wire_class == |na|::REG_CLASS_RISCV_X -> riscv_caller_saved_x(reg.index),
+                        reg.wire_class == |na|::REG_CLASS_RISCV_F -> policy == |voc|::POLICY_RISCV_LP64D && riscv_caller_saved_f(reg.index),
+                        _ -> false
+                    };
+                    transition valid {
+                        true -> check_rv_clobbers(policy, clobbers, clobber_index + 1u64),
+                        _ -> PLAN_ERR_RISCV_CLOBBER
+                    }
+                },
+                _ -> PLAN_OK
+            }
         }
     }
 }

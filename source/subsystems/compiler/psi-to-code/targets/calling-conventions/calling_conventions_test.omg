@@ -809,6 +809,70 @@ public machine test_call_plan_evaluation_all_policies(
         @mutable bufs.scratch_stack[..]
     );
     assert_true(sc_rv_cap_err.error == |cpe|::PLAN_ERR_SYSCALL_CAPACITY);
+
+    // RISC-V ordinary boundary entry plan + state plan identity + validate_riscv_registers fail-closed checks.
+    let rv_ord_p: [|voc|::ValueShape; 1] = [i64_s];
+    let rv_ord: |pl|::BoundaryEntryResult = |pl|::evaluate_ordinary_boundary_entry_plan(
+        |voc|::POLICY_RISCV_LP64D,
+        @rv_ord_p[..],
+        true,
+        i64_s,
+        @mutable bufs.params_out[..],
+        @mutable bufs.locs_out[..],
+        @mutable bufs.clobbers[..],
+        @mutable bufs.scratch_ranges[..],
+        @mutable bufs.scratch_stack[..]
+    );
+    assert_true(rv_ord.error == 0u8 && rv_ord.state.initial_regime.kind == |voc|::REGIME_RISCV64);
+    mutable rv_h1: |pi|::PlanHasher;
+    |pi|::ph_init(@mutable rv_h1);
+    |pi|::ph_state_plan(@mutable rv_h1, rv_ord.state);
+    mutable rv_alt_state: |voc|::StatePlan = rv_ord.state;
+    rv_alt_state.initial_regime.kind = |voc|::REGIME_ALPHA;
+    mutable rv_h2: |pi|::PlanHasher;
+    |pi|::ph_init(@mutable rv_h2);
+    |pi|::ph_state_plan(@mutable rv_h2, rv_alt_state);
+    assert_true(|pi|::ph_finish_compact(@rv_h1) != |pi|::ph_finish_compact(@rv_h2));
+
+    // Reject callee-saved clobber (x8 / s0) and wrong argument register (x11 instead of x10).
+    let rv_bad_clob: [|na|::MachineRegister; 1] = [|na|::reg_riscv_x(8u8)];
+    let rv_clob_err: u8 = |cpe|::validate_call_plan_structure(
+        |voc|::POLICY_RISCV_LP64D,
+        16u16,
+        rv_ord.call.entry_control,
+        @bufs.params_out[0u64..1u64],
+        true,
+        rv_ord.call.result,
+        @bufs.locs_out[0u64..2u64],
+        @rv_bad_clob[..],
+        @rv_ord_p[..],
+        true,
+        i64_s,
+        @mutable bufs.scratch_ranges[..],
+        @mutable bufs.scratch_stack[..]
+    );
+    assert_true(rv_clob_err == |cpe|::PLAN_ERR_RISCV_CLOBBER);
+
+    let rv_bad_locs: [|voc|::ValueLocation; 2] = [
+        |voc|::loc_register(|na|::reg_riscv_x(11u8), 0u32, 8u32),
+        |voc|::loc_register(|na|::reg_riscv_x(10u8), 0u32, 8u32)
+    ];
+    let rv_arg_err: u8 = |cpe|::validate_call_plan_structure(
+        |voc|::POLICY_RISCV_LP64D,
+        16u16,
+        rv_ord.call.entry_control,
+        @bufs.params_out[0u64..1u64],
+        true,
+        rv_ord.call.result,
+        @rv_bad_locs[..],
+        @bufs.clobbers[0u64..36u64],
+        @rv_ord_p[..],
+        true,
+        i64_s,
+        @mutable bufs.scratch_ranges[..],
+        @mutable bufs.scratch_stack[..]
+    );
+    assert_true(rv_arg_err == |cpe|::PLAN_ERR_RISCV_ARGUMENT_LOCATION);
 }
 
 public machine test_boundary_plans_and_generated_entry_evidence(
@@ -1810,6 +1874,25 @@ public machine test_structural_shapes_leaf_classifier(
     let one_f32: [|ss|::ScalarLeaf; 1] = [|ss|::ScalarLeaf { byte_offset: 0u32, byte_size: 4u32, is_float: true }];
     let r_nonhom: |ss|::LeafClassificationResult = |ss|::classify_scalar_leaves(@one_f32[..], pad_f32, |voc|::POLICY_SYSTEM_V_AMD64);
     assert_true(!r_nonhom.ok && r_nonhom.error_code == |ss|::SYSV_ERR_ONE_EIGHTBYTE_NON_HOMOGENEOUS_SSE);
+
+    // 5. RISC-V LP64D: 1-float -> Float, 2-float -> HFA(2), 3-float -> Integer.
+    let r_rv_f1: |ss|::LeafClassificationResult = |ss|::classify_scalar_leaves(@one_float[..], f64_single, |voc|::POLICY_RISCV_LP64D);
+    assert_true(r_rv_f1.ok && r_rv_f1.shape.class_kind == |voc|::VAL_CLASS_FLOAT);
+    let f32_pair: |voc|::ValueShape = |voc|::shape_integer(8u32, 4u16);
+    let two_f32: [|ss|::ScalarLeaf; 2] = [
+        |ss|::ScalarLeaf { byte_offset: 0u32, byte_size: 4u32, is_float: true },
+        |ss|::ScalarLeaf { byte_offset: 4u32, byte_size: 4u32, is_float: true }
+    ];
+    let r_rv_hfa2: |ss|::LeafClassificationResult = |ss|::classify_scalar_leaves(@two_f32[..], f32_pair, |voc|::POLICY_RISCV_LP64D);
+    assert_true(r_rv_hfa2.ok && r_rv_hfa2.shape.class_kind == |voc|::VAL_CLASS_HFA && r_rv_hfa2.shape.aux_a == 2u8);
+    let f32_triple: |voc|::ValueShape = |voc|::shape_integer(12u32, 4u16);
+    let three_f32: [|ss|::ScalarLeaf; 3] = [
+        |ss|::ScalarLeaf { byte_offset: 0u32, byte_size: 4u32, is_float: true },
+        |ss|::ScalarLeaf { byte_offset: 4u32, byte_size: 4u32, is_float: true },
+        |ss|::ScalarLeaf { byte_offset: 8u32, byte_size: 4u32, is_float: true }
+    ];
+    let r_rv_f3: |ss|::LeafClassificationResult = |ss|::classify_scalar_leaves(@three_f32[..], f32_triple, |voc|::POLICY_RISCV_LP64D);
+    assert_true(r_rv_f3.ok && r_rv_f3.shape.class_kind == |voc|::VAL_CLASS_INTEGER);
 }
 
 public machine test_calling_conventions_fail_closed(

@@ -315,6 +315,7 @@ public machine ph_state_plan(
             },
             2u8 -> ph_u8(h, 2u8),
             |voc|::REGIME_ALPHA -> ph_u8(h, 4u8),
+            |voc|::REGIME_RISCV64 -> ph_u8(h, 5u8),
             _ -> ph_u8(h, 3u8)
         }
     }

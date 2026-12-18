@@ -266,7 +266,13 @@ impl LeafClassifier {
         Self {
             referent,
             policy,
-            hfa_possible: true,
+            hfa_possible: matches!(
+                policy,
+                CallingPolicy::Aapcs64
+                    | CallingPolicy::DarwinAapcs64
+                    | CallingPolicy::SystemVAMD64
+                    | CallingPolicy::RiscvLp64d
+            ),
             hfa_member_size: 0,
             hfa_count: 0,
             classes: [None, None],
@@ -346,7 +352,7 @@ impl LeafClassifier {
             && (1..=4).contains(&self.hfa_count)
             && matches!(self.hfa_member_size, 4 | 8)
             && self.referent.byte_size == self.hfa_member_size * u32::from(self.hfa_count)
-            && self.referent.alignment == u16::try_from(self.hfa_member_size).unwrap_or(0)
+            && u32::from(self.referent.alignment) == self.hfa_member_size
         {
             let members = self.hfa_count;
             if self.policy.is_aapcs64()
@@ -722,5 +728,33 @@ mod tests {
         let mut large = LeafClassifier::new(large_shape, CallingPolicy::SystemVAMD64);
         large.push_byte_run(0, 4096).unwrap();
         assert_eq!(large.finish(), Ok(ValueClass::Integer));
+    }
+
+    #[test]
+    fn riscv_lp64d_leaf_classifier_distinguishes_one_two_and_three_float_aggregates() {
+        assert_eq!(
+            classify_scalar_leaves(
+                &[(0, 8, true)],
+                ValueShape::integer(8, 8),
+                CallingPolicy::RiscvLp64d
+            ),
+            Ok(ValueClass::Float)
+        );
+        assert_eq!(
+            classify_scalar_leaves(
+                &[(0, 4, true), (4, 4, true)],
+                ValueShape::integer(8, 4),
+                CallingPolicy::RiscvLp64d
+            ),
+            Ok(ValueClass::HomogeneousFloatAggregate { members: 2 })
+        );
+        assert_eq!(
+            classify_scalar_leaves(
+                &[(0, 4, true), (4, 4, true), (8, 4, true)],
+                ValueShape::integer(12, 4),
+                CallingPolicy::RiscvLp64d
+            ),
+            Ok(ValueClass::Integer)
+        );
     }
 }
