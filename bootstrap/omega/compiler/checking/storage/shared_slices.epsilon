@@ -22,6 +22,45 @@ data OmegaSliceSubrange {
     end: i32;
 }
 
+// A direct loan keeps the identity of the storage behind a projection.
+// Only an indirect place borrows the referent of its root slot.
+data OmegaLoanBacking {
+    case Image;
+    case Slot(input: i32);
+    case Frame;
+    case Computed;
+}
+
+machine OmegaScalarCompiler::direct_loan_backing(@mutable self, expression: i32) -> OmegaLoanBacking {
+    transition self.value_kinds[expression] {
+        OmegaCheckedValueKind::QuotedBytes -> OmegaLoanBacking::Image
+        OmegaCheckedValueKind::ForwardedReference -> OmegaLoanBacking::Slot(self.value_payloads[expression])
+        OmegaCheckedValueKind::Borrow -> place_origin(self.value_payloads[expression])
+        OmegaCheckedValueKind::SliceRange -> slice_range(self.slice_ranges[expression])
+        OmegaCheckedValueKind::SliceSubrange -> subrange(self.slice_subranges[expression].backing)
+        _ -> OmegaLoanBacking::Computed
+    }
+    machine slice_range(row: OmegaSliceRange) {
+        transition row.constant_image >= 0 {
+            true -> OmegaLoanBacking::Image
+            _ -> place_origin(row.collection)
+        }
+    }
+    machine subrange(backing: OmegaSliceBacking) {
+        transition backing {
+            OmegaSliceBacking::Array{place, extent} -> place_origin(place)
+            OmegaSliceBacking::Descriptor{slot} -> OmegaLoanBacking::Slot(slot)
+            OmegaSliceBacking::Constant{image, extent} -> OmegaLoanBacking::Image
+        }
+    }
+    machine place_origin(base: i32) {
+        transition self.place_indirect[base] {
+            1 -> OmegaLoanBacking::Slot(self.place_roots[base])
+            _ -> OmegaLoanBacking::Frame
+        }
+    }
+}
+
 // Each shared slice carries a pointer and element count. Its type retains the
 // checked element identity across every call and transfer.
 machine omega_shared_slice(element: i32) -> i32 {

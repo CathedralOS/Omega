@@ -19,32 +19,30 @@ machine OmegaScalarCompiler::clear_terminal_loan_uses(@mutable self, state: i32)
     }
 }
 
-machine OmegaScalarCompiler::note_terminal_loan_source(@mutable self, state: i32, value: i32) {
-    transition self.value_kinds[value] {
-        OmegaCheckedValueKind::ForwardedReference -> origin(self.value_payloads[value])
-        OmegaCheckedValueKind::QuotedBytes -> {}
-        OmegaCheckedValueKind::SliceRange -> slice_range(self.slice_ranges[value].constant_image)
-        OmegaCheckedValueKind::SliceSubrange -> subrange(self.slice_subranges[value].backing)
+// Return whether the transfer must keep this frame. An owned parameter
+// lives in the frame even when its slot is in the current parameter range.
+machine OmegaScalarCompiler::note_terminal_loan_source(@mutable self, state: i32, backing: OmegaLoanBacking) -> i32 {
+    transition backing {
+        OmegaLoanBacking::Image -> 0
+        OmegaLoanBacking::Slot{input} -> origin(input)
         _ -> unknown()
-    }
-    machine slice_range(image: i32) {
-        transition image >= 0 { true -> {} _ -> unknown() }
-    }
-    machine subrange(backing: OmegaSliceBacking) {
-        transition backing {
-            OmegaSliceBacking::Constant{image, extent} -> {}
-            _ -> unknown()
-        }
     }
     machine origin(slot: i32) {
         transition (slot >= self.state_first_parameter(state)) &&
             (slot < self.state_first_parameter(state) + self.state_parameter_count(state)) {
-            true -> record(slot)
+            true -> reference(slot)
             _ -> unknown()
         }
     }
-    machine record(slot: i32) { self.terminal_loans.forwarded[slot] = 1; }
-    machine unknown() { self.terminal_loans.unknown[state] = 1; }
+    machine reference(slot: i32) {
+        transition self.parameter_types[slot] / 100000 {
+            4 -> record(slot)
+            5 -> record(slot)
+            _ -> unknown()
+        }
+    }
+    machine record(slot: i32) { self.terminal_loans.forwarded[slot] = 1; return 0; }
+    machine unknown() { self.terminal_loans.unknown[state] = 1; return 1; }
 }
 
 // States of one machine have disjoint homes in a shared activation. A loan

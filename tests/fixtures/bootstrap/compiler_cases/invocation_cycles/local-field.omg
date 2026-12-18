@@ -1,0 +1,16 @@
+data Cell { number: u8; }
+
+machine visit(cell: @Cell, value: @u8, done: bool) -> u8 terminates? {
+    let local: u8 = cell.number;
+    transition done {
+        true -> $value,
+        _ -> visit(cell, @local, true)
+    }
+}
+
+machine main() -> u8 {
+    mutable cell: Cell;
+    cell.number = 42;
+    let initial: u8 = 7;
+    visit(@cell, @initial, false)
+}

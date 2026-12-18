@@ -89,7 +89,7 @@ machine Main::main(@mutable self) {
         // ordinary forwarding holds later borrow.
         self.refusal("data Cell [copy] {value:u8;} machine change(cell:@mutable Cell)->u8{cell.value=1;1} machine take(cell:@mutable Cell,value:u8)->u8 {value} machine forward(cell:@mutable Cell)->u8 {take(cell,change(cell))} machine main()->u8{0}",1,54);
         // local backing in tail transfer.
-        self.refusal("data Cell [copy] {value:u8;} machine main()->u8 {let seed:Cell;transition{_->again(@seed,42,false)} machine again(view:@Cell,n:u8,done:bool)->u8 {let temp:Cell=Cell{value:n};transition done {true->view.value _->again(@temp,44,true)}}",2,55);
+        self.refusal("data Cell [copy] {value:u8;} machine main()->u8 {let seed:Cell;transition{_->again(@seed,42,false)} machine again(view:@Cell,n:u8,done:bool)->u8 {let temp:Cell=Cell{value:n};transition done {true->view.value _->again(@temp,44,true)}}}",2,55);
         // Unsupported indexed carriers remain coverage failures; known mismatches reject.
         // word-right.
         self.refusal("data Words{values:[u32;1];} machine f(value:u32 in Trapping)->u32 in Trapping{let w:Words;value+w.values[0]} machine main()->u8{0}",2,56);
