@@ -3,7 +3,7 @@
 // movement/placement records, and external/public signature records.
 // Mirrors `source-rust/subsystems/package-manager/review/evidence/src/record/{baseline/getters.rs,calling/*,package/{package.rs,boundary_policy.rs,callable_policy/getters.rs,providers.rs,provider_policy/{methods.rs,plans.rs},terminal_permissions/generics.rs},public_policy/{declarations.rs,getters.rs,public_policy.rs,validation/signatures.rs},representation/{mod.rs,movement.rs,policy.rs,target.rs},signatures/*}` 1:1.
 
-use encoding/encode_callable_and_calling.omg as enc;
+use encoding/callables/encode_callable_and_calling.omg as enc;
 
 // Boundary value classes (`record/representation/movement.rs`).
 public const VALUE_CLASS_BORROWED_SCALAR_REF: u8 = 0u8;

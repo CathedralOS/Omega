@@ -2,7 +2,7 @@
 // grammar validator.
 // Mirrors `source-rust/subsystems/package-manager/review/evidence/src/encoding/encode/{encoder/text.rs,membership/membership.rs}` 1:1.
 
-use encoding/framing_and_operator_policy.omg as fop;
+use encoding/policy/framing_and_operator_policy.omg as fop;
 
 // Text writer modes and status codes.
 public const TW_MODE_WRITE: u8 = 0u8;

@@ -3,16 +3,16 @@
 
 use {compiler_foundation}/semantic-records/source/source_selections.omg as ssel;
 use {compiler_foundation}/source-provenance/source_provenance.omg as sp;
-use encoding/policy_rows.omg as pr;
+use encoding/policy/policy_rows.omg as pr;
 use validation/permission_acceptance.omg as pa;
 use validation/baseline_validation.omg as bv;
 use validation/provider_and_boundary_validation.omg as pbv;
-use encoding/calling_and_representation.omg as cr;
+use encoding/callables/calling_and_representation.omg as cr;
 use validation/public_and_callable_validation.omg as pcv;
-use encoding/framing_and_operator_policy.omg as fop;
-use encoding/text_encoder_and_membership.omg as tem;
+use encoding/policy/framing_and_operator_policy.omg as fop;
+use encoding/policy/text_encoder_and_membership.omg as tem;
 use recovery/recovery_reader_and_intrinsics.omg as rri;
-use evidence_entrypoints.omg as ee;
+use evidence.omg as ee;
 
 public data ReviewEvidenceTestBufs {
     accepted: [|pa|::AcceptedPermissionRow; 8];

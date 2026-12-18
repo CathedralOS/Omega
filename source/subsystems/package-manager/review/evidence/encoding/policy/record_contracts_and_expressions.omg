@@ -2,8 +2,8 @@
 // callable contract records, and structural/contract/proposition validation.
 // Mirrors `source-rust/subsystems/package-manager/review/evidence/src/record/{accessors.rs,authority_expressions.rs,contracts/*,package/callable_policy/validation/{structural.rs,signature_contracts.rs,signature_expressions.rs,signature_parameters.rs}}` 1:1.
 
-use encoding/encode_callable_and_calling.omg as enc;
-use encoding/encode_public_providers_and_values.omg as epv;
+use encoding/callables/encode_callable_and_calling.omg as enc;
+use encoding/callables/encode_public_providers_and_values.omg as epv;
 
 // Validation status codes.
 public const STRUCT_VALID_OK: u8 = 0u8;

@@ -4,8 +4,8 @@
 // Mirrors `source-rust/subsystems/package-manager/review/evidence/src/encoding/recovery/policy/components/*` 1:1.
 
 use recovery/recovery_reader_and_intrinsics.omg as reader;
-use encoding/encode_callable_and_calling.omg as enc;
-use encoding/encode_public_providers_and_values.omg as epv;
+use encoding/callables/encode_callable_and_calling.omg as enc;
+use encoding/callables/encode_public_providers_and_values.omg as epv;
 use recovery/recovery_calling_and_clauses.omg as rcc;
 
 // Component envelope identifiers matching `encoding/mod.rs`.

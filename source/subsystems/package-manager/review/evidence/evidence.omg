@@ -1,3 +1,13 @@
+// Entry point for package-manager review evidence (`review_evidence`).
+//
+// Directory map:
+// - `encoding/callables/`: callable, calling, provider, and representation encoders.
+// - `encoding/policy/`: policy rows, framing/operator policy, text/membership, and
+//   record contracts/signatures encoders (alongside child encoding subpackages).
+// - `recovery/`: calling/clause and policy-component recovery.
+// - `validation/`: baseline and permission-acceptance validation.
+// - `evidence.omg`: unified package entrypoints wiring direct modules and child subpackages.
+//
 // Parent facade wiring all 18 `package-manager/review/evidence` child subpackages
 // (4 direct + 14 nested `encoding/*`, `recovery/*`, `validation/*`) and all 15
 // direct modules (`encoding/*` (8), `recovery/*` (3), `validation/*` (4)) into
@@ -21,14 +31,14 @@ use {review_evidence_public_and_signature_checks}/public_and_signature_checks.om
 use {review_evidence_representation_and_terminal_checks}/representation_and_terminal_checks.omg as val_rep;
 use {shapes_and_policy_validation}/policy_validation_helpers.omg as val_shape;
 use {signature_and_declaration_validation}/signature_telescope.omg as val_sig;
-use encoding/calling_and_representation.omg as dir_car;
-use encoding/encode_callable_and_calling.omg as dir_ecc;
-use encoding/encode_public_providers_and_values.omg as dir_epv;
-use encoding/framing_and_operator_policy.omg as dir_fop;
-use encoding/policy_rows.omg as dir_pr;
-use encoding/record_contracts_and_expressions.omg as dir_rce;
-use encoding/record_policy_records_and_signatures.omg as dir_rps;
-use encoding/text_encoder_and_membership.omg as dir_tem;
+use encoding/callables/calling_and_representation.omg as dir_car;
+use encoding/callables/encode_callable_and_calling.omg as dir_ecc;
+use encoding/callables/encode_public_providers_and_values.omg as dir_epv;
+use encoding/policy/framing_and_operator_policy.omg as dir_fop;
+use encoding/policy/policy_rows.omg as dir_pr;
+use encoding/policy/record_contracts_and_expressions.omg as dir_rce;
+use encoding/policy/record_policy_records_and_signatures.omg as dir_rps;
+use encoding/policy/text_encoder_and_membership.omg as dir_tem;
 use recovery/recovery_calling_and_clauses.omg as dir_rcc;
 use recovery/recovery_policy_components.omg as dir_rpc;
 use recovery/recovery_reader_and_intrinsics.omg as dir_rri;

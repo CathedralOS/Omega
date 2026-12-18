@@ -4,7 +4,7 @@
 // and boundary/carry policies).
 // Mirrors `source-rust/subsystems/package-manager/review/evidence/src/encoding/encode/{public_api/*,selected_providers/*,values/*}` 1:1.
 
-use encoding/encode_callable_and_calling.omg as enc;
+use encoding/callables/encode_callable_and_calling.omg as enc;
 
 // --- Public API type parameter and machine contract tags (`public_api/signatures.rs`) ---
 
