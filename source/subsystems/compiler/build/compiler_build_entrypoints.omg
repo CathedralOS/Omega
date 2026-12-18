@@ -8,7 +8,7 @@ use {build_host_native_bindings}/native_bindings_entrypoints.omg as host_native;
 use {build_host_native_bindings}/snapshot_reader.omg as host_snap;
 use {build_host_requests}/host_requests_entrypoints.omg as host_req;
 use {build_host_requests}/activation_handles.omg as host_handles;
-use {build_evaluation_host_results}/host_results_entrypoints.omg as host_res;
+use {build_evaluation_host_results}/results.omg as host_res;
 use {compiler_project_build_driver}/driver.omg as pb_drv;
 use {compiler_project_build_driver}/driver_entrypoints.omg as pb_ep;
 
