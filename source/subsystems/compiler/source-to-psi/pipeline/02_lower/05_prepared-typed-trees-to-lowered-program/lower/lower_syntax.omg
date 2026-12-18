@@ -4664,7 +4664,9 @@ machine enqueue_nested_lower(
     {
         transition offset < count && |lpir|::is_ok(program) {
             true -> {
-                let mslot: u32 = (base + offset) as u32;
+                // The body walk pops the last sibling first. Push in reverse
+                // so each subtree receives its IDs in declaration order.
+                let mslot: u32 = (base + (count - offset - 1u64)) as u32;
                 let state_sym: u32 = |rside|::find_child_by_decl_and_kind(resolved, parent_sym, mslot, |rside|::KIND_STATE);
                 let found_sym: u32 = match state_sym != |rside|::SYMBOL_NONE {
                     true -> state_sym,

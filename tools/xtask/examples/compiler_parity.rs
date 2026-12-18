@@ -1271,6 +1271,18 @@ public machine start() crashes? Trap {
             "use helper.omg; machine compute(x: u64) -> u64 { |helper|::one(|helper|::one(x)) }\n";
         // An entry without imports must also retain its logical filename.
         let standalone = "machine compute(x: u64) -> u64 { x }\n";
+        // The declaration order differs from both the call order and
+        // the order in which a stack would pop the siblings.
+        let siblings = r#"machine compute(x: u64) -> u64 {
+    outer(second(x))
+    machine outer(v: u64) -> u64 {
+        first(v)
+        machine first(n: u64) -> u64 { n }
+    }
+    machine second(y: u64) -> u64 { y }
+    machine third(z: u64) -> u64 { z }
+}
+"#;
         let caller_last =
             "machine one(x: u64) -> u64 { x } machine compute(x: u64) -> u64 { one(x) }\n";
         let cases = [
@@ -1281,6 +1293,7 @@ public machine start() crashes? Trap {
             ("nested", nested, Some(0o644), false),
             ("standalone", standalone, None, false),
             ("caller-last", caller_last, None, false),
+            ("siblings", siblings, None, false),
         ];
         for (case, source, helper_mode, unrelated) in cases {
             let dir = root.join(format!("identity-{case}/source"));
