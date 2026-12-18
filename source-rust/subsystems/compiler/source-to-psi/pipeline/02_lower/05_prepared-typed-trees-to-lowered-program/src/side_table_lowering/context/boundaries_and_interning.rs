@@ -758,6 +758,15 @@ impl<'a> SideTableContext<'a> {
                 return existing_id;
             }
         }
+        let identity = if is_plain_u8 {
+            format!("view#bytes#{access:?}")
+        } else {
+            format!(
+                "view#{access:?}#{}{}",
+                element.get(),
+                self.qualification_identity_suffix(qualification),
+            )
+        };
         let record_id = self.records.push(RecordType {
             multiplicity: match access {
                 StructuralAccess::SharedBorrow => StructuralMultiplicity::Unrestricted,
@@ -766,7 +775,7 @@ impl<'a> SideTableContext<'a> {
                 | StructuralAccess::Owned => StructuralMultiplicity::Affine,
             },
             cleanup: None,
-            identity: format!("view#{access:?}#{}", element.get()),
+            identity,
             shape: target_shape,
             requires: Vec::new(),
             authored_layout: None,
@@ -802,10 +811,15 @@ impl<'a> SideTableContext<'a> {
                 return existing_id;
             }
         }
+        let identity = format!(
+            "[#{}{}; {length}]",
+            element.get(),
+            self.qualification_identity_suffix(qualification),
+        );
         let record_id = self.records.push(RecordType {
             multiplicity,
             cleanup: None,
-            identity: format!("[#{}; {length}]", element.get()),
+            identity,
             shape: StorageShape::FixedArray {
                 element,
                 qualification,

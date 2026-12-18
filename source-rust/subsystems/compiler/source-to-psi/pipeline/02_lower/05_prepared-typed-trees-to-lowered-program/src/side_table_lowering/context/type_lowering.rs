@@ -1231,20 +1231,25 @@ impl<'a> SideTableContext<'a> {
                     );
                     return Ok(Some(ValueType::record(record_id)));
                 }
+                let multiplicity = self.element_multiplicity(element_record_id);
                 let shape = StorageShape::ElementView {
                     element: element_record_id,
                     qualification,
                     access: None,
                 };
                 for (existing_id, rec) in self.records.iter() {
-                    if rec.shape == shape {
+                    if rec.shape == shape && rec.multiplicity == multiplicity {
                         return Ok(Some(ValueType::record(existing_id)));
                     }
                 }
                 let record_id = self.records.push(RecordType {
-                    multiplicity: self.element_multiplicity(element_record_id),
+                    multiplicity,
                     cleanup: None,
-                    identity: format!("slice#elem#{}", element_record_id.get()),
+                    identity: format!(
+                        "slice#elem#{}{}#None#{multiplicity:?}",
+                        element_record_id.get(),
+                        self.qualification_identity_suffix(qualification),
+                    ),
                     shape,
                     requires: Vec::new(),
                     authored_layout: None,
@@ -2115,10 +2120,33 @@ impl<'a> SideTableContext<'a> {
                         byte_predicates: ByteSequencePredicateSet::EMPTY,
                     });
                 }
+                if !spec_type_args.is_empty() {
+                    for (existing_id, rec) in self.records.iter() {
+                        if rec.identity.starts_with("tuple#")
+                            && rec.multiplicity == StructuralMultiplicity::Affine
+                            && rec.requires.is_empty()
+                            && rec.authored_layout.is_none()
+                            && rec.erased.is_empty()
+                            && let StorageShape::Record(existing_fields) = &rec.shape
+                            && existing_fields.len() == fields.len()
+                            && existing_fields
+                                .iter()
+                                .zip(&fields)
+                                .all(|(existing, field)| existing.value_type == field.value_type)
+                        {
+                            return Ok(Some(ValueType::record(existing_id)));
+                        }
+                    }
+                }
+                let identity = if spec_type_args.is_empty() {
+                    format!("tuple#{}", type_id.raw())
+                } else {
+                    format!("tuple#{}#{}", type_id.raw(), self.records.len() + 1)
+                };
                 let record_id = self.records.push(RecordType {
                     multiplicity: StructuralMultiplicity::Affine,
                     cleanup: None,
-                    identity: format!("tuple#{}", type_id.raw()),
+                    identity,
                     shape: StorageShape::Record(fields),
                     requires: Vec::new(),
                     authored_layout: None,
@@ -2552,17 +2580,34 @@ impl<'a> SideTableContext<'a> {
             }
             _ => StructuralMultiplicity::Unrestricted,
         };
-        if !spec_type_args.is_empty() {
-            for (existing_id, rec) in self.records.iter() {
-                if rec.shape == shape && rec.multiplicity == multiplicity {
-                    return Ok(Some(ValueType::record(existing_id)));
-                }
+        let existing_id = self.records.iter().find_map(|(existing_id, rec)| {
+            (rec.shape == shape && rec.multiplicity == multiplicity).then_some(existing_id)
+        });
+        if let Some(existing_id) = existing_id {
+            if spec_type_args.is_empty() {
+                self.bind_type_record(cache_type_id, existing_id);
             }
+            return Ok(Some(ValueType::record(existing_id)));
         }
+        let identity = match &shape {
+            StorageShape::ByteSequence(ByteSequenceCarrier::BorrowedView { access }) => {
+                format!("slice#bytes#{access:?}#{multiplicity:?}")
+            }
+            StorageShape::ElementView {
+                element,
+                qualification,
+                access,
+            } => format!(
+                "slice#elem#{}{}#{access:?}#{multiplicity:?}",
+                element.get(),
+                self.qualification_identity_suffix(*qualification),
+            ),
+            _ => format!("slice#{}#{}", cache_type_id.raw(), self.records.len() + 1),
+        };
         let record_id = self.records.push(RecordType {
             multiplicity,
             cleanup: None,
-            identity: format!("slice#{}", cache_type_id.raw()),
+            identity,
             shape,
             requires: Vec::new(),
             authored_layout: None,

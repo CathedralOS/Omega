@@ -8348,3 +8348,60 @@ reaches PositionHost {
 
     let _ = std::fs::remove_dir_all(&temp_dir);
 }
+
+#[test]
+fn generic_slice_specializations_emit_unique_structural_type_identities() {
+    let artifact = publish_additive_portable(
+        r#"
+machine slice_len<T>(xs: @[T]) -> u64 {
+    xs.length
+}
+
+machine main() -> u64 {
+    let a: [u32; 2] = [1, 2];
+    let b: [u64; 3] = [1, 2, 3];
+    let s1: u64 = slice_len(@a[..]);
+    let s2: u64 = slice_len(@b[..]);
+    match s1 == s2 {
+        true -> 1,
+        false -> 0
+    }
+}
+"#,
+        false,
+    )
+    .expect("generic slice specialized for distinct element types must publish");
+    assert_sealed_psi_artifact(&artifact);
+}
+
+#[test]
+fn generic_structural_domain_specializations_emit_unique_domain_identities() {
+    let artifact = publish_additive_portable(
+        r#"
+data Holder<T> [copy] {
+    value: T;
+    count: u64;
+}
+
+domain<T> Holder<T>::NonEmpty<T> requires self.count > 0;
+
+machine check_holder<T>(holder: Holder<T> in Holder::NonEmpty<T>) -> u64 {
+    holder.count
+}
+
+machine main() -> u64 {
+    let a: Holder<u32> = Holder { value: 1u32, count: 2u64 };
+    let b: Holder<u64> = Holder { value: 3u64, count: 4u64 };
+    let c1: u64 = check_holder(a as + Holder::NonEmpty<u32>);
+    let c2: u64 = check_holder(b as + Holder::NonEmpty<u64>);
+    match c1 == c2 {
+        true -> 1,
+        false -> 0
+    }
+}
+"#,
+        false,
+    )
+    .expect("generic structural domain specialized for distinct carriers must publish");
+    assert_sealed_psi_artifact(&artifact);
+}
