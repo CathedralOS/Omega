@@ -214,37 +214,67 @@ public machine admitted_exclusion_equal(
         && left.source_id == right.source_id && left.span_start == right.span_start && left.span_end == right.span_end
 }
 
-machine contains_admitted_exclusion(
-    result_set: @BehaviorExclusionSet,
+machine contains_admitted_exclusion_in_slice(
+    entries: @[AdmittedBehaviorExclusion],
+    count: u64,
     target_entry: AdmittedBehaviorExclusion
 ) -> bool
     reaches none
 {
-    let bounded_count: u64 = match result_set.count <= MAX_ADMITTED_EXCLUSIONS {
-        true -> result_set.count,
-        false -> MAX_ADMITTED_EXCLUSIONS
+    let bounded_count: u64 = match count <= entries.length {
+        true -> count,
+        false -> entries.length
     };
-    scan(result_set, target_entry, 0u64, bounded_count)
+    scan(entries, target_entry, 0u64, bounded_count)
 
     machine scan(
-        result_set: @BehaviorExclusionSet,
+        entries: @[AdmittedBehaviorExclusion],
         target_entry: AdmittedBehaviorExclusion,
         entry_index: u64,
         bounded_count: u64
     ) -> bool
         reaches none
-        requires bounded_count <= MAX_ADMITTED_EXCLUSIONS
+        requires bounded_count <= entries.length
         requires entry_index <= bounded_count
         terminates by bounded_count - entry_index
     {
         match entry_index == bounded_count {
             true -> false,
             false ->
-                match admitted_exclusion_equal(result_set.entries[entry_index], target_entry) {
+                match admitted_exclusion_equal(entries[entry_index], target_entry) {
                     true -> true,
-                    false -> scan(result_set, target_entry, entry_index + 1u64, bounded_count)
+                    false -> scan(entries, target_entry, entry_index + 1u64, bounded_count)
                 }
         }
+    }
+}
+
+public data BehaviorExclusionOutcome [copy] {
+    status: u8;
+    count: u64;
+}
+
+public machine append_unique_exclusion_into(
+    entries: @mutable [AdmittedBehaviorExclusion],
+    current_count: u64,
+    entry: AdmittedBehaviorExclusion
+) -> BehaviorExclusionOutcome
+    reaches none
+{
+    let bounded_count: u64 = match current_count <= entries.length {
+        true -> current_count,
+        false -> entries.length
+    };
+    match contains_admitted_exclusion_in_slice(@entries[..], bounded_count, entry) {
+        true -> BehaviorExclusionOutcome { status: ADMISSION_OK, count: bounded_count },
+        false ->
+            match bounded_count < entries.length {
+                false -> BehaviorExclusionOutcome { status: ADMISSION_CAPACITY_EXCEEDED, count: bounded_count },
+                true -> {
+                    entries[bounded_count] = entry;
+                    BehaviorExclusionOutcome { status: ADMISSION_OK, count: bounded_count + 1u64 }
+                }
+            }
     }
 }
 
@@ -254,32 +284,23 @@ public machine append_unique_exclusion(
 ) -> u8
     reaches none
 {
-    match contains_admitted_exclusion(result_set, entry) {
-        true -> ADMISSION_OK,
-        false ->
-            match result_set.count < MAX_ADMITTED_EXCLUSIONS {
-                false -> ADMISSION_CAPACITY_EXCEEDED,
-                true -> {
-                    let write_index: u64 = result_set.count;
-                    result_set.entries[write_index] = entry;
-                    result_set.count = write_index + 1u64;
-                    ADMISSION_OK
-                }
-            }
-    }
+    let outcome: BehaviorExclusionOutcome = append_unique_exclusion_into(@mutable result_set.entries[..], result_set.count, entry);
+    result_set.count = outcome.count;
+    outcome.status
 }
 
-public machine admit_service_exclusions(
+public machine admit_service_exclusions_into(
     declared_candidates: @[ServiceExclusionCandidate],
     executed_events: @[ExecutedServiceExclusionEvent],
-    result_set: @mutable BehaviorExclusionSet
-) -> u8
+    out_entries: @mutable [AdmittedBehaviorExclusion],
+    initial_count: u64
+) -> BehaviorExclusionOutcome
     reaches none
 {
     let validation_status: u8 = validate_all_candidates(declared_candidates, 0u64);
     match validation_status != ADMISSION_OK {
-        true -> validation_status,
-        false -> walk_events(declared_candidates, executed_events, 0u64, result_set)
+        true -> BehaviorExclusionOutcome { status: validation_status, count: initial_count },
+        false -> walk_events(declared_candidates, executed_events, 0u64, out_entries, initial_count)
     }
 
     machine validate_all_candidates(
@@ -306,27 +327,28 @@ public machine admit_service_exclusions(
         declared_candidates: @[ServiceExclusionCandidate],
         executed_events: @[ExecutedServiceExclusionEvent],
         event_index: u64,
-        result_set: @mutable BehaviorExclusionSet
-    ) -> u8
+        entries: @mutable [AdmittedBehaviorExclusion],
+        count: u64
+    ) -> BehaviorExclusionOutcome
         reaches none
         requires event_index <= executed_events.length
         terminates by executed_events.length - event_index
     {
         match event_index == executed_events.length {
-            true -> ADMISSION_OK,
+            true -> BehaviorExclusionOutcome { status: ADMISSION_OK, count: count },
             false -> {
                 let event: ExecutedServiceExclusionEvent = executed_events[event_index];
                 match event.has_target_argument || event.has_composition_argument {
-                    true -> ADMISSION_OPERAND_INVALID,
+                    true -> BehaviorExclusionOutcome { status: ADMISSION_OPERAND_INVALID, count: count },
                     false ->
                         match !event.has_valid_activation {
-                            true -> ADMISSION_ACTIVATION_MISSING,
+                            true -> BehaviorExclusionOutcome { status: ADMISSION_ACTIVATION_MISSING, count: count },
                             false ->
                                 match !event.has_valid_author {
-                                    true -> ADMISSION_AUTHOR_INVALID,
+                                    true -> BehaviorExclusionOutcome { status: ADMISSION_AUTHOR_INVALID, count: count },
                                     false ->
                                         match !event.has_matching_occurrence || event.resolved_candidate_index >= declared_candidates.length {
-                                            true -> ADMISSION_OCCURRENCE_MISSING,
+                                            true -> BehaviorExclusionOutcome { status: ADMISSION_OCCURRENCE_MISSING, count: count },
                                             false -> {
                                                 let candidate: ServiceExclusionCandidate = declared_candidates[event.resolved_candidate_index];
                                                 let entry: AdmittedBehaviorExclusion = AdmittedBehaviorExclusion {
@@ -338,10 +360,11 @@ public machine admit_service_exclusions(
                                                     span_start: event.span_start,
                                                     span_end: event.span_end
                                                 };
-                                                let append_status: u8 = append_unique_exclusion(result_set, entry);
-                                                match append_status != ADMISSION_OK {
-                                                    true -> append_status,
-                                                    false -> walk_events(declared_candidates, executed_events, event_index + 1u64, result_set)
+                                                let append_outcome: BehaviorExclusionOutcome = append_unique_exclusion_into(entries, count, entry);
+                                                match append_outcome.status != ADMISSION_OK {
+                                                    true -> append_outcome,
+                                                    false ->
+                                                        walk_events(declared_candidates, executed_events, event_index + 1u64, entries, append_outcome.count)
                                                 }
                                             }
                                         }
@@ -353,20 +376,38 @@ public machine admit_service_exclusions(
     }
 }
 
-public machine admit_enum_exclusions(
-    has_valid_build_activation: bool,
-    sorted_occurrences: @[EnumExclusionOccurrenceKey],
-    executed_enum_events: @[ExecutedEnumExclusionEvent],
+public machine admit_service_exclusions(
+    declared_candidates: @[ServiceExclusionCandidate],
+    executed_events: @[ExecutedServiceExclusionEvent],
     result_set: @mutable BehaviorExclusionSet
 ) -> u8
     reaches none
 {
+    let outcome: BehaviorExclusionOutcome = admit_service_exclusions_into(
+        declared_candidates,
+        executed_events,
+        @mutable result_set.entries[..],
+        result_set.count
+    );
+    result_set.count = outcome.count;
+    outcome.status
+}
+
+public machine admit_enum_exclusions_into(
+    has_valid_build_activation: bool,
+    sorted_occurrences: @[EnumExclusionOccurrenceKey],
+    executed_enum_events: @[ExecutedEnumExclusionEvent],
+    out_entries: @mutable [AdmittedBehaviorExclusion],
+    initial_count: u64
+) -> BehaviorExclusionOutcome
+    reaches none
+{
     match executed_enum_events.length == 0u64 {
-        true -> ADMISSION_OK,
+        true -> BehaviorExclusionOutcome { status: ADMISSION_OK, count: initial_count },
         false ->
             match !has_valid_build_activation {
-                true -> ADMISSION_ACTIVATION_MISSING,
-                false -> walk_enum_events(sorted_occurrences, executed_enum_events, 0u64, result_set)
+                true -> BehaviorExclusionOutcome { status: ADMISSION_ACTIVATION_MISSING, count: initial_count },
+                false -> walk_enum_events(sorted_occurrences, executed_enum_events, 0u64, out_entries, initial_count)
             }
     }
 
@@ -374,18 +415,19 @@ public machine admit_enum_exclusions(
         sorted_occurrences: @[EnumExclusionOccurrenceKey],
         executed_enum_events: @[ExecutedEnumExclusionEvent],
         event_index: u64,
-        result_set: @mutable BehaviorExclusionSet
-    ) -> u8
+        entries: @mutable [AdmittedBehaviorExclusion],
+        count: u64
+    ) -> BehaviorExclusionOutcome
         reaches none
         requires event_index <= executed_enum_events.length
         terminates by executed_enum_events.length - event_index
     {
         match event_index == executed_enum_events.length {
-            true -> ADMISSION_OK,
+            true -> BehaviorExclusionOutcome { status: ADMISSION_OK, count: count },
             false -> {
                 let event: ExecutedEnumExclusionEvent = executed_enum_events[event_index];
                 match !event.has_valid_author {
-                    true -> ADMISSION_AUTHOR_INVALID,
+                    true -> BehaviorExclusionOutcome { status: ADMISSION_AUTHOR_INVALID, count: count },
                     false -> {
                         let occurrence_key: EnumExclusionOccurrenceKey = EnumExclusionOccurrenceKey {
                             author_symbol_id: event.author_symbol_id,
@@ -395,11 +437,11 @@ public machine admit_enum_exclusions(
                             vocabulary_tag: event.vocabulary_tag
                         };
                         match !event.author_in_build_scope || !has_enum_exclusion_occurrence(sorted_occurrences, occurrence_key) {
-                            true -> ADMISSION_OCCURRENCE_MISSING,
+                            true -> BehaviorExclusionOutcome { status: ADMISSION_OCCURRENCE_MISSING, count: count },
                             false -> {
                                 let case_status: u8 = validate_evaluated_case(event);
                                 match case_status != ADMISSION_OK {
-                                    true -> case_status,
+                                    true -> BehaviorExclusionOutcome { status: case_status, count: count },
                                     false -> {
                                         let exclusion_kind: u8 = match event.vocabulary_tag {
                                             0u8 -> EXCLUSION_KIND_CRASH_CAUSE,
@@ -414,10 +456,11 @@ public machine admit_enum_exclusions(
                                             span_start: event.span_start,
                                             span_end: event.span_end
                                         };
-                                        let append_status: u8 = append_unique_exclusion(result_set, entry);
-                                        match append_status != ADMISSION_OK {
-                                            true -> append_status,
-                                            false -> walk_enum_events(sorted_occurrences, executed_enum_events, event_index + 1u64, result_set)
+                                        let append_outcome: BehaviorExclusionOutcome = append_unique_exclusion_into(entries, count, entry);
+                                        match append_outcome.status != ADMISSION_OK {
+                                            true -> append_outcome,
+                                            false ->
+                                                walk_enum_events(sorted_occurrences, executed_enum_events, event_index + 1u64, entries, append_outcome.count)
                                         }
                                     }
                                 }
@@ -428,4 +471,23 @@ public machine admit_enum_exclusions(
             }
         }
     }
+}
+
+public machine admit_enum_exclusions(
+    has_valid_build_activation: bool,
+    sorted_occurrences: @[EnumExclusionOccurrenceKey],
+    executed_enum_events: @[ExecutedEnumExclusionEvent],
+    result_set: @mutable BehaviorExclusionSet
+) -> u8
+    reaches none
+{
+    let outcome: BehaviorExclusionOutcome = admit_enum_exclusions_into(
+        has_valid_build_activation,
+        sorted_occurrences,
+        executed_enum_events,
+        @mutable result_set.entries[..],
+        result_set.count
+    );
+    result_set.count = outcome.count;
+    outcome.status
 }
