@@ -1660,35 +1660,32 @@ machine origin_pairs_is_sorted(
 machine sift_down_origin_pairs(
     pairs: @mutable [OriginInstructionPair],
     start: u64,
-    end: u64,
-    remaining: u64
+    end: u64
 )
     requires end <= pairs.length && start < end
-    terminates by remaining
+    terminates by end - start
 {
-    transition remaining > 0u64 && start < 4611686018427387904u64 {
+    let tail_count: u64 = end - start;
+    transition tail_count > start + 1u64 {
         true -> {
-            let left: u64 = start + start + 1u64;
-            transition left < end {
+            let rem_after_left: u64 = tail_count - (start + 1u64);
+            let left: u64 = end - rem_after_left;
+            let best_child: u64 = match rem_after_left > 1u64 {
                 true -> {
-                    let right: u64 = left + 1u64;
-                    let best_child: u64 = match right < end {
-                        true ->
-                            match origin_pair_lt(pairs[left], pairs[right]) {
-                                true -> right,
-                                _ -> left
-                            },
+                    let right: u64 = end - (rem_after_left - 1u64);
+                    match origin_pair_lt(pairs[left], pairs[right]) {
+                        true -> right,
                         _ -> left
-                    };
-                    transition best_child < end && origin_pair_lt(pairs[start], pairs[best_child]) {
-                        true -> {
-                            let tmp: OriginInstructionPair = pairs[start];
-                            pairs[start] = pairs[best_child];
-                            pairs[best_child] = tmp;
-                            sift_down_origin_pairs(pairs, best_child, end, remaining - 1u64)
-                        },
-                        _ -> {}
                     }
+                },
+                _ -> left
+            };
+            transition best_child > start && end - best_child < end - start && origin_pair_lt(pairs[start], pairs[best_child]) {
+                true -> {
+                    let tmp: OriginInstructionPair = pairs[start];
+                    pairs[start] = pairs[best_child];
+                    pairs[best_child] = tmp;
+                    sift_down_origin_pairs(pairs, best_child, end)
                 },
                 _ -> {}
             }
@@ -1707,7 +1704,7 @@ machine build_origin_heap(
 {
     transition cur > 0u64 {
         true -> {
-            sift_down_origin_pairs(pairs, cur - 1u64, len, 64u64);
+            sift_down_origin_pairs(pairs, cur - 1u64, len);
             build_origin_heap(pairs, len, cur - 1u64)
         },
         _ -> {}
@@ -1727,7 +1724,7 @@ machine drain_origin_heap(
             let tmp: OriginInstructionPair = pairs[0u64];
             pairs[0u64] = pairs[last];
             pairs[last] = tmp;
-            sift_down_origin_pairs(pairs, 0u64, last, 64u64);
+            sift_down_origin_pairs(pairs, 0u64, last);
             drain_origin_heap(pairs, last)
         },
         _ -> {}
@@ -2172,35 +2169,32 @@ machine copy_remaps(
 machine sift_down_remaps(
     arr: @mutable [InstructionRemap],
     start: u64,
-    end: u64,
-    remaining: u64
+    end: u64
 )
     requires end <= arr.length && start < end
-    terminates by remaining
+    terminates by end - start
 {
-    transition remaining > 0u64 && start < 4611686018427387904u64 {
+    let tail_count: u64 = end - start;
+    transition tail_count > start + 1u64 {
         true -> {
-            let left: u64 = start + start + 1u64;
-            transition left < end {
+            let rem_after_left: u64 = tail_count - (start + 1u64);
+            let left: u64 = end - rem_after_left;
+            let best_child: u64 = match rem_after_left > 1u64 {
                 true -> {
-                    let right: u64 = left + 1u64;
-                    let best_child: u64 = match right < end {
-                        true ->
-                            match arr[left].removed < arr[right].removed {
-                                true -> right,
-                                _ -> left
-                            },
+                    let right: u64 = end - (rem_after_left - 1u64);
+                    match arr[left].removed < arr[right].removed {
+                        true -> right,
                         _ -> left
-                    };
-                    transition best_child < end && arr[start].removed < arr[best_child].removed {
-                        true -> {
-                            let tmp: InstructionRemap = arr[start];
-                            arr[start] = arr[best_child];
-                            arr[best_child] = tmp;
-                            sift_down_remaps(arr, best_child, end, remaining - 1u64)
-                        },
-                        _ -> {}
                     }
+                },
+                _ -> left
+            };
+            transition best_child > start && end - best_child < end - start && arr[start].removed < arr[best_child].removed {
+                true -> {
+                    let tmp: InstructionRemap = arr[start];
+                    arr[start] = arr[best_child];
+                    arr[best_child] = tmp;
+                    sift_down_remaps(arr, best_child, end)
                 },
                 _ -> {}
             }
@@ -2219,7 +2213,7 @@ machine build_remap_heap(
 {
     transition cur > 0u64 {
         true -> {
-            sift_down_remaps(arr, cur - 1u64, len, 64u64);
+            sift_down_remaps(arr, cur - 1u64, len);
             build_remap_heap(arr, len, cur - 1u64)
         },
         _ -> {}
@@ -2239,7 +2233,7 @@ machine drain_remap_heap(
             let tmp: InstructionRemap = arr[0u64];
             arr[0u64] = arr[last];
             arr[last] = tmp;
-            sift_down_remaps(arr, 0u64, last, 64u64);
+            sift_down_remaps(arr, 0u64, last);
             drain_remap_heap(arr, last)
         },
         _ -> {}

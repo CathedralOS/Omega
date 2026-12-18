@@ -490,37 +490,34 @@ public machine intf_sort_and_dedup_into(
     machine sift_down_pairs(
         buf: @mutable [VirtualInterference],
         root_index: u64,
-        heap_count: u64,
-        steps_remaining: u64
+        heap_count: u64
     )
         requires heap_count <= buf.length && root_index < heap_count
-        terminates by steps_remaining
+        terminates by heap_count - root_index
     {
-        match steps_remaining > 0u64 && root_index < 1073741824u64 {
+        let tail_count: u64 = heap_count - root_index;
+        transition tail_count > root_index + 1u64 {
             false -> {},
             true -> {
-                let left_child: u64 = root_index * 2u64 + 1u64;
-                match left_child < heap_count && left_child < buf.length {
+                let rem_after_left: u64 = tail_count - (root_index + 1u64);
+                let left_child: u64 = heap_count - rem_after_left;
+                let best_child: u64 = match rem_after_left > 1u64 {
+                    true -> {
+                        let right_child: u64 = heap_count - (rem_after_left - 1u64);
+                        match intf_pair_cmp(buf[left_child], buf[right_child]) < 0i8 {
+                            true -> right_child,
+                            false -> left_child
+                        }
+                    },
+                    false -> left_child
+                };
+                match best_child > root_index && heap_count - best_child < heap_count - root_index && intf_pair_cmp(buf[root_index], buf[best_child]) < 0i8 {
                     false -> {},
                     true -> {
-                        let right_child: u64 = left_child + 1u64;
-                        let best_child: u64 = match right_child < heap_count && right_child < buf.length {
-                            true ->
-                                match intf_pair_cmp(buf[left_child], buf[right_child]) < 0i8 {
-                                    true -> right_child,
-                                    false -> left_child
-                                },
-                            false -> left_child
-                        };
-                        match intf_pair_cmp(buf[root_index], buf[best_child]) < 0i8 {
-                            false -> {},
-                            true -> {
-                                let saved_root: VirtualInterference = buf[root_index];
-                                buf[root_index] = buf[best_child];
-                                buf[best_child] = saved_root;
-                                sift_down_pairs(buf, best_child, heap_count, steps_remaining - 1u64)
-                            }
-                        }
+                        let saved_root: VirtualInterference = buf[root_index];
+                        buf[root_index] = buf[best_child];
+                        buf[best_child] = saved_root;
+                        sift_down_pairs(buf, best_child, heap_count)
                     }
                 }
             }
@@ -539,7 +536,7 @@ public machine intf_sort_and_dedup_into(
             true -> {},
             false -> {
                 let root_index: u64 = remaining_roots - 1u64;
-                sift_down_pairs(buf, root_index, pair_count, 64u64);
+                sift_down_pairs(buf, root_index, pair_count);
                 build_pairs_heap(buf, root_index, pair_count)
             }
         }
@@ -559,7 +556,7 @@ public machine intf_sort_and_dedup_into(
                 let top_pair: VirtualInterference = buf[0u64];
                 buf[0u64] = buf[last_index];
                 buf[last_index] = top_pair;
-                sift_down_pairs(buf, 0u64, last_index, 64u64);
+                sift_down_pairs(buf, 0u64, last_index);
                 drain_pairs_heap(buf, last_index)
             }
         }
