@@ -3203,23 +3203,23 @@ public machine test_expression_ops_unbounded_slices(
     snodes_a[70u64].child_len = 70u16;
     snodes_b[70u64] = snodes_a[70u64];
 
-    require_true(|expression_ops|::scalar_term_arity_slice(@snodes_a[..], @sproj[0u64..0u64], 70u64) == 70u64);
+    require_true(|fe|::fe_scalar_term_arity_slice(@snodes_a[..], @sproj[0u64..0u64], 70u64) == 70u64);
 
     // 2. 40-segment CanonicalPathSegment comparison and hashing (> 32 MAX_FULL_SCALAR_PATH_SEGMENTS):
     init_40_path_segs(@mutable segs_a[..], @mutable segs_b[..], 0u64);
-    require_true(|expression_ops|::cmp_path_slice_ranges_slice(@segs_a[..], 0u64, 40u64, @segs_b[..], 0u64, 40u64) == |expression_ops|::EXPR_CMP_EQ);
-    let ph_a: u64 = |expression_ops|::hash_path_slice_range_slice(|expression_ops|::HASH_OFFSET_BASIS, @segs_a[..], 0u64, 40u64);
-    let ph_b: u64 = |expression_ops|::hash_path_slice_range_slice(|expression_ops|::HASH_OFFSET_BASIS, @segs_b[..], 0u64, 40u64);
+    require_true(|fe|::fe_cmp_path_slice_ranges_slice(@segs_a[..], 0u64, 40u64, @segs_b[..], 0u64, 40u64) == |expression_ops|::EXPR_CMP_EQ);
+    let ph_a: u64 = |fe|::fe_hash_path_slice_range_slice(|expression_ops|::HASH_OFFSET_BASIS, @segs_a[..], 0u64, 40u64);
+    let ph_b: u64 = |fe|::fe_hash_path_slice_range_slice(|expression_ops|::HASH_OFFSET_BASIS, @segs_b[..], 0u64, 40u64);
     require_true(ph_a == ph_b);
     segs_b[39u64].value = 999u64;
-    require_true(|expression_ops|::cmp_path_slice_ranges_slice(@segs_a[..], 0u64, 40u64, @segs_b[..], 0u64, 40u64) == |expression_ops|::EXPR_CMP_LT);
+    require_true(|fe|::fe_cmp_path_slice_ranges_slice(@segs_a[..], 0u64, 40u64, @segs_b[..], 0u64, 40u64) == |expression_ops|::EXPR_CMP_LT);
 
     // 3. ScalarTerm Eq, Cmp, and Hash over 70-argument DECL_APP (> 64 work stack):
     mutable steps: [|expression_ops|::ExprPairStep; 80] = zero_value::<[|expression_ops|::ExprPairStep; 80]>();
     mutable hstack: [u16; 80] = zero_value::<[u16; 80]>();
     mutable ovf: bool = false;
 
-    require_true(|expression_ops|::scalar_term_eq_into(
+    require_true(|fe|::fe_scalar_term_eq_into(
         @snodes_a[..],
         @sproj[0u64..0u64],
         @segs_a[..],
@@ -3238,7 +3238,7 @@ public machine test_expression_ops_unbounded_slices(
     ));
     require_true(!ovf);
 
-    let sh_a: u64 = |expression_ops|::scalar_term_hash_slice(
+    let sh_a: u64 = |fe|::fe_scalar_term_hash_slice(
         @snodes_a[..],
         @sproj[0u64..0u64],
         @segs_a[..],
@@ -3250,7 +3250,33 @@ public machine test_expression_ops_unbounded_slices(
         @mutable ovf
     );
     require_true(!ovf);
-    let sh_b: u64 = |expression_ops|::scalar_term_hash_slice(
+    let sh_seed_a: u64 = |fe|::fe_scalar_term_hash_into_slice(
+        17u64,
+        @snodes_a[..],
+        @sproj[0u64..0u64],
+        @segs_a[..],
+        @sargs[..],
+        @slimbs[0u64..0u64],
+        70u16,
+        512u64,
+        @mutable hstack[..],
+        @mutable ovf
+    );
+    require_true(!ovf && sh_seed_a != sh_a);
+    _ = |fe|::fe_scalar_term_hash_into_slice(
+        17u64,
+        @snodes_a[..],
+        @sproj[0u64..0u64],
+        @segs_a[..],
+        @sargs[..],
+        @slimbs[0u64..0u64],
+        70u16,
+        512u64,
+        @mutable hstack[0u64..0u64],
+        @mutable ovf
+    );
+    require_true(ovf);
+    let sh_b: u64 = |fe|::fe_scalar_term_hash_slice(
         @snodes_b[..],
         @sproj[0u64..0u64],
         @segs_a[..],
@@ -3265,7 +3291,7 @@ public machine test_expression_ops_unbounded_slices(
 
     // Undersized steps slice (16 < 72) fails closed with EXPR_CMP_ERROR & ovf = true:
     mutable tiny_steps: [|expression_ops|::ExprPairStep; 16] = zero_value::<[|expression_ops|::ExprPairStep; 16]>();
-    let sc_ovf: u8 = |expression_ops|::scalar_term_cmp_into(
+    let sc_ovf: u8 = |fe|::fe_scalar_term_cmp_into(
         @snodes_a[..],
         @sproj[0u64..0u64],
         @segs_a[..],
@@ -3292,7 +3318,7 @@ public machine test_expression_ops_unbounded_slices(
     mutable msteps: [|expression_ops|::ExprPairStep; 80] = zero_value::<[|expression_ops|::ExprPairStep; 80]>();
     mutable mhstack: [u16; 80] = zero_value::<[u16; 80]>();
 
-    require_true(|expression_ops|::integer_math_eq_into(
+    require_true(|fe|::fe_integer_math_eq_into(
         @mnodes_a[..],
         @snodes_a[..],
         @sproj[0u64..0u64],
@@ -3314,7 +3340,7 @@ public machine test_expression_ops_unbounded_slices(
     ));
     require_true(!ovf);
 
-    let mh_a: u64 = |expression_ops|::integer_math_hash_slice(
+    let mh_a: u64 = |fe|::fe_integer_math_hash_slice(
         @mnodes_a[..],
         @snodes_a[..],
         @sproj[0u64..0u64],
@@ -3328,7 +3354,37 @@ public machine test_expression_ops_unbounded_slices(
         @mutable ovf
     );
     require_true(!ovf);
-    let mh_b: u64 = |expression_ops|::integer_math_hash_slice(
+    let mh_seed_a: u64 = |fe|::fe_integer_math_hash_into_slice(
+        19u64,
+        @mnodes_a[..],
+        @snodes_a[..],
+        @sproj[0u64..0u64],
+        @segs_a[..],
+        @sargs[..],
+        @slimbs[0u64..0u64],
+        71u16,
+        512u64,
+        @mutable mhstack[..],
+        @mutable hstack[..],
+        @mutable ovf
+    );
+    require_true(!ovf && mh_seed_a != mh_a);
+    _ = |fe|::fe_integer_math_hash_into_slice(
+        19u64,
+        @mnodes_a[..],
+        @snodes_a[..],
+        @sproj[0u64..0u64],
+        @segs_a[..],
+        @sargs[..],
+        @slimbs[0u64..0u64],
+        71u16,
+        512u64,
+        @mutable mhstack[0u64..0u64],
+        @mutable hstack[..],
+        @mutable ovf
+    );
+    require_true(ovf);
+    let mh_b: u64 = |fe|::fe_integer_math_hash_slice(
         @mnodes_b[..],
         @snodes_b[..],
         @sproj[0u64..0u64],
@@ -3345,7 +3401,7 @@ public machine test_expression_ops_unbounded_slices(
 
     // Mutate argument 69 in snodes_b -> math chain compares LT, and undersized scalar_steps fails closed!
     snodes_b[69u64].identifier = 9999u64;
-    let m_lt: u8 = |expression_ops|::integer_math_cmp_into(
+    let m_lt: u8 = |fe|::fe_integer_math_cmp_into(
         @mnodes_a[..],
         @snodes_a[..],
         @sproj[0u64..0u64],
@@ -3367,7 +3423,7 @@ public machine test_expression_ops_unbounded_slices(
     );
     require_true(m_lt == |expression_ops|::EXPR_CMP_LT && !ovf);
 
-    let m_ovf: u8 = |expression_ops|::integer_math_cmp_into(
+    let m_ovf: u8 = |fe|::fe_integer_math_cmp_into(
         @mnodes_a[..],
         @snodes_a[..],
         @sproj[0u64..0u64],
@@ -3514,7 +3570,7 @@ public machine test_value_operations_unbounded_slices(
     // 2. Validate all 73 prop nodes over caller slices:
     mutable msteps: [|expression_ops|::ExprPairStep; 16] = zero_value::<[|expression_ops|::ExprPairStep; 16]>();
     mutable ssteps: [|expression_ops|::ExprPairStep; 16] = zero_value::<[|expression_ops|::ExprPairStep; 16]>();
-    let val_status: u8 = |value_operations|::full_prop_validate_slice(
+    let val_status: u8 = |fe|::fe_full_prop_validate_slice(
         @pnodes_a[..],
         @pchildren_a[..],
         @mnodes_1[0u64..0u64],
@@ -3529,6 +3585,34 @@ public machine test_value_operations_unbounded_slices(
         @mutable ssteps[..]
     );
     require_true(val_status == |value_operations|::FULL_PROP_OK);
+    require_true(|fe|::fe_full_prop_validate_node_slice(
+        @pnodes_a[..],
+        @pchildren_a[..],
+        @mnodes_1[0u64..0u64],
+        @snodes_a[..],
+        @sproj_1[0u64..0u64],
+        @ssegs_1[0u64..0u64],
+        @sargs_1[0u64..0u64],
+        @slimbs_1[0u64..0u64],
+        72u64,
+        512u64,
+        @mutable msteps[..],
+        @mutable ssteps[..]
+    ) == |value_operations|::FULL_PROP_OK);
+    require_true(|fe|::fe_full_prop_validate_node_slice(
+        @pnodes_a[..],
+        @pchildren_a[0u64..10u64],
+        @mnodes_1[0u64..0u64],
+        @snodes_a[..],
+        @sproj_1[0u64..0u64],
+        @ssegs_1[0u64..0u64],
+        @sargs_1[0u64..0u64],
+        @slimbs_1[0u64..0u64],
+        72u64,
+        512u64,
+        @mutable msteps[..],
+        @mutable ssteps[..]
+    ) != |value_operations|::FULL_PROP_OK);
 
     // 3. Deep clone into caller destination slices + fail-closed on undersized destination:
     mutable pnodes_b: [|value_ids|::FullPropNode; 73] = zero_value::<[|value_ids|::FullPropNode; 73]>();
@@ -3537,7 +3621,7 @@ public machine test_value_operations_unbounded_slices(
     mutable dst_nlen: u64 = 0u64;
     mutable dst_clen: u64 = 0u64;
     mutable dst_rlen: u64 = 0u64;
-    let clone_ok: u8 = |value_operations|::full_prop_clone_into(
+    let clone_ok: u8 = |fe|::fe_full_prop_clone_into(
         @pnodes_a[..],
         @pchildren_a[..],
         @srefs_a[..],
@@ -3551,7 +3635,7 @@ public machine test_value_operations_unbounded_slices(
     require_true(clone_ok == |value_operations|::FULL_PROP_OK && dst_nlen == 73u64 && dst_clen == 210u64 && dst_rlen == 40u64);
 
     mutable tiny_pnodes: [|value_ids|::FullPropNode; 16] = zero_value::<[|value_ids|::FullPropNode; 16]>();
-    let clone_ovf: u8 = |value_operations|::full_prop_clone_into(
+    let clone_ovf: u8 = |fe|::fe_full_prop_clone_into(
         @pnodes_a[..],
         @pchildren_a[..],
         @srefs_a[..],
@@ -3571,7 +3655,7 @@ public machine test_value_operations_unbounded_slices(
     mutable shstack: [u16; 16] = zero_value::<[u16; 16]>();
     mutable ovf: bool = false;
 
-    require_true(|value_operations|::full_prop_eq_into(
+    require_true(|fe|::fe_full_prop_eq_into(
         @pnodes_a[..],
         @pchildren_a[..],
         @mnodes_1[0u64..0u64],
@@ -3598,7 +3682,7 @@ public machine test_value_operations_unbounded_slices(
     ));
     require_true(!ovf);
 
-    let ph_a: u64 = |value_operations|::full_prop_hash_slice(
+    let ph_a: u64 = |fe|::fe_full_prop_hash_slice(
         @pnodes_a[..],
         @pchildren_a[..],
         @mnodes_1[0u64..0u64],
@@ -3615,7 +3699,43 @@ public machine test_value_operations_unbounded_slices(
         @mutable ovf
     );
     require_true(!ovf);
-    let ph_b: u64 = |value_operations|::full_prop_hash_slice(
+    let ph_seed_a: u64 = |fe|::fe_full_prop_hash_into_slice(
+        23u64,
+        @pnodes_a[..],
+        @pchildren_a[..],
+        @mnodes_1[0u64..0u64],
+        @snodes_a[..],
+        @sproj_1[0u64..0u64],
+        @ssegs_1[0u64..0u64],
+        @sargs_1[0u64..0u64],
+        @slimbs_1[0u64..0u64],
+        70u16,
+        512u64,
+        @mutable phstack[..],
+        @mutable mhstack[..],
+        @mutable shstack[..],
+        @mutable ovf
+    );
+    require_true(!ovf && ph_seed_a != ph_a);
+    _ = |fe|::fe_full_prop_hash_into_slice(
+        23u64,
+        @pnodes_a[..],
+        @pchildren_a[..],
+        @mnodes_1[0u64..0u64],
+        @snodes_a[..],
+        @sproj_1[0u64..0u64],
+        @ssegs_1[0u64..0u64],
+        @sargs_1[0u64..0u64],
+        @slimbs_1[0u64..0u64],
+        70u16,
+        512u64,
+        @mutable phstack[0u64..0u64],
+        @mutable mhstack[..],
+        @mutable shstack[..],
+        @mutable ovf
+    );
+    require_true(ovf);
+    let ph_b: u64 = |fe|::fe_full_prop_hash_slice(
         @pnodes_b[..],
         @pchildren_b[..],
         @mnodes_1[0u64..0u64],
@@ -3635,7 +3755,7 @@ public machine test_value_operations_unbounded_slices(
 
     // Mutate scalar 69 in snodes_b -> pnodes_a < pnodes_b:
     snodes_b[69u64].identifier = 9999u64;
-    let cmp_lt: u8 = |value_operations|::full_prop_cmp_into(
+    let cmp_lt: u8 = |fe|::fe_full_prop_cmp_into(
         @pnodes_a[..],
         @pchildren_a[..],
         @mnodes_1[0u64..0u64],
@@ -3664,7 +3784,7 @@ public machine test_value_operations_unbounded_slices(
 
     // Undersized steps slice (16 < 71) fails closed with EXPR_CMP_ERROR & ovf = true:
     mutable tiny_psteps: [|value_operations|::PropWorkStep; 16] = zero_value::<[|value_operations|::PropWorkStep; 16]>();
-    let cmp_ovf: u8 = |value_operations|::full_prop_cmp_into(
+    let cmp_ovf: u8 = |fe|::fe_full_prop_cmp_into(
         @pnodes_a[..],
         @pchildren_a[..],
         @mnodes_1[0u64..0u64],
@@ -3694,7 +3814,7 @@ public machine test_value_operations_unbounded_slices(
     // 5. Commutative equivalence over 70-member reversed Conjunction (> 64 right_mask -> reverse phase)
     //    and 18-level deep nested Conjunction (> 16 MAX_COMMUTATIVE_DEPTH):
     mutable comm_frames: [|value_operations|::CommutativeFrame; 24] = zero_value::<[|value_operations|::CommutativeFrame; 24]>();
-    require_true(|value_operations|::full_prop_same_commutative_into(
+    require_true(|fe|::fe_full_prop_same_commutative_into(
         @pnodes_a[..],
         @pchildren_a[..],
         @mnodes_1[0u64..0u64],
@@ -3711,7 +3831,7 @@ public machine test_value_operations_unbounded_slices(
         @mutable msteps[..],
         @mutable ssteps[..]
     ));
-    require_true(!|value_operations|::full_prop_same_commutative_into(
+    require_true(!|fe|::fe_full_prop_same_commutative_into(
         @pnodes_a[..],
         @pchildren_a[..],
         @mnodes_1[0u64..0u64],
@@ -3739,7 +3859,7 @@ public machine test_value_operations_unbounded_slices(
     deep_nodes[1u64].right_node = 3u16;
     init_18_nested_conj(@mutable deep_nodes[..], @mutable deep_children[..], 0u64);
 
-    require_true(|value_operations|::full_prop_same_commutative_into(
+    require_true(|fe|::fe_full_prop_same_commutative_into(
         @deep_nodes[..],
         @deep_children[..],
         @mnodes_1[0u64..0u64],
@@ -3758,7 +3878,7 @@ public machine test_value_operations_unbounded_slices(
     ));
 
     mutable tiny_comm: [|value_operations|::CommutativeFrame; 8] = zero_value::<[|value_operations|::CommutativeFrame; 8]>();
-    require_true(!|value_operations|::full_prop_same_commutative_into(
+    require_true(!|fe|::fe_full_prop_same_commutative_into(
         @deep_nodes[..],
         @deep_children[..],
         @mnodes_1[0u64..0u64],
@@ -4331,7 +4451,7 @@ public machine test_expression_ops_clone_and_normalize_slices(
     mutable remap_nodes: [u16; 74] = zero_value::<[u16; 74]>();
     mutable mapped_flags: [bool; 74] = zero_value::<[bool; 74]>();
 
-    let clone_status: u8 = |expression_ops|::clone_or_substitute_scalar_arena_into(
+    let clone_status: u8 = |fe|::fe_clone_or_substitute_scalar_arena_into(
         @src_nodes[..],
         @src_projs[0u64..0u64],
         @src_segs[0u64..0u64],
@@ -4359,7 +4479,7 @@ public machine test_expression_ops_clone_and_normalize_slices(
 
     // Fail-closed on undersized remap slice (16 < 74):
     mutable tiny_remap: [u16; 16] = zero_value::<[u16; 16]>();
-    let clone_ovf: u8 = |expression_ops|::clone_or_substitute_scalar_arena_into(
+    let clone_ovf: u8 = |fe|::fe_clone_or_substitute_scalar_arena_into(
         @src_nodes[..],
         @src_projs[0u64..0u64],
         @src_segs[0u64..0u64],
@@ -4396,7 +4516,7 @@ public machine test_expression_ops_clone_and_normalize_slices(
     mutable steps: [|expression_ops|::ExprPairStep; 32] = zero_value::<[|expression_ops|::ExprPairStep; 32]>();
     mutable ovf: bool = false;
 
-    let folded: u64 = |expression_ops|::normalize_scalar_arena_into(
+    let folded: u64 = |fe|::fe_normalize_scalar_arena_into(
         @mutable dst_nodes[..],
         74u64,
         @dst_projs[0u64..0u64],
@@ -4421,7 +4541,7 @@ public machine test_expression_ops_clone_and_normalize_slices(
 
     // Fail-closed on undersized eval_ints slice (16 < 74):
     mutable tiny_ints: [|scalar_terms|::ScalarOptTypedInt; 16] = zero_value::<[|scalar_terms|::ScalarOptTypedInt; 16]>();
-    let folded_ovf: u64 = |expression_ops|::normalize_scalar_arena_into(
+    let folded_ovf: u64 = |fe|::fe_normalize_scalar_arena_into(
         @mutable dst_nodes[..],
         74u64,
         @dst_projs[0u64..0u64],
