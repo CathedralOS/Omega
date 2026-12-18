@@ -605,6 +605,15 @@ impl<'a> SideTableContext<'a> {
         candidates.next().is_none().then_some(selected)
     }
 
+    pub(crate) fn intern_float_unary_boundary(
+        &mut self,
+        operation: language_core::float_operations::FloatDeclaration,
+        format: IeeeFloatFormat,
+    ) -> BoundaryMachineId {
+        let float_ty = ValueType::plain(ScalarType::IeeeFloat(format));
+        self.intern_float_operator_boundary(operation, vec![float_ty], float_ty)
+    }
+
     pub(crate) fn intern_float_binary_boundary(
         &mut self,
         operation: language_core::float_operations::FloatDeclaration,
@@ -612,21 +621,30 @@ impl<'a> SideTableContext<'a> {
         is_comparison: bool,
     ) -> BoundaryMachineId {
         let float_ty = ValueType::plain(ScalarType::IeeeFloat(format));
+        let result_ty = if is_comparison {
+            ValueType::plain(ScalarType::Boolean)
+        } else {
+            float_ty
+        };
+        self.intern_float_operator_boundary(operation, vec![float_ty, float_ty], result_ty)
+    }
+
+    fn intern_float_operator_boundary(
+        &mut self,
+        operation: language_core::float_operations::FloatDeclaration,
+        parameters: Vec<ValueType>,
+        result_ty: ValueType,
+    ) -> BoundaryMachineId {
         let name = operation.name;
         if let Some(&(existing, _)) = self.numeric_boundaries.iter().find(|(id, candidate)| {
             *candidate == operation
                 && self
                     .boundaries
                     .row(*id)
-                    .is_some_and(|row| row.signature.parameters == [float_ty, float_ty])
+                    .is_some_and(|row| row.signature.parameters == parameters)
         }) {
             return existing;
         }
-        let result_ty = if is_comparison {
-            ValueType::plain(ScalarType::Boolean)
-        } else {
-            float_ty
-        };
         let signature = Signature {
             operational: OperationalCeilings {
                 suspension: Some(false),
@@ -635,7 +653,7 @@ impl<'a> SideTableContext<'a> {
                 must_block: false,
                 must_crash: false,
             },
-            parameters: vec![float_ty, float_ty],
+            parameters,
             erased: Vec::new(),
             borrowed: Vec::new(),
             result: Some(result_ty),
