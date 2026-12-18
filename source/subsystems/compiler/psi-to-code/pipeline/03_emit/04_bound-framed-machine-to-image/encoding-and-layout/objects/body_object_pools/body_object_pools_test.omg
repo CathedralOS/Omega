@@ -544,3 +544,182 @@ public machine test_sorted_and_unsorted_function_location_index_lookup()
     assert_true(|di|::find_object_function_index(@unsorted[..], 10u64, false) == 4u64);
     assert_true(|di|::find_object_function_index(@unsorted[..], 99u64, false) == 5u64);
 }
+
+machine init_100_regions(
+    region_lens: @mutable [u64],
+    index: u64
+)
+    requires index <= region_lens.length
+    requires region_lens.length <= 100u64
+    terminates by region_lens.length - index
+{
+    match index >= region_lens.length {
+        true -> {},
+        false -> {
+            region_lens[index] = (index + 1u64) * 16u64;
+            init_100_regions(region_lens, index + 1u64)
+        }
+    }
+}
+
+machine read_u64_le_test(
+    buf: @[u8],
+    offset: u64
+) -> u64
+    requires buf.length >= 8u64 && offset <= buf.length - 8u64
+{
+    (buf[offset] as u64) | ((buf[offset + 1u64] as u64) << 8u64) | ((buf[offset + 2u64] as u64) << 16u64) | ((buf[offset + 3u64] as u64) << 24u64) | ((buf[offset + 4u64] as u64) << 32u64) | ((buf[offset + 5u64] as u64) << 40u64) | ((buf[offset + 6u64] as u64) << 48u64) | ((buf[offset + 7u64] as u64) << 56u64)
+}
+
+machine init_120_src_and_lits(
+    src_bytes: @mutable [u8],
+    lits: @mutable [|bop|::LiteralSpan],
+    index: u64
+)
+    requires src_bytes.length == 120u64
+    requires lits.length == 120u64
+    requires index <= 60u64
+    terminates by 60u64 - index
+{
+    match index >= 60u64 {
+        true -> {},
+        false -> {
+            let off: u64 = index * 2u64;
+            src_bytes[off] = (index + 1u64) as u8;
+            src_bytes[off + 1u64] = (200u64 - index) as u8;
+            lits[index] = |bop|::LiteralSpan { start: off, len: 2u64, alignment: 2u64 };
+            lits[60u64 + index] = |bop|::LiteralSpan { start: off, len: 2u64, alignment: 1u64 };
+            init_120_src_and_lits(src_bytes, lits, index + 1u64)
+        }
+    }
+}
+
+machine poison_u32_slots(
+    slots: @mutable [u32],
+    index: u64
+)
+    requires index <= slots.length
+    terminates by slots.length - index
+{
+    match index >= slots.length {
+        true -> {},
+        false -> {
+            slots[index] = 0xdeadbeefu32;
+            poison_u32_slots(slots, index + 1u64)
+        }
+    }
+}
+
+machine verify_60_dedup_pairs(
+    offsets: @[u64],
+    index: u64
+)
+    requires offsets.length == 120u64
+    requires index <= 60u64
+    crashes? Trap
+    terminates by 60u64 - index
+{
+    match index >= 60u64 {
+        true -> {},
+        false -> {
+            assert_true(offsets[index] == index * 2u64);
+            assert_true(offsets[60u64 + index] == offsets[index]);
+            verify_60_dedup_pairs(offsets, index + 1u64)
+        }
+    }
+}
+
+public machine test_unbounded_layout_metadata_and_indexed_byte_literal_packing()
+    satisfies BodyObjectPoolsTests::run
+    crashes? Trap
+{
+    // 1. 100 regions (> 64 legacy cap) encode cleanly via entrypoints.
+    mutable region_lens: [u64; 100];
+    init_100_regions(@mutable region_lens[..], 0u64);
+    mutable meta_buf: [u8; 1624];
+    let written: u64 = |bopep|::encode_native_code_layout_metadata(@region_lens[..], @mutable meta_buf[..], 0u64);
+    assert_true(written == 1624u64);
+    assert_true(read_u64_le_test(@meta_buf[..], 16u64) == 100u64);
+    assert_true(read_u64_le_test(@meta_buf[..], 32u64) == 16u64);
+    assert_true(read_u64_le_test(@meta_buf[..], 24u64 + (50u64 * 16u64) + 8u64) == 816u64);
+    assert_true(read_u64_le_test(@meta_buf[..], 24u64 + (99u64 * 16u64) + 8u64) == 1600u64);
+
+    // Negative twins: misaligned data_offset and undersized buffer fail closed.
+    assert_true(|bopep|::encode_native_code_layout_metadata(@region_lens[..], @mutable meta_buf[..], 4u64) == 0u64);
+    mutable short_meta: [u8; 1623];
+    assert_true(|bopep|::encode_native_code_layout_metadata(@region_lens[..], @mutable short_meta[..], 0u64) == 0u64);
+
+    // 2. Indexed byte-literal packing: alignment upgrade matches Rust pack_octets (updates entry offset).
+    let upgrade_src: [u8; 4] = [0x47u8, 0x61u8, 0x74u8, 0x65u8];
+    let upgrade_lits: [|bop|::LiteralSpan; 3] = [
+        |bop|::LiteralSpan { start: 0u64, len: 4u64, alignment: 1u64 },
+        |bop|::LiteralSpan { start: 0u64, len: 4u64, alignment: 4u64 },
+        |bop|::LiteralSpan { start: 0u64, len: 4u64, alignment: 1u64 }
+    ];
+    mutable upgrade_pool: [u8; 32];
+    mutable upgrade_offsets: [u64; 3];
+    mutable upgrade_buckets: [u32; 16];
+    mutable upgrade_entry_lits: [u32; 3];
+    mutable upgrade_entry_offs: [u64; 3];
+    poison_u32_slots(@mutable upgrade_buckets[..], 0u64);
+    let up_res: |bop|::PackResult = |bopep|::pack_byte_literals_indexed(
+        @upgrade_src[..],
+        @upgrade_lits[..],
+        21u64,
+        @mutable upgrade_pool[..],
+        @mutable upgrade_offsets[..],
+        @mutable upgrade_buckets[..],
+        @mutable upgrade_entry_lits[..],
+        @mutable upgrade_entry_offs[..]
+    );
+    assert_true(up_res.ok && upgrade_offsets[0u64] == 0u64 && upgrade_offsets[1u64] == 7u64 && upgrade_offsets[2u64] == 7u64);
+
+    // 3. 120 literals (60 distinct 2-byte payloads repeated twice) with dirty scratch slots.
+    mutable src_120: [u8; 120];
+    mutable lits_120: [|bop|::LiteralSpan; 120];
+    init_120_src_and_lits(@mutable src_120[..], @mutable lits_120[..], 0u64);
+    mutable pool_120: [u8; 256];
+    mutable offsets_120: [u64; 120];
+    mutable buckets_256: [u32; 256];
+    mutable entry_lits_120: [u32; 120];
+    mutable entry_offs_120: [u64; 120];
+    poison_u32_slots(@mutable buckets_256[..], 0u64);
+    let pack_120: |bop|::PackResult = |bopep|::pack_byte_literals_indexed(
+        @src_120[..],
+        @lits_120[..],
+        16u64,
+        @mutable pool_120[..],
+        @mutable offsets_120[..],
+        @mutable buckets_256[..],
+        @mutable entry_lits_120[..],
+        @mutable entry_offs_120[..]
+    );
+    assert_true(pack_120.ok && pack_120.pool_len == 128u64);
+    verify_60_dedup_pairs(@offsets_120[..], 0u64);
+
+    // Negative twins: undersized bucket table exhausts probes, undersized entry table rejects.
+    mutable tiny_buckets: [u32; 16];
+    let exhaust_res: |bop|::PackResult = |bopep|::pack_byte_literals_indexed(
+        @src_120[..],
+        @lits_120[..],
+        16u64,
+        @mutable pool_120[..],
+        @mutable offsets_120[..],
+        @mutable tiny_buckets[..],
+        @mutable entry_lits_120[..],
+        @mutable entry_offs_120[..]
+    );
+    assert_true(!exhaust_res.ok);
+    mutable tiny_entry_lits: [u32; 10];
+    let short_entry_res: |bop|::PackResult = |bopep|::pack_byte_literals_indexed(
+        @src_120[..],
+        @lits_120[..],
+        16u64,
+        @mutable pool_120[..],
+        @mutable offsets_120[..],
+        @mutable buckets_256[..],
+        @mutable tiny_entry_lits[..],
+        @mutable entry_offs_120[..]
+    );
+    assert_true(!short_entry_res.ok);
+}
