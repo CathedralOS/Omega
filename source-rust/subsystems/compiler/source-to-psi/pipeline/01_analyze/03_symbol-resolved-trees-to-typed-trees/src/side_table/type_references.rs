@@ -1061,7 +1061,14 @@ impl<'input> SideTableTyper<'input> {
                         } else {
                             argument_type
                         };
-                    lowered_arguments.push(argument_type.raw());
+                    // A resolved opening names an existing witness. Keep its
+                    // type-reference binding, but it supplies no public argument.
+                    if !matches!(
+                        self.ast.type_references.type_reference(argument_ref),
+                        TypeReferenceNode::SomeOpening(_)
+                    ) {
+                        lowered_arguments.push(argument_type.raw());
+                    }
                 }
                 self.type_argument_depth -= 1;
                 self.type_argument_owner = enclosing;

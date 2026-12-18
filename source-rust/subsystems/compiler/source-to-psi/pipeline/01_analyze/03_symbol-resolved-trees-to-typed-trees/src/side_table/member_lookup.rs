@@ -470,7 +470,10 @@ impl<'input> SideTableTyper<'input> {
                     param_symbol: self.resolved.parameter_symbol(parameter.name.source_span()),
                     is_const: false,
                     is_value_param: false,
-                    is_existential: matches!(parameter.kind, TypeParameterKind::Implementation),
+                    is_existential: matches!(
+                        parameter.kind,
+                        TypeParameterKind::Implementation | TypeParameterKind::SomeType
+                    ),
                     const_type: None,
                 });
             }

@@ -1219,17 +1219,21 @@ impl<'input> SideTableTyper<'input> {
                     );
                     return None;
                 };
-                let field_type = if carrier_row.kind == TypeKind::GenericInstance {
+                let mut bindings = if carrier_row.kind == TypeKind::GenericInstance {
                     let type_args = self
                         .typed
                         .type_pool
                         .arguments_slice(carrier_row.data_second, carrier_row.data_third)
                         .to_vec();
-                    let bindings =
-                        generic_bindings_for_owner(&self.generic_params, owner_symbol, &type_args);
-                    substitute_type(&mut self.typed.type_pool, raw_field_type, &bindings)
+                    generic_bindings_for_owner(&self.generic_params, owner_symbol, &type_args)
                 } else {
+                    Vec::new()
+                };
+                self.append_named_opening_bindings(member.receiver, owner_symbol, &mut bindings);
+                let field_type = if bindings.is_empty() {
                     raw_field_type
+                } else {
+                    substitute_type(&mut self.typed.type_pool, raw_field_type, &bindings)
                 };
                 if let Some(expression_slot) = self.dense_index.expression_slot(handle) {
                     self.typed.record_member_field(expression_slot, field_index);
@@ -1635,5 +1639,71 @@ impl<'input> SideTableTyper<'input> {
                 self.typed.metrics.typed_expressions.saturating_add(1);
         }
         inferred_type
+    }
+
+    fn append_named_opening_bindings(
+        &mut self,
+        receiver: ExpressionHandle,
+        owner_symbol: u32,
+        bindings: &mut Vec<(u32, TypeId)>,
+    ) {
+        let ExpressionNode::Name {
+            members,
+            application: None,
+        } = self.ast.expressions.expression(receiver)
+        else {
+            return;
+        };
+        let [identifier] = self.ast.expressions.identifier_path_members(*members) else {
+            return;
+        };
+        let binding_name = identifier.as_str(self.ast);
+        let Some(mut type_ref) = self
+            .state_binding_type_refs
+            .iter()
+            .rev()
+            .find(|(name, _)| *name == binding_name)
+            .map(|(_, reference)| *reference)
+        else {
+            return;
+        };
+        loop {
+            match self.ast.type_references.type_reference(type_ref) {
+                TypeReferenceNode::Reference { referee, .. } => type_ref = *referee,
+                TypeReferenceNode::Constrained { base_type, .. } => type_ref = *base_type,
+                _ => break,
+            }
+        }
+        let TypeReferenceNode::Generic { arguments, .. } =
+            self.ast.type_references.type_reference(type_ref)
+        else {
+            return;
+        };
+        let argument_handles = self.ast.type_references.type_reference_handles(*arguments);
+        for (argument_index, &argument_handle) in argument_handles.iter().enumerate() {
+            if !matches!(
+                self.ast.type_references.type_reference(argument_handle),
+                TypeReferenceNode::SomeOpening(_)
+            ) {
+                continue;
+            }
+            let Some(opened_symbol) = self.resolved.type_symbol(self.dense_index, argument_handle)
+            else {
+                continue;
+            };
+            let Some(param_symbol) = self.generic_params.iter().find_map(|entry| {
+                (entry.owner_symbol == owner_symbol
+                    && entry.param_index == argument_index as u32
+                    && entry.is_existential)
+                    .then_some(entry.param_symbol)
+                    .flatten()
+            }) else {
+                continue;
+            };
+            let opened_type = self
+                .symbol_type(opened_symbol)
+                .unwrap_or_else(|| self.typed.type_pool.intern_data(opened_symbol.raw()));
+            bindings.push((param_symbol.raw(), opened_type));
+        }
     }
 }

@@ -348,14 +348,20 @@ impl<'input> SideTableTyper<'input> {
         if let Some(&entry_handle) = self.ast.items.state_handles(machine.states).first() {
             let entry_state = self.ast.items.state(entry_handle);
             let saved_locals = self.local_bindings.len();
+            let saved_binding_type_refs = self.state_binding_type_refs.len();
             for &param_handle in self.ast.items.state_parameters(entry_state.parameters) {
                 let param = self.ast.items.state_parameter(param_handle);
                 let param_ty = self
                     .lower_type_reference(param.type_reference, param.name.source_span())
                     .unwrap_or(TypeId::UNIT);
+                let param_name = param.name.as_str(self.ast);
+                if param.type_reference.is_valid() {
+                    self.state_binding_type_refs
+                        .push((param_name, param.type_reference));
+                }
                 self.local_bindings.push(LocalBindingEntry {
                     symbol_id: None,
-                    name_text: param.name.as_str(self.ast).to_owned(),
+                    name_text: param_name.to_owned(),
                     type_id: param_ty,
                     domain: self.binding_domain(param.type_reference),
                     is_parameter: true,
@@ -375,6 +381,8 @@ impl<'input> SideTableTyper<'input> {
             if machine.ranking_range.is_valid() {
                 let _ = self.type_expression(machine.ranking_range, None);
             }
+            self.state_binding_type_refs
+                .truncate(saved_binding_type_refs);
             self.local_bindings.truncate(saved_locals);
         }
 
