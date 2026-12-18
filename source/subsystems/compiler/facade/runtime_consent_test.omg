@@ -343,3 +343,91 @@ public machine test_unbounded_runtime_consent_slices_and_csr()
     );
     require_true(!bad_csr.ok && bad_csr.diagnostic.message_code == |consent|::CONSENT_ERROR_RUNTIME_PERMISSIONS_CAPACITY);
 }
+
+machine verify_all_assumptions_ascending(
+    sorted_assumptions: @[|consent|::PackagePolicyComponentAssumption],
+    count: u64,
+    index: u64
+)
+    requires count <= 100u64
+    requires count <= sorted_assumptions.length
+    requires index <= count
+    terminates by count - index
+    crashes? Trap
+{
+    transition index < count {
+        false -> {},
+        true -> {
+            require_true(sorted_assumptions[index].assumption_id == 100u64 + index);
+            require_true(sorted_assumptions[index].bound_rows_hash == 500u64 + index);
+            verify_all_assumptions_ascending(sorted_assumptions, count, index + 1u64)
+        }
+    }
+}
+
+public machine test_runtime_consent_heapsort_order_and_duplicate_rejection()
+    satisfies RuntimeConsentTests::run
+    crashes? Trap
+{
+    let schema: |consent|::Digest32 = |consent|::digest32_filled(0x21u8);
+    let pkg: |consent|::Digest32 = |consent|::digest32_filled(0x33u8);
+    let comp: |consent|::Digest32 = |consent|::digest32_filled(0x55u8);
+
+    mutable name_pool: [u8; 160];
+    mutable req_spans: [|consent|::TextSpan; 40];
+    fill_consent_req_names(@mutable name_pool[..], @mutable req_spans[..], 0u64);
+
+    let svc_id: |consent|::PackageReviewNominalIdentity = |consent|::PackageReviewNominalIdentity {
+        owner_kind: |consent|::NOMINAL_OWNER_PACKAGE,
+        owner_digest: pkg,
+        path: req_spans[0u64]
+    };
+    mutable proposal_perms: [|consent|::ServiceTerminalAuthorityPermission; 40];
+    mutable binding_perms: [|consent|::ServiceTerminalAuthorityPermission; 40];
+    mutable svc_reqs: [|consent|::RuntimeServiceRequirementRow; 40];
+    mutable accepted_perms: [|consent|::RuntimeServicePermission; 40];
+    fill_consent_permissions_and_reqs(
+        schema,
+        pkg,
+        @req_spans[..],
+        svc_id,
+        @mutable proposal_perms[..],
+        @mutable binding_perms[..],
+        @mutable svc_reqs[..],
+        @mutable accepted_perms[..],
+        0u64
+    );
+
+    // Reverse-ordered realized permissions sort cleanly, and duplicating an entry fails closed.
+    mutable realized_rows: [|consent|::RealizedPermissionRow; 40];
+    mutable realized_count: u64 = 0u64;
+    require_true(|consent|::realized_service_permissions_new_slice(
+        @proposal_perms[..],
+        @req_spans[..],
+        @name_pool[..],
+        @mutable realized_rows[..],
+        @mutable realized_count
+    ) == |consent|::CONSENT_OK);
+    require_true(realized_count == 40u64);
+    require_true(realized_rows[0u64].requirement_text.offset == 0u32);
+    require_true(realized_rows[39u64].requirement_text.offset == 156u32);
+
+    // Negative twin: duplicate requirement identity in a reverse-ordered 40-row input.
+    proposal_perms[39u64].requirement_identity_index = proposal_perms[12u64].requirement_identity_index;
+    require_true(|consent|::realized_service_permissions_new_slice(
+        @proposal_perms[..],
+        @req_spans[..],
+        @name_pool[..],
+        @mutable realized_rows[..],
+        @mutable realized_count
+    ) == |consent|::CONSENT_ERROR_DUPLICATE_RECEIVER_PERMISSION);
+
+    // Verify every slot of the 40 reverse-ordered component assumptions is sorted ascending.
+    mutable assumption_inputs: [|consent|::ComponentAssumptionInput; 40];
+    fill_consent_assumptions(comp, @mutable assumption_inputs[..], 0u64);
+    mutable sorted_assumptions: [|consent|::PackagePolicyComponentAssumption; 40];
+    mutable assumption_count: u64 = 0u64;
+    require_true(|consent|::collect_component_assumptions_slice(@assumption_inputs[..], @mutable sorted_assumptions[..], @mutable assumption_count).message_code == |consent|::CONSENT_OK);
+    require_true(assumption_count == 40u64);
+    verify_all_assumptions_ascending(@sorted_assumptions[..], 40u64, 0u64);
+}
