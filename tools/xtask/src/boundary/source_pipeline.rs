@@ -569,6 +569,7 @@ const ALIGNED_BUCKET_ALLOWLIST: &[(&str, &[&str])] = &[
             "demands_and_frontier",
             "domain_access_plans",
             "fixed_layouts",
+            "orchestration",
         ],
     ),
     (
