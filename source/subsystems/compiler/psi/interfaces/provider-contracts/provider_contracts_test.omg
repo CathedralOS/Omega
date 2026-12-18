@@ -1,10 +1,10 @@
-use applications.omg as app;
-use application_demands.omg as demands;
-use conformances.omg as conf;
-use external_providers.omg as ext;
-use numeric_intrinsics.omg as ni;
+use applications/applications.omg as app;
+use applications/application_demands.omg as demands;
+use contracts/conformances.omg as conf;
+use contracts/external_providers.omg as ext;
+use contracts/numeric_intrinsics.omg as ni;
 use providers.omg as prov;
-use provider_contracts_entrypoints.omg as pc_ep;
+use provider_contracts.omg as pc_ep;
 
 public trait PsiInterfacesProviderContractsTests {
     machine run()

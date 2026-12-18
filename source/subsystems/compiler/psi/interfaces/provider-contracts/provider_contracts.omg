@@ -1,12 +1,16 @@
-// Canonical entrypoint facade for `psi_interfaces_provider_contracts`, wiring
-// all 6 direct modules (`application_demands`, `applications`, `conformances`,
-// `external_providers`, `numeric_intrinsics`, and `providers`).
+// Entry point for `source/subsystems/compiler/psi/interfaces/provider-contracts`.
+//
+// Directory map:
+// - `provider_contracts.omg` — package entry point across providers, applications, and interface contracts
+// - `providers.omg` — core provider interface declarations and validation
+// - `applications/` — boundary applications and scoped application demands (`applications`, `application_demands`)
+// - `contracts/` — conformances, external providers, and numeric intrinsics (`conformances`, `external_providers`, `numeric_intrinsics`)
 
-use application_demands.omg as pc_demands;
-use applications.omg as pc_apps;
-use conformances.omg as pc_conf;
-use external_providers.omg as pc_ext;
-use numeric_intrinsics.omg as pc_ni;
+use applications/application_demands.omg as pc_demands;
+use applications/applications.omg as pc_apps;
+use contracts/conformances.omg as pc_conf;
+use contracts/external_providers.omg as pc_ext;
+use contracts/numeric_intrinsics.omg as pc_ni;
 use providers.omg as pc_prov;
 
 public machine provider_contracts_build_scoped_demands(
