@@ -3231,6 +3231,8 @@ machine crash_promise(
 // All result clauses constrain the same declared binder. Intersect them
 // once so every return and every caller sees the whole contract.
 public data ResultBound [copy] {
+    // Nonzero when the result must be this formal, not merely a value in its range.
+    forwarded: u64;
     present: bool;
     count: u64;
     range: |ranges|::ScalarInterval;
@@ -3256,10 +3258,23 @@ machine normal_clauses(
             let start: u64 = pos.offset;
             !body.record_result.reference && case_returns(bytes, pos, locals, table, params, ops, body, start, 0, false)
         },
-        result.id == 0 || !full.valid -> false,
+        !body.declared_must_crash && (result.id == 0 || !full.valid) -> false,
         _ -> {
-            body.result_bound = ResultBound { present: true, count: clauses.value as u64, range: full };
-            intersect(bytes, pos, result, @mutable body.result_bound, clauses.value as u64)
+            mutable bound: ResultBound = ResultBound { present: true, count: clauses.value as u64, range: full, .. };
+            transition {
+                !intersect(bytes, pos, result, body.declared_must_crash, @mutable bound, clauses.value as u64) -> false,
+                bound.forwarded != 0 && !same_type(parameter_type(params, body.parameter_count, bound.forwarded), result.scalar_type) -> false,
+                _ -> {
+                    match bound.forwarded != 0 {
+                        true -> {
+                            bound.range = narrow(bytes, body.requirements, bound.forwarded, bound.range);
+                        },
+                        false -> {}
+                    };
+                    body.result_bound = bound;
+                    body.declared_must_crash || (bound.range.valid && bound.range.lo <= bound.range.hi)
+                }
+            }
         }
     }
 
@@ -3267,6 +3282,7 @@ machine normal_clauses(
         bytes: @[u8],
         pos: @mutable |cursor|::Cursor,
         result: ScalarValue,
+        no_return: bool,
         bound: @mutable ResultBound,
         remaining: u64
     ) -> bool
@@ -3276,24 +3292,45 @@ machine normal_clauses(
             true -> true,
             false -> {
                 let id: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
-                let prop: |conditions|::Comparison = |conditions|::read(bytes, pos);
-                let upper: bool = prop.left.id == result.id && prop.right.id == 0;
-                let lower: bool = prop.right.id == result.id && prop.left.id == 0;
+                mutable reader: |wire|::WireReader = |wire|::WireReader { offset: pos.offset };
+                let row: |proposition|::Statement = |proposition|::read(@mutable reader, bytes);
+                pos.offset = reader.offset;
                 transition {
-                    !id.ok || id.value != (bound.count -| remaining) +| 1 -> false,
-                    prop.relation == 0 || prop.width != result.scalar_type.width || prop.signed != result.scalar_type.signed || (!upper && !lower) -> false,
-                    _ -> {
-                        let bits: u64 = match upper {
-                            true -> prop.right.bits,
-                            false -> prop.left.bits
-                        };
-                        bound.range = |ranges|::constrain(bound.range, prop.relation, upper, integer_literal(bits, prop.signed));
-                        transition bound.range.valid && bound.range.lo <= bound.range.hi {
-                            false -> false,
-                            true -> intersect(bytes, pos, result, bound, remaining - 1)
-                        }
-                    }
+                    !id.ok || id.value != (bound.count -| remaining) +| 1 || row.status != |err|::CODEC_OK -> false,
+                    !include(bytes, row, result, no_return, bound) -> false,
+                    _ -> intersect(bytes, pos, result, no_return, bound, remaining - 1)
                 }
+            }
+        }
+    }
+
+    machine include(
+        bytes: @[u8],
+        row: |proposition|::Statement,
+        result: ScalarValue,
+        no_return: bool,
+        bound: @mutable ResultBound
+    ) -> bool {
+        // prepare_flow checked every terminal edge before normal clauses.
+        let prop: |conditions|::Comparison = |conditions|::comparison(bytes, row);
+        let upper: bool = prop.left.id == result.id;
+        let other: |conditions|::Term = match upper {
+            true -> prop.right,
+            false -> prop.left
+        };
+        transition {
+            row.rows == 1 && (row.tag == |proposition|::FALSEHOOD || row.tag == |proposition|::TRUTH) -> no_return,
+            result.id == 0 || !bound.range.valid || prop.relation == 0 || prop.width != result.scalar_type.width || prop.signed != result.scalar_type.signed ->
+                false,
+            !upper && prop.right.id != result.id -> false,
+            other.id == 0 -> {
+                bound.range = |ranges|::constrain(bound.range, prop.relation, upper, integer_literal(other.bits, prop.signed));
+                bound.range.valid && bound.range.lo <= bound.range.hi
+            },
+            prop.relation != |proposition|::EQUAL || other.id == result.id || (bound.forwarded != 0 && bound.forwarded != other.id) -> false,
+            _ -> {
+                bound.forwarded = other.id;
+                true
             }
         }
     }
@@ -3358,8 +3395,9 @@ public machine proves_normal_bound(
 ) -> bool {
     transition {
         !body.result_bound.present -> true,
-        // Structural guarantees were discharged with the local place table.
-        body.record_result.storage != 0 -> body.ok && body.result_bound.count != 0,
+        // The body reader discharged structural guarantees with the local
+        // places and must-crash guarantees with the checked exit graph.
+        body.record_result.storage != 0 || body.declared_must_crash -> body.ok && body.result_bound.count != 0,
         body.block_count == 0 || body.first_block >= table.rows.length || body.block_count > table.rows.length - body.first_block -> false,
         body.result.id != body.parameter_count +| 1 || body.parameter_count > params.length || body.operation_count > ops.length -> false,
         parameter_type(params, body.parameter_count, body.result.id).tag != 0 -> false,
@@ -3395,6 +3433,7 @@ public machine proves_normal_bound(
                             false -> incoming
                         };
                         transition {
+                            body.result_bound.forwarded != 0 && body.result_bound.forwarded != value -> false,
                             value == 0 || value == body.result.id || !actual.valid || !same_type(actual.ty, required.ty) -> false,
                             actual.lo > actual.hi || actual.lo < required.lo || actual.hi > required.hi -> false,
                             _ -> returns(bytes, body, table, arguments, params, ops, slot + 1, true)
@@ -5751,6 +5790,26 @@ machine forwards_result(
     }
 }
 
+// InvokeNoNormal has no output binder, even when the target declares a
+// scalar result. Keep its checked crash route and input obligations.
+machine call_result(
+    op: ScalarOperation,
+    callee: @ScalarBodyResult
+) -> bool {
+    transition {
+        op.invoke_no_normal ->
+            callee.declared_must_crash && callee.record_result.storage == 0 && op.kind == UNIT_CALL && op.result.id == 0 && same_type(
+                op.result.scalar_type,
+                unit_result_type()
+            ),
+        _ ->
+            direct_call(op.kind) && (op.kind == UNIT_CALL) == (callee.result.id == 0 && callee.record_result.storage == 0) && same_type(
+                op.result.scalar_type,
+                callee.result.scalar_type
+            )
+    }
+}
+
 // Bind the runtime call's argument use sites and result to the callee's checked
 // signature. The same argument scratch populated by read_with_call is required.
 public machine call_at(
@@ -5771,14 +5830,12 @@ public machine call_at(
         op_index >= caller.operation_count || op_index >= ops.length || caller.parameter_count > params.length || callee.parameter_count > expected.length ->
             false,
         recursive && !forwards_result(table.rows[block], ops[op_index], op_index) -> false,
-        ops[op_index].invoke_no_normal && !callee.declared_must_crash -> false,
+        !call_result(ops[op_index], @callee) -> false,
         ops[op_index].constant != (callee.crash_mask as u64) -> false,
         !|inputs|::matches(@table.records, ops[op_index].record_arguments, callee.layout.parameters.span) -> false,
         !|frames|::covers_call(@table.records, ops[op_index].record_arguments, caller.layout.parameters.span, caller.frame, callee.frame, @caller.layout.first[..]) ->
             false,
         !matching_record_results(@caller.layout, ops[op_index].record_result, @callee.layout, callee.record_result) -> false,
-        !direct_call(ops[op_index].kind) || (ops[op_index].kind == UNIT_CALL) != (callee.result.id == 0 && callee.record_result.storage == 0) || !same_type(ops[op_index].result.scalar_type, callee.result.scalar_type) ->
-            false,
         ops[op_index].argument_count != callee.parameter_count || ops[op_index].argument_start > arguments.length || callee.parameter_count > arguments.length - ops[op_index].argument_start ->
             false,
         ops[op_index].requirements.count != callee.requirements.count -> false,
@@ -6267,28 +6324,28 @@ machine direct_range(
             narrow(bytes, caller, id, |ranges|::full_range(ty))
         }
     }
+}
 
-    machine narrow(
-        bytes: @[u8],
-        facts: |conditions|::Conditions,
-        id: u64,
-        range: |ranges|::ScalarInterval
-    ) -> |ranges|::ScalarInterval
-        terminates by facts.count
-    {
-        transition !range.valid || facts.count == 0 {
-            true -> range,
-            false -> {
-                mutable pos: |cursor|::Cursor = |cursor|::Cursor { offset: facts.offset };
-                let fact: |conditions|::Comparison = |conditions|::read(bytes, @mutable pos);
-                let next: |ranges|::ScalarInterval = match {
-                    fact.width != range.ty.width || fact.signed != range.ty.signed -> range,
-                    fact.left.id == id && fact.right.id == 0 -> |ranges|::constrain(range, fact.relation, true, integer_literal(fact.right.bits, fact.signed)),
-                    fact.right.id == id && fact.left.id == 0 -> |ranges|::constrain(range, fact.relation, false, integer_literal(fact.left.bits, fact.signed)),
-                    _ -> range
-                };
-                narrow(bytes, |conditions|::Conditions { offset: pos.offset, count: facts.count - 1 }, id, next)
-            }
+machine narrow(
+    bytes: @[u8],
+    facts: |conditions|::Conditions,
+    id: u64,
+    range: |ranges|::ScalarInterval
+) -> |ranges|::ScalarInterval
+    terminates by facts.count
+{
+    transition !range.valid || facts.count == 0 {
+        true -> range,
+        false -> {
+            mutable pos: |cursor|::Cursor = |cursor|::Cursor { offset: facts.offset };
+            let fact: |conditions|::Comparison = |conditions|::read(bytes, @mutable pos);
+            let next: |ranges|::ScalarInterval = match {
+                fact.width != range.ty.width || fact.signed != range.ty.signed -> range,
+                fact.left.id == id && fact.right.id == 0 -> |ranges|::constrain(range, fact.relation, true, integer_literal(fact.right.bits, fact.signed)),
+                fact.right.id == id && fact.left.id == 0 -> |ranges|::constrain(range, fact.relation, false, integer_literal(fact.left.bits, fact.signed)),
+                _ -> range
+            };
+            narrow(bytes, |conditions|::Conditions { offset: pos.offset, count: facts.count - 1 }, id, next)
         }
     }
 }

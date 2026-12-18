@@ -306,6 +306,14 @@ public machine test_invoke_no_normal_keeps_its_edge_and_checks_the_callee()
     mutable params: [|body|::ScalarValue; 0];
     mutable args: [u64; 0];
     require_true(|body|::call_at(@wire[..], caller, callee, @table, @params[..], @ops[..], @params[..], @args[..], 0, false));
+    callee.result = |body|::ScalarValue { id: 1, scalar_type: |body|::unsigned_type(64) };
+    require_true(|body|::call_at(@wire[..], caller, callee, @table, @params[..], @ops[..], @params[..], @args[..], 0, false));
+    ops[0].invoke_no_normal = false;
+    require_true(!|body|::call_at(@wire[..], caller, callee, @table, @params[..], @ops[..], @params[..], @args[..], 0, false));
+    ops[0].invoke_no_normal = true;
+    ops[0].result.id = 7;
+    require_true(!|body|::call_at(@wire[..], caller, callee, @table, @params[..], @ops[..], @params[..], @args[..], 0, false));
+    ops[0].result.id = 0;
     callee.declared_must_crash = false;
     require_true(!|body|::call_at(@wire[..], caller, callee, @table, @params[..], @ops[..], @params[..], @args[..], 0, false));
     callee.declared_must_crash = true;
@@ -2356,6 +2364,21 @@ public machine test_rust_identity_result_bound()
     let decoded: |body|::ScalarBodyResult = decode_row(2, @encoded[..]);
     require_true(decoded.ok && decoded.next_offset == encoded.length && decoded.result_bound.present);
     require_true(decoded.result_bound.range.lo == 0 && decoded.result_bound.range.hi == 255);
+    // Replace the literal comparison by x == result. A promise to
+    // return x is stronger than a range containing every possible x.
+    mutable identity: [u8; 414];
+    require_true(|bytes|::write_bytes(@mutable identity[..], 0, @encoded[..376]).ok);
+    identity[375] = 4;
+    require_true(|bytes|::write_bytes(@mutable identity[..], 376, @encoded[376..393]).ok);
+    identity[381] = 1;
+    require_true(|bytes|::write_bytes(@mutable identity[..], 393, @encoded[376..393]).ok);
+    let forwarded: |body|::ScalarBodyResult = decode_row(2, @identity[..]);
+    require_true(forwarded.ok && forwarded.next_offset == identity.length && forwarded.result_bound.forwarded == 1);
+    identity[381] = 2;
+    require_true(!decode_row(2, @identity[..]).ok);
+    identity[375] = 2;
+    identity[376] = 0;
+    require_true(!decode_row(2, @identity[..380]).ok);
     // A returned parameter need not equal its maximum.
     encoded[375] = 4;
     require_true(!decode_row(2, @encoded[..]).ok);
@@ -3282,12 +3305,16 @@ public machine test_normal_bound_uses_only_the_guard_reaching_each_return()
         parameter_count: 1,
         operation_count: 2,
         result: |body|::ScalarValue { id: 2, scalar_type: word },
-        result_bound: |body|::ResultBound { present: true, count: 1, range: required },
+        result_bound: |body|::ResultBound { present: true, count: 1, range: required, .. },
         ..
     };
     mutable bytes_in: [u8; 0];
     mutable args: [u64; 0];
     require_true(|body|::proves_normal_bound(@bytes_in[..], @row, @table, @params[..], @ops[..], @args[..]));
+    // The constant on the first edge satisfies the range but is not the input.
+    mutable identity: |body|::ScalarBodyResult = row;
+    identity.result_bound.forwarded = 1;
+    require_true(!|body|::proves_normal_bound(@bytes_in[..], @identity, @table, @params[..], @ops[..], @args[..]));
     table.rows[2].exit = |body|::ScalarExit::Return { edge: 3, value: 1 };
     require_true(!|body|::proves_normal_bound(@bytes_in[..], @row, @table, @params[..], @ops[..], @args[..]));
     table.rows[2].exit = |body|::ScalarExit::Jump { successor: |body|::ScalarSuccessor { edge: 3, target: 3,.. } };
@@ -3528,7 +3555,8 @@ public machine test_return_bound_includes_every_argument_at_the_join_position()
         result_bound: |body|::ResultBound {
             present: true,
             count: 2,
-            range: |ranges|::ScalarInterval { valid: true, ty: word, lo: 40, hi: 63, .. }
+            range: |ranges|::ScalarInterval { valid: true, ty: word, lo: 40, hi: 63, .. },
+            ..
         },
         ..
     };
@@ -3722,4 +3750,80 @@ public machine test_record_requirements_bind_typed_fields_and_exact_remainders()
     bound[27] = 2;
     bound[14] = 2;
     require_true(!|record_rules|::proves(@bound[..], @fields[..]));
+}
+
+// Rust unsigned_64bit_bitwise_and_mask_bound, exercise::bad() -> u64
+// crashes Trap ensures false. Semantic declaration 19952..20011, body
+// 88323..88624. The graph has only a Crash exit and no normal witness.
+public machine test_scalar_crash_checks_the_exit_before_using_false()
+    satisfies ScalarMachineBodyTests::run
+    crashes? Trap
+{
+    mutable wire: [u8; 360];
+    require_true(|bytes|::write_bytes(
+        @mutable wire[..],
+        0,
+        "\x3e\x01\0\0\x3f\x01\0\0\x40\x01\0\0\0\0\0\0\x41\x01\0\0\xbf\0\0\0\xa8\xcb\x7e\xfc\xcc\xa5\x59\x2f\xa0\xee\x36\x45\x55\x21\x87\x9b\x03\x24\x4a\x6e\xb5\x19\xdc\x04\xee\xed\x6c\xf8\x7b\x94\x57\xe1\0\0\0"
+    ).ok);
+    require_true(|bytes|::write_bytes(
+        @mutable wire[..],
+        59,
+        "\x23\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0"
+    ).ok);
+    require_true(|bytes|::write_bytes(@mutable wire[..], 120, "\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x04\x01\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\0\0\x23\0\0\0\0\0\0\0\x01").ok);
+    require_true(|bytes|::write_bytes(
+        @mutable wire[..],
+        221,
+        "\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\x01\0\0\0\0\0\0\0\x02\x02\x40\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\x01\0\0\0\x01\x01\0\0\0\0\x01\0\x01\0\0\0\x01"
+    ).ok);
+    require_true(|bytes|::write_bytes(
+        @mutable wire[..],
+        280,
+        "\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\x01\0\0\0\0\x01\0\0\0\x01\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
+    ).ok);
+    require_true(|bytes|::write_bytes(@mutable wire[..], 339, "\x01\0\0\0\x01\0\0\0\0\0\0\0\x01\0\0\0\x02\0\0\0\0").ok);
+
+    mutable decl: [u8; 59];
+    require_true(|bytes|::write_bytes(@mutable decl[..], 0, @wire[..59]).ok);
+    require_true(|bytes|::write_bytes(@mutable wire[..], 162, @decl[..]).ok);
+    let checked: |body|::ScalarBodyResult = read(@wire[..]);
+    require_true(checked.ok && checked.next_offset == wire.length && checked.declared_must_crash);
+    require_true(checked.result.id == 1 && checked.result_bound.present && checked.result_bound.count == 1);
+    wire[343] = 2;
+    require_true(!read(@wire[..]).ok);
+    wire[343] = 1;
+    wire[143] = 2;
+    require_true(!read(@wire[..]).ok);
+    wire[143] = 1;
+    wire[279] = 0;
+    require_true(!read(@wire[..]).ok);
+
+    machine read(
+        raw: @[u8]
+    ) -> |body|::ScalarBodyResult {
+        mutable table: |body|::ScalarBlocks;
+        mutable types: [u32; 1];
+        mutable parameters: [|body|::ScalarValue; 1];
+        mutable operations: [|body|::ScalarOperation; 1];
+        mutable sites: [|body|::CallSite; 0];
+        mutable arguments: [u64; 0];
+        mutable heads: [u64; 1];
+        |body|::reset_blocks(@mutable table);
+        |body|::read_for_target(
+            raw,
+            59,
+            35,
+            0,
+            59,
+            @mutable types[..],
+            @mutable parameters[..],
+            @mutable operations[..],
+            @sites[..],
+            @mutable arguments[..],
+            0,
+            @mutable table,
+            @mutable heads[..],
+            true
+        )
+    }
 }
