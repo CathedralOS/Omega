@@ -205,7 +205,76 @@ impl<'a> SideTableContext<'a> {
         Ok(id)
     }
 
-    pub(super) fn type_reference_has_constrained_descendant(
+    pub(in crate::side_table_lowering) fn spec_type_arg_refs_for(
+        &self,
+        spec_id: Option<SpecId>,
+    ) -> Vec<TypeReferenceHandle> {
+        let Some(spec_id) = spec_id else {
+            return Vec::new();
+        };
+        let packed = self.prepared.specialization_type_arg_refs(spec_id);
+        if packed.is_empty() {
+            return Vec::new();
+        }
+        packed
+            .iter()
+            .map(|&raw| {
+                if raw == 0 {
+                    TypeReferenceHandle::invalid()
+                } else {
+                    TypeReferenceHandle::from_parts(raw as u32, (raw >> 32) as u32)
+                }
+            })
+            .collect()
+    }
+
+    fn active_spec_arg_ref_for_type_reference(
+        &self,
+        handle: TypeReferenceHandle,
+    ) -> Option<(usize, TypeReferenceHandle)> {
+        if !handle.is_valid() || self.active_spec_type_arg_refs.is_empty() {
+            return None;
+        }
+        if !matches!(
+            self.syntax.type_references.type_reference(handle),
+            syntax_trees::types::TypeReferenceNode::Named(_)
+        ) {
+            return None;
+        }
+        let symbol = self.resolved.type_symbol(self.dense_index, handle)?;
+        let span = self.active_type_parameters?;
+        let params = self.syntax.items.type_parameters(span);
+        let tp_index = params.iter().position(|parameter| {
+            self.resolved.parameter_symbol(parameter.name.source_span()) == Some(symbol)
+        })?;
+        let arg_ref = *self.active_spec_type_arg_refs.get(tp_index)?;
+        (arg_ref.is_valid() && arg_ref != handle).then_some((tp_index, arg_ref))
+    }
+
+    pub(in crate::side_table_lowering) fn type_contains_generic_param(
+        &self,
+        type_id: TypeId,
+    ) -> bool {
+        let Some(row) = self.typed.type_pool.row(type_id) else {
+            return false;
+        };
+        match row.kind {
+            TypeKind::GenericParam => true,
+            TypeKind::Reference | TypeKind::Slice | TypeKind::Array => TypeId::new(row.data_first)
+                .is_some_and(|inner| self.type_contains_generic_param(inner)),
+            TypeKind::GenericInstance => self
+                .typed
+                .type_pool
+                .arguments_slice(row.data_second, row.data_third)
+                .iter()
+                .any(|&arg| {
+                    TypeId::new(arg).is_some_and(|inner| self.type_contains_generic_param(inner))
+                }),
+            _ => false,
+        }
+    }
+
+    pub(in crate::side_table_lowering) fn type_reference_has_constrained_descendant(
         &self,
         handle: TypeReferenceHandle,
     ) -> bool {
@@ -214,6 +283,11 @@ impl<'a> SideTableContext<'a> {
         }
         match self.syntax.type_references.type_reference(handle) {
             syntax_trees::types::TypeReferenceNode::Constrained { .. } => true,
+            syntax_trees::types::TypeReferenceNode::Named(_) => self
+                .active_spec_arg_ref_for_type_reference(handle)
+                .is_some_and(|(_, arg_ref)| {
+                    self.type_reference_has_constrained_descendant(arg_ref)
+                }),
             syntax_trees::types::TypeReferenceNode::Generic { arguments, .. } => self
                 .syntax
                 .type_references
@@ -650,6 +724,19 @@ impl<'a> SideTableContext<'a> {
                 inner_type_id,
                 spec_type_args,
             );
+        }
+        if let Some((tp_index, arg_ref)) =
+            self.active_spec_arg_ref_for_type_reference(type_reference)
+        {
+            let concrete_type_id = spec_type_args
+                .get(tp_index)
+                .copied()
+                .and_then(TypeId::new)
+                .unwrap_or(type_id);
+            let prev_refs = std::mem::take(&mut self.active_spec_type_arg_refs);
+            let result = self.lower_type_for_reference(machine_id, arg_ref, concrete_type_id, &[]);
+            self.active_spec_type_arg_refs = prev_refs;
+            return result;
         }
         if let Some(view) = super::super::views::placed(self, machine_id, type_reference)? {
             return Ok(Some(ValueType::record(view)));

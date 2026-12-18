@@ -187,6 +187,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 .unwrap_or_default(),
         };
         let mut resolved_args = Vec::with_capacity(call.machine_arguments.len());
+        let mut resolved_arg_refs = Vec::with_capacity(call.machine_arguments.len());
         for arg in call.machine_arguments.iter() {
             if let [single] = arg.path.as_ref()
                 && arg.application.is_none()
@@ -196,10 +197,26 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 && let Some(&concrete) = self.spec_type_args.get(pos)
             {
                 resolved_args.push(concrete);
+                resolved_arg_refs.push(
+                    self.context
+                        .active_spec_type_arg_refs
+                        .get(pos)
+                        .copied()
+                        .unwrap_or_else(syntax_trees::types::TypeReferenceHandle::invalid),
+                );
             } else if arg.type_reference.is_valid()
                 && let Some(ty) = self.context.type_reference_type(arg.type_reference)
             {
                 resolved_args.push(ty.raw());
+                let forwarded = if self
+                    .context
+                    .type_reference_has_constrained_descendant(arg.type_reference)
+                {
+                    arg.type_reference
+                } else {
+                    syntax_trees::types::TypeReferenceHandle::invalid()
+                };
+                resolved_arg_refs.push(forwarded);
             } else {
                 return Ok(None);
             }
@@ -220,6 +237,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             symbol.raw(),
             machine_decl,
             &resolved_args,
+            &resolved_arg_refs,
         )?;
         Ok(Some(boundary))
     }

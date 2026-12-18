@@ -373,6 +373,7 @@ mod tests {
                         declaration_index: slot,
                         is_nested: false,
                         type_args: prepared_source::side_table::DenseSliceRange::default(),
+                        type_arg_refs: prepared_source::side_table::DenseSliceRange::default(),
                         key_hash: 0,
                         body_expression_base: 0,
                         body_expression_count: 0,

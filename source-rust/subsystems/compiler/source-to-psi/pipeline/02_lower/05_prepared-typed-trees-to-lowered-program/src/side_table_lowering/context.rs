@@ -351,6 +351,11 @@ enum CanonicalGenericArg {
         owner_symbol: u32,
         args: Vec<CanonicalGenericArg>,
     },
+    Reference {
+        access: u32,
+        inner: Box<CanonicalGenericArg>,
+    },
+    Slice(Box<CanonicalGenericArg>),
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -373,6 +378,14 @@ fn hash_canonical_generic_arg(mut hash: u64, arg: &CanonicalGenericArg) -> u64 {
                 hash = hash_canonical_generic_arg(hash, nested);
             }
             hash
+        }
+        CanonicalGenericArg::Reference { access, inner } => {
+            hash = fnv1a_mix_u32(fnv1a_mix_u32(hash, 5), *access);
+            hash_canonical_generic_arg(hash, inner)
+        }
+        CanonicalGenericArg::Slice(inner) => {
+            hash = fnv1a_mix_u32(hash, 6);
+            hash_canonical_generic_arg(hash, inner)
         }
     }
 }
@@ -762,6 +775,7 @@ pub(crate) struct SideTableContext<'a> {
     /// Active machine's generic type parameters while lowering its signature (before
     /// `machine_plans.push`).
     pub(crate) active_type_parameters: Option<arena::HandleSpan<syntax_trees::item::TypeParameter>>,
+    pub(super) active_spec_type_arg_refs: Vec<TypeReferenceHandle>,
     /// Declaration-owned `(parameter symbol, value)` const bindings while expanding a generic
     /// `Item::TypeAlias` whose RHS computes a `FixedArrayExtent::Expression`.
     active_alias_const_params: Vec<(SymbolId, u64)>,
@@ -866,6 +880,7 @@ impl<'a> SideTableContext<'a> {
             selected_provider_methods: Vec::new(),
             active_const_overrides: Vec::new(),
             active_type_parameters: None,
+            active_spec_type_arg_refs: Vec::new(),
             active_alias_const_params: Vec::new(),
             pending_cleanups: Vec::new(),
             theorem_parameters: Vec::new(),

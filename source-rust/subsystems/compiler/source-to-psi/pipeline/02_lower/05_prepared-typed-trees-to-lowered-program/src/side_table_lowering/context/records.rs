@@ -176,6 +176,7 @@ impl<'a> SideTableContext<'a> {
             }
         }
         let prev_active_tparams = self.active_type_parameters;
+        let prev_active_arg_refs = std::mem::take(&mut self.active_spec_type_arg_refs);
         if !definition.type_parameters.is_empty() {
             self.active_type_parameters = Some(definition.type_parameters);
         }
@@ -219,6 +220,7 @@ impl<'a> SideTableContext<'a> {
             self.lower_data_shape(machine_id, definition, type_args, &mut erased)
         };
         self.active_type_parameters = prev_active_tparams;
+        self.active_spec_type_arg_refs = prev_active_arg_refs;
         let witnesses: Vec<_> = self
             .active_some_witnesses
             .drain(prev_witnesses_len..)
@@ -1114,7 +1116,12 @@ impl<'a> SideTableContext<'a> {
             lowered,
             crate::lower::places::borrowed_access(access),
         )?;
-        Ok(ValueType::record(descriptor))
+        let qualification = lowered.qualification();
+        let regions = match lowered {
+            ValueType::Record(_, _, regions) => regions,
+            _ => Default::default(),
+        };
+        Ok(ValueType::Record(descriptor, qualification, regions))
     }
 
     /// Returns reference access if `type_id` is a `TypeKind::Reference` (and not a slice

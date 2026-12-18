@@ -738,9 +738,34 @@ pub(super) fn declarations(
         let Item::Domain(definition) = syntax.items.item(handle) else {
             return Err(unsupported(machine));
         };
-        if definition.type_parameters.is_empty() {
-            entries.push((instance, None));
-        } else if let Some(ValueType::Record(record, _, _)) = carrier {
+        let target_has_generic = context
+            .type_reference_type(definition.target_type)
+            .is_some_and(|target| context.type_contains_generic_param(target));
+        let concrete_carrier = match carrier {
+            Some(ValueType::Record(record, _, _)) => {
+                match context.records.get(record).map(|row| &row.shape) {
+                    Some(crate::body::StorageShape::Reference { referent, .. }) => Some(*referent),
+                    _ => Some(record),
+                }
+            }
+            _ => None,
+        };
+        if definition.type_parameters.is_empty() && !target_has_generic {
+            let target_record = context
+                .type_reference_type(definition.target_type)
+                .and_then(|target| context.lower_type(machine, target, &[]).ok().flatten())
+                .and_then(|ty| match ty {
+                    ValueType::Record(record, _, _) => Some(record),
+                    _ => None,
+                });
+            if let Some(record) = concrete_carrier
+                && target_record != Some(record)
+            {
+                entries.push((instance, Some(record)));
+            } else {
+                entries.push((instance, None));
+            }
+        } else if let Some(record) = concrete_carrier {
             entries.push((instance, Some(record)));
         }
     }

@@ -236,6 +236,7 @@ pub(super) fn register_specialized_generic_boundary_machines(
     let mut registered_specializations: Vec<(
         u32,
         Vec<u32>,
+        Vec<syntax_trees::types::TypeReferenceHandle>,
         Vec<(usize, u64)>,
         semantic_vocabulary::BoundaryMachineId,
     )> = Vec::new();
@@ -353,8 +354,11 @@ pub(super) fn register_specialized_generic_boundary_machines(
             let caller_spec_args: Vec<u32> = spec_opt
                 .map(|s| context.prepared.specialization_type_args(s).to_vec())
                 .unwrap_or_default();
+            let caller_spec_arg_refs = context.spec_type_arg_refs_for(spec_opt);
 
             let mut type_args: Vec<u32> = vec![0; total_params];
+            let mut type_arg_refs: Vec<syntax_trees::types::TypeReferenceHandle> =
+                vec![syntax_trees::types::TypeReferenceHandle::invalid(); total_params];
             let mut const_overrides: Vec<(usize, u64)> = Vec::new();
             let mut satisfied_erased_const: Vec<bool> = vec![false; total_params];
 
@@ -439,6 +443,18 @@ pub(super) fn register_specialized_generic_boundary_machines(
                         Some(typed_trees::side_table::TypeKind::GenericParam)
                     ) {
                         type_args[idx] = concrete.raw();
+                        if context
+                            .type_reference_has_constrained_descendant(static_arg.type_reference)
+                        {
+                            type_arg_refs[idx] = static_arg.type_reference;
+                        } else if let Some(row) = context.typed.type_pool.row(raw_ty)
+                            && row.kind == typed_trees::side_table::TypeKind::GenericParam
+                            && let Some(&forwarded) =
+                                caller_spec_arg_refs.get(row.data_second as usize)
+                            && forwarded.is_valid()
+                        {
+                            type_arg_refs[idx] = forwarded;
+                        }
                         continue;
                     }
                 }
@@ -482,6 +498,11 @@ pub(super) fn register_specialized_generic_boundary_machines(
                         )
                     {
                         type_args[idx] = cid.raw();
+                        if let Some(&forwarded) = caller_spec_arg_refs.get(caller_idx)
+                            && forwarded.is_valid()
+                        {
+                            type_arg_refs[idx] = forwarded;
+                        }
                         continue;
                     }
                 }
@@ -571,11 +592,12 @@ pub(super) fn register_specialized_generic_boundary_machines(
             let call_source =
                 crate::SourceOrigin::of(context.syntax.expressions.source_span(call_handle));
 
-            let boundary_id = if let Some(&(_, _, _, existing)) = registered_specializations
+            let boundary_id = if let Some(&(_, _, _, _, existing)) = registered_specializations
                 .iter()
-                .find(|(entry_sym, entry_args, entry_consts, _)| {
+                .find(|(entry_sym, entry_args, entry_refs, entry_consts, _)| {
                     *entry_sym == symbol_id
                         && *entry_args == type_args
+                        && *entry_refs == type_arg_refs
                         && *entry_consts == const_overrides
                 }) {
                 existing
@@ -693,6 +715,10 @@ pub(super) fn register_specialized_generic_boundary_machines(
                 }
 
                 context.active_const_overrides = const_overrides.clone();
+                let prev_arg_refs = std::mem::replace(
+                    &mut context.active_spec_type_arg_refs,
+                    type_arg_refs.clone(),
+                );
                 let first_state =
                     first_state_handle.map(|handle| context.syntax.items.state(handle).clone());
                 let signature_result = lower_machine_signature_with_type_args(
@@ -704,6 +730,7 @@ pub(super) fn register_specialized_generic_boundary_machines(
                     first_state.as_ref(),
                     Some(&type_args),
                 );
+                context.active_spec_type_arg_refs = prev_arg_refs;
                 context.active_const_overrides.clear();
                 let mut signature = signature_result?;
                 if matches!(signature.crashes, CrashCeiling::Inferred) {
@@ -746,6 +773,7 @@ pub(super) fn register_specialized_generic_boundary_machines(
                 registered_specializations.push((
                     symbol_id,
                     type_args,
+                    type_arg_refs,
                     const_overrides,
                     boundary_id,
                 ));

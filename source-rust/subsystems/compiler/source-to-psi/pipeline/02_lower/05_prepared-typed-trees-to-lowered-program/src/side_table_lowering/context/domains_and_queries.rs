@@ -81,7 +81,10 @@ impl<'a> SideTableContext<'a> {
             CanonicalGenericArg::GenericInstance { owner_symbol, args } => {
                 (*owner_symbol, Some(args))
             }
-            CanonicalGenericArg::ConstU64(_) | CanonicalGenericArg::ValueIndex => return None,
+            CanonicalGenericArg::ConstU64(_)
+            | CanonicalGenericArg::ValueIndex
+            | CanonicalGenericArg::Reference { .. }
+            | CanonicalGenericArg::Slice(_) => return None,
         };
         let Item::Data(data) = self.syntax.items.item(self.item_for_symbol(symbol)?) else {
             return None;

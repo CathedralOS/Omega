@@ -1360,6 +1360,27 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 source,
             ),
             ExpressionNode::StructLiteral(literal) => {
+                let result_type = match (result_type, expected) {
+                    (
+                        Some(ValueType::Record(expr_id, _, _)),
+                        Some(ValueType::Record(expected_id, exp_qual, exp_mult)),
+                    ) if expr_id != expected_id
+                        && self.context.records.get(expr_id).is_some_and(|expr_rec| {
+                            self.context
+                                .records
+                                .get(expected_id)
+                                .is_some_and(|exp_rec| {
+                                    exp_rec
+                                        .identity
+                                        .strip_prefix(expr_rec.identity.as_str())
+                                        .is_some_and(|rest| rest.starts_with("[qual:"))
+                                })
+                        }) =>
+                    {
+                        Some(ValueType::Record(expected_id, exp_qual, exp_mult))
+                    }
+                    _ => result_type,
+                };
                 let Some(ValueType::Record(record_id, _, _)) = result_type else {
                     return Err(refuse(
                         self.machine_id,

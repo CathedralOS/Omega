@@ -250,8 +250,13 @@ pub(in crate::side_table_lowering) fn register_specialized_boundary_machine(
     symbol_id: u32,
     machine_decl: &Machine,
     spec_type_args: &[u32],
+    spec_type_arg_refs: &[syntax_trees::types::TypeReferenceHandle],
 ) -> Checked<semantic_vocabulary::BoundaryMachineId> {
     let prev_active_tparams = context.active_type_parameters;
+    let prev_active_arg_refs = std::mem::replace(
+        &mut context.active_spec_type_arg_refs,
+        spec_type_arg_refs.to_vec(),
+    );
     context.active_type_parameters = Some(context.effective_machine_type_parameters(machine_decl));
     let states = context.syntax.items.state_handles(machine_decl.states);
     let first_state = states
@@ -268,6 +273,7 @@ pub(in crate::side_table_lowering) fn register_specialized_boundary_machine(
         spec_type_args.to_vec(),
     );
     context.active_type_parameters = prev_active_tparams;
+    context.active_spec_type_arg_refs = prev_active_arg_refs;
     let mut signature = result?;
     if matches!(signature.crashes, CrashCeiling::Inferred) {
         signature.crashes = CrashCeiling::DeclaredNone;
@@ -332,6 +338,15 @@ pub(super) fn lower_machine_signature_with_type_args(
     explicit_type_args: Option<&[u32]>,
 ) -> Checked<Signature> {
     let prev_active_tparams = context.active_type_parameters;
+    let prev_active_arg_refs = if explicit_type_args.is_none() {
+        let next_arg_refs = context.spec_type_arg_refs_for(plan.and_then(|p| p.spec_id));
+        Some(std::mem::replace(
+            &mut context.active_spec_type_arg_refs,
+            next_arg_refs,
+        ))
+    } else {
+        None
+    };
     context.active_type_parameters = Some(context.effective_machine_type_parameters(machine_decl));
     let result = lower_machine_signature_inner(
         context,
@@ -343,6 +358,9 @@ pub(super) fn lower_machine_signature_with_type_args(
         explicit_type_args,
     );
     context.active_type_parameters = prev_active_tparams;
+    if let Some(prev) = prev_active_arg_refs {
+        context.active_spec_type_arg_refs = prev;
+    }
     result
 }
 
