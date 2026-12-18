@@ -187,7 +187,6 @@ public machine identity_digest(
     }
 }
 
-const HEAPSORT_MAX_ROOT: u64 = 4611686018427387903u64;
 const BOUNDARY_LINEAR_LIMIT: u64 = 16u64;
 
 public const BOUNDARY_UNIQUE_OK: u8 = 0u8;
@@ -280,33 +279,33 @@ machine sort_u64_heapsort(
 
     machine sift_down(
         arr: @mutable [u64],
-        start: u64,
-        end: u64,
-        fuel: u64
+        root_index: u64,
+        heap_size: u64
     )
-        requires start < end && end <= arr.length
-        terminates by fuel
+        requires root_index < heap_size && heap_size <= arr.length
+        terminates by heap_size - root_index
     {
-        transition fuel > 0u64 && start <= HEAPSORT_MAX_ROOT {
+        let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+        transition root_index < remaining_after_root {
             true -> {
-                let dbl: u64 = start + start;
-                let left: u64 = dbl + 1u64;
-                match left < end {
+                let tail_count: u64 = remaining_after_root - root_index;
+                let left_child: u64 = heap_size - tail_count;
+                let largest_child: u64 = match tail_count > 1u64 {
                     true -> {
-                        let right: u64 = left + 1u64;
-                        let best: u64 = match right < end && arr[left] < arr[right] {
-                            true -> right,
-                            _ -> left
-                        };
-                        match arr[start] < arr[best] {
-                            true -> {
-                                let tmp: u64 = arr[start];
-                                arr[start] = arr[best];
-                                arr[best] = tmp;
-                                sift_down(arr, best, end, fuel - 1u64)
-                            },
-                            _ -> {}
+                        let right_child: u64 = heap_size - (tail_count - 1u64);
+                        match arr[left_child] < arr[right_child] {
+                            true -> right_child,
+                            _ -> left_child
                         }
+                    },
+                    _ -> left_child
+                };
+                transition heap_size - largest_child < heap_size - root_index && arr[root_index] < arr[largest_child] {
+                    true -> {
+                        let saved_root: u64 = arr[root_index];
+                        arr[root_index] = arr[largest_child];
+                        arr[largest_child] = saved_root;
+                        sift_down(arr, largest_child, heap_size)
                     },
                     _ -> {}
                 }
@@ -317,17 +316,17 @@ machine sort_u64_heapsort(
 
     machine build_heap(
         arr: @mutable [u64],
-        cnt: u64,
+        heap_size: u64,
         remaining: u64
     )
-        requires cnt <= arr.length && remaining <= cnt
+        requires heap_size <= arr.length && remaining <= heap_size
         terminates by remaining
     {
         transition remaining > 0u64 {
             true -> {
-                let node: u64 = remaining - 1u64;
-                sift_down(arr, node, cnt, cnt);
-                build_heap(arr, cnt, node)
+                let root_index: u64 = remaining - 1u64;
+                sift_down(arr, root_index, heap_size);
+                build_heap(arr, heap_size, root_index)
             },
             _ -> {}
         }
@@ -335,19 +334,19 @@ machine sort_u64_heapsort(
 
     machine extract_heap(
         arr: @mutable [u64],
-        heap_len: u64
+        heap_size: u64
     )
-        requires heap_len <= arr.length
-        terminates by heap_len
+        requires heap_size <= arr.length
+        terminates by heap_size
     {
-        transition heap_len > 1u64 {
+        transition heap_size > 1u64 {
             true -> {
-                let last: u64 = heap_len - 1u64;
-                let top: u64 = arr[0u64];
-                arr[0u64] = arr[last];
-                arr[last] = top;
-                sift_down(arr, 0u64, last, last);
-                extract_heap(arr, last)
+                let last_index: u64 = heap_size - 1u64;
+                let saved_root: u64 = arr[0u64];
+                arr[0u64] = arr[last_index];
+                arr[last_index] = saved_root;
+                sift_down(arr, 0u64, last_index);
+                extract_heap(arr, last_index)
             },
             _ -> {}
         }
@@ -770,33 +769,33 @@ machine sort_opaque_rows_heapsort(
 
     machine sift_down(
         arr: @mutable [OpaqueCustodyRow],
-        start: u64,
-        end: u64,
-        fuel: u64
+        root_index: u64,
+        heap_size: u64
     )
-        requires start < end && end <= arr.length
-        terminates by fuel
+        requires root_index < heap_size && heap_size <= arr.length
+        terminates by heap_size - root_index
     {
-        transition fuel > 0u64 && start <= HEAPSORT_MAX_ROOT {
+        let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+        transition root_index < remaining_after_root {
             true -> {
-                let dbl: u64 = start + start;
-                let left: u64 = dbl + 1u64;
-                match left < end {
+                let tail_count: u64 = remaining_after_root - root_index;
+                let left_child: u64 = heap_size - tail_count;
+                let largest_child: u64 = match tail_count > 1u64 {
                     true -> {
-                        let right: u64 = left + 1u64;
-                        let best: u64 = match right < end && opaque_row_lt(arr[left], arr[right]) {
-                            true -> right,
-                            _ -> left
-                        };
-                        match opaque_row_lt(arr[start], arr[best]) {
-                            true -> {
-                                let tmp: OpaqueCustodyRow = arr[start];
-                                arr[start] = arr[best];
-                                arr[best] = tmp;
-                                sift_down(arr, best, end, fuel - 1u64)
-                            },
-                            _ -> {}
+                        let right_child: u64 = heap_size - (tail_count - 1u64);
+                        match opaque_row_lt(arr[left_child], arr[right_child]) {
+                            true -> right_child,
+                            _ -> left_child
                         }
+                    },
+                    _ -> left_child
+                };
+                transition heap_size - largest_child < heap_size - root_index && opaque_row_lt(arr[root_index], arr[largest_child]) {
+                    true -> {
+                        let saved_root: OpaqueCustodyRow = arr[root_index];
+                        arr[root_index] = arr[largest_child];
+                        arr[largest_child] = saved_root;
+                        sift_down(arr, largest_child, heap_size)
                     },
                     _ -> {}
                 }
@@ -807,17 +806,17 @@ machine sort_opaque_rows_heapsort(
 
     machine build_heap(
         arr: @mutable [OpaqueCustodyRow],
-        cnt: u64,
+        heap_size: u64,
         remaining: u64
     )
-        requires cnt <= arr.length && remaining <= cnt
+        requires heap_size <= arr.length && remaining <= heap_size
         terminates by remaining
     {
         transition remaining > 0u64 {
             true -> {
-                let node: u64 = remaining - 1u64;
-                sift_down(arr, node, cnt, cnt);
-                build_heap(arr, cnt, node)
+                let root_index: u64 = remaining - 1u64;
+                sift_down(arr, root_index, heap_size);
+                build_heap(arr, heap_size, root_index)
             },
             _ -> {}
         }
@@ -825,19 +824,19 @@ machine sort_opaque_rows_heapsort(
 
     machine extract_heap(
         arr: @mutable [OpaqueCustodyRow],
-        heap_len: u64
+        heap_size: u64
     )
-        requires heap_len <= arr.length
-        terminates by heap_len
+        requires heap_size <= arr.length
+        terminates by heap_size
     {
-        transition heap_len > 1u64 {
+        transition heap_size > 1u64 {
             true -> {
-                let last: u64 = heap_len - 1u64;
-                let top: OpaqueCustodyRow = arr[0u64];
-                arr[0u64] = arr[last];
-                arr[last] = top;
-                sift_down(arr, 0u64, last, last);
-                extract_heap(arr, last)
+                let last_index: u64 = heap_size - 1u64;
+                let saved_root: OpaqueCustodyRow = arr[0u64];
+                arr[0u64] = arr[last_index];
+                arr[last_index] = saved_root;
+                sift_down(arr, 0u64, last_index);
+                extract_heap(arr, last_index)
             },
             _ -> {}
         }
@@ -1260,33 +1259,33 @@ public machine sort_and_dedup_entry_table_suppliers(
 
     machine sift_down(
         xs: @mutable [EntryTableSupplier],
-        start: u64,
-        end: u64,
-        fuel: u64
+        root_index: u64,
+        heap_size: u64
     )
-        requires start < end && end <= xs.length
-        terminates by fuel
+        requires root_index < heap_size && heap_size <= xs.length
+        terminates by heap_size - root_index
     {
-        transition fuel > 0u64 && start <= HEAPSORT_MAX_ROOT {
+        let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+        transition root_index < remaining_after_root {
             true -> {
-                let dbl: u64 = start + start;
-                let left: u64 = dbl + 1u64;
-                match left < end {
+                let tail_count: u64 = remaining_after_root - root_index;
+                let left_child: u64 = heap_size - tail_count;
+                let largest_child: u64 = match tail_count > 1u64 {
                     true -> {
-                        let right: u64 = left + 1u64;
-                        let best: u64 = match right < end && entry_table_supplier_less(xs[left], xs[right]) {
-                            true -> right,
-                            _ -> left
-                        };
-                        match entry_table_supplier_less(xs[start], xs[best]) {
-                            true -> {
-                                let tmp: EntryTableSupplier = xs[start];
-                                xs[start] = xs[best];
-                                xs[best] = tmp;
-                                sift_down(xs, best, end, fuel - 1u64)
-                            },
-                            _ -> {}
+                        let right_child: u64 = heap_size - (tail_count - 1u64);
+                        match entry_table_supplier_less(xs[left_child], xs[right_child]) {
+                            true -> right_child,
+                            _ -> left_child
                         }
+                    },
+                    _ -> left_child
+                };
+                transition heap_size - largest_child < heap_size - root_index && entry_table_supplier_less(xs[root_index], xs[largest_child]) {
+                    true -> {
+                        let saved_root: EntryTableSupplier = xs[root_index];
+                        xs[root_index] = xs[largest_child];
+                        xs[largest_child] = saved_root;
+                        sift_down(xs, largest_child, heap_size)
                     },
                     _ -> {}
                 }
@@ -1297,17 +1296,17 @@ public machine sort_and_dedup_entry_table_suppliers(
 
     machine build_heap(
         xs: @mutable [EntryTableSupplier],
-        n: u64,
+        heap_size: u64,
         remaining: u64
     )
-        requires n <= xs.length && remaining <= n
+        requires heap_size <= xs.length && remaining <= heap_size
         terminates by remaining
     {
         transition remaining > 0u64 {
             true -> {
-                let node: u64 = remaining - 1u64;
-                sift_down(xs, node, n, n);
-                build_heap(xs, n, node)
+                let root_index: u64 = remaining - 1u64;
+                sift_down(xs, root_index, heap_size);
+                build_heap(xs, heap_size, root_index)
             },
             _ -> {}
         }
@@ -1315,19 +1314,19 @@ public machine sort_and_dedup_entry_table_suppliers(
 
     machine extract_heap(
         xs: @mutable [EntryTableSupplier],
-        heap_len: u64
+        heap_size: u64
     )
-        requires heap_len <= xs.length
-        terminates by heap_len
+        requires heap_size <= xs.length
+        terminates by heap_size
     {
-        transition heap_len > 1u64 {
+        transition heap_size > 1u64 {
             true -> {
-                let last: u64 = heap_len - 1u64;
-                let top: EntryTableSupplier = xs[0u64];
-                xs[0u64] = xs[last];
-                xs[last] = top;
-                sift_down(xs, 0u64, last, last);
-                extract_heap(xs, last)
+                let last_index: u64 = heap_size - 1u64;
+                let saved_root: EntryTableSupplier = xs[0u64];
+                xs[0u64] = xs[last_index];
+                xs[last_index] = saved_root;
+                sift_down(xs, 0u64, last_index);
+                extract_heap(xs, last_index)
             },
             _ -> {}
         }

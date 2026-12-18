@@ -227,32 +227,33 @@ machine is_positions_sorted(
 
 machine sift_down_positions(
     pos: @mutable [InstrPos],
-    heap_len: u64,
-    root_index: u64,
-    steps_remaining: u64
+    heap_size: u64,
+    root_index: u64
 )
-    requires heap_len <= pos.length && root_index < heap_len
-    terminates by steps_remaining
+    requires heap_size <= pos.length && root_index < heap_size
+    terminates by heap_size - root_index
 {
-    transition steps_remaining > 0u64 && root_index < 4611686018427387903u64 {
+    let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+    transition root_index < remaining_after_root {
         true -> {
-            let left_child: u64 = (root_index * 2u64) + 1u64;
-            match left_child < heap_len && left_child < pos.length {
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = heap_size - tail_count;
+            let largest_child: u64 = match tail_count > 1u64 {
                 true -> {
-                    let right_child: u64 = left_child + 1u64;
-                    let largest_child: u64 = match right_child < heap_len && right_child < pos.length && pos[right_child].instr_id > pos[left_child].instr_id {
+                    let right_child: u64 = heap_size - (tail_count - 1u64);
+                    match pos[right_child].instr_id > pos[left_child].instr_id {
                         true -> right_child,
                         false -> left_child
-                    };
-                    match largest_child < heap_len && largest_child < pos.length && pos[largest_child].instr_id > pos[root_index].instr_id {
-                        true -> {
-                            let tmp: InstrPos = pos[root_index];
-                            pos[root_index] = pos[largest_child];
-                            pos[largest_child] = tmp;
-                            sift_down_positions(pos, heap_len, largest_child, steps_remaining - 1u64)
-                        },
-                        false -> {}
                     }
+                },
+                false -> left_child
+            };
+            transition heap_size - largest_child < heap_size - root_index && pos[largest_child].instr_id > pos[root_index].instr_id {
+                true -> {
+                    let saved_root: InstrPos = pos[root_index];
+                    pos[root_index] = pos[largest_child];
+                    pos[largest_child] = saved_root;
+                    sift_down_positions(pos, heap_size, largest_child)
                 },
                 false -> {}
             }
@@ -263,17 +264,17 @@ machine sift_down_positions(
 
 machine build_positions_heap(
     pos: @mutable [InstrPos],
-    count: u64,
+    heap_size: u64,
     remaining: u64
 )
-    requires count <= pos.length && remaining <= count
+    requires heap_size <= pos.length && remaining <= heap_size
     terminates by remaining
 {
     transition remaining > 0u64 {
         true -> {
-            let node_index: u64 = remaining - 1u64;
-            sift_down_positions(pos, count, node_index, 64u64);
-            build_positions_heap(pos, count, node_index)
+            let root_index: u64 = remaining - 1u64;
+            sift_down_positions(pos, heap_size, root_index);
+            build_positions_heap(pos, heap_size, root_index)
         },
         false -> {}
     }
@@ -281,18 +282,18 @@ machine build_positions_heap(
 
 machine extract_positions_heap(
     pos: @mutable [InstrPos],
-    heap_len: u64
+    heap_size: u64
 )
-    requires heap_len <= pos.length
-    terminates by heap_len
+    requires heap_size <= pos.length
+    terminates by heap_size
 {
-    transition heap_len > 1u64 {
+    transition heap_size > 1u64 {
         true -> {
-            let last_index: u64 = heap_len - 1u64;
-            let top_item: InstrPos = pos[0u64];
+            let last_index: u64 = heap_size - 1u64;
+            let saved_root: InstrPos = pos[0u64];
             pos[0u64] = pos[last_index];
-            pos[last_index] = top_item;
-            sift_down_positions(pos, last_index, 0u64, 64u64);
+            pos[last_index] = saved_root;
+            sift_down_positions(pos, last_index, 0u64);
             extract_positions_heap(pos, last_index)
         },
         false -> {}

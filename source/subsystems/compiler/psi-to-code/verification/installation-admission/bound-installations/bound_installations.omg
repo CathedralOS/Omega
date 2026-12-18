@@ -339,9 +339,9 @@ machine stable_merge_sort_entries(
 )
     requires n <= xs.length && n <= scratch.length
 {
-    match n <= 1u64 || n > 4611686018427387903u64 {
+    transition n <= 1u64 {
         true -> {},
-        _ -> merge_sort_pass(xs, scratch, n, 1u64, 64u64)
+        _ -> merge_sort_pass(xs, scratch, n, 1u64)
     }
 
     machine merge_all_pairs(
@@ -349,38 +349,38 @@ machine stable_merge_sort_entries(
         buf: @mutable [BoundInterruptEntry],
         len: u64,
         width: u64,
-        lo: u64
+        low_index: u64
     )
-        requires len <= arr.length && len <= buf.length && len <= 4611686018427387903u64 && width >= 1u64 && width < len && lo <= len
-        terminates by len - lo
+        requires len <= arr.length && len <= buf.length && width >= 1u64 && width < len && low_index <= len
+        terminates by len - low_index
     {
-        transition lo < len {
-            true ->
-                match width < len - lo {
+        let remaining_after_low: u64 = len - low_index;
+        transition width < remaining_after_low {
+            true -> {
+                let tail_after_mid: u64 = remaining_after_low - width;
+                let mid_index: u64 = len - tail_after_mid;
+                transition mid_index > low_index && mid_index < len {
                     true -> {
-                        let mid: u64 = lo + width;
-                        match mid > lo && mid < len {
-                            true ->
-                                match width < len - mid {
+                        transition width < tail_after_mid {
+                            true -> {
+                                let tail_after_high: u64 = tail_after_mid - width;
+                                let high_index: u64 = len - tail_after_high;
+                                transition high_index >= mid_index && high_index <= len && (len - high_index) < (len - low_index) {
                                     true -> {
-                                        let hi: u64 = mid + width;
-                                        match hi >= mid && hi <= len && (len - hi) < (len - lo) {
-                                            true -> {
-                                                merge_entry_runs(arr, buf, lo, mid, hi);
-                                                merge_all_pairs(arr, buf, len, width, hi)
-                                            },
-                                            _ -> {}
-                                        }
+                                        merge_entry_runs(arr, buf, low_index, mid_index, high_index);
+                                        merge_all_pairs(arr, buf, len, width, high_index)
                                     },
-                                    _ -> {
-                                        merge_entry_runs(arr, buf, lo, mid, len);
-                                    }
-                                },
-                            _ -> {}
+                                    _ -> {}
+                                }
+                            },
+                            _ -> {
+                                merge_entry_runs(arr, buf, low_index, mid_index, len);
+                            }
                         }
                     },
                     _ -> {}
-                },
+                }
+            },
             _ -> {}
         }
     }
@@ -389,16 +389,23 @@ machine stable_merge_sort_entries(
         arr: @mutable [BoundInterruptEntry],
         buf: @mutable [BoundInterruptEntry],
         len: u64,
-        width: u64,
-        fuel: u64
+        width: u64
     )
-        requires len <= arr.length && len <= buf.length && len <= 4611686018427387903u64 && width >= 1u64
-        terminates by fuel
+        requires len <= arr.length && len <= buf.length && width >= 1u64 && width <= len
+        terminates by len - width
     {
-        transition width < len && fuel > 0u64 {
+        transition width < len {
             true -> {
                 merge_all_pairs(arr, buf, len, width, 0u64);
-                merge_sort_pass(arr, buf, len, width + width, fuel - 1u64)
+                let remaining_width: u64 = len - width;
+                let next_width: u64 = match width <= remaining_width {
+                    true -> len - (remaining_width - width),
+                    _ -> len
+                };
+                transition next_width <= len && len - next_width < len - width {
+                    true -> merge_sort_pass(arr, buf, len, next_width),
+                    _ -> {}
+                }
             },
             _ -> {}
         }
