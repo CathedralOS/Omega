@@ -21,7 +21,7 @@
 //   - `requirement_applications`: callable-parameter binding and unique
 //     implementation row selection.
 
-use ranking_arithmetic.omg;
+use anonymous_arithmetic.omg;
 use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {compiler_foundation}/semantic-records/proofs/declaration_contracts.omg as catalog;
@@ -4310,6 +4310,19 @@ public machine prepare_measure(
     }
 }
 
+// An explicit integer cast acknowledges fractional intermediates only
+// in its direct anonymous operand. A typed operand keeps its own policy.
+machine integer_landing(
+    typed: @|tside|::TypedSyntaxSideTable,
+    slot: u64,
+    cast: |exprs|::TableCastExpression
+) -> bool {
+    slot < typed.expr_types.length && cast.form.tag == |semantics|::CAST_FORM_VALUE && cast.domain == |numeric|::ARITH_EXACT && |tside|::type_kind(
+        @typed.pool,
+        typed.expr_types[slot]
+    ) == |tside|::TY_KIND_INT
+}
+
 machine expand_rank_input(
     tables: @|trees|::SyntaxTreeTables,
     typed: @|tside|::TypedSyntaxSideTable,
@@ -4331,7 +4344,7 @@ machine expand_rank_input(
                 },
                 |exprs|::ExpressionNode::Binary { expression } ->
                     match anonymous {
-                        true -> |ranking_arithmetic|::prepare(@tables.expressions, typed, handle, explicit_cast, prepared),
+                        true -> |anonymous_arithmetic|::prepare(@tables.expressions, typed, handle, explicit_cast, prepared),
                         false -> {
                             push_work(stack, WORK_RANK_INPUT, expression.right, false, prepared);
                             push_work(stack, WORK_RANK_INPUT, expression.left, false, prepared);
@@ -4343,13 +4356,12 @@ machine expand_rank_input(
                         false -> {}
                     },
                 |exprs|::ExpressionNode::Cast { expression } -> {
-                    let integer: bool = |tside|::type_kind(@typed.pool, typed.expr_types[index - 1]) == |tside|::TY_KIND_INT;
                     push_item(
                         stack,
                         PrepWorkItem {
                             kind: WORK_RANK_INPUT,
                             handle: expression.value,
-                            explicit_cast: integer && expression.form.tag == |semantics|::CAST_FORM_VALUE,
+                            explicit_cast: integer_landing(typed, index - 1, expression),
                             ..
                         },
                         prepared
@@ -4555,7 +4567,13 @@ machine drain_with_initializers(
                                                             ),
                                                         false -> {}
                                                     };
-                                                    push_work(stack, WORK_EXPR_EXPAND, expression.value, work.require_const, prepared);
+                                                    let operand: u64 = expression.value.arena_index as u64;
+                                                    match integer_landing(typed, expr_slot, expression) && operand != 0 && operand <= typed.expr_types.length
+                                                            && typed.expr_types[operand - 1] == |tside|::TYPE_UNTYPED_INT && operand <= tables.expressions.nodes.length
+                                                            && tables.expressions.nodes[operand - 1] in |exprs|::ExpressionNode::Binary {
+                                                        true -> |anonymous_arithmetic|::prepare(@tables.expressions, typed, expression.value, true, prepared),
+                                                        false -> push_work(stack, WORK_EXPR_EXPAND, expression.value, work.require_const, prepared)
+                                                    };
                                                 },
                                                 |exprs|::ExpressionNode::Call { value } -> {
                                                     match |rside|::is_selection(resolved.call_routes[expr_slot]) {

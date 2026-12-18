@@ -3620,6 +3620,21 @@ public machine test_exact_cast_preserves_index_bounds()
     require_ok(workspace.verdict.refusal.kind == |checked|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
 }
 
+public machine test_explicit_integer_landing_after_fractional_intermediates()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    let exact: @[u8] = "machine main() { let x: u8 = ((5 / 2) * 2) as u8; }";
+    let implicit: @[u8] = "machine main() { let x: u8 = (5 / 2) * 2; }";
+    let fractional: @[u8] = "machine main() { let x: u8 = (5 / 2) as u8; }";
+    let typed: @[u8] = "machine main() { let x: u8 = ((5u8 / 2u8) * 2u8) as u8; }";
+    require_ok(|envelope|::parse_through_check_text(exact, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    require_ok(|envelope|::parse_through_check_text(implicit, @mutable workspace) in |envelope|::ParseThroughCheckResult::PrepareRefused);
+    require_ok(|envelope|::parse_through_check_text(fractional, @mutable workspace) in |envelope|::ParseThroughCheckResult::PrepareRefused);
+    require_ok(|envelope|::parse_through_check_text(typed, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+}
+
 public machine test_application_publishes_lossless_integer_casts()
     satisfies ResolvePipelineTests::run
     crashes? Trap
