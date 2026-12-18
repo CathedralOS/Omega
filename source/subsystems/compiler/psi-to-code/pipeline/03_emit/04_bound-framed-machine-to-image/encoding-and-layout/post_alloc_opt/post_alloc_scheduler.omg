@@ -41,10 +41,28 @@ public data SchedulerWorkspace {
     order: [u8; 64];
 }
 
+public data SchedEdge [copy] {
+    succ: u32;
+    lat: u8;
+}
+
 public data ScheduleResult [copy] {
     ok: bool;
     changed: bool;
     count: u64;
+}
+
+public data ScheduleSliceResult [copy] {
+    ok: bool;
+    changed: bool;
+    count: u64;
+    edge_count: u64;
+    overflowed: bool;
+}
+
+data DagBuildState [copy] {
+    ok: bool;
+    edge_count: u64;
 }
 
 public machine gpr_or_sp_mask(
@@ -100,20 +118,33 @@ public machine mem_may_alias_across(
     }
 }
 
-// Schedules a straight-line pure region of up to 64 decoded instructions into
-// `ws.order[0..insns.length]` using stack-only 64-bit successor bitmasks,
-// critical-path height, and earliest-ready cycle selection.
-public machine schedule_region(
+// Schedules a straight-line pure region of decoded instructions into caller-owned
+// slices using a flat CSR dependency graph, O(V + E) critical-path height and
+// successor release passes, and earliest-ready cycle selection. Fails closed
+// with `overflowed: true` if any caller-supplied node or edge slice is too small.
+public machine schedule_region_slice(
     architecture: u8,
     insns: @[DecodedInsn],
-    ws: @mutable SchedulerWorkspace
-) -> ScheduleResult
-    ensures result.count <= 64u64
+    succ_offsets: @mutable [u64],
+    edges: @mutable [SchedEdge],
+    in_degree: @mutable [u32],
+    height: @mutable [u32],
+    earliest: @mutable [u32],
+    ready: @mutable [u32],
+    order_out: @mutable [u32]
+) -> ScheduleSliceResult
+    ensures result.count <= insns.length
     reaches none
 {
     let count: u64 = insns.length;
-    match count > MAX_SCHED_REGION {
-        true -> ScheduleResult { ok: false, changed: false, count: 0u64 },
+    match count > 4294967295u64 || order_out.length < count {
+        true -> ScheduleSliceResult {
+                ok: false,
+                changed: false,
+                count: 0u64,
+                edge_count: 0u64,
+                overflowed: true
+            },
         false -> {
             let n: u64 = match count > 0u64 && insns[count - 1u64].writes_flags {
                 true -> count - 1u64,
@@ -121,30 +152,78 @@ public machine schedule_region(
             };
             match architecture != |tp|::ARCH_X86_64 || n < 3u64 {
                 true -> {
-                    let _identity: u64 = write_identity(ws, 0u64, count);
-                    ScheduleResult { ok: true, changed: false, count: count }
+                    let _identity: u64 = write_identity_u32(order_out, 0u64, count);
+                    ScheduleSliceResult {
+                        ok: true,
+                        changed: false,
+                        count: count,
+                        edge_count: 0u64,
+                        overflowed: false
+                    }
                 },
                 false -> {
-                    let _suffix: u64 = write_identity(ws, n, count);
-                    let _clr: u64 = clear_nodes(ws, 0u64, n);
-                    let has_barrier: bool = region_has_barrier(@insns[0u64..n], 0u64, n);
-                    let _dag: u64 = build_dag_outer(@insns[0u64..n], ws, 0u64, n, has_barrier);
-                    let _ht: u64 = compute_heights(@insns[0u64..n], ws, n, n);
-                    let ready_len: u64 = init_ready(ws, 0u64, n, 0u64);
-                    let emitted: u64 = list_schedule(ws, n, ready_len, 0u64, 0u32);
-                    let diff: bool = is_non_identity(ws, 0u64, n);
-                    ScheduleResult { ok: emitted == n, changed: diff, count: count }
+                    let need_offsets: u64 = n + 1u64;
+                    match succ_offsets.length < need_offsets || in_degree.length < n || height.length < n || earliest.length < n || ready.length < n {
+                        true -> ScheduleSliceResult {
+                                ok: false,
+                                changed: false,
+                                count: 0u64,
+                                edge_count: 0u64,
+                                overflowed: true
+                            },
+                        false -> {
+                            let _suffix: u64 = write_identity_u32(order_out, n, count);
+                            let _clr: u64 = clear_nodes_slice(in_degree, height, earliest, 0u64, n);
+                            succ_offsets[0u64] = 0u64;
+                            let has_barrier: bool = region_has_barrier_slice(@insns[0u64..n], 0u64, n);
+                            let dag: DagBuildState = build_dag_outer_slice(@insns[0u64..n], succ_offsets, edges, in_degree, 0u64, n, has_barrier, 0u64);
+                            match !dag.ok {
+                                true -> ScheduleSliceResult {
+                                        ok: false,
+                                        changed: false,
+                                        count: 0u64,
+                                        edge_count: dag.edge_count,
+                                        overflowed: true
+                                    },
+                                false -> {
+                                    let _ht: u64 = compute_heights_slice(@insns[0u64..n], @succ_offsets[..], @edges[..], height, n, n);
+                                    let ready_len: u64 = init_ready_slice(@in_degree[..], ready, 0u64, n, 0u64);
+                                    let emitted: u64 = list_schedule_slice(
+                                        @succ_offsets[..],
+                                        @edges[..],
+                                        in_degree,
+                                        @height[..],
+                                        earliest,
+                                        ready,
+                                        order_out,
+                                        n,
+                                        ready_len,
+                                        0u64,
+                                        0u32
+                                    );
+                                    let diff: bool = is_non_identity_u32(@order_out[..], 0u64, n);
+                                    ScheduleSliceResult {
+                                        ok: emitted == n,
+                                        changed: diff,
+                                        count: count,
+                                        edge_count: dag.edge_count,
+                                        overflowed: false
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
     }
 
-    machine region_has_barrier(
+    machine region_has_barrier_slice(
         insns: @[DecodedInsn],
         idx: u64,
         n: u64
     ) -> bool
-        requires n <= 64u64 && insns.length == n && idx <= n
+        requires insns.length == n && idx <= n
         reaches none
         terminates by n - idx
     {
@@ -154,47 +233,48 @@ public machine schedule_region(
                 let d: DecodedInsn = insns[idx];
                 match d.is_barrier || d.mem_kind > MEM_STORE {
                     true -> true,
-                    false -> region_has_barrier(insns, idx + 1u64, n)
+                    false -> region_has_barrier_slice(insns, idx + 1u64, n)
                 }
             }
         }
     }
 
-    machine write_identity(
-        w: @mutable SchedulerWorkspace,
+    machine write_identity_u32(
+        order_out: @mutable [u32],
         idx: u64,
         n: u64
     ) -> u64
-        requires n <= 64u64 && idx <= n
+        requires n <= 4294967295u64 && order_out.length >= n && idx <= n
         reaches none
         terminates by n - idx
     {
         transition idx < n {
             false -> idx,
             true -> {
-                w.order[idx] = idx as u8;
-                write_identity(w, idx + 1u64, n)
+                order_out[idx] = idx as u32;
+                write_identity_u32(order_out, idx + 1u64, n)
             }
         }
     }
 
-    machine clear_nodes(
-        w: @mutable SchedulerWorkspace,
+    machine clear_nodes_slice(
+        in_degree: @mutable [u32],
+        height: @mutable [u32],
+        earliest: @mutable [u32],
         idx: u64,
         n: u64
     ) -> u64
-        requires n <= 64u64 && idx <= n
+        requires in_degree.length >= n && height.length >= n && earliest.length >= n && idx <= n
         reaches none
         terminates by n - idx
     {
         transition idx < n {
             false -> idx,
             true -> {
-                w.succ_mask[idx] = 0u64;
-                w.in_degree[idx] = 0u8;
-                w.height[idx] = 0u32;
-                w.earliest[idx] = 0u32;
-                clear_nodes(w, idx + 1u64, n)
+                in_degree[idx] = 0u32;
+                height[idx] = 0u32;
+                earliest[idx] = 0u32;
+                clear_nodes_slice(in_degree, height, earliest, idx + 1u64, n)
             }
         }
     }
@@ -223,20 +303,23 @@ public machine schedule_region(
         }
     }
 
-    machine build_dag_inner(
+    machine build_dag_inner_slice(
         insns: @[DecodedInsn],
-        w: @mutable SchedulerWorkspace,
+        edges: @mutable [SchedEdge],
+        in_degree: @mutable [u32],
         i: u64,
         j: u64,
         n: u64,
-        mod_lo: u64
-    ) -> u64
-        requires n <= 64u64 && insns.length == n && i < n && j <= n
+        mod_lo: u64,
+        edge_cursor: u64
+    ) -> DagBuildState
+        requires insns.length == n && n <= 4294967295u64 && in_degree.length >= n && i < n && j <= n && edge_cursor <= edges.length
+        ensures result.edge_count <= edges.length
         reaches none
         terminates by n - j
     {
         transition j < n {
-            false -> j,
+            false -> DagBuildState { ok: true, edge_count: edge_cursor },
             true -> {
                 let a: DecodedInsn = insns[i];
                 let b: DecodedInsn = insns[j];
@@ -249,106 +332,125 @@ public machine schedule_region(
                 let mem_ss: bool = a.mem_kind == MEM_STORE && b.mem_kind == MEM_STORE && mem_may_alias_across(a.mem_loc, b.mem_loc, mod_lo);
                 let has_dep: bool = barrier_hit || raw_hit || waw_hit || war_hit || mem_sl || mem_ls || mem_ss;
                 match !has_dep {
-                    true -> build_dag_inner(insns, w, i, j + 1u64, n, mod_lo | b.writes_lo),
-                    false -> {
-                        let lat0: u16 = match raw_hit {
-                            true -> a.latency,
-                            false -> 0u16
-                        };
-                        let lat1: u16 = match waw_hit || barrier_hit {
-                            true -> max_u16(lat0, 1u16),
-                            false -> lat0
-                        };
-                        let lat2: u16 = match mem_sl {
-                            true -> max_u16(lat1, 4u16),
-                            false -> lat1
-                        };
-                        let lat3: u16 = match mem_ss {
-                            true -> max_u16(lat2, 1u16),
-                            false -> lat2
-                        };
-                        w.succ_mask[i] = w.succ_mask[i] | (1u64 << j);
-                        let cell: u64 = i * 64u64 + j;
-                        w.edge_lat[cell] = match lat3 > 255u16 {
-                            true -> 255u8,
-                            false -> lat3 as u8
-                        };
-                        let deg: u8 = w.in_degree[j];
-                        match deg < 255u8 {
+                    true -> build_dag_inner_slice(insns, edges, in_degree, i, j + 1u64, n, mod_lo | b.writes_lo, edge_cursor),
+                    false ->
+                        match edge_cursor < edges.length {
+                            false -> DagBuildState { ok: false, edge_count: edge_cursor },
                             true -> {
-                                w.in_degree[j] = deg + 1u8;
-                                build_dag_inner(insns, w, i, j + 1u64, n, mod_lo | b.writes_lo)
-                            },
-                            false -> build_dag_inner(insns, w, i, j + 1u64, n, mod_lo | b.writes_lo)
+                                let lat0: u16 = match raw_hit {
+                                    true -> a.latency,
+                                    false -> 0u16
+                                };
+                                let lat1: u16 = match waw_hit || barrier_hit {
+                                    true -> max_u16(lat0, 1u16),
+                                    false -> lat0
+                                };
+                                let lat2: u16 = match mem_sl {
+                                    true -> max_u16(lat1, 4u16),
+                                    false -> lat1
+                                };
+                                let lat3: u16 = match mem_ss {
+                                    true -> max_u16(lat2, 1u16),
+                                    false -> lat2
+                                };
+                                let lat_u8: u8 = match lat3 > 255u16 {
+                                    true -> 255u8,
+                                    false -> lat3 as u8
+                                };
+                                edges[edge_cursor] = SchedEdge { succ: j as u32, lat: lat_u8 };
+                                let deg: u32 = in_degree[j];
+                                let _inc: u32 = match deg < 4294967295u32 {
+                                    true -> {
+                                        in_degree[j] = deg + 1u32;
+                                        deg + 1u32
+                                    },
+                                    false -> deg
+                                };
+                                build_dag_inner_slice(insns, edges, in_degree, i, j + 1u64, n, mod_lo | b.writes_lo, edge_cursor + 1u64)
+                            }
                         }
-                    }
                 }
             }
         }
     }
 
-    machine build_dag_outer(
+    machine build_dag_outer_slice(
         insns: @[DecodedInsn],
-        w: @mutable SchedulerWorkspace,
+        succ_offsets: @mutable [u64],
+        edges: @mutable [SchedEdge],
+        in_degree: @mutable [u32],
         i: u64,
         n: u64,
-        has_barrier: bool
-    ) -> u64
-        requires n <= 64u64 && insns.length == n && i <= n
+        has_barrier: bool,
+        edge_cursor: u64
+    ) -> DagBuildState
+        requires insns.length == n && n <= 4294967295u64 && succ_offsets.length >= n + 1u64 && in_degree.length >= n && i <= n && edge_cursor <= edges.length
+        ensures result.edge_count <= edges.length
         reaches none
         terminates by n - i
     {
         transition i < n {
-            false -> i,
+            false -> DagBuildState { ok: true, edge_count: edge_cursor },
             true -> {
                 let a: DecodedInsn = insns[i];
-                let _inner: u64 = match !has_barrier && !a.is_barrier && a.writes_lo == 0u64 && a.reads_lo == 0u64 && !a.writes_flags && !a.reads_flags
-                        && a.mem_kind == MEM_NONE {
-                    true -> n,
-                    false -> build_dag_inner(insns, w, i, i + 1u64, n, 0u64)
+                let step: DagBuildState = match !has_barrier && !a.is_barrier && a.writes_lo == 0u64 && a.reads_lo == 0u64 && !a.writes_flags
+                        && !a.reads_flags && a.mem_kind == MEM_NONE {
+                    true -> DagBuildState { ok: true, edge_count: edge_cursor },
+                    false -> build_dag_inner_slice(insns, edges, in_degree, i, i + 1u64, n, 0u64, edge_cursor)
                 };
-                build_dag_outer(insns, w, i + 1u64, n, has_barrier)
+                match !step.ok {
+                    true -> step,
+                    false -> {
+                        succ_offsets[i + 1u64] = step.edge_count;
+                        build_dag_outer_slice(insns, succ_offsets, edges, in_degree, i + 1u64, n, has_barrier, step.edge_count)
+                    }
+                }
             }
         }
     }
 
-    machine height_succs(
-        w: @mutable SchedulerWorkspace,
-        i: u64,
-        j: u64,
+    machine height_succs_csr(
+        edges: @[SchedEdge],
+        height: @[u32],
+        k: u64,
+        end_k: u64,
         n: u64,
-        mask: u64,
         best_h: u32
     ) -> u32
-        requires n <= 64u64 && i < n && j <= n
+        requires end_k <= edges.length && k <= end_k && height.length >= n
         reaches none
-        terminates by n - j
+        terminates by end_k - k
     {
-        transition j < n {
+        transition k < end_k {
             false -> best_h,
-            true ->
-                match (mask & (1u64 << j)) == 0u64 {
-                    true -> height_succs(w, i, j + 1u64, n, mask, best_h),
-                    false -> {
-                        let edge_w: u32 = w.edge_lat[i * 64u64 + j] as u32;
-                        let succ_h: u32 = w.height[j];
-                        let cand: u32 = match edge_w <= 4294967295u32 - succ_h {
-                            true -> edge_w + succ_h,
+            true -> {
+                let e: SchedEdge = edges[k];
+                let j: u64 = e.succ as u64;
+                match j < n {
+                    false -> height_succs_csr(edges, height, k + 1u64, end_k, n, best_h),
+                    true -> {
+                        let edge_w: u32 = e.lat as u32;
+                        let succ_h: u32 = height[j];
+                        let cand: u32 = match succ_h <= 4294967295u32 - edge_w {
+                            true -> succ_h + edge_w,
                             false -> 4294967295u32
                         };
-                        height_succs(w, i, j + 1u64, n, mask, max_u32(best_h, cand))
+                        height_succs_csr(edges, height, k + 1u64, end_k, n, max_u32(best_h, cand))
                     }
                 }
+            }
         }
     }
 
-    machine compute_heights(
+    machine compute_heights_slice(
         insns: @[DecodedInsn],
-        w: @mutable SchedulerWorkspace,
+        succ_offsets: @[u64],
+        edges: @[SchedEdge],
+        height: @mutable [u32],
         rem: u64,
         n: u64
     ) -> u64
-        requires n <= 64u64 && insns.length == n && rem <= n
+        requires insns.length == n && n <= 4294967295u64 && succ_offsets.length >= n + 1u64 && height.length >= n && rem <= n
         reaches none
         terminates by rem
     {
@@ -357,23 +459,26 @@ public machine schedule_region(
             true -> {
                 let i: u64 = rem - 1u64;
                 let base_h: u32 = insns[i].latency as u32;
-                let mask: u64 = w.succ_mask[i];
-                w.height[i] = match mask == 0u64 {
-                    true -> base_h,
-                    false -> height_succs(w, i, i + 1u64, n, mask, base_h)
+                let start_k: u64 = succ_offsets[i];
+                let end_k: u64 = succ_offsets[i + 1u64];
+                let computed_h: u32 = match start_k < end_k && end_k <= edges.length {
+                    false -> base_h,
+                    true -> height_succs_csr(edges, @height[..], start_k, end_k, n, base_h)
                 };
-                compute_heights(insns, w, i, n)
+                height[i] = computed_h;
+                compute_heights_slice(insns, succ_offsets, edges, height, i, n)
             }
         }
     }
 
-    machine init_ready(
-        w: @mutable SchedulerWorkspace,
+    machine init_ready_slice(
+        in_degree: @[u32],
+        ready: @mutable [u32],
         idx: u64,
         n: u64,
         rlen: u64
     ) -> u64
-        requires n <= 64u64 && idx <= n && rlen <= idx
+        requires n <= 4294967295u64 && in_degree.length >= n && ready.length >= n && idx <= n && rlen <= idx
         ensures result <= n
         reaches none
         terminates by n - idx
@@ -381,11 +486,11 @@ public machine schedule_region(
         transition idx < n {
             false -> rlen,
             true ->
-                match w.in_degree[idx] == 0u8 {
-                    false -> init_ready(w, idx + 1u64, n, rlen),
+                match in_degree[idx] == 0u32 {
+                    false -> init_ready_slice(in_degree, ready, idx + 1u64, n, rlen),
                     true -> {
-                        w.ready[rlen] = idx as u8;
-                        init_ready(w, idx + 1u64, n, rlen + 1u64)
+                        ready[rlen] = idx as u32;
+                        init_ready_slice(in_degree, ready, idx + 1u64, n, rlen + 1u64)
                     }
                 }
         }
@@ -403,22 +508,24 @@ public machine schedule_region(
         }
     }
 
-    machine better_node(
-        w: @mutable SchedulerWorkspace,
+    machine better_node_slice(
+        height: @[u32],
+        earliest: @[u32],
         cand: u64,
         best: u64,
+        n: u64,
         cyc: u32
     ) -> bool
-        requires cand < 64u64 && best < 64u64
+        requires height.length >= n && earliest.length >= n && cand < n && best < n
         reaches none
     {
-        let cs: u32 = stall_of(w.earliest[cand], cyc);
-        let bs: u32 = stall_of(w.earliest[best], cyc);
+        let cs: u32 = stall_of(earliest[cand], cyc);
+        let bs: u32 = stall_of(earliest[best], cyc);
         match cs != bs {
             true -> cs < bs,
             false -> {
-                let ch: u32 = w.height[cand];
-                let bh: u32 = w.height[best];
+                let ch: u32 = height[cand];
+                let bh: u32 = height[best];
                 match ch != bh {
                     true -> ch > bh,
                     false -> cand < best
@@ -427,14 +534,17 @@ public machine schedule_region(
         }
     }
 
-    machine pick_best_ready(
-        w: @mutable SchedulerWorkspace,
+    machine pick_best_ready_slice(
+        ready: @[u32],
+        height: @[u32],
+        earliest: @[u32],
+        n: u64,
         rlen: u64,
         pos: u64,
         best_pos: u64,
         cyc: u32
     ) -> u64
-        requires rlen > 0u64 && rlen <= 64u64 && pos <= rlen && best_pos < rlen
+        requires ready.length >= n && height.length >= n && earliest.length >= n && rlen > 0u64 && rlen <= n && pos <= rlen && best_pos < rlen
         ensures result < rlen
         reaches none
         terminates by rlen - pos
@@ -442,70 +552,89 @@ public machine schedule_region(
         transition pos < rlen {
             false -> best_pos,
             true -> {
-                let cnode: u64 = w.ready[pos] as u64;
-                let bnode: u64 = w.ready[best_pos] as u64;
-                match cnode < 64u64 && bnode < 64u64 && better_node(w, cnode, bnode, cyc) {
-                    true -> pick_best_ready(w, rlen, pos + 1u64, pos, cyc),
-                    false -> pick_best_ready(w, rlen, pos + 1u64, best_pos, cyc)
+                let cnode: u64 = ready[pos] as u64;
+                let bnode: u64 = ready[best_pos] as u64;
+                match cnode < n && bnode < n && better_node_slice(height, earliest, cnode, bnode, n, cyc) {
+                    true -> pick_best_ready_slice(ready, height, earliest, n, rlen, pos + 1u64, pos, cyc),
+                    false -> pick_best_ready_slice(ready, height, earliest, n, rlen, pos + 1u64, best_pos, cyc)
                 }
             }
         }
     }
 
-    machine release_succs(
-        w: @mutable SchedulerWorkspace,
-        chosen: u64,
-        j: u64,
+    machine release_succs_csr(
+        edges: @[SchedEdge],
+        in_degree: @mutable [u32],
+        earliest: @mutable [u32],
+        ready: @mutable [u32],
+        k: u64,
+        end_k: u64,
         n: u64,
-        mask: u64,
         issue_cyc: u32,
         rlen: u64
     ) -> u64
-        requires n <= 64u64 && chosen < n && j <= n && rlen <= 64u64
-        ensures result <= 64u64
+        requires end_k <= edges.length && k <= end_k && n <= 4294967295u64 && in_degree.length >= n && earliest.length >= n && ready.length >= n && rlen <= n
+        ensures result <= n
         reaches none
-        terminates by n - j
+        terminates by end_k - k
     {
-        transition j < n {
+        transition k < end_k {
             false -> rlen,
-            true ->
-                match (mask & (1u64 << j)) == 0u64 {
-                    true -> release_succs(w, chosen, j + 1u64, n, mask, issue_cyc, rlen),
-                    false -> {
-                        let lat: u32 = w.edge_lat[chosen * 64u64 + j] as u32;
+            true -> {
+                let e: SchedEdge = edges[k];
+                let j: u64 = e.succ as u64;
+                match j < n {
+                    false -> release_succs_csr(edges, in_degree, earliest, ready, k + 1u64, end_k, n, issue_cyc, rlen),
+                    true -> {
+                        let lat: u32 = e.lat as u32;
                         let avail: u32 = match issue_cyc <= 4294967295u32 - lat {
                             true -> issue_cyc + lat,
                             false -> 4294967295u32
                         };
-                        w.earliest[j] = max_u32(w.earliest[j], avail);
-                        let deg: u8 = w.in_degree[j];
-                        match deg > 0u8 {
-                            false -> release_succs(w, chosen, j + 1u64, n, mask, issue_cyc, rlen),
+                        earliest[j] = max_u32(earliest[j], avail);
+                        let deg: u32 = in_degree[j];
+                        match deg > 0u32 {
+                            false -> release_succs_csr(edges, in_degree, earliest, ready, k + 1u64, end_k, n, issue_cyc, rlen),
                             true -> {
-                                let ndeg: u8 = deg - 1u8;
-                                w.in_degree[j] = ndeg;
-                                match ndeg == 0u8 && rlen < 64u64 {
+                                let ndeg: u32 = deg - 1u32;
+                                in_degree[j] = ndeg;
+                                match ndeg == 0u32 && rlen < n {
                                     true -> {
-                                        w.ready[rlen] = j as u8;
-                                        release_succs(w, chosen, j + 1u64, n, mask, issue_cyc, rlen + 1u64)
+                                        ready[rlen] = j as u32;
+                                        release_succs_csr(edges, in_degree, earliest, ready, k + 1u64, end_k, n, issue_cyc, rlen + 1u64)
                                     },
-                                    false -> release_succs(w, chosen, j + 1u64, n, mask, issue_cyc, rlen)
+                                    false -> release_succs_csr(edges, in_degree, earliest, ready, k + 1u64, end_k, n, issue_cyc, rlen)
                                 }
                             }
                         }
                     }
                 }
+            }
         }
     }
 
-    machine list_schedule(
-        w: @mutable SchedulerWorkspace,
+    machine list_schedule_slice(
+        succ_offsets: @[u64],
+        edges: @[SchedEdge],
+        in_degree: @mutable [u32],
+        height: @[u32],
+        earliest: @mutable [u32],
+        ready: @mutable [u32],
+        order_out: @mutable [u32],
         n: u64,
         rlen: u64,
         emitted: u64,
         cyc: u32
     ) -> u64
-        requires n <= 64u64 && rlen <= 64u64 && emitted <= n
+        requires n <= 4294967295u64
+            && succ_offsets.length >= n + 1u64
+            && in_degree.length >= n
+            && height.length >= n
+            && earliest.length >= n
+            && ready.length >= n
+            && order_out.length >= n
+            && rlen <= n
+            && emitted <= n
         ensures result <= n
         reaches none
         terminates by n - emitted
@@ -515,48 +644,108 @@ public machine schedule_region(
             true -> {
                 let best_pos: u64 = match rlen == 1u64 {
                     true -> 0u64,
-                    false -> pick_best_ready(w, rlen, 1u64, 0u64, cyc)
+                    false -> pick_best_ready_slice(@ready[..], height, @earliest[..], n, rlen, 1u64, 0u64, cyc)
                 };
-                let chosen: u64 = w.ready[best_pos] as u64;
+                let chosen: u64 = ready[best_pos] as u64;
                 let last_pos: u64 = rlen - 1u64;
-                w.ready[best_pos] = w.ready[last_pos];
+                ready[best_pos] = ready[last_pos];
                 match chosen < n {
                     false -> emitted,
                     true -> {
-                        let issue_cyc: u32 = max_u32(cyc, w.earliest[chosen]);
-                        w.order[emitted] = chosen as u8;
+                        let issue_cyc: u32 = max_u32(cyc, earliest[chosen]);
+                        order_out[emitted] = chosen as u32;
                         let next_cyc: u32 = match issue_cyc < 4294967295u32 {
                             true -> issue_cyc + 1u32,
                             false -> 4294967295u32
                         };
-                        let mask: u64 = w.succ_mask[chosen];
-                        let next_rlen: u64 = match mask == 0u64 {
-                            true -> last_pos,
-                            false -> release_succs(w, chosen, chosen + 1u64, n, mask, issue_cyc, last_pos)
+                        let start_k: u64 = succ_offsets[chosen];
+                        let end_k: u64 = succ_offsets[chosen + 1u64];
+                        let next_rlen: u64 = match start_k < end_k && end_k <= edges.length {
+                            false -> last_pos,
+                            true -> release_succs_csr(edges, in_degree, earliest, ready, start_k, end_k, n, issue_cyc, last_pos)
                         };
-                        list_schedule(w, n, next_rlen, emitted + 1u64, next_cyc)
+                        list_schedule_slice(succ_offsets, edges, in_degree, height, earliest, ready, order_out, n, next_rlen, emitted + 1u64, next_cyc)
                     }
                 }
             }
         }
     }
 
-    machine is_non_identity(
-        w: @SchedulerWorkspace,
+    machine is_non_identity_u32(
+        order_out: @[u32],
         idx: u64,
         n: u64
     ) -> bool
-        requires n <= 64u64 && idx <= n
+        requires order_out.length >= n && idx <= n
         reaches none
         terminates by n - idx
     {
         transition idx < n {
             false -> false,
             true ->
-                match (w.order[idx] as u64) != idx {
+                match (order_out[idx] as u64) != idx {
                     true -> true,
-                    false -> is_non_identity(w, idx + 1u64, n)
+                    false -> is_non_identity_u32(order_out, idx + 1u64, n)
                 }
+        }
+    }
+}
+
+// Legacy fixed-capacity wrapper scheduling up to 64 decoded instructions into
+// `ws.order[0..insns.length]` by delegating to `schedule_region_slice`.
+public machine schedule_region(
+    architecture: u8,
+    insns: @[DecodedInsn],
+    ws: @mutable SchedulerWorkspace
+) -> ScheduleResult
+    ensures result.count <= 64u64
+    reaches none
+{
+    let count: u64 = insns.length;
+    match count > MAX_SCHED_REGION {
+        true -> ScheduleResult { ok: false, changed: false, count: 0u64 },
+        false -> {
+            mutable succ_offsets: [u64; 65];
+            mutable edges: [SchedEdge; 2016];
+            mutable in_deg: [u32; 64];
+            mutable ready32: [u32; 64];
+            mutable order32: [u32; 64];
+            let sr: ScheduleSliceResult = schedule_region_slice(
+                architecture,
+                insns,
+                @mutable succ_offsets[..],
+                @mutable edges[..],
+                @mutable in_deg[..],
+                @mutable ws.height[..],
+                @mutable ws.earliest[..],
+                @mutable ready32[..],
+                @mutable order32[..]
+            );
+            let _copy: u64 = copy_order_u32_to_u8(@order32[..], @mutable ws.order[..], 0u64, sr.count);
+            ScheduleResult { ok: sr.ok, changed: sr.changed, count: sr.count }
+        }
+    }
+
+    machine copy_order_u32_to_u8(
+        src: @[u32],
+        dst: @mutable [u8],
+        idx: u64,
+        n: u64
+    ) -> u64
+        requires n <= 64u64 && src.length >= n && dst.length >= n && idx <= n
+        reaches none
+        terminates by n - idx
+    {
+        transition idx < n {
+            false -> idx,
+            true -> {
+                let v: u32 = src[idx];
+                dst[idx] = match v <= 255u32 {
+                    true -> v as u8,
+                    false -> 255u8
+                };
+                copy_order_u32_to_u8(src, dst, idx + 1u64, n)
+            }
         }
     }
 }
