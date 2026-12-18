@@ -1,6 +1,7 @@
 // Unit & parity tests for `compiler_identity.omg`.
 
 use compiler-identity/compiler_identity.omg as ci;
+use foundation_entrypoints.omg as fe;
 
 public data CompilerIdentityTestBufs {
     id_a: |ci|::CompilerIdentity;
@@ -259,7 +260,7 @@ public machine test_unbounded_path_separator_normalization_and_env_prefix_slices
     long_path[127u64] = 92u8;
     long_path[128u64] = 92u8;
     long_path[199u64] = 92u8;
-    |ci|::normalize_relative_path_separators_slice(@mutable long_path[..]);
+    |fe|::fe_normalize_relative_path_separators_slice(@mutable long_path[..]);
     require_true(long_path[0u64] == 97u8);
     require_true(long_path[1u64] == 47u8);
     require_true(long_path[127u64] == 47u8);
@@ -280,9 +281,9 @@ public machine test_unbounded_path_separator_normalization_and_env_prefix_slices
     long_env[7u64] = 70u8;
     long_env[8u64] = 71u8;
     long_env[9u64] = 95u8;
-    require_true(|ci|::is_tracked_cargo_env_prefix_slice(@long_env[..]));
+    require_true(|fe|::fe_is_tracked_cargo_env_prefix_slice(@long_env[..]));
     // Negative twin: truncated prefix "CARGO_CFG" (9 bytes) -> false.
-    require_true(!|ci|::is_tracked_cargo_env_prefix_slice(@long_env[0u64..9u64]));
+    require_true(!|fe|::fe_is_tracked_cargo_env_prefix_slice(@long_env[0u64..9u64]));
 
     // "CARGO_FEATURE_..."
     long_env[6u64] = 70u8;
@@ -293,9 +294,9 @@ public machine test_unbounded_path_separator_normalization_and_env_prefix_slices
     long_env[11u64] = 82u8;
     long_env[12u64] = 69u8;
     long_env[13u64] = 95u8;
-    require_true(|ci|::is_tracked_cargo_env_prefix_slice(@long_env[..]));
+    require_true(|fe|::fe_is_tracked_cargo_env_prefix_slice(@long_env[..]));
     // Negative twin: truncated prefix "CARGO_FEATURE" (13 bytes) -> false.
-    require_true(!|ci|::is_tracked_cargo_env_prefix_slice(@long_env[0u64..13u64]));
+    require_true(!|fe|::fe_is_tracked_cargo_env_prefix_slice(@long_env[0u64..13u64]));
 
     // Negative twin: fixed PathBytes wrapper fails closed if len > MAX_PATH_BYTES (128).
     bufs.path.len = 160u64;

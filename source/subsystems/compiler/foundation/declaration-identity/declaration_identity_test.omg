@@ -5,6 +5,7 @@ use declaration-identity/builtin.omg as bi;
 use declaration-identity/primitive.omg as pr;
 use declaration-identity/symbol.omg as sym;
 use declaration-identity/fnv_table.omg as fnv;
+use foundation_entrypoints.omg as fe;
 
 public trait DeclIdTests {
     machine run()
@@ -231,8 +232,8 @@ public machine decl_id_core_decls_and_retained_symbol_names()
     let src2_buf: [u8; 11] = "Ready other";
     let wrong_buf: [u8; 5] = "Other";
     let n_owned: |sym|::SymbolName = |sym|::symbol_name_owned_source(0u32, 5u32, sp);
-    let n_slice1: |sym|::SymbolName = |sym|::symbol_name_source_slice(0u32, 5u32, sp);
-    let n_slice2: |sym|::SymbolName = |sym|::symbol_name_source_slice(0u32, 5u32, sp);
+    let n_slice1: |sym|::SymbolName = |fe|::fe_symbol_name_source_slice(0u32, 5u32, sp);
+    let n_slice2: |sym|::SymbolName = |fe|::fe_symbol_name_source_slice(0u32, 5u32, sp);
     let n_diff: |sym|::SymbolName = |sym|::symbol_name_owned_source(0u32, 5u32, sp);
 
     let sym_def: |sym|::Symbol = |sym|::symbol_default();
