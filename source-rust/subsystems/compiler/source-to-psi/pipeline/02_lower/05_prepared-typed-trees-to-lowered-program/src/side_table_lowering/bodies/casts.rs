@@ -1,0 +1,800 @@
+//! Cast expression lowering (numeric, domain, recast, and layout casts).
+
+use super::*;
+
+impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
+    pub(super) fn lower_cast_expression(
+        &mut self,
+        handle: ExpressionHandle,
+        cast: syntax_trees::expression::TableCastExpression,
+        result_type: Option<ValueType>,
+        source: SourceOrigin,
+    ) -> Checked<Expression> {
+        if !cast.semantic_domain_arguments.is_empty()
+            && let Some(name) = self
+                .context
+                .syntax
+                .expressions
+                .identifier_path_members(cast.semantic_domain)
+                .last()
+            && self
+                .context
+                .domain_definition_by_name(name.as_str(self.context.syntax))
+                .is_some_and(|domain| {
+                    domain.facts.is_empty()
+                        && self
+                            .context
+                            .syntax
+                            .items
+                            .type_parameters(domain.type_parameters)
+                            .iter()
+                            .any(|param| {
+                                matches!(
+                                    param.kind,
+                                    syntax_trees::item::TypeParameterKind::Const { .. }
+                                )
+                            })
+                })
+        {
+            return self.remove_marker(&cast);
+        }
+        if let Some(access) = cast.form.recast_access() {
+            return self.recast_reference(cast.value, result_type, access, source);
+        }
+        let mut operand = self.lower_expression(cast.value)?;
+        if !matches!(cast.form, language_core::cast_form::CastForm::Entry(_))
+            && cast.semantic_domain.is_empty()
+            && let Some(ValueType::Record(operand_record, _, _)) = operand.result
+            && let Some(ValueType::Record(target_record, _, _)) = result_type
+            && operand_record == target_record
+        {
+            return Ok(operand);
+        }
+        if let language_core::cast_form::CastForm::Entry(entry) = cast.form
+            && let Some(ValueType::Record(carrier, mut qualification, regions)) = operand.result
+            && let Some(domain) = self
+                .context
+                .resolved
+                .expression_symbol(self.context.dense_index, handle)
+            && let Some(instance) = {
+                let nominal_carrier = match self.context.records.get(carrier).map(|row| &row.shape)
+                {
+                    Some(StorageShape::Reference { referent, .. }) => *referent,
+                    _ => carrier,
+                };
+                self.context.nominal_instance(
+                    self.machine_id,
+                    nominal_carrier,
+                    domain,
+                    cast.semantic_domain_arguments,
+                    self.spec_type_args,
+                )?
+            }
+        {
+            qualification.domains = match entry.kind {
+                language_core::cast_form::CastEntryKind::Add => {
+                    qualification.domains.with(instance)
+                }
+                language_core::cast_form::CastEntryKind::Remove => {
+                    qualification.domains.without(instance)
+                }
+                language_core::cast_form::CastEntryKind::Keep => qualification
+                    .domains
+                    .contains(instance)
+                    .then_some(qualification.domains),
+            }
+            .ok_or_else(|| self.index_error())?;
+            let result = Some(ValueType::Record(carrier, qualification, regions));
+            // Requalify the descriptor, not the owned backing place.
+            if let ExpressionKind::Borrow { access, .. } = &operand.kind {
+                if *access != language_core::ReferenceAccess::Shared
+                    || entry.kind != language_core::cast_form::CastEntryKind::Remove
+                {
+                    return Err(self.index_error());
+                }
+                let backing = operand.result.ok_or_else(|| self.index_error())?;
+                let descriptor = self.context.intern_reference_record(
+                    self.machine_id,
+                    backing,
+                    terminal_psi::StructuralAccess::SharedBorrow,
+                )?;
+                operand.result = Some(ValueType::Record(
+                    descriptor,
+                    backing.qualification(),
+                    regions,
+                ));
+                let parent = Expression {
+                    call_context: None,
+                    kind: ExpressionKind::Requalify(Box::new(operand)),
+                    result: Some(ValueType::Record(descriptor, qualification, regions)),
+                    source,
+                };
+                let place = Expression {
+                    call_context: None,
+                    kind: ExpressionKind::Referent(Box::new(parent)),
+                    result,
+                    source,
+                };
+                return Ok(Expression {
+                    call_context: None,
+                    kind: ExpressionKind::Borrow {
+                        access: language_core::ReferenceAccess::Shared,
+                        place: Box::new(place),
+                        home: None,
+                        window: None,
+                    },
+                    result,
+                    source,
+                });
+            }
+            return Ok(Expression {
+                call_context: None,
+                kind: ExpressionKind::Requalify(Box::new(operand)),
+                result,
+                source,
+            });
+        }
+        let target_type = match result_type {
+            Some(ty) => Some(ty),
+            None => {
+                if let Some(ty) = self.context.type_reference_type(cast.target_type) {
+                    let concrete =
+                        substitute_generic_param_type(self.context, ty, self.spec_type_args);
+                    self.context
+                        .lower_type(self.machine_id, concrete, self.spec_type_args)?
+                } else {
+                    None
+                }
+            }
+        };
+        if operand.result.and_then(ValueType::scalar) == Some(ScalarType::Boolean)
+            && matches!(
+                target_type.and_then(ValueType::scalar),
+                Some(ScalarType::Integer(_))
+            )
+        {
+            // A single guard evaluates even an effectful operand once. The resulting
+            // u1 goes through ordinary widening or checked conversion (including i1).
+            let bit = ValueType::plain(ScalarType::Integer(
+                IntegerType::new(IntegerSign::Unsigned, 1).expect("u1"),
+            ));
+            let literal = |value| Expression {
+                call_context: None,
+                kind: ExpressionKind::Integer(IntegerValue::Unsigned(value)),
+                result: Some(bit),
+                source,
+            };
+            operand = Expression {
+                call_context: None,
+                kind: ExpressionKind::Match {
+                    subjects: Vec::new(),
+                    arms: vec![(Selector::Guard(operand), literal(1))],
+                    default: Some(Box::new(literal(0))),
+                },
+                result: Some(bit),
+                source,
+            };
+        }
+        let (kind, effective_result) = if let Some(policy) = Policy::of_domain(cast.domain) {
+            let qualified_result = target_type
+                .or(operand.result)
+                .and_then(|ty| ty.qualified(crate::body::Qualification::of_policy(policy)));
+            if let Some(ValueType::Scalar(target_scalar, _)) = qualified_result
+                && operand.result.and_then(ValueType::scalar) != Some(target_scalar)
+            {
+                self.coerce_literal_expression(
+                    cast.value,
+                    &mut operand,
+                    ValueType::plain(target_scalar),
+                );
+                if operand.result.and_then(ValueType::scalar) != Some(target_scalar) {
+                    operand = Expression {
+                        call_context: None,
+                        kind: ExpressionKind::Cast(Box::new(operand)),
+                        result: Some(ValueType::plain(target_scalar)),
+                        source,
+                    };
+                }
+            }
+            (
+                ExpressionKind::Requalify(Box::new(operand)),
+                qualified_result,
+            )
+        } else if !cast.target_type.is_valid()
+            || !cast.semantic_domain.is_empty()
+            || target_type == operand.result
+        {
+            if let Some(entry) = cast.form.entry()
+                && !cast.semantic_domain.is_empty()
+            {
+                use language_core::cast_form::CastEntryKind;
+                let path = self
+                    .context
+                    .syntax
+                    .expressions
+                    .identifier_path_members(cast.semantic_domain);
+                let raw = path
+                    .iter()
+                    .map(|part| part.as_str(self.context.syntax))
+                    .collect::<Vec<_>>()
+                    .join("::");
+                let raw = raw.as_str();
+                let carrier_for_access = operand.result.map(|ty| match ty {
+                    ValueType::Record(record, qual, regions) => {
+                        if let Some(StorageShape::Reference { referent, .. }) =
+                            self.context.records.get(record).map(|row| &row.shape)
+                        {
+                            ValueType::Record(*referent, qual, regions)
+                        } else {
+                            ty
+                        }
+                    }
+                    other => other,
+                });
+                let definition = self
+                    .context
+                    .resolved
+                    .expression_symbol(self.context.dense_index, handle)
+                    .and_then(|symbol| self.context.item_for_symbol(symbol.raw()))
+                    .and_then(|item| match self.context.syntax.items.item(item) {
+                        syntax_trees::item::Item::Domain(domain) => Some(domain),
+                        _ => None,
+                    })
+                    .or_else(|| match carrier_for_access {
+                        Some(ty) => super::super::access::carrier_domain(self.context, ty, raw),
+                        None => self.context.domain_definition_by_name(raw),
+                    });
+                let name = definition.map_or(raw, |definition| {
+                    definition.name.as_str(self.context.syntax)
+                });
+                let routed = match definition {
+                    Some(definition) => super::super::access::application_for_definition(
+                        self.context,
+                        self.machine_id,
+                        definition,
+                        carrier_for_access,
+                        entry.kind != CastEntryKind::Remove,
+                    )?,
+                    None => crate::body::DomainSet::EMPTY,
+                };
+                // A structural predicate can constrain a value without an
+                // issuance route. It still needs a checked arrival.
+                if routed.is_empty()
+                    && entry.kind == CastEntryKind::Add
+                    && let Some(domain) = definition
+                    && !domain.facts.is_empty()
+                    && domain.type_parameters.is_empty()
+                    && let Some(carrier @ ValueType::Record(record, ..)) = operand.result
+                    && matches!(
+                        self.context.records.get(record).map(|row| &row.shape),
+                        Some(StorageShape::FixedArray { .. } | StorageShape::Record(_))
+                    )
+                {
+                    let predicate = super::super::contracts::domain_predicate(
+                        self.context,
+                        self.machine_id,
+                        domain,
+                        carrier,
+                    )?;
+                    let label = match (
+                        self.context.records.get(record).map(|row| &row.shape),
+                        self.context
+                            .syntax
+                            .type_references
+                            .type_reference(domain.target_type),
+                    ) {
+                        (
+                            Some(StorageShape::FixedArray {
+                                length: terminal_psi::ArrayExtent::Literal(length),
+                                ..
+                            }),
+                            syntax_trees::types::TypeReferenceNode::FixedArray {
+                                element_type, ..
+                            },
+                        ) => format!(
+                            "[{}; {length}]",
+                            self.context.format_schema_type_reference(*element_type)
+                        ),
+                        _ => self
+                            .context
+                            .format_schema_type_reference(domain.target_type),
+                    };
+                    let statement = super::super::contracts::format_domain_membership_statement(
+                        self.context,
+                        Some(domain),
+                        Some(&label),
+                        name,
+                        &[],
+                    );
+                    return Ok(Expression {
+                                call_context: None,
+                                kind: ExpressionKind::Establish {
+                                    operand: Box::new(operand),
+                                    clauses: vec![predicate],
+                                    const_values: Vec::new(),
+                                    stated: terminal_check_tables::program::EstablishedCondition::DomainMembership(statement),
+                                },
+                                result: Some(carrier),
+                                source,
+                            });
+                }
+                if !routed.is_empty() {
+                    if !cast.semantic_domain_arguments.is_empty()
+                        && !definition.is_some_and(|definition| {
+                            super::super::access::generic_type_domain_matches(
+                                self.context,
+                                definition,
+                                cast.semantic_domain_arguments.len(),
+                            )
+                        })
+                    {
+                        return Err(super::super::access::unsupported(self.machine_id));
+                    }
+                    let carrier = operand
+                        .result
+                        .ok_or_else(|| super::super::access::unsupported(self.machine_id))?;
+                    let mut qualification = carrier.qualification();
+                    let refinement = if entry.kind == CastEntryKind::Add
+                        && let Some(child) = definition
+                        && super::super::access::refinement_parent(
+                            self.context,
+                            self.machine_id,
+                            child,
+                        )?
+                        .is_some()
+                    {
+                        Some(child)
+                    } else {
+                        None
+                    };
+                    for domain in routed.members() {
+                        qualification.domains = match entry.kind {
+                            CastEntryKind::Keep if qualification.domains.contains(domain) => {
+                                Some(qualification.domains)
+                            }
+                            CastEntryKind::Keep => None,
+                            CastEntryKind::Remove => qualification.domains.without(domain),
+                            CastEntryKind::Add
+                                if !qualification.domains.contains(domain)
+                                    && super::super::access::has_no_issuers(
+                                        self.context,
+                                        domain,
+                                    ) =>
+                            {
+                                return Err(refuse(
+                                    self.machine_id,
+                                    Construct::Machine,
+                                    Unserved::Contract("access policy permits no source issuer"),
+                                ));
+                            }
+                            // Adding a child can retain an existing ancestor.
+                            // A duplicate direct addition still fails closed.
+                            CastEntryKind::Add
+                                if qualification.domains.contains(domain)
+                                    && refinement.is_some_and(|child| {
+                                        super::super::access::domain_symbol(self.context, child)
+                                            .is_some_and(|symbol| symbol != domain.identity.0)
+                                    }) =>
+                            {
+                                Some(qualification.domains)
+                            }
+                            CastEntryKind::Add => qualification.domains.with(domain),
+                        }
+                        .ok_or_else(|| super::super::access::unsupported(self.machine_id))?;
+                    }
+                    let result = carrier
+                        .qualified(qualification)
+                        .ok_or_else(|| super::super::access::unsupported(self.machine_id))?;
+                    if result == carrier && refinement.is_none() {
+                        return Ok(operand);
+                    }
+                    let mut effective_result = result;
+                    // Domain casts on borrowed slots reborrow the descriptor, never read the backing.
+                    let access = match operand.kind {
+                        ExpressionKind::Slot(slot) if entry.kind == CastEntryKind::Remove => {
+                            self.scope.borrowed_access(slot)
+                        }
+                        ExpressionKind::Borrow {
+                            access: language_core::ReferenceAccess::Shared,
+                            ..
+                        } => Some(language_core::ReferenceAccess::Shared),
+                        ExpressionKind::Borrow { .. } => {
+                            return Err(refuse(
+                                self.machine_id,
+                                Construct::Machine,
+                                Unserved::Contract(
+                                    "a shared requalification must preserve the referent's issued domains",
+                                ),
+                            ));
+                        }
+                        _ => None,
+                    };
+                    if let Some(access) = access
+                        && let ValueType::Record(carrier_record, _, regions) = carrier
+                        && !matches!(
+                            self.context
+                                .records
+                                .get(carrier_record)
+                                .map(|row| &row.shape),
+                            Some(StorageShape::Reference { .. })
+                        )
+                    {
+                        let descriptor = self.context.intern_reference_record(
+                            self.machine_id,
+                            carrier,
+                            crate::lower::places::borrowed_access(access),
+                        )?;
+                        let held = ValueType::Record(descriptor, carrier.qualification(), regions);
+                        if !self.coerce_reference_field_value(&mut operand, held, source) {
+                            return Err(super::super::access::unsupported(self.machine_id));
+                        }
+                        effective_result = ValueType::Record(descriptor, qualification, regions);
+                    }
+                    let clauses = match (entry.kind, carrier) {
+                        (CastEntryKind::Add, _) if let Some(child) = refinement => {
+                            let predicate = super::super::contracts::domain_predicate(
+                                self.context,
+                                self.machine_id,
+                                child,
+                                result,
+                            )?;
+                            (predicate != semantic_vocabulary::Proposition::Truth)
+                                .then_some(vec![predicate])
+                        }
+                        (CastEntryKind::Add, ValueType::Scalar(scalar, _)) => {
+                            self.lower_domain_entry_clauses_for_cast(&cast, scalar)?
+                        }
+                        (CastEntryKind::Add, ValueType::Record(_, _, _)) => {
+                            let mut structural_clauses = Vec::new();
+                            for domain in routed.members() {
+                                if let Some(item_handle) =
+                                    self.context.item_for_symbol(domain.identity.0)
+                                    && let syntax_trees::item::Item::Domain(definition) =
+                                        self.context.syntax.items.item(item_handle)
+                                {
+                                    let predicate = super::super::contracts::domain_predicate(
+                                        self.context,
+                                        self.machine_id,
+                                        definition,
+                                        carrier.erased(),
+                                    )?;
+                                    if predicate != semantic_vocabulary::Proposition::Truth {
+                                        structural_clauses.push(predicate);
+                                    }
+                                }
+                            }
+                            (!structural_clauses.is_empty()).then_some(structural_clauses)
+                        }
+                        _ => None,
+                    };
+                    let kind = match clauses {
+                        Some(clauses) => {
+                            let carrier_label = match carrier {
+                                ValueType::Scalar(scalar, _) => Some(
+                                    super::super::contracts::format_scalar_carrier_name(scalar),
+                                ),
+                                _ => None,
+                            };
+                            let const_args = self
+                                .context
+                                .literal_arguments(cast.semantic_domain_arguments)
+                                .map(|args| {
+                                    args.into_iter().map(|v| v.to_string()).collect::<Vec<_>>()
+                                })
+                                .unwrap_or_default();
+                            let stated_domain =
+                                super::super::contracts::format_domain_membership_statement(
+                                    self.context,
+                                    definition,
+                                    carrier_label.as_deref(),
+                                    name,
+                                    &const_args,
+                                );
+                            ExpressionKind::Establish {
+                                        operand: Box::new(operand),
+                                        clauses,
+                                        const_values: Vec::new(),
+                                        stated: terminal_check_tables::program::EstablishedCondition::DomainMembership(
+                                            stated_domain,
+                                        ),
+                                    }
+                        }
+                        None => ExpressionKind::Requalify(Box::new(operand)),
+                    };
+                    return Ok(Expression {
+                        call_context: None,
+                        kind,
+                        result: Some(effective_result),
+                        source,
+                    });
+                }
+            }
+            // Domain entry cast (`as +Domain`) must establish the domain's predicates
+            // on the operand so Stage 06 proves or refuses membership (wiki/spec/language/domains.md).
+            if matches!(
+                cast.form,
+                language_core::cast_form::CastForm::Entry(entry)
+                    if entry.kind == language_core::cast_form::CastEntryKind::Add
+            ) && !cast.semantic_domain.is_empty()
+            {
+                if let Some(target_scalar) = target_type.and_then(ValueType::scalar)
+                    && operand.result.and_then(ValueType::scalar) != Some(target_scalar)
+                {
+                    self.coerce_literal_expression(
+                        cast.value,
+                        &mut operand,
+                        ValueType::plain(target_scalar),
+                    );
+                }
+                if let Some(scalar_type) = operand.result.and_then(ValueType::scalar)
+                    && let Some(clauses) =
+                        self.lower_domain_entry_clauses_for_cast(&cast, scalar_type)?
+                {
+                    let domain_name = self
+                        .context
+                        .syntax
+                        .expressions
+                        .identifier_path_members(cast.semantic_domain)
+                        .last()
+                        .map(|ident| ident.as_str(self.context.syntax))
+                        .unwrap_or_default();
+                    let definition = operand
+                        .result
+                        .and_then(|carrier| {
+                            super::super::access::carrier_domain(self.context, carrier, domain_name)
+                        })
+                        .or_else(|| self.context.domain_definition_by_name(domain_name));
+                    let effective = if let Some(application) =
+                        self.cast_application(&cast, scalar_type)
+                    {
+                        let Some(ValueType::Scalar(_, mut qualification)) = operand.result else {
+                            unreachable!()
+                        };
+                        qualification.domains = qualification
+                            .domains
+                            .with(application.instance)
+                            .ok_or_else(|| {
+                                crate::reject(self.machine_id, source, "invalid domain addition")
+                            })?;
+                        Some(ValueType::Scalar(scalar_type, qualification))
+                    } else {
+                        operand.result
+                    };
+                    let domain_def =
+                        definition.or_else(|| self.context.domain_definition_by_name(domain_name));
+                    let carrier_label =
+                        super::super::contracts::format_scalar_carrier_name(scalar_type);
+                    let const_args = self
+                        .context
+                        .literal_arguments(cast.semantic_domain_arguments)
+                        .map(|args| args.into_iter().map(|v| v.to_string()).collect::<Vec<_>>())
+                        .unwrap_or_default();
+                    let stated_domain = super::super::contracts::format_domain_membership_statement(
+                        self.context,
+                        domain_def,
+                        Some(&carrier_label),
+                        domain_name,
+                        &const_args,
+                    );
+                    return Ok(Expression {
+                                call_context: None,
+                                kind: ExpressionKind::Establish {
+                                    operand: Box::new(operand),
+                                    clauses,
+                                    const_values: Vec::new(),
+                                    stated: terminal_check_tables::program::EstablishedCondition::DomainMembership(
+                                        stated_domain,
+                                    ),
+                                },
+                                result: effective,
+                                source,
+                            });
+                }
+            }
+            // Policy domain entry/exit (`as +Wrapping`, `as -Wrapping`, etc.) requalifies
+            // the integer carrier with the matching arithmetic policy.
+            if !cast.semantic_domain.is_empty() {
+                let semantic_policy = self
+                    .context
+                    .resolved
+                    .expression_symbol(self.context.dense_index, handle)
+                    .and_then(|symbol| self.context.policy_for_symbol(symbol.raw()));
+                if let Some(pol) = semantic_policy {
+                    let new_qual = match cast.form {
+                        language_core::cast_form::CastForm::Entry(entry)
+                            if entry.kind == language_core::cast_form::CastEntryKind::Add =>
+                        {
+                            crate::body::Qualification::of_policy(pol)
+                        }
+                        _ => crate::body::Qualification::NONE,
+                    };
+                    let qualified = target_type
+                        .or(operand.result)
+                        .and_then(|ty| ty.qualified(new_qual));
+                    if let Some(ValueType::Scalar(target_scalar, _)) = qualified
+                        && operand.result.and_then(ValueType::scalar) != Some(target_scalar)
+                    {
+                        self.coerce_literal_expression(
+                            cast.value,
+                            &mut operand,
+                            ValueType::plain(target_scalar),
+                        );
+                        if operand.result.and_then(ValueType::scalar) != Some(target_scalar) {
+                            operand = Expression {
+                                call_context: None,
+                                kind: ExpressionKind::Cast(Box::new(operand)),
+                                result: Some(ValueType::plain(target_scalar)),
+                                source,
+                            };
+                        }
+                    }
+                    return Ok(Expression {
+                        call_context: None,
+                        kind: ExpressionKind::Requalify(Box::new(operand)),
+                        result: qualified,
+                        source,
+                    });
+                }
+            }
+            if let language_core::cast_form::CastForm::Entry(entry) = cast.form
+                && entry.kind == language_core::cast_form::CastEntryKind::Remove
+                && let Some(ValueType::Scalar(scalar, mut qualification)) = operand.result
+                && !qualification.domains.is_empty()
+            {
+                qualification.domains = self
+                    .cast_application(&cast, scalar)
+                    .and_then(|application| qualification.domains.without(application.instance))
+                    .ok_or_else(|| {
+                        crate::reject(
+                            self.machine_id,
+                            source,
+                            "domain removal must match the exact application",
+                        )
+                    })?;
+                return Ok(Expression {
+                    call_context: None,
+                    kind: ExpressionKind::Requalify(Box::new(operand)),
+                    result: Some(ValueType::Scalar(scalar, qualification)),
+                    source,
+                });
+            }
+            // Domain exit cast (`as -Domain`), predicate-free domain entry, or identity
+            // carrier cast preserves the carrier value.
+            return Ok(operand);
+        } else if let (Some(from_scalar), Some(to_scalar)) = (
+            operand.result.and_then(ValueType::scalar),
+            target_type.and_then(ValueType::scalar),
+        ) && from_scalar == to_scalar
+        {
+            // Same scalar carrier with different qualification (e.g. `x as u64` where
+            // `x: u64 in Wrapping`) requalifies without an integer width conversion.
+            (ExpressionKind::Requalify(Box::new(operand)), target_type)
+        } else if let (Some(from_scalar), Some(to_scalar)) = (
+            operand.result.and_then(ValueType::scalar),
+            target_type.and_then(ValueType::scalar),
+        ) && (matches!(from_scalar, ScalarType::IeeeFloat(_))
+            || matches!(to_scalar, ScalarType::IeeeFloat(_)))
+        {
+            use numerics::arithmetic::ArithmeticDomain;
+            use numerics::intrinsics::{NumericIntrinsic, NumericType};
+            let float_num_ty = |fmt: IeeeFloatFormat| match fmt {
+                IeeeFloatFormat::Binary32 => NumericType::F32,
+                IeeeFloatFormat::Binary64 => NumericType::F64,
+            };
+            let (meaning, established_operand) = match (from_scalar, to_scalar) {
+                (ScalarType::Integer(from_int), ScalarType::IeeeFloat(to_fmt)) => {
+                    let carrier = semantic_vocabulary::fixed_integer_type(from_int).ok();
+                    let meaning = carrier.map(|int_carrier| NumericIntrinsic::Conversion {
+                        source: NumericType::Integer(int_carrier),
+                        target: float_num_ty(to_fmt),
+                        domain: ArithmeticDomain::Exact,
+                    });
+                    let source_term = ScalarTerm::value(
+                        semantic_vocabulary::ValueId::new(1).expect("fixed predicate formal"),
+                        ScalarType::Integer(from_int),
+                    );
+                    let established = Expression {
+                                call_context: None,
+                                kind: ExpressionKind::Establish {
+                                    operand: Box::new(operand),
+                                    clauses: vec![Proposition::IntegerIeeeFloatExact {
+                                        source: source_term,
+                                        target: to_fmt,
+                                    }],
+                                    const_values: Vec::new(),
+                                    stated: terminal_check_tables::program::EstablishedCondition::ExactRepresentation(
+                                        format!(
+                                            "the integer value is exactly representable in {}",
+                                            match to_fmt {
+                                                IeeeFloatFormat::Binary32 => "f32",
+                                                IeeeFloatFormat::Binary64 => "f64",
+                                            }
+                                        ),
+                                    ),
+                                },
+                                result: Some(ValueType::plain(from_scalar)),
+                                source,
+                            };
+                    (meaning, established)
+                }
+                (ScalarType::IeeeFloat(from_fmt), ScalarType::Integer(to_int)) => {
+                    let carrier = semantic_vocabulary::fixed_integer_type(to_int).ok();
+                    let meaning = carrier.map(|int_carrier| NumericIntrinsic::Conversion {
+                        source: float_num_ty(from_fmt),
+                        target: NumericType::Integer(int_carrier),
+                        domain: ArithmeticDomain::Exact,
+                    });
+                    let source_term = ScalarTerm::value(
+                        semantic_vocabulary::ValueId::new(1).expect("fixed predicate formal"),
+                        ScalarType::IeeeFloat(from_fmt),
+                    );
+                    let established = Expression {
+                                call_context: None,
+                                kind: ExpressionKind::Establish {
+                                    operand: Box::new(operand),
+                                    clauses: vec![Proposition::IeeeFloatIntegerExact {
+                                        source: source_term,
+                                        target: to_int,
+                                    }],
+                                    const_values: Vec::new(),
+                                    stated: terminal_check_tables::program::EstablishedCondition::ExactRepresentation(
+                                        "the float value is exactly representable in the target integer".to_owned(),
+                                    ),
+                                },
+                                result: Some(ValueType::plain(from_scalar)),
+                                source,
+                            };
+                    (meaning, established)
+                }
+                (ScalarType::IeeeFloat(from_fmt), ScalarType::IeeeFloat(to_fmt)) => {
+                    let meaning = Some(NumericIntrinsic::Conversion {
+                        source: float_num_ty(from_fmt),
+                        target: float_num_ty(to_fmt),
+                        domain: ArithmeticDomain::Exact,
+                    });
+                    (meaning, operand)
+                }
+                _ => (None, operand),
+            };
+            if let Some(intrinsic) = meaning
+                && let Ok(declaration) =
+                    terminal_semantics::numeric_primitives::float_declaration(intrinsic)
+                && let Some(boundary) =
+                    self.context
+                        .numeric_conversion(declaration, from_scalar, to_scalar)
+            {
+                let callee = CallTarget::Boundary {
+                    boundary,
+                    installed_interrupt: None,
+                };
+                return Ok(Expression {
+                    call_context: None,
+                    kind: ExpressionKind::Call {
+                        callee,
+                        arguments: vec![established_operand],
+                        proof_arguments: Vec::new(),
+                        required_contract: None,
+                        static_reach_binding: None,
+                        static_reach_arguments: Vec::new(),
+                        forwarded_binders: Vec::new(),
+                        designated: None,
+                    },
+                    result: target_type,
+                    source,
+                });
+            }
+            (
+                ExpressionKind::Cast(Box::new(established_operand)),
+                target_type,
+            )
+        } else {
+            (ExpressionKind::Cast(Box::new(operand)), target_type)
+        };
+        Ok(Expression {
+            call_context: None,
+            kind,
+            result: effective_result,
+            source,
+        })
+    }
+}

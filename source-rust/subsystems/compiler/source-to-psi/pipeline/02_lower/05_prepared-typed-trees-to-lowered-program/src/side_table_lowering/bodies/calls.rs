@@ -1,0 +1,924 @@
+//! Call expression lowering (direct machines, boundaries, callables, and receivers).
+
+use super::*;
+
+impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
+    pub(super) fn lower_call_expression(
+        &mut self,
+        handle: ExpressionHandle,
+        call: Box<syntax_trees::expression::TableCallExpression>,
+        result_type: Option<ValueType>,
+        expected: Option<ValueType>,
+        suspension_position: bool,
+        source: SourceOrigin,
+    ) -> Checked<Expression> {
+        if let Some(theorem_expr) = self.try_lower_theorem_param_call(&call, source)? {
+            return Ok(theorem_expr);
+        }
+        if let Some(quotient_expr) =
+            self.try_lower_quotient_lift_call(&call, result_type, source)?
+        {
+            return Ok(quotient_expr);
+        }
+        if let Some(operation) = self
+            .context
+            .core_observation(self.machine_id, handle, &call)?
+        {
+            return self.lower_core_observation(operation, &call, source);
+        }
+        if let Some(layout_expr) = self.try_lower_data_layout_query(handle, &call, source)? {
+            return Ok(layout_expr);
+        }
+        if let Some(code_layout_expr) =
+            self.try_lower_native_code_layout_query(handle, &call, result_type, expected, source)?
+        {
+            return Ok(code_layout_expr);
+        }
+        if let Some(feature) = self
+            .context
+            .cpu_feature_query(self.machine_id, handle, &call)?
+        {
+            return Ok(Expression {
+                call_context: None,
+                kind: match self.context.target.cpu_support(feature) {
+                    Some(value) => ExpressionKind::Boolean(value),
+                    None => ExpressionKind::CpuSupports(feature),
+                },
+                result: result_type,
+                source,
+            });
+        }
+        if let Some(expression) = self.access_operation(&call, expected, source)? {
+            return Ok(expression);
+        }
+        if let Some(atomic_expr) = self.try_lower_atomic_call(handle, &call, result_type, source)? {
+            return Ok(atomic_expr);
+        }
+        if let Some(loc_expr) =
+            self.try_lower_storage_location_call(handle, &call, result_type, source)?
+        {
+            return Ok(loc_expr);
+        }
+        if let Some(activation_expr) =
+            self.try_lower_activation_claim_call(handle, &call, result_type, expected, source)?
+        {
+            return Ok(activation_expr);
+        }
+        if let Some(native_borrow_expr) =
+            self.try_lower_native_borrow_call(handle, &call, result_type, expected, source)?
+        {
+            return Ok(native_borrow_expr);
+        }
+        if let Some(build_expr) = super::super::build_ops::try_lower_designated_build_expression(
+            self,
+            handle,
+            &call,
+            result_type,
+            source,
+        )? {
+            return Ok(build_expr);
+        }
+        let target_name = call.target.as_str(self.context.syntax).to_owned();
+        let call_path = extract_call_path(self.context, call.receiver, &target_name);
+        let call_span = self.context.syntax.expressions.source_span(handle);
+
+        // A runtime machine value is an indirect call even when a free
+        // machine shares its name. Keep it on the ordinary expression
+        // path below, including the callable's own invocation contract.
+        let local_callable = !call.receiver.is_valid() && self.is_local_callable(call.callee);
+        let mut selected_constant = false;
+        let mut receiver_consumed_by_callable_field = false;
+        let callee = if !local_callable
+            && let Some(resolved_target) = self.context.resolve_call_target(
+                self.source,
+                self.boundary_call_site_scope(),
+                handle,
+                call.callee,
+                result_type,
+            ) {
+            match resolved_target {
+                ResolvedSideTableCall::Machine(machine_id) => {
+                    if let Some(detail) = self.context.direct_boundary_call_error(machine_id) {
+                        return Err(crate::reject(self.machine_id, source, detail));
+                    }
+                    self.context.check_reflect_schema_visibility(
+                        self.machine_id,
+                        self.source,
+                        machine_id,
+                        source,
+                    )?;
+                    if let Some(schema_bytes) = self
+                        .context
+                        .build_reflect_schema_bytes(self.source, machine_id)
+                    {
+                        let schema_result = result_type
+                            .or_else(|| self.signatures.get(machine_id).and_then(|s| s.result));
+                        let storage_type = match schema_result {
+                            Some(ValueType::Record(rec_id, _, _)) => self
+                                .context
+                                .records
+                                .get(rec_id)
+                                .and_then(|rec| match &rec.shape {
+                                    StorageShape::Record(fields) => {
+                                        fields.first().map(|f| f.value_type)
+                                    }
+                                    _ => None,
+                                }),
+                            _ => None,
+                        };
+                        let storage_type = match storage_type {
+                            Some(ty) => Some(ty),
+                            None => self.context.lower_type(
+                                self.machine_id,
+                                TypeId::STR,
+                                self.spec_type_args,
+                            )?,
+                        };
+                        let storage_expr = Expression {
+                            call_context: None,
+                            kind: ExpressionKind::ByteLiteral(schema_bytes),
+                            result: storage_type,
+                            source,
+                        };
+                        return Ok(Expression {
+                            call_context: None,
+                            kind: ExpressionKind::Record {
+                                mutable_omission: None,
+                                package_witnesses: Vec::new(),
+                                fields: vec![(0, storage_expr)],
+                                erased: Vec::new(),
+                            },
+                            result: schema_result,
+                            source,
+                        });
+                    }
+                    CallTarget::Machine(machine_id)
+                }
+                ResolvedSideTableCall::Boundary(boundary_id) => CallTarget::Boundary {
+                    boundary: boundary_id,
+                    installed_interrupt: None,
+                },
+            }
+        } else if !local_callable
+            && let Some(boundary_id) = self.try_lower_generic_boundary_call(handle, &call)?
+        {
+            CallTarget::Boundary {
+                boundary: boundary_id,
+                installed_interrupt: None,
+            }
+        } else if !local_callable
+            && let Some(machine_id) =
+                self.resolve_enclosing_static_callback_param(handle, call.callee)
+        {
+            CallTarget::Machine(machine_id)
+        } else if call.receiver.is_valid() && !call.target_is_static && !target_name.is_empty() {
+            // Callable field call (`record.run(args)` where `run` has Callable type).
+            let raw_recv = self.lower_expression(call.receiver)?;
+            let base_recv = match raw_recv.kind {
+                ExpressionKind::Borrow { place, .. } => *place,
+                _ => raw_recv,
+            };
+            let Some(ValueType::Record(recv_rec_id, _, _)) = base_recv.result else {
+                let mut error = refuse(
+                    self.machine_id,
+                    Construct::Machine,
+                    Unserved::Call("unresolved call target in PreparedSideTable"),
+                );
+                error.source_span = source.span();
+                return Err(error);
+            };
+            let Some(field_index) =
+                self.context
+                    .record_metadata_for(recv_rec_id)
+                    .and_then(|meta| {
+                        meta.field_names
+                            .iter()
+                            .position(|name| name == &target_name)
+                    })
+            else {
+                let mut error = refuse(
+                    self.machine_id,
+                    Construct::Machine,
+                    Unserved::Call("unresolved call target in PreparedSideTable"),
+                );
+                error.source_span = source.span();
+                return Err(error);
+            };
+            let Some(field_ty) = self
+                .context
+                .records
+                .get(recv_rec_id)
+                .and_then(|rec| rec.fields().get(field_index))
+                .map(|field| field.value_type)
+            else {
+                let mut error = refuse(
+                    self.machine_id,
+                    Construct::Machine,
+                    Unserved::Call("unresolved call target in PreparedSideTable"),
+                );
+                error.source_span = source.span();
+                return Err(error);
+            };
+            let field_source = self.origin_for_expression(call.callee);
+            let field_ty = self.opened_field(recv_rec_id, &base_recv, field_ty, field_source)?;
+            let ValueType::Scalar(ScalarType::Callable(contract), _) = field_ty else {
+                let mut error = refuse(
+                    self.machine_id,
+                    Construct::Machine,
+                    Unserved::Call("unresolved call target in PreparedSideTable"),
+                );
+                error.source_span = source.span();
+                return Err(error);
+            };
+            receiver_consumed_by_callable_field = true;
+            CallTarget::Selected {
+                callable: Box::new(Expression {
+                    call_context: None,
+                    kind: ExpressionKind::Field {
+                        base: Box::new(base_recv),
+                        field: field_index,
+                    },
+                    result: Some(field_ty),
+                    source: field_source,
+                }),
+                contract,
+            }
+        } else if call.callee.is_valid() {
+            // Dynamic callable / closure call (`callee(args)` where callee has Callable type).
+            let mut callable_expr = self.lower_expression(call.callee)?;
+            if let Some(ValueType::Record(record, _, _)) = callable_expr.result
+                && let Some((_, rows)) = self
+                    .context
+                    .finite_contracts
+                    .iter()
+                    .find(|(family, _)| *family == record)
+            {
+                let arguments = if !call.machine_arguments.is_empty() {
+                    &call.machine_arguments[..]
+                } else if let ExpressionNode::Name {
+                    application: Some(application),
+                    ..
+                } = self.context.syntax.expressions.expression(call.callee)
+                {
+                    &application.arguments[..]
+                } else {
+                    &[]
+                };
+                let selected = match arguments {
+                    [argument] => argument
+                        .const_literal
+                        .as_ref()
+                        .and_then(|literal| literal.value_u64()),
+                    _ => None,
+                };
+                if selected.is_none()
+                    && let [argument] = arguments
+                    && argument.const_literal.is_none()
+                    && let Some(signature) = self.context.family_signature(record)
+                    && let [parameter] = self.context.syntax.items.type_parameters(
+                        self.context
+                            .syntax
+                            .items
+                            .state_signature(signature)
+                            .type_parameters,
+                    )
+                {
+                    let name = parameter.name.as_str(self.context.syntax);
+                    return Err(crate::reject(
+                        self.machine_id,
+                        source,
+                        format!(
+                            "cannot pass a runtime value to `const` finite-family parameter `{name}`"
+                        ),
+                    ));
+                }
+                let Some((field, (_, contract))) = rows
+                    .iter()
+                    .enumerate()
+                    .find(|(_, (value, _))| Some(*value) == selected)
+                else {
+                    return Err(refuse(
+                        self.machine_id,
+                        Construct::Machine,
+                        Unserved::Call("constant family row outside declared domain"),
+                    ));
+                };
+                callable_expr = Expression {
+                    kind: ExpressionKind::Field {
+                        base: Box::new(callable_expr),
+                        field,
+                    },
+                    call_context: None,
+                    result: Some(ValueType::plain(ScalarType::Callable(*contract))),
+                    source,
+                };
+                selected_constant = true;
+            }
+            let Some(ValueType::Scalar(ScalarType::Callable(contract), _)) = callable_expr.result
+            else {
+                let mut error = refuse(
+                    self.machine_id,
+                    Construct::Machine,
+                    Unserved::Call("unresolved call target in PreparedSideTable"),
+                );
+                error.source_span = source.span();
+                return Err(error);
+            };
+            CallTarget::Selected {
+                callable: Box::new(callable_expr),
+                contract,
+            }
+        } else {
+            let mut error = refuse(
+                self.machine_id,
+                Construct::Machine,
+                Unserved::Call("unresolved call target in PreparedSideTable"),
+            );
+            error.source_span = source.span();
+            return Err(error);
+        };
+
+        self.collected_calls.push(SideTableCallSite {
+            machine: self.machine_id,
+            path: call_path,
+            span: call_span,
+        });
+
+        let callee_sig_info: Option<(
+            Vec<ValueType>,
+            Vec<(usize, language_core::ReferenceAccess)>,
+        )> = match &callee {
+            CallTarget::Machine(target_id) => self.signatures.get(*target_id).map(|sig| {
+                (
+                    sig.parameters.clone(),
+                    sig.borrowed
+                        .iter()
+                        .map(|item| (item.position, item.access))
+                        .collect(),
+                )
+            }),
+            CallTarget::Boundary { boundary, .. } => {
+                self.context.boundaries.row(*boundary).map(|row| {
+                    (
+                        row.signature.parameters.clone(),
+                        row.signature
+                            .borrowed
+                            .iter()
+                            .map(|item| (item.position, item.access))
+                            .collect(),
+                    )
+                })
+            }
+            CallTarget::Selected { contract, .. } => {
+                self.context.callables.contracts.get(*contract).map(|c| {
+                    (
+                        c.signature.parameters.clone(),
+                        c.signature
+                            .borrowed
+                            .iter()
+                            .map(|item| (item.position, item.access))
+                            .collect(),
+                    )
+                })
+            }
+        };
+
+        let mut arguments = Vec::new();
+        let mut call_arg_texts = Vec::new();
+        if call.receiver.is_valid()
+            && !call.target_is_static
+            && !receiver_consumed_by_callable_field
+        {
+            let syntax = self.context.syntax;
+            let recv_text = syntax
+                .expressions
+                .expression(call.receiver)
+                .display_name(syntax);
+            let recv_expr = self.lower_expression(call.receiver)?;
+            let adapted =
+                self.adapt_call_argument(call.receiver, recv_expr, 0, callee_sig_info.as_ref());
+            if matches!(adapted.kind, ExpressionKind::Borrow { .. }) {
+                let loan_span = adapted.source.span().unwrap_or(call_span);
+                self.names.push_loan(loan_span, 0, &recv_text);
+            }
+            call_arg_texts.push(recv_text);
+            arguments.push(adapted);
+        }
+        let arg_handles: Vec<ExpressionHandle> = self
+            .context
+            .syntax
+            .expressions
+            .expression_handles(call.arguments)
+            .to_vec();
+        for arg_handle in arg_handles {
+            let arg_pos = arguments.len();
+            call_arg_texts.push(
+                self.context
+                    .syntax
+                    .expressions
+                    .expression(arg_handle)
+                    .display_name(self.context.syntax),
+            );
+            if let CallTarget::Machine(target_id) = callee
+                && let Some(slot) = self.evidence.argument(
+                    self.context,
+                    self.scope,
+                    self.machine_id,
+                    target_id,
+                    &call,
+                    arg_pos,
+                    arg_handle,
+                )?
+            {
+                arguments.push(Expression {
+                    call_context: None,
+                    kind: ExpressionKind::Slot(slot),
+                    result: Some(ValueType::plain(ScalarType::Boolean)),
+                    source: self.origin_for_expression(arg_handle),
+                });
+                continue;
+            }
+            let expected = callee_sig_info
+                .as_ref()
+                .and_then(|(parameters, _)| parameters.get(arg_pos))
+                .copied();
+            let arg_is_erased = match callee {
+                CallTarget::Machine(target_id) => self
+                    .signatures
+                    .get(target_id)
+                    .is_some_and(|sig| sig.is_erased(arg_pos)),
+                _ => false,
+            };
+            let saved_erased_context = self.erased_context;
+            if arg_is_erased {
+                self.erased_context = true;
+            }
+            let lowered_arg =
+                self.lower_expression_into(arg_handle, Default::default(), expected, false);
+            self.erased_context = saved_erased_context;
+            let arg_expr = lowered_arg?;
+            if selected_constant && arg_expr.result != expected {
+                if let (Some(required), Some(actual)) = (expected, arg_expr.result)
+                    && let Some(detail) = self.context.const_argument_mismatch(required, actual)
+                {
+                    return Err(crate::reject(self.machine_id, arg_expr.source, detail));
+                }
+                return Err(refuse(
+                    self.machine_id,
+                    Construct::Machine,
+                    Unserved::Call("argument type disagrees with specialized family row"),
+                ));
+            }
+            let mut pushed_qualified_generic = false;
+            if let Some(actual) = arg_expr.result
+                && !actual.qualification().domains.is_empty()
+                && let CallTarget::Machine(target) = callee
+                && let Some(plan) = self
+                    .context
+                    .machine_plans
+                    .iter()
+                    .find(|plan| plan.machine_id == target)
+                && let Some(declaration) = self.context.machine_decl(plan.source)
+                && !declaration.type_parameters.is_empty()
+                && let Some(&state) = self
+                    .context
+                    .syntax
+                    .items
+                    .state_handles(declaration.states)
+                    .get(plan.state_index)
+                && let Some(&formal) = self
+                    .context
+                    .syntax
+                    .items
+                    .state_parameters(self.context.syntax.items.state(state).parameters)
+                    .get(arg_pos)
+                && let reference = self
+                    .context
+                    .syntax
+                    .items
+                    .state_parameter(formal)
+                    .type_reference
+                && reference.is_valid()
+                && let syntax_trees::types::TypeReferenceNode::Named(name) = self
+                    .context
+                    .syntax
+                    .type_references
+                    .type_reference(reference)
+                && self
+                    .context
+                    .syntax
+                    .items
+                    .type_parameters(declaration.type_parameters)
+                    .iter()
+                    .any(|parameter| {
+                        parameter.name.as_str(self.context.syntax)
+                            == name.as_str(self.context.syntax)
+                    })
+            {
+                self.context
+                    .qualified_arguments
+                    .push((target, arg_pos, actual));
+                pushed_qualified_generic = true;
+            }
+            if !pushed_qualified_generic
+                && let Some(ValueType::Record(expected_record, expected_qual, _)) = expected
+                && let Some(ValueType::Record(actual_record, actual_qual, _)) = arg_expr.result
+                && expected_record == actual_record
+                && expected_qual.domains != actual_qual.domains
+            {
+                let carrier = self
+                    .context
+                    .records
+                    .get(expected_record)
+                    .map(|record| {
+                        record
+                            .identity
+                            .split('@')
+                            .next()
+                            .unwrap_or("value")
+                            .to_owned()
+                    })
+                    .unwrap_or_else(|| "value".to_owned());
+                let body_owner = &self.names.machine;
+                let detail = match (
+                    actual_qual.domains.is_empty(),
+                    expected_qual.domains.is_empty(),
+                ) {
+                    (true, false) => format!(
+                        "this value's type carries no domain and the parameter it is passed for declares {} while reading the body of `{body_owner}`",
+                        self.context
+                            .format_domain_set(expected_qual.domains, &carrier),
+                    ),
+                    (false, true) => format!(
+                        "this value's type carries {} and the parameter it is passed for declares no domain while reading the body of `{body_owner}`",
+                        self.context
+                            .format_domain_set(actual_qual.domains, &carrier),
+                    ),
+                    _ => format!(
+                        "this value's type carries {} and the parameter it is passed for declares {} while reading the body of `{body_owner}`",
+                        self.context
+                            .format_domain_set(actual_qual.domains, &carrier),
+                        self.context
+                            .format_domain_set(expected_qual.domains, &carrier),
+                    ),
+                };
+                return Err(crate::reject(self.machine_id, arg_expr.source, detail));
+            }
+            let adapted =
+                self.adapt_call_argument(arg_handle, arg_expr, arg_pos, callee_sig_info.as_ref());
+            if matches!(adapted.kind, ExpressionKind::Borrow { .. }) {
+                let syntax = self.context.syntax;
+                let lender = syntax
+                    .expressions
+                    .expression(arg_handle)
+                    .display_name(syntax);
+                let loan_span = adapted.source.span().unwrap_or(call_span);
+                self.names.push_loan(loan_span, arg_pos, &lender);
+            }
+            arguments.push(adapted);
+        }
+        // Runtime value-generic arguments are appended below before recording call names.
+        if let Some((parameters, _)) = &callee_sig_info {
+            for (argument, parameter) in arguments.iter().zip(parameters) {
+                if let (
+                    Some(ValueType::Record(actual, actual_qual, _)),
+                    ValueType::Record(expected, expected_qual, _),
+                ) = (argument.result, *parameter)
+                {
+                    if actual != expected && self.context.conflicting_applications(actual, expected)
+                    {
+                        return Err(crate::reject(
+                            self.machine_id,
+                            argument.source,
+                            "call argument differs from the parameter's generic application",
+                        ));
+                    }
+                    if actual == expected
+                        && !expected_qual.domains.is_empty()
+                        && actual_qual.domains != expected_qual.domains
+                    {
+                        let body_owner = &self.names.machine;
+                        let detail = if actual_qual.domains.is_empty() {
+                            format!(
+                                "this value's type carries no domain and the parameter it is passed for declares {} while reading the body of `{body_owner}`",
+                                self.context
+                                    .format_domain_set(expected_qual.domains, "value"),
+                            )
+                        } else {
+                            format!(
+                                "this value's type carries {} and the parameter it is passed for declares {} while reading the body of `{body_owner}`",
+                                self.context.format_domain_set(actual_qual.domains, "value"),
+                                self.context
+                                    .format_domain_set(expected_qual.domains, "value"),
+                            )
+                        };
+                        return Err(crate::reject(self.machine_id, argument.source, detail));
+                    }
+                }
+            }
+        }
+        if let CallTarget::Machine(target_id) = callee
+            && let Some(target_plan) = self
+                .context
+                .machine_plans
+                .iter()
+                .find(|plan| plan.machine_id == target_id)
+            && let Some(target_decl) = self.context.machine_decl(target_plan.source)
+            && let Some(&state_handle) = self
+                .context
+                .syntax
+                .items
+                .state_handles(target_decl.states)
+                .get(target_plan.state_index)
+        {
+            let state = self.context.syntax.items.state(state_handle);
+            let formal_handles: Vec<_> = self
+                .context
+                .syntax
+                .items
+                .state_parameters(state.parameters)
+                .iter()
+                .copied()
+                .filter(|&handle| {
+                    self.context.syntax.items.state_parameter(handle).relevance
+                        != language_core::BindingRelevance::Erased
+                })
+                .collect();
+            for (argument, formal_handle) in arguments.iter().zip(formal_handles) {
+                let formal = self.context.syntax.items.state_parameter(formal_handle);
+                let Some(expected_domain) = self
+                    .context
+                    .semantic_domain_for_type_reference(formal.type_reference)
+                else {
+                    continue;
+                };
+                let mut unwrapped = argument;
+                loop {
+                    match &unwrapped.kind {
+                        ExpressionKind::Borrow { place, .. } => unwrapped = place,
+                        ExpressionKind::Referent(inner) => unwrapped = inner,
+                        _ => break,
+                    }
+                }
+                let known_actual = match &unwrapped.kind {
+                    ExpressionKind::Call {
+                        callee: CallTarget::Selected { contract, .. },
+                        ..
+                    } => self
+                        .context
+                        .contract_signatures
+                        .get(contract.get())
+                        .copied()
+                        .map(|sig_handle| {
+                            let ret = self
+                                .context
+                                .syntax
+                                .items
+                                .state_signature(sig_handle)
+                                .return_type;
+                            self.context.semantic_domain_for_type_reference(ret)
+                        }),
+                    _ => None,
+                };
+                if let Some(actual_domain) = known_actual
+                    && actual_domain != Some(expected_domain)
+                {
+                    let carrier = super::super::contracts::carrier_name_for_type_reference(
+                        self.context,
+                        formal.type_reference,
+                    )
+                    .unwrap_or_else(|| "value".to_owned());
+                    let expected_name = self
+                        .context
+                        .qualified_domain_name(expected_domain.raw(), &carrier);
+                    let body_owner = &self.names.machine;
+                    let detail = match actual_domain {
+                        None => format!(
+                            "this value's type carries no domain and the parameter it is passed for declares `{expected_name}` while reading the body of `{body_owner}`"
+                        ),
+                        Some(actual_symbol) => {
+                            let actual_name = self
+                                .context
+                                .qualified_domain_name(actual_symbol.raw(), &carrier);
+                            format!(
+                                "this value's type carries `{actual_name}` and the parameter it is passed for declares `{expected_name}` while reading the body of `{body_owner}`"
+                            )
+                        }
+                    };
+                    return Err(crate::reject(self.machine_id, argument.source, detail));
+                }
+            }
+        }
+        let callee_result_type = match &callee {
+            CallTarget::Machine(target_id) => {
+                self.signatures.get(*target_id).and_then(|sig| sig.result)
+            }
+            CallTarget::Boundary { boundary, .. } => self
+                .context
+                .boundaries
+                .row(*boundary)
+                .and_then(|row| row.signature.result),
+            CallTarget::Selected { contract, .. } => self
+                .context
+                .callables
+                .contracts
+                .get(*contract)
+                .and_then(|c| c.signature.result),
+        };
+        // Append runtime `TypeParameterKind::Value` arguments (e.g. `read_at::<count>(items)`,
+        // `read_at::<held.count>(items)`, or `selected::<width>(source)`) matching the
+        // trailing runtime formals appended in `declarations.rs::lower_machine_signature`
+        // and `context.rs` `TypeKind::Machine`.
+        if let CallTarget::Selected { .. } = &callee
+            && !selected_constant
+        {
+            let static_args: Vec<syntax_trees::expression::StaticMachineArgument> =
+                if !call.machine_arguments.is_empty() {
+                    call.machine_arguments.to_vec()
+                } else if call.callee.is_valid()
+                    && let ExpressionNode::Name {
+                        application: Some(application),
+                        ..
+                    } = self.context.syntax.expressions.expression(call.callee)
+                {
+                    application.arguments.to_vec()
+                } else {
+                    Vec::new()
+                };
+            for static_arg in &static_args {
+                let expected_ty = callee_sig_info
+                    .as_ref()
+                    .and_then(|(params, _)| params.get(arguments.len()).copied());
+                let lowered_val =
+                    self.lower_runtime_value_static_arg(static_arg, expected_ty, source)?;
+                call_arg_texts.push(self.static_argument_display_name(static_arg));
+                arguments.push(lowered_val);
+            }
+        }
+        if let CallTarget::Boundary { boundary, .. } = callee
+            && let Some(sig_handle) = self
+                .context
+                .lowered_requirements
+                .iter()
+                .find(|row| row.boundary == boundary)
+                .map(|row| row.requirement.signature)
+        {
+            let state_sig = self.context.syntax.items.state_signature(sig_handle);
+            let target_tparams = self
+                .context
+                .syntax
+                .items
+                .type_parameters(state_sig.type_parameters);
+            let static_args: Vec<syntax_trees::expression::StaticMachineArgument> =
+                if !call.machine_arguments.is_empty() {
+                    call.machine_arguments.to_vec()
+                } else if call.callee.is_valid()
+                    && let ExpressionNode::Name {
+                        application: Some(application),
+                        ..
+                    } = self.context.syntax.expressions.expression(call.callee)
+                {
+                    application.arguments.to_vec()
+                } else {
+                    Vec::new()
+                };
+            for (tp_index, tparam) in target_tparams.iter().enumerate() {
+                if !matches!(
+                    tparam.kind,
+                    syntax_trees::item::TypeParameterKind::Value { .. }
+                ) {
+                    continue;
+                }
+                let expected_ty = callee_sig_info
+                    .as_ref()
+                    .and_then(|(params, _)| params.get(arguments.len()).copied());
+                let Some(static_arg) = static_args.get(tp_index) else {
+                    return Err(refuse(
+                        self.machine_id,
+                        Construct::Machine,
+                        Unserved::Call("missing runtime value generic argument at call"),
+                    ));
+                };
+                let lowered_val =
+                    self.lower_runtime_value_static_arg(static_arg, expected_ty, source)?;
+                call_arg_texts.push(self.static_argument_display_name(static_arg));
+                arguments.push(lowered_val);
+            }
+        }
+        let mut proof_arguments: Vec<crate::body::ProofSupply> = Vec::new();
+        if let CallTarget::Machine(target_id) = callee
+            && let Some(target_plan) = self
+                .context
+                .machine_plans
+                .iter()
+                .find(|plan| plan.machine_id == target_id)
+            && let Some(target_decl) = self.context.machine_decl(target_plan.source)
+        {
+            let target_tparams = self
+                .context
+                .syntax
+                .items
+                .type_parameters(target_decl.type_parameters);
+            let static_args: Vec<syntax_trees::expression::StaticMachineArgument> =
+                if !call.machine_arguments.is_empty() {
+                    call.machine_arguments.to_vec()
+                } else if call.callee.is_valid()
+                    && let ExpressionNode::Name {
+                        application: Some(application),
+                        ..
+                    } = self.context.syntax.expressions.expression(call.callee)
+                {
+                    application.arguments.to_vec()
+                } else {
+                    Vec::new()
+                };
+            for (tp_index, tparam) in target_tparams.iter().enumerate() {
+                if !matches!(
+                    tparam.kind,
+                    syntax_trees::item::TypeParameterKind::Value { .. }
+                ) {
+                    continue;
+                }
+                let Some(static_arg) = static_args.get(tp_index) else {
+                    return Err(refuse(
+                        self.machine_id,
+                        Construct::Machine,
+                        Unserved::Call("missing runtime value generic argument at call"),
+                    ));
+                };
+                if super::super::contracts::is_theorem_type_parameter(self.context, tparam) {
+                    let proof_source = self.resolve_theorem_static_arg(static_arg)?;
+                    proof_arguments.push(crate::body::ProofSupply {
+                        source: proof_source,
+                        instantiation: Vec::new(),
+                    });
+                    continue;
+                }
+                let expected_ty = callee_sig_info
+                    .as_ref()
+                    .and_then(|(params, _)| params.get(arguments.len()).copied());
+                let lowered_val =
+                    self.lower_runtime_value_static_arg(static_arg, expected_ty, source)?;
+                call_arg_texts.push(self.static_argument_display_name(static_arg));
+                arguments.push(lowered_val);
+            }
+        }
+        if matches!(callee, CallTarget::Boundary { .. }) {
+            let name = if call.callee.is_valid() {
+                self.context
+                    .syntax
+                    .expressions
+                    .expression(call.callee)
+                    .display_name(self.context.syntax)
+            } else {
+                target_name.clone()
+            };
+            self.names.push_callee(call_span, &name);
+        }
+        if !call_arg_texts.is_empty() {
+            self.names.push_call(call_span, &call_arg_texts);
+        }
+        if let CallTarget::Machine(target) = callee
+            && self
+                .context
+                .indexed
+                .theorems
+                .iter()
+                .any(|row| row.0 == target)
+        {
+            return Ok(Expression {
+                call_context: None,
+                kind: ExpressionKind::TheoremApplication {
+                    source: terminal_psi::TheoremSource::Named(target),
+                    arguments,
+                    fields: Vec::new(),
+                    sums: Vec::new(),
+                    instantiation: Vec::new(),
+                },
+                result: None,
+                source,
+            });
+        }
+        let mut expression = Expression {
+            call_context: None,
+            kind: ExpressionKind::Call {
+                callee,
+                required_contract: None,
+                static_reach_binding: None,
+                static_reach_arguments: Vec::new(),
+                forwarded_binders: Vec::new(),
+                proof_arguments,
+                arguments,
+                designated: None,
+            },
+            result: callee_result_type.or(result_type),
+            source,
+        };
+        crate::lower::operational::retain(
+            &mut expression,
+            call.operational_acknowledgement,
+            suspension_position,
+        );
+        Ok(expression)
+    }
+}
