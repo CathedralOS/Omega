@@ -1167,38 +1167,32 @@ machine chunks_is_sorted_loop(
 machine chunks_sift_down(
     buf: @mutable [|zt|::ZeroChunk],
     root: u64,
-    heap_len: u64,
-    steps_remaining: u64
+    heap_len: u64
 )
     requires heap_len <= buf.length && root < heap_len
-    terminates by steps_remaining
+    terminates by heap_len - root
 {
-    transition steps_remaining > 0u64 && root < 4611686018427387903u64 {
+    let tail_count: u64 = heap_len - root;
+    transition tail_count > root + 1u64 {
         true -> {
-            let left: u64 = root * 2u64 + 1u64;
-            let right: u64 = left + 1u64;
-            let best_left: u64 = match left < heap_len {
-                true ->
-                    match chunk_comes_before(buf[root], buf[left]) {
-                        true -> left,
-                        false -> root
-                    },
-                false -> root
-            };
-            let best: u64 = match right < heap_len {
-                true ->
-                    match chunk_comes_before(buf[best_left], buf[right]) {
+            let rem_after_left: u64 = tail_count - (root + 1u64);
+            let left: u64 = heap_len - rem_after_left;
+            let best: u64 = match rem_after_left > 1u64 {
+                true -> {
+                    let right: u64 = heap_len - (rem_after_left - 1u64);
+                    match chunk_comes_before(buf[left], buf[right]) {
                         true -> right,
-                        false -> best_left
-                    },
-                false -> best_left
+                        false -> left
+                    }
+                },
+                false -> left
             };
-            match best != root {
+            transition best > root && heap_len - best < heap_len - root && chunk_comes_before(buf[root], buf[best]) {
                 true -> {
                     let tmp: |zt|::ZeroChunk = buf[root];
                     buf[root] = buf[best];
                     buf[best] = tmp;
-                    chunks_sift_down(buf, best, heap_len, steps_remaining - 1u64)
+                    chunks_sift_down(buf, best, heap_len)
                 },
                 false -> {}
             }
@@ -1218,7 +1212,7 @@ machine chunks_heapify_loop(
     transition idx > 0u64 {
         true -> {
             let parent: u64 = idx - 1u64;
-            chunks_sift_down(buf, parent, len, 64u64);
+            chunks_sift_down(buf, parent, len);
             chunks_heapify_loop(buf, parent, len)
         },
         false -> {}
@@ -1238,7 +1232,7 @@ machine chunks_extract_loop(
             let tmp: |zt|::ZeroChunk = buf[0u64];
             buf[0u64] = buf[last];
             buf[last] = tmp;
-            chunks_sift_down(buf, 0u64, last, 64u64);
+            chunks_sift_down(buf, 0u64, last);
             chunks_extract_loop(buf, last)
         },
         false -> {}

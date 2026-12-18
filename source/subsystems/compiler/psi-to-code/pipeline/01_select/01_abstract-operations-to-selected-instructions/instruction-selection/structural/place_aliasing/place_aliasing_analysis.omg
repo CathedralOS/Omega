@@ -297,41 +297,35 @@ machine heapsort_u32_prefix(
     machine sift_down(
         heap: @mutable [u32],
         heap_size: u64,
-        root_index: u64,
-        remaining_depth: u64
+        root_index: u64
     )
         requires heap_size <= heap.length && root_index < heap_size
-        terminates by remaining_depth
+        terminates by heap_size - root_index
     {
-        transition remaining_depth > 0u64 {
+        let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+        transition root_index < remaining_after_root {
             false -> {},
             true -> {
-                let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-                match root_index < remaining_after_root {
-                    false -> {},
+                let tail_count: u64 = remaining_after_root - root_index;
+                let left_child: u64 = heap_size - tail_count;
+                let largest_child: u64 = match tail_count > 1u64 {
                     true -> {
-                        let tail_count: u64 = remaining_after_root - root_index;
-                        let left_child: u64 = heap_size - tail_count;
-                        let largest_child: u64 = match tail_count > 1u64 {
-                            true -> {
-                                let right_child: u64 = heap_size - (tail_count - 1u64);
-                                match heap[left_child] < heap[right_child] {
-                                    true -> right_child,
-                                    false -> left_child
-                                }
-                            },
+                        let right_child: u64 = heap_size - (tail_count - 1u64);
+                        match heap[left_child] < heap[right_child] {
+                            true -> right_child,
                             false -> left_child
-                        };
-                        match heap[root_index] < heap[largest_child] {
-                            true -> {
-                                let saved: u32 = heap[root_index];
-                                heap[root_index] = heap[largest_child];
-                                heap[largest_child] = saved;
-                                sift_down(heap, heap_size, largest_child, remaining_depth - 1u64)
-                            },
-                            false -> {}
                         }
-                    }
+                    },
+                    false -> left_child
+                };
+                transition largest_child > root_index && heap_size - largest_child < heap_size - root_index && heap[root_index] < heap[largest_child] {
+                    true -> {
+                        let saved: u32 = heap[root_index];
+                        heap[root_index] = heap[largest_child];
+                        heap[largest_child] = saved;
+                        sift_down(heap, heap_size, largest_child)
+                    },
+                    false -> {}
                 }
             }
         }
@@ -345,7 +339,7 @@ machine heapsort_u32_prefix(
         requires heap_size <= heap.length && parent_index < heap_size
         terminates by parent_index
     {
-        sift_down(heap, heap_size, parent_index, 64u64);
+        sift_down(heap, heap_size, parent_index);
         transition parent_index > 0u64 {
             false -> {},
             true -> build_max_heap(heap, heap_size, parent_index - 1u64)
@@ -366,7 +360,7 @@ machine heapsort_u32_prefix(
                 let saved: u32 = heap[0u64];
                 heap[0u64] = heap[next_size];
                 heap[next_size] = saved;
-                sift_down(heap, next_size, 0u64, 64u64);
+                sift_down(heap, next_size, 0u64);
                 drain_max_heap(heap, next_size)
             }
         }
@@ -536,41 +530,38 @@ machine heapsort_op_place_prefix(
     machine sift_down(
         heap: @mutable [OpPlacePair],
         heap_size: u64,
-        root_index: u64,
-        remaining_depth: u64
+        root_index: u64
     )
         requires heap_size <= heap.length && root_index < heap_size
-        terminates by remaining_depth
+        terminates by heap_size - root_index
     {
-        transition remaining_depth > 0u64 {
+        let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+        transition root_index < remaining_after_root {
             false -> {},
             true -> {
-                let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-                match root_index < remaining_after_root {
-                    false -> {},
+                let tail_count: u64 = remaining_after_root - root_index;
+                let left_child: u64 = heap_size - tail_count;
+                let largest_child: u64 = match tail_count > 1u64 {
                     true -> {
-                        let tail_count: u64 = remaining_after_root - root_index;
-                        let left_child: u64 = heap_size - tail_count;
-                        let largest_child: u64 = match tail_count > 1u64 {
-                            true -> {
-                                let right_child: u64 = heap_size - (tail_count - 1u64);
-                                match op_place_lt(heap[left_child], heap[right_child]) {
-                                    true -> right_child,
-                                    false -> left_child
-                                }
-                            },
+                        let right_child: u64 = heap_size - (tail_count - 1u64);
+                        match op_place_lt(heap[left_child], heap[right_child]) {
+                            true -> right_child,
                             false -> left_child
-                        };
-                        match op_place_lt(heap[root_index], heap[largest_child]) {
-                            true -> {
-                                let saved: OpPlacePair = heap[root_index];
-                                heap[root_index] = heap[largest_child];
-                                heap[largest_child] = saved;
-                                sift_down(heap, heap_size, largest_child, remaining_depth - 1u64)
-                            },
-                            false -> {}
                         }
-                    }
+                    },
+                    false -> left_child
+                };
+                transition largest_child > root_index && heap_size - largest_child < heap_size - root_index && op_place_lt(
+                        heap[root_index],
+                        heap[largest_child]
+                    ) {
+                    true -> {
+                        let saved: OpPlacePair = heap[root_index];
+                        heap[root_index] = heap[largest_child];
+                        heap[largest_child] = saved;
+                        sift_down(heap, heap_size, largest_child)
+                    },
+                    false -> {}
                 }
             }
         }
@@ -584,7 +575,7 @@ machine heapsort_op_place_prefix(
         requires heap_size <= heap.length && parent_index < heap_size
         terminates by parent_index
     {
-        sift_down(heap, heap_size, parent_index, 64u64);
+        sift_down(heap, heap_size, parent_index);
         transition parent_index > 0u64 {
             false -> {},
             true -> build_max_heap(heap, heap_size, parent_index - 1u64)
@@ -605,7 +596,7 @@ machine heapsort_op_place_prefix(
                 let saved: OpPlacePair = heap[0u64];
                 heap[0u64] = heap[next_size];
                 heap[next_size] = saved;
-                sift_down(heap, next_size, 0u64, 64u64);
+                sift_down(heap, next_size, 0u64);
                 drain_max_heap(heap, next_size)
             }
         }
@@ -705,41 +696,35 @@ machine heapsort_deferred_prefix(
     machine sift_down(
         heap: @mutable [DeferredLocalAlias],
         heap_size: u64,
-        root_index: u64,
-        remaining_depth: u64
+        root_index: u64
     )
         requires heap_size <= heap.length && root_index < heap_size
-        terminates by remaining_depth
+        terminates by heap_size - root_index
     {
-        transition remaining_depth > 0u64 {
+        let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+        transition root_index < remaining_after_root {
             false -> {},
             true -> {
-                let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-                match root_index < remaining_after_root {
-                    false -> {},
+                let tail_count: u64 = remaining_after_root - root_index;
+                let left_child: u64 = heap_size - tail_count;
+                let largest_child: u64 = match tail_count > 1u64 {
                     true -> {
-                        let tail_count: u64 = remaining_after_root - root_index;
-                        let left_child: u64 = heap_size - tail_count;
-                        let largest_child: u64 = match tail_count > 1u64 {
-                            true -> {
-                                let right_child: u64 = heap_size - (tail_count - 1u64);
-                                match heap[left_child].dest_place < heap[right_child].dest_place {
-                                    true -> right_child,
-                                    false -> left_child
-                                }
-                            },
+                        let right_child: u64 = heap_size - (tail_count - 1u64);
+                        match heap[left_child].dest_place < heap[right_child].dest_place {
+                            true -> right_child,
                             false -> left_child
-                        };
-                        match heap[root_index].dest_place < heap[largest_child].dest_place {
-                            true -> {
-                                let saved: DeferredLocalAlias = heap[root_index];
-                                heap[root_index] = heap[largest_child];
-                                heap[largest_child] = saved;
-                                sift_down(heap, heap_size, largest_child, remaining_depth - 1u64)
-                            },
-                            false -> {}
                         }
-                    }
+                    },
+                    false -> left_child
+                };
+                transition largest_child > root_index && heap_size - largest_child < heap_size - root_index && heap[root_index].dest_place < heap[largest_child].dest_place {
+                    true -> {
+                        let saved: DeferredLocalAlias = heap[root_index];
+                        heap[root_index] = heap[largest_child];
+                        heap[largest_child] = saved;
+                        sift_down(heap, heap_size, largest_child)
+                    },
+                    false -> {}
                 }
             }
         }
@@ -753,7 +738,7 @@ machine heapsort_deferred_prefix(
         requires heap_size <= heap.length && parent_index < heap_size
         terminates by parent_index
     {
-        sift_down(heap, heap_size, parent_index, 64u64);
+        sift_down(heap, heap_size, parent_index);
         transition parent_index > 0u64 {
             false -> {},
             true -> build_max_heap(heap, heap_size, parent_index - 1u64)
@@ -774,7 +759,7 @@ machine heapsort_deferred_prefix(
                 let saved: DeferredLocalAlias = heap[0u64];
                 heap[0u64] = heap[next_size];
                 heap[next_size] = saved;
-                sift_down(heap, next_size, 0u64, 64u64);
+                sift_down(heap, next_size, 0u64);
                 drain_max_heap(heap, next_size)
             }
         }
@@ -870,41 +855,35 @@ machine heapsort_pointer_backed_prefix(
     machine sift_down(
         heap: @mutable [PointerBackedEntry],
         heap_size: u64,
-        root_index: u64,
-        remaining_depth: u64
+        root_index: u64
     )
         requires heap_size <= heap.length && root_index < heap_size
-        terminates by remaining_depth
+        terminates by heap_size - root_index
     {
-        transition remaining_depth > 0u64 {
+        let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+        transition root_index < remaining_after_root {
             false -> {},
             true -> {
-                let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-                match root_index < remaining_after_root {
-                    false -> {},
+                let tail_count: u64 = remaining_after_root - root_index;
+                let left_child: u64 = heap_size - tail_count;
+                let largest_child: u64 = match tail_count > 1u64 {
                     true -> {
-                        let tail_count: u64 = remaining_after_root - root_index;
-                        let left_child: u64 = heap_size - tail_count;
-                        let largest_child: u64 = match tail_count > 1u64 {
-                            true -> {
-                                let right_child: u64 = heap_size - (tail_count - 1u64);
-                                match heap[left_child].place_id < heap[right_child].place_id {
-                                    true -> right_child,
-                                    false -> left_child
-                                }
-                            },
+                        let right_child: u64 = heap_size - (tail_count - 1u64);
+                        match heap[left_child].place_id < heap[right_child].place_id {
+                            true -> right_child,
                             false -> left_child
-                        };
-                        match heap[root_index].place_id < heap[largest_child].place_id {
-                            true -> {
-                                let saved: PointerBackedEntry = heap[root_index];
-                                heap[root_index] = heap[largest_child];
-                                heap[largest_child] = saved;
-                                sift_down(heap, heap_size, largest_child, remaining_depth - 1u64)
-                            },
-                            false -> {}
                         }
-                    }
+                    },
+                    false -> left_child
+                };
+                transition largest_child > root_index && heap_size - largest_child < heap_size - root_index && heap[root_index].place_id < heap[largest_child].place_id {
+                    true -> {
+                        let saved: PointerBackedEntry = heap[root_index];
+                        heap[root_index] = heap[largest_child];
+                        heap[largest_child] = saved;
+                        sift_down(heap, heap_size, largest_child)
+                    },
+                    false -> {}
                 }
             }
         }
@@ -918,7 +897,7 @@ machine heapsort_pointer_backed_prefix(
         requires heap_size <= heap.length && parent_index < heap_size
         terminates by parent_index
     {
-        sift_down(heap, heap_size, parent_index, 64u64);
+        sift_down(heap, heap_size, parent_index);
         transition parent_index > 0u64 {
             false -> {},
             true -> build_max_heap(heap, heap_size, parent_index - 1u64)
@@ -939,7 +918,7 @@ machine heapsort_pointer_backed_prefix(
                 let saved: PointerBackedEntry = heap[0u64];
                 heap[0u64] = heap[next_size];
                 heap[next_size] = saved;
-                sift_down(heap, next_size, 0u64, 64u64);
+                sift_down(heap, next_size, 0u64);
                 drain_max_heap(heap, next_size)
             }
         }
@@ -1033,41 +1012,35 @@ machine heapsort_mentions_prefix(
     machine sift_down(
         heap: @mutable [|pa|::PlaceMentionEntry],
         heap_size: u64,
-        root_index: u64,
-        remaining_depth: u64
+        root_index: u64
     )
         requires heap_size <= heap.length && root_index < heap_size
-        terminates by remaining_depth
+        terminates by heap_size - root_index
     {
-        transition remaining_depth > 0u64 {
+        let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+        transition root_index < remaining_after_root {
             false -> {},
             true -> {
-                let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-                match root_index < remaining_after_root {
-                    false -> {},
+                let tail_count: u64 = remaining_after_root - root_index;
+                let left_child: u64 = heap_size - tail_count;
+                let largest_child: u64 = match tail_count > 1u64 {
                     true -> {
-                        let tail_count: u64 = remaining_after_root - root_index;
-                        let left_child: u64 = heap_size - tail_count;
-                        let largest_child: u64 = match tail_count > 1u64 {
-                            true -> {
-                                let right_child: u64 = heap_size - (tail_count - 1u64);
-                                match mention_lt(heap[left_child], heap[right_child]) {
-                                    true -> right_child,
-                                    false -> left_child
-                                }
-                            },
+                        let right_child: u64 = heap_size - (tail_count - 1u64);
+                        match mention_lt(heap[left_child], heap[right_child]) {
+                            true -> right_child,
                             false -> left_child
-                        };
-                        match mention_lt(heap[root_index], heap[largest_child]) {
-                            true -> {
-                                let saved: |pa|::PlaceMentionEntry = heap[root_index];
-                                heap[root_index] = heap[largest_child];
-                                heap[largest_child] = saved;
-                                sift_down(heap, heap_size, largest_child, remaining_depth - 1u64)
-                            },
-                            false -> {}
                         }
-                    }
+                    },
+                    false -> left_child
+                };
+                transition largest_child > root_index && heap_size - largest_child < heap_size - root_index && mention_lt(heap[root_index], heap[largest_child]) {
+                    true -> {
+                        let saved: |pa|::PlaceMentionEntry = heap[root_index];
+                        heap[root_index] = heap[largest_child];
+                        heap[largest_child] = saved;
+                        sift_down(heap, heap_size, largest_child)
+                    },
+                    false -> {}
                 }
             }
         }
@@ -1081,7 +1054,7 @@ machine heapsort_mentions_prefix(
         requires heap_size <= heap.length && parent_index < heap_size
         terminates by parent_index
     {
-        sift_down(heap, heap_size, parent_index, 64u64);
+        sift_down(heap, heap_size, parent_index);
         transition parent_index > 0u64 {
             false -> {},
             true -> build_max_heap(heap, heap_size, parent_index - 1u64)
@@ -1102,7 +1075,7 @@ machine heapsort_mentions_prefix(
                 let saved: |pa|::PlaceMentionEntry = heap[0u64];
                 heap[0u64] = heap[next_size];
                 heap[next_size] = saved;
-                sift_down(heap, next_size, 0u64, 64u64);
+                sift_down(heap, next_size, 0u64);
                 drain_max_heap(heap, next_size)
             }
         }

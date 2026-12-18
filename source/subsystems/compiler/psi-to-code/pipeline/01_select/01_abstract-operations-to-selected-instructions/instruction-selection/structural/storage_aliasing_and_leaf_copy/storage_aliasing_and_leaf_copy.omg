@@ -72,30 +72,30 @@ public machine is_aliasing_multiplicity(
 machine lower_bound_u64_loop(
     sorted: @[u64],
     low_index: u64,
-    high_index: u64,
-    remaining: u64,
+    span: u64,
     target: u64
 ) -> u64
-    requires high_index <= sorted.length
-    requires low_index <= high_index
+    requires low_index <= sorted.length
+    requires span <= sorted.length - low_index
     ensures result <= sorted.length
-    terminates by remaining
+    terminates by span
 {
-    match low_index < high_index {
+    transition span > 0u64 {
         false -> low_index,
-        true ->
-            match remaining > 0u64 {
+        true -> {
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            transition half <= span_m1 && half < sorted.length - low_index {
                 false -> low_index,
                 true -> {
-                    let span: u64 = high_index - low_index;
-                    let mid: u64 = low_index + (span / 2u64);
-                    let next_rem: u64 = remaining - 1u64;
+                    let mid: u64 = low_index + half;
                     match sorted[mid] < target {
-                        true -> lower_bound_u64_loop(sorted, mid + 1u64, high_index, next_rem, target),
-                        false -> lower_bound_u64_loop(sorted, low_index, mid, next_rem, target)
+                        true -> lower_bound_u64_loop(sorted, mid + 1u64, span_m1 - half, target),
+                        false -> lower_bound_u64_loop(sorted, low_index, half, target)
                     }
                 }
             }
+        }
     }
 }
 
@@ -105,7 +105,7 @@ public machine lower_bound_u64(
 ) -> u64
     ensures result <= sorted.length
 {
-    lower_bound_u64_loop(sorted, 0u64, sorted.length, sorted.length, target)
+    lower_bound_u64_loop(sorted, 0u64, sorted.length, target)
 }
 
 public machine sorted_contains_u64(
