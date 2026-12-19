@@ -9135,3 +9135,221 @@ public machine test_record_view_declarations_read_write_subslice_and_borrow()
     require_true(borrow_pos.offset == borrow_wire.length && borrow_op.left == 3u64 && borrow_op.right == 4u64);
     require_true(borrow_op.constant == 2u64 && borrow_op.runtime_index.field == 1u64);
 }
+
+public machine test_open_view_record_call_disjoint_args_and_affine_array_field()
+    satisfies ScalarMachineBodyTests::run
+    crashes? Trap
+{
+    // Places:
+    //   1: owned [u8; 4] backing array (storage 10)
+    //   2: open shared byte_view @[u8] borrowing place 1 (origin = 1)
+    //   3: open subslice byte_view @[u8] borrowing place 2 (origin = 2, chained to 1)
+    //   4: disjoint owned copyable Cursor record { offset: u64 } (storage 20)
+    //   5: call-returned copyable OptU32 record { ok: bool, value: u32 } (storage 30, producer 40)
+    //   6: call-returned reference record (referent = 20, producer 41)
+    mutable locals: |homes|::Locals;
+    locals.count = 6;
+    locals.established = 4;
+    locals.open_reference = 3;
+    locals.slots[0] = |homes|::Place {
+        live: true,
+        storage: 10u64,
+        element: |places|::ScalarTypeWire {
+            tag: |places|::SCALAR_INTEGER,
+            sub_tag: |places|::INT_WIRE_UNSIGNED,
+            width_bits: 8u16,
+            ..
+        },
+        extent: 4u64,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        ..
+    };
+    locals.slots[1] = |homes|::Place {
+        live: true,
+        storage: 11u64,
+        count: 2u64,
+        byte_view: true,
+        origin: 1u64,
+        multiplicity: |tags|::MULTIPLICITY_AFFINE,
+        ..
+    };
+    locals.slots[2] = |homes|::Place {
+        live: true,
+        storage: 11u64,
+        count: 2u64,
+        byte_view: true,
+        origin: 2u64,
+        multiplicity: |tags|::MULTIPLICITY_AFFINE,
+        ..
+    };
+    locals.slots[3] = |homes|::Place {
+        live: true,
+        storage: 20u64,
+        first: 0u64,
+        count: 1u64,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        ..
+    };
+    locals.slots[4] = |homes|::Place {
+        live: false,
+        storage: 30u64,
+        first: 1u64,
+        count: 2u64,
+        producer: 40u64,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        ..
+    };
+    locals.slots[5] = |homes|::Place {
+        live: false,
+        storage: 31u64,
+        referent: 20u64,
+        first: 3u64,
+        count: 1u64,
+        producer: 41u64,
+        access: |tags|::ACCESS_MUTABLE_BORROW,
+        multiplicity: |tags|::MULTIPLICITY_AFFINE,
+        ..
+    };
+
+    mutable layout: |body|::FieldLayout;
+    layout.first[4] = 0u8;
+    layout.first[5] = 2u8;
+    layout.fields[0] = |body|::boolean_type();
+    layout.fields[1] = |body|::unsigned_type(32);
+    layout.fields[2] = |body|::unsigned_type(64);
+    layout.field_count = 3;
+
+    // Wire for 2-arg OP_CALL_STRUCTURAL:
+    //   callee=99(8B), rec_arg_count=2(4B),
+    //   arg0=(place=3(8B), access=SHARED(2)(1B), path_len=0(4B)),
+    //   arg1=(place=4(8B), access=MUTABLE(3)(1B), path_len=0(4B)),
+    //   count_is(0)(4B), obligations=0(4B), crash_routes=0(4B), record_tail=0(4B) = 54B.
+    mutable call_wire: [u8; 54];
+    call_wire[0] = 99u8;
+    call_wire[8] = 2u8;
+    call_wire[12] = 3u8;
+    call_wire[20] = |tags|::ACCESS_SHARED_BORROW;
+    call_wire[25] = 4u8;
+    call_wire[33] = |tags|::ACCESS_MUTABLE_BORROW;
+
+    let site: |body|::CallSite = |body|::CallSite {
+        location: |formation|::CallSiteRecord { tag: |formation|::TAG_CALL_SITE_OPERATION, id: 40u64 },
+        callee: 99u64,
+        ..
+    };
+    let produced_record: |results|::DecodeOperationResult = |results|::DecodeOperationResult {
+        code: |results|::OK,
+        prefix: |results|::OperationResultPrefix {
+            slot_id: 5u64,
+            structural_type: 30u64,
+            multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED
+        },
+        ..
+    };
+    mutable records: |inputs|::Table;
+    mutable scalar_args: [u64; 4];
+
+    // Negative twin 1: aliasing backing place 1 (via chained origin 3 -> 2 -> 1) fails closed.
+    call_wire[25] = 1u8;
+    mutable pos: |cursor|::Cursor;
+    mutable bad_alias_op: |body|::ScalarOperation = |body|::ScalarOperation { id: 40u64, kind: |structural|::OP_CALL_STRUCTURAL, .. };
+    require_true(!|body|::read_operands(
+        @call_wire[..],
+        @mutable pos,
+        @mutable bad_alias_op,
+        site,
+        @mutable records,
+        @mutable scalar_args[..],
+        @mutable locals,
+        @produced_record,
+        @mutable layout,
+        true
+    ));
+    require_true(locals.open_reference == 3u64 && !locals.slots[4].live);
+
+    // Negative twin 2: returning a reference while open_reference != 0 fails closed.
+    call_wire[25] = 4u8;
+    let ref_site: |body|::CallSite = |body|::CallSite {
+        location: |formation|::CallSiteRecord { tag: |formation|::TAG_CALL_SITE_OPERATION, id: 41u64 },
+        callee: 99u64,
+        ..
+    };
+    let produced_ref: |results|::DecodeOperationResult = |results|::DecodeOperationResult {
+        code: |results|::OK,
+        prefix: |results|::OperationResultPrefix {
+            slot_id: 6u64,
+            structural_type: 31u64,
+            multiplicity: |tags|::MULTIPLICITY_AFFINE
+        },
+        ..
+    };
+    pos.offset = 0;
+    mutable bad_ref_op: |body|::ScalarOperation = |body|::ScalarOperation { id: 41u64, kind: |structural|::OP_CALL_STRUCTURAL, .. };
+    require_true(!|body|::read_operands(
+        @call_wire[..],
+        @mutable pos,
+        @mutable bad_ref_op,
+        ref_site,
+        @mutable records,
+        @mutable scalar_args[..],
+        @mutable locals,
+        @produced_ref,
+        @mutable layout,
+        true
+    ));
+    require_true(locals.open_reference == 3u64);
+
+    // Positive: record-returning call with open byte view + disjoint @mutable Cursor succeeds
+    // and keeps open_reference intact until release.
+    pos.offset = 0;
+    mutable ok_call_op: |body|::ScalarOperation = |body|::ScalarOperation { id: 40u64, kind: |structural|::OP_CALL_STRUCTURAL, .. };
+    require_true(|body|::read_operands(
+        @call_wire[..],
+        @mutable pos,
+        @mutable ok_call_op,
+        site,
+        @mutable records,
+        @mutable scalar_args[..],
+        @mutable locals,
+        @produced_record,
+        @mutable layout,
+        true
+    ));
+    require_true(pos.offset == call_wire.length && locals.open_reference == 3u64 && locals.slots[4].live);
+    require_true(ok_call_op.record_result.place == 5u64 && ok_call_op.record_result.storage == 30u64);
+    require_true(ok_call_op.record_arguments.count == 2u16);
+
+    // Entry-block affine array_field_position: positive in entry block, negative when closed or write-only.
+    mutable affine_locals: |homes|::Locals;
+    affine_locals.count = 1;
+    affine_locals.slots[0] = |homes|::Place {
+        live: true,
+        storage: 50u64,
+        first: 0u64,
+        count: 4u64,
+        multiplicity: |tags|::MULTIPLICITY_AFFINE,
+        ..
+    };
+    affine_locals.roots = |sets|::set(affine_locals.roots, 1u64, true);
+    affine_locals.first_member[0] = 0u64;
+    affine_locals.members[0] = |homes|::Member {
+        identity: 10u64,
+        storage: 51u64,
+        first: 0u64,
+        width: 4u64,
+        next: 1u64,
+        ..
+    };
+    affine_locals.member_count = 1u64;
+    require_true(!|homes|::readable_record(@affine_locals, 1u64));
+    require_true(|homes|::array_field_position(@affine_locals, 1u64, 10u64, 2u64) == 2u64);
+
+    // Negative twin 3: non-entry (closed) un-ordered affine root still fails closed.
+    affine_locals.closed = true;
+    require_true(|homes|::array_field_position(@affine_locals, 1u64, 10u64, 2u64) == affine_locals.scalars.length);
+
+    // Negative twin 4: write-only place fails closed even in entry block.
+    affine_locals.closed = false;
+    affine_locals.writable_parameters = |sets|::set(affine_locals.writable_parameters, 1u64, true);
+    require_true(|homes|::array_field_position(@affine_locals, 1u64, 10u64, 2u64) == affine_locals.scalars.length);
+}

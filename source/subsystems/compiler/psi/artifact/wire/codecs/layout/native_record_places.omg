@@ -2758,7 +2758,8 @@ public machine array_field_position(
     element: u64
 ) -> u64 {
     transition {
-        place == 0 || place > locals.slots.length || !readable_record(locals, place) -> locals.scalars.length,
+        place == 0 || place > locals.slots.length || is_write_only(locals, place) || (!readable_record(locals, place) && (locals.closed || !owns_root(locals, place))) ->
+            locals.scalars.length,
         _ -> {
             let home: Place = locals.slots[place - 1];
             transition home.first < locals.first_member.length && home.case_count == 0 && home.extent == 0 {
