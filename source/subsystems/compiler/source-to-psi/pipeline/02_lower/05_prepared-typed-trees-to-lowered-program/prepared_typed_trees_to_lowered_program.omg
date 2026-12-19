@@ -1,3 +1,11 @@
+// Stage 05 prepared-typed-trees-to-lowered-program entry point (`prepared_typed_trees_to_lowered_program`).
+//
+// Directory map:
+// - Root: `prepared_typed_trees_to_lowered_program.omg` (stage envelope), `private_progress.omg`,
+//   `service_ceilings.omg`, `service_parents.omg`
+// - `lower/`, `read/`, `body/`, `callables/`, `compilation/`, `components/`, `core/`,
+//   `declare/`, `elaboration/`, `publication/`, `references/`: lowering passes and subpackages
+
 use {stage05_access_views}/publication.omg as s5_00;
 use {stage05_array_storage}/extents.omg as s5_01;
 use {stage05_assembly_and_rejections}/assembly.omg as s5_02;
