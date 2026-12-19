@@ -759,21 +759,6 @@ pub(super) fn collect_machine_refs_in_expr(
     }
 }
 
-pub(super) fn boundary_trait_method_reaches(
-    context: &SideTableContext<'_>,
-    conformance_item: ItemHandle,
-    method_name: &str,
-) -> Option<arena::HandleSpan<syntax_trees::types::TypeReferenceHandle>> {
-    let requirement = context.boundary_requirement(conformance_item, method_name)?;
-    Some(
-        context
-            .syntax
-            .items
-            .state_signature(requirement.signature)
-            .service_reaches,
-    )
-}
-
 // Strips `CrashCause::Abort` from a conformance member's authored crash ceiling
 // when its trait requirement does not permit `Abort`, forcing Stage 06 to prove
 // the conformer never aborts.

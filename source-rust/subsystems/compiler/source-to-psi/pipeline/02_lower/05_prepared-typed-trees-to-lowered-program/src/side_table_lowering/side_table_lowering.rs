@@ -4020,6 +4020,33 @@ fn lower_from_side_tables_internal(
                             _ => None,
                         }
                     }
+                    context::ServiceKey::Applied(owner, type_args) => {
+                        let item = context.item_for_symbol(owner.raw())?;
+                        match context.syntax.items.item(item) {
+                            syntax_trees::item::Item::Trait(definition) => {
+                                let base_name = definition.name.as_str(context.syntax);
+                                let args_suffix = type_args
+                                    .iter()
+                                    .map(|arg| arg.identity_fragment())
+                                    .collect::<Vec<_>>()
+                                    .join(",");
+                                let name = format!("{base_name}<{args_suffix}>");
+                                let parent_refs: Vec<_> = context
+                                    .syntax
+                                    .type_references
+                                    .type_reference_handles(definition.parents)
+                                    .to_vec();
+                                let package_owner = context
+                                    .sources
+                                    .and_then(|sources| {
+                                        sources.get(definition.name.source_span().source_id)
+                                    })
+                                    .and_then(|file| file.package_identity);
+                                Some((name, None, parent_refs, package_owner))
+                            }
+                            _ => None,
+                        }
+                    }
                     context::ServiceKey::Intrinsic(service) => {
                         Some((service.name().to_owned(), None, Vec::new(), None))
                     }
@@ -4512,7 +4539,8 @@ fn lower_from_side_tables_internal(
             .service_keys
             .iter()
             .map(|key| match key {
-                context::ServiceKey::Declaration(owner) => Some(*owner),
+                context::ServiceKey::Declaration(owner)
+                | context::ServiceKey::Applied(owner, _) => Some(*owner),
                 context::ServiceKey::Unresolved(_) | context::ServiceKey::Intrinsic(_) => None,
             })
             .collect(),
