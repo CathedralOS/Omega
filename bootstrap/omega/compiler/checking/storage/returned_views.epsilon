@@ -237,7 +237,7 @@ machine OmegaScalarCompiler::view_backed_by(@mutable self, expression: i32, perm
         }
     }
     machine local_origin(input: i32, local: OmegaLocalDataStatementSyntax) {
-        transition (omega_slice_element(self.cell_types[input]) > 0) && (local.is_mutable == 0) && (local.has_initial_value == 1) {
+        transition ((omega_slice_element(self.cell_types[input]) > 0) || ((self.reference_target(self.cell_types[input]) > 0) && (self.cell_types[input] < 500000))) && (local.is_mutable == 0) && (local.has_initial_value == 1) {
             true -> self.view_backed_by(local.initial_value, permitted)
             _ -> 0
         }
@@ -292,7 +292,7 @@ machine OmegaScalarCompiler::check_local_initial_value(@mutable self, source: @[
     }
     machine backing(floor: i32) {
         self.loan_count = floor;
-        transition (omega_slice_element(kind) == 0) ||
+        transition ((omega_slice_element(kind) == 0) && (self.reference_target(kind) <= 0)) ||
             (self.view_backed_by(local.initial_value, OmegaViewOrigin::SharedIncoming) == 1) {
             true -> 1
             _ -> unsupported()

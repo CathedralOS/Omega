@@ -82,14 +82,14 @@ machine omega_shared_slice(element: i32) -> i32 {
 
 machine omega_slice_type(element: i32, access: i32) -> i32 {
     let shared: i32 = omega_shared_slice(element);
-    transition (shared > 0) && (access >= 0) && (access < 2) && ((access == 0) || (omega_row_element(element) == 0)) {
+    transition (shared > 0) && (access >= 0) && (access < 2) {
         true -> shared + 100000 * access
         _ -> 0
     }
 }
 
 machine omega_slice_element(kind: i32) -> i32 {
-    transition (kind >= 505000) && (kind < 584096) {
+    transition (kind >= 505000) && (kind < 588192) {
         true -> omega_shared_slice_element(kind - 100000)
         _ -> omega_shared_slice_element(kind)
     }

@@ -3004,7 +3004,7 @@ machine OmegaScalarCompiler::check_value(
         }
     }
     machine unsigned_bitwise(row: OmegaBinaryExpressionSyntax) {
-        transition (omega_unsigned_width(expected) > 0) &&
+        transition ((omega_unsigned_width(expected) > 0) || (omega_signed_width(expected) > 0)) &&
             (self.check_value(source, owner, state_index, before, row.left, expected) == 1) &&
             (self.check_value(source, owner, state_index, before, row.right, expected) == 1) {
             true -> retain(OmegaCheckedValueKind::WordOperation, expression)
@@ -3140,7 +3140,7 @@ machine OmegaScalarCompiler::check_value(
     machine mask_left(row: OmegaBinaryExpressionSyntax) {
         transition self.is_low_mask(row.left) {
             1 -> retain(OmegaCheckedValueKind::LowBits, row.right)
-            _ -> unsupported(row.operator_start)
+            _ -> retain(OmegaCheckedValueKind::WordOperation, expression)
         }
     }
     machine arithmetic(row: OmegaBinaryExpressionSyntax) {
@@ -3761,9 +3761,15 @@ machine OmegaScalarCompiler::check_value(
         transition row.operator {
             OmegaUnaryOperatorKind::LogicalNot -> logical_not(row)
             OmegaUnaryOperatorKind::BitwiseNot -> complement(row)
-            OmegaUnaryOperatorKind::Dereference -> self.check_place_value(source, state_index, before, expression, expected)
+            OmegaUnaryOperatorKind::Dereference -> deref_value()
             OmegaUnaryOperatorKind::Negate -> negate(row)
             _ -> constant()
+        }
+    }
+    machine deref_value() {
+        transition expected / 100000 == 4 {
+            true -> self.check_forward_reference(source, state_index, before, expression, expected)
+            _ -> self.check_place_value(source, state_index, before, expression, expected)
         }
     }
     machine complement(row: OmegaUnaryExpressionSyntax) {
@@ -11099,32 +11105,51 @@ machine OmegaScalarCompiler::check_forward_reference(
 ) -> i32 {
     let row: OmegaExpressionSyntax = self.parser.expressions[expression];
     transition row.kind {
-        OmegaExpressionKind::Path -> path(row)
+        OmegaExpressionKind::Path -> path(row, 0)
+        OmegaExpressionKind::Unary -> deref_forward(self.parser.unary_expressions[row.payload0])
         _ -> unsupported()
     }
-    machine path(row: OmegaExpressionSyntax) {
-        transition (row.payload1 > 0) && (row.payload2 == 0) && (row.payload3 == 1) {
-            true -> name(self.parser.members[row.payload0])
+    machine deref_forward(unary: OmegaUnaryExpressionSyntax) {
+        transition unary.operator {
+            OmegaUnaryOperatorKind::Dereference -> deref_shared(unary)
             _ -> unsupported()
         }
     }
-    machine name(name: OmegaRelativeSpan) {
+    machine deref_shared(unary: OmegaUnaryExpressionSyntax) {
+        transition expected / 100000 == 4 {
+            true -> deref_operand(self.parser.expressions[unary.operand])
+            _ -> unsupported()
+        }
+    }
+    machine deref_operand(op: OmegaExpressionSyntax) {
+        transition op.kind {
+            OmegaExpressionKind::Path -> path(op, 1)
+            _ -> unsupported()
+        }
+    }
+    machine path(row: OmegaExpressionSyntax, is_deref: i32) {
+        transition (row.payload1 > 0) && (row.payload2 == 0) && (row.payload3 == 1) {
+            true -> name(row.payload1, is_deref, self.parser.members[row.payload0])
+            _ -> unsupported()
+        }
+    }
+    machine name(path_len: i32, is_deref: i32, name: OmegaRelativeSpan) {
         transition self.pattern_binding(source, name) >= 0 {
             true -> unsupported()
-            _ -> binding(name, self.value_cell(source, state_index, before, name.start, name.end))
+            _ -> binding(path_len, is_deref, name, self.value_cell(source, state_index, before, name.start, name.end))
         }
     }
     // Only an existing reference forwards a carrier. A shared parameter
     // can instead borrow a named place, including a field of an input.
     // Use that path as the place so its root and byte range survive calls.
-    machine binding(name: OmegaRelativeSpan, slot: i32) {
-        transition (self.parser.expressions[expression].payload1 == 1) && (self.view_cell_type(slot) >= 400000) {
+    machine binding(path_len: i32, is_deref: i32, name: OmegaRelativeSpan, slot: i32) {
+        transition (path_len == 1) && (self.view_cell_type(slot) >= 400000) {
             true -> parameter(name, slot)
-            _ -> implicit(name, slot)
+            _ -> implicit(is_deref, name, slot)
         }
     }
-    machine implicit(name: OmegaRelativeSpan, slot: i32) {
-        transition (slot >= 0) && (expected / 100000 == 4) && (self.reference_target(expected) > 0) {
+    machine implicit(is_deref: i32, name: OmegaRelativeSpan, slot: i32) {
+        transition (is_deref == 0) && (slot >= 0) && (expected / 100000 == 4) && (self.reference_target(expected) > 0) {
             true -> self.check_borrow(source, state_index, before, expression, expected,
                 expression, 0, name.start)
             _ -> unsupported()
@@ -11138,7 +11163,9 @@ machine OmegaScalarCompiler::check_forward_reference(
         }
     }
     machine local_view(slot: i32, at: i32) {
-        transition (slot >= 65536) && (slot < 81920) && (omega_slice_element(self.cell_types[slot]) > 0) {
+        transition (slot >= 65536) && (slot < 81920) &&
+            ((omega_slice_element(self.cell_types[slot]) > 0) ||
+             ((self.reference_target(self.cell_types[slot]) > 0) && (self.cell_types[slot] < 500000))) {
             true -> type(slot, at, self.cell_types[slot])
             _ -> unsupported()
         }

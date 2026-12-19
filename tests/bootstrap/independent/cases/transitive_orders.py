@@ -32003,6 +32003,190 @@ public machine main() -> u8 { 42u8 }
     ]
     return positives, negatives
 
+def longtail_signed_bitwise_deref_bsearch_nested_slice_local_ref_and_casts_cases():
+    """PR #158: signed bitwise ops, $slice shared forwarding, VariableSum/local preserved_sum_ceiling_at, @mutable [[T; N]], shared reference locals, unsigned sum-ceiling operand implication, and IndexedWordCeiling."""
+    pos_signed_bitwise = b"""public machine check_bits(v: i64, w: i32) -> bool {
+    let m: i64 = (v & 255i64) | 32i64;
+    let x: i32 = (w ^ 15i32) & 255i32;
+    m == 42i64 && x == 42i32
+}
+public machine main() -> u8 {
+    match check_bits(-246i64, 37i32) && !check_bits(-256i64, 37i32) {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
+"""
+    pos_deref_shared_slice = b"""machine read_first(values: @[u64], count: u64) -> u64
+    requires count <= values.length
+{
+    match count > 0u64 { true -> values[0u64], _ -> 0u64 }
+}
+machine wrap(values: @mutable [u64], count: u64) -> u64
+    requires count <= values.length
+{
+    read_first($values, count)
+}
+public machine main() -> u8 {
+    mutable a: [u64; 2] = [42u64, 7u64];
+    match wrap(@mutable a[..], 2u64) == 42u64 { true -> 42u8, _ -> 1u8 }
+}
+"""
+    pos_bsearch_varsum_local = b"""data Entry [copy] { bound: u64; }
+data Cache [copy] { entries: [Entry; 8]; }
+machine bsearch(cache: @mutable Cache, limit: u64, low_index: u64, remaining_span: u64) -> u64
+    requires limit <= 8u64 && low_index <= limit && remaining_span <= limit - low_index
+    terminates by remaining_span
+{
+    transition remaining_span == 0u64 {
+        true -> low_index,
+        false -> {
+            let half_span: u64 = remaining_span / 2u64;
+            transition half_span < remaining_span && half_span <= limit - low_index {
+                false -> low_index,
+                true -> {
+                    let mid_index: u64 = low_index + half_span;
+                    let e: Entry = cache.entries[mid_index];
+                    e.bound
+                }
+            }
+        }
+    }
+}
+public machine main() -> u8 {
+    mutable c: Cache;
+    c.entries[4u64].bound = 42u64;
+    match bsearch(@mutable c, 8u64, 0u64, 8u64) == 42u64 { true -> 42u8, _ -> 1u8 }
+}
+"""
+    pos_mut_nested_slice = b"""machine count_rows(rows: @mutable [[u8; 4]]) -> u64 {
+    rows.length
+}
+public machine main() -> u8 {
+    mutable buf: [[u8; 4]; 2];
+    match count_rows(@mutable buf[..]) == 2u64 { true -> 42u8, _ -> 1u8 }
+}
+"""
+    pos_local_shared_ref = b"""data Inner [copy] { val: u8; }
+data Outer [copy] { inner: Inner; }
+machine read_inner(x: @Inner) -> u8 { x.val }
+machine read_outer(o: @Outer) -> u8 {
+    let r: @Inner = @o.inner;
+    read_inner(r)
+}
+public machine main() -> u8 {
+    let o: Outer = Outer { inner: Inner { val: 42u8 } };
+    read_outer(@o)
+}
+"""
+    pos_sum_and_indexed_u32_cast = b"""data Range [copy] { start: u32; end: u32; }
+machine commit(pool_len: u64, added: u64, cap: u64) -> Range {
+    transition added == 0u64 || pool_len > cap || added > cap - pool_len || pool_len + added > 4294967295u64 {
+        true -> Range { start: 0u32, end: 0u32 },
+        false -> Range { start: pool_len as u32, end: (pool_len + added) as u32 }
+    }
+}
+machine read_u32(vals: @[u64], idx: u64) -> u32 {
+    match idx < vals.length && vals[idx] <= 4294967295u64 {
+        true -> vals[idx] as u32,
+        _ -> 0u32
+    }
+}
+public machine main() -> u8 {
+    let r: Range = commit(10u64, 32u64, 100u64);
+    let vs: [u64; 1] = [42u64];
+    match r.start == 10u32 && r.end == 42u32 && read_u32(@vs[..], 0u64) == 42u32 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
+"""
+    neg_deref_to_mut_slice = b"""machine touch(values: @mutable [u64]) {}
+machine wrap(values: @mutable [u64]) {
+    touch($values);
+}
+public machine main() -> u8 { 42u8 }
+"""
+    neg_bsearch_nonstrict_half = b"""data Entry [copy] { bound: u64; }
+data Cache [copy] { entries: [Entry; 8]; }
+machine bsearch(cache: @mutable Cache, limit: u64, low_index: u64, remaining_span: u64) -> u64
+    requires limit <= 8u64 && low_index <= limit && remaining_span <= limit - low_index
+{
+    let half_span: u64 = remaining_span / 2u64;
+    transition half_span <= remaining_span && half_span <= limit - low_index {
+        false -> low_index,
+        true -> {
+            let mid_index: u64 = low_index + half_span;
+            let e: Entry = cache.entries[mid_index];
+            e.bound
+        }
+    }
+}
+public machine main() -> u8 { 42u8 }
+"""
+    neg_shared_to_mut_nested_slice = b"""machine count_rows(rows: @mutable [[u8; 4]]) -> u64 { rows.length }
+public machine main() -> u8 {
+    mutable buf: [[u8; 4]; 2];
+    match count_rows(@buf[..]) == 2u64 { true -> 42u8, _ -> 1u8 }
+}
+"""
+    neg_local_ref_from_mut_param = b"""data Inner [copy] { val: u8; }
+data Outer [copy] { inner: Inner; }
+machine read_outer(o: @mutable Outer) -> u8 {
+    let r: @Inner = @o.inner;
+    r.val
+}
+public machine main() -> u8 { 42u8 }
+"""
+    neg_sum_u32_cast_off_by_one = b"""machine f(pool_len: u64, added: u64, cap: u64) -> u32 {
+    transition added == 0u64 || pool_len > cap || added > cap - pool_len || pool_len + added > 4294967296u64 {
+        true -> 0u32,
+        false -> pool_len as u32
+    }
+}
+public machine main() -> u8 { 42u8 }
+"""
+    neg_indexed_u32_cast_off_by_one = b"""machine read_u32(vals: @[u64], idx: u64) -> u32 {
+    match idx < vals.length && vals[idx] <= 4294967296u64 {
+        true -> vals[idx] as u32,
+        _ -> 0u32
+    }
+}
+public machine main() -> u8 { 42u8 }
+"""
+    p1 = encode([("app", 0)], [], [(0, pos_signed_bitwise)], 0, b"main", paths=["main.omg"])[0]
+    p2 = encode([("app", 0)], [], [(0, pos_deref_shared_slice)], 0, b"main", paths=["main.omg"])[0]
+    p3 = encode([("app", 0)], [], [(0, pos_bsearch_varsum_local)], 0, b"main", paths=["main.omg"])[0]
+    p4 = encode([("app", 0)], [], [(0, pos_mut_nested_slice)], 0, b"main", paths=["main.omg"])[0]
+    p5 = encode([("app", 0)], [], [(0, pos_local_shared_ref)], 0, b"main", paths=["main.omg"])[0]
+    p6 = encode([("app", 0)], [], [(0, pos_sum_and_indexed_u32_cast)], 0, b"main", paths=["main.omg"])[0]
+    n1, _, _, n1r = encode([("app", 0)], [], [(0, neg_deref_to_mut_slice)], 0, b"main", paths=["main.omg"])
+    n2, _, _, n2r = encode([("app", 0)], [], [(0, neg_bsearch_nonstrict_half)], 0, b"main", paths=["main.omg"])
+    n3, _, _, n3r = encode([("app", 0)], [], [(0, neg_shared_to_mut_nested_slice)], 0, b"main", paths=["main.omg"])
+    n4, _, _, n4r = encode([("app", 0)], [], [(0, neg_local_ref_from_mut_param)], 0, b"main", paths=["main.omg"])
+    n5, _, _, n5r = encode([("app", 0)], [], [(0, neg_sum_u32_cast_off_by_one)], 0, b"main", paths=["main.omg"])
+    n6, _, _, n6r = encode([("app", 0)], [], [(0, neg_indexed_u32_cast_off_by_one)], 0, b"main", paths=["main.omg"])
+    return (
+        [
+            ("signed-bitwise-i64-i32-pr158", p1, 42),
+            ("deref-shared-slice-forward-pr158", p2, 42),
+            ("bsearch-varsum-local-midpoint-pr158", p3, 42),
+            ("mut-nested-array-slice-param-pr158", p4, 42),
+            ("local-shared-ref-incoming-pr158", p5, 42),
+            ("sum-and-indexed-u32-cast-pr158", p6, 42),
+        ],
+        [
+            ("deref-to-mut-slice-refused-pr158", n1, (2, n1r[0][1] + neg_deref_to_mut_slice.index(b"machine wrap"))),
+            ("bsearch-nonstrict-half-refused-pr158", n2, (2, n2r[0][1] + neg_bsearch_nonstrict_half.index(b"machine bsearch"))),
+            ("shared-to-mut-nested-slice-refused-pr158", n3, (2, n3r[0][1] + neg_shared_to_mut_nested_slice.index(b"@buf[..]"))),
+            ("local-ref-from-mut-param-refused-pr158", n4, (2, n4r[0][1] + neg_local_ref_from_mut_param.index(b"let r: @Inner"))),
+            ("sum-u32-cast-off-by-one-refused-pr158", n5, (2, n5r[0][1] + neg_sum_u32_cast_off_by_one.index(b"pool_len as u32"))),
+            ("indexed-u32-cast-off-by-one-refused-pr158", n6, (2, n6r[0][1] + neg_indexed_u32_cast_off_by_one.index(b"vals[idx] as u32"))),
+        ],
+    )
+
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -32480,6 +32664,9 @@ if __name__ == "__main__":
     sc_pr156_pos, sc_pr156_neg = source_complexity_mut_record_operand_facts_modus_tollens_and_field_order_cases()
     programs.extend(sc_pr156_pos)
     refusals.extend(sc_pr156_neg)
+    lt_pr158_pos, lt_pr158_neg = longtail_signed_bitwise_deref_bsearch_nested_slice_local_ref_and_casts_cases()
+    programs.extend(lt_pr158_pos)
+    refusals.extend(lt_pr158_neg)
     run_cases(__doc__, programs, refusals)
 
 
