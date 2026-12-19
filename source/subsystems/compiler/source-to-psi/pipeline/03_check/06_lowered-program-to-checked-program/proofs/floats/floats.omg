@@ -1,4 +1,12 @@
-// Unified package entrypoints for stage06 float proofs.
+// Package entry point for Stage 06 `proofs/floats`.
+//
+// Directory map:
+// - `floats.omg`: package entry point wiring float-integer, float meaning, and IEEE ordering proofs.
+// - `float_integer.omg`: float-to-integer conversion fact tables and queries.
+// - `float_meaning.omg`: floating-point semantic predicates and domains.
+// - `ieee_float_order.omg`: IEEE 754 total and partial ordering rules.
+// - `floats_test.omg`: Psi + native verification suite.
+
 use float_integer.omg;
 use float_meaning.omg;
 use ieee_float_order.omg;

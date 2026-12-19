@@ -2,7 +2,7 @@
 
 use known_bits.omg as kb;
 use ranges.omg as rg;
-use counterexample_entrypoints.omg as ep;
+use counterexample.omg as ep;
 
 public trait CounterexampleTests {
     machine run()

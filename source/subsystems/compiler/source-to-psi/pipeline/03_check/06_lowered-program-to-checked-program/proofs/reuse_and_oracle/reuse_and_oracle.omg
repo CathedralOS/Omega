@@ -1,5 +1,10 @@
-// Unified package entrypoints for Stage 06 proof reuse, specialization
-// transport, and oracle lookup tables (including all 17 unbounded caller-slice APIs).
+// Package entry point for Stage 06 `proofs/reuse_and_oracle`.
+//
+// Directory map:
+// - `reuse_and_oracle.omg`: package entry point wiring proof reuse, transport, and oracle tables.
+// - `specialization_and_transport.omg`: specialization proof transport routines.
+// - `transport_and_oracle_tables.omg`: hash tables and node-address lookup for proof reuse.
+// - `proof_reuse_and_oracle_test.omg`, `specialization_and_transport_test.omg`: Psi + native verification suites.
 
 use specialization_and_transport.omg as st;
 use transport_and_oracle_tables.omg as tables;

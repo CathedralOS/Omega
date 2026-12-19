@@ -4,7 +4,7 @@
 
 use citations.omg as cit;
 use judgment.omg as judg;
-use laws_entrypoints.omg as entrypoints;
+use laws.omg as entrypoints;
 use proving_and_family.omg as pf;
 
 public trait LawsTests {

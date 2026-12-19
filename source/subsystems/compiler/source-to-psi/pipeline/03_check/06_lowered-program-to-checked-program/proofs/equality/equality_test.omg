@@ -3,7 +3,7 @@
 
 use abstraction.omg as abs;
 use declarations_and_search.omg as ds;
-use equality_entrypoints.omg as ep;
+use equality.omg as ep;
 use rearrangement.omg as rear;
 
 public trait EqualityTests {

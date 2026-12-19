@@ -1,5 +1,10 @@
-// Unified package entrypoints for Stage 06 known-value normalization and
-// sparse value rows.
+// Package entry point for Stage 06 `proofs/known`.
+//
+// Directory map:
+// - `known.omg`: package entry point wiring known-value normalization and sparse value rows.
+// - `normalization.omg`: premise normalization and parent declaration metadata.
+// - `value_rows.omg`: sparse known-value row storage and namespace queries.
+// - `known_test.omg`: Psi + native verification suite.
 
 use normalization.omg as norm;
 use value_rows.omg as vr;

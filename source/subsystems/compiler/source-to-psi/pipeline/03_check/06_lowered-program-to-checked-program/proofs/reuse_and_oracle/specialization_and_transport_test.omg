@@ -4,7 +4,7 @@
 
 use transport_and_oracle_tables.omg as tables;
 use specialization_and_transport.omg as reuse;
-use reuse_and_oracle_entrypoints.omg as ro_ep;
+use reuse_and_oracle.omg as ro_ep;
 
 public trait SpecializationAndTransportTests {
     machine run()

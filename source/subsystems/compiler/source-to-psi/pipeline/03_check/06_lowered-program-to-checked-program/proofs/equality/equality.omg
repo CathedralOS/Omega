@@ -1,6 +1,11 @@
-// Unified package entrypoints for Stage 06 mathematical equality abstraction,
-// rearrangement, and declaration search modules (including all 20 unbounded
-// caller-scratch / slice APIs).
+// Package entry point for Stage 06 `proofs/equality`.
+//
+// Directory map:
+// - `equality.omg`: package entry point wiring equality abstraction, rearrangement, and declaration search.
+// - `abstraction.omg`: preorder weighting and equality term abstraction.
+// - `declarations_and_search.omg`: equality declaration lookup and search routines.
+// - `rearrangement.omg`: algebraic rearrangement rules for equality proofs.
+// - `declarations_and_search_test.omg`, `equality_test.omg`: Psi + native verification suites.
 
 use abstraction.omg as abs;
 use declarations_and_search.omg as ds;

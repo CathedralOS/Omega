@@ -1,7 +1,7 @@
 // Tests for Stage 06 premise-order CSR difference graph and counterexample solver.
 
 use counterexample.omg as ce;
-use ordering_entrypoints.omg as ep;
+use ordering.omg as ep;
 use premise_order.omg as po;
 
 public trait OrderingTests {
