@@ -4,7 +4,7 @@
 use {wire}/codec_bytes.omg as bytes;
 
 public const MACHINE_LIMIT: u64 = 128;
-public const CALL_LIMIT: u64 = 10240;
+public const CALL_LIMIT: u64 = 16384;
 
 public data Component [copy] {
     members: u16;
