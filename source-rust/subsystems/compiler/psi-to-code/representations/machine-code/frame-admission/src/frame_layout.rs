@@ -333,6 +333,26 @@ pub fn contains_call(function: &post_allocation_machine::PostAllocationMachineFu
     })
 }
 
+pub fn uses_uncommitted_stack(
+    function: &post_allocation_machine::PostAllocationMachineFunction,
+    stack_pointer_units: &[RegisterUnitId],
+) -> bool {
+    function
+        .instructions()
+        .any(|instruction| match instruction.alternative.encoded.stack {
+            selected_instructions::MachineEncodedStackEffect::TemporaryBytesV1 { .. }
+            | selected_instructions::MachineEncodedStackEffect::CallReturnAddressLifecycleV1 {
+                ..
+            } => true,
+            selected_instructions::MachineEncodedStackEffect::PopBytesV1 { .. } => false,
+            selected_instructions::MachineEncodedStackEffect::UnchangedV1 => instruction
+                .unit_defs
+                .iter()
+                .chain(&instruction.unit_clobbers)
+                .any(|unit| stack_pointer_units.contains(unit)),
+        })
+}
+
 pub fn stable_address_loans(
     function: &post_allocation_machine::PostAllocationMachineFunction,
 ) -> Vec<LocalStorageSlotId> {
@@ -438,10 +458,10 @@ pub fn committed_extent(row: &FunctionTargetFrameLayout) -> Option<u64> {
     (resident == row.frame_size_bytes
         && !row.contains_call
         && row.callee_save_slots.is_empty()
-        && row
-            .local_storage_slots
-            .iter()
-            .all(|slot| matches!(slot.id, LocalStorageSlotId::Spill { .. })))
+        && row.local_storage_slots.iter().all(|slot| {
+            matches!(slot.id, LocalStorageSlotId::Spill { .. })
+                && slot.alignment_bytes <= row.abi_stack_alignment_bytes
+        }))
     .then_some(committed)
 }
 
@@ -721,24 +741,33 @@ pub fn prepare_frame_demands(
     environment: &ValidatedTargetRegisterEnvironment,
 ) -> Result<machine_code::frame_demands::MachineFrameDemands, TargetFrameLayoutError> {
     use machine_code::frame_demands::*;
-    let link_units: Option<&[RegisterUnitId]> = if machine.functions.is_empty() {
-        None
-    } else {
-        let policy = frame_unwind_policy(environment.target())
-            .ok_or(TargetFrameLayoutError::UnsupportedTarget)?;
-        match policy.continuation {
-            FrameContinuationCustody::LinkRegister { view, .. } => Some(
-                environment
-                    .physical()
-                    .model()
-                    .view_named(view)
-                    .ok_or(TargetFrameLayoutError::MissingLinkRegisterView)?
-                    .units
-                    .as_slice(),
-            ),
-            FrameContinuationCustody::CallerActivationStack { .. } => None,
-        }
-    };
+    let (stack_pointer_units, link_units): (Option<&[RegisterUnitId]>, Option<&[RegisterUnitId]>) =
+        if machine.functions.is_empty() {
+            (None, None)
+        } else {
+            let policy = frame_unwind_policy(environment.target())
+                .ok_or(TargetFrameLayoutError::UnsupportedTarget)?;
+            let stack_pointer_units = environment
+                .physical()
+                .model()
+                .view_named(policy.stack_pointer_view)
+                .ok_or(TargetFrameLayoutError::MissingStackPointerView)?
+                .units
+                .as_slice();
+            let link_units = match policy.continuation {
+                FrameContinuationCustody::LinkRegister { view, .. } => Some(
+                    environment
+                        .physical()
+                        .model()
+                        .view_named(view)
+                        .ok_or(TargetFrameLayoutError::MissingLinkRegisterView)?
+                        .units
+                        .as_slice(),
+                ),
+                FrameContinuationCustody::CallerActivationStack { .. } => None,
+            };
+            (Some(stack_pointer_units), link_units)
+        };
     Ok(MachineFrameDemands {
         plan: post_allocation_machine::PostAllocationMachinePlanHandle::of(machine),
         selected: selected_instructions::SelectedInstructionPlanHandle::of(&machine.selected),
@@ -756,6 +785,8 @@ pub fn prepare_frame_demands(
                     contains_call: contains_call(function),
                     writes_link_register: link_units
                         .is_some_and(|units| function_writes_units(function, units)),
+                    uses_uncommitted_stack: stack_pointer_units
+                        .is_some_and(|units| uses_uncommitted_stack(function, units)),
                     stable_address_loans: stable_address_loans(function),
                     local_overlays: local_storage_overlays(
                         function,
@@ -1140,6 +1171,7 @@ fn validate_frame_layout_plan(
         if resident != 0
             && (required.abi != FrameAbiPreservationConvention::SystemVAMD64
                 || calls
+                || source.uses_uncommitted_stack
                 || !storage.slots.is_empty()
                 || row.frame_size_bytes > red_zone_capacity)
         {
@@ -1618,5 +1650,156 @@ mod tests {
         assert!(unwind_restores_match(ret, &slots, &expected));
         expected.swap(1, 2);
         assert!(!unwind_restores_match(ret, &slots, &expected));
+    }
+
+    #[test]
+    fn uses_uncommitted_stack_detects_temporary_stack_and_stack_pointer_writes() {
+        use post_allocation_machine::{
+            PostAllocationMachineBlock, PostAllocationMachineFunction,
+            PostAllocationMachineInstruction,
+        };
+        use register_model::{RegisterUnitId, RegisterUnitList, RegisterViewId};
+        use selected_instructions::{
+            MachineAlternative, MachineAlternativeApplicability, MachineAlternativeFamily,
+            MachineAlternativeKey, MachineEncodedEffects, MachineEncodedStackEffect,
+            MachineLatencyKnowledge, MachineSizeKnowledge, SelectedBlockId, SelectedInstructionId,
+        };
+        use semantic_vocabulary::MachineId;
+        use std::sync::Arc;
+
+        let rsp_view = RegisterViewId(4);
+        let rsp_unit = RegisterUnitId(4);
+        let rax_unit = RegisterUnitId(0);
+        let make_function = |stack: MachineEncodedStackEffect, unit_defs: Vec<RegisterUnitId>| {
+            let mut encoded = MachineEncodedEffects::fallthrough_v1(Vec::new(), Vec::new());
+            encoded.stack = stack;
+            let alternative = Arc::new(MachineAlternative {
+                key: MachineAlternativeKey {
+                    family: MachineAlternativeFamily::TaskRegisterRead,
+                    variant: 0,
+                },
+                applicability: MachineAlternativeApplicability::Always,
+                size: MachineSizeKnowledge::ExactBytes(4),
+                latency: MachineLatencyKnowledge::StableBaselineUnavailable,
+                encoded,
+            });
+            PostAllocationMachineFunction {
+                machine: MachineId::new(1).unwrap(),
+                local_storage_slots: Vec::new(),
+                outgoing_arguments: Vec::new(),
+                blocks: vec![PostAllocationMachineBlock {
+                    block: SelectedBlockId(0),
+                    instructions: vec![PostAllocationMachineInstruction {
+                        instruction: SelectedInstructionId(0),
+                        alternative,
+                        operands: Box::new([]),
+                        address: None,
+                        implicit_unit_uses: RegisterUnitList::default(),
+                        implicit_unit_defs: unit_defs.clone().into(),
+                        implicit_unit_clobbers: RegisterUnitList::default(),
+                        unit_uses: RegisterUnitList::default(),
+                        unit_defs: unit_defs.into(),
+                        unit_clobbers: RegisterUnitList::default(),
+                    }],
+                }],
+            }
+        };
+
+        // Ordinary instructions and `ret` (`PopBytesV1`) do not write below `rsp`.
+        assert!(!super::uses_uncommitted_stack(
+            &make_function(MachineEncodedStackEffect::UnchangedV1, vec![rax_unit]),
+            &[rsp_unit],
+        ));
+        assert!(!super::uses_uncommitted_stack(
+            &make_function(
+                MachineEncodedStackEffect::PopBytesV1 {
+                    stack_pointer: rsp_view,
+                    byte_count: 8,
+                },
+                vec![rsp_unit],
+            ),
+            &[rsp_unit],
+        ));
+
+        // `TemporaryBytesV1` (e.g. directed rounding or `pushfq`), calls, and
+        // non-return `rsp`-writing instructions (e.g. privilege exits) forbid red-zone storage.
+        assert!(super::uses_uncommitted_stack(
+            &make_function(
+                MachineEncodedStackEffect::TemporaryBytesV1 {
+                    stack_pointer: rsp_view,
+                    byte_count: 16,
+                },
+                Vec::new(),
+            ),
+            &[rsp_unit],
+        ));
+        assert!(super::uses_uncommitted_stack(
+            &make_function(
+                MachineEncodedStackEffect::CallReturnAddressLifecycleV1 {
+                    stack_pointer: rsp_view,
+                    return_address_byte_count: 8,
+                },
+                Vec::new(),
+            ),
+            &[rsp_unit],
+        ));
+        assert!(super::uses_uncommitted_stack(
+            &make_function(MachineEncodedStackEffect::UnchangedV1, vec![rsp_unit]),
+            &[rsp_unit],
+        ));
+    }
+
+    #[test]
+    fn committed_extent_rejects_over_aligned_red_zone_spills() {
+        use machine_code::{
+            FrameUnwindPlan, FunctionTargetFrameLayout, LocalStorageFrameSlot,
+            OutgoingAbiFrameArea, ReturnAddressFrameCustody, StackProbePlan,
+        };
+        use register_model::RegisterViewId;
+        use selected_instructions::{LocalStorageSlotId, VirtualRegisterId};
+        use semantic_vocabulary::MachineId;
+
+        let make_row = |alignment_bytes: u16, frame_size_bytes: u64| FunctionTargetFrameLayout {
+            machine: MachineId::new(1).unwrap(),
+            contains_call: false,
+            stack_pointer: RegisterViewId(4),
+            pre_call_stack_alignment: 16,
+            frame_size_bytes,
+            red_zone_resident_bytes: frame_size_bytes,
+            abi_stack_alignment_bytes: 16,
+            outgoing_abi_area: OutgoingAbiFrameArea {
+                byte_size: 0,
+                shadow_bytes: 0,
+            },
+            local_storage_slots: vec![LocalStorageFrameSlot {
+                id: LocalStorageSlotId::Spill {
+                    register: VirtualRegisterId(0),
+                },
+                frame_offset_bytes: 0,
+                size_bytes: u32::from(alignment_bytes),
+                alignment_bytes,
+            }],
+            stable_address_loans: Vec::new(),
+            callee_save_slots: Vec::new(),
+            return_address: ReturnAddressFrameCustody::CallerActivationStack {
+                post_prologue_offset_bytes: 0,
+                size_bytes: 8,
+            },
+            stack_probe: StackProbePlan {
+                interval_bytes: 4_096,
+                touches: 0,
+            },
+            unwind: FrameUnwindPlan {
+                restores: Vec::new(),
+                released_bytes: 0,
+                return_address: ReturnAddressFrameCustody::CallerActivationStack {
+                    post_prologue_offset_bytes: 0,
+                    size_bytes: 8,
+                },
+            },
+        };
+
+        assert_eq!(super::committed_extent(&make_row(16, 24)), Some(0));
+        assert_eq!(super::committed_extent(&make_row(32, 56)), None);
     }
 }

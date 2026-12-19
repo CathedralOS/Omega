@@ -153,6 +153,7 @@ fn derive_frame_layout(
             machine_function.machine,
             demand.contains_call,
             demand.writes_link_register,
+            demand.uses_uncommitted_stack,
             &machine_function.outgoing_arguments,
             &machine_function.local_storage_slots,
             &demand.local_overlays,
@@ -204,6 +205,7 @@ fn function_layout(
     machine: semantic_vocabulary::MachineId,
     contains_call: bool,
     writes_link_register: bool,
+    uses_uncommitted_stack: bool,
     outgoing_arguments: &[selected_instructions::SelectedOutgoingArgumentSlot],
     local_storage: &[selected_instructions::SelectedLocalStorageSlot],
     local_overlays: &[u32],
@@ -344,11 +346,14 @@ fn function_layout(
                     .convention
                     .red_zone_bytes,
             );
-            // System V AMD64 lets a leaf function with no callee-saves and only
+            // System V AMD64 lets a leaf function with no callee-saves, no
+            // instructions writing below `rsp` (such as temporary stack bytes
+            // or stack-modifying privilege exits), and only ABI-aligned
             // compiler spill slots reside in the 128-byte red zone below `rsp`,
             // avoiding any prologue stack adjustment or stack probes.
             let red_zone_resident = if unwind.abi == FrameAbiPreservationConvention::SystemVAMD64
                 && !contains_call
+                && !uses_uncommitted_stack
                 && callee_save_slots.is_empty()
                 && frame_size != 0
                 && frame_size <= red_zone_capacity
@@ -356,7 +361,7 @@ fn function_layout(
                     matches!(
                         slot.id,
                         selected_instructions::LocalStorageSlotId::Spill { .. }
-                    )
+                    ) && slot.alignment <= call_site.stack_alignment_bytes
                 }) {
                 frame_size
             } else {
