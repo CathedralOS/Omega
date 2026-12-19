@@ -109,6 +109,45 @@ public machine rw_shared_identity_slice(
     |writer|::rw_shared_identity_slice(h, shared_keys, type_tag, ptr_id, len)
 }
 
+public machine rw_shared_table_needs_grow(
+    count: u64,
+    slot_cap: u64
+) -> bool
+    reaches none
+{
+    |writer|::rw_shared_table_needs_grow(count, slot_cap)
+}
+
+public machine rw_shared_table_clear(
+    h: @mutable |writer|::RecordWriterHeader,
+    slots: @mutable [|writer|::SharedKeyEntry]
+)
+    reaches none
+{
+    |writer|::rw_shared_table_clear(h, slots);
+}
+
+public machine rw_shared_table_rehash(
+    old_slots: @[|writer|::SharedKeyEntry],
+    new_slots: @mutable [|writer|::SharedKeyEntry]
+) -> bool
+    reaches none
+{
+    |writer|::rw_shared_table_rehash(old_slots, new_slots)
+}
+
+public machine rw_shared_identity_table(
+    h: @mutable |writer|::RecordWriterHeader,
+    slots: @mutable [|writer|::SharedKeyEntry],
+    type_tag: u64,
+    ptr_id: u64,
+    len: u64
+) -> |writer|::SharedIdentityResult
+    reaches none
+{
+    |writer|::rw_shared_identity_table(h, slots, type_tag, ptr_id, len)
+}
+
 public machine rw_install_renumbering_slice(
     h: @mutable |writer|::RecordWriterHeader,
     renumber_numbers: @mutable [u32],

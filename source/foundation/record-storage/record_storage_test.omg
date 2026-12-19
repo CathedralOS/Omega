@@ -691,3 +691,95 @@ public machine test_reader_and_writer_unbounded_slices(
         }
     }
 }
+
+public machine test_shared_values_flat_table_rehash_and_reset(
+    bufs: @mutable RecordTestBufs
+)
+    satisfies RecordStorageTests::run
+    crashes? Trap
+{
+    let lims: |lim|::RecordLimits = |lim|::record_limits_default();
+    mutable hdr: |wr|::RecordWriterHeader;
+    |wr|::rw_init_header(@mutable hdr, lims);
+    mutable slots32: [|wr|::SharedKeyEntry; 32];
+    |entrypoints|::rw_shared_table_clear(@mutable hdr, @mutable slots32[..]);
+    mutable slots64: [|wr|::SharedKeyEntry; 64];
+    mutable slots128: [|wr|::SharedKeyEntry; 128];
+    mutable slots256: [|wr|::SharedKeyEntry; 256];
+
+    // 1. Insert 22 entries into 32-slot table (22*10 <= 32*7 = 224), 23rd triggers 70% load cap.
+    insert_range(@mutable hdr, @mutable slots32[..], 0u64, 22u64);
+    require_true(hdr.shared_count == 22u64);
+    require_true(|entrypoints|::rw_shared_table_needs_grow(22u64, 32u64));
+    let cap32: |wr|::SharedIdentityResult = |entrypoints|::rw_shared_identity_table(@mutable hdr, @mutable slots32[..], 77u64, 1022u64, 8u64);
+    require_true(cap32.status.code == |lim|::REC_ERR_BUFFER_CAP && hdr.shared_count == 22u64);
+
+    // 2. Rehash 32 -> 64, insert 22..44; rehash 64 -> 128, insert 44..89; rehash 128 -> 256, insert 89..128.
+    require_true(|entrypoints|::rw_shared_table_rehash(@slots32[..], @mutable slots64[..]));
+    insert_range(@mutable hdr, @mutable slots64[..], 22u64, 44u64);
+    require_true(|entrypoints|::rw_shared_table_needs_grow(44u64, 64u64));
+
+    require_true(|entrypoints|::rw_shared_table_rehash(@slots64[..], @mutable slots128[..]));
+    insert_range(@mutable hdr, @mutable slots128[..], 44u64, 89u64);
+    require_true(|entrypoints|::rw_shared_table_needs_grow(89u64, 128u64));
+
+    require_true(|entrypoints|::rw_shared_table_rehash(@slots128[..], @mutable slots256[..]));
+    insert_range(@mutable hdr, @mutable slots256[..], 89u64, 128u64);
+    require_true(hdr.shared_count == 128u64);
+
+    // 3. Every single one of the 128 keys resolves back to its exact 1-based identity with first == false.
+    verify_range(@mutable hdr, @mutable slots256[..], 0u64, 128u64);
+
+    // 4. In-place clear resets table cleanly for scratch reuse (`#20367` + `#21667`).
+    |entrypoints|::rw_shared_table_clear(@mutable hdr, @mutable slots256[..]);
+    require_true(hdr.shared_count == 0u64);
+    let fresh: |wr|::SharedIdentityResult = |entrypoints|::rw_shared_identity_table(@mutable hdr, @mutable slots256[..], 77u64, 1005u64, 8u64);
+    require_true(fresh.status.code == |lim|::REC_OK && fresh.first && fresh.identity == 1u64);
+
+    // Negative twin: non-power-of-two slot slice (30) fails closed on both lookup and rehash.
+    mutable bad_slots: [|wr|::SharedKeyEntry; 30];
+    let bad_res: |wr|::SharedIdentityResult = |entrypoints|::rw_shared_identity_table(@mutable hdr, @mutable bad_slots[..], 77u64, 9999u64, 8u64);
+    require_true(bad_res.status.code == |lim|::REC_ERR_BUFFER_CAP);
+    require_true(!|entrypoints|::rw_shared_table_rehash(@slots256[..], @mutable bad_slots[..]));
+    |wr|::rw_init(@mutable bufs.writer, lims);
+
+    machine insert_range(
+        h: @mutable |wr|::RecordWriterHeader,
+        slots: @mutable [|wr|::SharedKeyEntry],
+        idx: u64,
+        end_idx: u64
+    )
+        requires idx <= end_idx && end_idx <= 128u64
+        terminates by end_idx - idx
+        crashes? Trap
+    {
+        transition idx < end_idx {
+            false -> {},
+            true -> {
+                let res: |wr|::SharedIdentityResult = |entrypoints|::rw_shared_identity_table(h, slots, 77u64, 1000u64 + idx, 8u64);
+                require_true(res.status.code == |lim|::REC_OK && res.first && res.identity == idx + 1u64);
+                insert_range(h, slots, idx + 1u64, end_idx)
+            }
+        }
+    }
+
+    machine verify_range(
+        h: @mutable |wr|::RecordWriterHeader,
+        slots: @mutable [|wr|::SharedKeyEntry],
+        idx: u64,
+        end_idx: u64
+    )
+        requires idx <= end_idx && end_idx <= 128u64
+        terminates by end_idx - idx
+        crashes? Trap
+    {
+        transition idx < end_idx {
+            false -> {},
+            true -> {
+                let res: |wr|::SharedIdentityResult = |entrypoints|::rw_shared_identity_table(h, slots, 77u64, 1000u64 + idx, 8u64);
+                require_true(res.status.code == |lim|::REC_OK && !res.first && res.identity == idx + 1u64);
+                verify_range(h, slots, idx + 1u64, end_idx)
+            }
+        }
+    }
+}
