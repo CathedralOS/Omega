@@ -441,8 +441,28 @@ machine OmegaScalarCompiler::scalar_field_order(@mutable self, source: @[u8], st
         }
     }
     machine snapshot(value: i32) {
-        return (value != left) && (self.shifted_field_order(source, state, before, left, value, root,
-            offset, field, guard, truth, strict) == 1);
+        transition (value != left) && (self.shifted_field_order(source, state, before, left, value, root,
+            offset, field, guard, truth, strict) == 1) {
+            true -> 1
+            _ -> snapshot_same_field(value)
+        }
+    }
+    machine snapshot_same_field(value: i32) {
+        transition (strict == 0) && (value >= 0) && (value != left) {
+            true -> snapshot_same_kind(value)
+            _ -> 0
+        }
+    }
+    machine snapshot_same_kind(value: i32) {
+        transition self.value_kinds[value] {
+            OmegaCheckedValueKind::Place ->
+                (self.place_indirect[value] == 0) &&
+                (self.place_roots[value] == root) &&
+                (self.place_offsets[value] == offset) &&
+                (self.place_fields[value] == field) &&
+                (self.stable_bound_argument(state, value) == 1)
+            _ -> 0
+        }
     }
 }
 

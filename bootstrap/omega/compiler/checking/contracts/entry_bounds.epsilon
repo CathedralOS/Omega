@@ -2615,6 +2615,13 @@ machine OmegaScalarCompiler::prove_record_field_scalar_order(
         }
     }
     machine try_local_init(place: i32, arg_root: i32, allow_local: i32) {
+        transition self.guard_proves_place_le_expr(state_index, before, arg_root,
+            self.place_offsets[place] + bound.offset, other, guard, truth, strict) {
+            1 -> 1
+            _ -> try_local_init_decl(place, arg_root, allow_local)
+        }
+    }
+    machine try_local_init_decl(place: i32, arg_root: i32, allow_local: i32) {
         transition (allow_local == 1) && (self.place_indirect[place] == 0) && (self.place_fields[place] < 0) &&
             (arg_root >= 65536) && (arg_root < 81920) {
             true -> local_decl(self.parser.local_data_statements[arg_root - 65536])
@@ -6727,3 +6734,136 @@ machine OmegaScalarCompiler::cond_implies_indexed_field_interval(
     }
 }
 
+// Prove `(arg_root, arg_offset) <=/< target_expr` directly from active `(guard, truth)`
+// or unchanged enclosing statement-match guards, matching `target_expr` structurally
+// across unsigned places, literals, and checked `Add` expressions (e.g. `read_index + 1u64`).
+machine OmegaScalarCompiler::guard_proves_place_le_expr(
+    @mutable self, state: i32, before: i32, arg_root: i32, arg_offset: i32,
+    target_expr: i32, guard: i32, truth: i32, strict: i32
+) -> i32 {
+    transition (guard >= 0) && (self.cond_proves_place_le_expr(arg_root, arg_offset, target_expr, guard, truth, strict, 8) == 1) {
+        true -> 1
+        _ -> enclosing()
+    }
+    machine enclosing() {
+        let body: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(state)];
+        transition (before >= 0) && (before < body.statement_count) {
+            true -> enc_next(body.first_statement, self.enclosing_match_edges[body.first_statement + before])
+            _ -> 0
+        }
+    }
+    machine enc_next(first_stmt: i32, edge: i32) {
+        transition edge > 0 { true -> enc_check(first_stmt, edge - 1, 1) _ -> enc_neg(first_stmt, edge) }
+    }
+    machine enc_neg(first_stmt: i32, edge: i32) {
+        transition edge < 0 { true -> enc_check(first_stmt, -1 - edge, 0) _ -> 0 }
+    }
+    machine enc_check(first_stmt: i32, test: i32, ctruth: i32) {
+        let cond: i32 = self.parser.statements[test].item_index;
+        transition (cond >= 0) && (self.pure_value(cond) == 1) &&
+            (self.expr_unchanged_between(state, test - first_stmt, before, cond) == 1) &&
+            (self.cond_proves_place_le_expr(arg_root, arg_offset, target_expr, cond, ctruth, strict, 8) == 1) {
+            true -> 1
+            _ -> enc_next(first_stmt, self.enclosing_match_edges[test])
+        }
+    }
+}
+
+machine OmegaScalarCompiler::cond_proves_place_le_expr(
+    @mutable self, arg_root: i32, arg_offset: i32, target_expr: i32,
+    g: i32, t: i32, strict: i32, depth: i32
+) -> i32 {
+    transition (g >= 0) && (depth > 0) {
+        true -> gkind()
+        _ -> 0
+    }
+    machine gkind() {
+        transition self.value_kinds[g] {
+            OmegaCheckedValueKind::LogicalNot -> self.cond_proves_place_le_expr(arg_root, arg_offset, target_expr,
+                self.parser.unary_expressions[self.parser.expressions[g].payload0].operand, 1 - t, strict, depth - 1)
+            OmegaCheckedValueKind::BooleanBinary -> gbin(
+                self.parser.binary_expressions[self.parser.expressions[g].payload0])
+            _ -> 0
+        }
+    }
+    machine gbin(row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::And -> (t == 1) &&
+                ((self.cond_proves_place_le_expr(arg_root, arg_offset, target_expr, row.left, 1, strict, depth - 1) == 1) ||
+                 (self.cond_proves_place_le_expr(arg_root, arg_offset, target_expr, row.right, 1, strict, depth - 1) == 1))
+            OmegaBinaryOperatorKind::Or -> (t == 0) &&
+                ((self.cond_proves_place_le_expr(arg_root, arg_offset, target_expr, row.left, 0, strict, depth - 1) == 1) ||
+                 (self.cond_proves_place_le_expr(arg_root, arg_offset, target_expr, row.right, 0, strict, depth - 1) == 1))
+            OmegaBinaryOperatorKind::LessEqual -> cmp_dir(row.left, row.right, 0)
+            OmegaBinaryOperatorKind::Less -> cmp_dir(row.left, row.right, 1)
+            OmegaBinaryOperatorKind::GreaterEqual -> cmp_dir(row.right, row.left, 0)
+            OmegaBinaryOperatorKind::Greater -> cmp_dir(row.right, row.left, 1)
+            OmegaBinaryOperatorKind::Equal -> (t == 1) && (strict == 0) &&
+                (((self.guard_place(row.left, arg_root, arg_offset) == 1) && (self.same_unsigned_or_add_expr(row.right, target_expr, 4) == 1)) ||
+                 ((self.guard_place(row.right, arg_root, arg_offset) == 1) && (self.same_unsigned_or_add_expr(row.left, target_expr, 4) == 1)))
+            _ -> 0
+        }
+    }
+    machine cmp_dir(lo: i32, hi: i32, cmp_strict: i32) {
+        transition t {
+            1 -> (cmp_strict >= strict) && (self.guard_place(lo, arg_root, arg_offset) == 1) &&
+                (self.same_unsigned_or_add_expr(hi, target_expr, 4) == 1)
+            _ -> ((1 - cmp_strict) >= strict) && (self.guard_place(hi, arg_root, arg_offset) == 1) &&
+                (self.same_unsigned_or_add_expr(lo, target_expr, 4) == 1)
+        }
+    }
+}
+
+machine OmegaScalarCompiler::checked_add_binary_idx(@mutable self, expr: i32) -> i32 {
+    transition self.value_kinds[expr] {
+        OmegaCheckedValueKind::ExactAddition -> self.value_payloads[expr]
+        OmegaCheckedValueKind::ExactWordArithmetic -> add_op_idx()
+        OmegaCheckedValueKind::WidthBoundArithmetic -> add_op_idx()
+        _ -> -1
+    }
+    machine add_op_idx() {
+        let idx: i32 = self.parser.expressions[expr].payload0;
+        transition self.parser.binary_expressions[idx].operator {
+            OmegaBinaryOperatorKind::Add -> idx
+            _ -> -1
+        }
+    }
+}
+
+machine OmegaScalarCompiler::same_unsigned_or_add_expr(@mutable self, a: i32, b: i32, depth: i32) -> i32 {
+    transition (a >= 0) && (b >= 0) && (depth > 0) {
+        true -> same_direct()
+        _ -> 0
+    }
+    machine same_direct() {
+        transition self.same_unsigned_or_place(a, b) {
+            1 -> 1
+            _ -> same_wide_lit(self.immutable_value_source(a), self.immutable_value_source(b))
+        }
+    }
+    machine same_wide_lit(ua: i32, ub: i32) {
+        transition self.value_kinds[ua] {
+            OmegaCheckedValueKind::WideLiteral -> same_wide_lit_b(ua, ub)
+            _ -> same_add(self.checked_add_binary_idx(ua), self.checked_add_binary_idx(ub))
+        }
+    }
+    machine same_wide_lit_b(ua: i32, ub: i32) {
+        transition self.value_kinds[ub] {
+            OmegaCheckedValueKind::WideLiteral -> (self.value_payloads[ua] == self.value_payloads[ub]) &&
+                (self.wide_literal_highs[ua] == self.wide_literal_highs[ub])
+            _ -> 0
+        }
+    }
+    machine same_add(ka: i32, kb: i32) {
+        transition (ka >= 0) && (kb >= 0) {
+            true -> same_add_rows(self.parser.binary_expressions[ka], self.parser.binary_expressions[kb])
+            _ -> 0
+        }
+    }
+    machine same_add_rows(ra: OmegaBinaryExpressionSyntax, rb: OmegaBinaryExpressionSyntax) {
+        return ((self.same_unsigned_or_add_expr(ra.left, rb.left, depth - 1) == 1) &&
+                (self.same_unsigned_or_add_expr(ra.right, rb.right, depth - 1) == 1)) ||
+            ((self.same_unsigned_or_add_expr(ra.left, rb.right, depth - 1) == 1) &&
+             (self.same_unsigned_or_add_expr(ra.right, rb.left, depth - 1) == 1));
+    }
+}

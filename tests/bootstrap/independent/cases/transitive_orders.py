@@ -40009,6 +40009,522 @@ public machine main() -> u8 {
     ]
     return programs, refusals
 
+def wave6_bucket_a_ensures_guards_and_slice_bounds_pr176_cases():
+    # 1. Disjunctive bool unfolding + WideLiteral floor (stage02_top_level_declarations).
+    pos_disj_wide_floor = b"""
+public const LIMIT: u64 = 16u64;
+machine need_pos(slots: @mutable [u64]) -> u8
+    requires slots.length > 0u64
+{
+    slots[0u64] = 42u64;
+    42u8
+}
+public machine run(slots: @mutable [u64], row_count: u64, flag: bool) -> u8
+    requires row_count < 100u64
+{
+    let next_count: u64 = row_count + 1u64;
+    let needs_open: bool = flag || next_count > LIMIT;
+    match needs_open && slots.length < next_count {
+        true -> 1u8,
+        false ->
+            match next_count > LIMIT {
+                true -> need_pos(slots),
+                false -> 2u8
+            }
+    }
+}
+public machine main() -> u8 {
+    mutable slots: [u64; 20];
+    run(@mutable slots[..], 16u64, false)
+}
+"""
+    neg_disj_wide_floor_missing_guard = b"""
+public const LIMIT: u64 = 16u64;
+machine need_pos(slots: @mutable [u64]) -> u8
+    requires slots.length > 0u64
+{
+    slots[0u64] = 42u64;
+    42u8
+}
+public machine run(slots: @mutable [u64], row_count: u64, flag: bool) -> u8
+    requires row_count < 100u64
+{
+    let next_count: u64 = row_count + 1u64;
+    let needs_open: bool = flag || next_count > LIMIT;
+    match needs_open && slots.length < next_count {
+        true -> 1u8,
+        false -> need_pos(slots)
+    }
+}
+public machine main() -> u8 {
+    mutable slots: [u64; 20];
+    run(@mutable slots[..], 16u64, false)
+}
+"""
+
+    # 2. u128 multiply bit-width + Wide128Cast constant widening (stage02_generic_data_substitution).
+    pos_wide128_mul_and_signed_ne0 = b"""
+public machine check_all(len: u32) -> u8
+    requires len <= 1024u32
+{
+    let wide: u128 = (len as u128) * (4u32 as u128);
+    match wide <= (4096u64 as u128) {
+        true -> {
+            let narrow: u64 = wide as u64;
+            match narrow == 40u64 {
+                true -> 42u8,
+                false -> 1u8
+            }
+        },
+        false -> 2u8
+    }
+}
+public machine main() -> u8 {
+    check_all(10u32)
+}
+"""
+    neg_signed_missing_ne0 = b"""
+public machine check_all(len: u64) -> u8 {
+    let wide: u128 = (len as u128) * (4u64 as u128);
+    let narrow: u64 = wide as u64;
+    match narrow == 40u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+public machine main() -> u8 {
+    check_all(10u64)
+}
+"""
+
+    # 3. Tag-28 conditional ensures result.len <= s.length - result.start (stage05_qualifications).
+    pos_cond_result_field_diff = b"""
+public data SpanMatch [copy] {
+    found: bool;
+    start: u64;
+    len: u64;
+}
+machine find_span(s: @[u8], off: u64) -> SpanMatch
+    ensures !result.found || (result.start <= s.length && result.len <= s.length - result.start)
+{
+    match off < s.length {
+        true -> SpanMatch { found: true, start: off, len: 1u64 },
+        false -> SpanMatch { found: false, start: 0u64, len: 0u64 }
+    }
+}
+machine use_span(s: @[u8], start: u64, len: u64) -> u8
+    requires start <= s.length && len <= s.length - start
+{
+    42u8
+}
+machine run_span(s: @[u8]) -> u8 {
+    let m: SpanMatch = find_span(s, 0u64);
+    match m.found {
+        true -> use_span(s, m.start, m.len),
+        false -> 2u8
+    }
+}
+public machine main() -> u8 {
+    let buf: [u8; 4] = [42u8, 1u8, 2u8, 3u8];
+    run_span(@buf[..])
+}
+"""
+    neg_cond_result_field_diff_unguarded = b"""
+public data SpanMatch [copy] {
+    found: bool;
+    start: u64;
+    len: u64;
+}
+machine find_span(s: @[u8], off: u64) -> SpanMatch
+    ensures !result.found || (result.start <= s.length && result.len <= s.length - result.start)
+{
+    match off < s.length {
+        true -> SpanMatch { found: true, start: off, len: 1u64 },
+        false -> SpanMatch { found: false, start: 0u64, len: 0u64 }
+    }
+}
+machine use_span(s: @[u8], start: u64, len: u64) -> u8
+    requires start <= s.length && len <= s.length - start
+{
+    42u8
+}
+machine run_span(s: @[u8]) -> u8 {
+    let m: SpanMatch = find_span(s, 0u64);
+    use_span(s, m.start, m.len)
+}
+public machine main() -> u8 {
+    let buf: [u8; 4] = [42u8, 1u8, 2u8, 3u8];
+    run_span(@buf[..])
+}
+"""
+
+    # 4. Guarded MatchExpr + bool Place unfolding in guard_diff_upper (stage06_proof_search).
+    pos_guarded_match_diff_upper = b"""
+public machine read_guarded(xs: @[u8], start: u64, end: u64, pos: u64) -> u8
+    requires start <= xs.length
+{
+    let local_valid: bool = start <= end && end <= xs.length;
+    let count: u64 = match local_valid {
+        true -> xs.length - start,
+        false -> 0u64
+    };
+    let ok: bool = local_valid && pos < count;
+    match ok {
+        true -> {
+            let next: u64 = start + pos;
+            match next < xs.length {
+                true -> xs[next],
+                false -> 2u8
+            }
+        },
+        false -> 1u8
+    }
+}
+public machine main() -> u8 {
+    let buf: [u8; 4] = [10u8, 42u8, 20u8, 30u8];
+    read_guarded(@buf[..], 1u64, 3u64, 0u64)
+}
+"""
+    neg_guarded_match_diff_upper_oob = b"""
+public machine read_guarded(xs: @[u8], start: u64, end: u64, pos: u64) -> u8
+    requires start <= xs.length
+{
+    let local_valid: bool = start <= end && end <= xs.length;
+    let count: u64 = match local_valid {
+        true -> xs.length - start,
+        false -> 1u64
+    };
+    match pos < count {
+        true -> {
+            let next: u64 = start + pos;
+            match next < xs.length {
+                true -> xs[next],
+                false -> 2u8
+            }
+        },
+        false -> 1u8
+    }
+}
+public machine main() -> u8 {
+    let buf: [u8; 4] = [10u8, 42u8, 20u8, 30u8];
+    read_guarded(@buf[..], 1u64, 3u64, 0u64)
+}
+"""
+
+    # 5. Subslice diff-sum strict + operand_facts walk (native_abstract_operations).
+    pos_subslice_diff_sum_strict = b"""
+machine need_le(v: u64, lim: u64) -> u8
+    requires v <= lim
+{
+    42u8
+}
+public machine step_span(xs: @[u8], start: u64, count: u64, pos: u64) -> u8 {
+    match start <= xs.length && count <= xs.length - start {
+        true -> {
+            let span: @[u8] = @xs[start..start + count];
+            match pos < span.length {
+                true -> {
+                    let adv: u64 = (start + pos) + 1u64;
+                    match adv > 0u64 {
+                        true -> 42u8,
+                        false -> 2u8
+                    }
+                },
+                false -> 1u8
+            }
+        },
+        false -> 3u8
+    }
+}
+public machine main() -> u8 {
+    let buf: [u8; 4] = [1u8, 2u8, 3u8, 4u8];
+    step_span(@buf[..], 1u64, 2u64, 1u64)
+}
+"""
+    neg_subslice_diff_sum_plus2 = b"""
+machine need_le(v: u64, lim: u64) -> u8
+    requires v <= lim
+{
+    42u8
+}
+public machine step_span(xs: @[u8], start: u64, count: u64, pos: u64) -> u8 {
+    match start <= xs.length && count <= xs.length - start {
+        true -> {
+            let span: @[u8] = @xs[start..start + count];
+            match pos < span.length {
+                true -> {
+                    let adv: u64 = (start + pos) + 2u64;
+                    match adv > 0u64 {
+                        true -> 42u8,
+                        false -> 2u8
+                    }
+                },
+                false -> 1u8
+            }
+        },
+        false -> 3u8
+    }
+}
+public machine main() -> u8 {
+    let buf: [u8; 4] = [1u8, 2u8, 3u8, 4u8];
+    step_span(@buf[..], 1u64, 2u64, 1u64)
+}
+"""
+
+    # 6. Tail-transfer tag 19/5/6, VariableSum sub-addend, and nested transition ensures (backend_register_model).
+    pos_backend_register_model_patterns = b"""
+public data Cur [copy] {
+    status: u8;
+    row_count: u64;
+    unit_count: u64;
+}
+public data SliceRange [copy] {
+    start: u64;
+    end: u64;
+}
+machine add_within_limit(base: u64, delta: u64, limit: u64) -> u64
+    requires base <= limit && delta <= limit - base
+    ensures result <= limit
+{
+    base + delta
+}
+machine range_valid(r: SliceRange, pool_len: u64) -> bool
+    ensures !result || (r.start <= r.end && r.end <= pool_len)
+{
+    transition r.start <= r.end {
+        true -> {
+            transition r.end <= pool_len {
+                true -> true,
+                _ -> false
+            }
+        },
+        _ -> false
+    }
+}
+machine outer_cursor(out_rows: @mutable [u64], cur: Cur, count: u64, flag: bool) -> Cur
+    requires cur.row_count <= out_rows.length && count <= 6u64
+    ensures result.row_count <= out_rows.length && result.unit_count == cur.unit_count
+{
+    let needed: u64 = count + 1u64;
+    transition flag && needed <= out_rows.length - cur.row_count {
+        true -> {
+            let slot: u64 = add_within_limit(cur.row_count, count, out_rows.length);
+            Cur { status: 0u8, row_count: slot, unit_count: cur.unit_count }
+        },
+        _ -> fail_cursor(cur, 1u8)
+    }
+
+    machine fail_cursor(c: Cur, st: u8) -> Cur
+        ensures result.row_count == c.row_count && result.unit_count == c.unit_count
+    {
+        Cur { status: st, row_count: c.row_count, unit_count: c.unit_count }
+    }
+}
+public machine main() -> u8 {
+    mutable rows: [u64; 8];
+    let c0: Cur = Cur { status: 0u8, row_count: 1u64, unit_count: 3u64 };
+    let c1: Cur = outer_cursor(@mutable rows[..], c0, 2u64, true);
+    let ok: bool = range_valid(SliceRange { start: 1u64, end: 3u64 }, 8u64);
+    match ok && c1.row_count == 3u64 && c1.unit_count == 3u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+    neg_nested_transition_ensures_unproved = b"""
+public data SliceRange [copy] {
+    start: u64;
+    end: u64;
+}
+public machine range_valid(r: SliceRange, pool_len: u64) -> bool
+    ensures !result || (r.start <= r.end && r.end <= pool_len)
+{
+    transition r.start <= r.end {
+        true -> {
+            transition r.end <= pool_len {
+                true -> true,
+                _ -> true
+            }
+        },
+        _ -> false
+    }
+}
+public machine main() -> u8 {
+    match range_valid(SliceRange { start: 1u64, end: 2u64 }, 4u64) {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+
+    # 7. Tag-29 (!state.open || slots.length == 0 || result.slot < slots.length) (stage02_generic_data_substitution).
+    pos_tag29_param_slice_disj = b"""
+public data State [copy] {
+    len: u64;
+    using_open_slots: bool;
+}
+public data MatchRes [copy] {
+    found: bool;
+    slot_position: u64;
+}
+machine find_slot(state: State, slots: @[u64]) -> MatchRes
+    ensures !state.using_open_slots || slots.length == 0u64 || result.slot_position < slots.length
+{
+    match state.using_open_slots {
+        true ->
+            match slots.length > 0u64 {
+                true -> MatchRes { found: true, slot_position: 0u64 },
+                false -> MatchRes { found: false, slot_position: 0u64 }
+            },
+        false -> MatchRes { found: false, slot_position: 0u64 }
+    }
+}
+public machine clear_slot(state: State, slots: @mutable [u64]) -> u8 {
+    match state.using_open_slots && slots.length == 0u64 {
+        true -> 1u8,
+        false -> {
+            let m: MatchRes = find_slot(state, @slots[..]);
+            match state.using_open_slots {
+                true -> {
+                    slots[m.slot_position] = 42u64;
+                    42u8
+                },
+                false -> 2u8
+            }
+        }
+    }
+}
+public machine main() -> u8 {
+    mutable slots: [u64; 4];
+    clear_slot(State { len: 1u64, using_open_slots: true }, @mutable slots[..])
+}
+"""
+    neg_tag29_missing_nonempty_guard = b"""
+public data State [copy] {
+    len: u64;
+    using_open_slots: bool;
+}
+public data MatchRes [copy] {
+    found: bool;
+    slot_position: u64;
+}
+machine find_slot(state: State, slots: @[u64]) -> MatchRes
+    ensures !state.using_open_slots || slots.length == 0u64 || result.slot_position < slots.length
+{
+    match state.using_open_slots {
+        true ->
+            match slots.length > 0u64 {
+                true -> MatchRes { found: true, slot_position: 0u64 },
+                false -> MatchRes { found: false, slot_position: 0u64 }
+            },
+        false -> MatchRes { found: false, slot_position: 0u64 }
+    }
+}
+public machine clear_slot(state: State, slots: @mutable [u64]) -> u8 {
+    let m: MatchRes = find_slot(state, @slots[..]);
+    match state.using_open_slots {
+        true -> {
+            slots[m.slot_position] = 42u64;
+            42u8
+        },
+        false -> 2u8
+    }
+}
+public machine main() -> u8 {
+    mutable slots: [u64; 4];
+    clear_slot(State { len: 1u64, using_open_slots: true }, @mutable slots[..])
+}
+"""
+
+    # 8. guard_proves_place_le_expr: step.len <= idx + 1u64 (stage02_tables).
+    pos_place_le_add_expr = b"""
+public data Step [copy] {
+    len: u64;
+}
+machine accept_step(step: Step, limit: u64) -> u8
+    requires step.len <= limit
+{
+    42u8
+}
+public machine check_step(step: Step, idx: u64) -> u8
+    requires idx < 100u64
+{
+    match step.len <= idx + 1u64 {
+        true -> accept_step(step, idx + 1u64),
+        false -> 1u8
+    }
+}
+public machine main() -> u8 {
+    check_step(Step { len: 3u64 }, 2u64)
+}
+"""
+    neg_place_le_add_expr_off_by_one = b"""
+public data Step [copy] {
+    len: u64;
+}
+machine accept_step(step: Step, limit: u64) -> u8
+    requires step.len <= limit
+{
+    42u8
+}
+public machine check_step(step: Step, idx: u64) -> u8
+    requires idx < 100u64
+{
+    match step.len <= idx + 2u64 {
+        true -> accept_step(step, idx + 1u64),
+        false -> 1u8
+    }
+}
+public machine main() -> u8 {
+    check_step(Step { len: 3u64 }, 2u64)
+}
+"""
+
+    def pack(src):
+        return encode([("app", 0)], [], [(0, src)], 0, b"main", paths=["main.omg"])
+
+    p1, _, _, _ = pack(pos_disj_wide_floor)
+    p2, _, _, _ = pack(pos_wide128_mul_and_signed_ne0)
+    p3, _, _, _ = pack(pos_cond_result_field_diff)
+    p4, _, _, _ = pack(pos_guarded_match_diff_upper)
+    p5, _, _, _ = pack(pos_subslice_diff_sum_strict)
+    p6, _, _, _ = pack(pos_backend_register_model_patterns)
+    p7, _, _, _ = pack(pos_tag29_param_slice_disj)
+    p8, _, _, _ = pack(pos_place_le_add_expr)
+
+    n1, _, _, n1r = pack(neg_disj_wide_floor_missing_guard)
+    n2, _, _, n2r = pack(neg_signed_missing_ne0)
+    n3, _, _, n3r = pack(neg_cond_result_field_diff_unguarded)
+    n4, _, _, n4r = pack(neg_guarded_match_diff_upper_oob)
+    n5, _, _, n5r = pack(neg_subslice_diff_sum_plus2)
+    n6, _, _, n6r = pack(neg_nested_transition_ensures_unproved)
+    n7, _, _, n7r = pack(neg_tag29_missing_nonempty_guard)
+    n8, _, _, n8r = pack(neg_place_le_add_expr_off_by_one)
+
+    return (
+        [
+            ("disj-bool-unfold-wide-floor-pr176", p1, 42),
+            ("wide128-mul-and-signed-ne0-pr176", p2, 42),
+            ("cond-result-field-diff-tag29-pr176", p3, 42),
+            ("guarded-match-diff-upper-pr176", p4, 42),
+            ("subslice-diff-sum-strict-pr176", p5, 42),
+            ("transfer-pfield-varsum-nested-transition-pr176", p6, 42),
+            ("param-slice-disj-tag30-pr176", p7, 42),
+            ("guard-place-le-add-expr-pr176", p8, 42),
+        ],
+        [
+            ("disj-bool-missing-guard-refused-pr176", n1, (2, n1r[0][1] + neg_disj_wide_floor_missing_guard.index(b"need_pos(slots)"))),
+            ("signed-missing-ne0-refused-pr176", n2, (2, n2r[0][1] + neg_signed_missing_ne0.index(b"wide as u64"))),
+            ("cond-result-field-diff-unguarded-refused-pr176", n3, (2, n3r[0][1] + neg_cond_result_field_diff_unguarded.index(b"use_span(s, m.start, m.len)"))),
+            ("guarded-match-diff-upper-oob-refused-pr176", n4, (2, n4r[0][1] + neg_guarded_match_diff_upper_oob.index(b"+ pos"))),
+            ("subslice-diff-sum-plus2-refused-pr176", n5, (2, n5r[0][1] + neg_subslice_diff_sum_plus2.index(b"+ 2u64"))),
+            ("nested-transition-ensures-unproved-refused-pr176", n6, (2, n6r[0][1] + neg_nested_transition_ensures_unproved.index(b"ensures !result || (r.start <= r.end && r.end <= pool_len)"))),
+            ("param-slice-disj-missing-nonempty-refused-pr176", n7, (2, n7r[0][1] + neg_tag29_missing_nonempty_guard.index(b"slots[m.slot_position]"))),
+            ("guard-place-le-add-expr-oob-refused-pr176", n8, (2, n8r[0][1] + neg_place_le_add_expr_off_by_one.index(b"accept_step(step, idx + 1u64)"))),
+        ],
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -40561,6 +41077,9 @@ if __name__ == "__main__":
     w6c_pr178_pos, w6c_pr178_neg = w6_adv_c_indexed_borrow_mut_field_slice_impure_lhs_and_unit_reset_pr178_cases()
     programs.extend(w6c_pr178_pos)
     refusals.extend(w6c_pr178_neg)
+    w6a_pr176_pos, w6a_pr176_neg = wave6_bucket_a_ensures_guards_and_slice_bounds_pr176_cases()
+    programs.extend(w6a_pr176_pos)
+    refusals.extend(w6a_pr176_neg)
     run_cases(__doc__, programs, refusals)
 
 
