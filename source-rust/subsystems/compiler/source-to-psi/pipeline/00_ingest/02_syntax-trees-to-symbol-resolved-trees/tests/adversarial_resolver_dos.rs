@@ -67,14 +67,16 @@ fn deeply_nested_asts_refuse_cleanly_with_depth_limit_on_1mib_stack() {
         "nested_parens_expr_500: expected clean resolution, got {parens_refusals:?}"
     );
 
-    let cases = [
+    // Parser-admitted deep types and expressions up to 1,000 levels resolve iteratively
+    // on a 1 MiB worker stack with zero refusals and zero stack overflow.
+    let accepted_cases = [
         (
-            "nested_unary_expr_500",
-            format!("machine main() -> bool {{ {}true }}", "!".repeat(500),),
-        ),
-        (
-            "binary_chain_expr_1000",
-            format!("machine main() -> u32 {{ {}1u32 }}", "1u32 + ".repeat(1000)),
+            "nested_slice_types_1000",
+            format!(
+                "machine main(item: {}u8{}) {{}}",
+                "[".repeat(1000),
+                "]".repeat(1000)
+            ),
         ),
         (
             "nested_generic_types_500",
@@ -85,16 +87,32 @@ fn deeply_nested_asts_refuse_cleanly_with_depth_limit_on_1mib_stack() {
             ),
         ),
         (
-            "nested_slice_types_500",
-            format!(
-                "machine main(item: {}u8{}) {{}}",
-                "[".repeat(500),
-                "]".repeat(500)
-            ),
+            "binary_chain_expr_1000",
+            format!("machine main() -> u32 {{ {}1u32 }}", "1u32 + ".repeat(1000)),
+        ),
+    ];
+    for (label, source) in accepted_cases {
+        let refusals = resolve_on_small_stack(label, source);
+        assert!(
+            refusals.is_empty(),
+            "{label}: expected clean iterative resolution on 1 MiB stack, got {refusals:?}"
+        );
+    }
+
+    // Flat chains exceeding the iterative depth ceiling fail closed with `DepthLimit`
+    // without overflowing the 1 MiB stack.
+    let refused_cases = [
+        (
+            "nested_unary_expr_1500",
+            format!("machine main() -> bool {{ {}true }}", "!".repeat(1500)),
+        ),
+        (
+            "binary_chain_expr_1500",
+            format!("machine main() -> u32 {{ {}1u32 }}", "1u32 + ".repeat(1500)),
         ),
     ];
 
-    for (label, source) in cases {
+    for (label, source) in refused_cases {
         let refusals = resolve_on_small_stack(label, source);
         assert!(
             refusals.contains(&ResolveRefusalKind::DepthLimit),

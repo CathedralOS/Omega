@@ -1,0 +1,150 @@
+//! Positive and fail-closed negative Stage 02 resolution regression twins.
+
+use source_lexer::lex_unit_reusing;
+use source_parser::parse_into;
+use source_text::SourceId;
+use symbol_resolved_trees::side_table::ResolveRefusalKind;
+use syntax_trees::SyntaxTrees;
+use syntax_trees_to_symbol_resolved_trees::{ResolutionRequest, resolve_to_side_table};
+use tokens::TokenScratch;
+
+fn resolve_source(source: &str) -> Vec<ResolveRefusalKind> {
+    let mut scratch = TokenScratch::default();
+    let tokens = lex_unit_reusing(source, &mut scratch).expect("input must lex");
+    let source_id = SourceId(1);
+    let mut syntax_trees = SyntaxTrees::new(source_id);
+    parse_into(&mut syntax_trees, source_id, &tokens).expect("input must parse");
+    let resolved = resolve_to_side_table(ResolutionRequest {
+        syntax: syntax_trees,
+        sources: None,
+        top_level_bindings: Vec::new(),
+    });
+    resolved
+        .side_table
+        .resolve_refusals
+        .into_iter()
+        .map(|refusal| refusal.kind)
+        .collect()
+}
+
+#[test]
+fn trait_parents_inherit_members_and_refuse_unknown_member() {
+    let positive = r#"
+data NoState {}
+trait ClockOps<S> {
+    machine now(state: @mutable S) -> u64;
+}
+boundary trait WallClock: ClockOps<NoState> {}
+machine entry() -> u64 {
+    mutable none: NoState = NoState {};
+    WallClock::now(@mutable none)
+}
+"#;
+    assert!(
+        resolve_source(positive).is_empty(),
+        "inherited parent trait member must resolve cleanly"
+    );
+
+    let negative = positive.replace("WallClock::now", "WallClock::missing");
+    assert!(
+        resolve_source(&negative).contains(&ResolveRefusalKind::UndeclaredIdentifier),
+        "unknown member on boundary trait with parent must fail closed"
+    );
+}
+
+#[test]
+fn nested_qualified_type_alias_resolves_under_owner_and_refuses_unknown_member() {
+    let positive = r#"
+data Flag { value: bool; }
+data Worker<some S> {
+    task: Task<S>;
+    data Task<T> = machine(x: @T) -> bool reaches none;
+}
+machine invoke(task: Worker::Task<Flag>, x: @Flag) -> bool { (task)(x) }
+"#;
+    assert!(
+        resolve_source(positive).is_empty(),
+        "nested qualified type alias Worker::Task must resolve cleanly"
+    );
+
+    let negative = positive.replace("Worker::Task<Flag>", "Worker::Missing<Flag>");
+    assert!(
+        resolve_source(&negative).contains(&ResolveRefusalKind::UndeclaredType),
+        "unknown nested type alias must fail closed"
+    );
+}
+
+#[test]
+fn trait_requires_facts_resolve_declared_fields_and_refuse_unknown_field() {
+    let positive = r#"
+trait PositiveBias requires bias > 0u32 {
+    machine apply(x: u32) -> u32 reaches none;
+    bias: u32;
+}
+"#;
+    assert!(
+        resolve_source(positive).is_empty(),
+        "trait requires clause referencing declared field must resolve cleanly"
+    );
+
+    let negative = positive.replace("bias > 0u32", "unknown_field > 0u32");
+    assert!(
+        resolve_source(&negative).contains(&ResolveRefusalKind::UndeclaredIdentifier),
+        "trait requires clause referencing undeclared field must fail closed"
+    );
+}
+
+#[test]
+fn record_pattern_variant_head_resolves_while_ordinary_type_annotation_refuses_variant() {
+    let positive = r#"
+data Shape [copy] {
+    case Circle(radius: u64);
+    case Empty;
+}
+machine from_requires(shape: Shape) -> u64
+requires shape in Shape::Circle
+{
+    let Shape::Circle { radius } = shape;
+    radius
+}
+"#;
+    assert!(
+        resolve_source(positive).is_empty(),
+        "case-headed let destructure pattern must resolve variant head cleanly"
+    );
+
+    let negative = r#"
+data Shape [copy] {
+    case Circle(radius: u64);
+}
+machine bad(shape: Shape) {
+    let x: Shape::Circle = shape;
+}
+"#;
+    assert!(
+        resolve_source(negative).contains(&ResolveRefusalKind::UndeclaredType),
+        "ordinary type annotation naming a sum variant must still fail closed"
+    );
+}
+
+#[test]
+fn domain_cast_const_arg_and_erased_math_type_resolve_and_refuse_unknown() {
+    let positive = r#"
+data Units {}
+const Units::METER: u32 = 1u32;
+public domain<T, const U: u32> T::Quantity<U>;
+machine convert(value: i64) -> i64 in Quantity<Units::METER> {
+    value as +Quantity<Units::METER>
+}
+"#;
+    assert!(
+        resolve_source(positive).is_empty(),
+        "qualified const argument in domain cast must resolve cleanly"
+    );
+
+    let negative = positive.replace("as +Quantity<Units::METER>", "as +Quantity<Units::UNKNOWN>");
+    assert!(
+        resolve_source(&negative).contains(&ResolveRefusalKind::UndeclaredType),
+        "unknown const argument in domain cast must fail closed"
+    );
+}

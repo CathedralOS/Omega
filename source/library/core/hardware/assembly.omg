@@ -2,14 +2,10 @@
 // assembly. Naming a trait declares the reach effect, while permission to
 // issue specific instructions is still checked separately.
 
-boundary trait MachineControl {
-}
+public boundary trait MachineControl {}
 
-boundary trait PortIo {
-}
+public boundary trait PortIo {}
 
-public boundary trait InterruptControl {
-}
+public boundary trait InterruptControl {}
 
-public boundary trait RootMemoryAccess {
-}
+public boundary trait RootMemoryAccess {}

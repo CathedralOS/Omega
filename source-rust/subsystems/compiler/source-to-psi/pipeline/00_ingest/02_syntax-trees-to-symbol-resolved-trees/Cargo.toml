@@ -39,3 +39,7 @@ tokens = { path = "../../../representations/tokens" }
 [[test]]
 name = "resolving_adversarial_dos"
 path = "tests/adversarial_resolver_dos.rs"
+
+[[test]]
+name = "stage02_resolution_twins"
+path = "tests/stage02_resolution_twins.rs"
