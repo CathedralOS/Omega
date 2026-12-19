@@ -5124,8 +5124,8 @@ fn lower_from_side_tables_internal(
             },
         }));
     }
-    // Propagate transitive service reach and synchronous entries into private
-    // non-conformance machines whose `invokes` and `reaches` ceilings are inferred.
+    // Checked bodies infer transitive service reach even when exported.
+    // Keep explicit invocation contracts independent of inferred reach.
     let inferred_service_machines: Vec<MachineId> = context
         .machine_plans
         .iter()
@@ -5135,8 +5135,8 @@ fn lower_from_side_tables_internal(
                 return None;
             }
             let decl = context.machine_decl(plan.source)?;
-            (!decl.is_public
-                && decl.invokes.is_empty()
+            (!decl.bodyless
+                && !decl.boundary
                 && decl.service_reaches.is_empty()
                 && decl.service_reach_keyword_source_spans.is_empty())
             .then_some(plan.machine_id)
@@ -5192,9 +5192,11 @@ fn lower_from_side_tables_internal(
                             caller.published_service_ceiling.push(*service_id);
                         }
                     }
-                    for service_id in &callee_sync {
-                        if !caller.published_synchronous_entries.contains(service_id) {
-                            caller.published_synchronous_entries.push(*service_id);
+                    if caller.declared_synchronous_entries.is_none() {
+                        for service_id in &callee_sync {
+                            if !caller.published_synchronous_entries.contains(service_id) {
+                                caller.published_synchronous_entries.push(*service_id);
+                            }
                         }
                     }
                     if caller.published_service_ceiling.len() != prev_reach
@@ -6180,6 +6182,30 @@ fn lower_from_side_tables_internal(
     access::publish_conformers(&mut elaboration.module, &mut identities, &domains)?;
     elaboration.module.identities = identities.build();
     views::publish(&context, entry, &signatures, &mut elaboration.module)?;
+    // The initial outcome predates assembly and boundary reach propagation.
+    // Publish the final inferred entry row for closed roots. Open installation
+    // dependencies retain their separate bounds.
+    if let Some(terminal_psi::TargetMachineCallable::Machine(root)) = elaboration.module.entry
+        && elaboration
+            .module
+            .interfaces
+            .root_service_reach
+            .installation_dependencies
+            .is_empty()
+        && let Some(machine) = elaboration
+            .module
+            .machines
+            .iter()
+            .find(|machine| machine.id == root)
+        && machine.declared_service_reach.is_none()
+    {
+        elaboration
+            .module
+            .interfaces
+            .root_service_reach
+            .concrete
+            .clone_from(&machine.published_service_ceiling);
+    }
     elaboration.module.execution.callables.machine_envelopes = machine_envelopes;
     if updated_boundary_reach {
         for machine in &mut elaboration.module.machines {
