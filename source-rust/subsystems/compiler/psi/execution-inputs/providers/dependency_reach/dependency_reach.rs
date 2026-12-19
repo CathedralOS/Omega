@@ -196,17 +196,19 @@ impl CallOrigin<'_> {
         aliases: &'alias [&'alias str],
     ) -> Option<&'alias str> {
         match self {
-            Self::Imported(choice) if choice.package == package => aliases
-                .binary_search(&choice.alias.as_str())
-                .ok()
-                .map(|index| aliases[index]),
+            Self::Imported(choice) => (choice.package == package).then(|| {
+                aliases
+                    .binary_search(&choice.alias.as_str())
+                    .ok()
+                    .map(|index| aliases[index])
+            })?,
             // A direct declaration and its checked caller determine the edge only
             // when the caller registered exactly one alias for this package.
-            Self::Direct if requester.is_some() => match aliases {
+            Self::Direct => requester.and_then(|_| match aliases {
                 [alias] => Some(*alias),
                 _ => None,
-            },
-            _ => None,
+            }),
+            Self::Unresolved => None,
         }
     }
 }

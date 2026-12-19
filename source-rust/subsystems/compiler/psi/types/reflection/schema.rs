@@ -1,3 +1,5 @@
+#![deny(clippy::wildcard_enum_match_arm)]
+
 // SemanticSchemaGraph stores a reflected type's complete schema as a flat node table
 // (`nodes`) rooted at a `Declaration` handle (`root`), tagged with the caller's
 // `SchemaQueryAuthority` and optional `source_revision`, and sealed with a non-zero
@@ -298,7 +300,13 @@ impl SemanticSchemaGraph {
                         fields.push((*payload, field));
                     }
                 }
-                _ => return Err("schema root member has another owner or kind".into()),
+                SchemaNode::Invalid
+                | SchemaNode::Declaration(_)
+                | SchemaNode::Field(_)
+                | SchemaNode::NominalReference(_)
+                | SchemaNode::ParameterReference(_) => {
+                    return Err("schema root member has another owner or kind".into());
+                }
             }
         }
         if !strictly_sorted && fields.len() > 1 {
@@ -318,9 +326,12 @@ impl SemanticSchemaGraph {
             .members
             .iter()
             .copied()
-            .filter_map(|handle| match self.node(handle) {
-                SchemaNode::Field(field) => Some((handle, field)),
-                _ => None,
+            .filter_map(|handle| {
+                if let SchemaNode::Field(field) = self.node(handle) {
+                    Some((handle, field))
+                } else {
+                    None
+                }
             })
     }
 
@@ -329,9 +340,12 @@ impl SemanticSchemaGraph {
             .members
             .iter()
             .copied()
-            .filter_map(|handle| match self.node(handle) {
-                SchemaNode::Case(case) => Some((handle, case)),
-                _ => None,
+            .filter_map(|handle| {
+                if let SchemaNode::Case(case) = self.node(handle) {
+                    Some((handle, case))
+                } else {
+                    None
+                }
             })
     }
 }

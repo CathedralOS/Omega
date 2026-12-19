@@ -1,3 +1,4 @@
+#![deny(clippy::wildcard_enum_match_arm)]
 // Descriptive vocabulary for access operations, field observation demands, boundary service
 // reach sets, and offered resource capabilities (`ResourceProfile` / `ResourceRegion`).
 //
@@ -10,7 +11,6 @@
 // Scope: these values are purely descriptive — they express what a policy requests and what a
 // resource offers, and cannot admit a placement or authorize live access. Placement validation
 // and admission live in `access/validated-placements`. This crate forbids `unsafe` code.
-
 #![forbid(unsafe_code)]
 
 mod access_operations;

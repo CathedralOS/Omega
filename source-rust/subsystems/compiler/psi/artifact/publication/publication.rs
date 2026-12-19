@@ -1,5 +1,6 @@
 //! Source declaration custody and entry receipts associated with a published Psi program.
 #![forbid(unsafe_code)]
+#![deny(clippy::wildcard_enum_match_arm)]
 
 // Mechanism:
 // This crate defines the publication-side metadata records that travel beside

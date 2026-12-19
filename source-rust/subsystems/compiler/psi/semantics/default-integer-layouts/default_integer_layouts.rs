@@ -1,3 +1,4 @@
+#![deny(clippy::wildcard_enum_match_arm)]
 // Computes the default byte size and alignment (`StorageGeometry`) for closed
 // fixed-width integers (1..=4096 bits) used by reflection and native call ABIs.
 //

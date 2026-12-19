@@ -1,3 +1,4 @@
+#![deny(clippy::wildcard_enum_match_arm)]
 // We record and check scalar application observations against an already-published
 // Psi artifact, an optional deployment target (`TerminalTargetContext` +
 // `AdmittedTargetLayouts`), and admitted provider selections. Each declared
@@ -17,7 +18,6 @@
 // Scope boundary: this crate validates and stores observations against a
 // published Psi artifact and admitted execution inputs. It does not execute
 // machines, choose provider bindings, or compute target layouts from scratch.
-
 #![forbid(unsafe_code)]
 mod abi_storage;
 pub use abi_storage::CallingAbiStorageDemand;

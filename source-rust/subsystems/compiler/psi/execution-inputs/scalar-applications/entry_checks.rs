@@ -481,7 +481,14 @@ impl EntryCheck {
                         value: IntegerValue::Unsigned(value),
                         ..
                     } => BigInt::from_u128(value),
-                    _ => return Err("scalar prerequisite operand is not an integer".into()),
+                    TerminalScalarValue::Boolean(_)
+                    | TerminalScalarValue::WideInteger { .. }
+                    | TerminalScalarValue::IeeeFloat(_)
+                    | TerminalScalarValue::UndeterminedNaN(_)
+                    | TerminalScalarValue::HostAddress { .. }
+                    | TerminalScalarValue::Callable { .. } => {
+                        return Err("scalar prerequisite operand is not an integer".into());
+                    }
                 });
             } else {
                 missing = true;

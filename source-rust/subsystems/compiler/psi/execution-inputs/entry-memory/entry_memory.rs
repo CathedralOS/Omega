@@ -1,3 +1,4 @@
+#![deny(clippy::wildcard_enum_match_arm)]
 // We admit receiver-supplied private entry RAM bytes against an artifact's exact
 // borrowed entry row and admitted target layout before either execution path
 // (interpreter or native) can consume the memory.
@@ -23,7 +24,6 @@
 //
 // Provenance: unit tests for record requirements, integer bounds/refinements,
 // mutable-field refusal, identity pairs, and bitset padding live in `tests.rs`.
-
 #![forbid(unsafe_code)]
 
 use semantic_vocabulary::{
@@ -346,7 +346,15 @@ fn initialize_record(
                 ScalarType::Integer(bounds.integer_type())
             }
             StructuralFieldType::RefinedScalar(refinement) => refinement.carrier(),
-            _ => return Err("private entry RAM requires an ordinary scalar field".into()),
+            StructuralFieldType::Atomic(_)
+            | StructuralFieldType::AtomicBoundedInteger(_)
+            | StructuralFieldType::IeeeFloat(_)
+            | StructuralFieldType::ByteSequence(_)
+            | StructuralFieldType::PredicateByteSequence { .. }
+            | StructuralFieldType::Structural(_)
+            | StructuralFieldType::Erased { .. } => {
+                return Err("private entry RAM requires an ordinary scalar field".into());
+            }
         };
         if !terminal_semantics::scalar_qualifications::field_qualifications(module, field.id)
             .is_empty()
@@ -397,15 +405,19 @@ fn initialize_record(
             format!("private entry RAM stored scalar is not closed: {reason:?}")
         })?;
         match logical {
-            ClosedScalarType::Boolean if bytes != [0] && bytes != [1] => {
-                return Err("private entry RAM boolean initialization is not canonical".into());
+            ClosedScalarType::Boolean => {
+                if bytes != [0] && bytes != [1] {
+                    return Err("private entry RAM boolean initialization is not canonical".into());
+                }
             }
-            ClosedScalarType::Integer(integer)
-                if integer.is_address() || integer.bits() % 8 != 0 =>
-            {
-                return Err("private entry RAM requires ordinary whole-byte integer fields".into());
+            ClosedScalarType::Integer(integer) => {
+                if integer.is_address() || integer.bits() % 8 != 0 {
+                    return Err(
+                        "private entry RAM requires ordinary whole-byte integer fields".into(),
+                    );
+                }
             }
-            _ => {}
+            ClosedScalarType::IeeeFloat(_) | ClosedScalarType::Callable(_) => {}
         }
         let value = match stored {
             ClosedScalarType::Boolean => ScalarTerm::Boolean(bytes == [1]),
@@ -435,7 +447,11 @@ fn initialize_record(
                     value: integer,
                 }
             }
-            _ => return Err("private entry RAM does not supply this storage codec".into()),
+            ClosedScalarType::Integer(_)
+            | ClosedScalarType::IeeeFloat(_)
+            | ClosedScalarType::Callable(_) => {
+                return Err("private entry RAM does not supply this storage codec".into());
+            }
         };
         if !terminal_semantics::scalar_field_accepts_literal(&field.field_type, &value) {
             return Err("private entry RAM initializer violates its declaration".into());

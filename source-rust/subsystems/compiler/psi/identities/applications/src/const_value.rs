@@ -92,7 +92,11 @@ impl FiniteScalarValue {
         match value {
             DecodedCanonicalConstValue::Integer { value, .. } => value.to_i128().map(Self::Integer),
             DecodedCanonicalConstValue::Boolean(value) => Some(Self::Boolean(*value)),
-            _ => None,
+            DecodedCanonicalConstValue::Float { .. }
+            | DecodedCanonicalConstValue::StaticCallable { .. }
+            | DecodedCanonicalConstValue::Array { .. }
+            | DecodedCanonicalConstValue::Record { .. }
+            | DecodedCanonicalConstValue::Variant { .. } => None,
         }
     }
 
@@ -232,7 +236,11 @@ impl CanonicalConstValue {
                 use crate::type_identity::{encoding::atom, vocabulary::IndexForm};
                 atom(IndexForm::Boolean, if value { "true" } else { "false" })
             }
-            _ => self.canonical_const_compound(),
+            DecodedCanonicalConstValue::Float { .. }
+            | DecodedCanonicalConstValue::StaticCallable { .. }
+            | DecodedCanonicalConstValue::Array { .. }
+            | DecodedCanonicalConstValue::Record { .. }
+            | DecodedCanonicalConstValue::Variant { .. } => self.canonical_const_compound(),
         })
     }
 
@@ -300,7 +308,11 @@ impl CanonicalConstValue {
                 IndexForm::Boolean,
                 if value { "true" } else { "false" },
             )),
-            _ => None,
+            DecodedCanonicalConstValue::Float { .. }
+            | DecodedCanonicalConstValue::StaticCallable { .. }
+            | DecodedCanonicalConstValue::Array { .. }
+            | DecodedCanonicalConstValue::Record { .. }
+            | DecodedCanonicalConstValue::Variant { .. } => None,
         }
     }
 

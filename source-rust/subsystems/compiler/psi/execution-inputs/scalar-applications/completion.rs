@@ -555,12 +555,16 @@ impl<'artifact> ScalarApplicationClosure<'artifact> {
             layout_target: observations.layout_target.clone(),
             address_model,
             carrier_layout: observations.carrier_layout(),
-            entry_membership: match conditions.scope() {
-                super::ScalarConditionScope::AbiStorage(_) => ScalarEntryMembership::None,
-                _ => conditions
+            entry_membership: if matches!(
+                conditions.scope(),
+                super::ScalarConditionScope::AbiStorage(_)
+            ) {
+                ScalarEntryMembership::None
+            } else {
+                conditions
                     .application_machines()
                     .map(|machines| ScalarEntryMembership::Selected(machines.to_vec()))
-                    .unwrap_or(ScalarEntryMembership::Source),
+                    .unwrap_or(ScalarEntryMembership::Source)
             },
         };
         let completed = CompletedScalarScope {

@@ -88,9 +88,10 @@ fn observed_meaning(
     source: &ScalarTerm,
     observe: &impl Fn(&ScalarTerm) -> Option<FloatMeaning>,
 ) -> Option<FloatMeaning> {
-    match source {
-        ScalarTerm::IeeeFloatLiteral(bits) => Some(meaning(*bits)),
-        _ => observe(source),
+    if let ScalarTerm::IeeeFloatLiteral(bits) = source {
+        Some(meaning(*bits))
+    } else {
+        observe(source)
     }
 }
 

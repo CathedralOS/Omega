@@ -359,22 +359,32 @@ pub fn requirement_application_commitment(
     let mut commitment = MachineApplicationCommitment::new(callable)?;
     for argument in arguments {
         match argument {
-            MachineOperandSelectionIdentity::Type(identity) if !identity.is_empty() => {
+            MachineOperandSelectionIdentity::Type(identity) => {
+                if identity.is_empty() {
+                    return Err(
+                        "applied requirement needs complete type, value, machine or conformance argument identity",
+                    );
+                }
                 commitment.type_argument(identity)?;
             }
-            MachineOperandSelectionIdentity::Const(identity) if !identity.is_empty() => {
+            MachineOperandSelectionIdentity::Const(identity) => {
+                if identity.is_empty() {
+                    return Err(
+                        "applied requirement needs complete type, value, machine or conformance argument identity",
+                    );
+                }
                 ("value", identity.as_str()).hash(&mut commitment);
             }
             MachineOperandSelectionIdentity::Machine(identity) => {
                 commitment.machine_argument(identity)?
             }
-            MachineOperandSelectionIdentity::Conformance(identity) if !identity.is_empty() => {
+            MachineOperandSelectionIdentity::Conformance(identity) => {
+                if identity.is_empty() {
+                    return Err(
+                        "applied requirement needs complete type, value, machine or conformance argument identity",
+                    );
+                }
                 ("conformance", identity.as_str()).hash(&mut commitment);
-            }
-            _ => {
-                return Err(
-                    "applied requirement needs complete type, value, machine or conformance argument identity",
-                );
             }
         }
     }

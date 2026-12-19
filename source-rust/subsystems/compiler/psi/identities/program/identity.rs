@@ -1,3 +1,4 @@
+#![deny(clippy::wildcard_enum_match_arm)]
 // We define the two program-level identity markers stamped onto every portable
 // Psi artifact: `VocabularyMarker` (a zero-sized witness whose numeric tag
 // must match `CURRENT` on decode) and `SemanticFingerprint` (a 32-byte digest

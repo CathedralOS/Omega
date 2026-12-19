@@ -1,3 +1,4 @@
+#![deny(clippy::wildcard_enum_match_arm)]
 // Proof-application reachability computes which machines, declarations, and
 // concrete invocation edges a scope actually uses once static callback binders,
 // provider realizations, affine cleanup targets, and dynamic realizations are

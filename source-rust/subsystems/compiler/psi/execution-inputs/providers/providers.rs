@@ -1,3 +1,4 @@
+#![deny(clippy::wildcard_enum_match_arm)]
 // We verify requested provider installations against one artifact's callable
 // catalog and retain the checked execution identity, receiving applications, and
 // region arguments needed by downstream consumers.
@@ -24,7 +25,6 @@
 // Scope boundary: this crate validates and seals provider selections against
 // published Terminal Psi metadata; it does not compile, link, or execute provider
 // bodies.
-
 #![forbid(unsafe_code)]
 
 #[path = "dependency_reach/dependency_reach.rs"]

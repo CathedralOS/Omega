@@ -67,13 +67,18 @@ fn record_into(bytes: &mut Vec<u8>, node: &SchemaNode) {
             );
             if let SchemaShape::Primitive(atom) = value.shape {
                 use symbols::BuiltinTypeAtom;
-                let (kind, width, signed) = match atom {
-                    BuiltinTypeAtom::Bool => (0, 0, false),
-                    BuiltinTypeAtom::Integer(carrier) => (1, carrier.width(), carrier.is_signed()),
-                    BuiltinTypeAtom::Address => (2, 0, false),
-                    BuiltinTypeAtom::F32 => (3, 0, false),
-                    BuiltinTypeAtom::F64 => (4, 0, false),
-                    _ => unreachable!("a primitive schema has a scalar atom"),
+                let (kind, width, signed) = if let BuiltinTypeAtom::Bool = atom {
+                    (0, 0, false)
+                } else if let BuiltinTypeAtom::Integer(carrier) = atom {
+                    (1, carrier.width(), carrier.is_signed())
+                } else if let BuiltinTypeAtom::Address = atom {
+                    (2, 0, false)
+                } else if let BuiltinTypeAtom::F32 = atom {
+                    (3, 0, false)
+                } else if let BuiltinTypeAtom::F64 = atom {
+                    (4, 0, false)
+                } else {
+                    unreachable!("a primitive schema has a scalar atom")
                 };
                 word(bytes, 1, kind);
                 word(bytes, 2, width);
