@@ -3,9 +3,12 @@
 // past a live-flag span.
 
 use register_model::RegisterUnitId;
-use selected_instructions::SelectedFunction;
+use selected_instructions::{SelectedFunction, VirtualRegisterId};
 
-use super::{RuntimeSpillError, StorageDefinition, StoragePosition, slot::BlockUsePositions};
+use super::{
+    RuntimeSpillError, SelfPassBackEdge, StorageDefinition, StoragePosition,
+    slot::BlockUsePositions,
+};
 
 /// Refuse a rewrite whose inserted code would overwrite a live unit:
 /// `reload_clobbers` are the units written by what goes before each use,
@@ -21,7 +24,9 @@ pub(crate) fn preserve_live_units(
     preserve_live_units_inner(
         function_index,
         function,
+        None,
         definitions,
+        &[],
         None,
         uses,
         reload_clobbers,
@@ -33,12 +38,17 @@ pub(crate) fn preserve_live_units(
 /// condition-flag span (such as a chain of `SelectI64` instructions fed by one
 /// `Compare`), defers the spill store to after the first later instruction in
 /// the same block where `store_clobbers` are no longer live, provided the
-/// spilled register is not read or redefined in the intervening instructions.
+/// spilled register is not read or redefined in the intervening instructions
+/// and the chosen anchor is neither removed by a self-pass elision nor owned
+/// by another spill definition.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn preserve_or_defer_live_units(
     function_index: usize,
     function: &SelectedFunction,
+    victim: VirtualRegisterId,
     definitions: &mut [StorageDefinition],
     definition_anchors: &mut [u32],
+    self_pass_edges: &[SelfPassBackEdge],
     uses: &[BlockUsePositions],
     reload_clobbers: &[RegisterUnitId],
     store_clobbers: &[RegisterUnitId],
@@ -48,7 +58,9 @@ pub(crate) fn preserve_or_defer_live_units(
     preserve_live_units_inner(
         function_index,
         function,
+        Some(victim),
         definitions,
+        self_pass_edges,
         Some(&mut deferred_updates),
         uses,
         reload_clobbers,
@@ -63,10 +75,13 @@ pub(crate) fn preserve_or_defer_live_units(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn preserve_live_units_inner(
     function_index: usize,
     function: &SelectedFunction,
+    victim: Option<VirtualRegisterId>,
     definitions: &[StorageDefinition],
+    self_pass_edges: &[SelfPassBackEdge],
     mut deferred_updates: Option<
         &mut Vec<(usize, selected_instructions::SelectedInstructionId, usize)>,
     >,
@@ -193,16 +208,43 @@ fn preserve_live_units_inner(
             {
                 let func_insts = &function.blocks[definition.block_index].instructions;
                 // Stop scanning as soon as any intervening instruction reads or
-                // redefines the spilled register: deferring past a use would
-                // leave the slot stale, and deferring past a redef would store
-                // the wrong value.
+                // redefines the stored register or spilled victim, or anchors
+                // another spill definition in this block: deferring past a use
+                // would leave the slot stale, and deferring past a redef or
+                // another store would overwrite the newer value. Never anchor a
+                // deferred store to an instruction removed by `self_pass_edges`.
                 for (k, inst) in func_insts.iter().enumerate().skip(def_idx + 1) {
-                    if inst
-                        .operands
-                        .iter()
-                        .any(|op| op.virtual_register == definition.register)
-                    {
+                    if inst.operands.iter().any(|op| {
+                        op.virtual_register == definition.register
+                            || victim.is_some_and(|victim_reg| op.virtual_register == victim_reg)
+                    }) {
                         break;
+                    }
+                    let anchors_other_definition =
+                        definitions
+                            .iter()
+                            .enumerate()
+                            .any(|(other_ordinal, other_def)| {
+                                other_ordinal != def_ordinal
+                                    && other_def.block_index == definition.block_index
+                                    && matches!(
+                                        other_def.position,
+                                        StoragePosition::AfterInstruction(anchor)
+                                            | StoragePosition::AfterUseDef {
+                                                instruction: anchor,
+                                                ..
+                                            } if anchor == inst.id
+                                    )
+                            });
+                    if anchors_other_definition {
+                        break;
+                    }
+                    let removed_by_self_pass = self_pass_edges.iter().any(|edge| {
+                        edge.block_index == definition.block_index
+                            && edge.removed_instructions.contains(&inst.id)
+                    });
+                    if removed_by_self_pass {
+                        continue;
                     }
                     if let Some(row) = block.instructions.get(k)
                         && row.instruction == inst.id
@@ -274,4 +316,213 @@ fn preserve_live_units_inner(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use register_model::{RegisterClassId, RegisterConstraintKey, RegisterOperandAccess};
+    use selected_instructions::{
+        SelectedBlock, SelectedBlockId, SelectedBlockOrigin, SelectedBlocks,
+        SelectedFunctionContracts, SelectedInstruction, SelectedInstructionId,
+        SelectedInstructionKind, SelectedInstructionProvenance, SelectedOperand,
+        SelectedTerminator, VirtualRegister, VirtualRegisterOrigin,
+    };
+    use semantic_vocabulary::{BlockId, EdgeId, IntegerSign, IntegerType, MachineId, ScalarType};
+    use std::sync::Arc;
+
+    #[test]
+    fn preserve_or_defer_live_units_skips_removed_self_pass_and_stops_at_victim_or_other_def() {
+        let flags = RegisterUnitId(96);
+        let i64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Signed, 64).unwrap());
+        let mk_reg = |id: u32| VirtualRegister {
+            id: VirtualRegisterId(id),
+            class: RegisterClassId(0),
+            scalar_type: i64_ty,
+            origin: VirtualRegisterOrigin::InstructionResult {
+                instruction: SelectedInstructionId(0),
+                source_value: semantic_vocabulary::ValueId::new(u64::from(id) + 1).unwrap(),
+            },
+            entry_fixed_view: None,
+            definition_site: None,
+        };
+        let op = |operand: u16, reg: u32, access: RegisterOperandAccess| SelectedOperand {
+            operand,
+            virtual_register: VirtualRegisterId(reg),
+            class: RegisterClassId(0),
+            access,
+            fixed_view: None,
+            tied_to: None,
+            early_clobber: false,
+        };
+        let mk_inst =
+            |id: u32,
+             operands: Vec<SelectedOperand>,
+             implicit_uses: Vec<RegisterUnitId>,
+             implicit_defs: Vec<RegisterUnitId>| SelectedInstruction {
+                id: SelectedInstructionId(id),
+                kind: SelectedInstructionKind::CopyI64,
+                constraint: RegisterConstraintKey::instruction(0),
+                operands,
+                implicit_uses,
+                implicit_defs,
+                clobbers: Vec::new(),
+                provenance: SelectedInstructionProvenance::default(),
+            };
+
+        // inst 0: produces live flags
+        // inst 1: defines arg r1 (spill store wants to run after inst 1, while flags are live)
+        // inst 2: consumes flags AND is removed by `self_pass_edges` -> must NOT be chosen as anchor
+        // inst 3: unrelated surviving instruction (flags are dead here) -> valid deferred anchor
+        let instructions = vec![
+            mk_inst(
+                0,
+                vec![op(0, 5, RegisterOperandAccess::Def)],
+                vec![],
+                vec![flags],
+            ),
+            mk_inst(
+                1,
+                vec![op(0, 1, RegisterOperandAccess::Def)],
+                vec![],
+                vec![],
+            ),
+            mk_inst(
+                2,
+                vec![
+                    op(0, 3, RegisterOperandAccess::Use),
+                    op(1, 4, RegisterOperandAccess::Def),
+                ],
+                vec![flags],
+                vec![],
+            ),
+            mk_inst(
+                3,
+                vec![
+                    op(0, 5, RegisterOperandAccess::Use),
+                    op(1, 6, RegisterOperandAccess::Def),
+                ],
+                vec![],
+                vec![],
+            ),
+        ];
+        let function = SelectedFunction {
+            contracts: Arc::new(SelectedFunctionContracts {
+                machine: MachineId::new(1).unwrap(),
+                attachment: None,
+                provenance: target_vocabulary::TerminalPsiProvenance::default(),
+                structural: None,
+                structural_block_parameters: Vec::new(),
+                local_storage_slots: Vec::new(),
+                outgoing_arguments: Vec::new(),
+                calls: Vec::new(),
+                normalized_foreign_calls: Vec::new(),
+                memory_accesses: Vec::new(),
+                boundary_settlements: Vec::new(),
+                virtual_registers: (0..7).map(mk_reg).collect(),
+            }),
+            entry_block: SelectedBlockId(0),
+            blocks: SelectedBlocks::from(vec![SelectedBlock {
+                id: SelectedBlockId(0),
+                origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                instructions,
+                terminator: SelectedTerminator::Return {
+                    instruction: SelectedInstruction {
+                        id: SelectedInstructionId(10),
+                        kind: SelectedInstructionKind::ReturnUnit,
+                        constraint: RegisterConstraintKey::instruction(0),
+                        operands: Vec::new(),
+                        implicit_uses: Vec::new(),
+                        implicit_defs: Vec::new(),
+                        clobbers: Vec::new(),
+                        provenance: SelectedInstructionProvenance::default(),
+                    },
+                    psi_return_edge: EdgeId::new(1).unwrap(),
+                },
+            }]),
+        };
+
+        // 1. With inst 2 removed by `self_pass_edges`, deferral must skip inst 2 and land on inst 3.
+        let mut defs = vec![StorageDefinition {
+            block_index: 0,
+            position: StoragePosition::AfterInstruction(SelectedInstructionId(1)),
+            register: VirtualRegisterId(1),
+        }];
+        let mut anchors =
+            vec![super::super::derivation::encode_definition_anchor(Some(1)).unwrap()];
+        let self_pass = vec![SelfPassBackEdge {
+            block_index: 0,
+            removed_instructions: vec![SelectedInstructionId(2)],
+        }];
+        let uses = vec![BlockUsePositions::default()];
+        preserve_or_defer_live_units(
+            0,
+            &function,
+            VirtualRegisterId(0),
+            &mut defs,
+            &mut anchors,
+            &self_pass,
+            &uses,
+            &[],
+            &[flags],
+        )
+        .expect("should defer past removed inst 2 to surviving inst 3");
+        assert_eq!(
+            defs[0].position,
+            StoragePosition::AfterInstruction(SelectedInstructionId(3))
+        );
+
+        // 2. If inst 2 anchors another spill definition, deferral must stop and reject.
+        let mut two_defs = vec![
+            StorageDefinition {
+                block_index: 0,
+                position: StoragePosition::AfterInstruction(SelectedInstructionId(1)),
+                register: VirtualRegisterId(1),
+            },
+            StorageDefinition {
+                block_index: 0,
+                position: StoragePosition::AfterInstruction(SelectedInstructionId(2)),
+                register: VirtualRegisterId(4),
+            },
+        ];
+        let mut two_anchors = vec![
+            super::super::derivation::encode_definition_anchor(Some(1)).unwrap(),
+            super::super::derivation::encode_definition_anchor(Some(2)).unwrap(),
+        ];
+        let err = preserve_or_defer_live_units(
+            0,
+            &function,
+            VirtualRegisterId(0),
+            &mut two_defs,
+            &mut two_anchors,
+            &[],
+            &uses,
+            &[],
+            &[flags],
+        )
+        .expect_err("must not defer one spill store across another spill definition anchor");
+        assert_eq!(err, RuntimeSpillError::UnsupportedUse);
+
+        // 3. If inst 2 touches the distinct `victim` register (r3), deferral must stop and reject.
+        let mut victim_defs = vec![StorageDefinition {
+            block_index: 0,
+            position: StoragePosition::AfterInstruction(SelectedInstructionId(1)),
+            register: VirtualRegisterId(1),
+        }];
+        let mut victim_anchors =
+            vec![super::super::derivation::encode_definition_anchor(Some(1)).unwrap()];
+        let err = preserve_or_defer_live_units(
+            0,
+            &function,
+            VirtualRegisterId(3),
+            &mut victim_defs,
+            &mut victim_anchors,
+            &[],
+            &uses,
+            &[],
+            &[flags],
+        )
+        .expect_err("must not defer a parameter store across a victim reference");
+        assert_eq!(err, RuntimeSpillError::UnsupportedUse);
+    }
 }

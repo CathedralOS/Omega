@@ -1182,21 +1182,23 @@ pub(crate) fn apply_runtime_spill(
                                 if block_removed.contains(&original_id)
                                     || block_elided.contains(&original_id)
                                 {
-                                    if block_elided.contains(&original_id)
-                                        && !block_after_defs.is_empty()
-                                    {
+                                    let is_elided = block_elided.contains(&original_id);
+                                    if !block_after_defs.is_empty() {
                                         for &(anchor, definition_index) in &block_after_defs {
                                             if anchor != original_id {
                                                 continue;
                                             }
-                                            let store_slot =
-                                                admitted.assignment.store_slot(definition_index);
-                                            if store_slot != private_slot
-                                                && admitted
+                                            if !is_elided
+                                                || !admitted
                                                     .assignment
                                                     .elided_stores
                                                     .contains(&definition_index)
                                             {
+                                                return Err(RuntimeSpillError::SourceMismatch);
+                                            }
+                                            let store_slot =
+                                                admitted.assignment.store_slot(definition_index);
+                                            if store_slot != private_slot {
                                                 if let Some(last) = instructions.last() {
                                                     reused_boundaries
                                                         .entry_mut(store_slot)
