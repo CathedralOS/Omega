@@ -1,19 +1,20 @@
 # System services
 
-Start with the public service named by the import. For example,
-`use {system}/arguments.omg;` names [the command-line service](arguments.omg).
-The [package plan](build.omg) selects providers for each target. Its
-[bindings](bindings/README.md) are grouped by platform, then by service.
-For example, [Windows filesystem imports](bindings/windows/filesystem.omg)
-and [Linux filesystem calls](bindings/linux/filesystem.omg) both support
-the same [filesystem service](filesystem.omg).
+Import the service you need, for example `use {system}/filesystem/filesystem.omg;`.
+The [package plan](build.omg) connects each service to the selected target.
+Use the platform directory directly when you need a native API.
 
-| What are you tracing? | Shared interface | Next step |
+| Service | Public interface | Native implementation |
 | --- | --- | --- |
-| Passing values at program entry | [Calling policy](calling.omg) and [entry shapes](entry_shapes.omg) | [Target-specific entry points](targets), such as [Linux x86-64](targets/linux_x86_64/entry.omg) |
-| Reading files or directories | [Filesystem](filesystem.omg) and [path rules](filesystem_host.omg) | [Platform families](families) and [Windows filesystem calls](families/windows/filesystem/raw/README.md) |
-| Listing local processes | [Process IDs, UTF-8 names and visible window owners](process_list.omg) | [Windows provider](families/windows/process_list.omg), [Tool Help](families/windows/tool_help.omg) and [User32](families/windows/window_management.omg) |
-| Interacting with a process | [Console](console.omg), [standard error](stderr.omg), [launch](program_launch.omg) and [exit](process_exit.omg) | [Platform bindings](bindings/README.md) |
-| Scheduling work | [Worker pool](worker_pool.omg), [strip pool](strip_pool.omg) and [thread](thread.omg) | [Wait and wake](wait_wake.omg) and [CPU topology](cpu_topology.omg) |
+| Files and directories | [Filesystem](filesystem/filesystem.omg) and [paths](filesystem/filesystem_host.omg) | [POSIX adapter](filesystem/platforms/posix/filesystem_adapter.omg), [Windows operations](filesystem/platforms/windows/raw/README.md) |
+| Network | [Streams and datagrams](network/network.omg) | [Linux bindings](network/platforms/linux/bindings.omg), [Winsock bindings](network/platforms/windows/bindings.omg) |
+| Processes | [Launch](program_launch/program_launch.omg), [exit](process_exit/process_exit.omg), [enumeration](process_list/process_list.omg) | [Windows snapshots](process_list/platforms/windows/tool_help.omg) |
+| Console | [Standard streams](console/console.omg) and [standard error](console/stderr.omg) | [Darwin bindings](console/platforms/darwin/bindings.omg) |
+| Scheduling | [Threads](thread/thread.omg), [workers](worker_pool/worker_pool.omg), [strips](strip_pool/strip_pool.omg) | [Wait and wake](wait_wake/platforms), [CPU topology](cpu_topology/platforms) |
+| Windows and events | Platform APIs | [Win32](window/platforms/windows/gui.omg), [AppKit](window/platforms/darwin/gui.omg) |
+
+Within a service, `platforms/<os>/` holds native declarations, adapters and
+Build bindings. Shared Unix code lives under `platforms/posix/`. Follow the
+imports for CPU-specific files, such as the [Linux x86-64 entry](entry/platforms/linux/x86_64/entry.omg).
 
 [Source libraries](../README.md)
