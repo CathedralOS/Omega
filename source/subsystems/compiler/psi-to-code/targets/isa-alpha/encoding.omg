@@ -123,6 +123,9 @@ public machine encode_package(
         _ -> {
             t.base_address = base_address;
             t.length = base_address;
+            t.r2_is_eight = true;
+            t.const_tracking = true;
+            |tape|::reset_const_cache(@mutable t);
             t.functions_sorted = match program.function_count > 1u64 {
                 true -> functions_are_sorted(program, 1u64, program.function_count),
                 false -> true
@@ -135,6 +138,7 @@ public machine encode_package(
                     let length: u64 = end_address - base_address;
                     t.length = base_address;
                     t.writing = true;
+                    |tape|::reset_const_cache(@mutable t);
                     patch_cursor.count = 0u64;
                     transition functions(@mutable t, out, program, imports, false, @mutable no_patches[..], @mutable patch_cursor, 0u64) && t.length == end_address {
                         false -> PackageOutcome::Unsupported,
@@ -169,6 +173,9 @@ public machine encode_package_relocatable(
         _ -> {
             t.base_address = base_address;
             t.length = base_address;
+            t.r2_is_eight = true;
+            t.const_tracking = true;
+            |tape|::reset_const_cache(@mutable t);
             t.functions_sorted = match program.function_count > 1u64 {
                 true -> functions_are_sorted(program, 1u64, program.function_count),
                 false -> true
@@ -183,6 +190,7 @@ public machine encode_package_relocatable(
                     let expected_patches: u64 = patch_cursor.count;
                     t.length = base_address;
                     t.writing = true;
+                    |tape|::reset_const_cache(@mutable t);
                     patch_cursor.count = 0u64;
                     transition functions(@mutable t, out, program, imports, true, pending_patches, @mutable patch_cursor, 0u64) && t.length == end_address
                             && patch_cursor.count == expected_patches {
@@ -824,24 +832,29 @@ machine finish(
         |selected|::SEL_TERM_COND_BRANCH -> {
             let taken_idx: u64 = block_index(program, func, blocks_sorted, term.taken_target_block);
             let fall_idx: u64 = block_index(program, func, blocks_sorted, term.fallthrough_target_block);
+            let direct_cond: bool = term.condition_spill_slot == 0u16 && term.condition_preg >= 16u8 && term.condition_preg < 32u8;
+            let cond_reg: u8 = match direct_cond {
+                true -> term.condition_preg,
+                false -> 5u8
+            };
             transition {
                 taken_idx >= t.labels.length || fall_idx >= t.labels.length -> false,
-                !|frame|::read_home(t, out, func, term.condition_preg, term.condition_spill_slot, 5u8) -> false,
+                !direct_cond && !|frame|::read_home(t, out, func, term.condition_preg, term.condition_spill_slot, 5u8) -> false,
                 taken_idx == next_block_index -> {
                     |tape|::byte(t, out, |tape|::JZ);
-                    |tape|::byte(t, out, 5u8);
+                    |tape|::byte(t, out, cond_reg);
                     |tape|::word(t, out, t.labels[fall_idx]);
                     true
                 },
                 fall_idx == next_block_index -> {
                     |tape|::byte(t, out, |tape|::JNZ);
-                    |tape|::byte(t, out, 5u8);
+                    |tape|::byte(t, out, cond_reg);
                     |tape|::word(t, out, t.labels[taken_idx]);
                     true
                 },
                 _ -> {
                     |tape|::byte(t, out, |tape|::JZ);
-                    |tape|::byte(t, out, 5u8);
+                    |tape|::byte(t, out, cond_reg);
                     |tape|::word(t, out, t.labels[fall_idx]);
                     |tape|::byte(t, out, |tape|::JMP);
                     |tape|::word(t, out, t.labels[taken_idx]);
@@ -1071,7 +1084,15 @@ machine instructions(
             let op: |bound|::BoundInstructionEntry = program.instructions[index];
             transition {
                 op.opcode == |selected|::SEL_OP_CALL_EXTERNAL -> {
-                    transition emit_external_service(t, out, program, func, @op) {
+                    let saved_tracking: bool = t.const_tracking;
+                    t.const_tracking = false;
+                    let ok: bool = emit_external_service(t, out, program, func, @op);
+                    t.const_tracking = saved_tracking;
+                    match saved_tracking {
+                        true -> |tape|::reset_const_cache(t),
+                        false -> {}
+                    };
+                    transition ok {
                         true ->
                             instructions(
                                 t,
@@ -1169,6 +1190,10 @@ machine instructions(
                                     |tape|::byte(t, out, |tape|::CALL);
                                     let patch_offset: u64 = t.length;
                                     |tape|::word(t, out, address);
+                                    match t.const_tracking {
+                                        true -> |tape|::reset_const_cache(t),
+                                        false -> {}
+                                    };
                                     let patch_ok: bool = match deferred {
                                         false -> true,
                                         true ->
@@ -1246,6 +1271,10 @@ machine
         index >= program.blocks.length || index >= t.labels.length -> false,
         _ -> {
             t.labels[index] = t.length;
+            match t.const_tracking {
+                true -> |tape|::reset_const_cache(t),
+                false -> {}
+            };
             let block: |bound|::BoundBlockEntry = program.blocks[index];
             let next_block_index: u64 = match remaining > 1u64 {
                 true -> index + 1u64,
@@ -1292,6 +1321,10 @@ machine functions(
         _ -> {
             let func: |bound|::BoundFunctionEntry = program.functions[index];
             t.functions[index] = t.length;
+            match t.const_tracking {
+                true -> |tape|::reset_const_cache(t),
+                false -> {}
+            };
             transition {
                 func.blocks_start >= program.block_count || func.blocks_start >= program.blocks.length || func.blocks_len == 0 || func.blocks_len > program.block_count - func.blocks_start ->
                     false,
@@ -1327,8 +1360,15 @@ machine generate(
             let address: u64 = t.functions[entry];
             mutable no_patches: [AlphaCallPatch; 0];
             mutable patch_cursor: PatchCursor;
+            t.const_tracking = false;
+            t.r2_is_eight = false;
             emit_entry_stub(t, out, address);
-            functions(t, out, program, imports, false, @mutable no_patches[..], @mutable patch_cursor, 0)
+            t.r2_is_eight = true;
+            t.const_tracking = true;
+            |tape|::reset_const_cache(t);
+            let ok: bool = functions(t, out, program, imports, false, @mutable no_patches[..], @mutable patch_cursor, 0);
+            t.const_tracking = false;
+            ok
         }
     }
 }
@@ -1398,6 +1438,10 @@ public machine emit_indirect_call_site(
     };
     |tape|::byte(t, out, |tape|::CALL);
     |tape|::word(t, out, stub_address);
+    match t.const_tracking {
+        true -> |tape|::reset_const_cache(t),
+        false -> {}
+    };
     match outgoing_bytes != 0u32 {
         true -> {
             |tape|::immediate(t, out, INDIRECT_DISPATCH_SCRATCH_REG, outgoing_bytes as u64);
