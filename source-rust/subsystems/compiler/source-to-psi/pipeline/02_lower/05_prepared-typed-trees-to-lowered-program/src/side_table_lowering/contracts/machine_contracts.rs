@@ -806,28 +806,32 @@ pub(super) fn write_clause_text_from_syntax(
             out.push_text(&syntax.expressions.expression(handle).display_name(syntax));
         }
         ExpressionNode::Binary(binary) => {
-            write_clause_text_from_syntax(
-                syntax,
-                formal_names,
-                const_bindings,
-                evidence_bindings,
-                is_ensures,
-                binary.left,
-                out,
-            );
+            let operand = |handle, out: &mut crate::ClauseText| {
+                use syntax_trees::expression::BinaryOperator;
+                let grouped = matches!(syntax.expressions.expression(handle), ExpressionNode::Binary(inner)
+                    if matches!(inner.operator, BinaryOperator::ShiftLeft | BinaryOperator::ShiftRight));
+                if grouped {
+                    out.push_text("(");
+                }
+                write_clause_text_from_syntax(
+                    syntax,
+                    formal_names,
+                    const_bindings,
+                    evidence_bindings,
+                    is_ensures,
+                    handle,
+                    out,
+                );
+                if grouped {
+                    out.push_text(")");
+                }
+            };
+            operand(binary.left, out);
             out.push_text(" ");
             out.push_text(binary.operator.display_name());
             out.push_text(binary.policy.operator_suffix());
             out.push_text(" ");
-            write_clause_text_from_syntax(
-                syntax,
-                formal_names,
-                const_bindings,
-                evidence_bindings,
-                is_ensures,
-                binary.right,
-                out,
-            );
+            operand(binary.right, out);
         }
         ExpressionNode::Unary(unary) => {
             out.push_text(unary.operator.display_name());

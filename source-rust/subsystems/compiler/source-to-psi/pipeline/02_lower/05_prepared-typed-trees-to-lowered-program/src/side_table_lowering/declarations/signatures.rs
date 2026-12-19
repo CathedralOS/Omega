@@ -135,6 +135,17 @@ pub(super) fn plan_machine_states(
                 }
             }
         }
+        // The sealed overload establishes carrier eligibility. Prove the
+        // count and representability at the use of the exact primitive.
+        if let Some(spec) = spec_id
+            && context.explicit_entry_spec != Some(spec)
+            && let Some(operation) = exact_core_shift(context, machine_decl, &signature)
+            && let &[value, count] = signature.parameters.as_slice()
+        {
+            context.exact_shifts.push((spec, operation, [value, count]));
+            record_erased_private(context);
+            return Ok(());
+        }
         let pushed_id = signatures.push(signature);
         debug_assert_eq!(pushed_id, machine_id);
 
@@ -168,6 +179,44 @@ pub(super) fn plan_machine_states(
         context.machine_plans.push(plan);
     }
     Ok(())
+}
+
+fn exact_core_shift(
+    context: &SideTableContext<'_>,
+    declaration: &Machine,
+    signature: &Signature,
+) -> Option<crate::body::Strict> {
+    use language_core::{OperatorSpelling, bundled_files::BundledFile};
+    use semantic_vocabulary::{ClosedIntegerType, Proposition, ScalarType};
+    let spelling = declaration.spelling?;
+    let &[value, count] = signature.parameters.as_slice() else {
+        return None;
+    };
+    if context
+        .sources?
+        .bundled_core_file(declaration.name.source_span().source_id)
+        != Some(BundledFile::CoreNumericPolicy)
+        || value.qualification() != crate::body::Qualification::NONE
+        || signature.result != Some(value)
+        || !signature
+            .requires
+            .iter()
+            .all(|clause| matches!(clause, Proposition::Truth))
+        || !signature.ensures.is_empty()
+    {
+        return None;
+    }
+    for operand in [value, count] {
+        let ScalarType::Integer(carrier) = operand.scalar()? else {
+            return None;
+        };
+        ClosedIntegerType::try_from(carrier).ok()?;
+    }
+    match spelling {
+        OperatorSpelling::ShiftLeft => Some(crate::body::Strict::ShiftLeft),
+        OperatorSpelling::ShiftRight => Some(crate::body::Strict::ShiftRight),
+        _ => None,
+    }
 }
 
 pub(super) fn lower_signature_result(

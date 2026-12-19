@@ -2363,8 +2363,21 @@ impl<'input> SideTableTyper<'input> {
         if let Some(slot) = item_slot {
             let _ = self.typed.bind_item_type(slot, machine_type);
         }
-        if let Some(spelling) = machine.spelling {
-            self.operator_machines.push((spelling, machine_type));
+        if let Some(spelling) = machine.spelling
+            && let Some(&entry) = self.ast.items.state_handles(machine.states).first()
+            && let &[left, right] = self
+                .ast
+                .items
+                .state_parameters(self.ast.items.state(entry).parameters)
+        {
+            let domains = [left, right].map(|parameter| {
+                self.binding_domain(self.ast.items.state_parameter(parameter).type_reference)
+            });
+            self.operator_machines.push(OperatorMachine {
+                spelling,
+                machine_type,
+                domains,
+            });
         }
         if let Some(owner_symbol) = attached_owner {
             let Some(&entry) = self.ast.items.state_handles(machine.states).first() else {

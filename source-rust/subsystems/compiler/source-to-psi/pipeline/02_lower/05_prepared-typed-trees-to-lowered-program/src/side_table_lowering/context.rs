@@ -899,6 +899,8 @@ pub(crate) struct SideTableContext<'a> {
     active_some_witnesses: Vec<(usize, StructuralTypeId)>,
     /// Persistent existential `some T` witness records keyed by `(owner_symbol, param_index)`.
     some_witnesses_by_owner: Vec<(u32, usize, StructuralTypeId)>,
+    /// Closed core shifts whose exact obligations are checked at the caller.
+    pub(super) exact_shifts: Vec<(SpecId, crate::body::Strict, [crate::body::ValueType; 2])>,
     /// Specialized generic `boundary trait` call-site bindings `(caller_scope, call_expr_slot, boundary_id)`.
     pub(super) collection_contracts:
         Vec<(BoundaryCallSiteScope, u32, crate::body::CollectionContract)>,
@@ -1022,6 +1024,7 @@ impl<'a> SideTableContext<'a> {
             builtin_signed_width_symbols: Vec::new(),
             active_some_witnesses: Vec::new(),
             some_witnesses_by_owner: Vec::new(),
+            exact_shifts: Vec::new(),
             collection_contracts: Vec::new(),
             call_site_to_boundary: Vec::new(),
             activation_applications: Vec::new(),

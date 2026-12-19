@@ -559,6 +559,31 @@ impl<'a> SideTableContext<'a> {
         spec_type_args: &[u32],
         cache_type_id: Option<TypeId>,
     ) -> Checked<StructuralTypeId> {
+        // A layout policy can arrive as a static symbol or as the corresponding
+        // type-pool declaration. Use one nominal key for the same closed policy.
+        let normalized;
+        let type_args = if let &[value, policy] = type_args
+            && self
+                .resolved
+                .layout_storage_symbols
+                .iter()
+                .any(|symbol| symbol.raw() == owner_symbol)
+            && let Some(row) = TypeId::new(policy).and_then(|ty| self.typed.type_pool.row(ty))
+            && matches!(
+                row.kind,
+                TypeKind::Data | TypeKind::GenericParam | TypeKind::GenericInstance
+            )
+            && (row.kind != TypeKind::GenericInstance || row.data_third == 0)
+            && let Some(item) = self.item_for_symbol(row.data_first)
+            && let Item::Conformance(declaration) = self.syntax.items.item(item)
+            && declaration.type_parameters.is_empty()
+            && let Some(symbol) = prepared_source::side_table::encode_spec_symbol(row.data_first)
+        {
+            normalized = [value, symbol];
+            &normalized[..]
+        } else {
+            type_args
+        };
         let (mut canonical_args, _) = self.canonicalize_generic_args(type_args, spec_type_args);
         // Value indices travel as erased witnesses. The names of the caller and
         // callee slots that carry them do not distinguish the storage layout.

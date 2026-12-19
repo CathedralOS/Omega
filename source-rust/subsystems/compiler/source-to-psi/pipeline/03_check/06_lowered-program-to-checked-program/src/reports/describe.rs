@@ -136,11 +136,19 @@ pub(crate) fn unproved(
                         .unwrap_or("?")
                         .to_owned()
                 });
-                Some((over_actuals, callee_names.authored(clause)))
+                // A single authored conjunction may own several canonical obligations.
+                let split = clause.source.is_some()
+                    && callee_names
+                        .requires
+                        .iter()
+                        .filter(|other| other.source == clause.source)
+                        .nth(1)
+                        .is_some();
+                Some((over_actuals, callee_names.authored(clause), split))
             });
             match (names, callee_names, text) {
                 // Show both the substituted check and the authored requirement.
-                (Some(names), Some(callee_names), Some((text, _)))
+                (Some(names), Some(callee_names), Some((text, _, _)))
                     if matches!(
                         site,
                         SourceOrigin::Unpositioned(
@@ -153,7 +161,14 @@ pub(crate) fn unproved(
                         names.machine, callee_names.machine
                     )
                 }
-                (Some(names), Some(callee_names), Some((text, fact))) => format!(
+                (Some(names), Some(callee_names), Some((text, fact, true))) => format!(
+                    "cannot prove requires clause `{fact}` for call {} from {}: {text} (obligation {}) in state `{}`",
+                    callee_names.machine,
+                    names.machine,
+                    u64::from(clause) + 1,
+                    names.state
+                ),
+                (Some(names), Some(callee_names), Some((text, fact, false))) => format!(
                     "cannot prove requires contract for call {} from {}: {text} (needs fact \
                      `{fact}` here; establish it before the call via a prior contract \
                      guarantee, domain membership, or guard) in state `{}`",

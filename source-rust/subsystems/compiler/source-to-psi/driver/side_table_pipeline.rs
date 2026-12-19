@@ -65,6 +65,38 @@ use crate::driver::side_table_core_store::{bundled_core_snapshot, default_bundle
 #[cfg(test)]
 mod tests;
 
+/// Namespace the enclosing machine using its admitted package directory.
+#[cold]
+pub(crate) fn resolution_diagnostics(
+    resolved_program: &symbol_resolved_trees::side_table::ResolvedSyntaxProgram,
+    sources: Option<&crate::source_inputs::SourceMap>,
+) -> Vec<Diagnostic> {
+    let mut diagnostics = resolved_program.resolution_diagnostics();
+    if let Some(sources) = sources {
+        for (diagnostic, refusal) in diagnostics
+            .iter_mut()
+            .zip(resolved_program.side_table.refusals())
+        {
+            use symbol_resolved_trees::side_table::TypeLookup;
+            if let Some(TypeLookup::ValueLookup(Some(owner)) | TypeLookup::Call(Some(owner))) =
+                refusal.type_lookup
+                && let syntax_trees::item::Item::Machine(machine) =
+                    resolved_program.ast.root_item(owner)
+                && let Some(file) = sources.get(machine.name.source_span().source_id)
+                && let Ok(namespace) = file.directory_namespace()
+                && !namespace.is_empty()
+            {
+                diagnostic.message.push_str(&format!(
+                    " ({}::{})",
+                    namespace.join("::"),
+                    machine.name.as_str(&resolved_program.ast)
+                ));
+            }
+        }
+    }
+    diagnostics
+}
+
 /// Stage 05 reports source violations in the language of the authored rule.
 /// Only compiler failures need the lowering reason and internal site.
 #[cold]
@@ -878,7 +910,10 @@ fn lower_syntax_to_psi_via_side_tables_inner(
         stage_stats.record_resolved_side_table(&resolved_program.side_table);
     }
     if !resolved_program.is_ok() {
-        return Err(resolved_program.resolution_diagnostics());
+        return Err(resolution_diagnostics(
+            &resolved_program,
+            sources_for_usage.as_deref(),
+        ));
     }
 
     // Stage 03: ResolvedSyntaxProgram -> TypedSyntaxProgram (zero-copy move).

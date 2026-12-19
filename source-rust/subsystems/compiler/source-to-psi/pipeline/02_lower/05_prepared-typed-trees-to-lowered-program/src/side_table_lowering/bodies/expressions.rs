@@ -1307,6 +1307,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         );
                         let operand_policy = if strict_op.is_comparison() {
                             None
+                        } else if matches!(strict_op, Strict::ShiftLeft | Strict::ShiftRight) {
+                            // A qualified count supplies only its stored integer.
+                            left.result.and_then(|value| value.qualification().policy)
                         } else {
                             left.result
                                 .and_then(|ty| match ty {

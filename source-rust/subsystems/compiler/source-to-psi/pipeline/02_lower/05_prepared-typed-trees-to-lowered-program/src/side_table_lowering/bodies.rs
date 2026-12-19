@@ -14,9 +14,9 @@
 
 mod active_visitation;
 mod calls;
-mod collections;
 mod casts;
 mod coercion;
+mod collections;
 mod coverage;
 mod domain_indices;
 mod expressions;
