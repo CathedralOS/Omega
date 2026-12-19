@@ -884,6 +884,16 @@ fn admit_inner<'source>(
     if !defined || uses == 0 {
         return Err(RuntimeRematerializationError::UnsupportedValue);
     }
+    // Non-constant rematerialization clones `defined_instruction.provenance`
+    // onto each regenerated copy when `initializer.is_none()`; refuse if that
+    // would duplicate `WorkSettlement` entries across multiple uses.
+    if !is_pure_constant
+        && initializer.is_none()
+        && uses > 1
+        && !defined_instruction.provenance.work.is_empty()
+    {
+        return Err(RuntimeRematerializationError::UnsupportedValue);
+    }
     // For 1-input rematerializations (`ReadOnlyPackedLoad`), require that
     // rematerializing strictly shortens `register`'s live range: if `register`
     // has only a single use immediately after its definition (e.g. a freshly
@@ -1137,6 +1147,12 @@ fn is_provably_readonly_single_def_base(
     // return its defining `(block_index, &SelectedInstruction)` if instruction-defined.
     let single_def_info =
         |reg: VirtualRegisterId| -> Option<Option<(usize, &SelectedInstruction)>> {
+            if matches!(
+                function.virtual_register(reg).map(|v| v.origin),
+                Some(VirtualRegisterOrigin::BlockParameter { .. })
+            ) {
+                return None;
+            }
             let mut found: Option<(usize, &SelectedInstruction)> = None;
             for (b_idx, block) in function.blocks.iter().enumerate() {
                 if !function.blocks.block_references_register(b_idx, reg) {
@@ -1170,6 +1186,18 @@ fn is_provably_readonly_single_def_base(
                         ) {
                             return None;
                         }
+                    }
+                    if let Some(case) = &succ.structural_case
+                        && case.payloads.iter().any(|payload| {
+                            matches!(
+                                payload.transport,
+                                SelectedCasePayloadTransport::Registers { parameter, .. }
+                                    | SelectedCasePayloadTransport::Unmaterialized { parameter }
+                                    if parameter == reg
+                            )
+                        })
+                    {
+                        return None;
                     }
                 }
             }
@@ -1207,15 +1235,39 @@ fn is_provably_readonly_single_def_base(
         let Some(vreg) = function.virtual_register(cur) else {
             return false;
         };
-        if let VirtualRegisterOrigin::StructuralParameter { place, .. }
-        | VirtualRegisterOrigin::AbiTransport {
-            place,
-            byte_offset: 0,
-            ..
-        } = vreg.origin
-            && is_shared_borrow_place(place)
-        {
-            return true;
+        match vreg.origin {
+            VirtualRegisterOrigin::StructuralParameter { place, .. }
+                if is_shared_borrow_place(place) =>
+            {
+                return true;
+            }
+            // Only accept `AbiTransport { place, byte_offset: 0 }` as a
+            // read-only base when it directly addresses the frame slot of
+            // `place` (`FrameAddress`), never when it loads a pointer value
+            // *from* `place` that may point to mutable memory.
+            VirtualRegisterOrigin::AbiTransport {
+                place,
+                byte_offset: 0,
+                ..
+            } if is_shared_borrow_place(place)
+                && matches!(
+                    cur_def,
+                    Some((_, inst))
+                        if matches!(inst.kind, SelectedInstructionKind::FrameAddress { .. })
+                ) =>
+            {
+                return true;
+            }
+            VirtualRegisterOrigin::ActivationOwner
+            | VirtualRegisterOrigin::EntryParameter { .. }
+            | VirtualRegisterOrigin::BlockParameter { .. }
+            | VirtualRegisterOrigin::InstructionResult { .. }
+            | VirtualRegisterOrigin::InstructionScratch { .. }
+            | VirtualRegisterOrigin::StructuralObservation { .. }
+            | VirtualRegisterOrigin::ScalarAbiAddress { .. }
+            | VirtualRegisterOrigin::SpillAddress { .. }
+            | VirtualRegisterOrigin::StructuralParameter { .. }
+            | VirtualRegisterOrigin::AbiTransport { .. } => {}
         }
         let Some((_, inst)) = cur_def else {
             return false;

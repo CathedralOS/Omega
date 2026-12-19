@@ -9432,3 +9432,213 @@ fn multi_def_instruction_result_with_pre_origin_use_admits_spill_and_refuses_und
         "single-def InstructionResult with use-before-def must still fail closed"
     );
 }
+
+#[test]
+fn read_only_packed_load_refuses_loaded_abi_transport_pointer_and_duplicate_work() {
+    let env = baseline_target_register_environment(NativeTarget::linux_x64()).unwrap();
+    let keys = env.selected_keys();
+    let load256_key = keys.packed_load_256.unwrap();
+    let load64_key = keys.load64.unwrap();
+    let add_key = keys
+        .for_semantic(selected_instructions::MachineSemanticKind::PackedAddI16x16Reg)
+        .unwrap();
+    let gpr_class = env.constraint(keys.materialize_i64).unwrap().operands[0].class;
+    let vec256_class = env.constraint(load256_key).unwrap().operands[1].class;
+    let vec256_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 256).unwrap());
+    let shared_place = PlaceId::new(1).unwrap();
+    let struct_ty = semantic_vocabulary::StructuralTypeId::new(1).unwrap();
+
+    let attach_shared_borrow = |selected: &mut SelectedProgram| {
+        let plan = std::sync::Arc::make_mut(&mut selected.plan);
+        let contracts = std::sync::Arc::make_mut(&mut plan.functions[0].contracts);
+        contracts.structural = Some(target_vocabulary::LegalizedStructuralContract {
+            result: None,
+            structural_types: Default::default(),
+            parameters: vec![target_vocabulary::LegalizedCallUnitParameter {
+                semantic: terminal_psi::StructuralParameterDeclaration {
+                    place: shared_place,
+                    position: 0,
+                    structural_type: struct_ty,
+                    multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
+                    access: terminal_psi::StructuralAccess::SharedBorrow,
+                    qualifications: Vec::new(),
+                    projected_qualifications: Vec::new(),
+                    additional_input_qualifications: Vec::new(),
+                },
+                target: target_vocabulary::TargetStructuralParameter {
+                    place: shared_place,
+                    structural_type: struct_ty,
+                    multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
+                    access: terminal_psi::StructuralAccess::SharedBorrow,
+                    projected_qualifications: Vec::new(),
+                    shape: calling_conventions::ValueShape::integer(8, 8),
+                    placement: calling_conventions::ValuePlacement {
+                        shape: calling_conventions::ValueShape::integer(8, 8),
+                        locations: Vec::new(),
+                    },
+                },
+            }],
+            structural_places: Vec::new(),
+            entry_claims: Vec::new(),
+            published_service_ceiling: Vec::new(),
+        });
+    };
+
+    // 1. Negative: an `AbiTransport { place, byte_offset: 0 }` produced by `Load64`
+    //    (loading a pointer field out of a SharedBorrow struct) may point to mutable
+    //    memory and must NOT be treated as a provably read-only base.
+    {
+        let mut body = Body {
+            environment: &env,
+            instructions: Vec::new(),
+        };
+        let ptr_load = body.push(
+            SelectedInstructionKind::Load64 { byte_offset: 0 },
+            load64_key,
+            &[0, 1],
+        );
+        let load_def = body.push(
+            SelectedInstructionKind::PackedLoad256 { byte_offset: 0 },
+            load256_key,
+            &[1, 2],
+        );
+        body.push(
+            SelectedInstructionKind::PackedAddI16x16Reg,
+            add_key,
+            &[2, 2, 3],
+        );
+        body.push(
+            SelectedInstructionKind::PackedAddI16x16Reg,
+            add_key,
+            &[2, 3, 4],
+        );
+        let regs = vec![
+            VirtualRegister {
+                id: VirtualRegisterId(0),
+                scalar_type: unsigned(64),
+                class: gpr_class,
+                origin: VirtualRegisterOrigin::StructuralParameter {
+                    parameter_index: 0,
+                    place: shared_place,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            VirtualRegister {
+                id: VirtualRegisterId(1),
+                scalar_type: unsigned(64),
+                class: gpr_class,
+                origin: VirtualRegisterOrigin::AbiTransport {
+                    instruction: ptr_load,
+                    place: shared_place,
+                    byte_offset: 0,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            VirtualRegister {
+                id: VirtualRegisterId(2),
+                scalar_type: vec256_ty,
+                class: vec256_class,
+                origin: VirtualRegisterOrigin::InstructionScratch {
+                    instruction: load_def,
+                    operand: 1,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            scratch(3, vec256_class, vec256_ty),
+            scratch(4, vec256_class, vec256_ty),
+        ];
+        let mut selected = program(&env, Vec::new(), regs, body, Vec::new());
+        attach_shared_borrow(&mut selected);
+        assert!(
+            rematerialize_selected_runtime_value(
+                &selected,
+                0,
+                VirtualRegisterId(2),
+                &env,
+                budget(),
+                &dominance(&selected),
+            )
+            .is_err(),
+            "PackedLoad256 off a Load64-defined AbiTransport pointer must be refused"
+        );
+    }
+
+    // 2. Negative: a multi-use `ReadOnlyPackedLoad` carrying a `WorkSettlement`
+    //    must be refused so rematerialization does not duplicate settled work.
+    {
+        let mut body = Body {
+            environment: &env,
+            instructions: Vec::new(),
+        };
+        let load_def = body.push(
+            SelectedInstructionKind::PackedLoad256 { byte_offset: 0 },
+            load256_key,
+            &[0, 1],
+        );
+        body.push(
+            SelectedInstructionKind::PackedAddI16x16Reg,
+            add_key,
+            &[1, 1, 2],
+        );
+        body.push(
+            SelectedInstructionKind::PackedAddI16x16Reg,
+            add_key,
+            &[1, 2, 3],
+        );
+        let op_id = semantic_vocabulary::OperationId::new(1).unwrap();
+        body.instructions[0].provenance =
+            selected_instructions::SelectedInstructionProvenance::from_data(
+                selected_instructions::SelectedInstructionProvenanceData {
+                    operations: vec![op_id],
+                    work: vec![operation_evidence::provenance::WorkSettlement {
+                        site: operation_evidence::provenance::PsiProvenance::Operation(op_id),
+                        units: 1,
+                    }],
+                    ..Default::default()
+                },
+            );
+        let regs = vec![
+            VirtualRegister {
+                id: VirtualRegisterId(0),
+                scalar_type: unsigned(64),
+                class: gpr_class,
+                origin: VirtualRegisterOrigin::StructuralParameter {
+                    parameter_index: 0,
+                    place: shared_place,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            VirtualRegister {
+                id: VirtualRegisterId(1),
+                scalar_type: vec256_ty,
+                class: vec256_class,
+                origin: VirtualRegisterOrigin::InstructionScratch {
+                    instruction: load_def,
+                    operand: 1,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            scratch(2, vec256_class, vec256_ty),
+            scratch(3, vec256_class, vec256_ty),
+        ];
+        let mut selected = program(&env, Vec::new(), regs, body, Vec::new());
+        attach_shared_borrow(&mut selected);
+        assert!(
+            rematerialize_selected_runtime_value(
+                &selected,
+                0,
+                VirtualRegisterId(1),
+                &env,
+                budget(),
+                &dominance(&selected),
+            )
+            .is_err(),
+            "multi-use non-constant rematerialization with provenance.work must be refused"
+        );
+    }
+}

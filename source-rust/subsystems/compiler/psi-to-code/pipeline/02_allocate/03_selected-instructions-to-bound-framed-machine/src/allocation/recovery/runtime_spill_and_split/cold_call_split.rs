@@ -15,7 +15,10 @@ use semantic_vocabulary::{IntegerSign, IntegerType, ScalarType};
 use super::runtime_spill::derivation::{
     SpillAccessConstraints, SpillTransferKind, verify_spill_constraints,
 };
-use super::runtime_spill::{BlockDominance, SpillWidth, next_instruction_id, next_register_id};
+use super::runtime_spill::{
+    BlockDominance, SpillWidth, StorageDefinition, StoragePosition, next_instruction_id,
+    next_register_id, slot::BlockUsePositions, unit_effects,
+};
 use crate::allocation::ValidatedSelectedAnalysis;
 use crate::allocation::assignment::same_home::SameHomeComponents;
 use crate::allocation::rewrites::settlement_gaps;
@@ -840,6 +843,60 @@ pub(crate) fn try_split_cold_call_register(
             continue;
         }
 
+        // Verify that inserted spill stores (before each interval's `start`) and
+        // reloads (after each interval's `end`) never clobber live physical
+        // register units such as x86-64 condition flags.
+        let store_uses_address = matches!(
+            constraints.transfer_kind,
+            SpillTransferKind::Packed128Indirect
+                | SpillTransferKind::Packed256Indirect
+                | SpillTransferKind::Packed512Indirect
+        );
+        let reload_uses_address = matches!(
+            constraints.transfer_kind,
+            SpillTransferKind::GprWordIndirectLoad
+                | SpillTransferKind::Packed128Indirect
+                | SpillTransferKind::Packed256Indirect
+                | SpillTransferKind::Packed512Indirect
+        );
+        let mut before_call_clobbers: Vec<RegisterUnitId> = constraints.store.clobbers.clone();
+        if store_uses_address {
+            before_call_clobbers.extend_from_slice(&constraints.address.clobbers);
+        }
+        let mut after_call_clobbers: Vec<RegisterUnitId> = constraints.load.clobbers.clone();
+        if reload_uses_address {
+            after_call_clobbers.extend_from_slice(&constraints.address.clobbers);
+        }
+        if !before_call_clobbers.is_empty() || !after_call_clobbers.is_empty() {
+            let mut before_call_positions = Vec::new();
+            before_call_positions.resize_with(func.blocks.len(), BlockUsePositions::default);
+            let mut after_call_positions = Vec::new();
+            for &(block_idx, ref intervals) in &intervals_by_block {
+                for &(start, end) in intervals {
+                    before_call_positions[block_idx].unpinned.push(start);
+                    after_call_positions.push(StorageDefinition {
+                        block_index: block_idx,
+                        position: StoragePosition::AfterInstruction(
+                            func.blocks[block_idx].instructions[end].id,
+                        ),
+                        register: candidate,
+                    });
+                }
+            }
+            if unit_effects::preserve_live_units(
+                function_index,
+                func,
+                &after_call_positions,
+                &before_call_positions,
+                &before_call_clobbers,
+                &after_call_clobbers,
+            )
+            .is_err()
+            {
+                continue;
+            }
+        }
+
         let slot_id = LocalStorageSlotId::Spill {
             register: candidate,
         };
@@ -1133,6 +1190,15 @@ mod tests {
             ));
         }
         let header_term = if !matches!(path, CallPath::Unconditional) {
+            let cmp = make_inst(
+                next_inst,
+                env,
+                keys.compare_i64_zero,
+                SelectedInstructionKind::CompareI64Zero,
+                &[live_ids[0]],
+            );
+            next_inst += 1;
+            header_insts.push(cmp);
             let br = make_inst(
                 next_inst,
                 env,
@@ -1236,6 +1302,15 @@ mod tests {
                 successor: make_succ(4, 3),
             }
         };
+        let latch_cmp = make_inst(
+            next_inst,
+            env,
+            keys.compare_i64_zero,
+            SelectedInstructionKind::CompareI64Zero,
+            &[live_ids[0]],
+        );
+        next_inst += 1;
+        merge_insts.push(latch_cmp);
         let latch_br = make_inst(
             next_inst,
             env,
@@ -1697,5 +1772,90 @@ mod tests {
         };
         verify_post_allocation_invariants(&final_plan, &range_plan, &home_plan, &env)
             .expect("PerUse fallback recovery must preserve all post-allocation invariants");
+    }
+
+    #[test]
+    fn cold_call_split_refuses_when_spill_clobbers_flags_live_across_cold_call() {
+        let target = NativeTarget::linux_x64();
+        let env = baseline_target_register_environment(target).unwrap();
+        let keys = env.selected_keys();
+        let mut program = build_loop_with_call(target, &env, 4, CallPath::Rejoin);
+
+        // Locate the cold call block (block 2) and attach a live flag span across
+        // its call by stripping condition flags from the call's clobbers and adding
+        // a Compare before + MaterializeBooleanEqual after the call.
+        let flags_units = env
+            .physical()
+            .model()
+            .view_named("condition_flags")
+            .unwrap()
+            .units
+            .clone();
+        let cmp_row = env.constraint(keys.compare_i64_zero).unwrap();
+        let mat_bool_row = env.constraint(keys.materialize_boolean).unwrap();
+        let gpr_class = env.constraint(keys.materialize_i64).unwrap().operands[0].class;
+
+        let plan = Arc::make_mut(&mut program.plan);
+        let func = &mut plan.functions[0];
+        let next_inst = next_instruction_id(func).unwrap();
+        let next_reg = next_register_id(func).unwrap();
+        let flag_vreg = VirtualRegisterId(next_reg);
+        Arc::make_mut(&mut func.contracts)
+            .virtual_registers
+            .push(make_vreg(next_reg, gpr_class, next_inst + 1));
+        let cmp_inst = make_inst(
+            next_inst,
+            &env,
+            keys.compare_i64_zero,
+            SelectedInstructionKind::CompareI64Zero,
+            &[VirtualRegisterId(0)],
+        );
+        let mut call_inst = func.blocks[2].instructions[0].clone();
+        call_inst
+            .clobbers
+            .retain(|unit| !flags_units.contains(unit));
+        assert!(
+            !call_inst.clobbers.is_empty(),
+            "call must still clobber GPRs"
+        );
+        let mat_bool_inst = crate::allocation::rewrites::instruction(
+            SelectedInstructionId(next_inst + 1),
+            SelectedInstructionKind::MaterializeBooleanEqual,
+            mat_bool_row,
+            &[flag_vreg],
+        );
+        assert!(
+            cmp_row
+                .implicit_defs
+                .iter()
+                .any(|u| flags_units.contains(u))
+                && mat_bool_row
+                    .implicit_uses
+                    .iter()
+                    .any(|u| flags_units.contains(u)),
+            "x86-64 CompareI64Zero -> MaterializeBooleanEqual must carry live flags"
+        );
+        let term = func.blocks[2].terminator.clone();
+        func.blocks
+            .replace_block_contents(2, vec![cmp_inst, call_inst, mat_bool_inst], term);
+
+        let liveness = analyze_liveness(&program).unwrap();
+        let ranges = analyze_live_ranges(&program, &liveness).unwrap();
+        let dominance = BlockDominance::of_function(0, &program.plan.functions[0]).unwrap();
+        let same_home = SameHomeComponents::from_ranges(&ranges.plan().functions[0]);
+
+        assert!(
+            try_split_cold_call_register(
+                &program,
+                0,
+                &ranges.plan().functions[0],
+                &[VirtualRegisterId(0)],
+                &same_home,
+                &env,
+                &dominance,
+            )
+            .is_none(),
+            "x86-64 cold-call split must refuse when Store64/Load64Frame would clobber live condition flags"
+        );
     }
 }
