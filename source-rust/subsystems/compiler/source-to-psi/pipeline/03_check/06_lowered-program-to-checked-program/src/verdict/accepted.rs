@@ -373,7 +373,7 @@ pub(super) fn accept_proof_callables(
                 declaration,
                 callable: TargetMachineCallable::Machine(machine),
             } => Some((*declaration, *machine)),
-            _ => None,
+            ProofCallableAssociation::Missing | ProofCallableAssociation::Callable { .. } => None,
         })
         .collect::<Vec<_>>();
     bodies.sort_unstable_by_key(|(declaration, _)| *declaration);

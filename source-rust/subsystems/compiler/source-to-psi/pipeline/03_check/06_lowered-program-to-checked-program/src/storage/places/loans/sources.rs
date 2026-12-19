@@ -382,7 +382,11 @@ impl<'a> super::super::Storage<'a> {
                     machine,
                     place,
                 }) => Some((*machine, *place)),
-                _ => None,
+                DescriptorSourceOrigin::OwnerBacking(_)
+                | DescriptorSourceOrigin::Provider(_)
+                | DescriptorSourceOrigin::Backing(_)
+                | DescriptorSourceOrigin::IncomingSlot(_)
+                | DescriptorSourceOrigin::IncomingContents { .. } => None,
             })
             .collect::<Option<Vec<_>>>()
         {
@@ -506,7 +510,9 @@ impl<'a> super::super::Storage<'a> {
                         DescriptorSourceOrigin::IncomingSlot(_) => {
                             Some(terminal_semantics::borrowed_storage::Projection::new(&[]))
                         }
-                        _ => None,
+                        DescriptorSourceOrigin::OwnerBacking(_)
+                        | DescriptorSourceOrigin::Provider(_)
+                        | DescriptorSourceOrigin::Backing(_) => None,
                     };
                     let backing = Backing::direct(self.incoming_view_backing(&origin, concerns)?);
                     match window_projection {

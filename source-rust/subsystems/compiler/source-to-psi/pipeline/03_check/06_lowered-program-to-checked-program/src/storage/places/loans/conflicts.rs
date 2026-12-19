@@ -743,7 +743,10 @@ impl<'a> super::super::Storage<'a> {
         let is_view_descriptor = match self.shape(place, Construct::Machine)? {
             super::super::Shape::View => true,
             super::super::Shape::Typed(owner) => self.type_index.is_descriptor(owner),
-            _ => false,
+            super::super::Shape::ArrayWindow { .. }
+            | super::super::Shape::Scalar(_)
+            | super::super::Shape::Atomic(_)
+            | super::super::Shape::Payload(_) => false,
         };
         let view_crossing = self
             .type_index
@@ -1001,7 +1004,17 @@ impl<'a> super::super::Storage<'a> {
                     let element = match self.declaration(tip, concerns)?.shape {
                         StructuralTypeShape::FixedArray { element, .. }
                         | StructuralTypeShape::ElementView { element, .. } => element,
-                        _ => {
+                        StructuralTypeShape::Opaque
+                        | StructuralTypeShape::BorrowingOpaque { .. }
+                        | StructuralTypeShape::Reference { .. }
+                        | StructuralTypeShape::PrimitiveScalar(_)
+                        | StructuralTypeShape::ByteSequence(_)
+                        | StructuralTypeShape::Record { .. }
+                        | StructuralTypeShape::Sum { .. }
+                        | StructuralTypeShape::Mixed { .. }
+                        | StructuralTypeShape::TargetSum { .. }
+                        | StructuralTypeShape::AtomicCell(_)
+                        | StructuralTypeShape::TypeParameter => {
                             return Err(self.foreign(
                                 concerns,
                                 "reference authorization has no exact descriptor path",
@@ -1022,7 +1035,12 @@ impl<'a> super::super::Storage<'a> {
                         "reference authorization has no exact descriptor path",
                     ));
                 }
-                _ => static_segments.push(*segment),
+                DescriptorPathSegment::Field(_)
+                | DescriptorPathSegment::Case(_)
+                | DescriptorPathSegment::FixedIndex(_)
+                | DescriptorPathSegment::FixedRange { .. }
+                | DescriptorPathSegment::RepresentationView { .. }
+                | DescriptorPathSegment::Referent => static_segments.push(*segment),
             }
         }
         steps.extend(
@@ -1051,7 +1069,13 @@ impl<'a> super::super::Storage<'a> {
             LoanConflict::ExclusiveAndShared => {
                 "the successor would borrow one place as both mutable and read-only"
             }
-            _ => "the successor borrow exceeds its source permission",
+            LoanConflict::ExclusiveOfShared
+            | LoanConflict::ObserveWhileExclusive
+            | LoanConflict::ChangeWhileBorrowed
+            | LoanConflict::ReleaseBeforeChildren
+            | LoanConflict::AccessExceedsParent => {
+                "the successor borrow exceeds its source permission"
+            }
         };
         crate::refusal(
             RefusalReason::ConflictingLoan(conflict),

@@ -44,7 +44,11 @@ pub(crate) fn unproved(
                     terminal_check_tables::values::ValueOrigin::MachineParameter { position } => {
                         names.and_then(|names| names.formal_name(usize::try_from(position).ok()?))
                     }
-                    _ => None,
+                    terminal_check_tables::values::ValueOrigin::MachineResult
+                    | terminal_check_tables::values::ValueOrigin::BlockParameter { .. }
+                    | terminal_check_tables::values::ValueOrigin::Operation(_)
+                    | terminal_check_tables::values::ValueOrigin::StorageContent { .. }
+                    | terminal_check_tables::values::ValueOrigin::StorageCase { .. } => None,
                 });
             match binder {
                 Some(binder) => format!("cannot prove integer width `{binder}` is positive"),
@@ -670,7 +674,17 @@ fn indexed_extent(
                 Some(IndexedExtent::Runtime)
             }
             _ if array.shape.is_borrowed_byte_view() => Some(IndexedExtent::Runtime),
-            _ => None,
+            StructuralTypeShape::Opaque
+            | StructuralTypeShape::BorrowingOpaque { .. }
+            | StructuralTypeShape::Reference { .. }
+            | StructuralTypeShape::PrimitiveScalar(_)
+            | StructuralTypeShape::ByteSequence(_)
+            | StructuralTypeShape::Record { .. }
+            | StructuralTypeShape::Sum { .. }
+            | StructuralTypeShape::Mixed { .. }
+            | StructuralTypeShape::TargetSum { .. }
+            | StructuralTypeShape::AtomicCell(_)
+            | StructuralTypeShape::TypeParameter => None,
         }
     }) {
         return Some(found);
@@ -762,7 +776,125 @@ fn closed_range_failure(
         OperationKind::ExactIntegerMultiply { left, right, .. } => {
             operand(left)?.mul(&operand(right)?)
         }
-        _ => return None,
+        OperationKind::CpuSupports { .. }
+        | OperationKind::ActivateTaskRegister { .. }
+        | OperationKind::PackedIntegerUnary { .. }
+        | OperationKind::PackedIntegerBinary { .. }
+        | OperationKind::PackedIntegerTernary { .. }
+        | OperationKind::PackedFloatUnary { .. }
+        | OperationKind::PackedFloatBinary { .. }
+        | OperationKind::PackedFloatTernary { .. }
+        | OperationKind::ReadTaskRegister { .. }
+        | OperationKind::ReloadSegmentDescriptors { .. }
+        | OperationKind::ReadSegmentSelector { .. }
+        | OperationKind::ReadScalarApplication { .. }
+        | OperationKind::EstablishNativeCodeLayout { .. }
+        | OperationKind::MachineAddress { .. }
+        | OperationKind::BorrowAt { .. }
+        | OperationKind::UpgradeMutability { .. }
+        | OperationKind::StorageAddress { .. }
+        | OperationKind::StorageAlignment { .. }
+        | OperationKind::FixedArrayLength { .. }
+        | OperationKind::GlobalDescriptorTable { .. }
+        | OperationKind::FxState { .. }
+        | OperationKind::EstablishAccessReference { .. }
+        | OperationKind::EstablishReference { .. }
+        | OperationKind::ReleaseReference { .. }
+        | OperationKind::EstablishScalarArray { .. }
+        | OperationKind::EstablishActivationClaim { .. }
+        | OperationKind::ReleaseActivationClaim { .. }
+        | OperationKind::SplitActivationClaim { .. }
+        | OperationKind::MergeActivationClaim { .. }
+        | OperationKind::EstablishStructuralArray { .. }
+        | OperationKind::EstablishZeroedStructural { .. }
+        | OperationKind::EstablishStructuralLocal { .. }
+        | OperationKind::EstablishPrimitiveLocal { .. }
+        | OperationKind::PrimitiveScalarRead { .. }
+        | OperationKind::StructuralByteSequenceFieldLength { .. }
+        | OperationKind::StructuralByteSequenceFieldByteStore { .. }
+        | OperationKind::WriteOnlyPrimitiveStore { .. }
+        | OperationKind::ByteSequenceStore { .. }
+        | OperationKind::StructuralByteSequenceFieldStore { .. }
+        | OperationKind::StructuralByteViewFieldStore { .. }
+        | OperationKind::StructuralByteSequenceFieldRead { .. }
+        | OperationKind::StructuralScalarFieldStore { .. }
+        | OperationKind::MoveStructuralField { .. }
+        | OperationKind::StoreStructuralField { .. }
+        | OperationKind::EstablishScalarCase { .. }
+        | OperationKind::EstablishStructuralCase { .. }
+        | OperationKind::StructuralCaseMembership { .. }
+        | OperationKind::MoveStructuralValue { .. }
+        | OperationKind::DecomposeStructuralValue { .. }
+        | OperationKind::TransformContent { .. }
+        | OperationKind::StructuralLeafCopy { .. }
+        | OperationKind::StructuralCaseLeafCopy { .. }
+        | OperationKind::EstablishByteSequenceConcatenation { .. }
+        | OperationKind::EstablishByteSequenceLiteral { .. }
+        | OperationKind::ByteSequenceLength { .. }
+        | OperationKind::ByteSequenceRead { .. }
+        | OperationKind::ByteSequenceWrite { .. }
+        | OperationKind::ByteSequenceSubslice { .. }
+        | OperationKind::ByteSequencePredicate { .. }
+        | OperationKind::ByteSequenceEqual { .. }
+        | OperationKind::EstablishElementView { .. }
+        | OperationKind::EstablishMutableElementView { .. }
+        | OperationKind::ElementViewLength { .. }
+        | OperationKind::ElementViewRead { .. }
+        | OperationKind::ElementViewSubslice { .. }
+        | OperationKind::ElementViewFixedArray { .. }
+        | OperationKind::ElementViewWrite { .. }
+        | OperationKind::EstablishTrivialAffineLocal { .. }
+        | OperationKind::EstablishRecord { .. }
+        | OperationKind::SelectMachine { .. }
+        | OperationKind::CallMachine { .. }
+        | OperationKind::Call { .. }
+        | OperationKind::CallUnit { .. }
+        | OperationKind::CallStructuralScalar { .. }
+        | OperationKind::CallStructural { .. }
+        | OperationKind::CallStructuralWithScalarArguments { .. }
+        | OperationKind::BoundaryCall { .. }
+        | OperationKind::PortWrite { .. }
+        | OperationKind::RegisterAccess { .. }
+        | OperationKind::IntegerConstant { .. }
+        | OperationKind::BooleanConstant { .. }
+        | OperationKind::IeeeFloatConstant { .. }
+        | OperationKind::FloatResultPolicy { .. }
+        | OperationKind::IeeeFloatCompare { .. }
+        | OperationKind::ScalarRepresentationView { .. }
+        | OperationKind::NearestIeeeFloatFusedMultiplyAdd { .. }
+        | OperationKind::BooleanStructuralField { .. }
+        | OperationKind::ScalarStructuralField { .. }
+        | OperationKind::BooleanNot { .. }
+        | OperationKind::BooleanEqual { .. }
+        | OperationKind::IntegerEqual { .. }
+        | OperationKind::IntegerLessThan { .. }
+        | OperationKind::IntegerLessOrEqual { .. }
+        | OperationKind::IntegerBitwiseNot { .. }
+        | OperationKind::IntegerBitOp { .. }
+        | OperationKind::IntegerWiden { .. }
+        | OperationKind::IntegerExactCast { .. }
+        | OperationKind::IntegerBitwiseAnd { .. }
+        | OperationKind::IntegerBitwiseOr { .. }
+        | OperationKind::IntegerBitwiseXor { .. }
+        | OperationKind::WrappingIntegerShiftLeft { .. }
+        | OperationKind::WrappingIntegerShiftRight { .. }
+        | OperationKind::ExactIntegerShiftLeft { .. }
+        | OperationKind::ExactIntegerShiftRight { .. }
+        | OperationKind::ExactIntegerDivide { .. }
+        | OperationKind::ExactIntegerRemainder { .. }
+        | OperationKind::WrappingIntegerDivide { .. }
+        | OperationKind::WrappingIntegerRemainder { .. }
+        | OperationKind::SaturatingIntegerDivide { .. }
+        | OperationKind::SaturatingIntegerRemainder { .. }
+        | OperationKind::WrappingIntegerAdd { .. }
+        | OperationKind::SaturatingIntegerAdd { .. }
+        | OperationKind::WrappingIntegerSubtract { .. }
+        | OperationKind::SaturatingIntegerSubtract { .. }
+        | OperationKind::WrappingIntegerMultiply { .. }
+        | OperationKind::SaturatingIntegerMultiply { .. }
+        | OperationKind::TrappingInteger { .. }
+        | OperationKind::AtomicAccess { .. }
+        | OperationKind::AtomicFence { .. } => return None,
     };
     (result < minimum || result > maximum).then(|| {
         let bounds = format!(
@@ -781,7 +913,7 @@ fn closed_range_failure(
                     let carrier = primitive(result_type);
                     format!("{bounds}. this anonymous calculation has the exact value {result}, which does not fit in `{carrier}`")
                 }
-            _ => bounds,
+            OperationKind::CpuSupports { .. } | OperationKind::ActivateTaskRegister { .. } | OperationKind::PackedIntegerUnary { .. } | OperationKind::PackedIntegerBinary { .. } | OperationKind::PackedIntegerTernary { .. } | OperationKind::PackedFloatUnary { .. } | OperationKind::PackedFloatBinary { .. } | OperationKind::PackedFloatTernary { .. } | OperationKind::ReadTaskRegister { .. } | OperationKind::ReloadSegmentDescriptors { .. } | OperationKind::ReadSegmentSelector { .. } | OperationKind::ReadScalarApplication { .. } | OperationKind::EstablishNativeCodeLayout { .. } | OperationKind::MachineAddress { .. } | OperationKind::BorrowAt { .. } | OperationKind::UpgradeMutability { .. } | OperationKind::StorageAddress { .. } | OperationKind::StorageAlignment { .. } | OperationKind::FixedArrayLength { .. } | OperationKind::GlobalDescriptorTable { .. } | OperationKind::FxState { .. } | OperationKind::EstablishAccessReference { .. } | OperationKind::EstablishReference { .. } | OperationKind::ReleaseReference { .. } | OperationKind::EstablishScalarArray { .. } | OperationKind::EstablishActivationClaim { .. } | OperationKind::ReleaseActivationClaim { .. } | OperationKind::SplitActivationClaim { .. } | OperationKind::MergeActivationClaim { .. } | OperationKind::EstablishStructuralArray { .. } | OperationKind::EstablishZeroedStructural { .. } | OperationKind::EstablishStructuralLocal { .. } | OperationKind::EstablishPrimitiveLocal { .. } | OperationKind::PrimitiveScalarRead { .. } | OperationKind::StructuralByteSequenceFieldLength { .. } | OperationKind::StructuralByteSequenceFieldByteStore { .. } | OperationKind::WriteOnlyPrimitiveStore { .. } | OperationKind::ByteSequenceStore { .. } | OperationKind::StructuralByteSequenceFieldStore { .. } | OperationKind::StructuralByteViewFieldStore { .. } | OperationKind::StructuralByteSequenceFieldRead { .. } | OperationKind::StructuralScalarFieldStore { .. } | OperationKind::MoveStructuralField { .. } | OperationKind::StoreStructuralField { .. } | OperationKind::EstablishScalarCase { .. } | OperationKind::EstablishStructuralCase { .. } | OperationKind::StructuralCaseMembership { .. } | OperationKind::MoveStructuralValue { .. } | OperationKind::DecomposeStructuralValue { .. } | OperationKind::TransformContent { .. } | OperationKind::StructuralLeafCopy { .. } | OperationKind::StructuralCaseLeafCopy { .. } | OperationKind::EstablishByteSequenceConcatenation { .. } | OperationKind::EstablishByteSequenceLiteral { .. } | OperationKind::ByteSequenceLength { .. } | OperationKind::ByteSequenceRead { .. } | OperationKind::ByteSequenceWrite { .. } | OperationKind::ByteSequenceSubslice { .. } | OperationKind::ByteSequencePredicate { .. } | OperationKind::ByteSequenceEqual { .. } | OperationKind::EstablishElementView { .. } | OperationKind::EstablishMutableElementView { .. } | OperationKind::ElementViewLength { .. } | OperationKind::ElementViewRead { .. } | OperationKind::ElementViewSubslice { .. } | OperationKind::ElementViewFixedArray { .. } | OperationKind::ElementViewWrite { .. } | OperationKind::EstablishTrivialAffineLocal { .. } | OperationKind::EstablishRecord { .. } | OperationKind::SelectMachine { .. } | OperationKind::CallMachine { .. } | OperationKind::Call { .. } | OperationKind::CallUnit { .. } | OperationKind::CallStructuralScalar { .. } | OperationKind::CallStructural { .. } | OperationKind::CallStructuralWithScalarArguments { .. } | OperationKind::BoundaryCall { .. } | OperationKind::PortWrite { .. } | OperationKind::RegisterAccess { .. } | OperationKind::IntegerConstant { .. } | OperationKind::BooleanConstant { .. } | OperationKind::IeeeFloatConstant { .. } | OperationKind::FloatResultPolicy { .. } | OperationKind::IeeeFloatCompare { .. } | OperationKind::ScalarRepresentationView { .. } | OperationKind::NearestIeeeFloatFusedMultiplyAdd { .. } | OperationKind::BooleanStructuralField { .. } | OperationKind::ScalarStructuralField { .. } | OperationKind::BooleanNot { .. } | OperationKind::BooleanEqual { .. } | OperationKind::IntegerEqual { .. } | OperationKind::IntegerLessThan { .. } | OperationKind::IntegerLessOrEqual { .. } | OperationKind::IntegerBitwiseNot { .. } | OperationKind::IntegerBitOp { .. } | OperationKind::IntegerWiden { .. } | OperationKind::IntegerExactCast { .. } | OperationKind::IntegerBitwiseAnd { .. } | OperationKind::IntegerBitwiseOr { .. } | OperationKind::IntegerBitwiseXor { .. } | OperationKind::WrappingIntegerShiftLeft { .. } | OperationKind::WrappingIntegerShiftRight { .. } | OperationKind::ExactIntegerShiftLeft { .. } | OperationKind::ExactIntegerShiftRight { .. } | OperationKind::ExactIntegerAdd { .. } | OperationKind::ExactIntegerSubtract { .. } | OperationKind::ExactIntegerMultiply { .. } | OperationKind::ExactIntegerDivide { .. } | OperationKind::ExactIntegerRemainder { .. } | OperationKind::WrappingIntegerDivide { .. } | OperationKind::WrappingIntegerRemainder { .. } | OperationKind::SaturatingIntegerDivide { .. } | OperationKind::SaturatingIntegerRemainder { .. } | OperationKind::WrappingIntegerAdd { .. } | OperationKind::SaturatingIntegerAdd { .. } | OperationKind::WrappingIntegerSubtract { .. } | OperationKind::SaturatingIntegerSubtract { .. } | OperationKind::WrappingIntegerMultiply { .. } | OperationKind::SaturatingIntegerMultiply { .. } | OperationKind::TrappingInteger { .. } | OperationKind::AtomicAccess { .. } | OperationKind::AtomicFence { .. } => bounds,
         }
     })
 }
@@ -868,7 +1000,120 @@ fn operation_safety(
         ),
         OperationKind::ExactIntegerDivide { .. } => partial("division"),
         OperationKind::ExactIntegerRemainder { .. } => partial("remainder"),
-        _ => format!("cannot prove operation safety in {owner}"),
+        OperationKind::CpuSupports { .. }
+        | OperationKind::ActivateTaskRegister { .. }
+        | OperationKind::PackedIntegerUnary { .. }
+        | OperationKind::PackedIntegerBinary { .. }
+        | OperationKind::PackedIntegerTernary { .. }
+        | OperationKind::PackedFloatUnary { .. }
+        | OperationKind::PackedFloatBinary { .. }
+        | OperationKind::PackedFloatTernary { .. }
+        | OperationKind::ReadTaskRegister { .. }
+        | OperationKind::ReloadSegmentDescriptors { .. }
+        | OperationKind::ReadSegmentSelector { .. }
+        | OperationKind::ReadScalarApplication { .. }
+        | OperationKind::EstablishNativeCodeLayout { .. }
+        | OperationKind::MachineAddress { .. }
+        | OperationKind::BorrowAt { .. }
+        | OperationKind::UpgradeMutability { .. }
+        | OperationKind::StorageAddress { .. }
+        | OperationKind::StorageAlignment { .. }
+        | OperationKind::FixedArrayLength { .. }
+        | OperationKind::GlobalDescriptorTable { .. }
+        | OperationKind::FxState { .. }
+        | OperationKind::EstablishAccessReference { .. }
+        | OperationKind::EstablishReference { .. }
+        | OperationKind::ReleaseReference { .. }
+        | OperationKind::EstablishScalarArray { .. }
+        | OperationKind::EstablishActivationClaim { .. }
+        | OperationKind::ReleaseActivationClaim { .. }
+        | OperationKind::SplitActivationClaim { .. }
+        | OperationKind::MergeActivationClaim { .. }
+        | OperationKind::EstablishStructuralArray { .. }
+        | OperationKind::EstablishZeroedStructural { .. }
+        | OperationKind::EstablishStructuralLocal { .. }
+        | OperationKind::EstablishPrimitiveLocal { .. }
+        | OperationKind::PrimitiveScalarRead { .. }
+        | OperationKind::StructuralByteSequenceFieldLength { .. }
+        | OperationKind::StructuralByteSequenceFieldByteStore { .. }
+        | OperationKind::WriteOnlyPrimitiveStore { .. }
+        | OperationKind::ByteSequenceStore { .. }
+        | OperationKind::StructuralByteSequenceFieldStore { .. }
+        | OperationKind::StructuralByteViewFieldStore { .. }
+        | OperationKind::StructuralByteSequenceFieldRead { .. }
+        | OperationKind::StructuralScalarFieldStore { .. }
+        | OperationKind::MoveStructuralField { .. }
+        | OperationKind::StoreStructuralField { .. }
+        | OperationKind::EstablishScalarCase { .. }
+        | OperationKind::EstablishStructuralCase { .. }
+        | OperationKind::StructuralCaseMembership { .. }
+        | OperationKind::MoveStructuralValue { .. }
+        | OperationKind::DecomposeStructuralValue { .. }
+        | OperationKind::TransformContent { .. }
+        | OperationKind::StructuralLeafCopy { .. }
+        | OperationKind::StructuralCaseLeafCopy { .. }
+        | OperationKind::EstablishByteSequenceConcatenation { .. }
+        | OperationKind::EstablishByteSequenceLiteral { .. }
+        | OperationKind::ByteSequenceLength { .. }
+        | OperationKind::ByteSequenceRead { .. }
+        | OperationKind::ByteSequenceWrite { .. }
+        | OperationKind::ByteSequenceSubslice { .. }
+        | OperationKind::ByteSequencePredicate { .. }
+        | OperationKind::ByteSequenceEqual { .. }
+        | OperationKind::EstablishElementView { .. }
+        | OperationKind::EstablishMutableElementView { .. }
+        | OperationKind::ElementViewLength { .. }
+        | OperationKind::ElementViewRead { .. }
+        | OperationKind::ElementViewSubslice { .. }
+        | OperationKind::ElementViewFixedArray { .. }
+        | OperationKind::ElementViewWrite { .. }
+        | OperationKind::EstablishTrivialAffineLocal { .. }
+        | OperationKind::EstablishRecord { .. }
+        | OperationKind::SelectMachine { .. }
+        | OperationKind::CallMachine { .. }
+        | OperationKind::Call { .. }
+        | OperationKind::CallUnit { .. }
+        | OperationKind::CallStructuralScalar { .. }
+        | OperationKind::CallStructural { .. }
+        | OperationKind::CallStructuralWithScalarArguments { .. }
+        | OperationKind::BoundaryCall { .. }
+        | OperationKind::PortWrite { .. }
+        | OperationKind::RegisterAccess { .. }
+        | OperationKind::IntegerConstant { .. }
+        | OperationKind::BooleanConstant { .. }
+        | OperationKind::IeeeFloatConstant { .. }
+        | OperationKind::FloatResultPolicy { .. }
+        | OperationKind::IeeeFloatCompare { .. }
+        | OperationKind::ScalarRepresentationView { .. }
+        | OperationKind::NearestIeeeFloatFusedMultiplyAdd { .. }
+        | OperationKind::BooleanStructuralField { .. }
+        | OperationKind::ScalarStructuralField { .. }
+        | OperationKind::BooleanNot { .. }
+        | OperationKind::BooleanEqual { .. }
+        | OperationKind::IntegerEqual { .. }
+        | OperationKind::IntegerLessThan { .. }
+        | OperationKind::IntegerLessOrEqual { .. }
+        | OperationKind::IntegerBitwiseNot { .. }
+        | OperationKind::IntegerBitOp { .. }
+        | OperationKind::IntegerWiden { .. }
+        | OperationKind::IntegerBitwiseAnd { .. }
+        | OperationKind::IntegerBitwiseOr { .. }
+        | OperationKind::IntegerBitwiseXor { .. }
+        | OperationKind::WrappingIntegerShiftLeft { .. }
+        | OperationKind::WrappingIntegerShiftRight { .. }
+        | OperationKind::WrappingIntegerDivide { .. }
+        | OperationKind::WrappingIntegerRemainder { .. }
+        | OperationKind::SaturatingIntegerDivide { .. }
+        | OperationKind::SaturatingIntegerRemainder { .. }
+        | OperationKind::WrappingIntegerAdd { .. }
+        | OperationKind::SaturatingIntegerAdd { .. }
+        | OperationKind::WrappingIntegerSubtract { .. }
+        | OperationKind::SaturatingIntegerSubtract { .. }
+        | OperationKind::WrappingIntegerMultiply { .. }
+        | OperationKind::SaturatingIntegerMultiply { .. }
+        | OperationKind::TrappingInteger { .. }
+        | OperationKind::AtomicAccess { .. }
+        | OperationKind::AtomicFence { .. } => format!("cannot prove operation safety in {owner}"),
     }
 }
 
@@ -912,7 +1157,7 @@ pub(crate) fn premise(
                         clause(Some(callee_names), position, true)?
                     ))
                 }
-                _ => None,
+                Callee::Declared(_) | Callee::Selected { .. } => None,
             })
             .unwrap_or_else(|| String::from("a callee's guarantee")),
         Justification::CallCongruence { .. } => {
@@ -1062,7 +1307,11 @@ pub(crate) fn counterexample(
                 terminal_check_tables::values::ValueOrigin::MachineParameter { position } => {
                     usize::try_from(position).ok()
                 }
-                _ => None,
+                terminal_check_tables::values::ValueOrigin::MachineResult
+                | terminal_check_tables::values::ValueOrigin::BlockParameter { .. }
+                | terminal_check_tables::values::ValueOrigin::Operation(_)
+                | terminal_check_tables::values::ValueOrigin::StorageContent { .. }
+                | terminal_check_tables::values::ValueOrigin::StorageCase { .. } => None,
             })
             .collect();
         let total = lowered.parameter_order.len() + lowered.contract.erased_scalar_formals.len();
@@ -1086,7 +1335,26 @@ pub(crate) fn counterexample(
             .get(invocation)
             .zip(site.span().and_then(|span| names?.arguments(span)))
             .filter(|(call, arguments)| call.actuals.len() == arguments.len()),
-        _ => None,
+        ObligationKind::Claim { .. }
+        | ObligationKind::Loan { .. }
+        | ObligationKind::RestorationWindow { .. }
+        | ObligationKind::DomainDebt { .. }
+        | ObligationKind::EstablishmentDebt { .. }
+        | ObligationKind::ExecutableMembership { .. }
+        | ObligationKind::IrrefutableCase { .. }
+        | ObligationKind::IntegerWidthPositive { .. }
+        | ObligationKind::RecordIndexCompatibility { .. }
+        | ObligationKind::TheoremRequirement { .. }
+        | ObligationKind::CollectionRequirement { .. }
+        | ObligationKind::OperationSafety { .. }
+        | ObligationKind::AssemblyInstructionContract { .. }
+        | ObligationKind::DataDomain { .. }
+        | ObligationKind::ArrivalInvariant { .. }
+        | ObligationKind::NormalGuarantee { .. }
+        | ObligationKind::PublishedGuarantee { .. }
+        | ObligationKind::CrashCoverage { .. }
+        | ObligationKind::WellFoundedness { .. }
+        | ObligationKind::RankComparison { .. } => None,
     };
     let format_subject = |subject: &crate::prove::CounterexampleSubject| -> String {
         match subject {
@@ -1168,7 +1436,8 @@ pub(crate) fn counterexample(
                                 );
                             }
                         }
-                        _ => {}
+                        terminal_check_tables::values::ValueOrigin::BlockParameter { .. }
+                        | terminal_check_tables::values::ValueOrigin::StorageCase { .. } => {}
                     }
                 }
                 if let Some((call, arguments)) = &call_arguments

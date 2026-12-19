@@ -575,7 +575,19 @@ impl Instantiation {
                         storage: Some(mine.id),
                     }
                 }
-                _ => TypeArgument::Structural(mine.id),
+                Shape::Opaque
+                | Shape::BorrowingOpaque { .. }
+                | Shape::Reference { .. }
+                | Shape::PrimitiveScalar(_)
+                | Shape::ByteSequence(_)
+                | Shape::ElementView { .. }
+                | Shape::Record { .. }
+                | Shape::FixedArray { .. }
+                | Shape::Sum { .. }
+                | Shape::Mixed { .. }
+                | Shape::TargetSum { .. }
+                | Shape::AtomicCell(_)
+                | Shape::TypeParameter => TypeArgument::Structural(mine.id),
             };
             return self.bind_type(RigidType(parameter.ordinal), argument);
         }
@@ -880,7 +892,46 @@ pub(super) fn leaf_terms<'p>(proposition: &'p Proposition, out: &mut Vec<&'p Sca
                 out.push(term);
                 true
             }
-            _ => false,
+            ScalarTerm::DeclarationApplication { .. }
+            | ScalarTerm::Application { .. }
+            | ScalarTerm::StructuralRead { .. }
+            | ScalarTerm::BooleanField { .. }
+            | ScalarTerm::IntegerField { .. }
+            | ScalarTerm::IeeeFloatField { .. }
+            | ScalarTerm::ViewExtent { .. }
+            | ScalarTerm::BooleanNot { .. }
+            | ScalarTerm::BooleanEqual { .. }
+            | ScalarTerm::IntegerEqual { .. }
+            | ScalarTerm::IntegerLessThan { .. }
+            | ScalarTerm::IntegerLessOrEqual { .. }
+            | ScalarTerm::IntegerBitwiseAnd { .. }
+            | ScalarTerm::IntegerBitwiseNot { .. }
+            | ScalarTerm::IntegerWiden { .. }
+            | ScalarTerm::IntegerExactCast { .. }
+            | ScalarTerm::IntegerBitwiseOr { .. }
+            | ScalarTerm::IntegerBitwiseXor { .. }
+            | ScalarTerm::WrappingIntegerShiftLeft { .. }
+            | ScalarTerm::WrappingIntegerShiftRight { .. }
+            | ScalarTerm::ExactIntegerShiftLeft { .. }
+            | ScalarTerm::ExactIntegerShiftRight { .. }
+            | ScalarTerm::ExactIntegerAdd { .. }
+            | ScalarTerm::ExactIntegerSubtract { .. }
+            | ScalarTerm::ExactIntegerMultiply { .. }
+            | ScalarTerm::ExactIntegerDivide { .. }
+            | ScalarTerm::ExactIntegerRemainder { .. }
+            | ScalarTerm::WrappingIntegerDivide { .. }
+            | ScalarTerm::WrappingIntegerRemainder { .. }
+            | ScalarTerm::SaturatingIntegerDivide { .. }
+            | ScalarTerm::SaturatingIntegerRemainder { .. }
+            | ScalarTerm::WrappingIntegerAdd { .. }
+            | ScalarTerm::SaturatingIntegerAdd { .. }
+            | ScalarTerm::WrappingIntegerSubtract { .. }
+            | ScalarTerm::SaturatingIntegerSubtract { .. }
+            | ScalarTerm::WrappingIntegerMultiply { .. }
+            | ScalarTerm::SaturatingIntegerMultiply { .. }
+            | ScalarTerm::ByteSequencePredicate { .. }
+            | ScalarTerm::WideInteger { .. }
+            | ScalarTerm::IeeeFloatBits { .. } => false,
         }
     }
     match proposition {
@@ -899,7 +950,23 @@ pub(super) fn leaf_terms<'p>(proposition: &'p Proposition, out: &mut Vec<&'p Sca
         Proposition::Conjunction(parts) | Proposition::Disjunction(parts) => {
             parts.iter().all(|part| leaf_terms(part, out))
         }
-        _ => false,
+        Proposition::Atom(_)
+        | Proposition::CpuSupports(_)
+        | Proposition::IntegerMathEqual(..)
+        | Proposition::IntegerMathLessThan(..)
+        | Proposition::IntegerMathLessOrEqual(..)
+        | Proposition::IeeeFloatComparison { .. }
+        | Proposition::ScalarIeeeFloatComparison { .. }
+        | Proposition::StructuralCaseMembership { .. }
+        | Proposition::Implication { .. }
+        | Proposition::ContentConservation(_)
+        | Proposition::DeclarationIdentity(_)
+        | Proposition::IsMere(_)
+        | Proposition::Squash(_)
+        | Proposition::Boxed(_)
+        | Proposition::Universal { .. }
+        | Proposition::PortWritten { .. }
+        | Proposition::ModelSpecificWritten { .. } => false,
     }
 }
 

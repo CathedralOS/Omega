@@ -201,7 +201,15 @@ fn compute_machine_must(
                 Terminator::Jump { edge, .. } | Terminator::InvokeNoNormal { edge, .. } => {
                     Some(*edge)
                 }
-                _ => None,
+                Terminator::EliminateEmpty { .. }
+                | Terminator::ExternalCompletion { .. }
+                | Terminator::Conditional { .. }
+                | Terminator::StructuralCase { .. }
+                | Terminator::Return { .. }
+                | Terminator::ReturnUnit { .. }
+                | Terminator::ReturnStructural { .. }
+                | Terminator::Crash { .. }
+                | Terminator::PrivilegeExit { .. } => None,
             }
         {
             mask |= call_mask(CallSite::Edge(edge));

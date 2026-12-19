@@ -242,7 +242,26 @@ impl JoinPlan {
                 ObligationKind::ArrivalInvariant { edge } => {
                     Some((index, obligation, edge, row.created_at))
                 }
-                _ => None,
+                ObligationKind::Claim { .. }
+                | ObligationKind::Loan { .. }
+                | ObligationKind::RestorationWindow { .. }
+                | ObligationKind::DomainDebt { .. }
+                | ObligationKind::EstablishmentDebt { .. }
+                | ObligationKind::ExecutableMembership { .. }
+                | ObligationKind::IrrefutableCase { .. }
+                | ObligationKind::IntegerWidthPositive { .. }
+                | ObligationKind::RecordIndexCompatibility { .. }
+                | ObligationKind::TheoremRequirement { .. }
+                | ObligationKind::CallRequirement { .. }
+                | ObligationKind::CollectionRequirement { .. }
+                | ObligationKind::OperationSafety { .. }
+                | ObligationKind::AssemblyInstructionContract { .. }
+                | ObligationKind::DataDomain { .. }
+                | ObligationKind::NormalGuarantee { .. }
+                | ObligationKind::PublishedGuarantee { .. }
+                | ObligationKind::CrashCoverage { .. }
+                | ObligationKind::WellFoundedness { .. }
+                | ObligationKind::RankComparison { .. } => None,
             })
             .collect();
         let mut candidates = Vec::new();

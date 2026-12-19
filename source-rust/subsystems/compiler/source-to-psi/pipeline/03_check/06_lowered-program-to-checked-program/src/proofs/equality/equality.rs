@@ -93,7 +93,37 @@ impl From<CoreError> for SearchError {
     fn from(error: CoreError) -> Self {
         match error {
             CoreError::StepCeiling => Self::Budget(BudgetLimit::KernelSteps),
-            error => Self::Kernel(error),
+            error @ CoreError::DummyTerm
+            | error @ CoreError::UnboundVariable { .. }
+            | error @ CoreError::LevelOverflow
+            | error @ CoreError::UnboundLevelParameter { .. }
+            | error @ CoreError::NotASort { .. }
+            | error @ CoreError::NotAFunction { .. }
+            | error @ CoreError::NotAPair { .. }
+            | error @ CoreError::StrictCaseMotiveCodomain { .. }
+            | error @ CoreError::CaseMotiveCodomainNotAUniverse { .. }
+            | error @ CoreError::StrictIdentityDomain { .. }
+            | error @ CoreError::NotAnIdentity { .. }
+            | error @ CoreError::IdentityMotiveCodomainNotAFunction { .. }
+            | error @ CoreError::StrictIdentityMotiveCodomain { .. }
+            | error @ CoreError::IdentityMotiveCodomainNotAUniverse { .. }
+            | error @ CoreError::StrictSquashDomain { .. }
+            | error @ CoreError::NotASquash { .. }
+            | error @ CoreError::SquashTargetNotStrict { .. }
+            | error @ CoreError::NonStrictBoxDomain { .. }
+            | error @ CoreError::NotABox { .. }
+            | error @ CoreError::BoxMotiveCodomainNotAUniverse { .. }
+            | error @ CoreError::UnknownDeclaration { .. }
+            | error @ CoreError::DeclarationArityMismatch { .. }
+            | error @ CoreError::ArgumentTypeMismatch { .. }
+            | error @ CoreError::TypeMismatch { .. }
+            | error @ CoreError::InvalidInductiveDeclaration
+            | error @ CoreError::InductiveSortNotRelevant
+            | error @ CoreError::InductiveParameterMismatch
+            | error @ CoreError::InductiveUniverseViolation
+            | error @ CoreError::NonStrictlyPositiveOccurrence
+            | error @ CoreError::InvalidConstructorReturnType
+            | error @ CoreError::InvalidRecursorType => Self::Kernel(error),
         }
     }
 }
@@ -435,7 +465,13 @@ pub(crate) fn discharge(
                     ClauseOperand::ProjectedInput(subject) => {
                         storage.entry_borrow_is_current(subject, point)?
                     }
-                    _ => true,
+                    ClauseOperand::Scalar(_)
+                    | ClauseOperand::Formal(_)
+                    | ClauseOperand::Application { .. }
+                    | ClauseOperand::MathematicalApplication { .. }
+                    | ClauseOperand::FloatMeaning(_)
+                    | ClauseOperand::Construction { .. }
+                    | ClauseOperand::CaseTest { .. } => true,
                 };
                 if !current {
                     break;
@@ -515,12 +551,20 @@ pub(crate) fn discharge(
             let subject = match &value.operand {
                 ClauseOperand::Input(subject) => subject.clone().into(),
                 ClauseOperand::ProjectedInput(subject) => subject.clone(),
-                _ => continue,
+                ClauseOperand::Scalar(_)
+                | ClauseOperand::Formal(_)
+                | ClauseOperand::Application { .. }
+                | ClauseOperand::MathematicalApplication { .. }
+                | ClauseOperand::FloatMeaning(_)
+                | ClauseOperand::Construction { .. }
+                | ClauseOperand::CaseTest { .. } => continue,
             };
             let formal = machine.structural_parameter(subject.root);
             let invocation = match call.site {
                 terminal_check_tables::InvocationSite::Operation(operation) => Some(operation),
-                _ => None,
+                terminal_check_tables::InvocationSite::ExternalCompletion(_)
+                | terminal_check_tables::InvocationSite::InvokeNoNormal(_)
+                | terminal_check_tables::InvocationSite::Cleanup { .. } => None,
             };
             // A borrowed scalar names its exact place. A call with a shared
             // borrow observes that place at invocation, even if another field

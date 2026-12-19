@@ -116,7 +116,7 @@ impl UnprovedObligation {
             None => ".",
             Some(consumption) => match consumption.site {
                 SourceOrigin::Unpositioned(Unpositioned::ImplicitReturn) => "the implicit return",
-                _ => "this use",
+                SourceOrigin::Authored(_) | SourceOrigin::Unpositioned(_) => "this use",
             },
         };
         let (window, consequence) = if self.consumed.is_some() {
@@ -539,7 +539,11 @@ fn retained_access_conflict(
     let verb = match conflict.conflict {
         crate::LoanConflict::ObserveWhileExclusive => "reads",
         crate::LoanConflict::ChangeWhileBorrowed => "mutates",
-        _ => return None,
+        crate::LoanConflict::TwiceExclusive
+        | crate::LoanConflict::ExclusiveAndShared
+        | crate::LoanConflict::ExclusiveOfShared
+        | crate::LoanConflict::ReleaseBeforeChildren
+        | crate::LoanConflict::AccessExceedsParent => return None,
     };
     let target = describe(access.target.as_ref()?)?;
     Some(format!(
@@ -957,7 +961,26 @@ pub(super) fn without_restated_clauses(
         .iter()
         .filter_map(|exit| match exit.kind {
             ObligationKind::NormalGuarantee { published, .. } => Some((exit.machine, published)),
-            _ => None,
+            ObligationKind::Claim { .. }
+            | ObligationKind::Loan { .. }
+            | ObligationKind::RestorationWindow { .. }
+            | ObligationKind::DomainDebt { .. }
+            | ObligationKind::EstablishmentDebt { .. }
+            | ObligationKind::ExecutableMembership { .. }
+            | ObligationKind::IrrefutableCase { .. }
+            | ObligationKind::IntegerWidthPositive { .. }
+            | ObligationKind::RecordIndexCompatibility { .. }
+            | ObligationKind::TheoremRequirement { .. }
+            | ObligationKind::CallRequirement { .. }
+            | ObligationKind::CollectionRequirement { .. }
+            | ObligationKind::OperationSafety { .. }
+            | ObligationKind::AssemblyInstructionContract { .. }
+            | ObligationKind::DataDomain { .. }
+            | ObligationKind::ArrivalInvariant { .. }
+            | ObligationKind::PublishedGuarantee { .. }
+            | ObligationKind::CrashCoverage { .. }
+            | ObligationKind::WellFoundedness { .. }
+            | ObligationKind::RankComparison { .. } => None,
         })
         .collect();
     if normal_targets.is_empty() {

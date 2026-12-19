@@ -37,7 +37,32 @@ impl<'a> Prover<'a> {
             Proposition::Equal(Integer { .. }, Integer { .. })
             | Proposition::LessOrEqual(Integer { .. }, Integer { .. })
             | Proposition::LessThan(Integer { .. }, Integer { .. }) => self.closed_ref(goal),
-            _ => None,
+            Proposition::Falsehood
+            | Proposition::Atom(_)
+            | Proposition::CpuSupports(_)
+            | Proposition::Equal(..)
+            | Proposition::LessThan(..)
+            | Proposition::LessOrEqual(..)
+            | Proposition::IntegerMathEqual(..)
+            | Proposition::IntegerMathLessThan(..)
+            | Proposition::IntegerMathLessOrEqual(..)
+            | Proposition::IeeeFloatComparison { .. }
+            | Proposition::ScalarIeeeFloatComparison { .. }
+            | Proposition::StructuralCaseMembership { .. }
+            | Proposition::Conjunction(_)
+            | Proposition::Disjunction(_)
+            | Proposition::Implication { .. }
+            | Proposition::ContentConservation(_)
+            | Proposition::FloatIntegerConversion(_)
+            | Proposition::IeeeFloatIntegerExact { .. }
+            | Proposition::IntegerIeeeFloatExact { .. }
+            | Proposition::DeclarationIdentity(_)
+            | Proposition::IsMere(_)
+            | Proposition::Squash(_)
+            | Proposition::Boxed(_)
+            | Proposition::Universal { .. }
+            | Proposition::PortWritten { .. }
+            | Proposition::ModelSpecificWritten { .. } => None,
         }
     }
 
@@ -81,7 +106,29 @@ impl<'a> Prover<'a> {
                                     .as_integer()
                                     .is_some_and(|integer| !integer.is_address())
                         }
-                        _ => false,
+                        Proposition::Truth
+                        | Proposition::Falsehood
+                        | Proposition::Atom(_)
+                        | Proposition::CpuSupports(_)
+                        | Proposition::LessThan(..)
+                        | Proposition::LessOrEqual(..)
+                        | Proposition::IeeeFloatComparison { .. }
+                        | Proposition::ScalarIeeeFloatComparison { .. }
+                        | Proposition::StructuralCaseMembership { .. }
+                        | Proposition::Conjunction(_)
+                        | Proposition::Disjunction(_)
+                        | Proposition::Implication { .. }
+                        | Proposition::ContentConservation(_)
+                        | Proposition::FloatIntegerConversion(_)
+                        | Proposition::IeeeFloatIntegerExact { .. }
+                        | Proposition::IntegerIeeeFloatExact { .. }
+                        | Proposition::DeclarationIdentity(_)
+                        | Proposition::IsMere(_)
+                        | Proposition::Squash(_)
+                        | Proposition::Boxed(_)
+                        | Proposition::Universal { .. }
+                        | Proposition::PortWritten { .. }
+                        | Proposition::ModelSpecificWritten { .. } => false,
                     };
                     (!already_tried).then(|| self.by_transport(goal)).flatten()
                 })
@@ -136,7 +183,32 @@ impl<'a> Prover<'a> {
                     premise,
                     conclusion,
                 } => (conclusion.as_ref(), Some(premise)),
-                fact => (fact, None),
+                fact @ Proposition::Truth
+                | fact @ Proposition::Falsehood
+                | fact @ Proposition::Atom(_)
+                | fact @ Proposition::CpuSupports(_)
+                | fact @ Proposition::Equal(..)
+                | fact @ Proposition::LessThan(..)
+                | fact @ Proposition::LessOrEqual(..)
+                | fact @ Proposition::IntegerMathEqual(..)
+                | fact @ Proposition::IntegerMathLessThan(..)
+                | fact @ Proposition::IntegerMathLessOrEqual(..)
+                | fact @ Proposition::IeeeFloatComparison { .. }
+                | fact @ Proposition::ScalarIeeeFloatComparison { .. }
+                | fact @ Proposition::StructuralCaseMembership { .. }
+                | fact @ Proposition::Conjunction(_)
+                | fact @ Proposition::Disjunction(_)
+                | fact @ Proposition::ContentConservation(_)
+                | fact @ Proposition::FloatIntegerConversion(_)
+                | fact @ Proposition::IeeeFloatIntegerExact { .. }
+                | fact @ Proposition::IntegerIeeeFloatExact { .. }
+                | fact @ Proposition::DeclarationIdentity(_)
+                | fact @ Proposition::IsMere(_)
+                | fact @ Proposition::Squash(_)
+                | fact @ Proposition::Boxed(_)
+                | fact @ Proposition::Universal { .. }
+                | fact @ Proposition::PortWritten { .. }
+                | fact @ Proposition::ModelSpecificWritten { .. } => (fact, None),
             };
             if wrapping_equality_terms(fact).is_none() {
                 continue;
@@ -206,7 +278,32 @@ impl<'a> Prover<'a> {
                 premise,
                 conclusion,
             } => (conclusion.as_ref(), Some(premise)),
-            goal => (goal, None),
+            goal @ Proposition::Truth
+            | goal @ Proposition::Falsehood
+            | goal @ Proposition::Atom(_)
+            | goal @ Proposition::CpuSupports(_)
+            | goal @ Proposition::Equal(..)
+            | goal @ Proposition::LessThan(..)
+            | goal @ Proposition::LessOrEqual(..)
+            | goal @ Proposition::IntegerMathEqual(..)
+            | goal @ Proposition::IntegerMathLessThan(..)
+            | goal @ Proposition::IntegerMathLessOrEqual(..)
+            | goal @ Proposition::IeeeFloatComparison { .. }
+            | goal @ Proposition::ScalarIeeeFloatComparison { .. }
+            | goal @ Proposition::StructuralCaseMembership { .. }
+            | goal @ Proposition::Conjunction(_)
+            | goal @ Proposition::Disjunction(_)
+            | goal @ Proposition::ContentConservation(_)
+            | goal @ Proposition::FloatIntegerConversion(_)
+            | goal @ Proposition::IeeeFloatIntegerExact { .. }
+            | goal @ Proposition::IntegerIeeeFloatExact { .. }
+            | goal @ Proposition::DeclarationIdentity(_)
+            | goal @ Proposition::IsMere(_)
+            | goal @ Proposition::Squash(_)
+            | goal @ Proposition::Boxed(_)
+            | goal @ Proposition::Universal { .. }
+            | goal @ Proposition::PortWritten { .. }
+            | goal @ Proposition::ModelSpecificWritten { .. } => (goal, None),
         };
         let Some((left, right)) = wrapping_equality_terms(goal) else {
             return false;
@@ -744,7 +841,32 @@ impl<'a> Prover<'a> {
                         port: f_port,
                         byte: f_byte,
                     } => Some((f_port, port, f_byte, byte)),
-                    _ => None,
+                    Proposition::Truth
+                    | Proposition::Falsehood
+                    | Proposition::Atom(_)
+                    | Proposition::CpuSupports(_)
+                    | Proposition::Equal(..)
+                    | Proposition::LessThan(..)
+                    | Proposition::LessOrEqual(..)
+                    | Proposition::IntegerMathEqual(..)
+                    | Proposition::IntegerMathLessThan(..)
+                    | Proposition::IntegerMathLessOrEqual(..)
+                    | Proposition::IeeeFloatComparison { .. }
+                    | Proposition::ScalarIeeeFloatComparison { .. }
+                    | Proposition::StructuralCaseMembership { .. }
+                    | Proposition::Conjunction(_)
+                    | Proposition::Disjunction(_)
+                    | Proposition::Implication { .. }
+                    | Proposition::ContentConservation(_)
+                    | Proposition::FloatIntegerConversion(_)
+                    | Proposition::IeeeFloatIntegerExact { .. }
+                    | Proposition::IntegerIeeeFloatExact { .. }
+                    | Proposition::DeclarationIdentity(_)
+                    | Proposition::IsMere(_)
+                    | Proposition::Squash(_)
+                    | Proposition::Boxed(_)
+                    | Proposition::Universal { .. }
+                    | Proposition::ModelSpecificWritten { .. } => None,
                 })
                 .ok_or("the required port write is not established on this path"),
             Proposition::ModelSpecificWritten { index, value } => {
@@ -753,7 +875,32 @@ impl<'a> Prover<'a> {
                         index: f_index,
                         value: f_value,
                     } => Some((f_index, index, f_value, value)),
-                    _ => None,
+                    Proposition::Truth
+                    | Proposition::Falsehood
+                    | Proposition::Atom(_)
+                    | Proposition::CpuSupports(_)
+                    | Proposition::Equal(..)
+                    | Proposition::LessThan(..)
+                    | Proposition::LessOrEqual(..)
+                    | Proposition::IntegerMathEqual(..)
+                    | Proposition::IntegerMathLessThan(..)
+                    | Proposition::IntegerMathLessOrEqual(..)
+                    | Proposition::IeeeFloatComparison { .. }
+                    | Proposition::ScalarIeeeFloatComparison { .. }
+                    | Proposition::StructuralCaseMembership { .. }
+                    | Proposition::Conjunction(_)
+                    | Proposition::Disjunction(_)
+                    | Proposition::Implication { .. }
+                    | Proposition::ContentConservation(_)
+                    | Proposition::FloatIntegerConversion(_)
+                    | Proposition::IeeeFloatIntegerExact { .. }
+                    | Proposition::IntegerIeeeFloatExact { .. }
+                    | Proposition::DeclarationIdentity(_)
+                    | Proposition::IsMere(_)
+                    | Proposition::Squash(_)
+                    | Proposition::Boxed(_)
+                    | Proposition::Universal { .. }
+                    | Proposition::PortWritten { .. } => None,
                 })
                 .ok_or("the required model-specific register write is not established on this path")
             }

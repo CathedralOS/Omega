@@ -18,14 +18,25 @@ fn judge_entry(source: &str) -> RouteVerdict {
 fn assert_accepted(source: &str) -> Box<crate::AcceptedClosure> {
     match judge_entry(source) {
         RouteVerdict::Accepted(accepted) => accepted,
-        other => panic!("expected accepted verdict, got {other:?}\nsource:\n{source}"),
+        other @ RouteVerdict::Rejected { .. }
+        | other @ RouteVerdict::Incomplete(_)
+        | other @ RouteVerdict::FallBack(_)
+        | other @ RouteVerdict::Laws(_)
+        | other @ RouteVerdict::UnprovedLaws(_) => {
+            panic!("expected accepted verdict, got {other:?}\nsource:\n{source}")
+        }
     }
 }
 
 fn assert_rejected_unproved(source: &str) {
     match judge_entry(source) {
         RouteVerdict::Rejected { unproved, .. } if !unproved.is_empty() => {}
-        other => {
+        other @ RouteVerdict::Accepted(_)
+        | other @ RouteVerdict::Rejected { .. }
+        | other @ RouteVerdict::Incomplete(_)
+        | other @ RouteVerdict::FallBack(_)
+        | other @ RouteVerdict::Laws(_)
+        | other @ RouteVerdict::UnprovedLaws(_) => {
             panic!("expected rejected with unproved obligation, got {other:?}\nsource:\n{source}")
         }
     }
@@ -34,7 +45,13 @@ fn assert_rejected_unproved(source: &str) {
 fn assert_rejected(source: &str) {
     match judge_entry(source) {
         RouteVerdict::Rejected { .. } => {}
-        other => panic!("expected rejected verdict, got {other:?}\nsource:\n{source}"),
+        other @ RouteVerdict::Accepted(_)
+        | other @ RouteVerdict::Incomplete(_)
+        | other @ RouteVerdict::FallBack(_)
+        | other @ RouteVerdict::Laws(_)
+        | other @ RouteVerdict::UnprovedLaws(_) => {
+            panic!("expected rejected verdict, got {other:?}\nsource:\n{source}")
+        }
     }
 }
 
@@ -433,7 +450,14 @@ machine entry() -> u64 reaches none {
 "#;
     match judge_entry(negative) {
         RouteVerdict::Rejected { exceeded, .. } if !exceeded.is_empty() => {}
-        other => panic!("expected exceeded service ceiling rejection, got {other:?}"),
+        other @ RouteVerdict::Accepted(_)
+        | other @ RouteVerdict::Rejected { .. }
+        | other @ RouteVerdict::Incomplete(_)
+        | other @ RouteVerdict::FallBack(_)
+        | other @ RouteVerdict::Laws(_)
+        | other @ RouteVerdict::UnprovedLaws(_) => {
+            panic!("expected exceeded service ceiling rejection, got {other:?}")
+        }
     }
 }
 

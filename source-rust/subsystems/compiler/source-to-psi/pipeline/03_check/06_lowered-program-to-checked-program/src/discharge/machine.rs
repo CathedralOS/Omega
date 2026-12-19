@@ -144,7 +144,25 @@ fn check_prepared_machine(
                     .collection_contracts
                     .get(*contract)
                     .is_some_and(|row| row.terminal_obligation == Some(obligation)),
-                _ => false,
+                ObligationKind::Claim { .. }
+                | ObligationKind::Loan { .. }
+                | ObligationKind::RestorationWindow { .. }
+                | ObligationKind::DomainDebt { .. }
+                | ObligationKind::EstablishmentDebt { .. }
+                | ObligationKind::ExecutableMembership { .. }
+                | ObligationKind::IrrefutableCase { .. }
+                | ObligationKind::IntegerWidthPositive { .. }
+                | ObligationKind::RecordIndexCompatibility { .. }
+                | ObligationKind::TheoremRequirement { .. }
+                | ObligationKind::CallRequirement { .. }
+                | ObligationKind::AssemblyInstructionContract { .. }
+                | ObligationKind::DataDomain { .. }
+                | ObligationKind::ArrivalInvariant { .. }
+                | ObligationKind::NormalGuarantee { .. }
+                | ObligationKind::PublishedGuarantee { .. }
+                | ObligationKind::CrashCoverage { .. }
+                | ObligationKind::WellFoundedness { .. }
+                | ObligationKind::RankComparison { .. } => false,
             },
         }
     }
@@ -441,7 +459,27 @@ fn check_prepared_machine(
             {
                 ProgramPoint::AfterOperation(operation)
             }
-            _ => row.created_at,
+            ObligationKind::Claim { .. }
+            | ObligationKind::Loan { .. }
+            | ObligationKind::RestorationWindow { .. }
+            | ObligationKind::DomainDebt { .. }
+            | ObligationKind::EstablishmentDebt { .. }
+            | ObligationKind::ExecutableMembership { .. }
+            | ObligationKind::IrrefutableCase { .. }
+            | ObligationKind::IntegerWidthPositive { .. }
+            | ObligationKind::RecordIndexCompatibility { .. }
+            | ObligationKind::TheoremRequirement { .. }
+            | ObligationKind::CallRequirement { .. }
+            | ObligationKind::CollectionRequirement { .. }
+            | ObligationKind::OperationSafety { .. }
+            | ObligationKind::AssemblyInstructionContract { .. }
+            | ObligationKind::DataDomain { .. }
+            | ObligationKind::ArrivalInvariant { .. }
+            | ObligationKind::NormalGuarantee { .. }
+            | ObligationKind::PublishedGuarantee { .. }
+            | ObligationKind::CrashCoverage { .. }
+            | ObligationKind::WellFoundedness { .. }
+            | ObligationKind::RankComparison { .. } => row.created_at,
         };
         if can_parallelize_obligations
             && let Ok(goal) = &formed_goal
@@ -518,7 +556,26 @@ fn check_prepared_machine(
                         )
                         .map(|judgment| Discharged::Identity(Box::new(judgment)))
                     }
-                    _ => equality::discharge(
+                    ObligationKind::Claim { .. }
+                    | ObligationKind::Loan { .. }
+                    | ObligationKind::RestorationWindow { .. }
+                    | ObligationKind::DomainDebt { .. }
+                    | ObligationKind::EstablishmentDebt { .. }
+                    | ObligationKind::ExecutableMembership { .. }
+                    | ObligationKind::IrrefutableCase { .. }
+                    | ObligationKind::IntegerWidthPositive { .. }
+                    | ObligationKind::RecordIndexCompatibility { .. }
+                    | ObligationKind::TheoremRequirement { .. }
+                    | ObligationKind::CallRequirement { .. }
+                    | ObligationKind::CollectionRequirement { .. }
+                    | ObligationKind::OperationSafety { .. }
+                    | ObligationKind::AssemblyInstructionContract { .. }
+                    | ObligationKind::DataDomain { .. }
+                    | ObligationKind::ArrivalInvariant { .. }
+                    | ObligationKind::PublishedGuarantee { .. }
+                    | ObligationKind::CrashCoverage { .. }
+                    | ObligationKind::WellFoundedness { .. }
+                    | ObligationKind::RankComparison { .. } => equality::discharge(
                         module,
                         lowered,
                         tables,
@@ -567,7 +624,26 @@ fn check_prepared_machine(
                             )
                             .map(|judgment| Discharged::Identity(Box::new(judgment)))
                         }
-                        _ => equality::discharge(
+                        ObligationKind::Claim { .. }
+                        | ObligationKind::Loan { .. }
+                        | ObligationKind::RestorationWindow { .. }
+                        | ObligationKind::DomainDebt { .. }
+                        | ObligationKind::EstablishmentDebt { .. }
+                        | ObligationKind::ExecutableMembership { .. }
+                        | ObligationKind::IrrefutableCase { .. }
+                        | ObligationKind::IntegerWidthPositive { .. }
+                        | ObligationKind::RecordIndexCompatibility { .. }
+                        | ObligationKind::TheoremRequirement { .. }
+                        | ObligationKind::CallRequirement { .. }
+                        | ObligationKind::CollectionRequirement { .. }
+                        | ObligationKind::OperationSafety { .. }
+                        | ObligationKind::AssemblyInstructionContract { .. }
+                        | ObligationKind::DataDomain { .. }
+                        | ObligationKind::ArrivalInvariant { .. }
+                        | ObligationKind::PublishedGuarantee { .. }
+                        | ObligationKind::CrashCoverage { .. }
+                        | ObligationKind::WellFoundedness { .. }
+                        | ObligationKind::RankComparison { .. } => equality::discharge(
                             module,
                             lowered,
                             tables,
@@ -586,7 +662,19 @@ fn check_prepared_machine(
                     match discharged {
                         Discharged::Identity(judgment) => identities.push(*judgment),
                         Discharged::ProofEvidence(evidence) => proof_evidence.push(*evidence),
-                        other => return Ok(other),
+                        other @ Discharged::RetainedMembership
+                        | other @ Discharged::SpecializedIndex(_)
+                        | other @ Discharged::Identities(_)
+                        | other @ Discharged::MixedConjunction(_)
+                        | other @ Discharged::ConservedContent(_)
+                        | other @ Discharged::Law(_)
+                        | other @ Discharged::TargetCondition(_)
+                        | other @ Discharged::EveryExit(_)
+                        | other @ Discharged::Window(_)
+                        | other @ Discharged::Preserved
+                        | other @ Discharged::Lent
+                        | other @ Discharged::FiniteIntegerRanking(_)
+                        | other @ Discharged::Verified => return Ok(other),
                     }
                 }
                 if !other_parts.is_empty() {
@@ -630,9 +718,60 @@ fn check_prepared_machine(
                     Proposition::Equal(left, ScalarTerm::Boolean(true)) => {
                         Some((left.clone(), ScalarTerm::Boolean(false)))
                     }
-                    _ => None,
+                    Proposition::Truth
+                    | Proposition::Falsehood
+                    | Proposition::Atom(_)
+                    | Proposition::CpuSupports(_)
+                    | Proposition::Equal(..)
+                    | Proposition::LessThan(..)
+                    | Proposition::LessOrEqual(..)
+                    | Proposition::IntegerMathEqual(..)
+                    | Proposition::IntegerMathLessThan(..)
+                    | Proposition::IntegerMathLessOrEqual(..)
+                    | Proposition::IeeeFloatComparison { .. }
+                    | Proposition::ScalarIeeeFloatComparison { .. }
+                    | Proposition::StructuralCaseMembership { .. }
+                    | Proposition::Conjunction(_)
+                    | Proposition::Disjunction(_)
+                    | Proposition::Implication { .. }
+                    | Proposition::ContentConservation(_)
+                    | Proposition::FloatIntegerConversion(_)
+                    | Proposition::IeeeFloatIntegerExact { .. }
+                    | Proposition::IntegerIeeeFloatExact { .. }
+                    | Proposition::DeclarationIdentity(_)
+                    | Proposition::IsMere(_)
+                    | Proposition::Squash(_)
+                    | Proposition::Boxed(_)
+                    | Proposition::Universal { .. }
+                    | Proposition::PortWritten { .. }
+                    | Proposition::ModelSpecificWritten { .. } => None,
                 },
-                _ => None,
+                Proposition::Truth
+                | Proposition::Falsehood
+                | Proposition::Atom(_)
+                | Proposition::CpuSupports(_)
+                | Proposition::LessThan(..)
+                | Proposition::LessOrEqual(..)
+                | Proposition::IntegerMathEqual(..)
+                | Proposition::IntegerMathLessThan(..)
+                | Proposition::IntegerMathLessOrEqual(..)
+                | Proposition::IeeeFloatComparison { .. }
+                | Proposition::ScalarIeeeFloatComparison { .. }
+                | Proposition::StructuralCaseMembership { .. }
+                | Proposition::Conjunction(_)
+                | Proposition::Disjunction(_)
+                | Proposition::Implication { .. }
+                | Proposition::ContentConservation(_)
+                | Proposition::FloatIntegerConversion(_)
+                | Proposition::IeeeFloatIntegerExact { .. }
+                | Proposition::IntegerIeeeFloatExact { .. }
+                | Proposition::DeclarationIdentity(_)
+                | Proposition::IsMere(_)
+                | Proposition::Squash(_)
+                | Proposition::Boxed(_)
+                | Proposition::Universal { .. }
+                | Proposition::PortWritten { .. }
+                | Proposition::ModelSpecificWritten { .. } => None,
             };
             let boolean = |term: ScalarTerm| ClauseValue {
                 carrier: ClauseCarrier::Scalar(ScalarType::Boolean),
@@ -671,7 +810,33 @@ fn check_prepared_machine(
                         right: 1,
                     })
                 }
-                _ => None,
+                Proposition::Truth
+                | Proposition::Falsehood
+                | Proposition::Atom(_)
+                | Proposition::CpuSupports(_)
+                | Proposition::Equal(..)
+                | Proposition::LessThan(..)
+                | Proposition::LessOrEqual(..)
+                | Proposition::IntegerMathEqual(..)
+                | Proposition::IntegerMathLessThan(..)
+                | Proposition::IntegerMathLessOrEqual(..)
+                | Proposition::IeeeFloatComparison { .. }
+                | Proposition::ScalarIeeeFloatComparison { .. }
+                | Proposition::StructuralCaseMembership { .. }
+                | Proposition::Conjunction(_)
+                | Proposition::Disjunction(_)
+                | Proposition::Implication { .. }
+                | Proposition::ContentConservation(_)
+                | Proposition::FloatIntegerConversion(_)
+                | Proposition::IeeeFloatIntegerExact { .. }
+                | Proposition::IntegerIeeeFloatExact { .. }
+                | Proposition::DeclarationIdentity(_)
+                | Proposition::IsMere(_)
+                | Proposition::Squash(_)
+                | Proposition::Boxed(_)
+                | Proposition::Universal { .. }
+                | Proposition::PortWritten { .. }
+                | Proposition::ModelSpecificWritten { .. } => None,
             };
             let comparisons = match truth {
                 Some((left, right))
@@ -691,7 +856,34 @@ fn check_prepared_machine(
                         .map(identical_truth)
                         .collect::<Option<Vec<_>>>()
                         .unwrap_or_default(),
-                    part => identical_truth(part).into_iter().collect(),
+                    part @ Proposition::Truth
+                    | part @ Proposition::Falsehood
+                    | part @ Proposition::Atom(_)
+                    | part @ Proposition::CpuSupports(_)
+                    | part @ Proposition::Equal(..)
+                    | part @ Proposition::LessThan(..)
+                    | part @ Proposition::LessOrEqual(..)
+                    | part @ Proposition::IntegerMathEqual(..)
+                    | part @ Proposition::IntegerMathLessThan(..)
+                    | part @ Proposition::IntegerMathLessOrEqual(..)
+                    | part @ Proposition::IeeeFloatComparison { .. }
+                    | part @ Proposition::ScalarIeeeFloatComparison { .. }
+                    | part @ Proposition::StructuralCaseMembership { .. }
+                    | part @ Proposition::Disjunction(_)
+                    | part @ Proposition::Implication { .. }
+                    | part @ Proposition::ContentConservation(_)
+                    | part @ Proposition::FloatIntegerConversion(_)
+                    | part @ Proposition::IeeeFloatIntegerExact { .. }
+                    | part @ Proposition::IntegerIeeeFloatExact { .. }
+                    | part @ Proposition::DeclarationIdentity(_)
+                    | part @ Proposition::IsMere(_)
+                    | part @ Proposition::Squash(_)
+                    | part @ Proposition::Boxed(_)
+                    | part @ Proposition::Universal { .. }
+                    | part @ Proposition::PortWritten { .. }
+                    | part @ Proposition::ModelSpecificWritten { .. } => {
+                        identical_truth(part).into_iter().collect()
+                    }
                 },
                 _ => Vec::new(),
             };
@@ -726,7 +918,26 @@ fn check_prepared_machine(
                                     &mut at_exit,
                                 )
                             }
-                            _ => equality::discharge(
+                            ObligationKind::Claim { .. }
+                            | ObligationKind::Loan { .. }
+                            | ObligationKind::RestorationWindow { .. }
+                            | ObligationKind::DomainDebt { .. }
+                            | ObligationKind::EstablishmentDebt { .. }
+                            | ObligationKind::ExecutableMembership { .. }
+                            | ObligationKind::IrrefutableCase { .. }
+                            | ObligationKind::IntegerWidthPositive { .. }
+                            | ObligationKind::RecordIndexCompatibility { .. }
+                            | ObligationKind::TheoremRequirement { .. }
+                            | ObligationKind::CallRequirement { .. }
+                            | ObligationKind::CollectionRequirement { .. }
+                            | ObligationKind::OperationSafety { .. }
+                            | ObligationKind::AssemblyInstructionContract { .. }
+                            | ObligationKind::DataDomain { .. }
+                            | ObligationKind::ArrivalInvariant { .. }
+                            | ObligationKind::PublishedGuarantee { .. }
+                            | ObligationKind::CrashCoverage { .. }
+                            | ObligationKind::WellFoundedness { .. }
+                            | ObligationKind::RankComparison { .. } => equality::discharge(
                                 module,
                                 lowered,
                                 tables,
@@ -949,7 +1160,26 @@ fn check_prepared_machine(
             ObligationKind::IrrefutableCase { place, case } => {
                 Some((index, obligation, row.created_at, place, case))
             }
-            _ => None,
+            ObligationKind::Claim { .. }
+            | ObligationKind::Loan { .. }
+            | ObligationKind::RestorationWindow { .. }
+            | ObligationKind::DomainDebt { .. }
+            | ObligationKind::EstablishmentDebt { .. }
+            | ObligationKind::ExecutableMembership { .. }
+            | ObligationKind::IntegerWidthPositive { .. }
+            | ObligationKind::RecordIndexCompatibility { .. }
+            | ObligationKind::TheoremRequirement { .. }
+            | ObligationKind::CallRequirement { .. }
+            | ObligationKind::CollectionRequirement { .. }
+            | ObligationKind::OperationSafety { .. }
+            | ObligationKind::AssemblyInstructionContract { .. }
+            | ObligationKind::DataDomain { .. }
+            | ObligationKind::ArrivalInvariant { .. }
+            | ObligationKind::NormalGuarantee { .. }
+            | ObligationKind::PublishedGuarantee { .. }
+            | ObligationKind::CrashCoverage { .. }
+            | ObligationKind::WellFoundedness { .. }
+            | ObligationKind::RankComparison { .. } => None,
         })
         .collect();
     for (index, obligation, created_at, place, case) in irrefutable_cases {
@@ -1470,7 +1700,126 @@ pub(super) fn form_body_facts<'a>(
                         );
                     }
                 }
-                _ => {}
+                terminal_psi::OperationKind::ActivateTaskRegister { .. }
+                | terminal_psi::OperationKind::PackedIntegerUnary { .. }
+                | terminal_psi::OperationKind::PackedIntegerBinary { .. }
+                | terminal_psi::OperationKind::PackedIntegerTernary { .. }
+                | terminal_psi::OperationKind::PackedFloatUnary { .. }
+                | terminal_psi::OperationKind::PackedFloatBinary { .. }
+                | terminal_psi::OperationKind::PackedFloatTernary { .. }
+                | terminal_psi::OperationKind::ReadTaskRegister { .. }
+                | terminal_psi::OperationKind::ReloadSegmentDescriptors { .. }
+                | terminal_psi::OperationKind::ReadSegmentSelector { .. }
+                | terminal_psi::OperationKind::ReadScalarApplication { .. }
+                | terminal_psi::OperationKind::EstablishNativeCodeLayout { .. }
+                | terminal_psi::OperationKind::MachineAddress { .. }
+                | terminal_psi::OperationKind::BorrowAt { .. }
+                | terminal_psi::OperationKind::UpgradeMutability { .. }
+                | terminal_psi::OperationKind::StorageAddress { .. }
+                | terminal_psi::OperationKind::StorageAlignment { .. }
+                | terminal_psi::OperationKind::FixedArrayLength { .. }
+                | terminal_psi::OperationKind::GlobalDescriptorTable { .. }
+                | terminal_psi::OperationKind::FxState { .. }
+                | terminal_psi::OperationKind::EstablishAccessReference { .. }
+                | terminal_psi::OperationKind::EstablishReference { .. }
+                | terminal_psi::OperationKind::ReleaseReference { .. }
+                | terminal_psi::OperationKind::EstablishScalarArray { .. }
+                | terminal_psi::OperationKind::EstablishActivationClaim { .. }
+                | terminal_psi::OperationKind::ReleaseActivationClaim { .. }
+                | terminal_psi::OperationKind::SplitActivationClaim { .. }
+                | terminal_psi::OperationKind::MergeActivationClaim { .. }
+                | terminal_psi::OperationKind::EstablishStructuralArray { .. }
+                | terminal_psi::OperationKind::EstablishZeroedStructural { .. }
+                | terminal_psi::OperationKind::EstablishStructuralLocal { .. }
+                | terminal_psi::OperationKind::EstablishPrimitiveLocal { .. }
+                | terminal_psi::OperationKind::PrimitiveScalarRead { .. }
+                | terminal_psi::OperationKind::StructuralByteSequenceFieldLength { .. }
+                | terminal_psi::OperationKind::StructuralByteSequenceFieldByteStore { .. }
+                | terminal_psi::OperationKind::WriteOnlyPrimitiveStore { .. }
+                | terminal_psi::OperationKind::ByteSequenceStore { .. }
+                | terminal_psi::OperationKind::StructuralByteSequenceFieldStore { .. }
+                | terminal_psi::OperationKind::StructuralByteViewFieldStore { .. }
+                | terminal_psi::OperationKind::StructuralByteSequenceFieldRead { .. }
+                | terminal_psi::OperationKind::StructuralScalarFieldStore { .. }
+                | terminal_psi::OperationKind::MoveStructuralField { .. }
+                | terminal_psi::OperationKind::StoreStructuralField { .. }
+                | terminal_psi::OperationKind::EstablishScalarCase { .. }
+                | terminal_psi::OperationKind::EstablishStructuralCase { .. }
+                | terminal_psi::OperationKind::StructuralCaseMembership { .. }
+                | terminal_psi::OperationKind::MoveStructuralValue { .. }
+                | terminal_psi::OperationKind::DecomposeStructuralValue { .. }
+                | terminal_psi::OperationKind::TransformContent { .. }
+                | terminal_psi::OperationKind::StructuralLeafCopy { .. }
+                | terminal_psi::OperationKind::StructuralCaseLeafCopy { .. }
+                | terminal_psi::OperationKind::EstablishByteSequenceConcatenation { .. }
+                | terminal_psi::OperationKind::EstablishByteSequenceLiteral { .. }
+                | terminal_psi::OperationKind::ByteSequenceLength { .. }
+                | terminal_psi::OperationKind::ByteSequenceRead { .. }
+                | terminal_psi::OperationKind::ByteSequenceWrite { .. }
+                | terminal_psi::OperationKind::ByteSequenceSubslice { .. }
+                | terminal_psi::OperationKind::ByteSequencePredicate { .. }
+                | terminal_psi::OperationKind::ByteSequenceEqual { .. }
+                | terminal_psi::OperationKind::EstablishElementView { .. }
+                | terminal_psi::OperationKind::EstablishMutableElementView { .. }
+                | terminal_psi::OperationKind::ElementViewLength { .. }
+                | terminal_psi::OperationKind::ElementViewRead { .. }
+                | terminal_psi::OperationKind::ElementViewSubslice { .. }
+                | terminal_psi::OperationKind::ElementViewFixedArray { .. }
+                | terminal_psi::OperationKind::ElementViewWrite { .. }
+                | terminal_psi::OperationKind::EstablishTrivialAffineLocal { .. }
+                | terminal_psi::OperationKind::EstablishRecord { .. }
+                | terminal_psi::OperationKind::SelectMachine { .. }
+                | terminal_psi::OperationKind::CallMachine { .. }
+                | terminal_psi::OperationKind::Call { .. }
+                | terminal_psi::OperationKind::CallUnit { .. }
+                | terminal_psi::OperationKind::CallStructuralScalar { .. }
+                | terminal_psi::OperationKind::CallStructural { .. }
+                | terminal_psi::OperationKind::CallStructuralWithScalarArguments { .. }
+                | terminal_psi::OperationKind::BoundaryCall { .. }
+                | terminal_psi::OperationKind::RegisterAccess { .. }
+                | terminal_psi::OperationKind::IntegerConstant { .. }
+                | terminal_psi::OperationKind::BooleanConstant { .. }
+                | terminal_psi::OperationKind::IeeeFloatConstant { .. }
+                | terminal_psi::OperationKind::FloatResultPolicy { .. }
+                | terminal_psi::OperationKind::IeeeFloatCompare { .. }
+                | terminal_psi::OperationKind::ScalarRepresentationView { .. }
+                | terminal_psi::OperationKind::NearestIeeeFloatFusedMultiplyAdd { .. }
+                | terminal_psi::OperationKind::BooleanStructuralField { .. }
+                | terminal_psi::OperationKind::ScalarStructuralField { .. }
+                | terminal_psi::OperationKind::BooleanNot { .. }
+                | terminal_psi::OperationKind::BooleanEqual { .. }
+                | terminal_psi::OperationKind::IntegerEqual { .. }
+                | terminal_psi::OperationKind::IntegerLessThan { .. }
+                | terminal_psi::OperationKind::IntegerLessOrEqual { .. }
+                | terminal_psi::OperationKind::IntegerBitwiseNot { .. }
+                | terminal_psi::OperationKind::IntegerBitOp { .. }
+                | terminal_psi::OperationKind::IntegerWiden { .. }
+                | terminal_psi::OperationKind::IntegerExactCast { .. }
+                | terminal_psi::OperationKind::IntegerBitwiseAnd { .. }
+                | terminal_psi::OperationKind::IntegerBitwiseOr { .. }
+                | terminal_psi::OperationKind::IntegerBitwiseXor { .. }
+                | terminal_psi::OperationKind::WrappingIntegerShiftLeft { .. }
+                | terminal_psi::OperationKind::WrappingIntegerShiftRight { .. }
+                | terminal_psi::OperationKind::ExactIntegerShiftLeft { .. }
+                | terminal_psi::OperationKind::ExactIntegerShiftRight { .. }
+                | terminal_psi::OperationKind::ExactIntegerAdd { .. }
+                | terminal_psi::OperationKind::ExactIntegerSubtract { .. }
+                | terminal_psi::OperationKind::ExactIntegerMultiply { .. }
+                | terminal_psi::OperationKind::ExactIntegerDivide { .. }
+                | terminal_psi::OperationKind::ExactIntegerRemainder { .. }
+                | terminal_psi::OperationKind::WrappingIntegerDivide { .. }
+                | terminal_psi::OperationKind::WrappingIntegerRemainder { .. }
+                | terminal_psi::OperationKind::SaturatingIntegerDivide { .. }
+                | terminal_psi::OperationKind::SaturatingIntegerRemainder { .. }
+                | terminal_psi::OperationKind::WrappingIntegerAdd { .. }
+                | terminal_psi::OperationKind::SaturatingIntegerAdd { .. }
+                | terminal_psi::OperationKind::WrappingIntegerSubtract { .. }
+                | terminal_psi::OperationKind::SaturatingIntegerSubtract { .. }
+                | terminal_psi::OperationKind::WrappingIntegerMultiply { .. }
+                | terminal_psi::OperationKind::SaturatingIntegerMultiply { .. }
+                | terminal_psi::OperationKind::TrappingInteger { .. }
+                | terminal_psi::OperationKind::AtomicAccess { .. }
+                | terminal_psi::OperationKind::AtomicFence { .. } => {}
             }
             if let terminal_psi::OperationKind::ReadScalarApplication { application } =
                 operation.kind
@@ -1693,7 +2042,7 @@ pub(super) fn fill_contract_facts<'a>(
                 })
                 .map(|applied| applied.statement.clone())
                 .collect::<Vec<_>>(),
-            _ => Vec::new(),
+            Callee::Declared(_) | Callee::Selected { .. } => Vec::new(),
         };
         // Sibling implementation guarantees for this call (`RealizedGuarantee`).
         let realized = match row.callee {
@@ -1703,7 +2052,7 @@ pub(super) fn fill_contract_facts<'a>(
                 .filter(|realized| realized.callee == callee)
                 .map(|realized| (realized.clause, realized.statement.clone()))
                 .collect::<Vec<_>>(),
-            _ => Vec::new(),
+            Callee::Declared(_) | Callee::Selected { .. } => Vec::new(),
         };
         let mut ensures = contract.ensures.scalar_clauses().peekable();
         if ensures.peek().is_none() && applied.is_empty() && realized.is_empty() {
@@ -2033,7 +2382,13 @@ fn construction_parts(
             }
             Some(())
         }
-        _ => None,
+        ClauseOperand::Input(_)
+        | ClauseOperand::ProjectedInput(_)
+        | ClauseOperand::Formal(_)
+        | ClauseOperand::Application { .. }
+        | ClauseOperand::MathematicalApplication { .. }
+        | ClauseOperand::FloatMeaning(_)
+        | ClauseOperand::CaseTest { .. } => None,
     }
 }
 

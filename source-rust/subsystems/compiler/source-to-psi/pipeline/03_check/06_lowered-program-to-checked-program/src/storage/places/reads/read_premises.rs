@@ -353,7 +353,128 @@ impl<'a> Storage<'a> {
                     region: terminal_psi::ElementViewRegion::WholeCollection,
                     ..
                 } if source.path.is_empty() => source.place,
-                _ => break,
+                OperationKind::CpuSupports { .. }
+                | OperationKind::ActivateTaskRegister { .. }
+                | OperationKind::PackedIntegerUnary { .. }
+                | OperationKind::PackedIntegerBinary { .. }
+                | OperationKind::PackedIntegerTernary { .. }
+                | OperationKind::PackedFloatUnary { .. }
+                | OperationKind::PackedFloatBinary { .. }
+                | OperationKind::PackedFloatTernary { .. }
+                | OperationKind::ReadTaskRegister { .. }
+                | OperationKind::ReloadSegmentDescriptors { .. }
+                | OperationKind::ReadSegmentSelector { .. }
+                | OperationKind::ReadScalarApplication { .. }
+                | OperationKind::EstablishNativeCodeLayout { .. }
+                | OperationKind::MachineAddress { .. }
+                | OperationKind::BorrowAt { .. }
+                | OperationKind::UpgradeMutability { .. }
+                | OperationKind::StorageAddress { .. }
+                | OperationKind::StorageAlignment { .. }
+                | OperationKind::FixedArrayLength { .. }
+                | OperationKind::GlobalDescriptorTable { .. }
+                | OperationKind::FxState { .. }
+                | OperationKind::EstablishAccessReference { .. }
+                | OperationKind::EstablishReference { .. }
+                | OperationKind::ReleaseReference { .. }
+                | OperationKind::EstablishScalarArray { .. }
+                | OperationKind::EstablishActivationClaim { .. }
+                | OperationKind::ReleaseActivationClaim { .. }
+                | OperationKind::SplitActivationClaim { .. }
+                | OperationKind::MergeActivationClaim { .. }
+                | OperationKind::EstablishStructuralArray { .. }
+                | OperationKind::EstablishZeroedStructural { .. }
+                | OperationKind::EstablishStructuralLocal { .. }
+                | OperationKind::EstablishPrimitiveLocal { .. }
+                | OperationKind::PrimitiveScalarRead { .. }
+                | OperationKind::StructuralByteSequenceFieldLength { .. }
+                | OperationKind::StructuralByteSequenceFieldByteStore { .. }
+                | OperationKind::WriteOnlyPrimitiveStore { .. }
+                | OperationKind::ByteSequenceStore { .. }
+                | OperationKind::StructuralByteSequenceFieldStore { .. }
+                | OperationKind::StructuralByteViewFieldStore { .. }
+                | OperationKind::StructuralByteSequenceFieldRead { .. }
+                | OperationKind::StructuralScalarFieldStore { .. }
+                | OperationKind::MoveStructuralField { .. }
+                | OperationKind::StoreStructuralField { .. }
+                | OperationKind::EstablishScalarCase { .. }
+                | OperationKind::EstablishStructuralCase { .. }
+                | OperationKind::StructuralCaseMembership { .. }
+                | OperationKind::MoveStructuralValue { .. }
+                | OperationKind::DecomposeStructuralValue { .. }
+                | OperationKind::TransformContent { .. }
+                | OperationKind::StructuralLeafCopy { .. }
+                | OperationKind::StructuralCaseLeafCopy { .. }
+                | OperationKind::EstablishByteSequenceConcatenation { .. }
+                | OperationKind::EstablishByteSequenceLiteral { .. }
+                | OperationKind::ByteSequenceLength { .. }
+                | OperationKind::ByteSequenceRead { .. }
+                | OperationKind::ByteSequenceWrite { .. }
+                | OperationKind::ByteSequenceSubslice { .. }
+                | OperationKind::ByteSequencePredicate { .. }
+                | OperationKind::ByteSequenceEqual { .. }
+                | OperationKind::EstablishElementView { .. }
+                | OperationKind::EstablishMutableElementView { .. }
+                | OperationKind::ElementViewLength { .. }
+                | OperationKind::ElementViewRead { .. }
+                | OperationKind::ElementViewSubslice { .. }
+                | OperationKind::ElementViewFixedArray { .. }
+                | OperationKind::ElementViewWrite { .. }
+                | OperationKind::EstablishTrivialAffineLocal { .. }
+                | OperationKind::EstablishRecord { .. }
+                | OperationKind::SelectMachine { .. }
+                | OperationKind::CallMachine { .. }
+                | OperationKind::Call { .. }
+                | OperationKind::CallUnit { .. }
+                | OperationKind::CallStructuralScalar { .. }
+                | OperationKind::CallStructural { .. }
+                | OperationKind::CallStructuralWithScalarArguments { .. }
+                | OperationKind::BoundaryCall { .. }
+                | OperationKind::PortWrite { .. }
+                | OperationKind::RegisterAccess { .. }
+                | OperationKind::IntegerConstant { .. }
+                | OperationKind::BooleanConstant { .. }
+                | OperationKind::IeeeFloatConstant { .. }
+                | OperationKind::FloatResultPolicy { .. }
+                | OperationKind::IeeeFloatCompare { .. }
+                | OperationKind::ScalarRepresentationView { .. }
+                | OperationKind::NearestIeeeFloatFusedMultiplyAdd { .. }
+                | OperationKind::BooleanStructuralField { .. }
+                | OperationKind::ScalarStructuralField { .. }
+                | OperationKind::BooleanNot { .. }
+                | OperationKind::BooleanEqual { .. }
+                | OperationKind::IntegerEqual { .. }
+                | OperationKind::IntegerLessThan { .. }
+                | OperationKind::IntegerLessOrEqual { .. }
+                | OperationKind::IntegerBitwiseNot { .. }
+                | OperationKind::IntegerBitOp { .. }
+                | OperationKind::IntegerWiden { .. }
+                | OperationKind::IntegerExactCast { .. }
+                | OperationKind::IntegerBitwiseAnd { .. }
+                | OperationKind::IntegerBitwiseOr { .. }
+                | OperationKind::IntegerBitwiseXor { .. }
+                | OperationKind::WrappingIntegerShiftLeft { .. }
+                | OperationKind::WrappingIntegerShiftRight { .. }
+                | OperationKind::ExactIntegerShiftLeft { .. }
+                | OperationKind::ExactIntegerShiftRight { .. }
+                | OperationKind::ExactIntegerAdd { .. }
+                | OperationKind::ExactIntegerSubtract { .. }
+                | OperationKind::ExactIntegerMultiply { .. }
+                | OperationKind::ExactIntegerDivide { .. }
+                | OperationKind::ExactIntegerRemainder { .. }
+                | OperationKind::WrappingIntegerDivide { .. }
+                | OperationKind::WrappingIntegerRemainder { .. }
+                | OperationKind::SaturatingIntegerDivide { .. }
+                | OperationKind::SaturatingIntegerRemainder { .. }
+                | OperationKind::WrappingIntegerAdd { .. }
+                | OperationKind::SaturatingIntegerAdd { .. }
+                | OperationKind::WrappingIntegerSubtract { .. }
+                | OperationKind::SaturatingIntegerSubtract { .. }
+                | OperationKind::WrappingIntegerMultiply { .. }
+                | OperationKind::SaturatingIntegerMultiply { .. }
+                | OperationKind::TrappingInteger { .. }
+                | OperationKind::AtomicAccess { .. }
+                | OperationKind::AtomicFence { .. } => break,
             };
             root = next;
         }
@@ -640,7 +761,15 @@ impl<'a> Storage<'a> {
                 .enumerate()
                 .filter_map(|(position, segment)| match segment {
                     Segment::RuntimeIndex { selector } => Some((position, *selector)),
-                    _ => None,
+                    Segment::Field(_)
+                    | Segment::Case(_)
+                    | Segment::FixedIndex(_)
+                    | Segment::FixedRange { .. }
+                    | Segment::Extent
+                    | Segment::RepresentationView { .. }
+                    | Segment::Referent
+                    | Segment::AnyElement
+                    | Segment::UnknownContents => None,
                 });
         let Some((position, selector)) = runtime_indices.next() else {
             return Ok(None);
@@ -712,7 +841,23 @@ impl<'a> Storage<'a> {
                 };
                 Some((source, source_contents))
             }
-            _ => None,
+            Reached::Input(_)
+            | Reached::InputProjection(_)
+            | Reached::Cycle
+            | Reached::Value(_)
+            | Reached::ErasedTerm(_)
+            | Reached::Zero(_)
+            | Reached::Extent(_)
+            | Reached::BytePredicate(_)
+            | Reached::Case(_)
+            | Reached::ExcludedCase
+            | Reached::Established(_)
+            | Reached::NamedCase { .. }
+            | Reached::Unknown
+            | Reached::Unestablished
+            | Reached::Open
+            | Reached::PossiblyOpen
+            | Reached::Closed => None,
         };
         let mut arms = Vec::with_capacity(usize::try_from(length).unwrap_or(0));
         let mut any_element_resolved = false;
@@ -1553,7 +1698,13 @@ impl<'a> Storage<'a> {
                         Proposition::LessOrEqual(int_term, one_term),
                     ])))
                 }
-                _ => Ok(None),
+                Stored::Vacated
+                | Stored::ErasedScalar(_)
+                | Stored::Moved(_)
+                | Stored::Case(_)
+                | Stored::Zeroed
+                | Stored::ViewPayload
+                | Stored::UnknownPayloadWrite { .. } => Ok(None),
             };
         };
         if let (ScalarType::Integer(from), ScalarType::Integer(to)) = (*stored_scalar, result_type)
@@ -1655,7 +1806,10 @@ impl<'a> Storage<'a> {
             terminal_semantics::ScalarRepresentationViewPair::BooleanByte { .. } => {
                 (held, observed)
             }
-            _ => return Ok(None),
+            terminal_semantics::ScalarRepresentationViewPair::FloatBits { .. }
+            | terminal_semantics::ScalarRepresentationViewPair::BitsFloat { .. } => {
+                return Ok(None);
+            }
         };
         let zero = semantic_vocabulary::IntegerValue::for_sign(integer.sign(), 0)
             .map_err(|_| self.foreign(concerns, "boolean byte view has no zero carrier"))?;

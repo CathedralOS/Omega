@@ -414,7 +414,31 @@ pub(crate) fn contains_non_integer_declaration_identity(proposition: &Propositio
         Proposition::Conjunction(parts) => {
             parts.iter().any(contains_non_integer_declaration_identity)
         }
-        _ => false,
+        Proposition::Truth
+        | Proposition::Falsehood
+        | Proposition::Atom(_)
+        | Proposition::CpuSupports(_)
+        | Proposition::Equal(..)
+        | Proposition::LessThan(..)
+        | Proposition::LessOrEqual(..)
+        | Proposition::IntegerMathEqual(..)
+        | Proposition::IntegerMathLessThan(..)
+        | Proposition::IntegerMathLessOrEqual(..)
+        | Proposition::IeeeFloatComparison { .. }
+        | Proposition::ScalarIeeeFloatComparison { .. }
+        | Proposition::StructuralCaseMembership { .. }
+        | Proposition::Disjunction(_)
+        | Proposition::Implication { .. }
+        | Proposition::ContentConservation(_)
+        | Proposition::FloatIntegerConversion(_)
+        | Proposition::IeeeFloatIntegerExact { .. }
+        | Proposition::IntegerIeeeFloatExact { .. }
+        | Proposition::IsMere(_)
+        | Proposition::Squash(_)
+        | Proposition::Boxed(_)
+        | Proposition::Universal { .. }
+        | Proposition::PortWritten { .. }
+        | Proposition::ModelSpecificWritten { .. } => false,
     }
 }
 
@@ -437,7 +461,32 @@ pub(crate) fn split_mixed_identity_conjunction(
             {
                 identities.push(clause);
             }
-            other => others.push(other.clone()),
+            other @ Proposition::Truth
+            | other @ Proposition::Falsehood
+            | other @ Proposition::Atom(_)
+            | other @ Proposition::CpuSupports(_)
+            | other @ Proposition::Equal(..)
+            | other @ Proposition::LessThan(..)
+            | other @ Proposition::LessOrEqual(..)
+            | other @ Proposition::IntegerMathEqual(..)
+            | other @ Proposition::IntegerMathLessThan(..)
+            | other @ Proposition::IntegerMathLessOrEqual(..)
+            | other @ Proposition::IeeeFloatComparison { .. }
+            | other @ Proposition::ScalarIeeeFloatComparison { .. }
+            | other @ Proposition::StructuralCaseMembership { .. }
+            | other @ Proposition::Disjunction(_)
+            | other @ Proposition::Implication { .. }
+            | other @ Proposition::ContentConservation(_)
+            | other @ Proposition::FloatIntegerConversion(_)
+            | other @ Proposition::IeeeFloatIntegerExact { .. }
+            | other @ Proposition::IntegerIeeeFloatExact { .. }
+            | other @ Proposition::DeclarationIdentity(_)
+            | other @ Proposition::IsMere(_)
+            | other @ Proposition::Squash(_)
+            | other @ Proposition::Boxed(_)
+            | other @ Proposition::Universal { .. }
+            | other @ Proposition::PortWritten { .. }
+            | other @ Proposition::ModelSpecificWritten { .. } => others.push(other.clone()),
         }
     }
     let mut identities = Vec::new();
@@ -1286,7 +1335,9 @@ fn index_relation(
                 ValueOrigin::MachineParameter { .. } => continue,
                 ValueOrigin::BlockParameter { block, .. } => block,
                 ValueOrigin::Operation(op) => graph.locate(ProgramPoint::AfterOperation(op))?.0,
-                _ => return Ok(None),
+                ValueOrigin::MachineResult
+                | ValueOrigin::StorageContent { .. }
+                | ValueOrigin::StorageCase { .. } => return Ok(None),
             };
             if graph.in_cycle(block)? {
                 return Ok(None);

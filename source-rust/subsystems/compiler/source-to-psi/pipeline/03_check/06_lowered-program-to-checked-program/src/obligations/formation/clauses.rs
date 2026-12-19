@@ -198,7 +198,10 @@ impl ClauseBindings for Scope<'_, '_> {
                     scalar_type: count,
                     value: IntegerValue::Unsigned(u128::from(*index)),
                 },
-                _ => {
+                ScalarReadProjection::Referent
+                | ScalarReadProjection::Extent
+                | ScalarReadProjection::Alignment
+                | ScalarReadProjection::Static(_) => {
                     return Err(BindingError::Malformed(
                         "contract collection selector is absent",
                     ));
@@ -247,7 +250,9 @@ impl ClauseBindings for Scope<'_, '_> {
                         .map(|part| match part {
                             ScalarReadProjection::Static(segment) => Some(*segment),
                             ScalarReadProjection::Referent => Some(Segment::Referent),
-                            _ => None,
+                            ScalarReadProjection::Extent
+                            | ScalarReadProjection::Alignment
+                            | ScalarReadProjection::Index(_) => None,
                         })
                         .collect::<Option<Vec<_>>>()
                         .ok_or(BindingError::Unsupported(

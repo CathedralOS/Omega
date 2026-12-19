@@ -137,7 +137,12 @@ impl<'a> Storage<'a> {
         let owner = if borrowed_arrival && !place.segments.contains(&Segment::Referent) {
             match self.root_kind(place.root, concerns)? {
                 StructuralPlaceKind::BlockParameter { block, .. } => Some(block),
-                _ => None,
+                StructuralPlaceKind::Parameter { .. }
+                | StructuralPlaceKind::Result
+                | StructuralPlaceKind::OperationResult { .. }
+                | StructuralPlaceKind::ByteSequenceLiteral { .. }
+                | StructuralPlaceKind::ProviderAttachment { .. }
+                | StructuralPlaceKind::TrivialAffineLocal { .. } => None,
             }
         } else {
             None
@@ -187,7 +192,7 @@ impl<'a> Storage<'a> {
                 action_ordinal,
             } => (edge, Some((action_ordinal, true))),
             ProgramPoint::Edge(edge) => (edge, None),
-            _ => return Ok(None),
+            ProgramPoint::BlockEntry(_) | ProgramPoint::AfterOperation(_) => return Ok(None),
         };
         if self.graph.locate(point)?.0 != block {
             return Ok(None);
@@ -221,7 +226,7 @@ impl<'a> Storage<'a> {
         }
         Ok(changed.then_some(match asked {
             Asked::Window { .. } => Reached::Closed,
-            _ => Reached::Unknown,
+            Asked::Contents(_) | Asked::Case(..) => Reached::Unknown,
         }))
     }
 

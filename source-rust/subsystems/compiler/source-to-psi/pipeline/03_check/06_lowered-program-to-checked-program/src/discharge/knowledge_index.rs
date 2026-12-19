@@ -55,7 +55,16 @@ pub(crate) fn is_definition(
                 ) && !matches!(definition, ScalarTerm::Value { .. })
                     && !definition.any_value_id(|value| value == *id)
         ),
-        _ => false,
+        Justification::EntryRequirement { .. }
+        | Justification::FormalType
+        | Justification::TheoremGuarantee { .. }
+        | Justification::CallCongruence { .. }
+        | Justification::RealizationGuarantee { .. }
+        | Justification::BranchCondition { .. }
+        | Justification::DispatchBinding { .. }
+        | Justification::ExcludedDispatchCase { .. }
+        | Justification::BlockInvariant { .. }
+        | Justification::Derived { .. } => false,
     }
 }
 
@@ -96,7 +105,16 @@ fn defined_value(
             }
             _ => None,
         },
-        _ => None,
+        Justification::EntryRequirement { .. }
+        | Justification::FormalType
+        | Justification::TheoremGuarantee { .. }
+        | Justification::CallCongruence { .. }
+        | Justification::RealizationGuarantee { .. }
+        | Justification::BranchCondition { .. }
+        | Justification::DispatchBinding { .. }
+        | Justification::ExcludedDispatchCase { .. }
+        | Justification::BlockInvariant { .. }
+        | Justification::Derived { .. } => None,
     }
 }
 
@@ -784,7 +802,9 @@ impl SharedKnowledgeIndex {
                         RowLocation::EdgeDominated { target } => {
                             graph.dominance_of(target)?.dominates(used_dom)
                         }
-                        _ => false,
+                        RowLocation::Block { .. }
+                        | RowLocation::ExactEdge
+                        | RowLocation::Cleanup => false,
                     };
                     if !already_counted {
                         total += 1;
@@ -1288,7 +1308,9 @@ impl KnowledgeIndex {
                     RowLocation::EdgeDominated { target } => {
                         graph.dominance_of(target)?.dominates(used_dom)
                     }
-                    _ => false,
+                    RowLocation::Block { .. } | RowLocation::ExactEdge | RowLocation::Cleanup => {
+                        false
+                    }
                 };
                 if !already_counted && self.visited_row[row_idx as usize] != kept_stamp {
                     disconnected.push(row_idx);
@@ -1845,7 +1867,31 @@ fn try_direct_proof(
                 rule: ProofRule::ConjunctionIntroduction(subproofs),
             })
         }
-        _ => None,
+        Proposition::Falsehood
+        | Proposition::Atom(_)
+        | Proposition::CpuSupports(_)
+        | Proposition::LessThan(..)
+        | Proposition::LessOrEqual(..)
+        | Proposition::IntegerMathEqual(..)
+        | Proposition::IntegerMathLessThan(..)
+        | Proposition::IntegerMathLessOrEqual(..)
+        | Proposition::IeeeFloatComparison { .. }
+        | Proposition::ScalarIeeeFloatComparison { .. }
+        | Proposition::StructuralCaseMembership { .. }
+        | Proposition::Conjunction(_)
+        | Proposition::Disjunction(_)
+        | Proposition::Implication { .. }
+        | Proposition::ContentConservation(_)
+        | Proposition::FloatIntegerConversion(_)
+        | Proposition::IeeeFloatIntegerExact { .. }
+        | Proposition::IntegerIeeeFloatExact { .. }
+        | Proposition::DeclarationIdentity(_)
+        | Proposition::IsMere(_)
+        | Proposition::Squash(_)
+        | Proposition::Boxed(_)
+        | Proposition::Universal { .. }
+        | Proposition::PortWritten { .. }
+        | Proposition::ModelSpecificWritten { .. } => None,
     }
 }
 

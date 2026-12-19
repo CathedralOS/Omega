@@ -40,7 +40,12 @@ pub(in crate::storage::places) fn canonical_segment(
         Segment::Case(case) => Some(CanonicalStructuralPathSegment::Case(*case)),
         Segment::FixedIndex(index) => Some(CanonicalStructuralPathSegment::FixedIndex(*index)),
         Segment::Referent => Some(CanonicalStructuralPathSegment::Referent),
-        _ => None,
+        Segment::FixedRange { .. }
+        | Segment::RuntimeIndex { .. }
+        | Segment::Extent
+        | Segment::RepresentationView { .. }
+        | Segment::AnyElement
+        | Segment::UnknownContents => None,
     }
 }
 
@@ -259,7 +264,18 @@ impl<'a> Storage<'a> {
                     &successor.structural_arguments,
                 ))
             }
-            _ => Err(self.foreign(concerns, "arrival has no runtime argument telescope")),
+            Terminator::EliminateEmpty { .. }
+            | Terminator::InvokeNoNormal { .. }
+            | Terminator::ExternalCompletion { .. }
+            | Terminator::Jump { .. }
+            | Terminator::StructuralCase { .. }
+            | Terminator::Return { .. }
+            | Terminator::ReturnUnit { .. }
+            | Terminator::ReturnStructural { .. }
+            | Terminator::Crash { .. }
+            | Terminator::PrivilegeExit { .. } => {
+                Err(self.foreign(concerns, "arrival has no runtime argument telescope"))
+            }
         }
     }
 
@@ -292,7 +308,18 @@ impl<'a> Storage<'a> {
                     })?;
                 Ok(&successor.erased_arguments)
             }
-            _ => Err(self.foreign(concerns, "arrival has no runtime argument telescope")),
+            Terminator::EliminateEmpty { .. }
+            | Terminator::InvokeNoNormal { .. }
+            | Terminator::ExternalCompletion { .. }
+            | Terminator::Jump { .. }
+            | Terminator::StructuralCase { .. }
+            | Terminator::Return { .. }
+            | Terminator::ReturnUnit { .. }
+            | Terminator::ReturnStructural { .. }
+            | Terminator::Crash { .. }
+            | Terminator::PrivilegeExit { .. } => {
+                Err(self.foreign(concerns, "arrival has no runtime argument telescope"))
+            }
         }
     }
 
@@ -736,11 +763,56 @@ impl<'a> Storage<'a> {
                 }
                 Projection::Index(term) => match term.as_ref() {
                     ScalarTerm::Value { id, .. } => Segment::RuntimeIndex { selector: *id },
-                    _ => break,
+                    ScalarTerm::DeclarationApplication { .. }
+                    | ScalarTerm::Application { .. }
+                    | ScalarTerm::StructuralRead { .. }
+                    | ScalarTerm::IeeeFloatLiteral(_)
+                    | ScalarTerm::BooleanField { .. }
+                    | ScalarTerm::IntegerField { .. }
+                    | ScalarTerm::IeeeFloatField { .. }
+                    | ScalarTerm::ViewExtent { .. }
+                    | ScalarTerm::Boolean(_)
+                    | ScalarTerm::BooleanNot { .. }
+                    | ScalarTerm::BooleanEqual { .. }
+                    | ScalarTerm::IntegerEqual { .. }
+                    | ScalarTerm::IntegerLessThan { .. }
+                    | ScalarTerm::IntegerLessOrEqual { .. }
+                    | ScalarTerm::IntegerBitwiseAnd { .. }
+                    | ScalarTerm::IntegerBitwiseNot { .. }
+                    | ScalarTerm::IntegerWiden { .. }
+                    | ScalarTerm::IntegerExactCast { .. }
+                    | ScalarTerm::IntegerBitwiseOr { .. }
+                    | ScalarTerm::IntegerBitwiseXor { .. }
+                    | ScalarTerm::WrappingIntegerShiftLeft { .. }
+                    | ScalarTerm::WrappingIntegerShiftRight { .. }
+                    | ScalarTerm::ExactIntegerShiftLeft { .. }
+                    | ScalarTerm::ExactIntegerShiftRight { .. }
+                    | ScalarTerm::ExactIntegerAdd { .. }
+                    | ScalarTerm::ExactIntegerSubtract { .. }
+                    | ScalarTerm::ExactIntegerMultiply { .. }
+                    | ScalarTerm::ExactIntegerDivide { .. }
+                    | ScalarTerm::ExactIntegerRemainder { .. }
+                    | ScalarTerm::WrappingIntegerDivide { .. }
+                    | ScalarTerm::WrappingIntegerRemainder { .. }
+                    | ScalarTerm::SaturatingIntegerDivide { .. }
+                    | ScalarTerm::SaturatingIntegerRemainder { .. }
+                    | ScalarTerm::Integer { .. }
+                    | ScalarTerm::WrappingIntegerAdd { .. }
+                    | ScalarTerm::SaturatingIntegerAdd { .. }
+                    | ScalarTerm::WrappingIntegerSubtract { .. }
+                    | ScalarTerm::SaturatingIntegerSubtract { .. }
+                    | ScalarTerm::WrappingIntegerMultiply { .. }
+                    | ScalarTerm::SaturatingIntegerMultiply { .. }
+                    | ScalarTerm::ByteSequencePredicate { .. }
+                    | ScalarTerm::WideInteger { .. }
+                    | ScalarTerm::IeeeFloatBits { .. } => break,
                 },
                 // A pointer may lead outside its container. An entry premise
                 // cannot vouch for later observations through a changed backing.
-                _ => return Ok(self.log.is_empty()),
+                Projection::Referent
+                | Projection::Extent
+                | Projection::Alignment
+                | Projection::Static(_) => return Ok(self.log.is_empty()),
             };
             segments.push(segment);
         }

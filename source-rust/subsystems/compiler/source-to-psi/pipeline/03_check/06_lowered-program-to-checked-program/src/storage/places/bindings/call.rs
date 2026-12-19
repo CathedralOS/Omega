@@ -123,7 +123,47 @@ impl crate::Bindings for TheoremSubjects<'_, '_, '_> {
             | ScalarTerm::IeeeFloatField { root, path, .. } => {
                 self.held.caller_scalar(*root, path, scalar_type)
             }
-            other => Ok(other.clone()),
+            other @ ScalarTerm::DeclarationApplication { .. }
+            | other @ ScalarTerm::Application { .. }
+            | other @ ScalarTerm::StructuralRead { .. }
+            | other @ ScalarTerm::IeeeFloatLiteral(_)
+            | other @ ScalarTerm::Value { .. }
+            | other @ ScalarTerm::ViewExtent { .. }
+            | other @ ScalarTerm::Boolean(_)
+            | other @ ScalarTerm::BooleanNot { .. }
+            | other @ ScalarTerm::BooleanEqual { .. }
+            | other @ ScalarTerm::IntegerEqual { .. }
+            | other @ ScalarTerm::IntegerLessThan { .. }
+            | other @ ScalarTerm::IntegerLessOrEqual { .. }
+            | other @ ScalarTerm::IntegerBitwiseAnd { .. }
+            | other @ ScalarTerm::IntegerBitwiseNot { .. }
+            | other @ ScalarTerm::IntegerWiden { .. }
+            | other @ ScalarTerm::IntegerExactCast { .. }
+            | other @ ScalarTerm::IntegerBitwiseOr { .. }
+            | other @ ScalarTerm::IntegerBitwiseXor { .. }
+            | other @ ScalarTerm::WrappingIntegerShiftLeft { .. }
+            | other @ ScalarTerm::WrappingIntegerShiftRight { .. }
+            | other @ ScalarTerm::ExactIntegerShiftLeft { .. }
+            | other @ ScalarTerm::ExactIntegerShiftRight { .. }
+            | other @ ScalarTerm::ExactIntegerAdd { .. }
+            | other @ ScalarTerm::ExactIntegerSubtract { .. }
+            | other @ ScalarTerm::ExactIntegerMultiply { .. }
+            | other @ ScalarTerm::ExactIntegerDivide { .. }
+            | other @ ScalarTerm::ExactIntegerRemainder { .. }
+            | other @ ScalarTerm::WrappingIntegerDivide { .. }
+            | other @ ScalarTerm::WrappingIntegerRemainder { .. }
+            | other @ ScalarTerm::SaturatingIntegerDivide { .. }
+            | other @ ScalarTerm::SaturatingIntegerRemainder { .. }
+            | other @ ScalarTerm::Integer { .. }
+            | other @ ScalarTerm::WrappingIntegerAdd { .. }
+            | other @ ScalarTerm::SaturatingIntegerAdd { .. }
+            | other @ ScalarTerm::WrappingIntegerSubtract { .. }
+            | other @ ScalarTerm::SaturatingIntegerSubtract { .. }
+            | other @ ScalarTerm::WrappingIntegerMultiply { .. }
+            | other @ ScalarTerm::SaturatingIntegerMultiply { .. }
+            | other @ ScalarTerm::ByteSequencePredicate { .. }
+            | other @ ScalarTerm::WideInteger { .. }
+            | other @ ScalarTerm::IeeeFloatBits { .. } => Ok(other.clone()),
         }
     }
 
@@ -195,7 +235,47 @@ impl<'a> AtCall<'_, 'a> {
                 ScalarTerm::IntegerField { root, path, .. }
                 | ScalarTerm::BooleanField { root, path, .. }
                 | ScalarTerm::IeeeFloatField { root, path, .. } => (*root, path),
-                _ => continue,
+                ScalarTerm::DeclarationApplication { .. }
+                | ScalarTerm::Application { .. }
+                | ScalarTerm::StructuralRead { .. }
+                | ScalarTerm::IeeeFloatLiteral(_)
+                | ScalarTerm::Value { .. }
+                | ScalarTerm::ViewExtent { .. }
+                | ScalarTerm::Boolean(_)
+                | ScalarTerm::BooleanNot { .. }
+                | ScalarTerm::BooleanEqual { .. }
+                | ScalarTerm::IntegerEqual { .. }
+                | ScalarTerm::IntegerLessThan { .. }
+                | ScalarTerm::IntegerLessOrEqual { .. }
+                | ScalarTerm::IntegerBitwiseAnd { .. }
+                | ScalarTerm::IntegerBitwiseNot { .. }
+                | ScalarTerm::IntegerWiden { .. }
+                | ScalarTerm::IntegerExactCast { .. }
+                | ScalarTerm::IntegerBitwiseOr { .. }
+                | ScalarTerm::IntegerBitwiseXor { .. }
+                | ScalarTerm::WrappingIntegerShiftLeft { .. }
+                | ScalarTerm::WrappingIntegerShiftRight { .. }
+                | ScalarTerm::ExactIntegerShiftLeft { .. }
+                | ScalarTerm::ExactIntegerShiftRight { .. }
+                | ScalarTerm::ExactIntegerAdd { .. }
+                | ScalarTerm::ExactIntegerSubtract { .. }
+                | ScalarTerm::ExactIntegerMultiply { .. }
+                | ScalarTerm::ExactIntegerDivide { .. }
+                | ScalarTerm::ExactIntegerRemainder { .. }
+                | ScalarTerm::WrappingIntegerDivide { .. }
+                | ScalarTerm::WrappingIntegerRemainder { .. }
+                | ScalarTerm::SaturatingIntegerDivide { .. }
+                | ScalarTerm::SaturatingIntegerRemainder { .. }
+                | ScalarTerm::Integer { .. }
+                | ScalarTerm::WrappingIntegerAdd { .. }
+                | ScalarTerm::SaturatingIntegerAdd { .. }
+                | ScalarTerm::WrappingIntegerSubtract { .. }
+                | ScalarTerm::SaturatingIntegerSubtract { .. }
+                | ScalarTerm::WrappingIntegerMultiply { .. }
+                | ScalarTerm::SaturatingIntegerMultiply { .. }
+                | ScalarTerm::ByteSequencePredicate { .. }
+                | ScalarTerm::WideInteger { .. }
+                | ScalarTerm::IeeeFloatBits { .. } => continue,
             };
             *term = self.caller_scalar(root, path, term.scalar_type())?;
         }
@@ -430,7 +510,20 @@ impl AtCall<'_, '_> {
                 ));
             }
             _ if actual.segments.is_empty() => actual,
-            _ => {
+            Reached::Cycle
+            | Reached::Value(_)
+            | Reached::ErasedTerm(_)
+            | Reached::Zero(_)
+            | Reached::Extent(_)
+            | Reached::BytePredicate(_)
+            | Reached::Case(_)
+            | Reached::ExcludedCase
+            | Reached::NamedCase { .. }
+            | Reached::Unknown
+            | Reached::Unestablished
+            | Reached::Open
+            | Reached::PossiblyOpen
+            | Reached::Closed => {
                 return Err(crate::Unbound::Unproved(
                     "no single input supplies this projected value",
                 ));
@@ -457,7 +550,15 @@ impl AtCall<'_, '_> {
                         value.scalar_type,
                     )))
                 }
-                _ => canonical_segment(segment)
+                Segment::Field(_)
+                | Segment::Case(_)
+                | Segment::FixedIndex(_)
+                | Segment::FixedRange { .. }
+                | Segment::Extent
+                | Segment::RepresentationView { .. }
+                | Segment::Referent
+                | Segment::AnyElement
+                | Segment::UnknownContents => canonical_segment(segment)
                     .ok_or(crate::Unbound::Unproved(
                         "an identity operand has no input path",
                     ))?
@@ -533,7 +634,22 @@ impl crate::Bindings for AtCall<'_, '_> {
         {
             Reached::Input(parameter) => Ok(parameter),
             _ if actual.segments.is_empty() => Ok(actual.root),
-            _ => Err(crate::Unbound::Unproved(
+            Reached::InputProjection(_)
+            | Reached::Cycle
+            | Reached::Value(_)
+            | Reached::ErasedTerm(_)
+            | Reached::Zero(_)
+            | Reached::Extent(_)
+            | Reached::BytePredicate(_)
+            | Reached::Case(_)
+            | Reached::ExcludedCase
+            | Reached::Established(_)
+            | Reached::NamedCase { .. }
+            | Reached::Unknown
+            | Reached::Unestablished
+            | Reached::Open
+            | Reached::PossiblyOpen
+            | Reached::Closed => Err(crate::Unbound::Unproved(
                 "no single input supplies this whole value",
             )),
         }

@@ -63,7 +63,9 @@ impl Storage<'_> {
                 .map_err(|detail| self.foreign(concerns, detail))?;
             let concrete = match catalog[index].event {
                 TerminalPackageEvent::Construct { .. } => from,
-                _ => to,
+                TerminalPackageEvent::Project { .. }
+                | TerminalPackageEvent::Invoke { .. }
+                | TerminalPackageEvent::Store { .. } => to,
             };
             if checked
                 .field_type(self.machine, operation.id, field)

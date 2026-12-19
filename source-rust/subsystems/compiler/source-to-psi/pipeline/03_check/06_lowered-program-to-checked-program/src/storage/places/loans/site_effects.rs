@@ -516,7 +516,16 @@ impl PreparedSiteEffects {
             let at = (block.id, pos);
             let concerns = match &block.terminator {
                 terminal_psi::Terminator::StructuralCase { .. } => Construct::Block(block.id),
-                terminator => terminator
+                terminator @ terminal_psi::Terminator::EliminateEmpty { .. }
+                | terminator @ terminal_psi::Terminator::InvokeNoNormal { .. }
+                | terminator @ terminal_psi::Terminator::ExternalCompletion { .. }
+                | terminator @ terminal_psi::Terminator::Jump { .. }
+                | terminator @ terminal_psi::Terminator::Conditional { .. }
+                | terminator @ terminal_psi::Terminator::Return { .. }
+                | terminator @ terminal_psi::Terminator::ReturnUnit { .. }
+                | terminator @ terminal_psi::Terminator::ReturnStructural { .. }
+                | terminator @ terminal_psi::Terminator::Crash { .. }
+                | terminator @ terminal_psi::Terminator::PrivilegeExit { .. } => terminator
                     .edges()
                     .next()
                     .map_or(Construct::Block(block.id), Construct::Edge),

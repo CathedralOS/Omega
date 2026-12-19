@@ -346,7 +346,14 @@ pub(in crate::storage::places) fn is_stored_view(field_type: &StructuralFieldTyp
     match field_type {
         StructuralFieldType::ByteSequence(carrier)
         | StructuralFieldType::PredicateByteSequence { carrier, .. } => shared(carrier),
-        _ => false,
+        StructuralFieldType::Scalar(_)
+        | StructuralFieldType::Atomic(_)
+        | StructuralFieldType::AtomicBoundedInteger(_)
+        | StructuralFieldType::BoundedInteger(_)
+        | StructuralFieldType::RefinedScalar(_)
+        | StructuralFieldType::IeeeFloat(_)
+        | StructuralFieldType::Structural(_)
+        | StructuralFieldType::Erased { .. } => false,
     }
 }
 
@@ -368,7 +375,7 @@ pub(in crate::storage::places) fn provider_value_scalar(scalar: ScalarType) -> b
     match scalar {
         ScalarType::Integer(integer) if integer.is_address() => true,
         ScalarType::Callable(_) => false,
-        _ => matches!(
+        ScalarType::Boolean | ScalarType::Integer(_) | ScalarType::IeeeFloat(_) => matches!(
             terminal_semantics::reference_storage_byte_width(scalar),
             Some(1..=8)
         ),

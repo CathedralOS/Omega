@@ -402,7 +402,9 @@ impl Graph {
                 edge,
                 action_ordinal,
             } => Some((edge, action_ordinal, true)),
-            _ => None,
+            ProgramPoint::BlockEntry(_)
+            | ProgramPoint::AfterOperation(_)
+            | ProgramPoint::Edge(_) => None,
         };
         if let Some((edge, ordinal, after)) = cleanup(available) {
             if let Some((used_edge, used_ordinal, used_after)) = cleanup(used)

@@ -31,7 +31,10 @@ fn order(proposition: &Proposition, format: IeeeFloatFormat) -> Option<Order<'_>
     let strict = match kind {
         IeeeFloatComparisonKind::LessThan => true,
         IeeeFloatComparisonKind::LessOrEqual => false,
-        _ => return None,
+        IeeeFloatComparisonKind::Equal
+        | IeeeFloatComparisonKind::NotEqual
+        | IeeeFloatComparisonKind::NotLessThan
+        | IeeeFloatComparisonKind::NotLessOrEqual => return None,
     };
     Some(Order {
         left,
@@ -84,7 +87,9 @@ fn order_edges(proposition: &Proposition, format: IeeeFloatFormat) -> [Option<Or
                 strict: false,
             }),
         ],
-        _ => [None, None],
+        IeeeFloatComparisonKind::NotEqual
+        | IeeeFloatComparisonKind::NotLessThan
+        | IeeeFloatComparisonKind::NotLessOrEqual => [None, None],
     }
 }
 
@@ -278,9 +283,58 @@ impl Prover<'_> {
                 Proposition::ScalarIeeeFloatComparison { format, .. } => Some(*format),
                 Proposition::Implication { premise, .. } => match premise.as_ref() {
                     Proposition::ScalarIeeeFloatComparison { format, .. } => Some(*format),
-                    _ => None,
+                    Proposition::Truth
+                    | Proposition::Falsehood
+                    | Proposition::Atom(_)
+                    | Proposition::CpuSupports(_)
+                    | Proposition::Equal(..)
+                    | Proposition::LessThan(..)
+                    | Proposition::LessOrEqual(..)
+                    | Proposition::IntegerMathEqual(..)
+                    | Proposition::IntegerMathLessThan(..)
+                    | Proposition::IntegerMathLessOrEqual(..)
+                    | Proposition::IeeeFloatComparison { .. }
+                    | Proposition::StructuralCaseMembership { .. }
+                    | Proposition::Conjunction(_)
+                    | Proposition::Disjunction(_)
+                    | Proposition::Implication { .. }
+                    | Proposition::ContentConservation(_)
+                    | Proposition::FloatIntegerConversion(_)
+                    | Proposition::IeeeFloatIntegerExact { .. }
+                    | Proposition::IntegerIeeeFloatExact { .. }
+                    | Proposition::DeclarationIdentity(_)
+                    | Proposition::IsMere(_)
+                    | Proposition::Squash(_)
+                    | Proposition::Boxed(_)
+                    | Proposition::Universal { .. }
+                    | Proposition::PortWritten { .. }
+                    | Proposition::ModelSpecificWritten { .. } => None,
                 },
-                _ => None,
+                Proposition::Truth
+                | Proposition::Falsehood
+                | Proposition::Atom(_)
+                | Proposition::CpuSupports(_)
+                | Proposition::Equal(..)
+                | Proposition::LessThan(..)
+                | Proposition::LessOrEqual(..)
+                | Proposition::IntegerMathEqual(..)
+                | Proposition::IntegerMathLessThan(..)
+                | Proposition::IntegerMathLessOrEqual(..)
+                | Proposition::IeeeFloatComparison { .. }
+                | Proposition::StructuralCaseMembership { .. }
+                | Proposition::Conjunction(_)
+                | Proposition::Disjunction(_)
+                | Proposition::ContentConservation(_)
+                | Proposition::FloatIntegerConversion(_)
+                | Proposition::IeeeFloatIntegerExact { .. }
+                | Proposition::IntegerIeeeFloatExact { .. }
+                | Proposition::DeclarationIdentity(_)
+                | Proposition::IsMere(_)
+                | Proposition::Squash(_)
+                | Proposition::Boxed(_)
+                | Proposition::Universal { .. }
+                | Proposition::PortWritten { .. }
+                | Proposition::ModelSpecificWritten { .. } => None,
             })
             .collect();
         if formats.is_empty() {

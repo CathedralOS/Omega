@@ -116,7 +116,21 @@ impl Held<'_, '_> {
         match read(None, true)? {
             Reached::Case(selected) => return Ok(Some(CaseAnswer::Holds(selected == case))),
             Reached::NamedCase { place, after } => return Ok(named(place, after)),
-            _ => {}
+            Reached::Input(_)
+            | Reached::InputProjection(_)
+            | Reached::Cycle
+            | Reached::Value(_)
+            | Reached::ErasedTerm(_)
+            | Reached::Zero(_)
+            | Reached::Extent(_)
+            | Reached::BytePredicate(_)
+            | Reached::ExcludedCase
+            | Reached::Established(_)
+            | Reached::Unknown
+            | Reached::Unestablished
+            | Reached::Open
+            | Reached::PossiblyOpen
+            | Reached::Closed => {}
         }
 
         let Shape::Typed(sum_type) = storage.shape(sum, concerns)? else {
@@ -138,7 +152,22 @@ impl Held<'_, '_> {
                 // still identify the Boolean. Writes stay on the reaching walk.
                 return Ok(match read(None, false)? {
                     Reached::NamedCase { place, after } => named(place, after),
-                    _ => None,
+                    Reached::Input(_)
+                    | Reached::InputProjection(_)
+                    | Reached::Cycle
+                    | Reached::Value(_)
+                    | Reached::ErasedTerm(_)
+                    | Reached::Zero(_)
+                    | Reached::Extent(_)
+                    | Reached::BytePredicate(_)
+                    | Reached::Case(_)
+                    | Reached::ExcludedCase
+                    | Reached::Established(_)
+                    | Reached::Unknown
+                    | Reached::Unestablished
+                    | Reached::Open
+                    | Reached::PossiblyOpen
+                    | Reached::Closed => None,
                 });
             }
         }
@@ -663,7 +692,9 @@ impl crate::Bindings for Named<'_> {
                 semantic_vocabulary::ScalarReadProjection::Referent => {
                     prefix.push(CanonicalStructuralPathSegment::Referent);
                 }
-                _ => break,
+                semantic_vocabulary::ScalarReadProjection::Extent
+                | semantic_vocabulary::ScalarReadProjection::Alignment
+                | semantic_vocabulary::ScalarReadProjection::Index(_) => break,
             }
         }
         self.beneath(root, &prefix)?;

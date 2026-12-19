@@ -44,7 +44,9 @@ impl<'a> Storage<'a> {
                     DescriptorSourceOrigin::IncomingContents { query, .. } => {
                         query.exact_location()
                     }
-                    _ => None,
+                    DescriptorSourceOrigin::OwnerBacking(_)
+                    | DescriptorSourceOrigin::Provider(_)
+                    | DescriptorSourceOrigin::Backing(_) => None,
                 };
                 if let Some(location) = slot
                     && matches!(

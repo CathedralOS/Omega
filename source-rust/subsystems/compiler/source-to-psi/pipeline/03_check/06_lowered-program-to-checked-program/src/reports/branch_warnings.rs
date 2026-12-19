@@ -314,7 +314,17 @@ impl<'machine> Analysis<'machine> {
                         .edges
                         .get(*edge)
                         .is_some_and(|row| row.destination == Destination::Block(branch.block)),
-                    _ => true,
+                    Justification::OperationSemantics(_)
+                    | Justification::EntryRequirement { .. }
+                    | Justification::FormalType
+                    | Justification::TheoremGuarantee { .. }
+                    | Justification::CalleeGuarantee { .. }
+                    | Justification::CallCongruence { .. }
+                    | Justification::RealizationGuarantee { .. }
+                    | Justification::DispatchBinding { .. }
+                    | Justification::ExcludedDispatchCase { .. }
+                    | Justification::BlockInvariant { .. }
+                    | Justification::Derived { .. } => true,
                 })
                 .collect();
             if self

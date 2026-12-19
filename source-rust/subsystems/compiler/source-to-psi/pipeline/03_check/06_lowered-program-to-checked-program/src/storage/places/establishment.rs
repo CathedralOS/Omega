@@ -209,7 +209,10 @@ impl<'a> Storage<'a> {
                 };
                 (&result.qualifications, &result.projected_qualifications)
             }
-            _ => return Ok(Vec::new()),
+            StructuralPlaceKind::Result
+            | StructuralPlaceKind::ByteSequenceLiteral { .. }
+            | StructuralPlaceKind::ProviderAttachment { .. }
+            | StructuralPlaceKind::TrivialAffineLocal { .. } => return Ok(Vec::new()),
         };
         let mut domains = Vec::new();
         if owner.segments.is_empty() {
@@ -451,7 +454,20 @@ impl<'a> Storage<'a> {
                 };
                 Some((term, scalar_type))
             }
-            _ => None,
+            Reached::Input(_)
+            | Reached::InputProjection(_)
+            | Reached::Cycle
+            | Reached::Extent(_)
+            | Reached::BytePredicate(_)
+            | Reached::Case(_)
+            | Reached::ExcludedCase
+            | Reached::Established(_)
+            | Reached::NamedCase { .. }
+            | Reached::Unknown
+            | Reached::Unestablished
+            | Reached::Open
+            | Reached::PossiblyOpen
+            | Reached::Closed => None,
         })
     }
 
@@ -463,7 +479,26 @@ impl<'a> Storage<'a> {
             .iter()
             .filter_map(|(id, row)| match row.kind {
                 ObligationKind::DataDomain { operation, clause } => Some((operation, id, clause)),
-                _ => None,
+                ObligationKind::Claim { .. }
+                | ObligationKind::Loan { .. }
+                | ObligationKind::RestorationWindow { .. }
+                | ObligationKind::DomainDebt { .. }
+                | ObligationKind::EstablishmentDebt { .. }
+                | ObligationKind::ExecutableMembership { .. }
+                | ObligationKind::IrrefutableCase { .. }
+                | ObligationKind::IntegerWidthPositive { .. }
+                | ObligationKind::RecordIndexCompatibility { .. }
+                | ObligationKind::TheoremRequirement { .. }
+                | ObligationKind::CallRequirement { .. }
+                | ObligationKind::CollectionRequirement { .. }
+                | ObligationKind::OperationSafety { .. }
+                | ObligationKind::AssemblyInstructionContract { .. }
+                | ObligationKind::ArrivalInvariant { .. }
+                | ObligationKind::NormalGuarantee { .. }
+                | ObligationKind::PublishedGuarantee { .. }
+                | ObligationKind::CrashCoverage { .. }
+                | ObligationKind::WellFoundedness { .. }
+                | ObligationKind::RankComparison { .. } => None,
             })
             .collect();
         if data_domain.len() > 1
@@ -696,7 +731,12 @@ impl<'a> Storage<'a> {
                         .unwrap_or(selector);
                     Projection::Index(Box::new(ScalarTerm::value(selector, scalar_type)))
                 }
-                _ => return None,
+                Segment::FixedRange { .. }
+                | Segment::Extent
+                | Segment::RepresentationView { .. }
+                | Segment::Referent
+                | Segment::AnyElement
+                | Segment::UnknownContents => return None,
             });
         }
         rebased.extend_from_slice(path);

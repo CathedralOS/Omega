@@ -426,7 +426,13 @@ fn covered(
             let leaf = |term: &IntegerMathTerm| match term {
                 IntegerMathTerm::MathValue { source_type, .. } => Some(Some(*source_type)),
                 IntegerMathTerm::IntegerLiteral(_) => Some(None),
-                _ => None,
+                IntegerMathTerm::Embed(_)
+                | IntegerMathTerm::Add(..)
+                | IntegerMathTerm::Subtract(..)
+                | IntegerMathTerm::Multiply(..)
+                | IntegerMathTerm::ShiftLeft { .. }
+                | IntegerMathTerm::Quotient(..)
+                | IntegerMathTerm::Remainder(..) => None,
             };
             let bounded = |term: &IntegerMathTerm| match term {
                 IntegerMathTerm::Add(first, second) => {
@@ -452,7 +458,15 @@ fn covered(
                 _ => false,
             }
         }
-        _ => false,
+        Proposition::Atom(_)
+        | Proposition::IeeeFloatComparison { .. }
+        | Proposition::StructuralCaseMembership { .. }
+        | Proposition::ContentConservation(_)
+        | Proposition::DeclarationIdentity(_)
+        | Proposition::IsMere(_)
+        | Proposition::Squash(_)
+        | Proposition::Boxed(_)
+        | Proposition::Universal { .. } => false,
     }
 }
 
@@ -526,7 +540,27 @@ fn compared_literals(
                 }
             }
         }
-        _ => {}
+        Proposition::Truth
+        | Proposition::Falsehood
+        | Proposition::Atom(_)
+        | Proposition::CpuSupports(_)
+        | Proposition::IntegerMathEqual(..)
+        | Proposition::IntegerMathLessThan(..)
+        | Proposition::IntegerMathLessOrEqual(..)
+        | Proposition::IeeeFloatComparison { .. }
+        | Proposition::ScalarIeeeFloatComparison { .. }
+        | Proposition::StructuralCaseMembership { .. }
+        | Proposition::ContentConservation(_)
+        | Proposition::FloatIntegerConversion(_)
+        | Proposition::IeeeFloatIntegerExact { .. }
+        | Proposition::IntegerIeeeFloatExact { .. }
+        | Proposition::DeclarationIdentity(_)
+        | Proposition::IsMere(_)
+        | Proposition::Squash(_)
+        | Proposition::Boxed(_)
+        | Proposition::Universal { .. }
+        | Proposition::PortWritten { .. }
+        | Proposition::ModelSpecificWritten { .. } => {}
     }
 }
 
@@ -977,7 +1011,46 @@ fn collect_term_subjects(term: &ScalarTerm, out: &mut Vec<ScalarTerm>) {
         {
             out.push(term.clone());
         }
-        _ => {}
+        ScalarTerm::DeclarationApplication { .. }
+        | ScalarTerm::Application { .. }
+        | ScalarTerm::StructuralRead { .. }
+        | ScalarTerm::Value { .. }
+        | ScalarTerm::BooleanField { .. }
+        | ScalarTerm::IntegerField { .. }
+        | ScalarTerm::IeeeFloatField { .. }
+        | ScalarTerm::ViewExtent { .. }
+        | ScalarTerm::BooleanNot { .. }
+        | ScalarTerm::BooleanEqual { .. }
+        | ScalarTerm::IntegerEqual { .. }
+        | ScalarTerm::IntegerLessThan { .. }
+        | ScalarTerm::IntegerLessOrEqual { .. }
+        | ScalarTerm::IntegerBitwiseAnd { .. }
+        | ScalarTerm::IntegerBitwiseNot { .. }
+        | ScalarTerm::IntegerWiden { .. }
+        | ScalarTerm::IntegerExactCast { .. }
+        | ScalarTerm::IntegerBitwiseOr { .. }
+        | ScalarTerm::IntegerBitwiseXor { .. }
+        | ScalarTerm::WrappingIntegerShiftLeft { .. }
+        | ScalarTerm::WrappingIntegerShiftRight { .. }
+        | ScalarTerm::ExactIntegerShiftLeft { .. }
+        | ScalarTerm::ExactIntegerShiftRight { .. }
+        | ScalarTerm::ExactIntegerAdd { .. }
+        | ScalarTerm::ExactIntegerSubtract { .. }
+        | ScalarTerm::ExactIntegerMultiply { .. }
+        | ScalarTerm::ExactIntegerDivide { .. }
+        | ScalarTerm::ExactIntegerRemainder { .. }
+        | ScalarTerm::WrappingIntegerDivide { .. }
+        | ScalarTerm::WrappingIntegerRemainder { .. }
+        | ScalarTerm::SaturatingIntegerDivide { .. }
+        | ScalarTerm::SaturatingIntegerRemainder { .. }
+        | ScalarTerm::WrappingIntegerAdd { .. }
+        | ScalarTerm::SaturatingIntegerAdd { .. }
+        | ScalarTerm::WrappingIntegerSubtract { .. }
+        | ScalarTerm::SaturatingIntegerSubtract { .. }
+        | ScalarTerm::WrappingIntegerMultiply { .. }
+        | ScalarTerm::SaturatingIntegerMultiply { .. }
+        | ScalarTerm::ByteSequencePredicate { .. }
+        | ScalarTerm::IeeeFloatBits { .. } => {}
     }
     for operand in term.operands() {
         collect_term_subjects(operand, out);
@@ -1046,7 +1119,33 @@ fn boolean_value_literal(proposition: &Proposition) -> Option<(ValueId, bool)> {
                 scalar_type: ScalarType::Boolean,
             },
         ) => Some((*id, *value)),
-        _ => None,
+        Proposition::Truth
+        | Proposition::Falsehood
+        | Proposition::Atom(_)
+        | Proposition::CpuSupports(_)
+        | Proposition::Equal(..)
+        | Proposition::LessThan(..)
+        | Proposition::LessOrEqual(..)
+        | Proposition::IntegerMathEqual(..)
+        | Proposition::IntegerMathLessThan(..)
+        | Proposition::IntegerMathLessOrEqual(..)
+        | Proposition::IeeeFloatComparison { .. }
+        | Proposition::ScalarIeeeFloatComparison { .. }
+        | Proposition::StructuralCaseMembership { .. }
+        | Proposition::Conjunction(_)
+        | Proposition::Disjunction(_)
+        | Proposition::Implication { .. }
+        | Proposition::ContentConservation(_)
+        | Proposition::FloatIntegerConversion(_)
+        | Proposition::IeeeFloatIntegerExact { .. }
+        | Proposition::IntegerIeeeFloatExact { .. }
+        | Proposition::DeclarationIdentity(_)
+        | Proposition::IsMere(_)
+        | Proposition::Squash(_)
+        | Proposition::Boxed(_)
+        | Proposition::Universal { .. }
+        | Proposition::PortWritten { .. }
+        | Proposition::ModelSpecificWritten { .. } => None,
     }
 }
 
@@ -1062,7 +1161,32 @@ fn reserve_cases(available: &mut usize, exhausted: &mut bool, count: usize) -> O
 fn boolean_tests(alternative: &Proposition) -> impl Iterator<Item = (ValueId, bool)> + '_ {
     let terms = match alternative {
         Proposition::Conjunction(parts) => parts.as_slice(),
-        term => std::slice::from_ref(term),
+        term @ Proposition::Truth
+        | term @ Proposition::Falsehood
+        | term @ Proposition::Atom(_)
+        | term @ Proposition::CpuSupports(_)
+        | term @ Proposition::Equal(..)
+        | term @ Proposition::LessThan(..)
+        | term @ Proposition::LessOrEqual(..)
+        | term @ Proposition::IntegerMathEqual(..)
+        | term @ Proposition::IntegerMathLessThan(..)
+        | term @ Proposition::IntegerMathLessOrEqual(..)
+        | term @ Proposition::IeeeFloatComparison { .. }
+        | term @ Proposition::ScalarIeeeFloatComparison { .. }
+        | term @ Proposition::StructuralCaseMembership { .. }
+        | term @ Proposition::Disjunction(_)
+        | term @ Proposition::Implication { .. }
+        | term @ Proposition::ContentConservation(_)
+        | term @ Proposition::FloatIntegerConversion(_)
+        | term @ Proposition::IeeeFloatIntegerExact { .. }
+        | term @ Proposition::IntegerIeeeFloatExact { .. }
+        | term @ Proposition::DeclarationIdentity(_)
+        | term @ Proposition::IsMere(_)
+        | term @ Proposition::Squash(_)
+        | term @ Proposition::Boxed(_)
+        | term @ Proposition::Universal { .. }
+        | term @ Proposition::PortWritten { .. }
+        | term @ Proposition::ModelSpecificWritten { .. } => std::slice::from_ref(term),
     };
     terms.iter().filter_map(|term| match term {
         Proposition::Implication {
@@ -1071,7 +1195,33 @@ fn boolean_tests(alternative: &Proposition) -> impl Iterator<Item = (ValueId, bo
         } if matches!(**conclusion, Proposition::Falsehood) => {
             boolean_value_literal(premise).map(|(id, value)| (id, !value))
         }
-        _ => boolean_value_literal(term),
+        Proposition::Truth
+        | Proposition::Falsehood
+        | Proposition::Atom(_)
+        | Proposition::CpuSupports(_)
+        | Proposition::Equal(..)
+        | Proposition::LessThan(..)
+        | Proposition::LessOrEqual(..)
+        | Proposition::IntegerMathEqual(..)
+        | Proposition::IntegerMathLessThan(..)
+        | Proposition::IntegerMathLessOrEqual(..)
+        | Proposition::IeeeFloatComparison { .. }
+        | Proposition::ScalarIeeeFloatComparison { .. }
+        | Proposition::StructuralCaseMembership { .. }
+        | Proposition::Conjunction(_)
+        | Proposition::Disjunction(_)
+        | Proposition::Implication { .. }
+        | Proposition::ContentConservation(_)
+        | Proposition::FloatIntegerConversion(_)
+        | Proposition::IeeeFloatIntegerExact { .. }
+        | Proposition::IntegerIeeeFloatExact { .. }
+        | Proposition::DeclarationIdentity(_)
+        | Proposition::IsMere(_)
+        | Proposition::Squash(_)
+        | Proposition::Boxed(_)
+        | Proposition::Universal { .. }
+        | Proposition::PortWritten { .. }
+        | Proposition::ModelSpecificWritten { .. } => boolean_value_literal(term),
     })
 }
 
@@ -1130,7 +1280,32 @@ fn mutual_exclusion_members(proposition: &Proposition) -> Option<(ValueId, Vec<V
                 others.push(other);
             }
         }
-        single => {
+        single @ Proposition::Truth
+        | single @ Proposition::Falsehood
+        | single @ Proposition::Atom(_)
+        | single @ Proposition::CpuSupports(_)
+        | single @ Proposition::Equal(..)
+        | single @ Proposition::LessThan(..)
+        | single @ Proposition::LessOrEqual(..)
+        | single @ Proposition::IntegerMathEqual(..)
+        | single @ Proposition::IntegerMathLessThan(..)
+        | single @ Proposition::IntegerMathLessOrEqual(..)
+        | single @ Proposition::IeeeFloatComparison { .. }
+        | single @ Proposition::ScalarIeeeFloatComparison { .. }
+        | single @ Proposition::StructuralCaseMembership { .. }
+        | single @ Proposition::Disjunction(_)
+        | single @ Proposition::Implication { .. }
+        | single @ Proposition::ContentConservation(_)
+        | single @ Proposition::FloatIntegerConversion(_)
+        | single @ Proposition::IeeeFloatIntegerExact { .. }
+        | single @ Proposition::IntegerIeeeFloatExact { .. }
+        | single @ Proposition::DeclarationIdentity(_)
+        | single @ Proposition::IsMere(_)
+        | single @ Proposition::Squash(_)
+        | single @ Proposition::Boxed(_)
+        | single @ Proposition::Universal { .. }
+        | single @ Proposition::PortWritten { .. }
+        | single @ Proposition::ModelSpecificWritten { .. } => {
             let (other, false) = boolean_value_literal(single)? else {
                 return None;
             };
@@ -1185,7 +1360,50 @@ fn exact_constant_offset(
             let value = literal(right)?;
             Some(exact_constant_offset(left, subject, integer)?.sub(&value))
         }
-        _ => None,
+        ScalarTerm::DeclarationApplication { .. }
+        | ScalarTerm::Application { .. }
+        | ScalarTerm::StructuralRead { .. }
+        | ScalarTerm::IeeeFloatLiteral(_)
+        | ScalarTerm::Value { .. }
+        | ScalarTerm::BooleanField { .. }
+        | ScalarTerm::IntegerField { .. }
+        | ScalarTerm::IeeeFloatField { .. }
+        | ScalarTerm::ViewExtent { .. }
+        | ScalarTerm::Boolean(_)
+        | ScalarTerm::BooleanNot { .. }
+        | ScalarTerm::BooleanEqual { .. }
+        | ScalarTerm::IntegerEqual { .. }
+        | ScalarTerm::IntegerLessThan { .. }
+        | ScalarTerm::IntegerLessOrEqual { .. }
+        | ScalarTerm::IntegerBitwiseAnd { .. }
+        | ScalarTerm::IntegerBitwiseNot { .. }
+        | ScalarTerm::IntegerWiden { .. }
+        | ScalarTerm::IntegerExactCast { .. }
+        | ScalarTerm::IntegerBitwiseOr { .. }
+        | ScalarTerm::IntegerBitwiseXor { .. }
+        | ScalarTerm::WrappingIntegerShiftLeft { .. }
+        | ScalarTerm::WrappingIntegerShiftRight { .. }
+        | ScalarTerm::ExactIntegerShiftLeft { .. }
+        | ScalarTerm::ExactIntegerShiftRight { .. }
+        | ScalarTerm::ExactIntegerAdd { .. }
+        | ScalarTerm::ExactIntegerSubtract { .. }
+        | ScalarTerm::ExactIntegerMultiply { .. }
+        | ScalarTerm::ExactIntegerDivide { .. }
+        | ScalarTerm::ExactIntegerRemainder { .. }
+        | ScalarTerm::WrappingIntegerDivide { .. }
+        | ScalarTerm::WrappingIntegerRemainder { .. }
+        | ScalarTerm::SaturatingIntegerDivide { .. }
+        | ScalarTerm::SaturatingIntegerRemainder { .. }
+        | ScalarTerm::Integer { .. }
+        | ScalarTerm::WrappingIntegerAdd { .. }
+        | ScalarTerm::SaturatingIntegerAdd { .. }
+        | ScalarTerm::WrappingIntegerSubtract { .. }
+        | ScalarTerm::SaturatingIntegerSubtract { .. }
+        | ScalarTerm::WrappingIntegerMultiply { .. }
+        | ScalarTerm::SaturatingIntegerMultiply { .. }
+        | ScalarTerm::ByteSequencePredicate { .. }
+        | ScalarTerm::WideInteger { .. }
+        | ScalarTerm::IeeeFloatBits { .. } => None,
     }
 }
 
@@ -1229,7 +1447,31 @@ fn order(proposition: &Proposition) -> Option<(bool, &ScalarTerm, &ScalarTerm)> 
     match proposition {
         Proposition::LessOrEqual(left, right) => Some((false, left, right)),
         Proposition::LessThan(left, right) => Some((true, left, right)),
-        _ => None,
+        Proposition::Truth
+        | Proposition::Falsehood
+        | Proposition::Atom(_)
+        | Proposition::CpuSupports(_)
+        | Proposition::Equal(..)
+        | Proposition::IntegerMathEqual(..)
+        | Proposition::IntegerMathLessThan(..)
+        | Proposition::IntegerMathLessOrEqual(..)
+        | Proposition::IeeeFloatComparison { .. }
+        | Proposition::ScalarIeeeFloatComparison { .. }
+        | Proposition::StructuralCaseMembership { .. }
+        | Proposition::Conjunction(_)
+        | Proposition::Disjunction(_)
+        | Proposition::Implication { .. }
+        | Proposition::ContentConservation(_)
+        | Proposition::FloatIntegerConversion(_)
+        | Proposition::IeeeFloatIntegerExact { .. }
+        | Proposition::IntegerIeeeFloatExact { .. }
+        | Proposition::DeclarationIdentity(_)
+        | Proposition::IsMere(_)
+        | Proposition::Squash(_)
+        | Proposition::Boxed(_)
+        | Proposition::Universal { .. }
+        | Proposition::PortWritten { .. }
+        | Proposition::ModelSpecificWritten { .. } => None,
     }
 }
 
@@ -1301,7 +1543,32 @@ fn translate(proof: ProofNode, addend: IntegerMathTerm) -> Option<ProofNode> {
 fn ends(proof: &ProofNode) -> Option<(&IntegerMathTerm, &IntegerMathTerm)> {
     match &proof.conclusion {
         Proposition::IntegerMathLessOrEqual(low, high) => Some((low, high)),
-        _ => None,
+        Proposition::Truth
+        | Proposition::Falsehood
+        | Proposition::Atom(_)
+        | Proposition::CpuSupports(_)
+        | Proposition::Equal(..)
+        | Proposition::LessThan(..)
+        | Proposition::LessOrEqual(..)
+        | Proposition::IntegerMathEqual(..)
+        | Proposition::IntegerMathLessThan(..)
+        | Proposition::IeeeFloatComparison { .. }
+        | Proposition::ScalarIeeeFloatComparison { .. }
+        | Proposition::StructuralCaseMembership { .. }
+        | Proposition::Conjunction(_)
+        | Proposition::Disjunction(_)
+        | Proposition::Implication { .. }
+        | Proposition::ContentConservation(_)
+        | Proposition::FloatIntegerConversion(_)
+        | Proposition::IeeeFloatIntegerExact { .. }
+        | Proposition::IntegerIeeeFloatExact { .. }
+        | Proposition::DeclarationIdentity(_)
+        | Proposition::IsMere(_)
+        | Proposition::Squash(_)
+        | Proposition::Boxed(_)
+        | Proposition::Universal { .. }
+        | Proposition::PortWritten { .. }
+        | Proposition::ModelSpecificWritten { .. } => None,
     }
 }
 
@@ -2038,7 +2305,30 @@ impl<'a> Prover<'a> {
             Proposition::Conjunction(parts) => parts
                 .iter()
                 .any(|part| self.has_structurally_false_order(part)),
-            _ => false,
+            Proposition::Truth
+            | Proposition::Falsehood
+            | Proposition::Atom(_)
+            | Proposition::CpuSupports(_)
+            | Proposition::Equal(..)
+            | Proposition::IntegerMathEqual(..)
+            | Proposition::IntegerMathLessThan(..)
+            | Proposition::IntegerMathLessOrEqual(..)
+            | Proposition::IeeeFloatComparison { .. }
+            | Proposition::ScalarIeeeFloatComparison { .. }
+            | Proposition::StructuralCaseMembership { .. }
+            | Proposition::Disjunction(_)
+            | Proposition::Implication { .. }
+            | Proposition::ContentConservation(_)
+            | Proposition::FloatIntegerConversion(_)
+            | Proposition::IeeeFloatIntegerExact { .. }
+            | Proposition::IntegerIeeeFloatExact { .. }
+            | Proposition::DeclarationIdentity(_)
+            | Proposition::IsMere(_)
+            | Proposition::Squash(_)
+            | Proposition::Boxed(_)
+            | Proposition::Universal { .. }
+            | Proposition::PortWritten { .. }
+            | Proposition::ModelSpecificWritten { .. } => false,
         }
     }
 
@@ -2155,7 +2445,14 @@ fn arithmetic_target(
         .into_iter()
         .find_map(|leaf| match leaf {
             IntegerMathTerm::MathValue { source_type, .. } => Some(*source_type),
-            _ => None,
+            IntegerMathTerm::IntegerLiteral(_)
+            | IntegerMathTerm::Embed(_)
+            | IntegerMathTerm::Add(..)
+            | IntegerMathTerm::Subtract(..)
+            | IntegerMathTerm::Multiply(..)
+            | IntegerMathTerm::ShiftLeft { .. }
+            | IntegerMathTerm::Quotient(..)
+            | IntegerMathTerm::Remainder(..) => None,
         })
         .ok_or("arithmetic goal with no value operand")?;
     let leaf = |leaf: &IntegerMathTerm| -> Result<ScalarTerm, Unproven> {
@@ -2175,7 +2472,16 @@ fn arithmetic_target(
             {
                 Ok(term.as_ref().clone())
             }
-            _ => Err("operand is not a value or literal of the operation's type"),
+            IntegerMathTerm::MathValue { .. }
+            | IntegerMathTerm::Embed(_)
+            | IntegerMathTerm::Add(..)
+            | IntegerMathTerm::Subtract(..)
+            | IntegerMathTerm::Multiply(..)
+            | IntegerMathTerm::ShiftLeft { .. }
+            | IntegerMathTerm::Quotient(..)
+            | IntegerMathTerm::Remainder(..) => {
+                Err("operand is not a value or literal of the operation's type")
+            }
         }
     };
     let (first, second) = (leaf(first)?, leaf(second)?);

@@ -484,7 +484,31 @@ pub(crate) fn check_identity_table(
             }
             match arena.get(body) {
                 Term::Id { ty, .. } => Some(ty),
-                _ => None,
+                Term::Dummy
+                | Term::Variable(_)
+                | Term::Sort(_)
+                | Term::Pi { .. }
+                | Term::Lambda { .. }
+                | Term::Apply { .. }
+                | Term::Sigma { .. }
+                | Term::Pair { .. }
+                | Term::Fst { .. }
+                | Term::Snd { .. }
+                | Term::Two
+                | Term::TwoZero
+                | Term::TwoOne
+                | Term::CaseTwo { .. }
+                | Term::Refl { .. }
+                | Term::IdElim { .. }
+                | Term::Empty
+                | Term::EmptyElim { .. }
+                | Term::Squash { .. }
+                | Term::SquashIntro { .. }
+                | Term::SquashElim { .. }
+                | Term::Box { .. }
+                | Term::BoxIntro { .. }
+                | Term::BoxElim { .. }
+                | Term::Constant { .. } => None,
             }
         };
     for law in &table.laws {
@@ -744,7 +768,19 @@ impl<'a> Declarations<'a> {
                 Named::Law(..) => {
                     return Err("a cited law that is not in the form's Identity table");
                 }
-                _ => {}
+                Named::Carrier(_)
+                | Named::Input(_)
+                | Named::BorrowedPlace(..)
+                | Named::IndexedBorrow(_)
+                | Named::Field(..)
+                | Named::Scalar(_)
+                | Named::Operation(_)
+                | Named::CaseConstruction(..)
+                | Named::CaseTest(..)
+                | Named::Soundness(_)
+                | Named::IntegerEquality(_)
+                | Named::IntegerIdentity(_)
+                | Named::IntegerReflexivity(_) => {}
             }
         }
         let index =
@@ -1239,7 +1275,47 @@ impl<'a> Declarations<'a> {
                 self.entry(Named::Scalar(term.clone()), ty)
             }
             _ if binders.is_empty() => self.entry(Named::Scalar(term.clone()), ty),
-            _ => Err("no whole-value mathematical input for this scalar operand"),
+            ScalarTerm::Application { .. }
+            | ScalarTerm::StructuralRead { .. }
+            | ScalarTerm::Value { .. }
+            | ScalarTerm::BooleanField { .. }
+            | ScalarTerm::IntegerField { .. }
+            | ScalarTerm::IeeeFloatField { .. }
+            | ScalarTerm::ViewExtent { .. }
+            | ScalarTerm::BooleanNot { .. }
+            | ScalarTerm::BooleanEqual { .. }
+            | ScalarTerm::IntegerEqual { .. }
+            | ScalarTerm::IntegerLessThan { .. }
+            | ScalarTerm::IntegerLessOrEqual { .. }
+            | ScalarTerm::IntegerBitwiseAnd { .. }
+            | ScalarTerm::IntegerBitwiseNot { .. }
+            | ScalarTerm::IntegerWiden { .. }
+            | ScalarTerm::IntegerExactCast { .. }
+            | ScalarTerm::IntegerBitwiseOr { .. }
+            | ScalarTerm::IntegerBitwiseXor { .. }
+            | ScalarTerm::WrappingIntegerShiftLeft { .. }
+            | ScalarTerm::WrappingIntegerShiftRight { .. }
+            | ScalarTerm::ExactIntegerShiftLeft { .. }
+            | ScalarTerm::ExactIntegerShiftRight { .. }
+            | ScalarTerm::ExactIntegerAdd { .. }
+            | ScalarTerm::ExactIntegerSubtract { .. }
+            | ScalarTerm::ExactIntegerMultiply { .. }
+            | ScalarTerm::ExactIntegerDivide { .. }
+            | ScalarTerm::ExactIntegerRemainder { .. }
+            | ScalarTerm::WrappingIntegerDivide { .. }
+            | ScalarTerm::WrappingIntegerRemainder { .. }
+            | ScalarTerm::SaturatingIntegerDivide { .. }
+            | ScalarTerm::SaturatingIntegerRemainder { .. }
+            | ScalarTerm::WrappingIntegerAdd { .. }
+            | ScalarTerm::SaturatingIntegerAdd { .. }
+            | ScalarTerm::WrappingIntegerSubtract { .. }
+            | ScalarTerm::SaturatingIntegerSubtract { .. }
+            | ScalarTerm::WrappingIntegerMultiply { .. }
+            | ScalarTerm::SaturatingIntegerMultiply { .. }
+            | ScalarTerm::ByteSequencePredicate { .. }
+            | ScalarTerm::IeeeFloatBits { .. } => {
+                Err("no whole-value mathematical input for this scalar operand")
+            }
         }
     }
 

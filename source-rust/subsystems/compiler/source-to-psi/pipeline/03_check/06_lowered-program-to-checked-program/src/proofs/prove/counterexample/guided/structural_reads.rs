@@ -91,7 +91,45 @@ fn term_has_structural_read_bounded(term: &ScalarTerm, depth: u8) -> bool {
         | ScalarTerm::Boolean(_)
         | semantic_vocabulary::scalar_integer_literal!() => false,
         _ if depth == 0 => false,
-        _ => term
+        ScalarTerm::DeclarationApplication { .. }
+        | ScalarTerm::Application { .. }
+        | ScalarTerm::IeeeFloatLiteral(_)
+        | ScalarTerm::BooleanField { .. }
+        | ScalarTerm::IntegerField { .. }
+        | ScalarTerm::IeeeFloatField { .. }
+        | ScalarTerm::ViewExtent { .. }
+        | ScalarTerm::BooleanNot { .. }
+        | ScalarTerm::BooleanEqual { .. }
+        | ScalarTerm::IntegerEqual { .. }
+        | ScalarTerm::IntegerLessThan { .. }
+        | ScalarTerm::IntegerLessOrEqual { .. }
+        | ScalarTerm::IntegerBitwiseAnd { .. }
+        | ScalarTerm::IntegerBitwiseNot { .. }
+        | ScalarTerm::IntegerWiden { .. }
+        | ScalarTerm::IntegerExactCast { .. }
+        | ScalarTerm::IntegerBitwiseOr { .. }
+        | ScalarTerm::IntegerBitwiseXor { .. }
+        | ScalarTerm::WrappingIntegerShiftLeft { .. }
+        | ScalarTerm::WrappingIntegerShiftRight { .. }
+        | ScalarTerm::ExactIntegerShiftLeft { .. }
+        | ScalarTerm::ExactIntegerShiftRight { .. }
+        | ScalarTerm::ExactIntegerAdd { .. }
+        | ScalarTerm::ExactIntegerSubtract { .. }
+        | ScalarTerm::ExactIntegerMultiply { .. }
+        | ScalarTerm::ExactIntegerDivide { .. }
+        | ScalarTerm::ExactIntegerRemainder { .. }
+        | ScalarTerm::WrappingIntegerDivide { .. }
+        | ScalarTerm::WrappingIntegerRemainder { .. }
+        | ScalarTerm::SaturatingIntegerDivide { .. }
+        | ScalarTerm::SaturatingIntegerRemainder { .. }
+        | ScalarTerm::WrappingIntegerAdd { .. }
+        | ScalarTerm::SaturatingIntegerAdd { .. }
+        | ScalarTerm::WrappingIntegerSubtract { .. }
+        | ScalarTerm::SaturatingIntegerSubtract { .. }
+        | ScalarTerm::WrappingIntegerMultiply { .. }
+        | ScalarTerm::SaturatingIntegerMultiply { .. }
+        | ScalarTerm::ByteSequencePredicate { .. }
+        | ScalarTerm::IeeeFloatBits { .. } => term
             .operands()
             .into_iter()
             .any(|operand| term_has_structural_read_bounded(operand, depth - 1)),
@@ -120,7 +158,27 @@ fn proposition_has_structural_read_bounded(prop: &Proposition, depth: u8) -> boo
         Proposition::Equal(a, b) | Proposition::LessThan(a, b) | Proposition::LessOrEqual(a, b) => {
             term_has_structural_read(a) || term_has_structural_read(b)
         }
-        _ => false,
+        Proposition::Truth
+        | Proposition::Falsehood
+        | Proposition::Atom(_)
+        | Proposition::CpuSupports(_)
+        | Proposition::IntegerMathEqual(..)
+        | Proposition::IntegerMathLessThan(..)
+        | Proposition::IntegerMathLessOrEqual(..)
+        | Proposition::IeeeFloatComparison { .. }
+        | Proposition::ScalarIeeeFloatComparison { .. }
+        | Proposition::StructuralCaseMembership { .. }
+        | Proposition::ContentConservation(_)
+        | Proposition::FloatIntegerConversion(_)
+        | Proposition::IeeeFloatIntegerExact { .. }
+        | Proposition::IntegerIeeeFloatExact { .. }
+        | Proposition::DeclarationIdentity(_)
+        | Proposition::IsMere(_)
+        | Proposition::Squash(_)
+        | Proposition::Boxed(_)
+        | Proposition::Universal { .. }
+        | Proposition::PortWritten { .. }
+        | Proposition::ModelSpecificWritten { .. } => false,
     }
 }
 
@@ -149,7 +207,51 @@ where
             {
                 Ok(literal)
             }
-            _ => Err("scalar actual has no valid closed literal"),
+            semantic_vocabulary::ScalarTerm::DeclarationApplication { .. }
+            | semantic_vocabulary::ScalarTerm::Application { .. }
+            | semantic_vocabulary::ScalarTerm::StructuralRead { .. }
+            | semantic_vocabulary::ScalarTerm::IeeeFloatLiteral(_)
+            | semantic_vocabulary::ScalarTerm::Value { .. }
+            | semantic_vocabulary::ScalarTerm::BooleanField { .. }
+            | semantic_vocabulary::ScalarTerm::IntegerField { .. }
+            | semantic_vocabulary::ScalarTerm::IeeeFloatField { .. }
+            | semantic_vocabulary::ScalarTerm::ViewExtent { .. }
+            | semantic_vocabulary::ScalarTerm::BooleanNot { .. }
+            | semantic_vocabulary::ScalarTerm::BooleanEqual { .. }
+            | semantic_vocabulary::ScalarTerm::IntegerEqual { .. }
+            | semantic_vocabulary::ScalarTerm::IntegerLessThan { .. }
+            | semantic_vocabulary::ScalarTerm::IntegerLessOrEqual { .. }
+            | semantic_vocabulary::ScalarTerm::IntegerBitwiseAnd { .. }
+            | semantic_vocabulary::ScalarTerm::IntegerBitwiseNot { .. }
+            | semantic_vocabulary::ScalarTerm::IntegerWiden { .. }
+            | semantic_vocabulary::ScalarTerm::IntegerExactCast { .. }
+            | semantic_vocabulary::ScalarTerm::IntegerBitwiseOr { .. }
+            | semantic_vocabulary::ScalarTerm::IntegerBitwiseXor { .. }
+            | semantic_vocabulary::ScalarTerm::WrappingIntegerShiftLeft { .. }
+            | semantic_vocabulary::ScalarTerm::WrappingIntegerShiftRight { .. }
+            | semantic_vocabulary::ScalarTerm::ExactIntegerShiftLeft { .. }
+            | semantic_vocabulary::ScalarTerm::ExactIntegerShiftRight { .. }
+            | semantic_vocabulary::ScalarTerm::ExactIntegerAdd { .. }
+            | semantic_vocabulary::ScalarTerm::ExactIntegerSubtract { .. }
+            | semantic_vocabulary::ScalarTerm::ExactIntegerMultiply { .. }
+            | semantic_vocabulary::ScalarTerm::ExactIntegerDivide { .. }
+            | semantic_vocabulary::ScalarTerm::ExactIntegerRemainder { .. }
+            | semantic_vocabulary::ScalarTerm::WrappingIntegerDivide { .. }
+            | semantic_vocabulary::ScalarTerm::WrappingIntegerRemainder { .. }
+            | semantic_vocabulary::ScalarTerm::SaturatingIntegerDivide { .. }
+            | semantic_vocabulary::ScalarTerm::SaturatingIntegerRemainder { .. }
+            | semantic_vocabulary::ScalarTerm::Integer { .. }
+            | semantic_vocabulary::ScalarTerm::WrappingIntegerAdd { .. }
+            | semantic_vocabulary::ScalarTerm::SaturatingIntegerAdd { .. }
+            | semantic_vocabulary::ScalarTerm::WrappingIntegerSubtract { .. }
+            | semantic_vocabulary::ScalarTerm::SaturatingIntegerSubtract { .. }
+            | semantic_vocabulary::ScalarTerm::WrappingIntegerMultiply { .. }
+            | semantic_vocabulary::ScalarTerm::SaturatingIntegerMultiply { .. }
+            | semantic_vocabulary::ScalarTerm::ByteSequencePredicate { .. }
+            | semantic_vocabulary::ScalarTerm::WideInteger { .. }
+            | semantic_vocabulary::ScalarTerm::IeeeFloatBits { .. } => {
+                Err("scalar actual has no valid closed literal")
+            }
         }
     }
 

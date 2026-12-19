@@ -72,7 +72,10 @@ fn accumulate_linear_values(
             };
             accumulate_linear_values(inner, next_scale, counts, len)
         }
-        _ => false,
+        IntegerMathTerm::Embed(_)
+        | IntegerMathTerm::ShiftLeft { .. }
+        | IntegerMathTerm::Quotient(..)
+        | IntegerMathTerm::Remainder(..) => false,
     }
 }
 
@@ -115,7 +118,13 @@ fn offset_from(term: &IntegerMathTerm, subject: &IntegerMathTerm) -> Option<Inte
                 .then(|| offset_from(expanded, subject))
                 .flatten()
         }
-        _ => None,
+        IntegerMathTerm::IntegerLiteral(_)
+        | IntegerMathTerm::MathValue { .. }
+        | IntegerMathTerm::Embed(_)
+        | IntegerMathTerm::Multiply(..)
+        | IntegerMathTerm::ShiftLeft { .. }
+        | IntegerMathTerm::Quotient(..)
+        | IntegerMathTerm::Remainder(..) => None,
     }
 }
 
@@ -400,7 +409,12 @@ impl Prover<'_> {
                 }
                 _ => {}
             },
-            _ => {}
+            IntegerMathTerm::IntegerLiteral(_)
+            | IntegerMathTerm::Embed(_)
+            | IntegerMathTerm::Multiply(..)
+            | IntegerMathTerm::ShiftLeft { .. }
+            | IntegerMathTerm::Quotient(..)
+            | IntegerMathTerm::Remainder(..) => {}
         }
         let mut counts: [Option<(ValueId, IntegerType, i128)>; 8] = [None; 8];
         let mut len = 0usize;
@@ -503,7 +517,30 @@ impl Prover<'_> {
                     | Proposition::LessOrEqual(..)) => {
                         Some(proof_admission::lift_fixed_integer_relation(scalar)?)
                     }
-                    _ => None,
+                    semantic_vocabulary::Proposition::Truth
+                    | semantic_vocabulary::Proposition::Falsehood
+                    | semantic_vocabulary::Proposition::Atom(_)
+                    | semantic_vocabulary::Proposition::CpuSupports(_)
+                    | semantic_vocabulary::Proposition::IntegerMathEqual(..)
+                    | semantic_vocabulary::Proposition::IntegerMathLessThan(..)
+                    | semantic_vocabulary::Proposition::IntegerMathLessOrEqual(..)
+                    | semantic_vocabulary::Proposition::IeeeFloatComparison { .. }
+                    | semantic_vocabulary::Proposition::ScalarIeeeFloatComparison { .. }
+                    | semantic_vocabulary::Proposition::StructuralCaseMembership { .. }
+                    | semantic_vocabulary::Proposition::Conjunction(_)
+                    | semantic_vocabulary::Proposition::Disjunction(_)
+                    | semantic_vocabulary::Proposition::Implication { .. }
+                    | semantic_vocabulary::Proposition::ContentConservation(_)
+                    | semantic_vocabulary::Proposition::FloatIntegerConversion(_)
+                    | semantic_vocabulary::Proposition::IeeeFloatIntegerExact { .. }
+                    | semantic_vocabulary::Proposition::IntegerIeeeFloatExact { .. }
+                    | semantic_vocabulary::Proposition::DeclarationIdentity(_)
+                    | semantic_vocabulary::Proposition::IsMere(_)
+                    | semantic_vocabulary::Proposition::Squash(_)
+                    | semantic_vocabulary::Proposition::Boxed(_)
+                    | semantic_vocabulary::Proposition::Universal { .. }
+                    | semantic_vocabulary::Proposition::PortWritten { .. }
+                    | semantic_vocabulary::Proposition::ModelSpecificWritten { .. } => None,
                 };
                 Some(FactRelation {
                     lifted,
@@ -684,7 +721,7 @@ impl Prover<'_> {
                     existing,
                     bridge,
                 ),
-                _ => continue,
+                Direction::Upper | Direction::Lower => continue,
             };
             let mut image = node(
                 goal,
@@ -748,7 +785,31 @@ impl Prover<'_> {
                     };
                     (a, b)
                 }
-                _ => continue,
+                Proposition::Truth
+                | Proposition::Falsehood
+                | Proposition::Atom(_)
+                | Proposition::CpuSupports(_)
+                | Proposition::LessThan(..)
+                | Proposition::LessOrEqual(..)
+                | Proposition::IntegerMathLessThan(..)
+                | Proposition::IntegerMathLessOrEqual(..)
+                | Proposition::IeeeFloatComparison { .. }
+                | Proposition::ScalarIeeeFloatComparison { .. }
+                | Proposition::StructuralCaseMembership { .. }
+                | Proposition::Conjunction(_)
+                | Proposition::Disjunction(_)
+                | Proposition::Implication { .. }
+                | Proposition::ContentConservation(_)
+                | Proposition::FloatIntegerConversion(_)
+                | Proposition::IeeeFloatIntegerExact { .. }
+                | Proposition::IntegerIeeeFloatExact { .. }
+                | Proposition::DeclarationIdentity(_)
+                | Proposition::IsMere(_)
+                | Proposition::Squash(_)
+                | Proposition::Boxed(_)
+                | Proposition::Universal { .. }
+                | Proposition::PortWritten { .. }
+                | Proposition::ModelSpecificWritten { .. } => continue,
             };
             for (start, end) in [(a, b), (b, a)] {
                 let offset =

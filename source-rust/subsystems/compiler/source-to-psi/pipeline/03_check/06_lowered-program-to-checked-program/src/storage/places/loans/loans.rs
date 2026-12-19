@@ -258,7 +258,11 @@ impl Formed {
     fn immediate_parents(&self) -> impl Iterator<Item = &ObligationId> {
         let single = match &self.lender {
             Lender::Loan(parent) => Some(parent),
-            _ => None,
+            Lender::NativeAddress
+            | Lender::Owner
+            | Lender::Selected
+            | Lender::Incoming
+            | Lender::Provider => None,
         };
         single.into_iter().chain(self.selected_parents.iter())
     }

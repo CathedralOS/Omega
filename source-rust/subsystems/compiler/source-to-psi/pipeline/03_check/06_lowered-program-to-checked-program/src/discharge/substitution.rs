@@ -307,10 +307,36 @@ pub(crate) fn entry_goal(
         Proposition::Disjunction(disjuncts) => {
             Ok(Proposition::Disjunction(parts(disjuncts, bindings)?))
         }
-        part => match substitute_goal(part, bindings) {
-            Err(Unbound::Unproved(_)) => Ok(part.clone()),
-            stated => stated,
-        },
+        part @ Proposition::Truth
+        | part @ Proposition::Falsehood
+        | part @ Proposition::Atom(_)
+        | part @ Proposition::CpuSupports(_)
+        | part @ Proposition::Equal(..)
+        | part @ Proposition::LessThan(..)
+        | part @ Proposition::LessOrEqual(..)
+        | part @ Proposition::IntegerMathEqual(..)
+        | part @ Proposition::IntegerMathLessThan(..)
+        | part @ Proposition::IntegerMathLessOrEqual(..)
+        | part @ Proposition::IeeeFloatComparison { .. }
+        | part @ Proposition::ScalarIeeeFloatComparison { .. }
+        | part @ Proposition::StructuralCaseMembership { .. }
+        | part @ Proposition::Implication { .. }
+        | part @ Proposition::ContentConservation(_)
+        | part @ Proposition::FloatIntegerConversion(_)
+        | part @ Proposition::IeeeFloatIntegerExact { .. }
+        | part @ Proposition::IntegerIeeeFloatExact { .. }
+        | part @ Proposition::DeclarationIdentity(_)
+        | part @ Proposition::IsMere(_)
+        | part @ Proposition::Squash(_)
+        | part @ Proposition::Boxed(_)
+        | part @ Proposition::Universal { .. }
+        | part @ Proposition::PortWritten { .. }
+        | part @ Proposition::ModelSpecificWritten { .. } => {
+            match substitute_goal(part, bindings) {
+                Err(Unbound::Unproved(_)) => Ok(part.clone()),
+                stated => stated,
+            }
+        }
     }
 }
 
@@ -437,7 +463,32 @@ fn without_reflexive_premises(mut proposition: Proposition) -> Proposition {
         };
         let holds = match premise.as_ref() {
             Proposition::Conjunction(parts) => parts.iter().all(reflexive),
-            part => reflexive(part),
+            part @ Proposition::Truth
+            | part @ Proposition::Falsehood
+            | part @ Proposition::Atom(_)
+            | part @ Proposition::CpuSupports(_)
+            | part @ Proposition::Equal(..)
+            | part @ Proposition::LessThan(..)
+            | part @ Proposition::LessOrEqual(..)
+            | part @ Proposition::IntegerMathEqual(..)
+            | part @ Proposition::IntegerMathLessThan(..)
+            | part @ Proposition::IntegerMathLessOrEqual(..)
+            | part @ Proposition::IeeeFloatComparison { .. }
+            | part @ Proposition::ScalarIeeeFloatComparison { .. }
+            | part @ Proposition::StructuralCaseMembership { .. }
+            | part @ Proposition::Disjunction(_)
+            | part @ Proposition::Implication { .. }
+            | part @ Proposition::ContentConservation(_)
+            | part @ Proposition::FloatIntegerConversion(_)
+            | part @ Proposition::IeeeFloatIntegerExact { .. }
+            | part @ Proposition::IntegerIeeeFloatExact { .. }
+            | part @ Proposition::DeclarationIdentity(_)
+            | part @ Proposition::IsMere(_)
+            | part @ Proposition::Squash(_)
+            | part @ Proposition::Boxed(_)
+            | part @ Proposition::Universal { .. }
+            | part @ Proposition::PortWritten { .. }
+            | part @ Proposition::ModelSpecificWritten { .. } => reflexive(part),
         };
         if !holds {
             break;
@@ -488,7 +539,31 @@ fn from_observed_parts(
     let (parts, conjunction) = match clause {
         Proposition::Conjunction(parts) => (parts, true),
         Proposition::Disjunction(parts) => (parts, false),
-        _ => {
+        Proposition::Truth
+        | Proposition::Falsehood
+        | Proposition::Atom(_)
+        | Proposition::CpuSupports(_)
+        | Proposition::Equal(..)
+        | Proposition::LessThan(..)
+        | Proposition::LessOrEqual(..)
+        | Proposition::IntegerMathEqual(..)
+        | Proposition::IntegerMathLessThan(..)
+        | Proposition::IntegerMathLessOrEqual(..)
+        | Proposition::IeeeFloatComparison { .. }
+        | Proposition::ScalarIeeeFloatComparison { .. }
+        | Proposition::StructuralCaseMembership { .. }
+        | Proposition::Implication { .. }
+        | Proposition::ContentConservation(_)
+        | Proposition::FloatIntegerConversion(_)
+        | Proposition::IeeeFloatIntegerExact { .. }
+        | Proposition::IntegerIeeeFloatExact { .. }
+        | Proposition::DeclarationIdentity(_)
+        | Proposition::IsMere(_)
+        | Proposition::Squash(_)
+        | Proposition::Boxed(_)
+        | Proposition::Universal { .. }
+        | Proposition::PortWritten { .. }
+        | Proposition::ModelSpecificWritten { .. } => {
             return match observation {
                 Observation::Goal => substitute_sufficient_clause(clause, bindings),
                 Observation::Premise => substitute(clause, bindings),
@@ -513,7 +588,33 @@ fn from_observed_parts(
                 Proposition::Disjunction(nested) if !conjunction => {
                     kept.extend(std::mem::take(nested));
                 }
-                _ => kept.push(part),
+                Proposition::Truth
+                | Proposition::Falsehood
+                | Proposition::Atom(_)
+                | Proposition::CpuSupports(_)
+                | Proposition::Equal(..)
+                | Proposition::LessThan(..)
+                | Proposition::LessOrEqual(..)
+                | Proposition::IntegerMathEqual(..)
+                | Proposition::IntegerMathLessThan(..)
+                | Proposition::IntegerMathLessOrEqual(..)
+                | Proposition::IeeeFloatComparison { .. }
+                | Proposition::ScalarIeeeFloatComparison { .. }
+                | Proposition::StructuralCaseMembership { .. }
+                | Proposition::Conjunction(_)
+                | Proposition::Disjunction(_)
+                | Proposition::Implication { .. }
+                | Proposition::ContentConservation(_)
+                | Proposition::FloatIntegerConversion(_)
+                | Proposition::IeeeFloatIntegerExact { .. }
+                | Proposition::IntegerIeeeFloatExact { .. }
+                | Proposition::DeclarationIdentity(_)
+                | Proposition::IsMere(_)
+                | Proposition::Squash(_)
+                | Proposition::Boxed(_)
+                | Proposition::Universal { .. }
+                | Proposition::PortWritten { .. }
+                | Proposition::ModelSpecificWritten { .. } => kept.push(part),
             },
             Err(Unbound::Unproved(detail)) => {
                 unstated = unstated.or(Some(Unbound::Unproved(detail)))
@@ -611,7 +712,45 @@ pub(crate) fn erased_actuals(
             | ScalarTerm::IeeeFloatLiteral(_)
             | ScalarTerm::Boolean(_)
             | ScalarTerm::DeclarationApplication { .. } => Ok((formal.id, term.clone())),
-            _ => Err(refuse(
+            ScalarTerm::Application { .. }
+            | ScalarTerm::StructuralRead { .. }
+            | ScalarTerm::BooleanField { .. }
+            | ScalarTerm::IntegerField { .. }
+            | ScalarTerm::IeeeFloatField { .. }
+            | ScalarTerm::ViewExtent { .. }
+            | ScalarTerm::BooleanNot { .. }
+            | ScalarTerm::BooleanEqual { .. }
+            | ScalarTerm::IntegerEqual { .. }
+            | ScalarTerm::IntegerLessThan { .. }
+            | ScalarTerm::IntegerLessOrEqual { .. }
+            | ScalarTerm::IntegerBitwiseAnd { .. }
+            | ScalarTerm::IntegerBitwiseNot { .. }
+            | ScalarTerm::IntegerWiden { .. }
+            | ScalarTerm::IntegerExactCast { .. }
+            | ScalarTerm::IntegerBitwiseOr { .. }
+            | ScalarTerm::IntegerBitwiseXor { .. }
+            | ScalarTerm::WrappingIntegerShiftLeft { .. }
+            | ScalarTerm::WrappingIntegerShiftRight { .. }
+            | ScalarTerm::ExactIntegerShiftLeft { .. }
+            | ScalarTerm::ExactIntegerShiftRight { .. }
+            | ScalarTerm::ExactIntegerAdd { .. }
+            | ScalarTerm::ExactIntegerSubtract { .. }
+            | ScalarTerm::ExactIntegerMultiply { .. }
+            | ScalarTerm::ExactIntegerDivide { .. }
+            | ScalarTerm::ExactIntegerRemainder { .. }
+            | ScalarTerm::WrappingIntegerDivide { .. }
+            | ScalarTerm::WrappingIntegerRemainder { .. }
+            | ScalarTerm::SaturatingIntegerDivide { .. }
+            | ScalarTerm::SaturatingIntegerRemainder { .. }
+            | ScalarTerm::WrappingIntegerAdd { .. }
+            | ScalarTerm::SaturatingIntegerAdd { .. }
+            | ScalarTerm::WrappingIntegerSubtract { .. }
+            | ScalarTerm::SaturatingIntegerSubtract { .. }
+            | ScalarTerm::WrappingIntegerMultiply { .. }
+            | ScalarTerm::SaturatingIntegerMultiply { .. }
+            | ScalarTerm::ByteSequencePredicate { .. }
+            | ScalarTerm::WideInteger { .. }
+            | ScalarTerm::IeeeFloatBits { .. } => Err(refuse(
                 RefusalReason::ForeignIdentity,
                 "erased actual is not a scalar proof input",
             )),
@@ -923,7 +1062,9 @@ pub(crate) fn operation_result(
         .find(|candidate| candidate.id == operation)
         .and_then(|found| match &found.result {
             terminal_psi::OperationResult::Scalar(declaration) => Some(declaration.id),
-            _ => None,
+            terminal_psi::OperationResult::Unit | terminal_psi::OperationResult::Structural(_) => {
+                None
+            }
         })
 }
 

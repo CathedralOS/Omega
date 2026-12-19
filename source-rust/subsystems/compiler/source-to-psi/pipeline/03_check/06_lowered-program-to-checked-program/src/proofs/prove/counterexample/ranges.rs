@@ -122,11 +122,58 @@ impl Interval {
                 let range = match proposition {
                     Proposition::Equal(_, _) => Self::new(integer, limit.clone(), limit),
                     _ if upper => Self::new(integer, self.lower.clone(), limit),
-                    _ => Self::new(integer, limit, self.upper.clone()),
+                    Proposition::Truth
+                    | Proposition::Falsehood
+                    | Proposition::Atom(_)
+                    | Proposition::CpuSupports(_)
+                    | Proposition::LessThan(..)
+                    | Proposition::LessOrEqual(..)
+                    | Proposition::IntegerMathEqual(..)
+                    | Proposition::IntegerMathLessThan(..)
+                    | Proposition::IntegerMathLessOrEqual(..)
+                    | Proposition::IeeeFloatComparison { .. }
+                    | Proposition::ScalarIeeeFloatComparison { .. }
+                    | Proposition::StructuralCaseMembership { .. }
+                    | Proposition::Conjunction(_)
+                    | Proposition::Disjunction(_)
+                    | Proposition::Implication { .. }
+                    | Proposition::ContentConservation(_)
+                    | Proposition::FloatIntegerConversion(_)
+                    | Proposition::IeeeFloatIntegerExact { .. }
+                    | Proposition::IntegerIeeeFloatExact { .. }
+                    | Proposition::DeclarationIdentity(_)
+                    | Proposition::IsMere(_)
+                    | Proposition::Squash(_)
+                    | Proposition::Boxed(_)
+                    | Proposition::Universal { .. }
+                    | Proposition::PortWritten { .. }
+                    | Proposition::ModelSpecificWritten { .. } => {
+                        Self::new(integer, limit, self.upper.clone())
+                    }
                 };
                 self.intersect(range).nonempty()
             }
-            _ => Some(self.clone()),
+            Proposition::Truth
+            | Proposition::Atom(_)
+            | Proposition::CpuSupports(_)
+            | Proposition::IntegerMathEqual(..)
+            | Proposition::IntegerMathLessThan(..)
+            | Proposition::IntegerMathLessOrEqual(..)
+            | Proposition::IeeeFloatComparison { .. }
+            | Proposition::ScalarIeeeFloatComparison { .. }
+            | Proposition::StructuralCaseMembership { .. }
+            | Proposition::Implication { .. }
+            | Proposition::ContentConservation(_)
+            | Proposition::FloatIntegerConversion(_)
+            | Proposition::IeeeFloatIntegerExact { .. }
+            | Proposition::IntegerIeeeFloatExact { .. }
+            | Proposition::DeclarationIdentity(_)
+            | Proposition::IsMere(_)
+            | Proposition::Squash(_)
+            | Proposition::Boxed(_)
+            | Proposition::Universal { .. }
+            | Proposition::PortWritten { .. }
+            | Proposition::ModelSpecificWritten { .. } => Some(self.clone()),
         }
     }
 }
@@ -144,7 +191,15 @@ fn scalar_value_in_math(term: &IntegerMathTerm) -> Option<&ScalarTerm> {
         IntegerMathTerm::Embed(scalar) if matches!(scalar.as_ref(), ScalarTerm::Value { .. }) => {
             Some(scalar.as_ref())
         }
-        _ => None,
+        IntegerMathTerm::IntegerLiteral(_)
+        | IntegerMathTerm::MathValue { .. }
+        | IntegerMathTerm::Embed(_)
+        | IntegerMathTerm::Add(..)
+        | IntegerMathTerm::Subtract(..)
+        | IntegerMathTerm::Multiply(..)
+        | IntegerMathTerm::ShiftLeft { .. }
+        | IntegerMathTerm::Quotient(..)
+        | IntegerMathTerm::Remainder(..) => None,
     }
 }
 
@@ -189,7 +244,32 @@ impl Prover<'_> {
             .iter()
             .filter_map(|fact| match fact.proposition() {
                 p @ Proposition::Disjunction(_) => carrier.project(p, subject),
-                _ => None,
+                semantic_vocabulary::Proposition::Truth
+                | semantic_vocabulary::Proposition::Falsehood
+                | semantic_vocabulary::Proposition::Atom(_)
+                | semantic_vocabulary::Proposition::CpuSupports(_)
+                | semantic_vocabulary::Proposition::Equal(..)
+                | semantic_vocabulary::Proposition::LessThan(..)
+                | semantic_vocabulary::Proposition::LessOrEqual(..)
+                | semantic_vocabulary::Proposition::IntegerMathEqual(..)
+                | semantic_vocabulary::Proposition::IntegerMathLessThan(..)
+                | semantic_vocabulary::Proposition::IntegerMathLessOrEqual(..)
+                | semantic_vocabulary::Proposition::IeeeFloatComparison { .. }
+                | semantic_vocabulary::Proposition::ScalarIeeeFloatComparison { .. }
+                | semantic_vocabulary::Proposition::StructuralCaseMembership { .. }
+                | semantic_vocabulary::Proposition::Conjunction(_)
+                | semantic_vocabulary::Proposition::Implication { .. }
+                | semantic_vocabulary::Proposition::ContentConservation(_)
+                | semantic_vocabulary::Proposition::FloatIntegerConversion(_)
+                | semantic_vocabulary::Proposition::IeeeFloatIntegerExact { .. }
+                | semantic_vocabulary::Proposition::IntegerIeeeFloatExact { .. }
+                | semantic_vocabulary::Proposition::DeclarationIdentity(_)
+                | semantic_vocabulary::Proposition::IsMere(_)
+                | semantic_vocabulary::Proposition::Squash(_)
+                | semantic_vocabulary::Proposition::Boxed(_)
+                | semantic_vocabulary::Proposition::Universal { .. }
+                | semantic_vocabulary::Proposition::PortWritten { .. }
+                | semantic_vocabulary::Proposition::ModelSpecificWritten { .. } => None,
             })
             .fold(carrier.clone(), |range, other| range.intersect(other))
     }
@@ -252,7 +332,28 @@ impl Prover<'_> {
                         _ => continue,
                     }
                 }
-                _ => continue,
+                Proposition::Truth
+                | Proposition::Falsehood
+                | Proposition::Atom(_)
+                | Proposition::CpuSupports(_)
+                | Proposition::Equal(..)
+                | Proposition::IntegerMathEqual(..)
+                | Proposition::IeeeFloatComparison { .. }
+                | Proposition::ScalarIeeeFloatComparison { .. }
+                | Proposition::StructuralCaseMembership { .. }
+                | Proposition::Conjunction(_)
+                | Proposition::Implication { .. }
+                | Proposition::ContentConservation(_)
+                | Proposition::FloatIntegerConversion(_)
+                | Proposition::IeeeFloatIntegerExact { .. }
+                | Proposition::IntegerIeeeFloatExact { .. }
+                | Proposition::DeclarationIdentity(_)
+                | Proposition::IsMere(_)
+                | Proposition::Squash(_)
+                | Proposition::Boxed(_)
+                | Proposition::Universal { .. }
+                | Proposition::PortWritten { .. }
+                | Proposition::ModelSpecificWritten { .. } => continue,
             };
             // Record variable-to-variable orders and make sure both free integer
             // endpoints enter `touched` so relaxation and mixed-corner probing

@@ -183,7 +183,10 @@ impl Storage<'_> {
                         stored if is_stored_view(stored) => {}
                         StructuralFieldType::Structural(nested)
                             if self.inline_array_element(*nested, concerns, known)? => {}
-                        _ => return Ok(false),
+                        StructuralFieldType::ByteSequence(_)
+                        | StructuralFieldType::PredicateByteSequence { .. }
+                        | StructuralFieldType::Structural(_)
+                        | StructuralFieldType::Erased { .. } => return Ok(false),
                     }
                 }
                 true
@@ -192,7 +195,16 @@ impl Storage<'_> {
                 element: nested,
                 length: terminal_psi::ArrayExtent::Literal(_),
             } => self.inline_array_element(*nested, concerns, known)?,
-            _ => false,
+            StructuralTypeShape::Opaque
+            | StructuralTypeShape::BorrowingOpaque { .. }
+            | StructuralTypeShape::Reference { .. }
+            | StructuralTypeShape::PrimitiveScalar(_)
+            | StructuralTypeShape::ByteSequence(_)
+            | StructuralTypeShape::ElementView { .. }
+            | StructuralTypeShape::Record { .. }
+            | StructuralTypeShape::FixedArray { .. }
+            | StructuralTypeShape::AtomicCell(_)
+            | StructuralTypeShape::TypeParameter => false,
         };
         if inline {
             known.inline.insert(slot);
