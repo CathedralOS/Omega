@@ -5321,31 +5321,27 @@ public machine push_collection_view(
         _ -> {
             let base: PublishedStructuralTypeSpec = input.structural_types[array - 1];
             let view: PublishedStructuralTypeSpec = input.structural_types[storage - 1];
+            let shared_view: bool = view.has_target_access && view.target_access == |sfield|::TAG_ACCESS_SHARED_BORROW && view.multiplicity == |decl_tags|::MULTIPLICITY_UNRESTRICTED;
+            let mutable_view: bool = view.has_target_access && view.target_access == |sfield|::TAG_ACCESS_MUTABLE_BORROW && view.multiplicity == |decl_tags|::MULTIPLICITY_AFFINE;
             transition {
                 base.id != array || base.shape_tag != |stype|::TAG_FIXED_ARRAY || base.target_type == 0 -> 0,
                 view.id != storage || !matches_view_element(input, view, base.target_type) -> 0,
-                !view.has_target_access || view.target_access != |sfield|::TAG_ACCESS_SHARED_BORROW || view.multiplicity != |decl_tags|::MULTIPLICITY_UNRESTRICTED ->
-                    0,
+                !shared_view && !mutable_view -> 0,
                 _ -> {
                     let destination: u64 = input.structural_place_count +| 1;
-                    let id: u64 = push_structural_home(
-                        input,
-                        producer,
-                        storage,
-                        view.multiplicity,
-                        |sop_enc|::OP_ESTABLISH_ELEMENT_VIEW,
-                        destination,
-                        first as u32,
-                        1
-                    );
+                    let op_tag: u8 = match mutable_view {
+                        true -> |sop_enc|::OP_ESTABLISH_MUTABLE_ELEMENT_VIEW,
+                        false -> |sop_enc|::OP_ESTABLISH_ELEMENT_VIEW
+                    };
+                    let borrow_access: u8 = match mutable_view {
+                        true -> |decl_tags|::ACCESS_MUTABLE_BORROW,
+                        false -> |decl_tags|::ACCESS_SHARED_BORROW
+                    };
+                    let id: u64 = push_structural_home(input, producer, storage, view.multiplicity, op_tag, destination, first as u32, 1);
                     transition id == 0 {
                         true -> 0,
                         false -> {
-                            input.struct_args[first] = PublishedStructArg {
-                                place_id: source,
-                                access: |decl_tags|::ACCESS_SHARED_BORROW,
-                                ..
-                            };
+                            input.struct_args[first] = PublishedStructArg { place_id: source, access: borrow_access, .. };
                             input.struct_arg_count = first + 1;
                             input.struct_ops[item].id_b = base.target_type;
                             input.struct_ops[item].sub_tag = |sop_enc|::ELEMENT_VIEW_REGION_WHOLE_COLLECTION;
