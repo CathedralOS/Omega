@@ -89,6 +89,8 @@ pub fn validate_frame_root(
         });
     for (row, source) in frame.functions.iter().zip(&machine.functions) {
         if row.machine != source.machine
+            || row.abi_stack_alignment_bytes == 0
+            || !row.abi_stack_alignment_bytes.is_power_of_two()
             || row.outgoing_abi_area.byte_size > row.frame_size_bytes
             || row.red_zone_resident_bytes > row.frame_size_bytes
             || u64::from(row.outgoing_abi_area.shadow_bytes) > row.outgoing_abi_area.byte_size
@@ -227,6 +229,20 @@ pub fn validate_frame_root(
         } else {
             local_end
         };
+        if matches!(
+            row.return_address,
+            machine_code::ReturnAddressFrameCustody::SavedLinkRegister {
+                frame_offset_bytes,
+                size_bytes,
+                ..
+            } if size_bytes == 0
+                || frame_offset_bytes < save_floor
+                || frame_offset_bytes
+                    .checked_add(u64::from(size_bytes))
+                    .is_none_or(|end| end > row.frame_size_bytes)
+        ) {
+            return Err(Error::ArtifactMismatch);
+        }
         if row.callee_save_slots.iter().any(|slot| {
             slot.frame_offset_bytes < save_floor
                 || slot
@@ -1655,5 +1671,82 @@ mod tests {
             byte_offset: 0,
         }));
         assert!(resolve(&function, Some(&frame), &instruction).is_err());
+    }
+
+    #[test]
+    fn frame_root_rejects_invalid_alignment_and_out_of_bounds_saved_link_register() {
+        let machine_id = MachineId::new(1).unwrap();
+        let mut plan = (**machine_code::test_support::placeholder_machine()).clone();
+        plan.functions.push(PostAllocationMachineFunction {
+            machine: machine_id,
+            outgoing_arguments: Vec::new(),
+            local_storage_slots: Vec::new(),
+            blocks: Vec::new(),
+        });
+        let machine = std::sync::Arc::new(plan);
+        let mut frame =
+            machine_code::test_support::placeholder_frame_plan(vec![FunctionTargetFrameLayout {
+                machine: machine_id,
+                contains_call: true,
+                stack_pointer: register_model::RegisterViewId(31),
+                pre_call_stack_alignment: 16,
+                frame_size_bytes: 32,
+                red_zone_resident_bytes: 0,
+                abi_stack_alignment_bytes: 16,
+                outgoing_abi_area: machine_code::OutgoingAbiFrameArea {
+                    byte_size: 16,
+                    shadow_bytes: 0,
+                },
+                local_storage_slots: Vec::new(),
+                stable_address_loans: Vec::new(),
+                callee_save_slots: Vec::new(),
+                return_address: machine_code::ReturnAddressFrameCustody::SavedLinkRegister {
+                    view: register_model::RegisterViewId(30),
+                    frame_offset_bytes: 16,
+                    size_bytes: 8,
+                },
+                stack_probe: machine_code::StackProbePlan {
+                    interval_bytes: 4_096,
+                    touches: 0,
+                },
+                unwind: machine_code::FrameUnwindPlan {
+                    restores: Vec::new(),
+                    released_bytes: 32,
+                    return_address: machine_code::ReturnAddressFrameCustody::SavedLinkRegister {
+                        view: register_model::RegisterViewId(30),
+                        frame_offset_bytes: 16,
+                        size_bytes: 8,
+                    },
+                },
+            }]);
+        frame.post_allocation_machine =
+            post_allocation_machine::PostAllocationMachinePlanHandle::of(&machine);
+        frame.target = machine.target;
+        frame.register_environment = machine.register_environment;
+        frame.physical_register_model = machine.physical_register_model;
+
+        super::validate_frame_root(&machine, Some(&frame)).unwrap();
+
+        // Zero or non-power-of-two ABI stack alignment must be rejected.
+        for bad_align in [0_u16, 12] {
+            let mut changed = frame.clone();
+            changed.functions[0].abi_stack_alignment_bytes = bad_align;
+            assert!(super::validate_frame_root(&machine, Some(&changed)).is_err());
+        }
+
+        // SavedLinkRegister overlapping outgoing area, exceeding frame_size_bytes, or zero-sized must be rejected.
+        for (offset, size) in [(8_u64, 8_u16), (28, 8), (16, 0)] {
+            let mut changed = frame.clone();
+            changed.functions[0].return_address =
+                machine_code::ReturnAddressFrameCustody::SavedLinkRegister {
+                    view: register_model::RegisterViewId(30),
+                    frame_offset_bytes: offset,
+                    size_bytes: size,
+                };
+            assert!(
+                super::validate_frame_root(&machine, Some(&changed)).is_err(),
+                "SavedLinkRegister at offset {offset} size {size} must fail"
+            );
+        }
     }
 }
