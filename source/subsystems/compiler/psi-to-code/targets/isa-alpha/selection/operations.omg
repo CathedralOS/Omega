@@ -1004,12 +1004,19 @@ machine store_mem(
     transition {
         op.destination_preg != |bound|::PHYS_REG_NONE || op.destination_spill_slot != |bound|::SPILL_SLOT_NONE -> false,
         width > 8u8 -> false,
-        op.memory_offset == 0u32 && (width == 8u8 || width == 1u8) && is_allocatable_register(op.source_left_preg, op.source_left_spill_slot) && is_allocatable_register(op.source_right_preg, op.source_right_spill_slot) -> {
+        (width == 8u8 || width == 1u8) && is_allocatable_register(op.source_left_preg, op.source_left_spill_slot) && is_allocatable_register(op.source_right_preg, op.source_right_spill_slot) -> {
             let store_opcode: u8 = match width == 8u8 {
                 true -> |tape|::STORE,
                 false -> |tape|::STOREB
             };
-            |tape|::pair(t, out, store_opcode, op.source_left_preg, op.source_right_preg);
+            match op.memory_offset == 0u32 {
+                true -> |tape|::pair(t, out, store_opcode, op.source_left_preg, op.source_right_preg),
+                false -> {
+                    |tape|::immediate(t, out, 4u8, op.memory_offset as u64);
+                    |tape|::pair(t, out, |tape|::ADD, 4u8, op.source_left_preg);
+                    |tape|::pair(t, out, store_opcode, 4u8, op.source_right_preg);
+                }
+            };
             true
         },
         !|frame|::read_home(t, out, func, op.source_left_preg, op.source_left_spill_slot, 5) -> false,
@@ -1526,6 +1533,33 @@ const DIRECT_FALLBACK: u8 = 0u8;
 const DIRECT_EMITTED: u8 = 1u8;
 const DIRECT_REJECTED: u8 = 2u8;
 
+// Emits a 31-byte comparison sequence writing 0 or 1 directly into `result_reg`,
+// assuming `result_reg` does not alias `lhs_reg` or `rhs_reg` and unsigned
+// operands (`predicate == 2 || predicate == 4`) are already biased by `2^63`.
+machine emit_compare_branch(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    predicate: u8,
+    lhs_reg: u8,
+    rhs_reg: u8,
+    result_reg: u8
+) {
+    let invert: bool = predicate == 3u8 || predicate == 4u8;
+    let taken: u64 = match invert {
+        true -> 0u64,
+        false -> 1u64
+    };
+    |tape|::immediate(t, out, result_reg, taken);
+    match {
+        predicate == 0u8 -> |tape|::pair(t, out, |tape|::JEQ, lhs_reg, rhs_reg),
+        invert -> |tape|::pair(t, out, |tape|::JLT, rhs_reg, lhs_reg),
+        _ -> |tape|::pair(t, out, |tape|::JLT, lhs_reg, rhs_reg)
+    };
+    let next: u64 = t.length +% 8u64 +% 10u64;
+    |tape|::word(t, out, next);
+    |tape|::immediate(t, out, result_reg, 1u64 -% taken);
+}
+
 // Fast-path direct register emission when the destination (and source operands)
 // are already resident in allocatable physical registers `R16..R31`, avoiding
 // intermediate `R5`/`R6`/`R7` bounce moves.
@@ -1587,7 +1621,7 @@ machine emit_direct_register(
                     |tape|::pair(t, out, |tape|::SUB, dst_reg, left_reg);
                     DIRECT_EMITTED
                 },
-                code == |selected|::SEL_OP_LOAD_MEM && left_in_reg && op.memory_offset == 0u32 -> {
+                code == |selected|::SEL_OP_LOAD_MEM && left_in_reg -> {
                     let width: u8 = match op.memory_width_bytes == 0u8 {
                         true -> 8u8,
                         false -> op.memory_width_bytes
@@ -1595,15 +1629,87 @@ machine emit_direct_register(
                     transition {
                         op.source_right_preg != |bound|::PHYS_REG_NONE || op.source_right_spill_slot != |bound|::SPILL_SLOT_NONE || width > 8u8 ->
                             DIRECT_REJECTED,
-                        width == 8u8 -> {
-                            |tape|::pair(t, out, |tape|::LOAD, dst_reg, left_reg);
-                            DIRECT_EMITTED
-                        },
-                        width == 1u8 -> {
-                            |tape|::pair(t, out, |tape|::LOADB, dst_reg, left_reg);
+                        width == 8u8 || width == 1u8 -> {
+                            let load_opcode: u8 = match width == 8u8 {
+                                true -> |tape|::LOAD,
+                                false -> |tape|::LOADB
+                            };
+                            match op.memory_offset == 0u32 {
+                                true -> |tape|::pair(t, out, load_opcode, dst_reg, left_reg),
+                                false -> {
+                                    |tape|::immediate(t, out, 4u8, op.memory_offset as u64);
+                                    |tape|::pair(t, out, |tape|::ADD, 4u8, left_reg);
+                                    |tape|::pair(t, out, load_opcode, dst_reg, 4u8);
+                                }
+                            };
                             DIRECT_EMITTED
                         },
                         _ -> DIRECT_FALLBACK
+                    }
+                },
+                code == |selected|::SEL_OP_MUL_ADD_SHIFTED && left_in_reg -> {
+                    transition op.source_right_preg != |bound|::PHYS_REG_NONE || op.source_right_spill_slot != |bound|::SPILL_SLOT_NONE || op.auxiliary_kind < 1u8
+                            || op.auxiliary_kind > 63u8 || op.shift_amount > 63u8 {
+                        true -> DIRECT_REJECTED,
+                        false -> {
+                            let factor: u64 = (1u64 +% (1u64 <<% (op.auxiliary_kind as u64))) <<% (op.shift_amount as u64);
+                            match dst_reg != left_reg {
+                                true -> |tape|::pair(t, out, |tape|::MOV, dst_reg, left_reg),
+                                false -> {}
+                            };
+                            |tape|::immediate(t, out, 6u8, factor);
+                            |tape|::pair(t, out, |tape|::MUL, dst_reg, 6u8);
+                            DIRECT_EMITTED
+                        }
+                    }
+                },
+                code == |selected|::SEL_OP_ALPHA_COMPARE_RR && left_in_reg && right_in_reg -> {
+                    let predicate: u8 = op.auxiliary_kind;
+                    transition {
+                        predicate > 4u8 -> DIRECT_REJECTED,
+                        predicate == 2u8 || predicate == 4u8 -> {
+                            |tape|::immediate(t, out, 3u8, 9223372036854775808u64);
+                            |tape|::pair(t, out, |tape|::MOV, 5u8, left_reg);
+                            |tape|::pair(t, out, |tape|::ADD, 5u8, 3u8);
+                            |tape|::pair(t, out, |tape|::MOV, 6u8, right_reg);
+                            |tape|::pair(t, out, |tape|::ADD, 6u8, 3u8);
+                            emit_compare_branch(t, out, predicate, 5u8, 6u8, dst_reg);
+                            DIRECT_EMITTED
+                        },
+                        dst_reg != left_reg && dst_reg != right_reg -> {
+                            emit_compare_branch(t, out, predicate, left_reg, right_reg, dst_reg);
+                            DIRECT_EMITTED
+                        },
+                        _ -> {
+                            emit_compare_branch(t, out, predicate, left_reg, right_reg, 7u8);
+                            |tape|::pair(t, out, |tape|::MOV, dst_reg, 7u8);
+                            DIRECT_EMITTED
+                        }
+                    }
+                },
+                code == |selected|::SEL_OP_ALPHA_COMPARE_RI && left_in_reg -> {
+                    let predicate: u8 = op.auxiliary_kind;
+                    transition {
+                        predicate > 4u8 -> DIRECT_REJECTED,
+                        predicate == 2u8 || predicate == 4u8 -> {
+                            let biased_imm: u64 = op.immediate_value +% 9223372036854775808u64;
+                            |tape|::immediate(t, out, 5u8, 9223372036854775808u64);
+                            |tape|::pair(t, out, |tape|::ADD, 5u8, left_reg);
+                            |tape|::immediate(t, out, 6u8, biased_imm);
+                            emit_compare_branch(t, out, predicate, 5u8, 6u8, dst_reg);
+                            DIRECT_EMITTED
+                        },
+                        dst_reg != left_reg -> {
+                            |tape|::immediate(t, out, 6u8, op.immediate_value);
+                            emit_compare_branch(t, out, predicate, left_reg, 6u8, dst_reg);
+                            DIRECT_EMITTED
+                        },
+                        _ -> {
+                            |tape|::immediate(t, out, 6u8, op.immediate_value);
+                            emit_compare_branch(t, out, predicate, left_reg, 6u8, 7u8);
+                            |tape|::pair(t, out, |tape|::MOV, dst_reg, 7u8);
+                            DIRECT_EMITTED
+                        }
                     }
                 },
                 (code == |selected|::SEL_OP_ADD_RR || code == |selected|::SEL_OP_SUB_RR || code == |selected|::SEL_OP_MUL_RR) && op.auxiliary_kind == |selected|::SEL_ARITH_WRAPPING && left_in_reg && right_in_reg -> {
