@@ -764,6 +764,23 @@ impl IpraClobberTable {
         self.buckets = buckets;
     }
 
+    fn remove(&mut self, machine: MachineId) {
+        if let Some(pos) = self
+            .clobbers
+            .iter()
+            .position(|(entry_machine, _)| *entry_machine == machine)
+        {
+            self.clobbers.swap_remove(pos);
+            if !self.buckets.is_empty() {
+                if self.clobbers.len() <= 8 {
+                    self.buckets.clear();
+                } else {
+                    self.rehash(self.buckets.len());
+                }
+            }
+        }
+    }
+
     /// Computes and records the exact physical register units clobbered by an
     /// already-allocated acyclic internal function `func` with finalized `homes`.
     pub(crate) fn record_function(
@@ -800,12 +817,25 @@ impl IpraClobberTable {
                     ) {
                         continue;
                     }
-                    if let Some(view_id) = home_of
+                    let assigned_view = home_of
                         .get(operand.virtual_register.0 as usize)
                         .copied()
                         .flatten()
-                        && let Some(view) = model.views.get(usize::from(view_id.0))
-                    {
+                        .and_then(|view_id| model.views.get(usize::from(view_id.0)));
+                    let fixed_view = operand
+                        .fixed_view
+                        .and_then(|view_id| model.views.get(usize::from(view_id.0)));
+                    // Fail closed if a written operand has neither a valid assigned home
+                    // nor a valid fixed view; callers must fall back to full ABI clobbers.
+                    if assigned_view.is_none() && fixed_view.is_none() {
+                        self.remove(func.machine);
+                        return;
+                    }
+                    if let Some(view) = assigned_view {
+                        clobbered.extend_slice(&view.units);
+                        clobbered.extend_slice(&view.write_units);
+                    }
+                    if let Some(view) = fixed_view {
                         clobbered.extend_slice(&view.units);
                         clobbered.extend_slice(&view.write_units);
                     }
@@ -850,15 +880,13 @@ fn extended_argument_writes(
     inst: &selected_instructions::SelectedInstruction,
     physical: &ValidatedPhysicalRegisterModel,
 ) {
-    if inst.operands.len() <= 8 || physical.model().architecture != Architecture::Aarch64 {
+    if physical.model().architecture != Architecture::Aarch64 {
         return;
     }
-    for operand in inst
-        .operands
-        .iter()
-        .skip(8)
-        .take_while(|op| op.access == RegisterOperandAccess::Use)
-    {
+    for operand in &inst.operands {
+        if operand.access != RegisterOperandAccess::Use {
+            continue;
+        }
         if let Some(view) = operand.fixed_view.and_then(|id| physical.model().view(id))
             && matches!(
                 view.name.as_str(),
@@ -969,10 +997,14 @@ pub(crate) fn refine_caller_legality<'a>(
 
     // 3. For each narrowed call site, precompute the exact set of active
     //    architectural units at `(block, point)` after dropping spurious call
-    //    clobbers. Iterate architectural units once and probe sorted
-    //    `narrowed_sites` via binary search instead of scanning all fragments
-    //    and actions per site.
-    let mut blocked_units_by_site = vec![UnitBitSet::default(); narrowed_sites.len()];
+    //    clobbers. Seed each site with its full `effective` clobber set so
+    //    callee-written or frame-scratch units are never dropped even if absent
+    //    from `ranges.architectural_units`, then union non-clobber architectural
+    //    fragments and actions active at that site.
+    let mut blocked_units_by_site: Vec<UnitBitSet> = narrowed_sites
+        .iter()
+        .map(|(_, effective)| effective.clone())
+        .collect();
     for arch_unit in &ranges.architectural_units {
         for fragment in &arch_unit.fragments {
             let start_site = narrowed_sites
@@ -1071,18 +1103,15 @@ pub(crate) fn refine_caller_legality<'a>(
                         .collect();
                     Arc::from(filtered)
                 });
-                // Soundness guard: refined candidates must be non-empty; if
-                // anything unexpected produced an empty set, keep original.
-                if refined_cands.is_empty() {
-                    new_spans.push(span.clone());
-                } else {
-                    new_spans.push(VirtualLegalitySpan {
-                        block: span.block,
-                        start: span.start,
-                        end: span.end,
-                        candidates: Arc::clone(refined_cands),
-                    });
-                }
+                // Never fall back to `span.clone()` when `refined_cands` is empty:
+                // doing so would re-admit views that overlap `blocked`. Emitting
+                // the empty candidate set lets domain construction fail closed.
+                new_spans.push(VirtualLegalitySpan {
+                    block: span.block,
+                    start: span.start,
+                    end: span.end,
+                    candidates: Arc::clone(refined_cands),
+                });
             } else {
                 new_spans.push(span.clone());
             }
@@ -2137,5 +2166,98 @@ mod tests {
                 "{target:?}: indirect call must conservatively place live value in callee-saved register"
             );
         }
+    }
+
+    #[test]
+    fn record_function_fails_closed_when_def_operand_has_no_home_or_fixed_view() {
+        let env = baseline_target_register_environment(NativeTarget::macos_arm64()).unwrap();
+        let callee_id = MachineId::new(2).unwrap();
+        let leaf = make_leaf_fn(callee_id, &env);
+        let program = make_program(NativeTarget::macos_arm64(), vec![leaf.clone()]);
+        let (availability, _, _) = allocation_inputs(&env, &program);
+        let ctx = IpraContext::with_availability(&env, &availability).unwrap();
+
+        let mut table = IpraClobberTable::default();
+        let empty_homes = FunctionRegisterHomes {
+            machine: callee_id,
+            assignments: Vec::new(),
+        };
+        table.record_function(&leaf, &empty_homes, env.physical(), &ctx);
+        assert!(
+            table.get(callee_id).is_none(),
+            "incomplete homes missing a Def operand must fail closed instead of recording an empty clobber set"
+        );
+    }
+
+    #[test]
+    fn refine_caller_legality_blocks_callee_units_absent_from_call_arch_actions() {
+        let env = baseline_target_register_environment(NativeTarget::macos_arm64()).unwrap();
+        let callee_id = MachineId::new(2).unwrap();
+        let caller = make_caller_fn(
+            MachineId::new(1).unwrap(),
+            &env,
+            SelectedInstructionKind::CallUnit {
+                target: SelectedCallTarget::Machine(callee_id),
+            },
+            env.selected_keys().call_unit[0],
+        );
+        let leaf = make_leaf_fn(callee_id, &env);
+        let program = make_program(NativeTarget::macos_arm64(), vec![caller.clone(), leaf]);
+        let (availability, legality, ranges) = allocation_inputs(&env, &program);
+        let ctx = IpraContext::with_availability(&env, &availability).unwrap();
+
+        // Callee claims to clobber a callee-saved register (`x19`) that is NOT
+        // in the call instruction's architectural clobber actions.
+        let x19 = env.physical().model().view_named("x19").unwrap();
+        let mut table = IpraClobberTable::default();
+        table.insert(callee_id, x19.units.clone());
+
+        let refined = refine_caller_legality(
+            &caller,
+            &legality.plan().functions[0],
+            &ranges.plan().functions[0],
+            env.physical(),
+            &ctx,
+            &table,
+        );
+        // Live-across-call vreg 0 must NOT retain `x19` at the call's after_point.
+        let call_after_point =
+            LiveRangePoint(ranges.plan().functions[0].block_domains[0].start.0 + 3);
+        let span = refined.virtual_registers[0]
+            .spans
+            .iter()
+            .find(|s| s.start <= call_after_point && call_after_point < s.end)
+            .expect("vreg 0 span at call after_point");
+        assert!(
+            !span.candidates.contains(&x19.id),
+            "callee clobber unit absent from call architectural actions must still be excluded from refined candidates"
+        );
+
+        // If a callee clobbers EVERY allocatable unit of the class, refined candidates
+        // must become empty (fail closed) rather than falling back to the unrefined span.
+        let mut all_gpr_units = UnitBitSet::default();
+        for view in &env.physical().model().views {
+            if view.allocatable {
+                all_gpr_units.extend_slice(&view.units);
+            }
+        }
+        table.insert(callee_id, all_gpr_units.to_sorted_vec());
+        let refined_empty = refine_caller_legality(
+            &caller,
+            &legality.plan().functions[0],
+            &ranges.plan().functions[0],
+            env.physical(),
+            &ctx,
+            &table,
+        );
+        let empty_span = refined_empty.virtual_registers[0]
+            .spans
+            .iter()
+            .find(|s| s.start <= call_after_point && call_after_point < s.end)
+            .expect("vreg 0 span at call after_point");
+        assert!(
+            empty_span.candidates.is_empty(),
+            "fully clobbered candidate set must stay empty instead of falling back to clobbered original candidates"
+        );
     }
 }
