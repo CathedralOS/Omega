@@ -81,6 +81,61 @@ pub(super) fn unproved(
     let mut visited = Facts::default();
     let mut definite_async_by_machine: Facts<MachineId, Vec<usize>> = Facts::default();
     let mut whole_parents_by_machine: Facts<MachineId, WholeParents> = Facts::default();
+    // If an opaque return interrupted an active callee before it returned to its
+    // caller, the caller's suffix (`caller.position`) is only reached after that
+    // callee returns normally. Propagate any definite async-shared parameters of
+    // the active callee into the caller's post-call `shared_places`.
+    for index in 0..frames.len().saturating_sub(1) {
+        let caller = &frames[index];
+        let callee = &frames[index + 1];
+        if callee.machine.id == caller.machine.id {
+            continue;
+        }
+        let Some(call_op) = caller
+            .position
+            .checked_sub(1)
+            .and_then(|pos| caller.block.operations.get(pos))
+        else {
+            continue;
+        };
+        let Some(call) = call_op.declared_invocation() else {
+            continue;
+        };
+        if !matches!(
+            SelectedCall::resolve(call.callee, boundary),
+            Some(SelectedCall::Local(id)) if id == callee.machine.id
+        ) {
+            continue;
+        }
+        let definite =
+            if let Some(known) = definite_async_by_machine.get(&callee.machine.id).cloned() {
+                known
+            } else {
+                let mut sub_summaries = Summaries::default();
+                let computed_params = super::definite_async_callback_params(
+                    module,
+                    callee.machine.id,
+                    boundary,
+                    &mut sub_summaries,
+                    scope,
+                );
+                definite_async_by_machine.insert(callee.machine.id, computed_params.clone());
+                computed_params
+            };
+        if !definite.is_empty() {
+            let parents = whole_parents_by_machine
+                .get_or_insert_with(caller.machine.id, || build_whole_parents(caller.machine));
+            for &param_idx in &definite {
+                if let Some(arg) = call
+                    .structural_arguments
+                    .get(param_idx)
+                    .and_then(whole_borrow)
+                {
+                    mark_with_whole_parents(arg, parents, &mut pending[index].3);
+                }
+            }
+        }
+    }
     while let Some((machine_id, block_id, first, mut shared_places)) = pending.pop() {
         if !needs_scan(
             &mut visited,
