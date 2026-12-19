@@ -516,3 +516,120 @@ public machine test_wired_all_rewrite_entrypoints(
     require_true(|entry|::rewrite_is_control_or_delimiter_byte(10u8));
     require_true(!|entry|::rewrite_is_control_or_delimiter_byte(65u8));
 }
+
+public machine test_rewrite_unbounded_slices_over_legacy_caps(
+    workspace: @mutable RewriteTestWorkspace
+)
+    satisfies RewriteTests::run
+    crashes? Trap
+{
+    // Build a 289-line source buffer containing 72 repeated machines:
+    //   "machine f() terminates?\n{\n}\n\n" (29 bytes, 4 lines, 8 tokens each -> 72*29 = 2088 bytes, 289 lines > 256, 576 tokens > 256, 72 edits > 64!)
+    mutable src: [u8; 2088];
+    mutable candidates: [|plan|::RewriteCandidateRow; 72];
+    let unit: [u8; 29] = "machine f() terminates?\n{\n}\n\n";
+    fill_units(@mutable src[..], @mutable candidates[..], @unit[..], 0u64);
+
+    // 1. Token scan exceeds legacy MAX_CODE_TOKENS (256): 576 tokens succeed in 600-slot slice,
+    //    while 256-slot slice fails closed with overflowed = true.
+    mutable big_tokens: [|tok|::CodeToken; 600];
+    let tok_ok: |tok|::CodeTokenScanResult = |entry|::rewrite_scan_code_tokens_slice(@src[..], @mutable big_tokens[..]);
+    require_true(!tok_ok.overflowed && tok_ok.token_count == 576u64);
+    let tok_small: |tok|::CodeTokenScanResult = |entry|::rewrite_scan_code_tokens_slice(@src[..], @mutable workspace.stream.tokens[..]);
+    require_true(tok_small.overflowed);
+
+    // 2. Line starts exceed legacy MAX_LINE_STARTS (256): 289 lines succeed in 320-slot slice,
+    //    and O(log L) lookup matches full-scan line_col_at_offset past line 256.
+    mutable big_lines: [u64; 320];
+    let line_ok: |plan|::LineStartsResult = |entry|::rewrite_compute_line_starts_slice(@src[..], @mutable big_lines[..]);
+    require_true(!line_ok.overflowed && line_ok.line_count == 289u64);
+    let pos_late: |plan|::LineColumn = |entry|::rewrite_line_col_from_starts_slice(@big_lines[..], line_ok.line_count, 2088u64, 2059u64);
+    let exp_late: |plan|::LineColumn = |entry|::rewrite_line_col_at_offset(@src[..], 2059u64);
+    require_true(pos_late.line == exp_late.line && pos_late.column == exp_late.column && pos_late.line == 285u64);
+
+    // 3. Edit planning exceeds legacy MAX_PLANNED_EDITS (64): 72 edits succeed cleanly.
+    mutable big_edits: [|plan|::PlannedEditRow; 80];
+    let plan_ok: |plan|::PlannedEditsSliceResult = |entry|::rewrite_plan_file_edits_slices(
+        @src[..],
+        @big_tokens[0u64..576u64],
+        @candidates[..],
+        @mutable big_lines[..],
+        @mutable big_edits[..]
+    );
+    require_true(plan_ok.status == |plan|::PLAN_OK && plan_ok.edit_count == 72u64);
+    require_true(big_edits[71u64].line == 285u64);
+
+    // 4. Applying all 72 deletion edits via slice API succeeds and strips all 72 " terminates?" clauses (72 * 17 = 1224 bytes).
+    mutable out_buf: [u8; 2088];
+    let applied: |plan|::ApplyEditsResult = |entry|::rewrite_apply_deletion_edits_slice(@src[..], @big_edits[0u64..72u64], @mutable out_buf[..]);
+    require_true(applied.status == |plan|::PLAN_OK && applied.written_length == 1224u64);
+    require_true(slice_bytes_equal(@out_buf[0u64..17u64], "machine f()\n{\n}\n\n"));
+    require_true(slice_bytes_equal(@out_buf[1207u64..1224u64], "machine f()\n{\n}\n\n"));
+
+    // Negative twin: undersized 64-edit slice fails closed with PLAN_ERR_CAPACITY_EXCEEDED.
+    let plan_cap: |plan|::PlannedEditsSliceResult = |entry|::rewrite_plan_file_edits_slices(
+        @src[..],
+        @big_tokens[0u64..576u64],
+        @candidates[..],
+        @mutable big_lines[..],
+        @mutable workspace.edits.edits[..]
+    );
+    require_true(plan_cap.status == |plan|::PLAN_ERR_CAPACITY_EXCEEDED);
+
+    // Negative twin: undersized 256-line scratch fails closed with PLAN_ERR_CAPACITY_EXCEEDED.
+    mutable small_lines: [u64; 256];
+    let plan_line_cap: |plan|::PlannedEditsSliceResult = |entry|::rewrite_plan_file_edits_slices(
+        @src[..],
+        @big_tokens[0u64..576u64],
+        @candidates[..],
+        @mutable small_lines[..],
+        @mutable big_edits[..]
+    );
+    require_true(plan_line_cap.status == |plan|::PLAN_ERR_CAPACITY_EXCEEDED);
+
+    machine fill_units(
+        buf: @mutable [u8],
+        cands: @mutable [|plan|::RewriteCandidateRow],
+        unit: @[u8],
+        idx: u64
+    )
+        requires buf.length == 2088u64 && cands.length == 72u64 && unit.length == 29u64
+        requires idx <= 72u64
+        terminates by 72u64 - idx
+    {
+        transition idx < 72u64 {
+            false -> {},
+            true -> {
+                let base: u64 = idx * 29u64;
+                copy_unit(buf, base, unit, 0u64);
+                cands[idx] = |plan|::RewriteCandidateRow {
+                    anchor: |plan|::ByteSpan { start: base + 8u64, end: base + 9u64 },
+                    rule: |rules|::RULE_REDUNDANT_TERMINATES,
+                    target_kind: |plan|::TARGET_MACHINE_TERMINATES,
+                    strip_suspend: false,
+                    strip_block: false
+                };
+                fill_units(buf, cands, unit, idx + 1u64)
+            }
+        }
+    }
+
+    machine copy_unit(
+        buf: @mutable [u8],
+        base: u64,
+        unit: @[u8],
+        k: u64
+    )
+        requires base <= 2059u64 && buf.length == 2088u64 && unit.length == 29u64
+        requires k <= 29u64
+        terminates by 29u64 - k
+    {
+        transition k < 29u64 {
+            false -> {},
+            true -> {
+                buf[base + k] = unit[k];
+                copy_unit(buf, base, unit, k + 1u64)
+            }
+        }
+    }
+}

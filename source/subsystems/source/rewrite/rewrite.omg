@@ -37,6 +37,57 @@ public machine rewrite_scan_code_tokens(
     |tok|::scan_code_tokens(source, table)
 }
 
+public machine rewrite_scan_code_tokens_slice(
+    source: @[u8],
+    out_tokens: @mutable [|tok|::CodeToken]
+) -> |tok|::CodeTokenScanResult
+    reaches none
+{
+    |tok|::scan_code_tokens_slice(source, out_tokens)
+}
+
+public machine rewrite_compute_line_starts_slice(
+    source: @[u8],
+    out_starts: @mutable [u64]
+) -> |pl|::LineStartsResult
+    reaches none
+{
+    |pl|::compute_line_starts_slice(source, out_starts)
+}
+
+public machine rewrite_line_col_from_starts_slice(
+    starts: @[u64],
+    line_count: u64,
+    source_length: u64,
+    byte_offset: u64
+) -> |pl|::LineColumn
+    reaches none
+{
+    |pl|::line_col_from_starts_slice(starts, line_count, source_length, byte_offset)
+}
+
+public machine rewrite_plan_file_edits_slices(
+    source: @[u8],
+    tokens: @[|tok|::CodeToken],
+    candidates: @[|pl|::RewriteCandidateRow],
+    line_starts_scratch: @mutable [u64],
+    out_edits: @mutable [|pl|::PlannedEditRow]
+) -> |pl|::PlannedEditsSliceResult
+    reaches none
+{
+    |pl|::plan_file_edits_slices(source, tokens, candidates, line_starts_scratch, out_edits)
+}
+
+public machine rewrite_apply_deletion_edits_slice(
+    source: @[u8],
+    edits: @[|pl|::PlannedEditRow],
+    output_buffer: @mutable [u8]
+) -> |pl|::ApplyEditsResult
+    reaches none
+{
+    |pl|::apply_deletion_edits_slice(source, edits, output_buffer)
+}
+
 public machine rewrite_is_control_or_delimiter_byte(
     byte: u8
 ) -> bool
