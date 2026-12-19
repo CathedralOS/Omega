@@ -38738,6 +38738,374 @@ public machine main() -> u8 { 0u8 }
 
 
 
+
+def m4_tail_signed_ne_nested_ensures_bool_match_case_index_and_folded_limit_pr179_cases():
+    """PR179: signed != entry bounds, nested2/nested3/const/signed-param ensures,
+    enclosing i64::MIN / CaseArmBody signed negation & i64 wrapping ops,
+    guarded boolean-match narrowing casts, unchanged enclosing case-arm array
+    indexing, and folded-constant sum ceilings."""
+    pos_signed_ne_and_mod = b"""
+machine all_divisible(coeffs: @[i64], pos: u64, divisor: i64) -> bool
+    requires pos <= coeffs.length
+    requires divisor != 0i64 && divisor != -1i64
+    terminates by coeffs.length - pos
+{
+    match pos < coeffs.length {
+        false -> true,
+        true ->
+            match coeffs[pos] % divisor == 0i64 {
+                true -> all_divisible(coeffs, pos + 1u64, divisor),
+                false -> false
+            }
+    }
+}
+machine check_poly(coeffs: @[i64], c: i64, divisor: i64) -> bool {
+    match divisor == 0i64 || divisor == -1i64 {
+        true -> false,
+        false -> c % divisor == 0i64 && all_divisible(coeffs, 0u64, divisor)
+    }
+}
+machine slot_start(h: u64, slot_count: u64) -> u64
+    requires slot_count > 0u64
+    ensures result < slot_count
+{
+    h % slot_count
+}
+public machine main() -> u8 {
+    let arr: [i64; 2] = [12i64, -18i64];
+    match check_poly(@arr[..], 6i64, 3i64) && !check_poly(@arr[..], 6i64, -1i64) && slot_start(100u64, 7u64) == 2u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+    pos_nested_and_signed_ensures = b"""
+const MAX_T: u64 = 16u64;
+data Fam [copy] { member_count: u64; }
+data RowsMeta [copy] { family: Fam; overflow_count: u64; }
+data SetRes [copy] { ok: bool; meta: RowsMeta; }
+data Form [copy] { term_count: u64; }
+data NormRes [copy] { form: Form; }
+data OptI64 [copy] { present: bool; value: i64; }
+machine init_rows(fam: Fam) -> RowsMeta
+    ensures result.family.member_count == fam.member_count
+{
+    RowsMeta { family: fam, overflow_count: 0u64 }
+}
+machine set_rows(meta: RowsMeta, flag: bool) -> SetRes
+    ensures result.meta.family.member_count == meta.family.member_count
+{
+    match flag {
+        true -> SetRes { ok: true, meta: meta },
+        false -> SetRes { ok: false, meta: RowsMeta { family: meta.family, overflow_count: 1u64 } }
+    }
+}
+machine inner_norm() -> NormRes
+    ensures result.form.term_count <= MAX_T
+{
+    NormRes { form: Form { term_count: 3u64 } }
+}
+machine outer_norm() -> NormRes
+    ensures result.form.term_count <= MAX_T
+{
+    inner_norm()
+}
+machine some_i64(v: i64) -> OptI64
+    ensures result.present
+    ensures result.value == v
+{
+    OptI64 { present: true, value: v }
+}
+public machine main() -> u8 {
+    let m: RowsMeta = init_rows(Fam { member_count: 5u64 });
+    let s: SetRes = set_rows(m, false);
+    let n: NormRes = outer_norm();
+    let o: OptI64 = some_i64(-7i64);
+    match s.meta.family.member_count == 5u64 && n.form.term_count == 3u64 && o.value == -7i64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+    pos_signed_neg_and_wrapping = b"""
+const I64_MIN: i64 = -9223372036854775808i64;
+const I64_MAX: i64 = 9223372036854775807i64;
+data Step [copy] { operand: i64; }
+machine bound_min(step: Step, is_signed: bool) -> i64 {
+    match step.operand == 0i64 {
+        true -> 0i64,
+        false -> {
+            let next_max: i64 = match step.operand == I64_MIN {
+                true -> I64_MAX,
+                false -> {
+                    let abs_d: i64 = match step.operand < 0i64 {
+                        true -> 0i64 - step.operand,
+                        false -> step.operand
+                    };
+                    abs_d - 1i64
+                }
+            };
+            let next_min: i64 = match is_signed {
+                true -> 0i64 - next_max,
+                false -> 0i64
+            };
+            next_min
+        }
+    }
+}
+machine wrap_norm(v: i64, m: i64) -> i64
+    requires m > 0i64
+{
+    let rem: i64 = v % m;
+    match rem < 0i64 {
+        true -> rem +% m,
+        false -> rem
+    }
+}
+public machine main() -> u8 {
+    let b: i64 = bound_min(Step { operand: -11i64 }, true);
+    let w: i64 = wrap_norm(-3i64, 10i64);
+    match b == -10i64 && w == 7i64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+    pos_guarded_bool_match_cast = b"""
+machine cast_width(width: u32, use_zmm: bool, has_wide: bool, has_128: bool, k: bool) -> u8 {
+    let is_wide: bool = has_wide && ((use_zmm && width == 64u32) || (!use_zmm && width == 32u32));
+    let is_v128: bool = !is_wide && has_128 && width == 16u32;
+    let load_ok: bool = match is_wide || is_v128 {
+        true -> true,
+        false -> match width {
+            8u32 -> k,
+            4u32 -> k,
+            2u32 -> k,
+            1u32 -> k,
+            _ -> false
+        }
+    };
+    transition !load_ok {
+        true -> 0u8,
+        false -> width as u8
+    }
+}
+public machine main() -> u8 {
+    let a: u8 = cast_width(32u32, false, true, false, false);
+    let b: u8 = cast_width(8u32, false, false, false, true);
+    let c: u8 = cast_width(2u32, false, false, false, true);
+    match a == 32u8 && b == 8u8 && c == 2u8 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+    pos_enclosing_case_arm_index = b"""
+data St [copy] {
+    pending: [u64; 4];
+    len: u64;
+}
+data Reg [copy] { inst: u64; }
+data Kind [copy] { case A; case B; }
+machine swap_remove(st: @mutable St, regs: @mutable [Reg], pos: u64, vreg: u64, id: u64, k: Kind)
+    requires vreg < regs.length
+{
+    match st.len > 0u64 && st.len <= 4u64 {
+        true -> {
+            match pos < st.len {
+                true -> {
+                    match k {
+                        Kind::A -> {
+                            regs[vreg].inst = id;
+                            let last: u64 = st.len - 1u64;
+                            st.pending[pos] = st.pending[last];
+                            st.len = last;
+                        },
+                        _ -> {}
+                    }
+                },
+                false -> {}
+            }
+        },
+        false -> {}
+    }
+}
+public machine main() -> u8 {
+    mutable st: St = St { pending: [10u64, 42u64, 0u64, 0u64], len: 2u64 };
+    st.pending[0u64] = 10u64;
+    st.pending[1u64] = 42u64;
+    mutable regs: [Reg; 1] = [Reg { inst: 0u64 }];
+    swap_remove(@mutable st, @mutable regs[..], 0u64, 0u64, 9u64, Kind::A);
+    match st.pending[0u64] == 42u64 && st.len == 1u64 && regs[0u64].inst == 9u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+    pos_folded_const_limit = b"""
+const MAX_E: u64 = 100u64;
+machine walk_budget(xs: @[u64], idx: u64, acc: u64) -> u64
+    requires idx <= xs.length && acc <= MAX_E + MAX_E + 1u64
+    terminates by xs.length - idx
+{
+    transition idx < xs.length {
+        false -> acc,
+        true -> {
+            let add: u64 = xs[idx];
+            let limit: u64 = MAX_E + MAX_E + 1u64;
+            match add <= limit - acc {
+                false -> 0u64,
+                true -> walk_budget(xs, idx + 1u64, acc + add)
+            }
+        }
+    }
+}
+public machine main() -> u8 {
+    let xs: [u64; 2] = [20u64, 22u64];
+    match walk_budget(@xs[..], 0u64, 0u64) == 42u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+
+    neg_signed_ne_missing_neg1 = b"""
+machine need_both(d: i64) -> i64
+    requires d != 0i64 && d != -1i64
+{
+    10i64 % d
+}
+machine caller(d: i64) -> i64
+    requires d != 0i64
+{
+    need_both(d)
+}
+public machine main() -> u8 { 42u8 }
+"""
+    neg_nested2_wrong_field = b"""
+data Fam [copy] { member_count: u64; }
+data RowsMeta [copy] { family: Fam; }
+machine bad_init(fam: Fam) -> RowsMeta
+    ensures result.family.member_count == fam.member_count
+{
+    RowsMeta { family: Fam { member_count: 0u64 } }
+}
+public machine main() -> u8 { 42u8 }
+"""
+    neg_nested3_unproved_arm = b"""
+data Fam [copy] { member_count: u64; }
+data RowsMeta [copy] { family: Fam; }
+data SetRes [copy] { meta: RowsMeta; }
+machine bad_set(meta: RowsMeta, flag: bool) -> SetRes
+    ensures result.meta.family.member_count == meta.family.member_count
+{
+    match flag {
+        true -> SetRes { meta: meta },
+        false -> SetRes { meta: RowsMeta { family: Fam { member_count: 0u64 } } }
+    }
+}
+public machine main() -> u8 { 42u8 }
+"""
+    neg_signed_neg_no_min_guard = b"""
+data Step [copy] { operand: i64; }
+machine bad_neg(step: Step) -> i64 {
+    match step.operand < 0i64 {
+        true -> 0i64 - step.operand,
+        false -> step.operand
+    }
+}
+public machine main() -> u8 { 42u8 }
+"""
+    neg_bool_match_exceeds_u8 = b"""
+machine bad_cast(width: u32, has_wide: bool) -> u8 {
+    let is_wide: bool = has_wide && width == 300u32;
+    let ok: bool = match is_wide {
+        true -> true,
+        false -> match width {
+            8u32 -> true,
+            _ -> false
+        }
+    };
+    transition !ok {
+        true -> 0u8,
+        false -> width as u8
+    }
+}
+public machine main() -> u8 { 42u8 }
+"""
+    neg_enclosing_mutated_before_index = b"""
+data St [copy] {
+    pending: [u64; 32];
+    len: u64;
+}
+machine bad_idx(st: @mutable St) -> u64 {
+    match st.len > 0u64 && st.len <= 32u64 {
+        true -> {
+            st.len = 40u64;
+            let last: u64 = st.len - 1u64;
+            st.pending[last]
+        },
+        false -> 0u64
+    }
+}
+public machine main() -> u8 { 42u8 }
+"""
+    neg_folded_limit_exceeds = b"""
+const MAX_E: u64 = 100u64;
+machine bad_budget(xs: @[u64], idx: u64, acc: u64) -> u64
+    requires idx <= xs.length && acc <= MAX_E + MAX_E + 1u64
+    terminates by xs.length - idx
+{
+    transition idx < xs.length {
+        false -> acc,
+        true -> {
+            let add: u64 = xs[idx];
+            let limit: u64 = MAX_E + MAX_E + 2u64;
+            match add <= limit - acc {
+                false -> 0u64,
+                true -> bad_budget(xs, idx + 1u64, acc + add)
+            }
+        }
+    }
+}
+public machine main() -> u8 { 42u8 }
+"""
+
+    p1, _, _, _ = encode([("app", 0)], [], [(0, pos_signed_ne_and_mod)], 0, b"main", paths=["main.omg"])
+    p2, _, _, _ = encode([("app", 0)], [], [(0, pos_nested_and_signed_ensures)], 0, b"main", paths=["main.omg"])
+    p3, _, _, _ = encode([("app", 0)], [], [(0, pos_signed_neg_and_wrapping)], 0, b"main", paths=["main.omg"])
+    p4, _, _, _ = encode([("app", 0)], [], [(0, pos_guarded_bool_match_cast)], 0, b"main", paths=["main.omg"])
+    p5, _, _, _ = encode([("app", 0)], [], [(0, pos_enclosing_case_arm_index)], 0, b"main", paths=["main.omg"])
+    p6, _, _, _ = encode([("app", 0)], [], [(0, pos_folded_const_limit)], 0, b"main", paths=["main.omg"])
+
+    n1, _, _, n1r = encode([("app", 0)], [], [(0, neg_signed_ne_missing_neg1)], 0, b"main", paths=["main.omg"])
+    n2, _, _, n2r = encode([("app", 0)], [], [(0, neg_nested2_wrong_field)], 0, b"main", paths=["main.omg"])
+    n3, _, _, n3r = encode([("app", 0)], [], [(0, neg_nested3_unproved_arm)], 0, b"main", paths=["main.omg"])
+    n4, _, _, n4r = encode([("app", 0)], [], [(0, neg_signed_neg_no_min_guard)], 0, b"main", paths=["main.omg"])
+    n5, _, _, n5r = encode([("app", 0)], [], [(0, neg_bool_match_exceeds_u8)], 0, b"main", paths=["main.omg"])
+    n6, _, _, n6r = encode([("app", 0)], [], [(0, neg_enclosing_mutated_before_index)], 0, b"main", paths=["main.omg"])
+    n7, _, _, n7r = encode([("app", 0)], [], [(0, neg_folded_limit_exceeds)], 0, b"main", paths=["main.omg"])
+
+    return (
+        [
+            ("signed-ne-requires-and-mod-pr179", p1, 42),
+            ("nested2-nested3-const-and-signed-param-ensures-pr179", p2, 42),
+            ("signed-enclosing-neg-and-i64-wrapping-pr179", p3, 42),
+            ("guarded-bool-match-narrowing-cast-pr179", p4, 42),
+            ("enclosing-unchanged-case-arm-index-pr179", p5, 42),
+            ("folded-const-limit-sum-ceiling-pr179", p6, 42),
+        ],
+        [
+            ("signed-ne-missing-neg-one-refused-pr179", n1, (2, n1r[0][1] + neg_signed_ne_missing_neg1.index(b"need_both(d)"))),
+            ("nested2-ensures-wrong-field-refused-pr179", n2, (2, n2r[0][1] + neg_nested2_wrong_field.index(b"ensures result.family.member_count"))),
+            ("nested3-ensures-unproved-arm-refused-pr179", n3, (2, n3r[0][1] + neg_nested3_unproved_arm.index(b"ensures result.meta.family.member_count"))),
+            ("signed-neg-without-i64-min-guard-refused-pr179", n4, (2, n4r[0][1] + neg_signed_neg_no_min_guard.index(b"- step.operand"))),
+            ("guarded-bool-match-exceeds-u8-refused-pr179", n5, (2, n5r[0][1] + neg_bool_match_exceeds_u8.index(b"width as u8"))),
+            ("enclosing-mutated-before-index-refused-pr179", n6, (2, n6r[0][1] + neg_enclosing_mutated_before_index.index(b"machine bad_idx"))),
+            ("folded-const-limit-exceeds-requires-refused-pr179", n7, (2, n7r[0][1] + neg_folded_limit_exceeds.index(b"bad_budget(xs, idx + 1u64, acc + add)"))),
+        ],
+    )
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -39278,6 +39646,9 @@ if __name__ == "__main__":
     f1_pr172_pos, f1_pr172_neg = fail1_signed_ensures_bool_match_casts_projected_ceiling_and_exact_arith_cases()
     programs.extend(f1_pr172_pos)
     refusals.extend(f1_pr172_neg)
+    m4_pr179_pos, m4_pr179_neg = m4_tail_signed_ne_nested_ensures_bool_match_case_index_and_folded_limit_pr179_cases()
+    programs.extend(m4_pr179_pos)
+    refusals.extend(m4_pr179_neg)
     run_cases(__doc__, programs, refusals)
 
 

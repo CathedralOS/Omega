@@ -1417,8 +1417,25 @@ machine OmegaScalarCompiler::guard_expr_below_word_ceiling(
     scope: i32, scope_truth: i32, use_active: i32, stable_only: i32
 ) -> i32 {
     return (self.literal_below_ceiling(expr, low, high, strict) == 1) ||
+        (self.folded_const_below_ceiling(expr, low, high, strict) == 1) ||
         (self.transitive_guard_word_ceiling(expr, low, high, strict, scope, scope_truth, use_active, stable_only) == 1) ||
         (self.match_expr_below_word_ceiling(expr, low, high, strict) == 1);
+}
+
+machine OmegaScalarCompiler::folded_const_below_ceiling(
+    @mutable self, expr: i32, low: i32, high: i32, strict: i32
+) -> i32 {
+    let folded: i32 = self.fold_small_const_u64(expr, 8);
+    transition folded >= 0 {
+        true -> check(folded)
+        _ -> 0
+    }
+    machine check(v: i32) {
+        transition strict {
+            0 -> omega_word_at_most(v, 0, low, high)
+            _ -> (v > 0) && (omega_word_at_most(v - 1, 0, low, high) == 1)
+        }
+    }
 }
 
 // Prove that an immutable value initialized from a pure MatchExpr is bounded
