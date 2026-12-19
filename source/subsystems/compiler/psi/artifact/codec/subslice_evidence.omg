@@ -61,14 +61,24 @@ public machine view_subslice(
         true -> |operations|::OP_BYTE_SEQUENCE_SUBSLICE,
         false -> |operations|::OP_ELEMENT_VIEW_SUBSLICE
     };
+    let mutable_view: bool = !byte_view && descriptor > 0 && descriptor <= input.structural_type_count && descriptor <= input.structural_types.length
+        && input.structural_types[descriptor - 1].has_target_access && input.structural_types[descriptor - 1].target_access == |access|::ACCESS_MUTABLE_BORROW;
+    let expected_access: u8 = match mutable_view {
+        true -> |access|::ACCESS_MUTABLE_BORROW,
+        false -> |access|::ACCESS_SHARED_BORROW
+    };
+    let result_multiplicity: u8 = match mutable_view {
+        true -> |access|::MULTIPLICITY_AFFINE,
+        false -> |access|::MULTIPLICITY_UNRESTRICTED
+    };
     let shape_ok: bool = match byte_view {
         true -> storage == descriptor && compatible_byte(input, storage),
-        false -> compatible(input, storage, descriptor)
+        false -> compatible(input, storage, descriptor, mutable_view)
     };
     transition {
         op == 0 || op >= input.ops.length || item == 0 || item >= input.struct_ops.length -> 0,
         source == 0 || source > input.structural_place_count || source > input.structural_places.length -> 0,
-        !shape_ok || !source_type(input, source, storage, descriptor) -> 0,
+        !shape_ok || !source_type(input, source, storage, descriptor, mutable_view) -> 0,
         _ -> {
             let previous: |scalar|::ScalarOperation = input.ops[op - 1];
             let measure: |publish|::PublishedStructOp = input.struct_ops[item - 1];
@@ -78,7 +88,7 @@ public machine view_subslice(
                 previous.result.id != length || !|scalar|::same_type(previous.result.scalar_type, |scalar|::unsigned_type(64)) -> 0,
                 measure.op_tag != expected_measure || measure.result_kind != |blocks|::TAG_OP_RESULT_SCALAR -> 0,
                 measure.count_a != 1 || first >= input.struct_arg_count || first >= input.struct_args.length -> 0,
-                input.struct_args[first].place_id != source || input.struct_args[first].seg_count != 0 || input.struct_args[first].access != |access|::ACCESS_SHARED_BORROW ->
+                input.struct_args[first].place_id != source || input.struct_args[first].seg_count != 0 || input.struct_args[first].access != expected_access ->
                     0,
                 _ -> {
                     let count: u64 = input.evidence_seal_count;
@@ -90,7 +100,7 @@ public machine view_subslice(
                                 input,
                                 producer,
                                 descriptor,
-                                |access|::MULTIPLICITY_UNRESTRICTED,
+                                result_multiplicity,
                                 subslice_tag,
                                 start,
                                 measure.first_a,
@@ -122,8 +132,13 @@ machine source_type(
     input: @|publish|::CanonicalPublishInput,
     source: u64,
     storage: u64,
-    descriptor: u64
+    descriptor: u64,
+    mutable_view: bool
 ) -> bool {
+    let expected_access: u8 = match mutable_view {
+        true -> |access|::ACCESS_MUTABLE_BORROW,
+        false -> |access|::ACCESS_SHARED_BORROW
+    };
     transition source > 0 && source <= input.structural_place_count && source <= input.structural_places.length {
         false -> false,
         true -> {
@@ -132,7 +147,7 @@ machine source_type(
                 row.place_id != source -> false,
                 row.kind.tag == |places|::PLACE_OPERATION_RESULT -> row.kind.id_b == descriptor,
                 row.kind.tag != |places|::PLACE_PARAMETER || input.structural_param_count > input.structural_params.length -> false,
-                _ -> parameter(@input.structural_params[..input.structural_param_count], source, storage, 0)
+                _ -> parameter(@input.structural_params[..input.structural_param_count], source, storage, expected_access, 0)
             }
         }
     }
@@ -141,6 +156,7 @@ machine source_type(
         rows: @[|publish|::PublishedStructuralParam],
         source: u64,
         storage: u64,
+        expected_access: u8,
         index: u64
     ) -> bool
         requires index <= rows.length
@@ -148,8 +164,8 @@ machine source_type(
     {
         transition {
             index == rows.length -> false,
-            rows[index].place_id == source -> rows[index].structural_type == storage && rows[index].access == |access|::ACCESS_SHARED_BORROW,
-            _ -> parameter(rows, source, storage, index + 1)
+            rows[index].place_id == source -> rows[index].structural_type == storage && rows[index].access == expected_access,
+            _ -> parameter(rows, source, storage, expected_access, index + 1)
         }
     }
 }
@@ -170,18 +186,27 @@ machine compatible_byte(
 machine compatible(
     input: @|publish|::CanonicalPublishInput,
     storage: u64,
-    descriptor: u64
+    descriptor: u64,
+    mutable_view: bool
 ) -> bool {
+    let expected_access: u8 = match mutable_view {
+        true -> |access|::ACCESS_MUTABLE_BORROW,
+        false -> |access|::ACCESS_SHARED_BORROW
+    };
+    let expected_mult: u8 = match mutable_view {
+        true -> |access|::MULTIPLICITY_AFFINE,
+        false -> |access|::MULTIPLICITY_UNRESTRICTED
+    };
     transition {
         storage == 0 || storage > input.structural_type_count || storage > input.structural_types.length -> false,
         descriptor == 0 || descriptor > input.structural_type_count || descriptor > input.structural_types.length -> false,
         _ -> {
             let base: |publish|::PublishedStructuralTypeSpec = input.structural_types[storage - 1];
             let view: |publish|::PublishedStructuralTypeSpec = input.structural_types[descriptor - 1];
-            base.id == storage && base.shape_tag == |types|::TAG_ELEMENT_VIEW && (!base.has_target_access || base.target_access == |access|::ACCESS_SHARED_BORROW)
-                && view.id == descriptor && view.shape_tag == |types|::TAG_ELEMENT_VIEW && view.has_target_access && view.target_access == |access|::ACCESS_SHARED_BORROW
-                && view.multiplicity == |access|::MULTIPLICITY_UNRESTRICTED && !view.owns_linear_claim && view.target_type > 0 && view.target_type < storage
-                && view.target_type < descriptor && view.target_type == base.target_type
+            base.id == storage && base.shape_tag == |types|::TAG_ELEMENT_VIEW && (!base.has_target_access || base.target_access == expected_access)
+                && view.id == descriptor && view.shape_tag == |types|::TAG_ELEMENT_VIEW && view.has_target_access && view.target_access == expected_access
+                && view.multiplicity == expected_mult && !view.owns_linear_claim && view.target_type > 0 && view.target_type < storage && view.target_type < descriptor
+                && view.target_type == base.target_type
         }
     }
 }

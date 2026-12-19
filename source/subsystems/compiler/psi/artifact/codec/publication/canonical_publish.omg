@@ -10037,7 +10037,8 @@ machine validate_machine_effects_and_ranks(
                                     |sop_enc|::is_structural_measure(sop.op_tag) -> {
                                         let result_type: |scalar|::ScalarType = structural_measure_type(sop.op_tag);
                                         sop.result_kind == |bwire|::TAG_OP_RESULT_SCALAR && |scalar|::same_type(op.result.scalar_type, result_type)
-                                            && ca == 1 && materialize_struct_arg(input, fa, @mutable sarg) && sarg.access == |decl_tags|::ACCESS_SHARED_BORROW
+                                            && ca == 1 && materialize_struct_arg(input, fa, @mutable sarg) && (sarg.access == |decl_tags|::ACCESS_SHARED_BORROW
+                                            || (sop.op_tag == |sop_enc|::OP_ELEMENT_VIEW_LENGTH && sarg.access == |decl_tags|::ACCESS_MUTABLE_BORROW))
                                     },
                                     sop.op_tag == |sop_enc|::OP_BYTE_SEQUENCE_SUBSLICE || sop.op_tag == |sop_enc|::OP_ELEMENT_VIEW_SUBSLICE ->
                                         sop.result_kind == |bwire|::TAG_OP_RESULT_STRUCTURAL && sop.id_a != 0u64 && sop.id_b != 0u64 && sop.id_c != 0u64
