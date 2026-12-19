@@ -417,7 +417,11 @@ impl LinuxTrampolineChild {
             return Err(io::Error::from_raw_os_error(pid_or_errno));
         }
 
-        ctrl_parent.set_nonblocking(true)?;
+        if let Err(err) = ctrl_parent.set_nonblocking(true) {
+            drop(ctrl_parent);
+            reap_pid(helper_pid);
+            return Err(err);
+        }
 
         Ok(Self {
             helper_pid,
@@ -504,11 +508,13 @@ impl LinuxTrampolineChild {
         self.resource_usage.take()
     }
 
-    pub(crate) fn terminate_and_reap_on_drop(&mut self) {
+    pub(crate) fn terminate_and_reap_on_drop(&mut self, kill_group: bool) {
         if self.helper_reaped {
             return;
         }
-        let _ = self.kill_group();
+        if kill_group {
+            let _ = self.kill_group();
+        }
         self.ctrl = None;
         self.reap_helper();
     }
@@ -523,7 +529,7 @@ impl LinuxTrampolineChild {
 
 impl Drop for LinuxTrampolineChild {
     fn drop(&mut self) {
-        self.terminate_and_reap_on_drop();
+        self.terminate_and_reap_on_drop(true);
     }
 }
 

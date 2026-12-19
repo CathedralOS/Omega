@@ -269,3 +269,57 @@ fn tooling_file_streams_keep_primary_status_and_close_descendants() {
     drop(command);
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn terminate_is_idempotent_and_observed_reap_drop_skips_rewait() {
+    let executable = Path::new("/usr/bin/true")
+        .canonicalize()
+        .expect("canonical true executable");
+
+    // Reap via `observe_resources` (`wait4` on non-Linux Unix), call `terminate()` twice
+    // to confirm idempotency, then drop without calling `finish()`.
+    let mut prepared_closed = prepared(&executable);
+    prepared_closed
+        .stdin_null()
+        .stdout_null()
+        .stderr_null()
+        .observe_resources();
+    let mut child = BoundedProcessChild::spawn(prepared_closed).expect("spawn observed child");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        if let Some(status) = child.try_wait().expect("poll observed child") {
+            assert!(status.success());
+            break;
+        }
+        assert!(Instant::now() < deadline, "observed child timed out");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(child.resource_usage.is_some());
+    child.terminate().expect("first terminate succeeds");
+    assert!(child.container_closed);
+    child
+        .terminate()
+        .expect("repeated terminate is an idempotent no-op");
+    drop(child);
+
+    // Reap via `observe_resources`, attempt `finish()` before `terminate()` (must fail),
+    // and ensure the resulting drop closes the container without re-waiting the reaped PID.
+    let mut prepared_unclosed = prepared(&executable);
+    prepared_unclosed
+        .stdin_null()
+        .stdout_null()
+        .stderr_null()
+        .observe_resources();
+    let mut unclosed =
+        BoundedProcessChild::spawn(prepared_unclosed).expect("spawn second observed child");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        if let Some(status) = unclosed.try_wait().expect("poll second observed child") {
+            assert!(status.success());
+            break;
+        }
+        assert!(Instant::now() < deadline, "second observed child timed out");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(unclosed.finish().is_err());
+}

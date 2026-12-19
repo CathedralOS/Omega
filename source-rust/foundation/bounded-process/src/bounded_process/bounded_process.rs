@@ -364,6 +364,7 @@ where
         let count = match reader.read(&mut chunk) {
             Ok(0) => return StreamCaptureResult::Complete { bytes, truncated },
             Ok(count) => count,
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
             Err(error) => return StreamCaptureResult::Failed(error.to_string()),
         };
         if truncate {

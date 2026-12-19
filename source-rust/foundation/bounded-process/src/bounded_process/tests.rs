@@ -429,3 +429,81 @@ fn fresh_process_with_fd3_free_spawns_via_trampoline() {
         .expect("run fd3 probe subprocess");
     assert!(status.success(), "fd3 probe subprocess failed: {status}");
 }
+
+#[test]
+fn capture_stream_retries_interrupted_reads_and_fails_on_real_errors() {
+    use super::{StreamCaptureResult, capture_stream};
+    use std::io::{self, Read};
+
+    struct ScriptedReader {
+        steps: std::collections::VecDeque<io::Result<Vec<u8>>>,
+    }
+
+    impl Read for ScriptedReader {
+        fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+            match self.steps.pop_front() {
+                None => Ok(0),
+                Some(Ok(chunk)) => {
+                    let count = chunk.len().min(buffer.len());
+                    buffer[..count].copy_from_slice(&chunk[..count]);
+                    Ok(count)
+                }
+                Some(Err(error)) => Err(error),
+            }
+        }
+    }
+
+    // Interrupted reads before and between payload chunks must be retried transparently.
+    let reader = ScriptedReader {
+        steps: [
+            Err(io::Error::from(io::ErrorKind::Interrupted)),
+            Ok(b"ab".to_vec()),
+            Err(io::Error::from(io::ErrorKind::Interrupted)),
+            Ok(b"cd".to_vec()),
+        ]
+        .into(),
+    };
+    let strict = capture_stream(reader, 8, &BoundedCaptureBudget::new(16), false);
+    assert!(
+        matches!(strict, StreamCaptureResult::Complete { ref bytes, truncated: false } if bytes == b"abcd"),
+        "expected complete capture across EINTR"
+    );
+
+    // Truncating mode also retries Interrupted reads and marks truncation past the stream ceiling.
+    let reader = ScriptedReader {
+        steps: [
+            Err(io::Error::from(io::ErrorKind::Interrupted)),
+            Ok(b"ab".to_vec()),
+            Err(io::Error::from(io::ErrorKind::Interrupted)),
+            Ok(b"cd".to_vec()),
+        ]
+        .into(),
+    };
+    let truncated = capture_stream(reader, 2, &BoundedCaptureBudget::new(16), true);
+    assert!(
+        matches!(truncated, StreamCaptureResult::Complete { ref bytes, truncated: true } if bytes == b"ab"),
+        "expected truncated capture across EINTR"
+    );
+
+    // Non-Interrupted I/O errors still fail capture immediately.
+    let failing = ScriptedReader {
+        steps: [Err(io::Error::from(io::ErrorKind::BrokenPipe))].into(),
+    };
+    assert!(matches!(
+        capture_stream(failing, 8, &BoundedCaptureBudget::new(16), false),
+        StreamCaptureResult::Failed(_)
+    ));
+
+    // Strict mode still rejects output exceeding the stream ceiling after retrying EINTR.
+    let overflowing = ScriptedReader {
+        steps: [
+            Err(io::Error::from(io::ErrorKind::Interrupted)),
+            Ok(b"abc".to_vec()),
+        ]
+        .into(),
+    };
+    assert!(matches!(
+        capture_stream(overflowing, 2, &BoundedCaptureBudget::new(16), false),
+        StreamCaptureResult::Overflow
+    ));
+}
