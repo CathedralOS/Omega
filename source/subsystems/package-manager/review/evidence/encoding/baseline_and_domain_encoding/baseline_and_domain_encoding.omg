@@ -108,6 +108,28 @@ public data RestrictedBuildBounds [copy] {
     artifact_only: bool;
 }
 
+/// 1:1 Omega port of `#21544` `PackagePolicyRequiredOutputs` CSR state:
+/// stores required output paths in a single flat `bytes` slice indexed by
+/// cumulative end offsets `ends[0..count]` (zero nested per-item buffers).
+public data RequiredOutputsState [copy] {
+    count: u64;
+    byte_len: u64;
+    status: u8;
+}
+
+public data RequiredOutputRange [copy] {
+    start: u64;
+    end: u64;
+    valid: bool;
+}
+
+public data RequiredOutputsDecodeResult [copy] {
+    status: u8;
+    count: u64;
+    byte_len: u64;
+    next_pos: u64;
+}
+
 public data RestrictedBuildRequestHeader [copy] {
     operation_tag: u8;
     program_timeout_ms: u64;
@@ -1101,4 +1123,354 @@ public machine encode_domain_uses(
     mutable st: WireSliceState = snapshot_wire_slice(buf);
     encode_domain_uses_slice(@mutable st, @mutable buf.bytes[..], @uses[0u64..count]);
     sync_wire_slice(buf, st);
+}
+
+// =========================================================================
+// #21544 `PackagePolicyRequiredOutputs` CSR flat bytes + cumulative ends
+// =========================================================================
+
+public machine required_outputs_new(
+) -> RequiredOutputsState
+    reaches none
+{
+    RequiredOutputsState { count: 0u64, byte_len: 0u64, status: ENC_OK }
+}
+
+machine copy_bytes_into_flat(
+    dst: @mutable [u8],
+    dst_start: u64,
+    src: @[u8],
+    idx: u64
+)
+    requires idx <= src.length && dst_start <= dst.length && src.length <= dst.length - dst_start
+    reaches none
+    terminates by src.length - idx
+{
+    transition idx < src.length {
+        false -> {},
+        true -> {
+            dst[dst_start + idx] = src[idx];
+            copy_bytes_into_flat(dst, dst_start, src, idx + 1u64)
+        }
+    }
+}
+
+/// Appends one required output path into the flat CSR `out_bytes` + cumulative
+/// `out_ends` buffers (1:1 with `PackagePolicyRequiredOutputs::from_slices`).
+public machine required_outputs_push(
+    pool_state: @mutable RequiredOutputsState,
+    out_bytes: @mutable [u8],
+    out_ends: @mutable [u64],
+    item: @[u8]
+)
+    reaches none
+{
+    transition pool_state.status != ENC_OK {
+        true -> {},
+        false -> {
+            let count: u64 = pool_state.count;
+            let byte_len: u64 = pool_state.byte_len;
+            transition count < out_ends.length && byte_len <= out_bytes.length && item.length <= out_bytes.length - byte_len {
+                false -> {
+                    pool_state.status = ENC_OVERFLOW;
+                },
+                true -> {
+                    copy_bytes_into_flat(out_bytes, byte_len, item, 0u64);
+                    let next_end: u64 = byte_len + item.length;
+                    out_ends[count] = next_end;
+                    pool_state.byte_len = next_end;
+                    pool_state.count = count + 1u64;
+                }
+            }
+        }
+    }
+}
+
+/// Validates that `ends[0..count]` is non-decreasing and bounded by `bytes.length`.
+public machine required_outputs_validate(
+    bytes: @[u8],
+    ends: @[u64],
+    count: u64
+) -> bool
+    reaches none
+{
+    transition count <= ends.length {
+        false -> false,
+        true -> check_ends(bytes.length, ends, count, 0u64, 0u64)
+    }
+
+    machine check_ends(
+        byte_len: u64,
+        ends: @[u64],
+        count: u64,
+        idx: u64,
+        prev_end: u64
+    ) -> bool
+        requires count <= ends.length && idx <= count && prev_end <= byte_len
+        reaches none
+        terminates by count - idx
+    {
+        transition idx < count {
+            false -> true,
+            true -> {
+                let end_pos: u64 = ends[idx];
+                transition end_pos >= prev_end && end_pos <= byte_len {
+                    false -> false,
+                    true -> check_ends(byte_len, ends, count, idx + 1u64, end_pos)
+                }
+            }
+        }
+    }
+}
+
+/// 1:1 port of `PackagePolicyRequiredOutputs::get(index)`: returns the `[start..end]`
+/// byte range inside `bytes` for item `index`, failing closed (`valid = false`) on
+/// out-of-range index or non-monotonic/out-of-bounds `ends`.
+public machine required_outputs_range(
+    bytes: @[u8],
+    ends: @[u64],
+    count: u64,
+    index: u64
+) -> RequiredOutputRange
+    reaches none
+{
+    transition count <= ends.length && index < count {
+        false -> RequiredOutputRange { start: 0u64, end: 0u64, valid: false },
+        true -> {
+            let end_pos: u64 = ends[index];
+            let start_pos: u64 = match index == 0u64 {
+                true -> 0u64,
+                false -> ends[index - 1u64]
+            };
+            transition start_pos <= end_pos && end_pos <= bytes.length {
+                false -> RequiredOutputRange { start: 0u64, end: 0u64, valid: false },
+                true -> RequiredOutputRange { start: start_pos, end: end_pos, valid: true }
+            }
+        }
+    }
+}
+
+/// Encodes `PackagePolicyRequiredOutputs` using indexed CSR streaming
+/// (`sequence_by_index`: `u64_le(count)` followed by `u64_le(len) + bytes` per item).
+/// Rolls back `st.len` on invalid CSR metadata or buffer overflow.
+public machine encode_required_outputs_slice(
+    st: @mutable WireSliceState,
+    out: @mutable [u8],
+    bytes: @[u8],
+    ends: @[u64],
+    count: u64
+) {
+    match st.status != ENC_OK {
+        true -> {},
+        false -> {
+            let start_len: u64 = st.len;
+            match count <= ends.length && required_outputs_validate(bytes, ends, count) {
+                false -> {
+                    wire_slice_set_invalid(st);
+                },
+                true -> {
+                    wire_slice_push_u64_le(st, out, count);
+                    encode_items(st, out, bytes, ends, count, 0u64);
+                }
+            };
+            match st.status != ENC_OK {
+                true -> {
+                    st.len = start_len;
+                },
+                false -> {}
+            }
+        }
+    }
+
+    machine encode_items(
+        st: @mutable WireSliceState,
+        out: @mutable [u8],
+        bytes: @[u8],
+        ends: @[u64],
+        count: u64,
+        idx: u64
+    )
+        requires count <= ends.length && idx <= count
+        terminates by count - idx
+    {
+        transition idx >= count || st.status != ENC_OK {
+            true -> {},
+            false -> {
+                let r: RequiredOutputRange = required_outputs_range(bytes, ends, count, idx);
+                transition r.valid && r.start <= r.end && r.end <= bytes.length {
+                    false -> {
+                        wire_slice_set_invalid(st);
+                    },
+                    true -> {
+                        let item_len: u64 = r.end - r.start;
+                        wire_slice_push_u64_le(st, out, item_len);
+                        wire_slice_push_bytes_loop(st, out, @bytes[r.start..r.end], 0u64);
+                        encode_items(st, out, bytes, ends, count, idx + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// 1:1 port of `#21544` `baseline.rs::bounds`: encodes `fs_limits`, `eval_limits`,
+/// CSR `required_outputs` via `encode_required_outputs_slice`, and `artifact_only`.
+public machine encode_bounds_with_required_outputs_slice(
+    st: @mutable WireSliceState,
+    out: @mutable [u8],
+    bounds: RestrictedBuildBounds,
+    required_output_bytes: @[u8],
+    required_output_ends: @[u64],
+    required_output_count: u64
+) {
+    match st.status != ENC_OK {
+        true -> {},
+        false -> {
+            let start_len: u64 = st.len;
+            wire_slice_push_bool(st, out, bounds.has_fs_limits);
+            match bounds.has_fs_limits {
+                true -> {
+                    wire_slice_push_u64_le(st, out, bounds.fs_limits.maximum_entries);
+                    wire_slice_push_u64_le(st, out, bounds.fs_limits.maximum_total_logical_bytes);
+                    wire_slice_push_u64_le(st, out, bounds.fs_limits.maximum_object_extent);
+                },
+                false -> {}
+            };
+            wire_slice_push_bool(st, out, bounds.has_eval_limits);
+            match bounds.has_eval_limits {
+                true -> {
+                    wire_slice_push_u64_le(st, out, bounds.eval_limits.work_budget);
+                    wire_slice_push_u64_le(st, out, bounds.eval_limits.maximum_build_log_bytes);
+                    wire_slice_push_u64_le(st, out, bounds.eval_limits.maximum_filesystem_operation_attempts);
+                    wire_slice_push_u64_le(st, out, bounds.eval_limits.maximum_live_filesystem_handles);
+                    wire_slice_push_u64_le(st, out, bounds.eval_limits.maximum_live_cells);
+                    wire_slice_push_u64_le(st, out, bounds.eval_limits.maximum_live_text_bytes);
+                    wire_slice_push_u64_le(st, out, bounds.eval_limits.maximum_result_cells);
+                    wire_slice_push_u64_le(st, out, bounds.eval_limits.maximum_result_text_bytes);
+                },
+                false -> {}
+            };
+            encode_required_outputs_slice(st, out, required_output_bytes, required_output_ends, required_output_count);
+            wire_slice_push_bool(st, out, bounds.artifact_only);
+            match st.status != ENC_OK {
+                true -> {
+                    st.len = start_len;
+                },
+                false -> {}
+            }
+        }
+    }
+}
+
+machine read_u64_le_checked(
+    wire: @[u8],
+    pos: u64
+) -> u64
+    requires wire.length >= 8u64 && pos <= wire.length - 8u64
+    reaches none
+{
+    let b0: u64 = wire[pos] as u64;
+    let b1: u64 = (wire[pos + 1u64] as u64) << 8u64;
+    let b2: u64 = (wire[pos + 2u64] as u64) << 16u64;
+    let b3: u64 = (wire[pos + 3u64] as u64) << 24u64;
+    let b4: u64 = (wire[pos + 4u64] as u64) << 32u64;
+    let b5: u64 = (wire[pos + 5u64] as u64) << 40u64;
+    let b6: u64 = (wire[pos + 6u64] as u64) << 48u64;
+    let b7: u64 = (wire[pos + 7u64] as u64) << 56u64;
+    b0 | b1 | b2 | b3 | b4 | b5 | b6 | b7
+}
+
+/// 1:1 port of `#21544` `Reader::bytes_into` + `baseline.rs::bounds` required-outputs
+/// recovery: decodes wire-encoded required output paths directly into flat `out_bytes`
+/// + cumulative `out_ends` with zero intermediate per-item buffers.
+public machine decode_required_outputs_slice(
+    wire: @[u8],
+    start_pos: u64,
+    out_bytes: @mutable [u8],
+    out_ends: @mutable [u64]
+) -> RequiredOutputsDecodeResult
+    reaches none
+{
+    transition wire.length >= 8u64 && start_pos <= wire.length - 8u64 {
+        false -> RequiredOutputsDecodeResult {
+                status: ENC_INVALID,
+                count: 0u64,
+                byte_len: 0u64,
+                next_pos: start_pos
+            },
+        true -> {
+            let count: u64 = read_u64_le_checked(wire, start_pos);
+            transition count <= out_ends.length {
+                false -> RequiredOutputsDecodeResult {
+                        status: ENC_OVERFLOW,
+                        count: 0u64,
+                        byte_len: 0u64,
+                        next_pos: start_pos
+                    },
+                true -> decode_loop(wire, start_pos + 8u64, out_bytes, out_ends, count, 0u64, 0u64)
+            }
+        }
+    }
+
+    machine decode_loop(
+        wire: @[u8],
+        pos: u64,
+        out_bytes: @mutable [u8],
+        out_ends: @mutable [u64],
+        count: u64,
+        idx: u64,
+        byte_len: u64
+    ) -> RequiredOutputsDecodeResult
+        requires pos <= wire.length && count <= out_ends.length && idx <= count && byte_len <= out_bytes.length
+        reaches none
+        terminates by count - idx
+    {
+        transition idx < count {
+            false -> RequiredOutputsDecodeResult {
+                    status: ENC_OK,
+                    count: count,
+                    byte_len: byte_len,
+                    next_pos: pos
+                },
+            true -> {
+                transition wire.length >= 8u64 && pos <= wire.length - 8u64 {
+                    false -> RequiredOutputsDecodeResult {
+                            status: ENC_INVALID,
+                            count: idx,
+                            byte_len: byte_len,
+                            next_pos: pos
+                        },
+                    true -> {
+                        let item_len: u64 = read_u64_le_checked(wire, pos);
+                        let payload_pos: u64 = pos + 8u64;
+                        transition payload_pos <= wire.length && item_len <= wire.length - payload_pos && item_len <= 18446744073709551615u64 - payload_pos {
+                            false -> RequiredOutputsDecodeResult {
+                                    status: ENC_INVALID,
+                                    count: idx,
+                                    byte_len: byte_len,
+                                    next_pos: pos
+                                },
+                            true -> {
+                                let payload_end: u64 = payload_pos + item_len;
+                                transition item_len <= out_bytes.length - byte_len {
+                                    false -> RequiredOutputsDecodeResult {
+                                            status: ENC_OVERFLOW,
+                                            count: idx,
+                                            byte_len: byte_len,
+                                            next_pos: pos
+                                        },
+                                    true -> {
+                                        let next_byte_len: u64 = byte_len + item_len;
+                                        copy_bytes_into_flat(out_bytes, byte_len, @wire[payload_pos..payload_end], 0u64);
+                                        out_ends[idx] = next_byte_len;
+                                        decode_loop(wire, payload_end, out_bytes, out_ends, count, idx + 1u64, next_byte_len)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
