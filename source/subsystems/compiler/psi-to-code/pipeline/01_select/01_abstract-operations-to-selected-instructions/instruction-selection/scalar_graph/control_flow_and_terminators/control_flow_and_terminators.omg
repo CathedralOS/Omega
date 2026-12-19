@@ -1,3 +1,10 @@
+// Control flow and terminators entry point (`control_flow_and_terminators`).
+//
+// Directory map:
+// - `control_flow_and_terminators.omg`: float/integer branch selection, process exit, and no-normal invoke setup
+// - `branch_plan.omg`: value-use summaries and branch planning
+// - `control_flow_lowering.omg`: control-flow scalar definition resolution and lowering
+//
 // 1:1 port of instruction-selection `selection/scalar_graph/control_flow/`:
 //   - `control.rs`: AArch64/x86-64 float branch predicate lowering, integer
 //     conditional branch selection & fallthrough polarity preservation, and
