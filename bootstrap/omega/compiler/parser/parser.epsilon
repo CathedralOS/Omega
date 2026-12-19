@@ -897,6 +897,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
             262 -> tuple_pattern_expect_comma()
             263 -> tuple_pattern_second_token()
             264 -> tuple_pattern_expect_close()
+            265 -> pattern_const_arith_rhs_token()
             19 -> requirement_token()
             23 -> type_constraint_end_token()
             24 -> array_element_token()
@@ -1194,6 +1195,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
             262 -> incomplete_at_end()
             263 -> incomplete_at_end()
             264 -> incomplete_at_end()
+            265 -> incomplete_at_end()
             251 -> requirement_failure(source.len, source.len)
             252 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedConstName, source.len, source.len)
             253 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedConstColon, source.len, source.len)
@@ -6971,8 +6973,67 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
             OmegaPunctuationKind::Arrow -> retain_path_transition_guard()
             OmegaPunctuationKind::Comma -> retain_tuple_path_comma()
             OmegaPunctuationKind::RightParen -> retain_tuple_path_close()
+            OmegaPunctuationKind::Plus -> match_path_const_arith(OmegaBinaryOperatorKind::Add)
+            OmegaPunctuationKind::Minus -> match_path_const_arith(OmegaBinaryOperatorKind::Subtract)
             _ -> incomplete_root()
         }
+    }
+    machine match_path_const_arith(op: OmegaBinaryOperatorKind) {
+        let frame: i32 = self.match_depth - 1;
+        transition (self.match_depth > 0) && (self.match_frames[frame].reading_pattern == 1) &&
+            (self.transition_guard.path_member_count == 1) &&
+            ((self.match_frames[frame].first_arm < 0) || (self.match_frames[frame].integer_subject >= 0)) &&
+            (self.expression_count < self.body_row_limit) {
+            true -> match_path_const_arith_emit(frame, op)
+            _ -> incomplete_root()
+        }
+    }
+    machine match_path_const_arith_emit(frame: i32, op: OmegaBinaryOperatorKind) {
+        let lhs: i32 = self.expression_count;
+        self.write_path_expression(self.transition_guard.first_path_member, 1, OmegaPathExpressionKind::Name, 0, 1);
+        self.expression_count = lhs + 1;
+        self.transition_guard = self.match_frames[frame].enclosing_pattern;
+        self.match_frames[frame].reading_pattern = 0;
+        self.pattern_arith_lhs = lhs;
+        self.pattern_arith_op = op;
+        self.pattern_arith_op_start = self.scan.token_start;
+        self.pattern_arith_op_end = self.scan.token_end;
+        self.cursor = self.scan.next_cursor;
+        transition true { true -> scan_semantic(265) }
+    }
+    machine pattern_const_arith_rhs_token() {
+        transition self.scan.token_kind {
+            OmegaTokenKind::Integer -> pattern_const_arith_rhs_bounds()
+            _ -> incomplete_root()
+        }
+    }
+    machine pattern_const_arith_rhs_bounds() {
+        transition (self.scan.numeric_empty_digits == 0) &&
+            (self.expression_count + 2 <= self.body_row_limit) && (self.binary_expression_count < 16384) {
+            true -> pattern_const_arith_finish(self.match_depth - 1)
+            _ -> incomplete_root()
+        }
+    }
+    machine pattern_const_arith_finish(frame: i32) {
+        let rhs: i32 = self.expression_count;
+        self.write_numeric_node(OmegaExpressionKind::Integer);
+        let bin: i32 = self.expression_count;
+        self.append_binary(source, self.pattern_arith_lhs, self.pattern_arith_op,
+            self.pattern_arith_op_start, self.pattern_arith_op_end, rhs);
+        transition self.match_frames[frame].integer_subject < 0 {
+            true -> pattern_const_arith_first(frame, bin)
+            _ -> pattern_const_arith_set(frame, bin)
+        }
+    }
+    machine pattern_const_arith_first(frame: i32, bin: i32) {
+        self.match_frames[frame].integer_subject = self.match_frames[frame].subject;
+        self.match_frames[frame].named_patterns = 0;
+        transition true { true -> pattern_const_arith_set(frame, bin) }
+    }
+    machine pattern_const_arith_set(frame: i32, bin: i32) {
+        self.match_frames[frame].subject = bin;
+        self.cursor = self.scan.next_cursor;
+        transition true { true -> scan_semantic(169) }
     }
     machine retain_tuple_path_comma() {
         transition (self.match_depth > 0) && (self.match_frames[self.match_depth - 1].reading_pattern == 2) {
@@ -9146,8 +9207,36 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     machine match_false_arrow_punct() {
         transition self.scan.punctuation {
             OmegaPunctuationKind::Arrow -> match_start_false_arm()
+            OmegaPunctuationKind::Plus -> match_binder_const_arith(OmegaBinaryOperatorKind::Add)
+            OmegaPunctuationKind::Minus -> match_binder_const_arith(OmegaBinaryOperatorKind::Subtract)
             _ -> incomplete_root()
         }
+    }
+    machine match_binder_const_arith(op: OmegaBinaryOperatorKind) {
+        let frame: i32 = self.match_depth - 1;
+        transition (self.match_depth > 0) &&
+            (self.match_frames[frame].binder_name_end > self.match_frames[frame].binder_name_start) &&
+            (self.path_rows_fit(1) == 1) && (self.expression_count < self.body_row_limit) {
+            true -> match_binder_const_arith_emit(frame, op)
+            _ -> incomplete_root()
+        }
+    }
+    machine match_binder_const_arith_emit(frame: i32, op: OmegaBinaryOperatorKind) {
+        let member: i32 = self.member_count;
+        self.members[member].start = self.match_frames[frame].binder_name_start;
+        self.members[member].end = self.match_frames[frame].binder_name_end;
+        self.member_count = member + 1;
+        self.match_frames[frame].binder_name_start = 0;
+        self.match_frames[frame].binder_name_end = 0;
+        let lhs: i32 = self.expression_count;
+        self.write_path_expression(member, 1, OmegaPathExpressionKind::Name, 0, 1);
+        self.expression_count = lhs + 1;
+        self.pattern_arith_lhs = lhs;
+        self.pattern_arith_op = op;
+        self.pattern_arith_op_start = self.scan.token_start;
+        self.pattern_arith_op_end = self.scan.token_end;
+        self.cursor = self.scan.next_cursor;
+        transition true { true -> scan_semantic(265) }
     }
 
     machine match_start_false_arm() {

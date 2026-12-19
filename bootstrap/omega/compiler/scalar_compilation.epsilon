@@ -2414,8 +2414,20 @@ machine OmegaScalarCompiler::check_value(
     }
     machine match_pattern_arm(row: OmegaExpressionSyntax, kind: i32) {
         transition (kind > 0) && (self.check_value(source, owner, state_index, before, row.payload1, kind) == 1) {
-            true -> retain(OmegaCheckedValueKind::MatchPatternTest, expression)
+            true -> match_pattern_const_ok(row)
             _ -> 0
+        }
+    }
+    machine match_pattern_const_ok(row: OmegaExpressionSyntax) {
+        transition self.parser.expressions[row.payload1].kind {
+            OmegaExpressionKind::Binary -> match_pattern_binary_const(row)
+            _ -> retain(OmegaCheckedValueKind::MatchPatternTest, expression)
+        }
+    }
+    machine match_pattern_binary_const(row: OmegaExpressionSyntax) {
+        transition self.is_const_pattern_expr(row.payload1) {
+            1 -> retain(OmegaCheckedValueKind::MatchPatternTest, expression)
+            _ -> unsupported(row.payload3)
         }
     }
     machine joined_match_value(row: OmegaExpressionSyntax) {
@@ -2531,9 +2543,27 @@ machine OmegaScalarCompiler::check_value(
     machine check_subject_pattern(row: OmegaExpressionSyntax, arm: OmegaValueMatchArm, fallback: i32, subject_kind: i32,
         outer: OmegaBranchFact, first: i32, count: i32) {
         transition self.check_value(source, owner, state_index, before, arm.condition, subject_kind) {
-            1 -> synth_pattern_fact(row, arm, fallback, subject_kind, outer, first, count)
+            1 -> check_subject_pattern_const(row, arm, fallback, subject_kind, outer, first, count)
             _ -> subject_match_fail(outer, first, count)
         }
+    }
+    machine check_subject_pattern_const(row: OmegaExpressionSyntax, arm: OmegaValueMatchArm, fallback: i32, subject_kind: i32,
+        outer: OmegaBranchFact, first: i32, count: i32) {
+        transition self.parser.expressions[arm.condition].kind {
+            OmegaExpressionKind::Binary -> check_subject_binary_const(row, arm, fallback, subject_kind, outer, first, count)
+            _ -> synth_pattern_fact(row, arm, fallback, subject_kind, outer, first, count)
+        }
+    }
+    machine check_subject_binary_const(row: OmegaExpressionSyntax, arm: OmegaValueMatchArm, fallback: i32, subject_kind: i32,
+        outer: OmegaBranchFact, first: i32, count: i32) {
+        transition self.is_const_pattern_expr(arm.condition) {
+            1 -> synth_pattern_fact(row, arm, fallback, subject_kind, outer, first, count)
+            _ -> subject_match_unsupported(row.payload3, outer, first, count)
+        }
+    }
+    machine subject_match_unsupported(site: i32, outer: OmegaBranchFact, first: i32, count: i32) {
+        self.restore_branch_scope(outer, first, count);
+        transition true { true -> unsupported(site) }
     }
     machine synth_pattern_fact(row: OmegaExpressionSyntax, arm: OmegaValueMatchArm, fallback: i32, subject_kind: i32,
         outer: OmegaBranchFact, first: i32, count: i32) {
@@ -11505,6 +11535,53 @@ machine OmegaScalarCompiler::immutable_value_source(@mutable self, expression: i
 
 // WideLiteral stores its high word separately. The low word alone cannot
 // establish a constant endpoint for the i32 interval proof.
+machine OmegaScalarCompiler::is_const_pattern_atom(@mutable self, expr: i32) -> i32 {
+    transition expr >= 0 {
+        true -> kind()
+        _ -> 0
+    }
+    machine kind() {
+        transition self.value_kinds[expr] {
+            OmegaCheckedValueKind::Literal -> 1
+            OmegaCheckedValueKind::WideLiteral -> 1
+            OmegaCheckedValueKind::NegativeI32Literal -> 1
+            _ -> 0
+        }
+    }
+}
+
+machine OmegaScalarCompiler::is_const_pattern_expr(@mutable self, expr: i32) -> i32 {
+    transition self.is_const_pattern_atom(expr) {
+        1 -> 1
+        _ -> bin_kind()
+    }
+    machine bin_kind() {
+        transition expr >= 0 {
+            true -> bin_shape()
+            _ -> 0
+        }
+    }
+    machine bin_shape() {
+        transition self.parser.expressions[expr].kind {
+            OmegaExpressionKind::Binary -> check_checked(self.parser.binary_expressions[self.parser.expressions[expr].payload0])
+            _ -> 0
+        }
+    }
+    machine check_checked(row: OmegaBinaryExpressionSyntax) {
+        transition self.value_kinds[expr] {
+            OmegaCheckedValueKind::ExactAddition -> atoms(row)
+            OmegaCheckedValueKind::ExactSubtraction -> atoms(row)
+            OmegaCheckedValueKind::ExactSignedArithmetic -> atoms(row)
+            OmegaCheckedValueKind::ExactWordArithmetic -> atoms(row)
+            OmegaCheckedValueKind::WidthBoundArithmetic -> atoms(row)
+            _ -> 0
+        }
+    }
+    machine atoms(row: OmegaBinaryExpressionSyntax) {
+        return (self.is_const_pattern_atom(row.left) == 1) && (self.is_const_pattern_atom(row.right) == 1);
+    }
+}
+
 machine OmegaScalarCompiler::interval_literal(@mutable self, expression: i32) -> i32 {
     let value: i32 = self.immutable_value_source(expression);
     transition self.value_kinds[value] {

@@ -2085,6 +2085,10 @@ data OmegaParser {
     membership_subject: i32;
     membership_prefix: OmegaMembershipPrefix;
     match_frames: [OmegaMatchExpressionFrame; 128];
+    pattern_arith_lhs: i32;
+    pattern_arith_op: OmegaBinaryOperatorKind;
+    pattern_arith_op_start: i32;
+    pattern_arith_op_end: i32;
     match_depth: i32;
     // Streaming multi-unit parse mode resets syntax arenas after each
     // completed top-level declaration and accumulates totals here.

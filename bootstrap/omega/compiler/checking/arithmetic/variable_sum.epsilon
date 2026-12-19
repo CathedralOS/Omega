@@ -550,6 +550,14 @@ machine OmegaScalarCompiler::expr_below_entry_slot(
     machine quotient(q: i32) {
         transition self.value_kinds[q] {
             OmegaCheckedValueKind::WordOperation -> op(self.parser.binary_expressions[self.parser.expressions[q].payload0])
+            OmegaCheckedValueKind::ExactSubtraction -> check_sub(self.parser.binary_expressions[self.parser.expressions[q].payload0])
+            _ -> 0
+        }
+    }
+    machine check_sub(qrow: OmegaBinaryExpressionSyntax) {
+        transition (self.sum_operand(state, qrow.left) == target_slot) &&
+            ((strict == 0) || (self.interval_literal(qrow.right) >= 1)) {
+            true -> 1
             _ -> 0
         }
     }
@@ -582,6 +590,70 @@ machine OmegaScalarCompiler::expr_below_entry_slot(
     }
 }
 
+machine OmegaScalarCompiler::expr_matches_eq_term(
+    @mutable self, state: i32, before: i32, expr: i32, term: i32
+) -> i32 {
+    transition self.equation_terms[term] {
+        OmegaEquationTerm::Parameter{slot} ->
+            (self.sum_operand(state, expr) == slot) && (self.preserve_entry_place(state, before, slot, 0) == 1)
+        OmegaEquationTerm::ParameterField{slot, offset, field} -> field_match(slot, offset, field, self.unsigned_place_read(expr))
+        _ -> 0
+    }
+    machine field_match(slot: i32, offset: i32, field: i32, read: i32) {
+        return (read >= 0) && (self.place_roots[read] == slot) && (self.place_offsets[read] == offset) &&
+            (self.place_fields[read] == field) && (self.preserve_entry_place(state, before, slot, offset) == 1);
+    }
+}
+
+machine OmegaScalarCompiler::expr_below_eq_term(
+    @mutable self, source: @[u8], state: i32, before: i32,
+    expr: i32, term: i32, guard: i32, truth: i32, strict: i32
+) -> i32 {
+    transition self.equation_terms[term] {
+        OmegaEquationTerm::Parameter{slot} ->
+            (self.preserve_entry_place(state, before, slot, 0) == 1) &&
+            (self.expr_below_entry_slot(source, state, before, expr, slot, guard, truth, strict) == 1)
+        OmegaEquationTerm::ParameterField{slot, offset, field} ->
+            field_below(slot, offset, field, self.ordered_scalar_cell(source, state, before, expr, 1, 1))
+        _ -> 0
+    }
+    machine field_below(slot: i32, offset: i32, field: i32, ecell: i32) {
+        transition (self.preserve_entry_place(state, before, slot, offset) == 1) && (ecell >= 0) {
+            true -> check_field(slot, offset, field, ecell)
+            _ -> 0
+        }
+    }
+    machine check_field(slot: i32, offset: i32, field: i32, ecell: i32) {
+        return ((self.preserve_entry_place(state, before, ecell, 0) == 1) &&
+                (self.entry_order_path(state, ecell, 0, slot, offset, field, strict) == 1)) ||
+            ((guard >= 0) && (self.guard_implies(OmegaGuardGoal::OrderedCells(ecell, 0, slot, offset, strict), guard, truth) == 1)) ||
+            (self.statement_arm_stable_goal(state, before, OmegaGuardGoal::OrderedCells(ecell, 0, slot, offset, strict)) == 1) ||
+            ((strict == 1) &&
+             (self.preserve_entry_place(state, before, ecell, 0) == 1) &&
+             (self.entry_order_path(state, ecell, 0, slot, offset, field, 0) == 1) &&
+             (((guard >= 0) && (self.guard_implies(OmegaGuardGoal::CellsNotEqual(ecell, 0, slot, offset), guard, truth) == 1)) ||
+              (self.statement_arm_stable_goal(state, before, OmegaGuardGoal::CellsNotEqual(ecell, 0, slot, offset)) == 1)));
+    }
+}
+
+machine OmegaScalarCompiler::slice_extent_sum_matches(
+    @mutable self, source: @[u8], state: i32, before: i32,
+    lhs: i32, rhs: i32, term: i32, guard: i32, truth: i32, need_strict: i32
+) -> i32 {
+    transition self.equation_terms[term] {
+        OmegaEquationTerm::Addition{left, right} ->
+            ((self.expr_matches_eq_term(state, before, lhs, left) == 1) &&
+             (self.expr_below_eq_term(source, state, before, rhs, right, guard, truth, need_strict) == 1)) ||
+            ((self.expr_matches_eq_term(state, before, lhs, right) == 1) &&
+             (self.expr_below_eq_term(source, state, before, rhs, left, guard, truth, need_strict) == 1)) ||
+            ((self.expr_matches_eq_term(state, before, rhs, left) == 1) &&
+             (self.expr_below_eq_term(source, state, before, lhs, right, guard, truth, need_strict) == 1)) ||
+            ((self.expr_matches_eq_term(state, before, rhs, right) == 1) &&
+             (self.expr_below_eq_term(source, state, before, lhs, left, guard, truth, need_strict) == 1))
+        _ -> 0
+    }
+}
+
 // Return an entry ceiling slot `ceiling` proved to satisfy `left + right <= ceiling`
 // (or `< ceiling` when `strict_needed == 1`) from an entry `VariableSum` bound or
 // `Equation(Difference(hi, lo))` bound (`span == hi - lo` <=> `lo + span == hi`).
@@ -592,7 +664,8 @@ machine OmegaScalarCompiler::variable_sum_upper_slot(
 ) -> i32 {
     let lslot: i32 = self.sum_operand(state, left);
     let rslot: i32 = self.sum_operand(state, right);
-    transition (lslot >= 0) || (rslot >= 0) {
+    transition (lslot >= 0) || (rslot >= 0) ||
+        (self.unsigned_place_read(left) >= 0) || (self.unsigned_place_read(right) >= 0) {
         true -> next(0, lslot, rslot)
         _ -> -1
     }
@@ -606,6 +679,17 @@ machine OmegaScalarCompiler::variable_sum_upper_slot(
         transition row.kind {
             OmegaEntryBoundKind::VariableSum{ceiling, order} -> check(index, lslot, rslot, row.root, row.right, ceiling, order)
             OmegaEntryBoundKind::Equation{term} -> eq_diff(index, lslot, rslot, row.root, self.equation_terms[term])
+            OmegaEntryBoundKind::SliceExtent{term, order, width} -> slice_ext_try(index, lslot, rslot, row.root, term, order, width)
+            _ -> next(index + 1, lslot, rslot)
+        }
+    }
+    machine slice_ext_try(index: i32, lslot: i32, rslot: i32, slice_slot: i32,
+        term: i32, order: OmegaSumRelation, width: i32) {
+        let need_strict: i32 = (strict_needed == 1) && (omega_sum_entails(order, OmegaSumRelation::Strict) == 0);
+        transition ((max_width == 0) || (width <= max_width)) &&
+            (self.preserve_entry_place(state, before, slice_slot, 8) == 1) &&
+            (self.slice_extent_sum_matches(source, state, before, left, right, term, guard, truth, need_strict) == 1) {
+            true -> 65536 + slice_slot
             _ -> next(index + 1, lslot, rslot)
         }
     }

@@ -767,10 +767,13 @@ machine OmegaScalarCompiler::comparison_implies_in_scope(
             OmegaGuardGoal::DiffRankStrict{state, next_limit, next_current, caller_limit_kind, caller_limit, current} ->
                 self.guard_diff_rank_strict(state, next_limit, next_current, caller_limit_kind, caller_limit, current, subject, other, strict)
             OmegaGuardGoal::ValueOrder{state, left, right, strictness} ->
-                (self.stable_predicate(state, left) == 1) &&
-                    (self.stable_predicate(state, right) == 1) &&
-                    (self.stable_predicate(state, subject) == 1) &&
-                    (self.stable_predicate(state, other) == 1) &&
+                (((stable_only == 0) &&
+                  (self.pure_value(left) == 1) && (self.pure_value(right) == 1) &&
+                  (self.pure_value(subject) == 1) && (self.pure_value(other) == 1)) ||
+                 ((self.stable_predicate(state, left) == 1) &&
+                  (self.stable_predicate(state, right) == 1) &&
+                  (self.stable_predicate(state, subject) == 1) &&
+                  (self.stable_predicate(state, other) == 1))) &&
                     ((((self.same_unsigned_value(other, right) == 1) || (self.same_scalar_place(other, right) == 1)) &&
                       (((strict >= strictness) &&
                           ((self.same_unsigned_value(subject, left) == 1) || (self.same_scalar_place(subject, left) == 1))) ||
