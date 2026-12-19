@@ -67,6 +67,9 @@ public data CallableContractRow [copy] {
     result_reference_region_count: u64;
     proof_contract_start: u64;
     proof_contract_end: u64;
+    erased_scalar_formal_count: u64;
+    erased_proof_formal_count: u64;
+    outcome_specific_ensures_count: u64;
     evidence_lane_count: u64;
     envelope: EnvelopeSummary;
 }
@@ -82,6 +85,7 @@ public data MachineDescriptorRow [copy] {
     origin_conformance: u32;
     has_origin_requirement: bool;
     origin_requirement: u32;
+    refinement_obligations_start: u64;
     refinement_obligation_count: u64;
     refinement_evidence_count: u64;
 }
@@ -4051,6 +4055,9 @@ machine decode_callable_contract_row(
             out_row.result_reference_region_count = result_reference_regions.value;
             out_row.proof_contract_start = proof_contract_start;
             out_row.proof_contract_end = proof_contract_end;
+            out_row.erased_scalar_formal_count = proof_contract.erased_scalar_formal_count;
+            out_row.erased_proof_formal_count = proof_contract.erased_proof_formal_count;
+            out_row.outcome_specific_ensures_count = proof_contract.outcome_specific_ensures_count;
             out_row.evidence_lane_count = evidence_lanes.value;
             out_row.envelope = envelope;
             |codec|::CODEC_OK
@@ -4146,6 +4153,7 @@ machine decode_machine_descriptor_row(
         true -> read_optional_u32(reader, bytes),
         false -> conformance_index
     };
+    let obligations_start: u64 = reader.offset;
     let obligations: |wire|::ReadU64Result = match requirement_index.status == |codec|::CODEC_OK {
         true -> decode_ids_list(reader, bytes, false),
         false -> |wire|::ReadU64Result { status: requirement_index.status, value: 0u64 }
@@ -4167,6 +4175,7 @@ machine decode_machine_descriptor_row(
             out_row.origin_conformance = conformance_index.value;
             out_row.has_origin_requirement = requirement_index.present;
             out_row.origin_requirement = requirement_index.value;
+            out_row.refinement_obligations_start = obligations_start;
             out_row.refinement_obligation_count = obligations.value;
             out_row.refinement_evidence_count = evidence_count.value;
             |codec|::CODEC_OK
