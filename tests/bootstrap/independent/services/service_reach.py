@@ -252,6 +252,66 @@ def provider_cases():
                 (2, 0, b'x as i32'))
 
 
+def console_stream_cases():
+    core = ROOT / 'source/library/core'
+    syslib = ROOT / 'source/library/system'
+    proc_auth = (core / 'authority/process_authority.omg').read_bytes()
+    fs_src = (syslib / 'filesystem.omg').read_bytes()
+    fs_slice = fs_src[fs_src.index(b'public data ErrorKind'):fs_src.index(b'public data DirStats')]
+    console_src = (
+        b'use {omega}/language/core/authority/process_authority.omg as process;\n'
+        b'use filesystem.omg;\n'
+        b'public data ByteRead\n'
+        b'    requires (self in ByteRead::Eof) || (self in ByteRead::Error) || ((self in ByteRead::Byte) && (self.value >= 0 && self.value <= 255))\n'
+        b'{\n    case Eof;\n    case Byte(value: i32);\n    case Error;\n}\n'
+        b'public boundary trait Console {\n'
+        b'    machine read_byte() -> ByteRead reaches |process|::StandardInput blocks?;\n'
+        b'    machine write_byte(value: i32) reaches |process|::StandardOutput;\n'
+        b'    machine read_stdin_bytes(buf: @mutable [u8]) -> |filesystem|::IoResult reaches |process|::StandardInput blocks?;\n'
+        b'    machine write_stdout_bytes(buf: @[u8]) -> |filesystem|::IoResult reaches |process|::StandardOutput;\n'
+        b'}\n'
+    )
+
+    def trial(name, app, outcome, *, fs_override=None, console_override=None):
+        units = [(0, app), (1, console_override or console_src), (1, fs_override or fs_slice), (2, proc_auth)]
+        paths = ['main.omg', 'console.omg', 'filesystem.omg', 'authority/process_authority.omg']
+        packet, _, _, rows = encode([('app', 0), ('system', 2), ('core', 1)], [(0, 1, 'system')],
+                                    units, 0, b'main', paths=paths)
+        if isinstance(outcome, tuple):
+            code, unit, spelling = outcome
+            coordinate = rows[unit][1] + units[unit][1].index(spelling)
+            outcome = b'\0' + struct.pack('<II', code, coordinate)
+        return name, packet, outcome
+
+    header = (b'use {omega}/language/core/authority/process_authority.omg as process;\n'
+              b'use {system}/console.omg;\nuse {system}/filesystem.omg;\n')
+    yield trial('console-stream-declaration', b'use {system}/console.omg;\nmachine main() -> u8 { 42u8 }\n', 42)
+    yield trial('console-stream-read-uninstalled',
+                header + b'machine main() -> u8 blocks? reaches |process|::StandardInput {\n'
+                b'    mutable buf: [u8; 4];\n'
+                b'    let r: |filesystem|::IoResult = blocks? |console|::Console::read_stdin_bytes(@mutable buf[..]);\n'
+                b'    _ = r; 42u8\n}\n',
+                (2, 1, b'boundary trait Console'))
+    yield trial('console-stream-write-uninstalled',
+                header + b'machine main() -> u8 reaches |process|::StandardOutput {\n'
+                b'    let buf: [u8; 4] = [65u8, 66u8, 67u8, 68u8];\n'
+                b'    _ = |console|::Console::write_stdout_bytes(@buf[..]); 42u8\n}\n',
+                (2, 1, b'boundary trait Console'))
+    yield trial('console-stream-read-missing-blocks',
+                header + b'machine main() -> u8 blocks? reaches |process|::StandardInput {\n'
+                b'    mutable buf: [u8; 4];\n'
+                b'    _ = |console|::Console::read_stdin_bytes(@mutable buf[..]); 42u8\n}\n',
+                (1, 0, b'|console|::Console::read_stdin_bytes'))
+    yield trial('console-stream-bad-ioresult',
+                b'use {system}/console.omg;\nmachine main() -> u8 { 42u8 }\n',
+                (2, 1, b'boundary trait Console'),
+                fs_override=fs_slice.replace(b'case Ok(count: u64);', b'case Ok(count: u32);'))
+    yield trial('console-stream-bad-read-param',
+                b'use {system}/console.omg;\nmachine main() -> u8 { 42u8 }\n',
+                (2, 1, b'boundary trait Console'),
+                console_override=console_src.replace(b'buf: @mutable [u8]', b'buf: @[u8]'))
+
+
 def byte_output_cases():
     core = (ROOT / 'source/library/core/numeric/numeric_conversion.omg').read_bytes()
     signature = b'public machine narrow_i32_to_u8_wrapping('
@@ -672,7 +732,8 @@ def main():
         compiler = pack('bootstrap/omega/compiler/omega_compiler.epsilon.sources', work / 'omega.epsilon')
         compiler += (ROOT / 'bootstrap/omega/construct_omega.epsilon').read_bytes()
     subjects = [*authored_cases('service_identity'), *terminal_cases(), *provider_cases(),
-                *byte_output_cases(), *byte_input_cases(ROOT), *build_scope_cases(), *rooted_application_cases()]
+                *console_stream_cases(), *byte_output_cases(), *byte_input_cases(ROOT), *build_scope_cases(),
+                *rooted_application_cases()]
     unknown = set(args.case or ()) - {name for name, _, _ in subjects}
     if unknown:
         parser.error(f"unknown cases {sorted(unknown)}")

@@ -1,0 +1,13 @@
+data Token [linear] {
+    case Held(id: u64);
+    case Empty;
+}
+
+machine make_token() -> Token {
+    Token::Held { id: 1u64 }
+}
+
+machine main() -> u8 {
+    _ = make_token();
+    42u8
+}
