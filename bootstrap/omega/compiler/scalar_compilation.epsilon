@@ -111,6 +111,7 @@ data OmegaEntryBoundKind {
     case FieldVariableSum(relation: OmegaSumRelation);
     case ModuloEqual(divisor: i32, remainder: i32);
     case ConditionalOrder(flag_slot: i32, flag_want: i32, bound_strict: i32);
+    case ConditionalSliceExtent(flag_slot: i32, flag_want: i32, term: i32, relation: OmegaSumRelation, width: i32);
     case PlaceBool(want: i32);
     case NoNul;
 }

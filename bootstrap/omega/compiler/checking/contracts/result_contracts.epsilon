@@ -19,6 +19,11 @@ data OmegaScalarSentinelBound {
     case Bound(cap_low: i32, cap_high: i32, sent_low: i32, sent_high: i32);
 }
 
+data OmegaScalarSentinelParamBound {
+    case Absent;
+    case Bound(slot: i32, is_slice: i32, strict: i32, sent_low: i32, sent_high: i32);
+}
+
 // Parse a signed integer literal (positive or negated) in [-2147483647, 2147483647]
 // without mutating compiler status on non-literal expressions.
 machine OmegaScalarCompiler::scan_signed_bound_literal(
@@ -63,7 +68,7 @@ machine OmegaScalarCompiler::scan_signed_bound_literal(
 // can be emitted.
 machine OmegaScalarCompiler::record_result_exit_bounds(@mutable self, source: @[u8], state_index: i32, expression: i32) {
     let kind: i32 = self.state_types[state_index];
-    transition ((kind == 1) || (kind == 2) || (kind == 8) || (kind == 32) || (kind == 64) || (omega_signed_width(kind) > 0) ||
+    transition ((kind == 1) || (kind == 2) || (kind == 8) || (kind == 16) || (kind == 32) || (kind == 64) || (omega_signed_width(kind) > 0) ||
             ((kind >= 100000) && (kind < 104096))) &&
         (state_index >= 0) && (state_index < self.program_state_count()) {
         true -> authored(kind)
@@ -135,14 +140,22 @@ machine OmegaScalarCompiler::record_result_exit_bounds(@mutable self, source: @[
     }
     machine scalar_disjunction(kind: i32, row: OmegaBinaryExpressionSyntax) {
         transition (omega_unsigned_width(kind) > 0) && (self.result_field_bound_total < 4096) {
-            true -> scalar_disj_commit(self.resolve_scalar_sentinel_disjunction(source, state_index, kind, row.left, row.right))
+            true -> scalar_disj_commit(kind, row, self.resolve_scalar_sentinel_disjunction(source, state_index, kind, row.left, row.right))
             _ -> {}
         }
     }
-    machine scalar_disj_commit(bound: OmegaScalarSentinelBound) {
+    machine scalar_disj_commit(kind: i32, row: OmegaBinaryExpressionSyntax, bound: OmegaScalarSentinelBound) {
         transition bound {
             OmegaScalarSentinelBound::Bound{cap_low, cap_high, sent_low, sent_high} ->
                 push_cond_field_bound(cap_high, -1, cap_low, 9, sent_high, sent_low)
+            _ -> scalar_disj_param_commit(self.resolve_scalar_sentinel_param_disjunction(source, state_index, kind, row.left, row.right))
+        }
+    }
+    machine scalar_disj_param_commit(pbound: OmegaScalarSentinelParamBound) {
+        transition pbound {
+            OmegaScalarSentinelParamBound::Bound{slot, is_slice, strict, sent_low, sent_high} ->
+                push_cond_field_bound(sent_high, -1, slot - self.state_first_parameter(state_index),
+                    21 + is_slice, strict, sent_low)
             _ -> {}
         }
     }
@@ -1113,6 +1126,8 @@ machine OmegaScalarCompiler::resolve_exit_const_word_at(
             OmegaBinaryOperatorKind::Multiply -> finish_upper(width, omega_u64_mul_upper(
                 OmegaWordUpper::AtMost(llow, lhigh), OmegaWordUpper::AtMost(rlow, rhigh)))
             OmegaBinaryOperatorKind::Subtract -> finish_sub(llow, lhigh, rlow, rhigh)
+            OmegaBinaryOperatorKind::Divide -> finish_upper(width, omega_unsigned_div_rem(0, llow, lhigh, rlow, rhigh))
+            OmegaBinaryOperatorKind::Modulo -> finish_upper(width, omega_unsigned_div_rem(1, llow, lhigh, rlow, rhigh))
             _ -> 0
         }
     }
@@ -1397,8 +1412,71 @@ machine OmegaScalarCompiler::transfer_exit_predicate_holds(
             OmegaBinaryOperatorKind::And -> 
                 (self.transfer_exit_predicate_holds(source, state_index, before, first_arg, arg_count, target, row.left) == 1) &&
                 (self.transfer_exit_predicate_holds(source, state_index, before, first_arg, arg_count, target, row.right) == 1)
+            OmegaBinaryOperatorKind::Or -> transfer_or(row)
             _ -> leaf(row)
         }
+    }
+    machine transfer_or(row: OmegaBinaryExpressionSyntax) {
+        let kind: i32 = self.state_types[state_index];
+        transition (omega_unsigned_width(kind) > 0) && (self.state_types[target] == kind) {
+            true -> transfer_or_sentinel(row, self.resolve_scalar_sentinel_param_disjunction(source, state_index, kind, row.left, row.right))
+            _ -> transfer_or_either(row)
+        }
+    }
+    machine transfer_or_sentinel(row: OmegaBinaryExpressionSyntax, pbound: OmegaScalarSentinelParamBound) {
+        transition pbound {
+            OmegaScalarSentinelParamBound::Bound{slot, is_slice, strict, sent_low, sent_high} ->
+                transfer_or_scan(row, slot, is_slice, strict, sent_low, sent_high, 0)
+            _ -> transfer_or_either(row)
+        }
+    }
+    machine transfer_or_scan(row: OmegaBinaryExpressionSyntax, slot: i32, is_slice: i32, strict: i32,
+        sent_low: i32, sent_high: i32, idx: i32) {
+        transition idx < self.result_field_bound_count[target] {
+            true -> transfer_or_item(row, slot, is_slice, strict, sent_low, sent_high, idx,
+                self.result_field_bounds[self.result_field_bound_first[target] + idx])
+            _ -> transfer_or_either(row)
+        }
+    }
+    machine transfer_or_item(row: OmegaBinaryExpressionSyntax, slot: i32, is_slice: i32, strict: i32,
+        sent_low: i32, sent_high: i32, idx: i32, b: OmegaResultFieldBound) {
+        transition (b.field == -1) && (b.is_slice_len == 21 + is_slice) &&
+            (b.outer_field == sent_high) && (b.guard_value == sent_low) &&
+            (b.strict >= strict) && (b.param_offset >= 0) && (b.param_offset < arg_count) {
+            true -> transfer_or_arg(row, slot, is_slice, strict, sent_low, sent_high, idx, b,
+                self.parser.call_arguments[first_arg + b.param_offset])
+            _ -> transfer_or_scan(row, slot, is_slice, strict, sent_low, sent_high, idx + 1)
+        }
+    }
+    machine transfer_or_arg(row: OmegaBinaryExpressionSyntax, slot: i32, is_slice: i32, strict: i32,
+        sent_low: i32, sent_high: i32, idx: i32, b: OmegaResultFieldBound, arg: i32) {
+        transition is_slice {
+            1 -> transfer_or_slice_arg(row, slot, is_slice, strict, sent_low, sent_high, idx, b, arg)
+            _ -> transfer_or_scalar_arg(row, slot, is_slice, strict, sent_low, sent_high, idx, b, arg)
+        }
+    }
+    machine transfer_or_slice_arg(row: OmegaBinaryExpressionSyntax, slot: i32, is_slice: i32, strict: i32,
+        sent_low: i32, sent_high: i32, idx: i32, b: OmegaResultFieldBound, arg: i32) {
+        transition (self.arg_forwards_slice(arg, slot) == 1) ||
+            (self.prove_slice_arg_upper(source, state_index, before, arg, slot, 1, 0,
+                self.value_guard.condition, self.value_guard.truth, 8) == 1) {
+            true -> 1
+            _ -> transfer_or_scan(row, slot, is_slice, strict, sent_low, sent_high, idx + 1)
+        }
+    }
+    machine transfer_or_scalar_arg(row: OmegaBinaryExpressionSyntax, slot: i32, is_slice: i32, strict: i32,
+        sent_low: i32, sent_high: i32, idx: i32, b: OmegaResultFieldBound, arg: i32) {
+        let arg_cell: i32 = self.ordered_scalar_cell(source, state_index, before, arg, 1, 0);
+        transition (arg_cell == slot) ||
+            ((arg_cell >= 0) && (self.preserve_entry_place(state_index, before, arg_cell, 0) == 1) &&
+             (self.entry_order_path(state_index, arg_cell, 0, slot, 0, -1, 0) == 1)) {
+            true -> 1
+            _ -> transfer_or_scan(row, slot, is_slice, strict, sent_low, sent_high, idx + 1)
+        }
+    }
+    machine transfer_or_either(row: OmegaBinaryExpressionSyntax) {
+        return (self.transfer_exit_predicate_holds(source, state_index, before, first_arg, arg_count, target, row.left) == 1) ||
+            (self.transfer_exit_predicate_holds(source, state_index, before, first_arg, arg_count, target, row.right) == 1);
     }
     machine leaf(row: OmegaBinaryExpressionSyntax) {
         let kind: i32 = self.state_types[state_index];
@@ -1874,13 +1952,114 @@ machine OmegaScalarCompiler::check_result_contract(
 machine OmegaScalarCompiler::prove_result_predicate(
     @mutable self, source: @[u8], state_index: i32, before: i32, result_expression: i32, expression: i32
 ) -> i32 {
-    let predicate: OmegaExpressionSyntax = self.parser.expressions[expression];
+    transition (result_expression >= 0) && (self.state_types[state_index] != 2) {
+        true -> check_split_result()
+        _ -> eval_predicate(self.parser.expressions[expression])
+    }
+    machine check_split_result() {
+        transition self.value_kinds[result_expression] {
+            OmegaCheckedValueKind::MatchExpr -> split_match_expr(self.parser.expressions[result_expression])
+            OmegaCheckedValueKind::JoinedMatchValue -> split_joined_match(self.value_payloads[result_expression])
+            _ -> eval_predicate(self.parser.expressions[expression])
+        }
+    }
+    machine split_match_expr(mrow: OmegaExpressionSyntax) {
+        transition (mrow.payload2 < 0) || (self.pure_value(mrow.payload2) == 1) ||
+            (self.read_only_value(mrow.payload2, 16) == 1) {
+            true -> split_match_next(mrow, mrow.payload0, -1, 0)
+            _ -> eval_predicate(self.parser.expressions[expression])
+        }
+    }
+    machine split_match_next(mrow: OmegaExpressionSyntax, idx: i32, last_cond: i32, arm_count: i32) {
+        transition idx >= 0 {
+            true -> split_match_arm(mrow, self.parser.match_arms[idx], arm_count)
+            _ -> split_match_fallback(mrow.payload1, last_cond, arm_count)
+        }
+    }
+    machine split_match_arm(mrow: OmegaExpressionSyntax, choice: OmegaValueMatchArm, arm_count: i32) {
+        transition (mrow.payload2 < 0) && (choice.condition >= 0) {
+            true -> split_match_arm_check(mrow, choice, choice.condition, 1, choice.condition, arm_count + 1)
+            _ -> split_match_arm_check(mrow, choice, -1, 0, -1, arm_count + 1)
+        }
+    }
+    machine split_match_arm_check(mrow: OmegaExpressionSyntax, choice: OmegaValueMatchArm,
+        ag: i32, at: i32, next_last: i32, next_count: i32) {
+        let outer: OmegaBranchFact = self.value_guard;
+        let first_f: i32 = self.first_operand_fact;
+        let count_f: i32 = self.operand_fact_count;
+        self.expire_volatile_facts(state_index);
+        self.enter_branch_outcome(state_index, ag, at, 1);
+        let ok: i32 = self.prove_result_predicate(source, state_index, before, choice.value, expression);
+        self.restore_branch_scope(outer, first_f, count_f);
+        transition ok {
+            1 -> split_match_next(mrow, choice.next_arm, next_last, next_count)
+            _ -> 0
+        }
+    }
+    machine split_match_fallback(fallback: i32, last_cond: i32, arm_count: i32) {
+        transition (arm_count == 1) && (last_cond >= 0) {
+            true -> split_match_fallback_guarded(fallback, last_cond)
+            _ -> split_match_fallback_guarded(fallback, -1)
+        }
+    }
+    machine split_match_fallback_guarded(fallback: i32, cond: i32) {
+        let outer: OmegaBranchFact = self.value_guard;
+        let first_f: i32 = self.first_operand_fact;
+        let count_f: i32 = self.operand_fact_count;
+        self.expire_volatile_facts(state_index);
+        self.enter_branch_outcome(state_index, cond, 0, 1);
+        let ok: i32 = self.prove_result_predicate(source, state_index, before, fallback, expression);
+        self.restore_branch_scope(outer, first_f, count_f);
+        return ok;
+    }
+    machine split_joined_match(test: i32) {
+        let body: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(state_index)];
+        let end: i32 = self.parser.match_ends[test];
+        transition (test >= body.first_statement) && (end > test) &&
+            (end < body.first_statement + body.statement_count) {
+            true -> split_joined_walk(body.first_statement, test, test + 1, end, 0)
+            _ -> eval_predicate(self.parser.expressions[expression])
+        }
+    }
+    machine split_joined_walk(first_stmt: i32, test: i32, cursor: i32, limit: i32, found: i32) {
+        transition cursor < limit {
+            true -> split_joined_inspect(first_stmt, test, cursor, limit, found, self.parser.statements[cursor])
+            _ -> split_joined_done(found)
+        }
+    }
+    machine split_joined_done(found: i32) {
+        transition found {
+            1 -> 1
+            _ -> eval_predicate(self.parser.expressions[expression])
+        }
+    }
+    machine split_joined_inspect(first_stmt: i32, test: i32, cursor: i32, limit: i32, found: i32, row: OmegaStatementSyntax) {
+        transition row.kind {
+            OmegaStatementKind::ArmResult -> split_joined_arm(first_stmt, test, cursor, limit, found, row.item_index)
+            _ -> split_joined_walk(first_stmt, test, cursor + 1, limit, found)
+        }
+    }
+    machine split_joined_arm(first_stmt: i32, test: i32, cursor: i32, limit: i32, found: i32, expr: i32) {
+        transition self.arm_belongs_to_match(cursor, test) {
+            1 -> split_joined_prove(first_stmt, test, cursor, limit, expr)
+            _ -> split_joined_walk(first_stmt, test, cursor + 1, limit, found)
+        }
+    }
+    machine split_joined_prove(first_stmt: i32, test: i32, cursor: i32, limit: i32, expr: i32) {
+        transition (expr >= 0) &&
+            (self.prove_result_predicate(source, state_index, cursor - first_stmt, expr, expression) == 1) {
+            true -> split_joined_walk(first_stmt, test, cursor + 1, limit, 1)
+            _ -> 0
+        }
+    }
+    machine eval_predicate(predicate: OmegaExpressionSyntax) {
     transition predicate.kind {
         OmegaExpressionKind::Binary -> operator(self.parser.binary_expressions[predicate.payload0])
         OmegaExpressionKind::Unary -> unary_pred(self.parser.unary_expressions[predicate.payload0])
         OmegaExpressionKind::Path -> bool_field_pred(expression, 1)
         OmegaExpressionKind::Projection -> bool_field_pred(expression, 1)
         _ -> unsupported()
+    }
     }
     machine unary_pred(row: OmegaUnaryExpressionSyntax) {
         transition row.operator {
@@ -1933,8 +2112,23 @@ machine OmegaScalarCompiler::prove_result_predicate(
     machine disj_bool_prove(other: i32) {
         transition self.prove_expr_exact_const(source, state_index, before, result_expression, 0, 0, 8) {
             1 -> 1
+            _ -> disj_bool_assume(other)
+        }
+    }
+    machine disj_bool_assume(other: i32) {
+        transition (self.pure_value(result_expression) == 1) || (self.read_only_value(result_expression, 16) == 1) {
+            true -> disj_bool_scoped(other)
             _ -> self.prove_result_predicate(source, state_index, before, result_expression, other)
         }
+    }
+    machine disj_bool_scoped(other: i32) {
+        let outer: OmegaBranchFact = self.value_guard;
+        let first_f: i32 = self.first_operand_fact;
+        let count_f: i32 = self.operand_fact_count;
+        self.enter_branch_outcome(state_index, result_expression, 1, 1);
+        let ok: i32 = self.prove_result_predicate(source, state_index, before, result_expression, other);
+        self.restore_branch_scope(outer, first_f, count_f);
+        return ok;
     }
     machine disj_left(row: OmegaBinaryExpressionSyntax, left_guard: OmegaResultCondGuard) {
         transition left_guard {
@@ -1972,23 +2166,58 @@ machine OmegaScalarCompiler::prove_result_predicate(
     machine scalar_disjunction(row: OmegaBinaryExpressionSyntax) {
         let kind: i32 = self.state_types[state_index];
         transition omega_unsigned_width(kind) > 0 {
-            true -> scalar_disj_prove(self.resolve_scalar_sentinel_disjunction(source, state_index, kind, row.left, row.right))
-            _ -> unsupported()
+            true -> scalar_disj_prove(row, self.resolve_scalar_sentinel_disjunction(source, state_index, kind, row.left, row.right))
+            _ -> disj_either(row)
         }
     }
-    machine scalar_disj_prove(bound: OmegaScalarSentinelBound) {
+    machine scalar_disj_prove(row: OmegaBinaryExpressionSyntax, bound: OmegaScalarSentinelBound) {
         transition bound {
             OmegaScalarSentinelBound::Bound{cap_low, cap_high, sent_low, sent_high} ->
-                scalar_disj_check(cap_low, cap_high, sent_low, sent_high)
-            _ -> unsupported()
+                scalar_disj_check(row, cap_low, cap_high, sent_low, sent_high)
+            _ -> disj_either(row)
         }
     }
-    machine scalar_disj_check(cap_low: i32, cap_high: i32, sent_low: i32, sent_high: i32) {
+    machine scalar_disj_check(row: OmegaBinaryExpressionSyntax, cap_low: i32, cap_high: i32, sent_low: i32, sent_high: i32) {
         transition self.prove_result_word_ceiling_or_const(source, state_index, before, result_expression,
             cap_low, cap_high, sent_low, sent_high, self.value_guard.condition, self.value_guard.truth, 8) {
             1 -> 1
-            _ -> unsupported()
+            _ -> disj_either(row)
         }
+    }
+    machine disj_either(row: OmegaBinaryExpressionSyntax) {
+        transition self.value_kinds[result_expression] {
+            OmegaCheckedValueKind::Call -> disj_call_transfer(row, self.value_payloads[result_expression],
+                self.parser.call_expressions[self.parser.expressions[result_expression].payload0])
+            _ -> disj_either_sides(row)
+        }
+    }
+    machine disj_call_transfer(row: OmegaBinaryExpressionSyntax, callee: i32, crow: OmegaCallExpressionSyntax) {
+        transition (callee >= 0) && (callee < self.program_state_count()) &&
+            (self.transfer_exit_predicate_holds(source, state_index, before,
+                crow.first_argument, crow.argument_count, callee, expression) == 1) {
+            true -> 1
+            _ -> disj_either_sides(row)
+        }
+    }
+    machine disj_either_sides(row: OmegaBinaryExpressionSyntax) {
+        let saved_status: OmegaScalarCompilationStatus = self.status;
+        let saved_tag: i32 = self.outcome_tag;
+        let saved_space: i32 = self.outcome_space;
+        let saved_code: i32 = self.outcome_code;
+        let saved_coord: i32 = self.outcome_coordinate;
+        transition self.prove_result_predicate(source, state_index, before, result_expression, row.left) {
+            1 -> 1
+            _ -> disj_either_right(row, saved_status, saved_tag, saved_space, saved_code, saved_coord)
+        }
+    }
+    machine disj_either_right(row: OmegaBinaryExpressionSyntax, saved_status: OmegaScalarCompilationStatus,
+        saved_tag: i32, saved_space: i32, saved_code: i32, saved_coord: i32) {
+        self.status = saved_status;
+        self.outcome_tag = saved_tag;
+        self.outcome_space = saved_space;
+        self.outcome_code = saved_code;
+        self.outcome_coordinate = saved_coord;
+        return self.prove_result_predicate(source, state_index, before, result_expression, row.right);
     }
     machine disj_target(guard_field: i32, guard_is_ne: i32, guard_val: i32, other: i32) {
         transition self.prove_result_cond_target(source, state_index, before, result_expression,
@@ -2362,6 +2591,41 @@ machine OmegaScalarCompiler::prove_result_predicate(
     machine signed_literal(row: OmegaBinaryExpressionSyntax, kind: i32) {
         transition self.scan_signed_bound_literal(source, row.right, kind) {
             OmegaSignedBoundLit::Value{value} -> signed_interval(row.operator, value)
+            _ -> wide_signed_literal(row, kind)
+        }
+    }
+    machine wide_signed_literal(row: OmegaBinaryExpressionSyntax, kind: i32) {
+        transition (kind == 65) && (self.eval_const_expr(source, row.right, 65) == 1) {
+            true -> wide_signed_interval(row.operator, self.const_eval_low, self.const_eval_high)
+            _ -> unsupported()
+        }
+    }
+    machine wide_signed_interval(op: OmegaBinaryOperatorKind, low: i32, high: i32) {
+        transition op {
+            OmegaBinaryOperatorKind::LessEqual -> prove_wide_signed(0, -2147483648, low, high)
+            OmegaBinaryOperatorKind::GreaterEqual -> prove_wide_signed(low, high, -1, 2147483647)
+            OmegaBinaryOperatorKind::Equal -> prove_wide_signed(low, high, low, high)
+            OmegaBinaryOperatorKind::Less -> wide_signed_below(low, high)
+            OmegaBinaryOperatorKind::Greater -> wide_signed_above(low, high)
+            _ -> unsupported()
+        }
+    }
+    machine wide_signed_below(low: i32, high: i32) {
+        transition (low != 0) || (high != -2147483648) {
+            true -> prove_wide_signed(0, -2147483648, omega_previous_limb(low), omega_previous_high(low, high))
+            _ -> contradicted()
+        }
+    }
+    machine wide_signed_above(low: i32, high: i32) {
+        transition (low != -1) || (high != 2147483647) {
+            true -> prove_wide_signed(omega_next_limb(low), omega_next_high(low, high), -1, 2147483647)
+            _ -> contradicted()
+        }
+    }
+    machine prove_wide_signed(lo_low: i32, lo_high: i32, hi_low: i32, hi_high: i32) {
+        transition self.prove_signed_i64_window(source, state_index, before, result_expression,
+            lo_low, lo_high, hi_low, hi_high, self.value_guard.condition, self.value_guard.truth, 8) {
+            1 -> 1
             _ -> unsupported()
         }
     }
@@ -2396,7 +2660,7 @@ machine OmegaScalarCompiler::prove_result_predicate(
     }
     machine unsigned_bound(row: OmegaBinaryExpressionSyntax, right: OmegaExpressionSyntax, kind: i32,
         is_result: i32, root: i32, off: i32, ext: i32, field: i32) {
-        transition (kind == 8) || (kind == 32) || (kind == 64) {
+        transition (kind == 8) || (kind == 16) || (kind == 32) || (kind == 64) {
             true -> literal(row, right, kind, is_result, root, off, ext, field)
             _ -> unsupported()
         }
@@ -6813,7 +7077,7 @@ machine OmegaScalarCompiler::prove_result_field_flag_or_upper(
     }
     machine record_entry_cond_check(row: OmegaStructLiteralSyntax, fv: i32, tv: i32) {
         transition self.entry_implies_conditional_order_target(state_index, before, fv, -1,
-            self.field_types[guard_field] == 1, guard_is_ne, guard_val, tv, -1,
+            self.field_types[guard_field] == 1, guard_is_ne, guard_val, tv, 0, -1,
             target_slot, target_mode * 8, strict) {
             1 -> 1
             _ -> record_flag_bool_assume(row, fv)
@@ -7371,6 +7635,86 @@ machine OmegaScalarCompiler::resolve_scalar_sentinel_disjunction(
     machine check_eq_const(cap_low: i32, cap_high: i32, sexpr: i32, upper_expr: i32, eq_expr: i32, retry: i32) {
         transition self.resolve_exit_const_word(source, state_index, sexpr, kind) {
             1 -> OmegaScalarSentinelBound::Bound(cap_low, cap_high, self.literal_value, self.literal_high)
+            _ -> try_swap(upper_expr, eq_expr, retry)
+        }
+    }
+}
+
+machine OmegaScalarCompiler::resolve_scalar_sentinel_param_disjunction(
+    @mutable self, source: @[u8], state_index: i32, kind: i32, left: i32, right: i32
+) -> OmegaScalarSentinelParamBound {
+    transition omega_unsigned_width(kind) > 0 {
+        true -> try_pair(left, right, 1)
+        _ -> OmegaScalarSentinelParamBound::Absent
+    }
+    machine try_pair(upper_expr: i32, eq_expr: i32, retry: i32) {
+        let unode: OmegaExpressionSyntax = self.parser.expressions[upper_expr];
+        transition unode.kind {
+            OmegaExpressionKind::Binary -> check_upper(self.parser.binary_expressions[unode.payload0], upper_expr, eq_expr, retry)
+            _ -> try_swap(upper_expr, eq_expr, retry)
+        }
+    }
+    machine try_swap(upper_expr: i32, eq_expr: i32, retry: i32) {
+        transition retry {
+            1 -> try_pair(eq_expr, upper_expr, 0)
+            _ -> OmegaScalarSentinelParamBound::Absent
+        }
+    }
+    machine check_upper(urow: OmegaBinaryExpressionSyntax, upper_expr: i32, eq_expr: i32, retry: i32) {
+        transition self.is_result_binding(source, urow.left) {
+            1 -> upper_op(urow, upper_expr, eq_expr, retry)
+            _ -> try_swap(upper_expr, eq_expr, retry)
+        }
+    }
+    machine upper_op(urow: OmegaBinaryExpressionSyntax, upper_expr: i32, eq_expr: i32, retry: i32) {
+        transition urow.operator {
+            OmegaBinaryOperatorKind::LessEqual -> upper_target(urow.right, 0, upper_expr, eq_expr, retry)
+            OmegaBinaryOperatorKind::Less -> upper_target(urow.right, 1, upper_expr, eq_expr, retry)
+            _ -> try_swap(upper_expr, eq_expr, retry)
+        }
+    }
+    machine upper_target(texpr: i32, strict: i32, upper_expr: i32, eq_expr: i32, retry: i32) {
+        let slot: i32 = self.resolve_exit_upper_param(source, state_index, texpr, kind);
+        transition slot >= 0 {
+            true -> check_eq_kind(slot, 0, strict, upper_expr, eq_expr, retry)
+            _ -> upper_slice(texpr, strict, upper_expr, eq_expr, retry)
+        }
+    }
+    machine upper_slice(texpr: i32, strict: i32, upper_expr: i32, eq_expr: i32, retry: i32) {
+        let slot: i32 = self.resolve_exit_upper_slice(source, state_index, texpr);
+        transition (kind == 64) && (slot >= 0) {
+            true -> check_eq_kind(slot, 1, strict, upper_expr, eq_expr, retry)
+            _ -> try_swap(upper_expr, eq_expr, retry)
+        }
+    }
+    machine check_eq_kind(slot: i32, is_slice: i32, strict: i32, upper_expr: i32, eq_expr: i32, retry: i32) {
+        let enode: OmegaExpressionSyntax = self.parser.expressions[eq_expr];
+        transition enode.kind {
+            OmegaExpressionKind::Binary -> check_eq_row(slot, is_slice, strict, self.parser.binary_expressions[enode.payload0], upper_expr, eq_expr, retry)
+            _ -> try_swap(upper_expr, eq_expr, retry)
+        }
+    }
+    machine check_eq_row(slot: i32, is_slice: i32, strict: i32, erow: OmegaBinaryExpressionSyntax, upper_expr: i32, eq_expr: i32, retry: i32) {
+        transition erow.operator {
+            OmegaBinaryOperatorKind::Equal -> check_eq_side(slot, is_slice, strict, erow, upper_expr, eq_expr, retry)
+            _ -> try_swap(upper_expr, eq_expr, retry)
+        }
+    }
+    machine check_eq_side(slot: i32, is_slice: i32, strict: i32, erow: OmegaBinaryExpressionSyntax, upper_expr: i32, eq_expr: i32, retry: i32) {
+        transition self.is_result_binding(source, erow.left) {
+            1 -> check_eq_const(slot, is_slice, strict, erow.right, upper_expr, eq_expr, retry)
+            _ -> check_eq_rhs(slot, is_slice, strict, erow, upper_expr, eq_expr, retry)
+        }
+    }
+    machine check_eq_rhs(slot: i32, is_slice: i32, strict: i32, erow: OmegaBinaryExpressionSyntax, upper_expr: i32, eq_expr: i32, retry: i32) {
+        transition self.is_result_binding(source, erow.right) {
+            1 -> check_eq_const(slot, is_slice, strict, erow.left, upper_expr, eq_expr, retry)
+            _ -> try_swap(upper_expr, eq_expr, retry)
+        }
+    }
+    machine check_eq_const(slot: i32, is_slice: i32, strict: i32, sexpr: i32, upper_expr: i32, eq_expr: i32, retry: i32) {
+        transition self.resolve_exit_const_word(source, state_index, sexpr, kind) {
+            1 -> OmegaScalarSentinelParamBound::Bound(slot, is_slice, strict, self.literal_value, self.literal_high)
             _ -> try_swap(upper_expr, eq_expr, retry)
         }
     }

@@ -576,6 +576,23 @@ machine OmegaScalarCompiler::extent_fact(@mutable self, state: i32, before: i32,
     machine fact(index: i32, bound: OmegaEntryBound) {
         transition bound.kind {
             OmegaEntryBoundKind::SliceExtent{other, order, fact_width} -> compare(index, bound.root, bound.offset, other, order, fact_width)
+            OmegaEntryBoundKind::ConditionalSliceExtent{flag_slot, flag_want, other, order, fact_width} ->
+                cond_fact(index, bound, flag_slot, flag_want, other, order, fact_width)
+            _ -> next(index + 1)
+        }
+    }
+    machine cond_fact(index: i32, bound: OmegaEntryBound, flag_slot: i32, flag_want: i32,
+        other: i32, order: OmegaSumRelation, fact_width: i32) {
+        let is_bool: i32 = bound.minimum < 0;
+        let is_ne: i32 = (1 - is_bool) * flag_want;
+        let gval: i32 = (is_bool * flag_want) + ((1 - is_bool) * bound.minimum);
+        let gfield: i32 = bound.maximum;
+        let goff: i32 = (gfield >= 0) * bound.ceiling_high;
+        transition (self.preserve_entry_place(state, before, flag_slot, goff) == 1) &&
+            (self.place_cond_guard_discharged(state, before, flag_slot, goff, gfield,
+                self.cond_guard_place_type(flag_slot, gfield), is_ne, gval,
+                self.value_guard.condition, self.value_guard.truth) == 1) {
+            true -> compare(index, bound.root, bound.offset, other, order, fact_width)
             _ -> next(index + 1)
         }
     }
@@ -1027,6 +1044,23 @@ machine OmegaScalarCompiler::slice_term_proves_order(@mutable self, source: @[u8
     machine fact(value: i32, index: i32, bound: OmegaEntryBound) {
         transition bound.kind {
             OmegaEntryBoundKind::SliceExtent{term, order, width} -> endpoint_match(value, index, bound.root, bound.offset, term, order)
+            OmegaEntryBoundKind::ConditionalSliceExtent{flag_slot, flag_want, term, order, width} ->
+                cond_fact(value, index, bound, flag_slot, flag_want, term, order)
+            _ -> next(value, index + 1)
+        }
+    }
+    machine cond_fact(value: i32, index: i32, bound: OmegaEntryBound, flag_slot: i32, flag_want: i32,
+        term: i32, order: OmegaSumRelation) {
+        let is_bool: i32 = bound.minimum < 0;
+        let is_ne: i32 = (1 - is_bool) * flag_want;
+        let gval: i32 = (is_bool * flag_want) + ((1 - is_bool) * bound.minimum);
+        let gfield: i32 = bound.maximum;
+        let goff: i32 = (gfield >= 0) * bound.ceiling_high;
+        transition (self.preserve_entry_place(state, before, flag_slot, goff) == 1) &&
+            (self.place_cond_guard_discharged(state, before, flag_slot, goff, gfield,
+                self.cond_guard_place_type(flag_slot, gfield), is_ne, gval,
+                self.value_guard.condition, self.value_guard.truth) == 1) {
+            true -> endpoint_match(value, index, bound.root, bound.offset, term, order)
             _ -> next(value, index + 1)
         }
     }
@@ -1327,6 +1361,23 @@ machine OmegaScalarCompiler::slice_sum_order(@mutable self, source: @[u8], state
     machine fact(index: i32, bound: OmegaEntryBound) {
         transition bound.kind {
             OmegaEntryBoundKind::SliceExtent{term, order, fact_width} -> endpoint(index, bound.root, bound.offset, term, order, fact_width)
+            OmegaEntryBoundKind::ConditionalSliceExtent{flag_slot, flag_want, term, order, fact_width} ->
+                cond_fact(index, bound, flag_slot, flag_want, term, order, fact_width)
+            _ -> next(index + 1)
+        }
+    }
+    machine cond_fact(index: i32, bound: OmegaEntryBound, flag_slot: i32, flag_want: i32,
+        term: i32, order: OmegaSumRelation, fact_width: i32) {
+        let is_bool: i32 = bound.minimum < 0;
+        let is_ne: i32 = (1 - is_bool) * flag_want;
+        let gval: i32 = (is_bool * flag_want) + ((1 - is_bool) * bound.minimum);
+        let gfield: i32 = bound.maximum;
+        let goff: i32 = (gfield >= 0) * bound.ceiling_high;
+        transition (self.preserve_entry_place(state, before, flag_slot, goff) == 1) &&
+            (self.place_cond_guard_discharged(state, before, flag_slot, goff, gfield,
+                self.cond_guard_place_type(flag_slot, gfield), is_ne, gval,
+                self.value_guard.condition, self.value_guard.truth) == 1) {
+            true -> endpoint(index, bound.root, bound.offset, term, order, fact_width)
             _ -> next(index + 1)
         }
     }

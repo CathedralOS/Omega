@@ -221,8 +221,17 @@ machine OmegaScalarCompiler::capture_equation_term(@mutable self, source: @[u8],
     }
     machine product(op: OmegaBinaryExpressionSyntax) {
         // A bound on a sum of naturals bounds each subexpression. A product
-        // by zero can hide an overflowing operand of a u64 slice extent.
-        transition width == 32 { true -> left(op, self.capture_equation_term(source, state, op.left, width, depth + 1)) _ -> -1 }
+        // by zero can hide an overflowing operand of a u64 slice extent,
+        // whereas a product by a known positive constant K >= 1 is monotone.
+        transition (width == 32) ||
+            ((width == 64) &&
+             (((self.resolve_exit_const_word(source, state, op.right, 64) == 1) &&
+               (self.literal_high == 0) && (self.literal_value >= 1)) ||
+              ((self.resolve_exit_const_word(source, state, op.left, 64) == 1) &&
+               (self.literal_high == 0) && (self.literal_value >= 1)))) {
+            true -> left(op, self.capture_equation_term(source, state, op.left, width, depth + 1))
+            _ -> -1
+        }
     }
     machine left(op: OmegaBinaryExpressionSyntax, a: i32) {
         transition a >= 0 { true -> right(op, a, self.capture_equation_term(source, state, op.right, width, depth + 1)) _ -> -1 }
