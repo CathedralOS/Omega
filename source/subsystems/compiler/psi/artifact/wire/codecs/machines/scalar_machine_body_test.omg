@@ -33,6 +33,8 @@ use {psi_declaration_encoding}/tags.omg;
 use codecs/layout/record_inputs.omg as inputs;
 use codecs/layout/native_record_places.omg as homes;
 use {psi_wire_structural_place_wire}/structural_place_wire.omg as operands;
+use {psi_wire_structural_field_wire}/structural_field_wire.omg as sfield;
+use {psi_wire_structural_result_wire}/structural_result_wire.omg as results;
 use {psi_wire_structural_type_wire}/structural_type_wire.omg as stype;
 use codecs/structural/structural_operation_encode.omg as structural;
 
@@ -8278,4 +8280,90 @@ public machine test_mutable_fixed_array_parameter_and_pass_array()
     require_true(|homes|::pass_array(@owned_locals, 1u64, |tags|::ACCESS_MUTABLE_BORROW));
     require_true(|homes|::pass_array(@owned_locals, 1u64, |tags|::ACCESS_SHARED_BORROW));
     require_true(!|homes|::pass_array(@owned_locals, 1u64, |tags|::ACCESS_WRITE_ONLY_BORROW));
+}
+
+public machine test_affine_mutable_element_view_local_place_lifecycle()
+    satisfies ScalarMachineBodyTests::run
+    crashes? Trap
+{
+    // Wire payload:
+    //   [0..4)   primitive scalar u8
+    //   [4..33)  place declarations: count=1u32, place_id=1u64, PLACE_OPERATION_RESULT(2), producer_op=7u64, storage_type=2u64
+    mutable wire: [u8; 33];
+    wire[0] = |places|::SCALAR_INTEGER;
+    wire[1] = |places|::INT_WIRE_UNSIGNED;
+    wire[2] = 8u8;
+    wire[3] = 0u8;
+    wire[4] = 1u8;
+    wire[8] = 1u8;
+    wire[16] = |places|::PLACE_OPERATION_RESULT;
+    wire[17] = 7u8;
+    wire[25] = 2u8;
+
+    let records: [|catalog|::StructuralRow; 2] = [
+        |catalog|::StructuralRow {
+            header: |stype|::DeclarationHeader {
+                type_id: 1u64,
+                no_code_affine_cleanup: true,
+                descriptor_cleanup: true,
+                multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+                shape: |stype|::ShapeHeaderDecoded { shape_tag: |stype|::TAG_PRIMITIVE_SCALAR, offset: 0u64, .. },
+                ..
+            },
+            payload_end: 4u64,
+            end: 4u64,
+            ..
+        },
+        |catalog|::StructuralRow {
+            header: |stype|::DeclarationHeader {
+                type_id: 2u64,
+                no_code_affine_cleanup: true,
+                descriptor_cleanup: true,
+                multiplicity: |tags|::MULTIPLICITY_AFFINE,
+                shape: |stype|::ShapeHeaderDecoded { shape_tag: |stype|::TAG_ELEMENT_VIEW, offset: 4u64, .. },
+                ..
+            },
+            payload_end: 4u64,
+            end: 4u64,
+            target_type: 1u64,
+            target_access: |sfield|::TAG_ACCESS_MUTABLE_BORROW,
+            ..
+        }
+    ];
+
+    mutable locals: |homes|::Locals;
+    mutable no_params: [|inputs|::Input; 0];
+    mutable pos: |cursor|::Cursor = |cursor|::Cursor { offset: 4u64 };
+    require_true(|homes|::declarations(@wire[..], @mutable pos, @records[..], @mutable locals, @mutable no_params[..]));
+    require_true(pos.offset == wire.length && locals.slots[0].byte_view && locals.slots[0].view_mutable);
+    require_true(locals.slots[0].multiplicity == |tags|::MULTIPLICITY_AFFINE);
+
+    // Negative twin: unrestricted OperationResultPrefix against an affine mutable view place must fail closed.
+    let bad_res: |results|::DecodeOperationResult = |results|::DecodeOperationResult {
+        code: |results|::OK,
+        prefix: |results|::OperationResultPrefix {
+            slot_id: 1u64,
+            structural_type: 2u64,
+            multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED
+        },
+        ..
+    };
+    require_true(!|homes|::establish(@bad_res, 7u64, @mutable locals).live);
+
+    // Positive: affine OperationResultPrefix activates the place in locals.roots and finish_reference releases it cleanly.
+    let good_res: |results|::DecodeOperationResult = |results|::DecodeOperationResult {
+        code: |results|::OK,
+        prefix: |results|::OperationResultPrefix {
+            slot_id: 1u64,
+            structural_type: 2u64,
+            multiplicity: |tags|::MULTIPLICITY_AFFINE
+        },
+        ..
+    };
+    require_true(|homes|::establish(@good_res, 7u64, @mutable locals).live);
+    require_true(|sets|::contains (locals.roots, 1u64));
+    locals.open_reference = 1u64;
+    locals.slots[0].origin = 2u64;
+    require_true(|homes|::finish_reference(@mutable locals, 1u64, false));
+    require_true(|sets|::empty(locals.roots) && !locals.slots[0].live);
 }
