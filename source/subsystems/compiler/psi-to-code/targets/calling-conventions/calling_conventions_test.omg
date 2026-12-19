@@ -20,7 +20,7 @@ use layout/terminal_layout.omg as tl;
 use layout/borrowed_storage.omg as bs;
 use plans/boundary_application.omg as ba;
 use layout/structural_shapes.omg as ss;
-use calling_conventions_entrypoints.omg as cc_ep;
+use calling_conventions.omg as cc_ep;
 
 public data CallingConvBufs {
     hasher: |pi|::PlanHasher;

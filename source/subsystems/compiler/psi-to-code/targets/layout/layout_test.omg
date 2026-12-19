@@ -6,7 +6,6 @@ use {backend_target}/target_profile.omg as tp;
 use {backend_calling_conventions}/vocabulary.omg as voc;
 use layout.omg as lay;
 use boundary_values.omg as bv;
-use layout_entrypoints.omg as ep;
 
 public data LayoutTestBufs {
     state_a: |bv|::BoundaryValueLayoutState;
@@ -282,13 +281,13 @@ public machine test_wired_targets_layout_entrypoints(
     satisfies TargetLayoutTests::run
     crashes? Trap
 {
-    let int_recipe: |bv|::BoundaryValueRecipe = |ep|::targets_layout_recipe_integer(8u16);
+    let int_recipe: |bv|::BoundaryValueRecipe = |bv|::recipe_integer(8u16);
     assert_true(int_recipe.byte_size == 8u16);
 
-    let tl: |lay|::TypeLayout = |ep|::targets_layout_type_layout(16u64, 8u64);
+    let tl: |lay|::TypeLayout = |lay|::type_layout(16u64, 8u64);
     assert_true(tl.size == 16u64 && tl.alignment == 8u64);
-    assert_true(|ep|::targets_layout_profile_has_layout_facts(|tp|::PROFILE_MACOS_ARM64));
-    assert_true(!|ep|::targets_layout_profile_has_layout_facts(255u8));
+    assert_true(|lay|::profile_has_layout_facts(|tp|::PROFILE_MACOS_ARM64));
+    assert_true(!|lay|::profile_has_layout_facts(255u8));
     let _bufs_used: u64 = bufs.shapes_copy.length;
 }
 
@@ -318,7 +317,7 @@ public machine test_boundary_values_unbounded_slices(
     mutable opaques: [|bv|::BoundaryOpaqueOccurrence; 80];
     mutable scratch: [|bv|::BoundaryValueField; 300];
 
-    let res: |bv|::ValueTypeResult = |ep|::targets_layout_value_type_slice(
+    let res: |bv|::ValueTypeResult = |bv|::layout_value_type_slice(
         @mutable hdr,
         @mutable shapes[..],
         @mutable fields[..],
@@ -335,7 +334,7 @@ public machine test_boundary_values_unbounded_slices(
     // Match the 301-shape / 300-field / 80-opaque graph against itself using caller-owned worklist (> 256).
     mutable work: [|bv|::MatchPair; 320];
     mutable matched_opaques: [|bv|::BoundaryOpaqueOccurrence; 80];
-    let mr: |bv|::MatchResult = |ep|::targets_layout_matches_value_with_opaques_slice(
+    let mr: |bv|::MatchResult = |bv|::matches_value_with_opaque_occurrences_slice(
         @shapes[..],
         @fields[..],
         @opaques[..],
@@ -351,14 +350,14 @@ public machine test_boundary_values_unbounded_slices(
     assert_true(matched_opaques[0u64].selection_ordinal == 100u64 && matched_opaques[79u64].selection_ordinal == 179u64);
 
     // Direct value-only slice match + fail-closed undersized worklist twin through entrypoint facade.
-    assert_true(|ep|::targets_layout_matches_value_slice(@shapes[..], @fields[..], res.root, @shapes[..], @fields[..], res.root, @mutable work[..]));
-    assert_true(!|ep|::targets_layout_matches_value_slice(@shapes[..], @fields[..], res.root, @shapes[..], @fields[..], res.root, @mutable work[0u64..299u64]));
+    assert_true(|bv|::matches_value_slice(@shapes[..], @fields[..], res.root, @shapes[..], @fields[..], res.root, @mutable work[..]));
+    assert_true(!|bv|::matches_value_slice(@shapes[..], @fields[..], res.root, @shapes[..], @fields[..], res.root, @mutable work[0u64..299u64]));
 
     // Direct append_boundary_value_shape_slice positive + full-slice capacity refusal twin through entrypoint facade.
     mutable single_shape: [|bv|::BoundaryValueShape; 1];
-    let app_ok: |bv|::AppendShapeResult = |ep|::targets_layout_append_boundary_value_shape_slice(@mutable single_shape[..], 0u64, shapes[0u64]);
+    let app_ok: |bv|::AppendShapeResult = |bv|::append_boundary_value_shape_slice(@mutable single_shape[..], 0u64, shapes[0u64]);
     assert_true(app_ok.error == |bv|::BV_OK && app_ok.index == 0u16 && app_ok.next_len == 1u64);
-    let app_full: |bv|::AppendShapeResult = |ep|::targets_layout_append_boundary_value_shape_slice(@mutable single_shape[..], app_ok.next_len, shapes[0u64]);
+    let app_full: |bv|::AppendShapeResult = |bv|::append_boundary_value_shape_slice(@mutable single_shape[..], app_ok.next_len, shapes[0u64]);
     assert_true(app_full.error == |bv|::BV_ERR_SHAPE_CAPACITY && app_full.next_len == 1u64);
 
     // Negative twins for layout_value_type_slice (all fail closed with rollback to zero lengths).

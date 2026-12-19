@@ -1,3 +1,9 @@
+// Target layout entry point (`backend_target_layout`).
+//
+// Directory map:
+// - `layout.omg`: carrier geometry, layout contexts, nominal identities, and storage validation
+// - `boundary_values.omg`: boundary value shape recipes, matching, and opaque occurrence tracking
+//
 // Native target layout over source-free records: pointer and fat-descriptor
 // carrier geometry, deployment-aware layout target contexts, nominal
 // authored-layout identities, and target record storage validation.
