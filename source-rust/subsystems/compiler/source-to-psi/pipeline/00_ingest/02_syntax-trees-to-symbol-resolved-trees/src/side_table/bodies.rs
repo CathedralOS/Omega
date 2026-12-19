@@ -70,15 +70,37 @@ pub(crate) fn resolve_all_bodies(
                 }
             }
             Item::Trait(trait_def) => {
-                if let Some(refines) = trait_def.refines
-                    && let Some(trait_symbol) = sink.item_symbol(item_handle)
-                {
+                if let Some(trait_symbol) = sink.item_symbol(item_handle) {
                     let source_id = trait_def.name.source_span().source_id;
-                    if let Some(target_symbol) =
-                        resolve_type_reference(ast, sink, symbols, trait_symbol, source_id, refines)
-                        && let Some(record) = symbols.record_mut(trait_symbol)
+                    if let Some(refines) = trait_def.refines
+                        && let Some(target_symbol) = resolve_type_reference(
+                            ast,
+                            sink,
+                            symbols,
+                            trait_symbol,
+                            source_id,
+                            refines,
+                        )
                     {
-                        record.alias_target_symbol = Some(target_symbol);
+                        if let Some(record) = symbols.record_mut(trait_symbol) {
+                            record.alias_target_symbol = Some(target_symbol);
+                        }
+                        symbols.record_trait_parent(trait_symbol, target_symbol);
+                    }
+                    for &parent_type in ast
+                        .type_references
+                        .type_reference_handles(trait_def.parents)
+                    {
+                        if let Some(parent_symbol) = resolve_type_reference(
+                            ast,
+                            sink,
+                            symbols,
+                            trait_symbol,
+                            source_id,
+                            parent_type,
+                        ) {
+                            symbols.record_trait_parent(trait_symbol, parent_symbol);
+                        }
                     }
                 }
             }
@@ -527,7 +549,9 @@ pub(super) fn resolve_item_body(
                 let signature = ast.items.state_signature(sig_handle);
                 resolve_state_signature(ast, sink, symbols, item_scope, source_id, signature);
             }
+            let mut trait_field_names: Vec<u32> = Vec::new();
             for field in ast.items.trait_fields(trait_def.fields) {
+                trait_field_names.push(symbols.intern_identifier(ast, &field.name));
                 if field.type_reference.is_valid() {
                     resolve_type_reference(
                         ast,
@@ -538,12 +562,42 @@ pub(super) fn resolve_item_body(
                         field.type_reference,
                     );
                 }
+                if let Some(math_ty) = field.mathematical_type {
+                    resolve_mathematical_type(ast, sink, symbols, item_scope, source_id, math_ty);
+                }
+            }
+            let fact_scope = symbols.insert_symbol(
+                SideTableSymbolKind::BlockScope,
+                Some(item_scope),
+                0,
+                source_id,
+                false,
+                None,
+            );
+            let self_name = symbols.self_name_id();
+            symbols.insert_symbol(
+                SideTableSymbolKind::Parameter,
+                Some(fact_scope),
+                self_name,
+                source_id,
+                false,
+                None,
+            );
+            for field_name in trait_field_names {
+                symbols.insert_symbol(
+                    SideTableSymbolKind::Parameter,
+                    Some(fact_scope),
+                    field_name,
+                    source_id,
+                    false,
+                    None,
+                );
             }
             resolve_proof_facts(
                 ast,
                 sink,
                 symbols,
-                item_scope,
+                fact_scope,
                 source_id,
                 trait_def.requires_facts,
             );
@@ -1609,7 +1663,15 @@ fn resolve_mathematical_type_inner(
     match ast.items.mathematical_type(handle) {
         MathematicalTypeNode::Ordinary(type_ref) => {
             if type_ref.is_valid() {
-                resolve_type_reference(ast, sink, symbols, scope, source_id, *type_ref);
+                resolve_reference(
+                    ast,
+                    sink,
+                    symbols,
+                    scope,
+                    source_id,
+                    *type_ref,
+                    TypePosition::Mathematical,
+                );
             }
         }
         MathematicalTypeNode::Arrow {
@@ -1787,6 +1849,8 @@ enum TypePosition {
     Type,
     Argument,
     Reach,
+    Pattern,
+    Mathematical,
 }
 
 fn resolve_reference(
@@ -1804,12 +1868,183 @@ fn resolve_reference(
     if let Some(existing) = sink.type_symbol(handle) {
         return Some(existing);
     }
-    if !sink.enter_depth(SourceSpan::new(source_id, source_text::Span::new(0, 0))) {
+    // Iteratively unwrap linear type spines (`Slice`, `Reference`, `Generic` single-arg
+    // wrappers) on a heap stack so deep valid types (e.g. 1,000-level `[[...u8...]]` or
+    // `Wrap<Wrap<...>>`) never grow the Rust call stack while still failing closed at
+    // `MAX_ITERATIVE_DEPTH`.
+    let mut current_handle = handle;
+    let mut current_position = position;
+    let mut returns_inner = true;
+    let mut iterative_depth: u16 = 0;
+    let mut deferred_generic_args: Vec<(TypeReferenceHandle, u16)> = Vec::new();
+    let mut top_resolved: Option<SymbolId> = None;
+    let mut top_recorded = false;
+    loop {
+        if !current_handle.is_valid() {
+            break;
+        }
+        if let Some(existing) = sink.type_symbol(current_handle) {
+            if !top_recorded && returns_inner {
+                top_resolved = Some(existing);
+            }
+            break;
+        }
+        if iterative_depth >= ResolveSink::MAX_ITERATIVE_DEPTH {
+            sink.record_depth_limit(SourceSpan::new(source_id, source_text::Span::new(0, 0)));
+            break;
+        }
+        match ast.type_references.type_reference(current_handle) {
+            TypeReferenceNode::Slice { element_type } => {
+                returns_inner = false;
+                current_handle = *element_type;
+                current_position = TypePosition::Type;
+                iterative_depth += 1;
+            }
+            TypeReferenceNode::Reference { referee, .. } => {
+                current_handle = *referee;
+                current_position = TypePosition::Type;
+                iterative_depth += 1;
+            }
+            TypeReferenceNode::Generic { arguments, .. } => {
+                let arg_handles = ast.type_references.type_reference_handles(*arguments);
+                if arg_handles.len() == 1 {
+                    let base_symbol = resolve_named_or_generic_base(
+                        ast,
+                        sink,
+                        symbols,
+                        scope,
+                        source_id,
+                        current_handle,
+                        current_position,
+                    );
+                    if !top_recorded {
+                        if returns_inner {
+                            top_resolved = base_symbol;
+                        }
+                        top_recorded = true;
+                    }
+                    current_handle = arg_handles[0];
+                    current_position = TypePosition::Argument;
+                    returns_inner = false;
+                    iterative_depth += 1;
+                } else {
+                    if !sink.enter_depth(SourceSpan::new(source_id, source_text::Span::new(0, 0))) {
+                        break;
+                    }
+                    let resolved = resolve_reference_inner(
+                        ast,
+                        sink,
+                        symbols,
+                        scope,
+                        source_id,
+                        current_handle,
+                        current_position,
+                    );
+                    sink.leave_depth();
+                    if !top_recorded && returns_inner {
+                        top_resolved = resolved;
+                    }
+                    break;
+                }
+            }
+            TypeReferenceNode::Named(_)
+            | TypeReferenceNode::StaticSelection(_)
+            | TypeReferenceNode::ConstructorCarrier(_)
+            | TypeReferenceNode::Constrained { .. }
+            | TypeReferenceNode::FixedArray { .. }
+            | TypeReferenceNode::Callable { .. }
+            | TypeReferenceNode::ConstExpression(_)
+            | TypeReferenceNode::SomeOpening(_)
+            | TypeReferenceNode::Unit => {
+                if !sink.enter_depth(SourceSpan::new(source_id, source_text::Span::new(0, 0))) {
+                    break;
+                }
+                let resolved = resolve_reference_inner(
+                    ast,
+                    sink,
+                    symbols,
+                    scope,
+                    source_id,
+                    current_handle,
+                    current_position,
+                );
+                sink.leave_depth();
+                if !top_recorded && returns_inner {
+                    top_resolved = resolved;
+                }
+                break;
+            }
+        }
+    }
+    let _ = &mut deferred_generic_args;
+    top_resolved
+}
+
+fn resolve_named_or_generic_base(
+    ast: &SyntaxTrees,
+    sink: &mut ResolveSink<'_>,
+    symbols: &mut SideTableSymbolIndex,
+    scope: SymbolId,
+    source_id: SourceId,
+    handle: TypeReferenceHandle,
+    position: TypePosition,
+) -> Option<SymbolId> {
+    let node = ast.type_references.type_reference(handle);
+    let (TypeReferenceNode::Named(name)
+    | TypeReferenceNode::Generic {
+        base_name: name, ..
+    }) = node
+    else {
+        return None;
+    };
+    let text = name.as_str(ast);
+    let named = matches!(node, TypeReferenceNode::Named(_));
+    let reach = named && position == TypePosition::Reach;
+    if reach && text == "_" {
         return None;
     }
-    let resolved = resolve_reference_inner(ast, sink, symbols, scope, source_id, handle, position);
-    sink.leave_depth();
-    resolved
+    let namespaces = match position {
+        TypePosition::Argument => NS_TYPE | NS_VALUE | NS_MATHEMATICAL | NS_CONFORMANCE,
+        TypePosition::Pattern => NS_TYPE | NS_VALUE,
+        TypePosition::Mathematical => NS_TYPE | NS_MATHEMATICAL | NS_VALUE,
+        TypePosition::Type | TypePosition::Reach => NS_TYPE,
+    };
+    let result = match symbols.resolve_path_str(sink.side_table, scope, source_id, text, namespaces)
+    {
+        QualifiedNameLookup::Resolved { symbol, .. } => Ok(symbol),
+        QualifiedNameLookup::UnknownMember { parent } => Err(Some(parent)),
+        QualifiedNameLookup::NotFound
+            if reach && !contains_double_colon(text) && !text.as_bytes().contains(&b'|') =>
+        {
+            symbols
+                .lookup_core_service_in_reaches(text)
+                .or_else(|| symbols.find_unique_public_top_level_trait(text))
+                .ok_or(None)
+        }
+        QualifiedNameLookup::NotFound => Err(None),
+    };
+    let arguments = if let TypeReferenceNode::Generic { arguments, .. } = node {
+        ast.type_references.type_reference_handles(*arguments)
+    } else {
+        &[]
+    };
+    match result {
+        Ok(symbol) => {
+            sink.bind_type_symbol(handle, symbol);
+            validate_package_type_application(
+                ast,
+                sink,
+                symbols,
+                symbol,
+                name.source_span(),
+                arguments,
+            );
+        }
+        Err(parent) => {
+            symbols.missing_type(sink.side_table, scope, handle, name.source_span(), parent)
+        }
+    }
+    result.ok()
 }
 
 fn resolve_reference_inner(
@@ -1823,64 +2058,18 @@ fn resolve_reference_inner(
 ) -> Option<SymbolId> {
     let node = ast.type_references.type_reference(handle);
     match node {
-        TypeReferenceNode::Named(name)
-        | TypeReferenceNode::Generic {
-            base_name: name, ..
-        } => {
-            let text = name.as_str(ast);
-            let named = matches!(node, TypeReferenceNode::Named(_));
-            let reach = named && position == TypePosition::Reach;
-            if reach && text == "_" {
-                return None;
-            }
-            let namespaces = match position {
-                TypePosition::Argument => NS_TYPE | NS_VALUE | NS_MATHEMATICAL | NS_CONFORMANCE,
-                TypePosition::Type | TypePosition::Reach => NS_TYPE,
-            };
-            let result =
-                match symbols.resolve_path_str(sink.side_table, scope, source_id, text, namespaces)
-                {
-                    QualifiedNameLookup::Resolved { symbol, .. } => Ok(symbol),
-                    QualifiedNameLookup::UnknownMember { parent } => Err(Some(parent)),
-                    QualifiedNameLookup::NotFound
-                        if reach
-                            && !contains_double_colon(text)
-                            && !text.as_bytes().contains(&b'|') =>
-                    {
-                        symbols
-                            .lookup_core_service_in_reaches(text)
-                            .or_else(|| symbols.find_unique_public_top_level_trait(text))
-                            .ok_or(None)
-                    }
-                    QualifiedNameLookup::NotFound => Err(None),
-                };
-            let arguments = if let TypeReferenceNode::Generic { arguments, .. } = node {
-                ast.type_references.type_reference_handles(*arguments)
-            } else {
-                &[]
-            };
-            match result {
-                Ok(symbol) => {
-                    sink.bind_type_symbol(handle, symbol);
-                    validate_package_type_application(
-                        ast,
-                        sink,
-                        symbols,
-                        symbol,
-                        name.source_span(),
-                        arguments,
+        TypeReferenceNode::Named(_) | TypeReferenceNode::Generic { .. } => {
+            let resolved = resolve_named_or_generic_base(
+                ast, sink, symbols, scope, source_id, handle, position,
+            );
+            if let TypeReferenceNode::Generic { arguments, .. } = node {
+                for &argument in ast.type_references.type_reference_handles(*arguments) {
+                    resolve_generic_argument_type_reference(
+                        ast, sink, symbols, scope, source_id, argument,
                     );
                 }
-                Err(parent) => {
-                    symbols.missing_type(sink.side_table, scope, handle, name.source_span(), parent)
-                }
             }
-            for &argument in arguments {
-                resolve_generic_argument_type_reference(
-                    ast, sink, symbols, scope, source_id, argument,
-                );
-            }
-            result.ok()
+            resolved
         }
         TypeReferenceNode::StaticSelection(argument)
         | TypeReferenceNode::ConstructorCarrier(argument) => {
@@ -2377,7 +2566,26 @@ fn resolve_statement_inner(
         StatementNode::LocalData(local) => {
             // Resolve type and initializer BEFORE introducing the local into scope.
             if local.type_reference.is_valid() {
-                resolve_type_reference(ast, sink, symbols, scope, source_id, local.type_reference);
+                if local.role == language_core::LocalBindingRole::RecordPattern {
+                    resolve_reference(
+                        ast,
+                        sink,
+                        symbols,
+                        scope,
+                        source_id,
+                        local.type_reference,
+                        TypePosition::Pattern,
+                    );
+                } else {
+                    resolve_type_reference(
+                        ast,
+                        sink,
+                        symbols,
+                        scope,
+                        source_id,
+                        local.type_reference,
+                    );
+                }
             }
             if local.initial_value.is_valid() {
                 resolve_expression(
@@ -2627,13 +2835,14 @@ fn resolve_destructure_pattern(
     pattern: &TableDestructurePattern,
 ) {
     if pattern.application_type.is_valid() {
-        resolve_type_reference(
+        resolve_reference(
             ast,
             sink,
             symbols,
             arm_scope,
             source_id,
             pattern.application_type,
+            TypePosition::Pattern,
         );
     }
     if pattern.head.is_valid() {
@@ -2789,6 +2998,34 @@ fn resolve_expression(
     in_call_callee_position: bool,
 ) -> Option<SymbolId> {
     if !handle.is_valid() {
+        return None;
+    }
+    // Iteratively resolve `Binary` and `Unary` expression spines on a heap worklist
+    // so deep valid arithmetic/boolean chains (e.g. 250-1,000 levels) never grow the
+    // Rust call stack while deeper adversarial chains fail closed at `MAX_ITERATIVE_DEPTH`.
+    if matches!(
+        ast.expressions.expression(handle),
+        ExpressionNode::Binary(_) | ExpressionNode::Unary(_)
+    ) {
+        let mut worklist: Vec<(ExpressionHandle, u16)> = vec![(handle, 0)];
+        while let Some((current, depth)) = worklist.pop() {
+            if !current.is_valid() {
+                continue;
+            }
+            if depth >= ResolveSink::MAX_ITERATIVE_DEPTH {
+                sink.record_depth_limit(ast.expressions.source_span(current));
+                continue;
+            }
+            if let ExpressionNode::Binary(binary) = ast.expressions.expression(current) {
+                worklist.push((binary.right, depth + 1));
+                worklist.push((binary.left, depth + 1));
+            } else if let ExpressionNode::Unary(unary) = ast.expressions.expression(current) {
+                worklist.push((unary.operand, depth + 1));
+            } else if sink.enter_depth(ast.expressions.source_span(current)) {
+                resolve_expression_inner(ast, sink, symbols, scope, source_id, current, false);
+                sink.leave_depth();
+            }
+        }
         return None;
     }
     if !sink.enter_depth(ast.expressions.source_span(handle)) {
@@ -3042,7 +3279,7 @@ fn resolve_expression_inner(
                 .type_references
                 .type_reference_handles(cast.semantic_domain_arguments)
             {
-                resolve_type_reference(ast, sink, symbols, scope, source_id, arg);
+                resolve_generic_argument_type_reference(ast, sink, symbols, scope, source_id, arg);
             }
             None
         }
@@ -3804,13 +4041,14 @@ fn resolve_struct_literal(
     literal: &TableStructLiteral,
 ) -> Option<SymbolId> {
     if literal.application_type.is_valid() {
-        resolve_type_reference(
+        resolve_reference(
             ast,
             sink,
             symbols,
             scope,
             source_id,
             literal.application_type,
+            TypePosition::Pattern,
         );
     }
 

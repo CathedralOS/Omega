@@ -349,6 +349,8 @@ pub(crate) struct SideTableSymbolIndex {
     dirty_decl_blooms: Vec<(usize, u64)>,
     /// Sorted `(overload_group, member_symbol)` pairs for O(log M + group_size) arity selection.
     overload_group_members: Vec<(SymbolId, SymbolId)>,
+    /// Direct `(trait_symbol, parent_trait_symbol)` inheritance edges from `refines` and `parents`.
+    trait_parents: Vec<(SymbolId, SymbolId)>,
     /// Direct O(1) lookup for dense `SourceId`s (`< DENSE_SOURCE_MODULE_LIMIT`); `0` = absent.
     source_modules_dense: Vec<u32>,
     /// Sorted by `SourceId.0` for O(log F) lookup of sparse `SourceId`s.
@@ -471,6 +473,7 @@ impl SideTableSymbolIndex {
             dirty_transient_buckets: Vec::new(),
             dirty_decl_blooms: Vec::new(),
             overload_group_members: Vec::new(),
+            trait_parents: Vec::new(),
             source_modules_dense: Vec::new(),
             source_modules: Vec::new(),
             toolchain_sources: Vec::new(),
@@ -1965,35 +1968,7 @@ impl SideTableSymbolIndex {
             let resolved_member = self.names.lookup(segment).and_then(|segment_name_id| {
                 self.find_direct_child_in_namespace(lookup_parent, segment_name_id, mask)
                     .or_else(|| {
-                        // Inherited trait default methods on a Conformance (`Chosen::floor`
-                        // when `Chosen satisfies Carrier<...> {}` inherits `Carrier::floor`).
-                        let parent_record = self.record(lookup_parent)?;
-                        if matches!(
-                            parent_record.kind,
-                            SideTableSymbolKind::Conformance | SideTableSymbolKind::Trait
-                        ) {
-                            let mut current_trait = parent_record.alias_target_symbol;
-                            let mut depth = 0usize;
-                            while let Some(trait_target) = current_trait
-                                && depth < 16
-                            {
-                                depth += 1;
-                                if let Some(found) = self.find_direct_child_in_namespace(
-                                    trait_target,
-                                    segment_name_id,
-                                    mask,
-                                ) {
-                                    return Some(found);
-                                }
-                                current_trait = self
-                                    .record(trait_target)
-                                    .filter(|r| r.kind == SideTableSymbolKind::Trait)
-                                    .and_then(|r| r.alias_target_symbol);
-                            }
-                            None
-                        } else {
-                            None
-                        }
+                        self.find_inherited_trait_member(lookup_parent, segment_name_id, mask)
                     })
             });
             let Some(member) = resolved_member else {
@@ -2132,37 +2107,7 @@ impl SideTableSymbolIndex {
             };
             let resolved_member = self
                 .find_direct_child_in_namespace(lookup_parent, segment_name_id, mask)
-                .or_else(|| {
-                    // Inherited trait default methods on an imported Conformance
-                    // (e.g. `|buffers|::Selected::forward`).
-                    let parent_record = self.record(lookup_parent)?;
-                    if matches!(
-                        parent_record.kind,
-                        SideTableSymbolKind::Conformance | SideTableSymbolKind::Trait
-                    ) {
-                        let mut current_trait = parent_record.alias_target_symbol;
-                        let mut depth = 0usize;
-                        while let Some(trait_target) = current_trait
-                            && depth < 16
-                        {
-                            depth += 1;
-                            if let Some(found) = self.find_direct_child_in_namespace(
-                                trait_target,
-                                segment_name_id,
-                                mask,
-                            ) {
-                                return Some(found);
-                            }
-                            current_trait = self
-                                .record(trait_target)
-                                .filter(|r| r.kind == SideTableSymbolKind::Trait)
-                                .and_then(|r| r.alias_target_symbol);
-                        }
-                        None
-                    } else {
-                        None
-                    }
-                })
+                .or_else(|| self.find_inherited_trait_member(lookup_parent, segment_name_id, mask))
                 .or_else(|| {
                     // Carrier-qualified domain names declared in the imported module
                     // (e.g. `|extent|::Extent::Granted`, `|numeric_policy|::i32::Wrapping`)
@@ -2210,6 +2155,115 @@ impl SideTableSymbolIndex {
             call_route: None,
             public_only: require_public,
         }
+    }
+
+    pub(crate) fn record_trait_parent(&mut self, trait_symbol: SymbolId, parent_symbol: SymbolId) {
+        if trait_symbol == parent_symbol {
+            return;
+        }
+        let edge = (trait_symbol, parent_symbol);
+        if !self.trait_parents.contains(&edge) {
+            self.trait_parents.push(edge);
+        }
+    }
+
+    fn find_inherited_trait_member(
+        &self,
+        lookup_parent: SymbolId,
+        segment_name_id: u32,
+        mask: u32,
+    ) -> Option<SymbolId> {
+        let parent_record = self.record(lookup_parent)?;
+        if !matches!(
+            parent_record.kind,
+            SideTableSymbolKind::Conformance | SideTableSymbolKind::Trait
+        ) {
+            return None;
+        }
+        let mut queue = [SymbolId::ROOT; 32];
+        let mut visited = [SymbolId::ROOT; 32];
+        let mut head = 0usize;
+        let mut tail = 0usize;
+        let mut visited_count = 0usize;
+        fn enqueue_parent(
+            queue: &mut [SymbolId; 32],
+            visited: &mut [SymbolId; 32],
+            tail: &mut usize,
+            visited_count: &mut usize,
+            root_parent: SymbolId,
+            candidate: SymbolId,
+        ) {
+            if candidate == root_parent
+                || *tail >= queue.len()
+                || visited[..*visited_count].contains(&candidate)
+            {
+                return;
+            }
+            visited[*visited_count] = candidate;
+            *visited_count += 1;
+            queue[*tail] = candidate;
+            *tail += 1;
+        }
+        if let Some(target) = parent_record.alias_target_symbol {
+            enqueue_parent(
+                &mut queue,
+                &mut visited,
+                &mut tail,
+                &mut visited_count,
+                lookup_parent,
+                self.follow_alias_target(target),
+            );
+        }
+        if parent_record.kind == SideTableSymbolKind::Trait {
+            for &(child_trait, parent_trait) in &self.trait_parents {
+                if child_trait == lookup_parent {
+                    enqueue_parent(
+                        &mut queue,
+                        &mut visited,
+                        &mut tail,
+                        &mut visited_count,
+                        lookup_parent,
+                        self.follow_alias_target(parent_trait),
+                    );
+                }
+            }
+        }
+        while head < tail {
+            let trait_target = queue[head];
+            head += 1;
+            if let Some(found) =
+                self.find_direct_child_in_namespace(trait_target, segment_name_id, mask)
+            {
+                return Some(found);
+            }
+            if let Some(record) = self.record(trait_target)
+                && record.kind == SideTableSymbolKind::Trait
+            {
+                if let Some(next_target) = record.alias_target_symbol {
+                    enqueue_parent(
+                        &mut queue,
+                        &mut visited,
+                        &mut tail,
+                        &mut visited_count,
+                        lookup_parent,
+                        self.follow_alias_target(next_target),
+                    );
+                }
+                for &(child_trait, parent_trait) in &self.trait_parents {
+                    if child_trait == trait_target {
+                        enqueue_parent(
+                            &mut queue,
+                            &mut visited,
+                            &mut tail,
+                            &mut visited_count,
+                            lookup_parent,
+                            self.follow_alias_target(parent_trait),
+                        );
+                    }
+                }
+            }
+        }
+        None
     }
 
     pub(crate) fn follow_alias_target(&self, mut symbol: SymbolId) -> SymbolId {

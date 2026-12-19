@@ -613,6 +613,12 @@ pub(crate) fn index_all_declarations(
 ) {
     let mut deferred_nested_data = Vec::new();
     let mut deferred_attached_machines: Vec<(SymbolId, ItemHandle)> = Vec::new();
+    let mut deferred_nested_type_aliases: Vec<(
+        SymbolId,
+        ItemHandle,
+        semantic_vocabulary::SourceLocator<'_>,
+        &str,
+    )> = Vec::new();
     let mut deferred_qualified_consts: Vec<(SymbolId, ItemHandle)> = Vec::new();
     for &item_handle in ast.root_item_handles() {
         let item = ast.root_item(item_handle);
@@ -651,8 +657,15 @@ pub(crate) fn index_all_declarations(
             | Item::Package(_)
             | Item::Proposition(_)
             | Item::Trait(_)
-            | Item::TypeAlias(_)
             | Item::Use(_) => {}
+            Item::TypeAlias(alias) => {
+                if let Some((owner, member)) =
+                    alias.name.locator(ast).and_then(|locator| locator.member())
+                {
+                    deferred_nested_type_aliases.push((module_scope, item_handle, owner, member));
+                    continue;
+                }
+            }
         }
         index_item(ast, sink, symbols, module_scope, item_handle, false);
         // Keep the prelude signatures for ordinary argument typing. Only the
@@ -702,6 +715,11 @@ pub(crate) fn index_all_declarations(
     deferred_nested_data.sort_by_key(|(_, _, owner, _)| owner.declaration.len());
     for (module_scope, item_handle, owner, member) in deferred_nested_data {
         index_nested_data_item(ast, sink, symbols, module_scope, item_handle, owner, member);
+    }
+
+    deferred_nested_type_aliases.sort_by_key(|(_, _, owner, _)| owner.declaration.len());
+    for (module_scope, item_handle, owner, member) in deferred_nested_type_aliases {
+        index_nested_type_alias_item(ast, sink, symbols, module_scope, item_handle, owner, member);
     }
 
     // Index qualified constants (e.g. `FloatFormat::BINARY32`) after nominal `Data` items
@@ -1543,6 +1561,80 @@ fn index_nested_data_item(
         data.type_parameters,
     );
     index_data_members(ast, sink, symbols, data_symbol, source_id, data.members);
+}
+
+fn index_nested_type_alias_item(
+    ast: &SyntaxTrees,
+    sink: &mut ResolveSink<'_>,
+    symbols: &mut SideTableSymbolIndex,
+    module_scope: SymbolId,
+    item_handle: ItemHandle,
+    owner: semantic_vocabulary::SourceLocator<'_>,
+    leaf_name: &str,
+) {
+    let Item::TypeAlias(alias) = ast.root_item(item_handle) else {
+        return;
+    };
+    let source_id = alias.name.source_span().source_id;
+    let super::symbols::QualifiedNameLookup::Resolved {
+        symbol: owner_scope,
+        ..
+    } = symbols.resolve_path_str(
+        sink.side_table,
+        module_scope,
+        source_id,
+        owner.declaration,
+        NS_TYPE,
+    )
+    else {
+        SideTableSymbolIndex::record_refusal(
+            sink.side_table,
+            ResolveRefusalKind::UndeclaredType,
+            alias.name.source_span(),
+            None,
+            None,
+        );
+        return;
+    };
+    if owner.alias.is_some() {
+        SideTableSymbolIndex::record_refusal(
+            sink.side_table,
+            ResolveRefusalKind::InvalidHandle,
+            alias.name.source_span(),
+            None,
+            None,
+        );
+        return;
+    }
+    let name_id = symbols.names.intern(leaf_name);
+    if let Some(existing) = symbols.find_direct_child_in_namespace(owner_scope, name_id, NS_TYPE) {
+        SideTableSymbolIndex::record_refusal(
+            sink.side_table,
+            ResolveRefusalKind::DuplicateDeclaration,
+            alias.name.source_span(),
+            Some(existing),
+            None,
+        );
+        return;
+    }
+    let alias_symbol = symbols.insert_symbol(
+        SideTableSymbolKind::TypeAlias,
+        Some(owner_scope),
+        name_id,
+        source_id,
+        alias.is_public,
+        Some(item_handle),
+    );
+    sink.bind_item_symbol(item_handle, alias_symbol);
+    index_type_parameters(
+        ast,
+        sink,
+        symbols,
+        alias_symbol,
+        source_id,
+        &alias.lifetime_parameters,
+        alias.type_parameters,
+    );
 }
 
 fn index_qualified_const_item(

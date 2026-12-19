@@ -51,17 +51,23 @@ pub(super) struct ResolveSink<'a> {
 
 impl ResolveSink<'_> {
     pub(super) const MAX_RESOLUTION_DEPTH: u16 = 128;
+    pub(super) const MAX_ITERATIVE_DEPTH: u16 = 1050;
+
+    #[inline]
+    pub(super) fn record_depth_limit(&mut self, span: source_text::SourceSpan) {
+        SideTableSymbolIndex::record_refusal(
+            self.side_table,
+            ResolveRefusalKind::DepthLimit,
+            span,
+            None,
+            None,
+        );
+    }
 
     #[inline]
     pub(super) fn enter_depth(&mut self, span: source_text::SourceSpan) -> bool {
         if self.recursion_depth >= Self::MAX_RESOLUTION_DEPTH {
-            SideTableSymbolIndex::record_refusal(
-                self.side_table,
-                ResolveRefusalKind::DepthLimit,
-                span,
-                None,
-                None,
-            );
+            self.record_depth_limit(span);
             return false;
         }
         self.recursion_depth += 1;
