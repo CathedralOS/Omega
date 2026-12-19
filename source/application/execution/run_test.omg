@@ -1,6 +1,6 @@
 use {host_cpu}/host_cpu.omg as probes;
 use {compiler_foundation}/language-core/machine/cpu_features.omg as cpu;
-use execution_entrypoints.omg as entry;
+use execution.omg as entry;
 use host_cpu_features.omg as host_cpu;
 use observation_and_cases.omg as obs;
 use policy.omg as pol;

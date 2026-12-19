@@ -13,7 +13,7 @@ use {cli_inspection}/metrics/measurements.omg;
 use {cli_inspection}/metrics/metrics.omg;
 use {cli_inspection}/summary.omg as inspection_summary;
 use {cli_options}/compile.omg as options;
-use {cli_execution}/execution_entrypoints.omg as execution_entry;
+use {cli_execution}/execution.omg as execution_entry;
 use {cli_execution}/observation_and_cases.omg as execution_observation;
 use {cli_execution}/run.omg as run_policy;
 use {cli_execution}/policy.omg as execution;

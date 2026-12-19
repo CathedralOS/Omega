@@ -1,6 +1,16 @@
-// Unified package entrypoint for `application/execution`:
-// wires host CPU observation admission, observation/case formatting, execution
-// work-budget policies, and run exit-status presentation behind one surface.
+// Package entry point for `cli_execution`: wires host CPU observation admission,
+// observation/case formatting, execution work-budget policies, and run exit-status
+// presentation behind one surface.
+//
+// Directory map (`source/application/execution/`):
+// - `execution.omg` (this file) — package entry point
+// - `host_cpu_features.omg` — host CPU observation admission and target feature checks
+// - `host_cpu/` — architecture-specific host CPU feature providers
+// - `observation_and_cases.omg` — observation record and case batch formatting
+// - `policy.omg` — execution work budgets, termination classification, and containment rules
+// - `run.omg` — saved-program routing, artifact read limits, and exit-status presentation
+// - `alpha_entry/` — standalone Alpha execution entry glue
+// - `policy_test.omg`, `run_test.omg` — package tests
 
 use host_cpu_features.omg as hcpu;
 use observation_and_cases.omg as obs;
