@@ -1,0 +1,120 @@
+// Stage 05 body casts, corresponding to side_table_lowering/bodies/casts.rs.
+// Keep the entry symbol on the cast until checking. Policy-backed arithmetic
+// and unchecked markers carry no predicate for the checker to discharge.
+use read/proofs/numeric_policy.omg as policies;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {lowered_program_names}/lowered_program_ir.omg as ir;
+
+public machine emit(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    program: @mutable |ir|::LoweredProgram,
+    block: u32,
+    carrier: u32,
+    instance: u32,
+    input: u32,
+    domain: u32,
+    arity: u32,
+    start: u64,
+    end: u64
+) -> u32 {
+    let index: u64 = domain as u64;
+    let predicate: |types|::DomainPredicate = match index > 0 && index <= typed.domain_predicates.length {
+        true -> typed.domain_predicates[index - 1],
+        false -> |types|::DomainPredicate { .. }
+    };
+    let indexed: bool = arity > 0 || predicate.indices.count > 0;
+    let kind: u8 = |types|::type_kind(@typed.pool, carrier);
+    transition {
+        indexed && (predicate.facts.count != 0 || predicate.subject == 0 || !|types|::domain_arity_matches(typed, domain, arity)) -> {
+            |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_UNSUPPORTED_EXPR, start, end, domain);
+            |ir|::VALUE_NONE
+        },
+        kind == |types|::TY_KIND_REFERENCE || (kind == |types|::TY_KIND_ARRAY && predicate.byte_mask != 0 && byte_literal(typed, program, carrier, input)) ->
+            |ir|::append_inst(program, block, |ir|::OP_CAST, carrier, input, 0, index),
+        _ -> {
+            let policy: bool = domain != 0 && !indexed && |policies|::establishes_entry(resolved, typed, domain, instance);
+            let obligation: u32 = match !policy && (predicate.facts.count > 0 || arity > 0) && (kind == |types|::TY_KIND_INT || kind == |types|::TY_KIND_BOOL
+                    || kind == |types|::TY_KIND_ARRAY) {
+                true -> domain,
+                false -> 0
+            };
+            |ir|::append_inst(program, block, |ir|::OP_CAST, carrier, input, obligation, 0)
+        }
+    }
+}
+
+// Give the same immutable bytes to checking and publication for either
+// spelling. Fold only a fresh constructor whose operands are all u8
+// constants. A load or a computed element keeps its ordinary obligation.
+machine byte_literal(
+    typed: @|types|::TypedSyntaxSideTable,
+    program: @mutable |ir|::LoweredProgram,
+    carrier: u32,
+    input: u32
+) -> bool {
+    let id: u64 = input as u64;
+    transition {
+        id == 0 || id > program.insts.length -> false,
+        _ -> {
+            let row: |ir|::LoweredInst = program.insts[id - 1];
+            let first: u64 = row.arg_a as u64;
+            let count: u64 = row.arg_b as u64;
+            let start: u64 = program.literal_count;
+            transition {
+                row.type_id != carrier -> false,
+                row.op == |ir|::OP_CONST_BYTES -> true,
+                row.op != |ir|::OP_ARRAY_INIT || input != program.inst_count || !|types|::accepts_byte_literal(@typed.pool, carrier, count) -> false,
+                first + count != (program.arg_count as u64) || first + count > program.args.length -> false,
+                start > program.literal_bytes.length || count > program.literal_bytes.length - start -> false,
+                !collect(program, id, first, start, count, 0) -> false,
+                _ -> {
+                    program.insts[id - 1].op = |ir|::OP_CONST_BYTES;
+                    program.insts[id - 1].arg_a = start as u32;
+                    program.insts[id - 1].imm_u64 = 0;
+                    program.literal_count = start + count;
+                    program.arg_count = row.arg_a;
+                    true
+                }
+            }
+        }
+    }
+
+    // Only the successful constructor commits the new literal span.
+    machine collect(
+        program: @mutable |ir|::LoweredProgram,
+        id: u64,
+        first: u64,
+        start: u64,
+        count: u64,
+        offset: u64
+    ) -> bool
+        requires offset <= count
+        terminates by count - offset
+    {
+        let arg: u64 = first +| offset;
+        let at: u64 = start +| offset;
+        transition {
+            offset == count -> true,
+            arg >= program.args.length || at >= program.literal_bytes.length -> false,
+            _ -> {
+                let value: u64 = program.args[arg] as u64;
+                transition {
+                    value == 0 || value >= id || value > program.insts.length -> false,
+                    _ -> {
+                        let element: |ir|::LoweredInst = program.insts[value - 1];
+                        let byte: u64 = element.imm_u64;
+                        transition byte <= 255 && element.op == |ir|::OP_CONST_UINT && element.type_id == |types|::TYPE_U8 {
+                            false -> false,
+                            true -> {
+                                program.literal_bytes[at] = byte as u8;
+                                collect(program, id, first, start, count, offset + 1)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

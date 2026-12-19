@@ -1421,6 +1421,45 @@ public machine test_lower_calls_across_pages()
     check(program.machine_count == 0 && program.refusal.kind == |ir|::LOWER_REFUSAL_INVALID_HANDLE);
 }
 
+public machine test_owned_byte_domain_checks_the_literal_in_the_declaring_file()
+    satisfies LowerSourceBatchTests::run
+    crashes? Trap
+{
+    let bytes: @[u8] = "use {omega}/language/core/collections/byte_observation.omg as obs; domain[u8]::Text; domain[u8; 2]::Text requires |obs|::valid_utf8(@self[..]); public machine main() { let a: [u8; 2] in Text = \"ok\" as +Text; let b: [u8; 2] in Text = [195u8, 169u8] as +Text; }core/collections/byte_observation.omgpublic machine valid_utf8<'input>(bytes: @'input [u8]) -> bool reaches none;";
+    let entry: @[u8] = @bytes[..259];
+    let files: [|custody|::SourceFile; 2] = [
+        file(0, 0, entry.length),
+        |custody|::SourceFile {
+            source_id: |source_text|::source_id_new(1),
+            origin: |custody|::SOURCE_ORIGIN_TOOLCHAIN,
+            path: |custody|::TextSpan { start: entry.length, len: 37 },
+            source: |custody|::TextSpan { start: 296, len: 76 },
+            ..
+        }
+    ];
+    mutable pair: PreparedPair;
+    prepare_files(bytes, entry, @files[..], @mutable pair);
+    mutable work: |envelope|::Stage06Workspace;
+    check(lower_files(bytes, entry, @mutable pair, @mutable work.lowered) in |lower|::ModuleResult::Complete);
+    check(work.lowered.literal_count == 4 && pair.symbols.domain_count == 2);
+    check(work.lowered.literal_bytes[0] == 111 && work.lowered.literal_bytes[1] == 107);
+    check(work.lowered.literal_bytes[2] == 195 && work.lowered.literal_bytes[3] == 169);
+    work.parsed = pair.pages[0].parsed;
+    work.resolved = pair.symbols;
+    work.typed = pair.typed;
+    work.prepared = pair.prepared;
+    check(|envelope|::load_application_entry(@pair.bindings[0], @pair.output[0], @pair.facts[0], @mutable work));
+    check(|envelope|::check_lowered(@work.lowered, @work.typed, @mutable work.verdict));
+    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable output: [u8; 65536];
+    let published: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, @work, @mutable publication, @mutable output[..]);
+    check(published.ok && published.written > 0 && published.entry_machine_id != 0);
+    work.lowered.literal_bytes[2] = 255;
+    check(!|envelope|::check_lowered(@work.lowered, @work.typed, @mutable work.verdict));
+    check(work.verdict.refusal.kind == |verdict|::CHECK_REFUSAL_DOMAIN_RESTORATION);
+    check(!|envelope|::publish_checked_application("main", 2, @work, @mutable publication, @mutable output[..]).ok);
+}
+
 public machine test_decoded_bytes_from_distinct_pages()
     satisfies LowerSourceBatchTests::run
     crashes? Trap

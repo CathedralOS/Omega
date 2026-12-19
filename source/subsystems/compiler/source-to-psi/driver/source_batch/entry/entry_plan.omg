@@ -127,7 +127,7 @@ machine bind(
             let scope: u32 = |symbols|::insert_symbol_raw(table, |symbols|::KIND_MODULE, |symbols|::SYMBOL_NONE, 0, false, 0, 0, 0);
             let owner: u32 = table.active_module;
             table.active_module = scope;
-            let indexed: bool = index_imports(imported, page, policy_index, table, typed, 0);
+            let indexed: bool = index_imports(imported, page, policy_index, table, 0);
             table.active_module = owner;
             transition {
                 name == 0 || scope <= |symbols|::ROOT_SYMBOL || !indexed -> missing,
@@ -177,7 +177,6 @@ machine index_imports(
     roots: @|parser|::ParsedRootItems,
     policy: u64,
     table: @mutable |symbols|::ResolvedSyntaxSideTable,
-    typed: @mutable |typed|::TypedSyntaxSideTable,
     index: u64
 ) -> bool
     requires index <= roots.count
@@ -190,15 +189,7 @@ machine index_imports(
             let root: |parser|::Root = roots.items[index];
             match root {
                 |parser|::Root::Domain { declaration } -> {
-                    let slot: u64 = table.domain_count;
-                    let symbol: u32 = |resolve|::index_domain_declaration(source, @roots.tables, declaration, index as u32, table);
-                    match symbol > 0 && (symbol as u64) <= typed.domain_predicates.length && slot < table.domain_count && slot < table.domains.length
-                            && table.domains[slot].symbol == symbol && table.domains[slot].byte_slice {
-                        true -> {
-                            typed.domain_predicates[(symbol - 1) as u64].byte_mask = |byte_domains|::predicate(source, roots, declaration);
-                        },
-                        false -> {}
-                    };
+                    _ = |resolve|::index_domain_declaration(source, @roots.tables, declaration, index as u32, table);
                 },
                 |parser|::Root::Trait { declaration } ->
                     match index == policy {
@@ -224,7 +215,7 @@ machine index_imports(
                     },
                 _ -> {}
             };
-            index_imports(source, roots, policy, table, typed, index + 1)
+            index_imports(source, roots, policy, table, index + 1)
         }
     }
 }
@@ -281,6 +272,28 @@ machine type_fields(
             _ -> {
                 let root: |parser|::Root = roots.items[index];
                 match root {
+                    // Resolve the imported carrier on its own syntax page. The
+                    // normal declaration typer binds the domain and its subject
+                    // together with the sealed observation used by the checker.
+                    |parser|::Root::Domain { declaration } -> {
+                        let mask: u8 = |byte_domains|::predicate(source, roots, declaration);
+                        match mask != 0 {
+                            true -> {
+                                let domain: u32 = |symbols|::find_child_by_decl_and_kind(table, scope, index as u32, |symbols|::KIND_DOMAIN);
+                                _ = |resolve|::resolve_type_reference(
+                                    source,
+                                    @roots.tables,
+                                    @roots.signatures,
+                                    @roots.parameters,
+                                    declaration.target_type,
+                                    domain,
+                                    table
+                                );
+                                |types|::type_domain_declaration(@roots.tables, table, declaration, domain, mask, typed);
+                            },
+                            false -> {}
+                        };
+                    },
                     |parser|::Root::Data { item } ->
                         match item {
                             |records|::DataItem::Definition { definition } -> {

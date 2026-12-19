@@ -1185,11 +1185,13 @@ machine check_plan(
         |symbols|::KIND_DATA
     );
     let field: u64 = |symbols|::find_child_by_name_and_kind(table, rejection, |symbols|::lookup_name_id(@table.names, "reason"), |symbols|::KIND_FIELD) as u64;
-    match rejection != 0 && field > 0 && field <= typed.sym_types.length {
+    match rejection != 0 && field > 0 && field <= typed.sym_types.length && field <= typed.byte_field_domains.length {
         true -> {
             let reason: u32 = typed.sym_types[field - 1];
             require_true(|typed|::type_kind(@typed.pool, reason) == |typed|::TY_KIND_REFERENCE && |typed|::type_data_b(@typed.pool, reason) == |typed|::REF_ACCESS_SHARED);
-            require_true(|typed|::type_kind(@typed.pool, |typed|::type_data_a(@typed.pool, reason)) == |typed|::TY_KIND_SLICE);
+            let carrier: u32 = |typed|::reference_carrier(@typed.pool, reason);
+            require_true(|typed|::type_kind(@typed.pool, carrier) == |typed|::TY_KIND_SLICE);
+            require_true(typed_byte_domain(typed, typed.byte_field_domains[field - 1] as u64, carrier));
         },
         false -> {
             crash Trap;
@@ -1207,6 +1209,22 @@ machine check_plan(
         true -> require_true(typed.expr_types[id - 1] == result),
         false -> {
             crash Trap;
+        }
+    }
+
+    machine typed_byte_domain(
+        typed: @|typed|::TypedSyntaxSideTable,
+        domain: u64,
+        carrier: u32
+    ) -> bool {
+        let slot: u64 = domain -| 1;
+        transition {
+            domain == 0 || slot >= typed.domain_predicates.length || slot >= typed.sym_types.length -> false,
+            _ -> {
+                let predicate: |typed|::DomainPredicate = typed.domain_predicates[slot];
+                let subject: u64 = predicate.subject as u64;
+                predicate.byte_mask != 0 && typed.sym_types[slot] == carrier && subject > 0 && subject <= typed.sym_types.length && typed.sym_types[subject - 1] == carrier
+            }
         }
     }
 
