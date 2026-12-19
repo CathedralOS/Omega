@@ -1,6 +1,6 @@
 use casts.omg as c;
 use constant_values.omg as cv;
-use typing_conversions_entrypoints.omg as ep;
+use conversions.omg as ep;
 
 public data Trap {}
 

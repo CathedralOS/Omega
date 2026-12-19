@@ -1,5 +1,10 @@
-// Unified package entrypoints for `05_prepared-typed-trees-to-lowered-program/read/typing/laws`.
-// Wires `named_laws.omg` and `theorems_and_integers.omg` behind a single package facade.
+// Package entry point for Stage 05 `read/typing/laws`.
+//
+// Directory map:
+// - `laws.omg`: package entry point wiring named law headers and theorem/integer typing.
+// - `named_laws.omg`: named law header planning.
+// - `theorems_and_integers.omg`: theorem and mathematical integer typing helpers.
+// - `typing_laws_test.omg`: Psi + native verification suite.
 
 use named_laws.omg as nl;
 use theorems_and_integers.omg as ti;

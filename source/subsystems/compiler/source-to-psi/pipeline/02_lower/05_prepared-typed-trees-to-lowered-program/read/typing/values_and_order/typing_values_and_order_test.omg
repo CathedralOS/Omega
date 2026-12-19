@@ -1,6 +1,6 @@
 use value_types.omg as vt;
 use natural_order.omg as no;
-use typing_values_and_order_entrypoints.omg as ep;
+use values_and_order.omg as ep;
 
 public data Trap {}
 

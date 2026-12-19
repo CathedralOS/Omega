@@ -2,7 +2,7 @@
 // anonymous literal tree classification, landing rules, and static type truth.
 use literals.omg as lit;
 use type_truth.omg as tt;
-use typing_types_entrypoints.omg as ep;
+use types.omg as ep;
 
 public data Trap {}
 

@@ -1,5 +1,10 @@
-// Unified package entrypoints for `05_prepared-typed-trees-to-lowered-program/read/typing/types`.
-// Wires `literals.omg` and `type_truth.omg` behind a single package facade.
+// Package entry point for Stage 05 `read/typing/types`.
+//
+// Directory map:
+// - `types.omg`: package entry point wiring literal anonymity and type-truth checks.
+// - `literals.omg`: anonymous literal expression classification.
+// - `type_truth.omg`: type truth and proposition rules.
+// - `typing_types_test.omg`: Psi + native verification suite.
 
 use literals.omg as lit;
 use type_truth.omg as tt;

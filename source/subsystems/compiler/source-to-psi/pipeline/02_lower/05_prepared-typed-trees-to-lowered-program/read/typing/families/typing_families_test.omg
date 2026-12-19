@@ -1,6 +1,6 @@
 use declarations.omg as decl;
 use evidence_fields.omg as ef;
-use families_entrypoints.omg as entry;
+use families.omg as entry;
 
 public data Trap {}
 

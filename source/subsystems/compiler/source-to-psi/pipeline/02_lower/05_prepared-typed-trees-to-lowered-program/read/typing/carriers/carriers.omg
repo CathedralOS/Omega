@@ -1,6 +1,10 @@
-// Stage 05 (`05_prepared-typed-trees-to-lowered-program`) integer carrier family
-// facet algebra, assumption consistency, and zero-alloc query recognition.
-// Ports `source-rust/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/src/read/typing/carriers.rs`.
+// Package entry point for Stage 05 `read/typing/carriers`.
+// Scalar carrier facets, tristate facts, and carrier assumption helpers.
+//
+// Directory map:
+// - `carriers.omg`: package entry point for carrier fact classification and assumptions.
+// - `record_transport.omg`: same-family record transport admission.
+// - `typing_carriers_test.omg`: Psi + native verification suite.
 
 public const TRISTATE_UNKNOWN: u64 = 0u64;
 public const TRISTATE_FALSE: u64 = 1u64;

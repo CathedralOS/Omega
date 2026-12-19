@@ -1,5 +1,10 @@
-// Unified package entrypoints for `05_prepared-typed-trees-to-lowered-program/read/typing/conversions`.
-// Wires `casts.omg` and `constant_values.omg` behind a single package facade.
+// Package entry point for Stage 05 `read/typing/conversions`.
+//
+// Directory map:
+// - `conversions.omg`: package entry point wiring carrier cast planning and constant values.
+// - `casts.omg`: carrier cast plan computation.
+// - `constant_values.omg`: typed constant value conversion helpers.
+// - `typing_conversions_test.omg`: Psi + native verification suite.
 
 use casts.omg as c;
 use constant_values.omg as cv;

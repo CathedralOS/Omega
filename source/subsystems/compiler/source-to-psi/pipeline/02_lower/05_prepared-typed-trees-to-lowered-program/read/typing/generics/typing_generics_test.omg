@@ -1,6 +1,6 @@
 use static_contexts.omg as sc;
 use templates.omg as tmpl;
-use typing_generics_entrypoints.omg as ep;
+use generics.omg as ep;
 
 public data Trap {}
 
