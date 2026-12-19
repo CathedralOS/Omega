@@ -626,7 +626,7 @@ impl<'input> SideTableTyper<'input> {
                         Some(self.ast.items.type_parameters(machine.type_parameters))
                     });
                     if let Some(param) = owner_tparams.and_then(|params| params.get(ordinal))
-                        && param.bounds.multiplicity == language_core::Multiplicity::Unrestricted
+                        && param.bounds.multiplicity != language_core::Multiplicity::Affine
                         && let Some(row) = self.typed.type_pool.row(argument_type)
                         && matches!(row.kind, TypeKind::Data | TypeKind::GenericInstance)
                         && let Some(arg_sym) = SymbolId::new(row.data_first)
@@ -642,13 +642,18 @@ impl<'input> SideTableTyper<'input> {
                                 };
                                 Some(data)
                             })
-                        && arg_data.properties.multiplicity
-                            != language_core::Multiplicity::Unrestricted
+                        && arg_data.properties.multiplicity != param.bounds.multiplicity
                     {
-                        let actual_label = match arg_data.properties.multiplicity {
-                            language_core::Multiplicity::Linear => "linear",
-                            language_core::Multiplicity::Affine => "affine",
-                            language_core::Multiplicity::Unrestricted => "copy",
+                        use language_core::Multiplicity;
+                        let actual = match arg_data.properties.multiplicity {
+                            Multiplicity::Linear => "`[linear]`",
+                            Multiplicity::Affine => "neither `[copy]` nor `[linear]`",
+                            Multiplicity::Unrestricted => "`[copy]`",
+                        };
+                        let required = match param.bounds.multiplicity {
+                            Multiplicity::Linear => "linear",
+                            Multiplicity::Unrestricted => "copy",
+                            Multiplicity::Affine => unreachable!("unconstrained binder"),
                         };
                         let arg_name = arg_data.name.as_str(self.ast);
                         let param_name = param.name.as_str(self.ast);
@@ -658,7 +663,7 @@ impl<'input> SideTableTyper<'input> {
                             None,
                             Some(argument_type),
                             format!(
-                                "type argument `{arg_name}` for `{param_name}` has `[{actual_label}]` but the binder requires `[copy]`"
+                                "type argument `{arg_name}` for `{param_name}` has {actual} but the binder requires `[{required}]`"
                             ),
                         );
                     }
