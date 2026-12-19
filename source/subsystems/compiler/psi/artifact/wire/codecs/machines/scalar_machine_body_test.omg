@@ -7160,8 +7160,36 @@ public machine test_reference_edge_moves_one_local_loan_without_exporting_its_or
     require_true(|homes|::block_parameter(@mutable locals, 9, 0, @mutable formal));
     require_true(|inputs|::valid_reference(formal) && locals.open_reference == 3 && locals.slots[2].origin == 0);
     require_true(!|homes|::finish_reference(@mutable locals, 3, true));
-    require_true(|homes|::finish_reference(@mutable locals, 3, false));
+    let retained: |sets|::PlaceSet = locals.roots;
+    require_true(!|homes|::record_arrival(@mutable locals, 10, |sets|::PlaceSet { .. }));
+    require_true(|homes|::record_arrival(@mutable locals, 10, retained));
+    require_true(!|homes|::record_arrival(@mutable locals, 10, retained));
+    locals.open_reference = 0;
+    require_true(!|homes|::record_arrival(@mutable locals, 10, retained));
+    require_true(|homes|::enter_branch(@mutable locals, 10) && locals.open_reference == 3);
+    locals.count = 4;
+    locals.slots[3] = |homes|::Place {
+        storage: 7,
+        count: 1,
+        multiplicity: |tags|::MULTIPLICITY_AFFINE,
+        access: |tags|::ACCESS_MUTABLE_BORROW,
+        referent: 4,
+        live: true,
+        ..
+    };
+    locals.roots = |sets|::set(locals.roots, 4, true);
+    locals.plain = |sets|::set(locals.plain, 4, true);
+    argument.place = 3;
+    require_true(|homes|::transfer(@mutable locals, 4, @argument));
     require_true(!|homes|::finish_reference(@mutable locals, 3, false));
+    require_true(locals.open_reference == 4 && locals.slots[3].origin == 0);
+    require_true(|homes|::record_arrival(@mutable locals, 11, |sets|::single(4)));
+    locals.open_reference = 0;
+    require_true(|homes|::enter_branch(@mutable locals, 11));
+    require_true(!|homes|::finish_reference(@mutable locals, 4, true));
+    require_true(|homes|::finish_reference(@mutable locals, 4, false));
+    require_true(!|homes|::finish_reference(@mutable locals, 4, false));
+    require_true(|sets|::empty(locals.roots));
 }
 
 public machine test_mutable_sum_invalidates_only_the_borrowed_case()

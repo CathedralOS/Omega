@@ -267,6 +267,9 @@ public data Place [copy] {
     record_loan: bool;
     access: u8;
     origin: u64;
+    // A block parameter can select different local backing places.
+    // Its address moves with the loan, without a single return origin.
+    joined_loan: bool;
     projection: |inputs|::Projection;
     // Record arrays flatten one field range per element. Scalar arrays
     // use their argument spans without allocating field slots.
@@ -292,6 +295,7 @@ public data BlockRoot [copy] {
     root: |sets|::PlaceSet;
     copies: |sets|::PlaceSet;
     entered: bool;
+    reference: u64;
 }
 
 // A predicate uses declaration field IDs, unlike an operand path
@@ -1731,6 +1735,7 @@ public machine block_parameter(
                     // predecessors can bind different backing places.
                     match row.referent != 0 {
                         true -> {
+                            row.joined_loan = true;
                             locals.open_reference = id;
                             parameter.reference = true;
                         },
@@ -2087,6 +2092,7 @@ public machine record_arrival(
     root: |sets|::PlaceSet
 ) -> bool {
     transition {
+        locals.open_reference != 0 && !keeps_loan(locals, root) -> false,
         locals.count == 0 -> |sets|::empty(root),
         !|sets|::subset(root, locals.roots) || !|sets|::subset(root, locals.plain) -> false,
         _ -> {
@@ -2096,6 +2102,9 @@ public machine record_arrival(
                 slot < locals.arrival_count -> {
                     let prior: BlockRoot = locals.arrivals[slot];
                     transition {
+                        // A loan may follow a single continuation. A fresh
+                        // join must bind its own explicit block parameter.
+                        prior.reference != 0 || locals.open_reference != 0 -> false,
                         !|sets|::equal(prior.root, root) -> false,
                         prior.entered -> |sets|::subset(prior.copies, locals.copies) && (prior.excluded & locals.excluded) == prior.excluded,
                         _ -> {
@@ -2109,6 +2118,7 @@ public machine record_arrival(
                     locals.arrivals[slot] = BlockRoot {
                         block: block,
                         root: root,
+                        reference: locals.open_reference,
                         copies: locals.copies,
                         excluded: locals.excluded,
                         ..
@@ -2151,6 +2161,7 @@ public machine enter_branch(
                 slot >= locals.arrival_count -> record_arrival(locals, block, |sets|::PlaceSet { .. }),
                 slot >= locals.arrivals.length -> false,
                 _ -> {
+                    locals.open_reference = locals.arrivals[slot].reference;
                     locals.roots = locals.arrivals[slot].root;
                     locals.copies = locals.arrivals[slot].copies;
                     locals.excluded = locals.arrivals[slot].excluded;
@@ -2189,10 +2200,12 @@ public machine keeps_loan(
         place == 0 || place > locals.slots.length || !|sets|::contains (roots, place) -> false,
         _ -> {
             let home: Place = locals.slots[place - 1];
-            home.live && home.referent != 0 && home.origin != 0 && home.origin <= locals.slots.length && (!owns_root(locals, home.origin) || |sets|::contains (
-                roots,
-                home.origin
-            ))
+            transition {
+                !home.live || home.referent == 0 -> false,
+                home.joined_loan -> home.origin == 0 && owns_root(locals, place),
+                locals.closed || home.origin == 0 || home.origin > locals.slots.length -> false,
+                _ -> !owns_root(locals, home.origin) || |sets|::contains (roots, home.origin)
+            }
         }
     }
 }
@@ -2734,10 +2747,11 @@ public machine transfer(
             transition {
                 !value.live || !target.live || value.storage != target.storage || target.multiplicity != |tags|::MULTIPLICITY_AFFINE -> false,
                 value.case_count != 0 && !bind_case(locals, destination, value.selected_case) -> false,
-                value.referent != 0 && (locals.open_reference != source || value.origin == 0 || value.origin == source) -> false,
+                value.referent != 0 && (locals.open_reference != source || (value.origin == 0 && !value.joined_loan) || value.origin == source) -> false,
                 _ -> {
                     match value.referent != 0 {
                         true -> {
+                            locals.slots[destination - 1].joined_loan = value.joined_loan;
                             locals.slots[destination - 1].origin = value.origin;
                             locals.slots[destination - 1].projection = value.projection;
                             locals.open_reference = destination;

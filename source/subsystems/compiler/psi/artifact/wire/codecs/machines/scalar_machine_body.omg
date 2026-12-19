@@ -2332,7 +2332,8 @@ machine read_operands(
             let loan: u64 = locals.open_reference;
             transition {
                 !home.live || home.byte_view || home.extent != 0 -> false,
-                loan != 0 -> !locals.closed && loan <= locals.slots.length && home.referent != 0 && locals.slots[loan - 1].storage == home.storage,
+                loan != 0 ->
+                    loan <= locals.slots.length && (!locals.closed || locals.slots[loan - 1].joined_loan) && home.referent != 0 && locals.slots[loan - 1].storage == home.storage,
                 home.referent != 0 -> false,
                 home.case_count != 0 -> !locals.closed,
                 _ -> home.count > 0
@@ -2894,10 +2895,10 @@ machine edge_cleanup(
             locals.ordered = locals.ordered || !|sets|::empty(locals.roots);
             transition {
                 !result.ok -> false,
-                // ordered_homes verifies each jump in the entry chain.
-                // Never propagate the loan across a split, join or discard.
-                locals.open_reference != 0 && (!straight || !|local_records|::keeps_loan(locals, result.roots)) -> false,
+                locals.open_reference != 0 && !jump -> false,
                 !straight -> |local_records|::record_arrival(locals, successor.target, result.roots),
+                // ordered_homes verifies each jump in the entry chain.
+                locals.open_reference != 0 && !|local_records|::keeps_loan(locals, result.roots) -> false,
                 _ -> {
                     locals.roots = result.roots;
                     true
@@ -3203,6 +3204,7 @@ machine read_blocks(
                                         };
                                         match locals.closed {
                                             true -> {
+                                                locals.open_reference = 0;
                                                 locals.roots = |sets|::PlaceSet { .. };
                                             },
                                             false -> {}
