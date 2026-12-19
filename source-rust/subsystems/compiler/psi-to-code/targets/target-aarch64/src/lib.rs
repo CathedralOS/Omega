@@ -1,5 +1,6 @@
 //! Register identities, ABI constraints and physical frame plans for aarch64.
 
+#![forbid(unsafe_code)]
 #![deny(clippy::wildcard_enum_match_arm)]
 
 // We assemble the target-specific AArch64 contracts consumed by `psi-to-code`:

@@ -47,6 +47,7 @@
 // The Windows subsystem word (`console`, `gui`, or `efi_application`) is passed
 // as a parameter so all PE32+ targets share this container pipeline.
 
+#![cfg_attr(not(test), forbid(unsafe_code))]
 #![deny(clippy::wildcard_enum_match_arm)]
 
 mod windows_provider;

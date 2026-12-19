@@ -20,6 +20,7 @@
 // floating-point arithmetic; those live in the frontend lexer/typer and
 // `numerics::float_semantics`.
 
+#![forbid(unsafe_code)]
 #![deny(clippy::wildcard_enum_match_arm)]
 
 mod evaluated_constant;

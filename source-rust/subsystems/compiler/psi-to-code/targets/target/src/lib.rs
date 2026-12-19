@@ -21,6 +21,7 @@
 // catalog of target identities and physical boundary requirements without
 // inferring policy from the build host or re-parsing raw locator strings.
 
+#![forbid(unsafe_code)]
 #![deny(clippy::wildcard_enum_match_arm)]
 
 pub(crate) use ::wire::codec_bytes;

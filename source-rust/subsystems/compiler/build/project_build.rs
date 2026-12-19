@@ -1,6 +1,7 @@
 //! Run accepted Build entries, retain their activations until sources settle, and
 //! produce `PlannedProduct` / `SettledDependency` handoffs for compilation.
 
+#![forbid(unsafe_code)]
 #![deny(clippy::wildcard_enum_match_arm)]
 
 // Mechanism (Notes Last Updated: 2026-12-17)

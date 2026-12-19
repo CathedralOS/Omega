@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 #![deny(clippy::wildcard_enum_match_arm)]
 
 // Physical stack extents and call edges retained after register allocation,

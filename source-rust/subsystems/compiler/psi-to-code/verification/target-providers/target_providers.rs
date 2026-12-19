@@ -16,6 +16,7 @@
 // synchronous cycle and ceiling checks live in `synchronous_invocations.rs`,
 // and integration tests live in `tests.rs`.
 
+#![forbid(unsafe_code)]
 #![deny(clippy::wildcard_enum_match_arm)]
 
 mod composition;
