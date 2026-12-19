@@ -224,11 +224,13 @@ pub(crate) fn lower_selected_module(
         .collect();
     let proved_value_ranges =
         abstract_operations::ProvedValueRanges::from_machines(machines.iter().copied());
+    let inhabitation = std::sync::OnceLock::new();
     let lower = |machine: &terminal_psi::TerminalMachine| {
         let mut function = lower_machine(
             module,
             machine,
             &structural_types,
+            &inhabitation,
             scalar_applications,
             &packages,
         )?;

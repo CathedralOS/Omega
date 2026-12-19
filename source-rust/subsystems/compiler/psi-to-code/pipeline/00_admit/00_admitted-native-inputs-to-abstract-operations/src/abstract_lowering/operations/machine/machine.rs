@@ -32,6 +32,7 @@ pub(super) fn lower_machine(
     module: &terminal_psi::TerminalModule,
     machine: &TerminalMachine,
     structural_types: &[StructuralTypeDeclaration],
+    inhabitation: &std::sync::OnceLock<Option<terminal_semantics::inhabitation::Inhabitation>>,
     scalar_applications: Option<&psi_scalar_applications::ScalarApplicationValues>,
     packages: &terminal_semantics::packages::CheckedPackageSites,
 ) -> Result<AbstractFunction, LoweringError> {
@@ -82,6 +83,7 @@ pub(super) fn lower_machine(
         }
     }
     let mut lowered_unit_affine_locals = Vec::new();
+    let mut return_sources = None;
     let storage_types = abstract_operations::atomic::AtomicStorageTypes::new(structural_types);
 
     for block in &machine.blocks {
@@ -103,7 +105,17 @@ pub(super) fn lower_machine(
                 &mut operations,
             )?;
         }
-        lower_terminator(module, block, machine, &blocks, result, &mut operations)?;
+        lower_terminator(
+            module,
+            block,
+            machine,
+            &blocks,
+            result,
+            structural_types,
+            inhabitation,
+            &mut return_sources,
+            &mut operations,
+        )?;
         lowered_blocks.push(AbstractBlock {
             block: block.id,
             structural_parameters: block.structural_parameters.clone(),
