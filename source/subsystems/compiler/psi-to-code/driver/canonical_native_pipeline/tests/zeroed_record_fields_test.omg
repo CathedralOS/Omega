@@ -3142,3 +3142,60 @@ public machine test_scalar_rows_follow_source_order_and_preserve_zero_elements(
     require_ok(bufs.bridge_workspace.input_program.operations[2].operation_kind == |abstract_ir|::ADMIT_OP_CONST_INT);
     require_ok(bufs.bridge_workspace.input_program.operations[3].operation_kind == |abstract_ir|::ADMIT_OP_CONST_INT);
 }
+
+public machine test_indexed_field_load_uses_member_offset_after_index_scaling(
+    bufs: @mutable RecordFieldTestBufs
+)
+    satisfies RecordFieldTests::run
+    crashes? Trap
+{
+    mutable locals: |places|::LocalFields;
+    let word: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64);
+    locals.layout.fields[0] = word;
+    locals.layout.fields[1] = word;
+    locals.layout.fields[2] = word;
+    locals.next_register = 6;
+    require_ok(|places|::bind_record(@mutable locals, 1, 1, 3));
+    mutable args: [u64; 1];
+    mutable op: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+        id: 10,
+        kind: |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED,
+        left: 1,
+        result: |scalar_body|::ScalarValue { id: 5, scalar_type: word },
+        runtime_index: |scalar_body|::RuntimeIndex {
+            value: 4,
+            obligation: 1,
+            field: 2,
+            extent: 2,
+            carrier: word,
+            ..
+        },
+        ..
+    };
+    let step: |places|::FieldStep = |places|::lower(
+        @bufs.publish_input.blocks.records,
+        @args[..0],
+        @mutable locals,
+        op,
+        |abstract_ir|::SCALAR_TYPE_U64,
+        true,
+        0,
+        @mutable bufs.bridge_workspace.input_program
+    );
+    require_ok(step.ok && step.next_dest == 8);
+    let stride: |abstract_ir|::AdmittedOpInput = bufs.bridge_workspace.input_program.operations[4];
+    let load: |abstract_ir|::AdmittedOpInput = bufs.bridge_workspace.input_program.operations[7];
+    require_ok(stride.operation_kind == |abstract_ir|::ADMIT_OP_CONST_INT && stride.immediate_magnitude == 8);
+    require_ok(load.operation_kind == |abstract_ir|::ADMIT_OP_LOAD_FIELD && load.storage_byte_offset == 8 && load.result_value_id == 5);
+    op.runtime_index.extent = 3;
+    require_ok(!|places|::lower(
+        @bufs.publish_input.blocks.records,
+        @args[..0],
+        @mutable locals,
+        op,
+        |abstract_ir|::SCALAR_TYPE_U64,
+        true,
+        8,
+        @mutable bufs.bridge_workspace.input_program
+    ).ok);
+}

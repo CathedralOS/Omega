@@ -5885,3 +5885,51 @@ public machine test_fixed_row_position_checks_every_dimension_before_flattening(
     path.segments[1].tag = |paths|::SEG_FIELD;
     require_true(|homes|::row_position(@home, @path, 64) == 64);
 }
+
+public machine test_runtime_index_needs_a_bound_for_every_possible_element()
+    satisfies ScalarMachineBodyTests::run
+    crashes? Trap
+{
+    // Field 2, element 1 must be at most 60. Wire indices start at zero.
+    mutable bound: [u8; 72];
+    require_true(|bytes|::write_bytes(
+        @mutable bound[..],
+        0,
+        "\x01\0\0\0\x01\0\0\0\x06\x01\0\0\0\x23\x01\0\0\0\0\0\0\0\x02\0\0\0\x01\x02\0\0\0\0\0\0\0\x02\x01\0\0\0\0\0\0\0\x01\x20\0\x01\0\0\0\x03\x01\x20\0\x01\x3c\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
+    ).ok);
+    let word: |body|::ScalarType = |body|::signed_type(32);
+    mutable caller: |body|::ScalarBodyResult;
+    caller.layout.parameters.span.count = 1;
+    caller.layout.fields[0] = word;
+    caller.layout.fields[1] = word;
+    caller.layout.field_keys[0] = |homes|::direct_field(2);
+    caller.layout.field_keys[0].element = 1;
+    caller.layout.field_keys[1] = |homes|::direct_field(2);
+    caller.layout.field_keys[1].element = 2;
+    mutable table: |body|::ScalarBlocks;
+    |body|::reset_blocks(@mutable table);
+    table.records.count = 1;
+    table.records.rows[0] = |inputs|::Input {
+        place: 1,
+        access: |tags|::ACCESS_SHARED_BORROW,
+        count: 2,
+        requirements: |inputs|::RequirementSpan { start: 0, end: bound.length },
+        ..
+    };
+    mutable op: |body|::ScalarOperation = |body|::ScalarOperation {
+        kind: |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED,
+        left: 1,
+        result: |body|::ScalarValue { id: 9, scalar_type: word },
+        runtime_index: |body|::RuntimeIndex { value: 4, field: 2, extent: 1, .. },
+        ..
+    };
+    mutable args: [u64; 1];
+    mutable params: [|body|::ScalarValue; 1];
+    mutable prior: [|body|::ScalarOperation; 1];
+    let last: |ranges|::ScalarInterval = |body|::result_interval(@bound[..], @caller, @table, @args[..0], @params[..0], @prior[..0], op);
+    require_true(last.valid && last.hi == 60);
+    op.runtime_index.field = 1;
+    op.runtime_index.extent = 2;
+    let either: |ranges|::ScalarInterval = |body|::result_interval(@bound[..], @caller, @table, @args[..0], @params[..0], @prior[..0], op);
+    require_true(!either.valid || either.hi > 60);
+}
