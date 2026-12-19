@@ -28,7 +28,8 @@ public machine parse_ranked_subjects(
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
     item: @mutable |syntax|::Machine,
-    table: @mutable |trees|::SyntaxTreeTables
+    table: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable |refs|::Stack
 ) -> Result {
     let tuple: bool = |input|::cursor_code(stream, cursor) == |input|::PUNCT_LEFT_PAREN;
     let generation: u32 = item.path.start.generation;
@@ -39,12 +40,12 @@ public machine parse_ranked_subjects(
         true -> |lists|::ListKind::Tuple,
         false -> |lists|::ListKind::Subject
     };
-    let subjects: Result = expression_list(source, stream, cursor, generation, kind, table, @mutable item.ranking_subjects);
+    let subjects: Result = expression_list(source, stream, cursor, generation, kind, table, stack, @mutable item.ranking_subjects);
     transition subjects {
         Result::Parsed { rest } -> {
-            let view: Result = take_view(source, stream, rest, item, table);
+            let view: Result = take_view(source, stream, rest, item, table, stack);
             transition view {
-                Result::Parsed { rest as after_view } -> take_range(source, stream, after_view, item, table),
+                Result::Parsed { rest as after_view } -> take_range(source, stream, after_view, item, table, stack),
                 _ -> view
             }
         },
@@ -57,7 +58,8 @@ machine take_view(
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
     item: @mutable |syntax|::Machine,
-    table: @mutable |trees|::SyntaxTreeTables
+    table: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable |refs|::Stack
 ) -> Result {
     let generation: u32 = item.path.start.generation;
     transition |input|::cursor_code(stream, cursor) == |tokens|::PUNCT_BASE + |punct|::PUNCT_ARROW {
@@ -71,7 +73,7 @@ machine take_view(
                     item.ranking_view = members;
                     transition |input|::cursor_code(stream, rest) == |input|::PUNCT_LEFT_PAREN {
                         false -> Result::Parsed { rest: rest },
-                        true -> expression_list(source, stream, rest, generation, |lists|::ListKind::Tuple, table, @mutable item.ranking_view_arguments)
+                        true -> expression_list(source, stream, rest, generation, |lists|::ListKind::Tuple, table, stack, @mutable item.ranking_view_arguments)
                     }
                 }
             }
@@ -86,9 +88,10 @@ machine expression_list(
     generation: u32,
     kind: |lists|::ListKind,
     table: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable |refs|::Stack,
     result_span: @mutable |spans|::PageHandleSpan
 ) -> Result {
-    transition |lists|::parse_expression_list(source, stream, cursor, generation, kind, table) {
+    transition |lists|::parse_expression_list_with_stack(source, stream, cursor, generation, kind, table, stack) {
         |lists|::Result::Parsed { span, rest } -> {
             $result_span = span;
             Result::Parsed { rest: rest }
@@ -104,7 +107,8 @@ machine take_range(
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
     item: @mutable |syntax|::Machine,
-    table: @mutable |trees|::SyntaxTreeTables
+    table: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable |refs|::Stack
 ) -> Result {
     let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, cursor.pos));
     let generation: u32 = item.path.start.generation;
@@ -113,7 +117,7 @@ machine take_range(
         true -> {
             let first: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
             mutable bounds: |values|::TableRangeExpression;
-            let parsed: Result = parse_bounds(source, stream, first, generation, table, @mutable bounds);
+            let parsed: Result = parse_bounds(source, stream, first, generation, table, stack, @mutable bounds);
             transition parsed {
                 Result::Parsed { rest } -> {
                     let node: |values|::ExpressionNode = |values|::ExpressionNode::Range { expression: bounds };
@@ -137,9 +141,10 @@ public machine parse_bounds(
     first: |input|::ParserCursor,
     generation: u32,
     table: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable |refs|::Stack,
     bounds: @mutable |values|::TableRangeExpression
 ) -> Result {
-    transition |refs|::parse_expression_handle(source, stream, first, generation, |expressions|::Goal::NoStructLiteralOrMembership, table) {
+    transition |refs|::parse_expression_handle_with_stack(source, stream, first, generation, |expressions|::Goal::NoStructLiteralOrMembership, table, stack) {
         |expressions|::ExpressionResult::Incomplete -> Result::Incomplete,
         |expressions|::ExpressionResult::Expected { code, site } -> Result::Expected { code: code, site: site },
         |expressions|::ExpressionResult::Refused { error, site } -> Result::Expression { error: error, site: site },
@@ -150,7 +155,15 @@ public machine parse_bounds(
                 false -> Result::MissingSeparator { site: separator },
                 true -> {
                     let last: |input|::ParserCursor = |input|::cursor_advance(stream, separator);
-                    transition |refs|::parse_expression_handle(source, stream, last, generation, |expressions|::Goal::NoStructLiteralOrMembership, table) {
+                    transition |refs|::parse_expression_handle_with_stack(
+                            source,
+                            stream,
+                            last,
+                            generation,
+                            |expressions|::Goal::NoStructLiteralOrMembership,
+                            table,
+                            stack
+                        ) {
                         |expressions|::ExpressionResult::Incomplete -> Result::Incomplete,
                         |expressions|::ExpressionResult::Expected { code, site } -> Result::Expected { code: code, site: site },
                         |expressions|::ExpressionResult::Refused { error, site } -> Result::Expression { error: error, site: site },

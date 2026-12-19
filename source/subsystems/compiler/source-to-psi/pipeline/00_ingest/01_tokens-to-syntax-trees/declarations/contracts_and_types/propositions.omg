@@ -10,6 +10,7 @@ use {psi_tokens}/token_stream.omg as text;
 use {compiler_foundation}/language-core/bundled_files.omg as bundled;
 use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
 use {syntax_trees_text}/syntax_trees.omg as trees;
+use {stage01_types_and_cast_entries}/references.omg as refs;
 use {syntax_trees_text}/mathematics.omg as math;
 use {syntax_trees_text}/names/machine_declarations.omg as machines;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/errors/expected.omg;
@@ -28,14 +29,23 @@ public machine parse_proposition_definition(
     visible: bool,
     allow_primitives: bool,
     parameters: @mutable |machines|::ParameterPage,
-    tables: @mutable |trees|::SyntaxTreeTables
+    tables: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable |refs|::Stack
 ) -> Result
     crashes? Trap
 {
     transition |input|::take_identifier(stream, cursor, generation) {
         |input|::IdentifierResult::Refused { refusal } -> Result::Refused { error: |expected|::identifier(refusal) },
         |input|::IdentifierResult::Taken { member, rest } -> {
-            transition |generics|::parse_generic_parameters(source, stream, rest, generation, |generics|::Syntax::PropositionDeclaration, tables) {
+            transition |generics|::parse_generic_parameters_with_stack(
+                    source,
+                    stream,
+                    rest,
+                    generation,
+                    |generics|::Syntax::PropositionDeclaration,
+                    tables,
+                    stack
+                ) {
                 |generics|::Result::Incomplete -> Result::Incomplete,
                 |generics|::Result::Refused { error, site } -> Result::Refused { error: |expected|::generic_error(stream, site, error) },
                 |generics|::Result::Parsed { binders, after_header } -> {
@@ -55,7 +65,7 @@ public machine parse_proposition_definition(
                                 |bundled|::BF_CORE_ASSEMBLY_MODEL,
                                 name
                             );
-                            signature(source, stream, after_header, generation, allow_primitives, known.found, item, parameters, tables)
+                            signature(source, stream, after_header, generation, allow_primitives, known.found, item, parameters, tables, stack)
                         }
                     }
                 }
@@ -73,11 +83,12 @@ machine signature(
     known: bool,
     item: |math|::PrimitiveProposition,
     parameters: @mutable |machines|::ParameterPage,
-    tables: @mutable |trees|::SyntaxTreeTables
+    tables: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable |refs|::Stack
 ) -> Result
     crashes? Trap
 {
-    transition |callable|::parse_optional_parameters(source, stream, cursor, generation, false, parameters, tables) {
+    transition |callable|::parse_optional_parameters_with_stack(source, stream, cursor, generation, false, parameters, tables, stack) {
         |callable|::Parameters::Incomplete -> Result::Incomplete,
         |callable|::Parameters::Refused { error, site } -> Result::Refused { error: |expected|::parameter_error(stream, site, error) },
         |callable|::Parameters::Parsed { inputs, rest,.. } -> {

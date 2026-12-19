@@ -4,6 +4,7 @@ use {source_parser_token_input}/token_input.omg as input;
 use {source_parser_expressions}/primary/paths.omg;
 use {stage01_parameters_and_properties}/callable.omg;
 use {stage01_types_and_cast_entries}/arguments/expression_lists.omg as lists;
+use {stage01_types_and_cast_entries}/references.omg as refs;
 use {psi_tokens}/compact.omg as tokens;
 use {psi_tokens}/keywords.omg;
 use {psi_tokens}/token_stream.omg as text;
@@ -24,7 +25,8 @@ public machine parse_measure_definition(
     cursor: |input|::ParserCursor,
     generation: u32,
     parameters: @mutable |machines|::ParameterPage,
-    tables: @mutable |trees|::SyntaxTreeTables
+    tables: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable |refs|::Stack
 ) -> Result
     crashes? Trap
 {
@@ -37,11 +39,11 @@ public machine parse_measure_definition(
             transition |keywords|::lexeme_equals(word, "lexicographic") {
                 true -> {
                     item.lexicographic = true;
-                    body(source, stream, cursor.pos, |input|::cursor_advance(stream, rest), generation, tables, item)
+                    body(source, stream, cursor.pos, |input|::cursor_advance(stream, rest), generation, tables, stack, item)
                 },
                 false -> {
                     let empty: |machines|::Machine = |machines|::Machine { .. };
-                    transition |callable|::parse_signature(source, stream, rest, empty, generation, false, parameters, tables) {
+                    transition |callable|::parse_signature_with_stack(source, stream, rest, empty, generation, false, parameters, tables, stack) {
                         |callable|::Result::Incomplete -> Result::Incomplete,
                         |callable|::Result::Refused { error, site } -> Result::Refused { error: |expected|::parameter_error(stream, site, error) },
                         |callable|::Result::Parsed { declaration, after_signature } -> {
@@ -53,7 +55,7 @@ public machine parse_measure_definition(
                                 false -> {}
                             };
                             item.return_type = declaration.return_type;
-                            body(source, stream, cursor.pos, after_signature, generation, tables, item)
+                            body(source, stream, cursor.pos, after_signature, generation, tables, stack, item)
                         }
                     }
                 }
@@ -69,13 +71,14 @@ machine body(
     cursor: |input|::ParserCursor,
     generation: u32,
     tables: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable |refs|::Stack,
     header: |decl|::MeasureDefinition
 ) -> Result {
     let kind: |lists|::ListKind = match header.lexicographic {
         true -> |lists|::ListKind::Lexicographic,
         false -> |lists|::ListKind::Computed
     };
-    transition |lists|::parse_expression_list(source, stream, cursor, generation, kind, tables) {
+    transition |lists|::parse_expression_list_with_stack(source, stream, cursor, generation, kind, tables, stack) {
         |lists|::Result::Parsed { span, rest } -> {
             transition rest.pos >= start {
                 true -> {

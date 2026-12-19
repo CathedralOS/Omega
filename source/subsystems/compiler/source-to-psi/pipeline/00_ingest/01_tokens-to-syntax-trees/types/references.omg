@@ -1071,13 +1071,29 @@ public machine parse_domain_argument_handles(
         false -> DomainArguments::Parsed { arguments: |spans|::PageHandleSpan { .. }, rest: cursor },
         true -> {
             mutable stack: Stack;
-            initialize(@mutable stack);
+            parse_domain_argument_handles_with_stack(source, stream, cursor, generation, tables, @mutable stack)
+        }
+    }
+}
+
+public machine parse_domain_argument_handles_with_stack(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    tables: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable Stack
+) -> DomainArguments {
+    transition |input|::cursor_code(stream, cursor) == LESS {
+        false -> DomainArguments::Parsed { arguments: |spans|::PageHandleSpan { .. }, rest: cursor },
+        true -> {
+            initialize(stack);
             let call: |args|::Application = |args|::Application { target: |args|::Target::DomainIndices, .. };
             let first: Step = Step::Enter {
                 frame: TypeFrame::Application { call: call },
                 rest: |input|::cursor_advance(stream, cursor)
             };
-            transition run(source, stream, generation, tables, @mutable stack, first, 8 * |tokens|::COMPACT_MAX_TOKENS + 2) {
+            transition run(source, stream, generation, tables, stack, first, 8 * |tokens|::COMPACT_MAX_TOKENS + 2) {
                 Step::DomainIndices { arguments, rest } -> DomainArguments::Parsed { arguments: arguments, rest: rest },
                 Step::Stop { result } ->
                     match result {
@@ -1100,6 +1116,18 @@ public machine parse_static_selection(
     tables: @mutable |trees|::SyntaxTreeTables
 ) -> TypeResult {
     parse(source, stream, cursor, generation, Start::Symbol, tables)
+}
+
+public machine parse_static_selection_with_stack(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    tables: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable Stack
+) -> TypeResult {
+    initialize(stack);
+    parse_with_stack(source, stream, cursor, generation, Start::Symbol, tables, stack)
 }
 
 machine begin_symbol(
@@ -1214,6 +1242,19 @@ public machine parse_type_reference_handle(
     parse(source, stream, cursor, generation, Start::Type { position: position }, tables)
 }
 
+public machine parse_type_reference_handle_with_stack(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    position: TypePosition,
+    tables: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable Stack
+) -> TypeResult {
+    initialize(stack);
+    parse_with_stack(source, stream, cursor, generation, Start::Type { position: position }, tables, stack)
+}
+
 public machine parse_expression_handle(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
@@ -1223,6 +1264,20 @@ public machine parse_expression_handle(
     tables: @mutable |trees|::SyntaxTreeTables
 ) -> |expressions|::ExpressionResult {
     let result: TypeResult = parse(source, stream, cursor, generation, Start::Expression { goal: goal }, tables);
+    expression_result(result)
+}
+
+public machine parse_expression_handle_with_stack(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    goal: |expressions|::Goal,
+    tables: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable Stack
+) -> |expressions|::ExpressionResult {
+    initialize(stack);
+    let result: TypeResult = parse_with_stack(source, stream, cursor, generation, Start::Expression { goal: goal }, tables, stack);
     expression_result(result)
 }
 
@@ -1307,7 +1362,19 @@ public machine parse_proof_membership(
     tables: @mutable |trees|::SyntaxTreeTables
 ) -> ProofMember {
     mutable stack: Stack;
-    initialize(@mutable stack);
+    parse_proof_membership_with_stack(source, stream, separator, subject, alternatives, tables, @mutable stack)
+}
+
+public machine parse_proof_membership_with_stack(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    separator: |input|::ParserCursor,
+    subject: |spans|::PageHandle,
+    alternatives: bool,
+    tables: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable Stack
+) -> ProofMember {
+    initialize(stack);
     stack.expressions.goal = |expressions|::Goal::ProofFact { logical: false };
     let form: |membership|::Form = match alternatives {
         true -> |membership|::Form::Alternatives,
@@ -1315,7 +1382,7 @@ public machine parse_proof_membership(
     };
     let action: |membership|::Action = |membership|::begin(stream, separator, subject, 0, 0, form);
     let first: Step = Step::Expression { next: |expressions|::Step::Membership { action: action } };
-    transition run(source, stream, subject.generation, tables, @mutable stack, first, 8 * |tokens|::COMPACT_MAX_TOKENS + 2) {
+    transition run(source, stream, subject.generation, tables, stack, first, 8 * |tokens|::COMPACT_MAX_TOKENS + 2) {
         Step::Conjunct { test, rest } -> ProofMember::Conjunct { test: test, rest: rest },
         Step::Stop { result } -> ProofMember::Expression { result: expression_result(result) },
         _ -> ProofMember::Expression { result: |expressions|::ExpressionResult::Incomplete }

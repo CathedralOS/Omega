@@ -14,6 +14,8 @@ use {syntax_trees_text}/names/identifiers.omg as ids;
 use {syntax_trees_text}/names/machine_declarations.omg as syntax;
 use {syntax_trees_text}/storage/relocation.omg as spans;
 use {syntax_trees_text}/syntax_trees.omg as trees;
+use {stage01_types_and_cast_entries}/references.omg as refs;
+use {stage01_statements_and_transitions}/sequence.omg as body;
 use clauses/clauses.omg;
 use clauses/conformance.omg;
 use clauses/effects.omg;
@@ -230,7 +232,8 @@ public machine machines_math_parse_clauses(
 ) -> |clauses|::Result
     crashes? Trap
 {
-    |clauses|::parse_machine_clauses(source, stream, cursor, declaration, owner, page, table)
+    mutable stack: |refs|::Stack;
+    |clauses|::parse_machine_clauses(source, stream, cursor, declaration, owner, page, table, @mutable stack)
 }
 
 public machine machines_math_parse_satisfies_traits(
@@ -240,7 +243,8 @@ public machine machines_math_parse_satisfies_traits(
     generation: u32,
     table: @mutable |trees|::SyntaxTreeTables
 ) -> |conformance|::Result {
-    |conformance|::parse_satisfies_traits(source, stream, cursor, generation, table)
+    mutable stack: |refs|::Stack;
+    |conformance|::parse_satisfies_traits(source, stream, cursor, generation, table, @mutable stack)
 }
 
 public machine machines_math_publish_effects(
@@ -284,7 +288,25 @@ public machine machines_math_parse_machine_prefix(
 ) -> |machines|::MachineResult
     crashes? Trap
 {
-    |machines|::parse_machine_prefix(source, page, parameters, table, stream, cursor, is_public, boundary, assembly_body, trait_name, generation, members, used)
+    mutable stack: |refs|::Stack;
+    mutable seq_stack: |body|::SequenceStack;
+    |machines|::parse_machine_prefix(
+        source,
+        page,
+        parameters,
+        table,
+        @mutable stack,
+        @mutable seq_stack,
+        stream,
+        cursor,
+        is_public,
+        boundary,
+        assembly_body,
+        trait_name,
+        generation,
+        members,
+        used
+    )
 }
 
 public machine machines_math_parse_ranked_subjects(
@@ -294,7 +316,8 @@ public machine machines_math_parse_ranked_subjects(
     item: @mutable |syntax|::Machine,
     table: @mutable |trees|::SyntaxTreeTables
 ) -> |ranking|::Result {
-    |ranking|::parse_ranked_subjects(source, stream, cursor, item, table)
+    mutable stack: |refs|::Stack;
+    |ranking|::parse_ranked_subjects(source, stream, cursor, item, table, @mutable stack)
 }
 
 public machine machines_math_parse_bounds(
@@ -305,5 +328,6 @@ public machine machines_math_parse_bounds(
     table: @mutable |trees|::SyntaxTreeTables,
     bounds: @mutable |values|::TableRangeExpression
 ) -> |ranking|::Result {
-    |ranking|::parse_bounds(source, stream, first, generation, table, bounds)
+    mutable stack: |refs|::Stack;
+    |ranking|::parse_bounds(source, stream, first, generation, table, @mutable stack, bounds)
 }

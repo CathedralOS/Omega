@@ -75,9 +75,43 @@ public machine parse_generic_parameters(
                 after_header: cursor
             },
         true -> {
+            mutable stack: |refs|::Stack;
+            parse_generic_parameters_with_stack(source, stream, cursor, generation, syntax, tables, @mutable stack)
+        }
+    }
+}
+
+public machine parse_generic_parameters_with_stack(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    syntax: Syntax,
+    tables: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable |refs|::Stack
+) -> Result
+    crashes? Trap
+{
+    transition |input|::cursor_code(stream, cursor) == LESS {
+        false -> Result::Parsed {
+                binders: |decl|::GenericParameters { .. },
+                after_header: cursor
+            },
+        true -> {
             let lifetimes: u32 = tables.generics.lifetime_count;
             let types: u32 = tables.generics.type_count;
-            parse_list(source, stream, |input|::cursor_advance(stream, cursor), generation, syntax, lifetimes, types, tables, |tokens|::COMPACT_MAX_TOKENS)
+            parse_list(
+                source,
+                stream,
+                |input|::cursor_advance(stream, cursor),
+                generation,
+                syntax,
+                lifetimes,
+                types,
+                tables,
+                stack,
+                |tokens|::COMPACT_MAX_TOKENS
+            )
         }
     }
 }
@@ -97,6 +131,7 @@ machine parse_list(
     lifetimes: u32,
     types: u32,
     tables: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable |refs|::Stack,
     remaining: u64
 ) -> Result
     terminates by remaining
@@ -105,14 +140,14 @@ machine parse_list(
     transition remaining == 0 {
         true -> Result::Incomplete,
         false -> {
-            transition parse_binder(source, stream, cursor, generation, syntax, lifetimes, types, tables) {
+            transition parse_binder(source, stream, cursor, generation, syntax, lifetimes, types, tables, stack) {
                 Binder::Incomplete -> Result::Incomplete,
                 Binder::Refused { error, site } -> Result::Refused { error: error, site: site },
                 Binder::Taken { rest } -> {
                     let code: u8 = |input|::cursor_code(stream, rest);
                     let next: |input|::ParserCursor = |input|::cursor_advance(stream, rest);
                     transition {
-                        code == |input|::PUNCT_COMMA -> parse_list(source, stream, next, generation, syntax, lifetimes, types, tables, remaining - 1),
+                        code == |input|::PUNCT_COMMA -> parse_list(source, stream, next, generation, syntax, lifetimes, types, tables, stack, remaining - 1),
                         code == GREATER ->
                             Result::Parsed {
                                 binders: |decl|::GenericParameters {
@@ -208,7 +243,8 @@ machine parse_binder(
     syntax: Syntax,
     lifetimes: u32,
     types: u32,
-    tables: @mutable |trees|::SyntaxTreeTables
+    tables: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable |refs|::Stack
 ) -> Binder
     crashes? Trap
 {
@@ -237,7 +273,7 @@ machine parse_binder(
                         code == MACHINE && !(syntax in Syntax::PropositionDeclaration) ->
                             refuse(cursor, Issue::RetiredMachine { name: name, in_trait: syntax in Syntax::TraitRequirements }),
                         is_const && !colon -> Binder::Refused { error: expected(COLON), site: rest },
-                        is_const -> annotated(source, stream, after, generation, member, true, repeated, tables),
+                        is_const -> annotated(source, stream, after, generation, member, true, repeated, tables, stack),
                         repeated -> refuse(rest, Issue::Duplicate { name: name }),
                         code == MACHINE -> append(source, stream, rest, member, |decl|::TypeParameterKind::Machine, @mutable tables.generics),
                         code == TICK -> {
@@ -267,8 +303,8 @@ machine parse_binder(
                             refuse(rest, Issue::PropertyBound { name: name, bound: bound })
                         },
                         // Trait colon binders use mathematical arrow domains, never a value type.
-                        syntax in Syntax::TraitRequirements -> relation(source, stream, after, generation, member, tables),
-                        _ -> annotated(source, stream, after, generation, member, false, false, tables)
+                        syntax in Syntax::TraitRequirements -> relation(source, stream, after, generation, member, tables, stack),
+                        _ -> annotated(source, stream, after, generation, member, false, false, tables, stack)
                     }
                 }
             }
@@ -282,11 +318,12 @@ machine relation(
     cursor: |input|::ParserCursor,
     generation: u32,
     name: |ids|::Identifier,
-    tables: @mutable |trees|::SyntaxTreeTables
+    tables: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable |refs|::Stack
 ) -> Binder
     crashes? Trap
 {
-    transition |annotations|::annotation(source, stream, cursor, generation, tables) {
+    transition |annotations|::annotation_with_stack(source, stream, cursor, generation, tables, stack) {
         |annotations|::Read::Incomplete -> Binder::Incomplete,
         |annotations|::Read::Refused { error, site } -> Binder::Refused { error: Error::Annotation { issue: error }, site: site },
         |annotations|::Read::Parsed { handle, rest } -> {
@@ -310,7 +347,8 @@ machine annotated(
     name: |ids|::Identifier,
     is_const: bool,
     repeated: bool,
-    tables: @mutable |trees|::SyntaxTreeTables
+    tables: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable |refs|::Stack
 ) -> Binder
     crashes? Trap
 {
@@ -329,7 +367,7 @@ machine annotated(
             }
         },
         false -> {
-            transition |refs|::parse_type_reference_handle(source, stream, cursor, generation, |refs|::TypePosition::Ordinary, tables) {
+            transition |refs|::parse_type_reference_handle_with_stack(source, stream, cursor, generation, |refs|::TypePosition::Ordinary, tables, stack) {
                 |refs|::TypeResult::Incomplete -> Binder::Incomplete,
                 |refs|::TypeResult::Refused { error, site } -> Binder::Refused { error: Error::Type { issue: error }, site: site },
                 |refs|::TypeResult::Parsed { handle, rest } -> {

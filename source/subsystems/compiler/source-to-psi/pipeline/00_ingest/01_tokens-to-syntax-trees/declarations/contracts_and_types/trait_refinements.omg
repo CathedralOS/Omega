@@ -9,6 +9,7 @@ use {syntax_trees_text}/names/machine_declarations.omg as syntax;
 use {syntax_trees_text}/names/identifiers.omg as ids;
 use {syntax_trees_text}/storage/relocation.omg as spans;
 use {syntax_trees_text}/syntax_trees.omg as trees;
+use {stage01_types_and_cast_entries}/references.omg as refs;
 use {syntax_trees_text}/types/types.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/errors/expected.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/bindings/import_qualifiers.omg as qualifiers;
@@ -24,6 +25,7 @@ public machine parse(
     used: u32,
     page: @mutable |syntax|::ClausePage,
     tables: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable |refs|::Stack,
     pending: @mutable |qualifiers|::Pending
 ) -> |items|::Result
     crashes? Trap
@@ -56,7 +58,7 @@ public machine parse(
                         },
                         false -> {}
                     };
-                    transition |clauses|::parse_machine_clauses(source, stream, rest, item, |clauses|::Owner::Refinement, page, tables) {
+                    transition |clauses|::parse_machine_clauses(source, stream, rest, item, |clauses|::Owner::Refinement, page, tables, stack) {
                         |clauses|::Result::Expected { site, code as required } -> |items|::Result::Refused { error: |expected|::token(stream, site, required) },
                         |clauses|::Result::Type { error, site } -> |items|::Result::Refused { error: |expected|::type_error(stream, site, error) },
                         |clauses|::Result::Expression { error, site } -> |items|::Result::Refused { error: |expected|::expression_error(stream, site, error) },

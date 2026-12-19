@@ -61,11 +61,12 @@ public machine parse_data_definition(
     signatures: @mutable |declarations|::MachinePage,
     arguments: @mutable |declarations|::ParameterPage,
     clauses: @mutable |declarations|::ClausePage,
-    storage: @mutable |trees|::SyntaxTreeTables
+    storage: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable |refs|::Stack
 ) -> DataResult
     crashes? Trap
 {
-    transition parse_header(source, stream, cursor, generation, is_public, boundary, storage) {
+    transition parse_header(source, stream, cursor, generation, is_public, boundary, storage, stack) {
         Header::Incomplete -> DataResult::Incomplete,
         Header::Refused { error } -> DataResult::Refused { error: error },
         Header::Parsed { owner, rest } -> {
@@ -92,12 +93,13 @@ public machine parse_data_definition(
                         signatures,
                         arguments,
                         clauses,
-                        storage
+                        storage,
+                        stack
                     );
-                    finish_carrier(source, stream, owner, target, storage)
+                    finish_carrier(source, stream, owner, target, storage, stack)
                 },
                 code == |input|::PUNCT_LEFT_BRACE || |facts|::starts_requirement(source, stream, rest) ->
-                    parse_default_domain(source, stream, rest, generation, owner, clauses.fact_count, clauses, storage, |tokens|::COMPACT_MAX_TOKENS),
+                    parse_default_domain(source, stream, rest, generation, owner, clauses.fact_count, clauses, storage, stack, |tokens|::COMPACT_MAX_TOKENS),
                 _ -> DataResult::Refused {
                         error: |expected|::token(stream, rest, |input|::PUNCT_LEFT_BRACE)
                     }
@@ -119,7 +121,8 @@ machine parse_header(
     generation: u32,
     is_public: bool,
     boundary: bool,
-    storage: @mutable |trees|::SyntaxTreeTables
+    storage: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable |refs|::Stack
 ) -> Header
     crashes? Trap
 {
@@ -132,11 +135,19 @@ machine parse_header(
                         error: |expected|::data_error(stream, rest, |expected|::DataError::ReservedSlice)
                     },
                 false -> {
-                    transition |generics|::parse_generic_parameters(source, stream, rest, generation, |generics|::Syntax::DataDeclaration, storage) {
+                    transition |generics|::parse_generic_parameters_with_stack(
+                            source,
+                            stream,
+                            rest,
+                            generation,
+                            |generics|::Syntax::DataDeclaration,
+                            storage,
+                            stack
+                        ) {
                         |generics|::Result::Incomplete -> Header::Incomplete,
                         |generics|::Result::Refused { error, site } -> Header::Refused { error: |expected|::generic_error(stream, site, error) },
                         |generics|::Result::Parsed { binders, after_header } ->
-                            parse_properties(source, stream, after_header, generation, member, binders, is_public, boundary, storage)
+                            parse_properties(source, stream, after_header, generation, member, binders, is_public, boundary, storage, stack)
                     }
                 }
             }
@@ -153,7 +164,8 @@ machine parse_properties(
     parameters: |decl|::GenericParameters,
     is_public: bool,
     boundary: bool,
-    storage: @mutable |trees|::SyntaxTreeTables
+    storage: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable |refs|::Stack
 ) -> Header
     crashes? Trap
 {
@@ -182,7 +194,7 @@ machine parse_properties(
                     transition boundary {
                         true -> Header::Parsed { owner: owner, rest: rest },
                         false -> {
-                            transition |domains|::parse_cleanup_selection(source, stream, rest, generation, storage) {
+                            transition |domains|::parse_cleanup_selection(source, stream, rest, generation, storage, stack) {
                                 |domains|::Selection::Incomplete -> Header::Incomplete,
                                 |domains|::Selection::Refused { error } -> Header::Refused { error: error },
                                 |domains|::Selection::Parsed { handle, rest as tail } -> {
@@ -210,6 +222,7 @@ machine parse_default_domain(
     first: u32,
     clauses: @mutable |declarations|::ClausePage,
     storage: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable |refs|::Stack,
     remaining: u64
 ) -> DataResult
     terminates by remaining
@@ -233,6 +246,7 @@ machine parse_default_domain(
                 },
                 clauses,
                 storage,
+                stack,
                 |tokens|::COMPACT_MAX_TOKENS
             )
         },
@@ -241,9 +255,10 @@ machine parse_default_domain(
             },
         remaining == 0 -> DataResult::Incomplete,
         _ -> {
-            let result: |facts|::Result = |facts|::parse_default_domain_facts(source, stream, start, generation, clauses, storage);
+            let result: |facts|::Result = |facts|::parse_default_domain_facts(source, stream, start, generation, clauses, storage, stack);
             transition |expected|::fact_result(stream, start, result) {
-                |expected|::FactResult::Parsed { rest } -> parse_default_domain(source, stream, rest, generation, owner, first, clauses, storage, remaining - 1),
+                |expected|::FactResult::Parsed { rest } ->
+                    parse_default_domain(source, stream, rest, generation, owner, first, clauses, storage, stack, remaining - 1),
                 |expected|::FactResult::Refused { error } -> DataResult::Refused { error: error },
                 |expected|::FactResult::Incomplete -> DataResult::Incomplete
             }
@@ -277,7 +292,8 @@ machine finish_carrier(
     stream: @|tokens|::CompactTokenStream,
     owner: |decl|::DataDefinition,
     target: |aliases|::Result,
-    storage: @mutable |trees|::SyntaxTreeTables
+    storage: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable |refs|::Stack
 ) -> DataResult
     crashes? Trap
 {
@@ -311,7 +327,7 @@ machine finish_carrier(
                 multiplicity == |semantics|::MULTIPLICITY_LINEAR -> refused(stream, rest, |expected|::DataError::LinearQuotient),
                 code == |tokens|::PUNCT_BASE + |punct|::PUNCT_PERCENT -> {
                     let start: |input|::ParserCursor = |input|::cursor_advance(stream, rest);
-                    transition |quotients|::parse(source, stream, start, handle, storage) {
+                    transition |quotients|::parse(source, stream, start, handle, storage, stack) {
                         |quotients|::Result::Incomplete -> DataResult::Incomplete,
                         |quotients|::Result::Refused { error } -> DataResult::Refused { error: error },
                         |quotients|::Result::Parsed { quotient, rest as next } -> {
@@ -437,6 +453,7 @@ machine parse_data_members(
     scope: |members|::Scope,
     clauses: @mutable |declarations|::ClausePage,
     storage: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable |refs|::Stack,
     remaining: u64
 ) -> DataResult
     terminates by remaining
@@ -476,14 +493,26 @@ machine parse_data_members(
                                 error: |expected|::token(stream, rest, |input|::PUNCT_SEMICOLON)
                             },
                         !retire(@mutable storage.retired_members, identity.value) -> DataResult::Incomplete,
-                        _ -> parse_data_members(source, stream, |input|::cursor_advance(stream, rest), generation, owner, next, clauses, storage, remaining - 1)
+                        _ ->
+                            parse_data_members(
+                                source,
+                                stream,
+                                |input|::cursor_advance(stream, rest),
+                                generation,
+                                owner,
+                                next,
+                                clauses,
+                                storage,
+                                stack,
+                                remaining - 1
+                            )
                     }
                 },
                 Head::Named { identity, name, rest } -> {
                     transition slot < storage.data_members.length {
                         false -> DataResult::Incomplete,
                         true -> {
-                            transition parse_member(source, stream, rest, generation, name, identity, clauses, storage) {
+                            transition parse_member(source, stream, rest, generation, name, identity, clauses, storage, stack) {
                                 MemberResult::Incomplete -> DataResult::Incomplete,
                                 MemberResult::Refused { error } -> DataResult::Refused { error: error },
                                 MemberResult::Parsed { entry, rest as tail } -> {
@@ -496,7 +525,7 @@ machine parse_data_members(
                                         true -> |input|::cursor_advance(stream, tail),
                                         false -> tail
                                     };
-                                    parse_data_members(source, stream, after, generation, owner, next, clauses, storage, remaining - 1)
+                                    parse_data_members(source, stream, after, generation, owner, next, clauses, storage, stack, remaining - 1)
                                 }
                             }
                         }
@@ -515,7 +544,8 @@ machine parse_member(
     member: |ids|::Identifier,
     identity: |numbers|::OptU64,
     clauses: @mutable |declarations|::ClausePage,
-    table: @mutable |trees|::SyntaxTreeTables
+    table: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable |refs|::Stack
 ) -> MemberResult
     crashes? Trap
 {
@@ -537,7 +567,7 @@ machine parse_member(
     };
     let action: u64 = |members|::classify_data_member_introducer(head, following, false);
     transition {
-        action == |members|::MEMBER_ACTION_CASE_MEMBER -> parse_case(source, stream, rest, generation, identity, table),
+        action == |members|::MEMBER_ACTION_CASE_MEMBER -> parse_case(source, stream, rest, generation, identity, table, stack),
         action == |members|::MEMBER_ACTION_REFUSE_CASE_HASH_ORDER ->
             MemberResult::Refused {
                 error: |expected|::data_error(stream, rest, |expected|::DataError::CaseHash)
@@ -547,7 +577,7 @@ machine parse_member(
                 error: |expected|::data_error(stream, rest, |expected|::DataError::CaseBlock)
             },
         _ -> {
-            transition parse_field(source, stream, rest, generation, member, identity, false, clauses, table) {
+            transition parse_field(source, stream, rest, generation, member, identity, false, clauses, table, stack) {
                 FieldResult::Incomplete -> MemberResult::Incomplete,
                 FieldResult::Refused { error } -> MemberResult::Refused { error: error },
                 FieldResult::Parsed { field, rest as next } -> {
@@ -575,7 +605,8 @@ machine parse_case(
     cursor: |input|::ParserCursor,
     generation: u32,
     identity: |numbers|::OptU64,
-    table: @mutable |trees|::SyntaxTreeTables
+    table: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable |refs|::Stack
 ) -> MemberResult
     crashes? Trap
 {
@@ -601,6 +632,7 @@ machine parse_case(
                         identity,
                         scope,
                         table,
+                        stack,
                         |tokens|::COMPACT_MAX_TOKENS
                     )
             }
@@ -619,6 +651,7 @@ machine payload_fields(
     identity: |numbers|::OptU64,
     scope: |members|::Scope,
     table: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable |refs|::Stack,
     remaining: u64
 ) -> MemberResult
     terminates by remaining
@@ -663,11 +696,11 @@ machine payload_fields(
                                 error: |expected|::token(stream, rest, |input|::PUNCT_RIGHT_PAREN)
                             },
                         !retire(@mutable table.retired_payload_fields, number.value) -> MemberResult::Incomplete,
-                        _ -> payload_fields(source, stream, after_separator(stream, rest), generation, name, identity, scope, table, remaining - 1)
+                        _ -> payload_fields(source, stream, after_separator(stream, rest), generation, name, identity, scope, table, stack, remaining - 1)
                     }
                 },
                 Head::Named { name as member, identity as number, rest } -> {
-                    transition parse_simple_field(source, stream, rest, generation, member, number, true, table) {
+                    transition parse_simple_field(source, stream, rest, generation, member, number, true, table, stack) {
                         FieldResult::Incomplete -> MemberResult::Incomplete,
                         FieldResult::Refused { error } -> MemberResult::Refused { error: error },
                         FieldResult::Parsed { field, rest as next } -> {
@@ -682,7 +715,18 @@ machine payload_fields(
                                     let updated: |members|::Scope = |members|::record(table, scope, number, false, scope.retired);
                                     table.payload_fields[slot] = field;
                                     table.payload_field_count = slot + 1;
-                                    payload_fields(source, stream, after_separator(stream, next), generation, name, identity, updated, table, remaining - 1)
+                                    payload_fields(
+                                        source,
+                                        stream,
+                                        after_separator(stream, next),
+                                        generation,
+                                        name,
+                                        identity,
+                                        updated,
+                                        table,
+                                        stack,
+                                        remaining - 1
+                                    )
                                 }
                             }
                         }
@@ -763,7 +807,8 @@ machine parse_field(
     identity: |numbers|::OptU64,
     payload: bool,
     clauses: @mutable |declarations|::ClausePage,
-    table: @mutable |trees|::SyntaxTreeTables
+    table: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable |refs|::Stack
 ) -> FieldResult
     crashes? Trap
 {
@@ -786,11 +831,11 @@ machine parse_field(
                 |input|::cursor_code(stream, start) == DATA -> {
                     transition payload {
                         true -> FieldResult::Incomplete,
-                        false -> parse_inline_data_field(source, stream, start, generation, name, identity, erased, clauses, table)
+                        false -> parse_inline_data_field(source, stream, start, generation, name, identity, erased, clauses, table, stack)
                     }
                 },
                 _ -> {
-                    transition |refs|::parse_type_reference_handle(source, stream, start, generation, |refs|::TypePosition::Ordinary, table) {
+                    transition |refs|::parse_type_reference_handle_with_stack(source, stream, start, generation, |refs|::TypePosition::Ordinary, table, stack) {
                         |refs|::TypeResult::Incomplete -> FieldResult::Incomplete,
                         |refs|::TypeResult::Refused { error, site } -> FieldResult::Refused { error: |expected|::type_error(stream, site, error) },
                         |refs|::TypeResult::Parsed { handle, rest as tail } ->
@@ -820,17 +865,27 @@ machine parse_inline_data_field(
     identity: |numbers|::OptU64,
     erased: bool,
     clauses: @mutable |declarations|::ClausePage,
-    table: @mutable |trees|::SyntaxTreeTables
+    table: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable |refs|::Stack
 ) -> FieldResult
     crashes? Trap
 {
     let name_cursor: |input|::ParserCursor = |input|::cursor_advance(stream, data_cursor);
-    transition parse_header(source, stream, name_cursor, generation, false, false, table) {
+    transition parse_header(source, stream, name_cursor, generation, false, false, table, stack) {
         Header::Incomplete -> FieldResult::Incomplete,
         Header::Refused { error } -> FieldResult::Refused { error: error },
         Header::Parsed { owner, rest } -> {
             let saved_facts: u32 = clauses.fact_count;
-            let body_cursor: InlineDomainResult = parse_inline_default_domain(source, stream, rest, generation, clauses, table, |tokens|::COMPACT_MAX_TOKENS);
+            let body_cursor: InlineDomainResult = parse_inline_default_domain(
+                source,
+                stream,
+                rest,
+                generation,
+                clauses,
+                table,
+                stack,
+                |tokens|::COMPACT_MAX_TOKENS
+            );
             clauses.fact_count = saved_facts;
             transition body_cursor {
                 InlineDomainResult::Incomplete -> FieldResult::Incomplete,
@@ -847,6 +902,7 @@ machine parse_inline_data_field(
                         owner,
                         scope,
                         table,
+                        stack,
                         |tokens|::COMPACT_MAX_TOKENS
                     );
                     let new_members: u64 = table.data_member_count;
@@ -898,13 +954,14 @@ machine parse_inline_data_field(
                                         source_owner: name_cursor.source_owner,
                                         ..
                                     };
-                                    transition |refs|::parse_type_reference_handle(
+                                    transition |refs|::parse_type_reference_handle_with_stack(
                                             source,
                                             stream,
                                             single_name_cursor,
                                             generation,
                                             |refs|::TypePosition::Ordinary,
-                                            table
+                                            table,
+                                            stack
                                         ) {
                                         |refs|::TypeResult::Incomplete -> FieldResult::Incomplete,
                                         |refs|::TypeResult::Refused { error, site } ->
@@ -967,6 +1024,7 @@ machine parse_inline_default_domain(
     generation: u32,
     clauses: @mutable |declarations|::ClausePage,
     storage: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable |refs|::Stack,
     remaining: u64
 ) -> InlineDomainResult
     terminates by remaining
@@ -981,9 +1039,9 @@ machine parse_inline_default_domain(
             },
         remaining == 0 -> InlineDomainResult::Incomplete,
         _ -> {
-            let result: |facts|::Result = |facts|::parse_default_domain_facts(source, stream, start, generation, clauses, storage);
+            let result: |facts|::Result = |facts|::parse_default_domain_facts(source, stream, start, generation, clauses, storage, stack);
             transition |expected|::fact_result(stream, start, result) {
-                |expected|::FactResult::Parsed { rest } -> parse_inline_default_domain(source, stream, rest, generation, clauses, storage, remaining - 1),
+                |expected|::FactResult::Parsed { rest } -> parse_inline_default_domain(source, stream, rest, generation, clauses, storage, stack, remaining - 1),
                 |expected|::FactResult::Refused { error } -> InlineDomainResult::Refused { error: error },
                 |expected|::FactResult::Incomplete -> InlineDomainResult::Incomplete
             }
@@ -999,6 +1057,7 @@ machine parse_inline_data_members(
     owner: |decl|::DataDefinition,
     scope: |members|::Scope,
     storage: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable |refs|::Stack,
     remaining: u64
 ) -> DataResult
     terminates by remaining
@@ -1038,14 +1097,25 @@ machine parse_inline_data_members(
                                 error: |expected|::token(stream, rest, |input|::PUNCT_SEMICOLON)
                             },
                         !retire(@mutable storage.retired_members, identity.value) -> DataResult::Incomplete,
-                        _ -> parse_inline_data_members(source, stream, |input|::cursor_advance(stream, rest), generation, owner, next, storage, remaining - 1)
+                        _ ->
+                            parse_inline_data_members(
+                                source,
+                                stream,
+                                |input|::cursor_advance(stream, rest),
+                                generation,
+                                owner,
+                                next,
+                                storage,
+                                stack,
+                                remaining - 1
+                            )
                     }
                 },
                 Head::Named { identity, name, rest } -> {
                     transition slot < storage.data_members.length {
                         false -> DataResult::Incomplete,
                         true -> {
-                            transition parse_inline_member(source, stream, rest, generation, name, identity, storage) {
+                            transition parse_inline_member(source, stream, rest, generation, name, identity, storage, stack) {
                                 MemberResult::Incomplete -> DataResult::Incomplete,
                                 MemberResult::Refused { error } -> DataResult::Refused { error: error },
                                 MemberResult::Parsed { entry, rest as tail } -> {
@@ -1058,7 +1128,7 @@ machine parse_inline_data_members(
                                         true -> |input|::cursor_advance(stream, tail),
                                         false -> tail
                                     };
-                                    parse_inline_data_members(source, stream, after, generation, owner, next, storage, remaining - 1)
+                                    parse_inline_data_members(source, stream, after, generation, owner, next, storage, stack, remaining - 1)
                                 }
                             }
                         }
@@ -1076,7 +1146,8 @@ machine parse_inline_member(
     generation: u32,
     member: |ids|::Identifier,
     identity: |numbers|::OptU64,
-    table: @mutable |trees|::SyntaxTreeTables
+    table: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable |refs|::Stack
 ) -> MemberResult
     crashes? Trap
 {
@@ -1098,7 +1169,7 @@ machine parse_inline_member(
     };
     let action: u64 = |members|::classify_data_member_introducer(head, following, false);
     transition {
-        action == |members|::MEMBER_ACTION_CASE_MEMBER -> parse_case(source, stream, rest, generation, identity, table),
+        action == |members|::MEMBER_ACTION_CASE_MEMBER -> parse_case(source, stream, rest, generation, identity, table, stack),
         action == |members|::MEMBER_ACTION_REFUSE_CASE_HASH_ORDER ->
             MemberResult::Refused {
                 error: |expected|::data_error(stream, rest, |expected|::DataError::CaseHash)
@@ -1108,7 +1179,7 @@ machine parse_inline_member(
                 error: |expected|::data_error(stream, rest, |expected|::DataError::CaseBlock)
             },
         _ -> {
-            transition parse_simple_field(source, stream, rest, generation, member, identity, false, table) {
+            transition parse_simple_field(source, stream, rest, generation, member, identity, false, table, stack) {
                 FieldResult::Incomplete -> MemberResult::Incomplete,
                 FieldResult::Refused { error } -> MemberResult::Refused { error: error },
                 FieldResult::Parsed { field, rest as next } -> {
@@ -1138,7 +1209,8 @@ machine parse_simple_field(
     name: |ids|::Identifier,
     identity: |numbers|::OptU64,
     payload: bool,
-    table: @mutable |trees|::SyntaxTreeTables
+    table: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable |refs|::Stack
 ) -> FieldResult {
     transition |callable|::parse_relevance(source, stream, cursor) {
         |callable|::Relevance::Refused { error, site } ->
@@ -1158,7 +1230,7 @@ machine parse_simple_field(
                     },
                 |input|::cursor_code(stream, start) == DATA -> FieldResult::Incomplete,
                 _ -> {
-                    transition |refs|::parse_type_reference_handle(source, stream, start, generation, |refs|::TypePosition::Ordinary, table) {
+                    transition |refs|::parse_type_reference_handle_with_stack(source, stream, start, generation, |refs|::TypePosition::Ordinary, table, stack) {
                         |refs|::TypeResult::Incomplete -> FieldResult::Incomplete,
                         |refs|::TypeResult::Refused { error, site } -> FieldResult::Refused { error: |expected|::type_error(stream, site, error) },
                         |refs|::TypeResult::Parsed { handle, rest as tail } ->

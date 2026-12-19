@@ -114,7 +114,8 @@ public machine parse_machine_clauses(
     declaration: |syntax|::Machine,
     owner: Owner,
     page: @mutable |syntax|::ClausePage,
-    table: @mutable |trees|::SyntaxTreeTables
+    table: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable |refs|::Stack
 ) -> Result
     crashes? Trap
 {
@@ -132,11 +133,11 @@ public machine parse_machine_clauses(
     let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, cursor.pos));
     transition {
         (owner in Owner::Refinement) || !|keywords|::lexeme_equals(word, "satisfies") ->
-            scan(source, stream, cursor, item, page, table, context, context.first, @mutable pending),
+            scan(source, stream, cursor, item, page, table, stack, context, context.first, @mutable pending),
         (owner in Owner::Signature) -> invalid(stream, cursor, Issue::LateRequirement { method: true }),
         _ -> {
             let generation: u32 = item.path.start.generation;
-            transition |conformance|::parse_satisfies_traits(source, stream, cursor, generation, table) {
+            transition |conformance|::parse_satisfies_traits(source, stream, cursor, generation, table, stack) {
                 |conformance|::Result::Incomplete -> Result::Incomplete,
                 |conformance|::Result::Identifier { refusal } -> Result::Identifier { refusal: refusal },
                 |conformance|::Result::Type { error, site } -> Result::Type { error: error, site: site },
@@ -152,7 +153,7 @@ public machine parse_machine_clauses(
                             page.realizations[slot as u64] = binding;
                             page.realization_count = slot + 1u32;
                             item.satisfies_clause = |spans|::PageHandle { arena_index: slot + 1u32, generation: generation };
-                            scan(source, stream, rest, item, page, table, context, context.first, @mutable pending)
+                            scan(source, stream, rest, item, page, table, stack, context, context.first, @mutable pending)
                         }
                     }
                 }
@@ -179,6 +180,7 @@ machine scan(
     declaration: |syntax|::Machine,
     page: @mutable |syntax|::ClausePage,
     table: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable |refs|::Stack,
     context: ClauseContext,
     index: u32,
     pending: @mutable |services|::Pending
@@ -230,7 +232,7 @@ machine scan(
         (index as u64) >= page.items.length || index == 4294967295u32 -> Result::Incomplete,
         _ -> {
             mutable item: |syntax|::Machine = declaration;
-            let step: Step = take_clause(source, stream, cursor, @mutable item, table, pending, index == first, context);
+            let step: Step = take_clause(source, stream, cursor, @mutable item, table, stack, pending, index == first, context);
             transition step {
                 Step::Incomplete -> Result::Incomplete,
                 Step::Type { error, site } -> Result::Type { error: error, site: site },
@@ -251,7 +253,7 @@ machine scan(
                                 true -> |input|::take_optional_label(stream, rest, generation),
                                 false -> |input|::OptionalLabel { binding: |ids|::ident_missing(), rest: rest }
                             };
-                            transition |facts|::parse_machine_facts(source, stream, label, kind, generation, refinement, assembly, page, table) {
+                            transition |facts|::parse_machine_facts(source, stream, label, kind, generation, refinement, assembly, page, table, stack) {
                                 |facts|::Result::Incomplete -> Result::Incomplete,
                                 |facts|::Result::Expected { site, code as required } -> Result::Expected { site: site, code: required },
                                 |facts|::Result::ExpectedSeparator { site } ->
@@ -321,7 +323,7 @@ machine scan(
                                                 },
                                                 _ -> {}
                                             };
-                                            scan(source, stream, next, item, page, table, following, index + 1u32, pending)
+                                            scan(source, stream, next, item, page, table, stack, following, index + 1u32, pending)
                                         }
                                     }
                                 }
@@ -373,6 +375,7 @@ machine take_clause(
     cursor: |input|::ParserCursor,
     item: @mutable |syntax|::Machine,
     table: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable |refs|::Stack,
     pending: @mutable |services|::Pending,
     first: bool,
     context: ClauseContext
@@ -436,7 +439,7 @@ machine take_clause(
                         false -> Step::Invalid { issue: Issue::ConflictingRank, at: after },
                         true -> {
                             let start: |input|::ParserCursor = |input|::cursor_advance(stream, after);
-                            transition |ranking|::parse_ranked_subjects(source, stream, start, item, table) {
+                            transition |ranking|::parse_ranked_subjects(source, stream, start, item, table, stack) {
                                 |ranking|::Result::Parsed { rest as next_cursor } -> Step::Taken { kind: |syntax|::ClauseKind::TerminatesBy, rest: next_cursor },
                                 |ranking|::Result::MissingSeparator { site } ->
                                     Step::Invalid {
@@ -478,7 +481,7 @@ machine take_clause(
                 word == |effects|::CLAUSE_WORD_INVOKES -> |services|::Clause::Invokes,
                 _ -> |services|::Clause::Reaches
             };
-            transition |services|::parse(source, stream, after, item.path.start.generation, table, pending, service) {
+            transition |services|::parse(source, stream, after, item.path.start.generation, table, stack, pending, service) {
                 |services|::Result::Parsed { kind, rest as next } -> Step::Taken { kind: kind, rest: next },
                 |services|::Result::Invalid { issue, site } -> Step::Invalid { issue: Issue::Service { issue: issue }, at: site },
                 |services|::Result::Type { error, site } -> Step::Type { error: error, site: site },

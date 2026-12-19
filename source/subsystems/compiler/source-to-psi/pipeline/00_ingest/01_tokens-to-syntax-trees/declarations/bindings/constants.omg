@@ -22,7 +22,8 @@ public machine parse_const_definition(
     cursor: |input|::ParserCursor,
     generation: u32,
     visible: bool,
-    tables: @mutable |trees|::SyntaxTreeTables
+    tables: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable |refs|::Stack
 ) -> Result
     crashes? Trap
 {
@@ -30,12 +31,20 @@ public machine parse_const_definition(
         |input|::IdentifierResult::Refused { refusal } -> Result::Refused { error: |expected|::identifier(refusal) },
         |input|::IdentifierResult::Taken { member, rest } -> {
             transition |input|::cursor_code(stream, rest) == |input|::PUNCT_COLON_COLON {
-                false -> annotation(source, stream, rest, generation, |decl|::ConstSyntax { is_public: visible, name: member,.. }, tables),
+                false -> annotation(source, stream, rest, generation, |decl|::ConstSyntax { is_public: visible, name: member,.. }, tables, stack),
                 true -> {
                     transition |input|::take_identifier(stream, |input|::cursor_advance(stream, rest), generation) {
                         |input|::IdentifierResult::Refused { refusal } -> Result::Refused { error: |expected|::identifier(refusal) },
                         |input|::IdentifierResult::Taken { member as name, rest as after } ->
-                            annotation(source, stream, after, generation, |decl|::ConstSyntax { is_public: visible, scope: member, name: name,.. }, tables)
+                            annotation(
+                                source,
+                                stream,
+                                after,
+                                generation,
+                                |decl|::ConstSyntax { is_public: visible, scope: member, name: name, .. },
+                                tables,
+                                stack
+                            )
                     }
                 }
             }
@@ -49,21 +58,22 @@ machine annotation(
     cursor: |input|::ParserCursor,
     generation: u32,
     definition: |decl|::ConstSyntax,
-    tables: @mutable |trees|::SyntaxTreeTables
+    tables: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable |refs|::Stack
 ) -> Result
     crashes? Trap
 {
     transition |input|::cursor_code(stream, cursor) == |tokens|::PUNCT_BASE + |punct|::PUNCT_COLON {
-        false -> initializer(source, stream, cursor, generation, definition, tables),
+        false -> initializer(source, stream, cursor, generation, definition, tables, stack),
         true -> {
             let start: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
-            transition |refs|::parse_type_reference_handle(source, stream, start, generation, |refs|::TypePosition::Ordinary, tables) {
+            transition |refs|::parse_type_reference_handle_with_stack(source, stream, start, generation, |refs|::TypePosition::Ordinary, tables, stack) {
                 |refs|::TypeResult::Incomplete -> Result::Incomplete,
                 |refs|::TypeResult::Refused { error, site } -> Result::Refused { error: |expected|::type_error(stream, site, error) },
                 |refs|::TypeResult::Parsed { handle, rest } -> {
                     mutable annotated: |decl|::ConstSyntax = definition;
                     annotated.type_reference = handle;
-                    initializer(source, stream, rest, generation, annotated, tables)
+                    initializer(source, stream, rest, generation, annotated, tables, stack)
                 }
             }
         }
@@ -76,7 +86,8 @@ machine initializer(
     cursor: |input|::ParserCursor,
     generation: u32,
     definition: |decl|::ConstSyntax,
-    tables: @mutable |trees|::SyntaxTreeTables
+    tables: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable |refs|::Stack
 ) -> Result
     crashes? Trap
 {
@@ -87,7 +98,7 @@ machine initializer(
             let first: u64 = tables.expressions.count;
             mutable start: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
             start.constant_position = true;
-            transition |refs|::parse_expression_handle(source, stream, start, generation, |expressions|::Goal::Expression, tables) {
+            transition |refs|::parse_expression_handle_with_stack(source, stream, start, generation, |expressions|::Goal::Expression, tables, stack) {
                 |expressions|::ExpressionResult::Incomplete -> Result::Incomplete,
                 |expressions|::ExpressionResult::Expected { code, site } -> Result::Refused { error: |expected|::token(stream, site, code) },
                 |expressions|::ExpressionResult::Refused { error, site } -> Result::Refused { error: |expected|::expression_error(stream, site, error) },
