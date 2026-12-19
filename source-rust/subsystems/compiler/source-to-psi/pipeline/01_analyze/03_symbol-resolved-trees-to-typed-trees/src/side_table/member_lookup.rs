@@ -182,6 +182,9 @@ impl<'input> SideTableTyper<'input> {
             return Some(method.signature_type);
         }
         let mut pending = schema.parent_applications.clone();
+        if let Some(refined) = schema.refined_application {
+            pending.push(refined);
+        }
         let mut seen = Vec::new();
         let mut selected = None;
         while let Some(application) = pending.pop() {
@@ -224,6 +227,13 @@ impl<'input> SideTableTyper<'input> {
                 pending.push(substitute_type(
                     &mut self.typed.type_pool,
                     ancestor,
+                    &bindings,
+                ));
+            }
+            if let Some(refined) = parent.refined_application {
+                pending.push(substitute_type(
+                    &mut self.typed.type_pool,
+                    refined,
                     &bindings,
                 ));
             }

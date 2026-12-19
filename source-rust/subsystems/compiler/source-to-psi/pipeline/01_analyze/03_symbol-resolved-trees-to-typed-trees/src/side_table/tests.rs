@@ -4973,3 +4973,86 @@ fn const_generic_call_arguments_check_return_carrier_and_accept_open_calls() {
         refused.typing_diagnostics()
     );
 }
+
+#[test]
+fn arbitrary_width_integers_beyond_128_bits_type_and_reject_out_of_range() {
+    let valid = "
+        data WideSigned = i257;
+        machine check() -> i257 {
+            let max_i257: WideSigned =
+                115792089237316195423570985008687907853269984665640564039457584007913129639935i257;
+            max_i257
+        }
+    ";
+    let typed = parse_resolve_and_type(valid);
+    assert!(typed.is_ok(), "{:?}", typed.typing_diagnostics());
+
+    let overflow = valid.replace(
+        "115792089237316195423570985008687907853269984665640564039457584007913129639935i257",
+        "115792089237316195423570985008687907853269984665640564039457584007913129639936i257",
+    );
+    let refused = parse_resolve_and_type(&overflow);
+    assert!(
+        refused
+            .refusals()
+            .iter()
+            .any(|refusal| refusal.kind == TypeRefusalKind::TypeMismatch),
+        "out-of-range i257 literal must refuse with TypeMismatch, got {:?}",
+        refused.refusals()
+    );
+}
+
+#[test]
+fn refined_trait_operation_record_resolves_base_fields_and_rejects_unknown() {
+    let valid = "
+        trait Base { machine slow() reaches none blocks?; }
+        trait Refined = Base { machine slow reaches none; }
+        machine selected() reaches none blocks? {}
+        machine main() {
+            let value: Refined = Refined { slow: (selected satisfies Base::slow) };
+        }
+    ";
+    let typed = parse_resolve_and_type(valid);
+    assert!(typed.is_ok(), "{:?}", typed.typing_diagnostics());
+
+    let invalid = valid.replace("slow: (", "missing: (");
+    let refused = parse_resolve_and_type(&invalid);
+    assert!(
+        refused
+            .refusals()
+            .iter()
+            .any(|refusal| refusal.kind == TypeRefusalKind::UnknownField),
+        "unknown field on refined trait record must refuse with UnknownField, got {:?}",
+        refused.refusals()
+    );
+}
+
+#[test]
+fn applied_nested_data_type_references_resolve_member_fields_and_reject_mismatch() {
+    let valid = "
+        data Envelope<T> {
+            data Pair<U> [copy] { first: T; second: U; }
+            data Marker [copy] { flag: bool; }
+        }
+        machine marked(x: @Envelope<u32>::Marker) -> bool { x.flag }
+        machine pair_second(x: @Envelope<u32>::Pair<bool>) -> bool { x.second }
+        machine main() -> bool {
+            let pair: Envelope<u32>::Pair<bool> = Envelope::<u32>::Pair::<bool> { first: 7u32, second: true };
+            let marker: Envelope<u32>::Marker = Envelope::<u32>::Marker { flag: true };
+            marked(@marker) && pair_second(@pair)
+        }
+    ";
+    let typed = parse_resolve_and_type(valid);
+    assert!(typed.is_ok(), "{:?}", typed.typing_diagnostics());
+
+    let wrong = valid.replace("x.second", "x.missing");
+    let refused = parse_resolve_and_type(&wrong);
+    assert!(
+        refused
+            .refusals()
+            .iter()
+            .any(|refusal| refusal.kind == TypeRefusalKind::UnknownField),
+        "unknown field on applied nested data must refuse with UnknownField, got {:?}",
+        refused.refusals()
+    );
+}

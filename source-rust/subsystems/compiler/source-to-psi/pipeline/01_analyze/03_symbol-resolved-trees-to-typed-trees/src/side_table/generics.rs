@@ -72,7 +72,7 @@ fn parse_arbitrary_width_integer(pool: &mut TypePool, name: &str) -> Option<Type
         return None;
     }
     let bit_width: u32 = width_str.parse().ok()?;
-    if !(1..=128).contains(&bit_width) {
+    if bit_width == 0 {
         return None;
     }
     Some(pool.intern(TypeKind::Int, signed, bit_width, 0))
