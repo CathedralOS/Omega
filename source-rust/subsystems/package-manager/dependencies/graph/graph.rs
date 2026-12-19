@@ -573,6 +573,8 @@ pub(crate) fn reachable_packages<'node>(
     visited
 }
 
+// Iterative three-color DFS cycle detector: `states` uses 0 = unvisited,
+// 1 = on active `frames` stack, 2 = finished.
 fn find_dependency_cycle(
     packages: &[ResolvedPackageNode],
     package_indices: &[u32],
@@ -585,91 +587,62 @@ fn find_dependency_cycle(
         package_indices.len()
     };
     let mut states = vec![0u8; packages.len()];
-    let mut stack: Vec<u32> = Vec::with_capacity(unique_package_count);
+    let mut frames: Vec<(u32, usize)> = Vec::with_capacity(unique_package_count);
+
+    let mut search_from = |start_index: u32| -> Option<Vec<PackageKey>> {
+        if states[start_index as usize] != 0 {
+            return None;
+        }
+        states[start_index as usize] = 1;
+        frames.push((start_index, edge_offsets[start_index as usize] as usize));
+
+        while let Some((node_index, next_edge)) = frames.last_mut() {
+            let slot = *node_index as usize;
+            let end = edge_offsets[slot + 1] as usize;
+            if *next_edge >= end {
+                states[slot] = 2;
+                frames.pop();
+                continue;
+            }
+            let target_index = edge_targets[*next_edge];
+            *next_edge += 1;
+            let target_slot = target_index as usize;
+            match states[target_slot] {
+                1 => {
+                    let cycle_start = frames
+                        .iter()
+                        .position(|&(candidate, _)| candidate == target_index)
+                        .expect("a visiting package is present in the DFS stack");
+                    let mut cycle = Vec::with_capacity(frames.len() - cycle_start + 1);
+                    for &(member, _) in &frames[cycle_start..] {
+                        cycle.push(packages[member as usize].source.key().clone());
+                    }
+                    cycle.push(packages[target_slot].source.key().clone());
+                    return Some(cycle);
+                }
+                2 => {}
+                _ => {
+                    states[target_slot] = 1;
+                    frames.push((target_index, edge_offsets[target_slot] as usize));
+                }
+            }
+        }
+        None
+    };
 
     if package_indices.is_empty() {
         for index in 0..packages.len() {
-            if states[index] == 0
-                && let Some(cycle) = visit_for_cycle(
-                    index as u32,
-                    packages,
-                    edge_offsets,
-                    edge_targets,
-                    &mut states,
-                    &mut stack,
-                )
-            {
+            if let Some(cycle) = search_from(index as u32) {
                 return Some(cycle);
             }
         }
     } else {
         for &index in package_indices {
-            if states[index as usize] == 0
-                && let Some(cycle) = visit_for_cycle(
-                    index,
-                    packages,
-                    edge_offsets,
-                    edge_targets,
-                    &mut states,
-                    &mut stack,
-                )
-            {
+            if let Some(cycle) = search_from(index) {
                 return Some(cycle);
             }
         }
     }
 
-    None
-}
-
-// Three-color DFS cycle detector: `states` uses 0 = unvisited, 1 = on active `stack`, 2 = finished.
-fn visit_for_cycle(
-    index: u32,
-    packages: &[ResolvedPackageNode],
-    edge_offsets: &[u32],
-    edge_targets: &[u32],
-    states: &mut [u8],
-    stack: &mut Vec<u32>,
-) -> Option<Vec<PackageKey>> {
-    let slot = index as usize;
-    states[slot] = 1;
-    stack.push(index);
-
-    let start = edge_offsets[slot] as usize;
-    let end = edge_offsets[slot + 1] as usize;
-    for &target_index in &edge_targets[start..end] {
-        let target_slot = target_index as usize;
-        match states[target_slot] {
-            1 => {
-                let cycle_start = stack
-                    .iter()
-                    .position(|&candidate| candidate == target_index)
-                    .expect("a visiting package is present in the DFS stack");
-                let mut cycle = Vec::with_capacity(stack.len() - cycle_start + 1);
-                for &member in &stack[cycle_start..] {
-                    cycle.push(packages[member as usize].source.key().clone());
-                }
-                cycle.push(packages[target_slot].source.key().clone());
-                return Some(cycle);
-            }
-            2 => {}
-            _ => {
-                if let Some(cycle) = visit_for_cycle(
-                    target_index,
-                    packages,
-                    edge_offsets,
-                    edge_targets,
-                    states,
-                    stack,
-                ) {
-                    return Some(cycle);
-                }
-            }
-        }
-    }
-
-    let removed = stack.pop();
-    debug_assert_eq!(removed, Some(index));
-    states[slot] = 2;
     None
 }
