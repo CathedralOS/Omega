@@ -39377,6 +39377,131 @@ public machine main() -> u8 {
     return programs, refusals
 
 
+def callsites_mut_field_reset_bool_local_guard_slice_len_and_subrange_pair_pr183_cases():
+    """PR #183: call-site preconditions discharged from a recent `@mutable`
+    record-field reset (`try_shared_ref::try_mut_recent_lit`), an immutable
+    boolean local guard whose disjuncts refute zero and overflow
+    (`guard_proves_expr_nonzero`, `guard_proves_expr_le_slice`), an equality
+    guard `s.length == p.length - 1` (`prove_slice_len_eq_minus_const`), and two
+    sub-slices whose lengths agree by construction
+    (`prove_subrange_pair_length_order`)."""
+    def pos_case(name, src):
+        wire, _, _, _ = encode([("app", 0)], [], [(0, src)], 0, b"main", paths=["main.omg"])
+        return (name, wire, 42)
+
+    def neg_case(name, src, needle, code=2):
+        wire, _, _, rows = encode([("app", 0)], [], [(0, src)], 0, b"main", paths=["main.omg"])
+        return (name, wire, (code, rows[0][1] + src.index(needle)))
+
+    # 1. `eff.read_count = 0` then `fill(eff, 0)` requires `eff.read_count <= idx`.
+    pos_mut_field = b"""
+data Effects { read_count: u64; write_count: u64; }
+machine fill(eff: @mutable Effects, idx: u64) -> u8
+    requires eff.read_count <= idx && eff.write_count <= idx
+{ 42u8 }
+machine collect(eff: @mutable Effects, operand_count: u64) -> u8 {
+    eff.read_count = 0u64;
+    eff.write_count = 0u64;
+    match operand_count <= 10u64 {
+        false -> 0u8,
+        true -> fill(eff, 0u64)
+    }
+}
+public machine main() -> u8 {
+    mutable eff: Effects = Effects { read_count: 5u64, write_count: 5u64 };
+    collect(@mutable eff, 3u64)
+}
+"""
+    neg_mut_field = pos_mut_field.replace(b"eff.read_count = 0u64;", b"eff.read_count = 1u64;")
+
+    # 2. `need_rehash` is false, so `active_slots != 0` and `active_slots <= slots.length`.
+    pos_bool_local = b"""
+data State { use_slots: bool; active_slots: u64; }
+machine place_slot(slots: @mutable [u32], active: u64) -> u8
+    requires active > 0u64 && active <= slots.length
+{ 42u8 }
+machine insert(state: @mutable State, slots: @mutable [u32]) -> u8 {
+    let need_rehash: bool = !state.use_slots || state.active_slots == 0u64 || state.active_slots > slots.length;
+    match need_rehash {
+        false -> {
+            let active: u64 = state.active_slots;
+            place_slot(slots, active)
+        },
+        true -> 0u8
+    }
+}
+public machine main() -> u8 {
+    mutable state: State = State { use_slots: true, active_slots: 2u64 };
+    mutable slots: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    insert(@mutable state, @mutable slots[..])
+}
+"""
+    neg_bool_local = pos_bool_local.replace(b" || state.active_slots == 0u64", b"")
+
+    # 3. Refuting `s.length != p.length - 1` establishes the callee's length equation.
+    pos_len_eq = b"""
+machine check(sel: @[u32], phys: @[u64], i: u64) -> u8
+    requires phys.length > 0u64 && sel.length == phys.length - 1u64 && i <= sel.length
+{ 42u8 }
+machine blocks(sel_all: @[u32], phys_all: @[u64], s0: u64, s1: u64, p0: u64, p1: u64) -> u8 {
+    match s0 <= s1 && s1 <= sel_all.length && p0 <= p1 && p1 <= phys_all.length {
+        false -> 0u8,
+        true -> {
+            let s: @[u32] = @sel_all[s0..s1];
+            let p: @[u64] = @phys_all[p0..p1];
+            match p.length == 0u64 || s.length != p.length - 1u64 {
+                true -> 0u8,
+                _ -> check(s, p, 0u64)
+            }
+        }
+    }
+}
+public machine main() -> u8 {
+    let a: [u32; 2] = [1u32, 2u32];
+    let b: [u64; 3] = [1u64, 2u64, 3u64];
+    blocks(@a[..], @b[..], 0u64, 2u64, 0u64, 3u64)
+}
+"""
+    neg_len_eq = pos_len_eq.replace(b"s.length != p.length - 1u64", b"s.length > p.length - 1u64")
+
+    # 4. `@rows[front..rows.length]` and `@out[base..base + ext]` have equal lengths.
+    pos_subrange_pair = b"""
+machine copy_suffix(src: @[u64], dst: @mutable [u64], idx: u64) -> u8
+    requires idx <= src.length && src.length == dst.length
+{ 42u8 }
+machine rebase(rows: @[u64], out: @mutable [u64], front: u64, base: u64) -> u8 {
+    match front <= rows.length && base <= out.length && rows.length - front <= out.length - base {
+        false -> 0u8,
+        true -> {
+            let ext: u64 = rows.length - front;
+            let total: u64 = base + ext;
+            copy_suffix(@rows[front..rows.length], @mutable out[base..total], 0u64)
+        }
+    }
+}
+public machine main() -> u8 {
+    let r: [u64; 3] = [1u64, 2u64, 3u64];
+    mutable o: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    rebase(@r[..], @mutable o[..], 1u64, 1u64)
+}
+"""
+    neg_subrange_pair = pos_subrange_pair.replace(b"@mutable out[base..total]", b"@mutable out[base..out.length]")
+
+    programs = [
+        pos_case("pr183_pos_mut_field_reset_call_order", pos_mut_field),
+        pos_case("pr183_pos_bool_local_guard_nonzero_and_slice_index", pos_bool_local),
+        pos_case("pr183_pos_slice_len_eq_minus_one_guard", pos_len_eq),
+        pos_case("pr183_pos_subrange_pair_equal_length", pos_subrange_pair),
+    ]
+    refusals = [
+        neg_case("pr183_neg_mut_field_reset_nonzero", neg_mut_field, b"fill(eff, 0u64)"),
+        neg_case("pr183_neg_bool_local_guard_missing_zero", neg_bool_local, b"place_slot(slots, active)"),
+        neg_case("pr183_neg_slice_len_strict_guard", neg_len_eq, b"check(s, p, 0u64)"),
+        neg_case("pr183_neg_subrange_pair_wrong_length", neg_subrange_pair, b"copy_suffix(@rows"),
+    ]
+    return programs, refusals
+
+
 def callsites_const_bridge_slice_monotone_mut_guard_recent_write_and_subrange_pr180_cases():
     # 1. Local immutable slice constant-bridge length order (core_store.omg:828, 848).
     pos_local_slice_const_bridge = b"""
@@ -41068,6 +41193,9 @@ if __name__ == "__main__":
     m4_pr179_pos, m4_pr179_neg = m4_tail_signed_ne_nested_ensures_bool_match_case_index_and_folded_limit_pr179_cases()
     programs.extend(m4_pr179_pos)
     refusals.extend(m4_pr179_neg)
+    cs_pr183_pos, cs_pr183_neg = callsites_mut_field_reset_bool_local_guard_slice_len_and_subrange_pair_pr183_cases()
+    programs.extend(cs_pr183_pos)
+    refusals.extend(cs_pr183_neg)
     w6_pr181_pos, w6_pr181_neg = wide_linear_rank_ne_sub1_and_diff_guard_slice_index_pr181_cases()
     programs.extend(w6_pr181_pos)
     refusals.extend(w6_pr181_neg)

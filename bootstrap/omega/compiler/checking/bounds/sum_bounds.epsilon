@@ -1382,10 +1382,11 @@ machine OmegaScalarCompiler::guard_sum_ceiling_at(@mutable self, left: i32, left
         _ -> capacity()
     }
     machine capacity() {
-        transition self.value_kinds[other] {
-            OmegaCheckedValueKind::ExactSubtraction -> difference(self.parser.binary_expressions[self.value_payloads[other]])
-            OmegaCheckedValueKind::ExactWordArithmetic -> sub_capacity(self.parser.binary_expressions[self.parser.expressions[other].payload0])
-            OmegaCheckedValueKind::WidthBoundArithmetic -> sub_capacity(self.parser.binary_expressions[self.parser.expressions[other].payload0])
+        let osrc: i32 = self.immutable_value_source(other);
+        transition self.value_kinds[osrc] {
+            OmegaCheckedValueKind::ExactSubtraction -> difference(self.parser.binary_expressions[self.value_payloads[osrc]])
+            OmegaCheckedValueKind::ExactWordArithmetic -> sub_capacity(self.parser.binary_expressions[self.parser.expressions[osrc].payload0])
+            OmegaCheckedValueKind::WidthBoundArithmetic -> sub_capacity(self.parser.binary_expressions[self.parser.expressions[osrc].payload0])
             _ -> 0
         }
     }
