@@ -1,4 +1,9 @@
-// Builds zeroed `Build.optimizations` counters and decodes `OptimizationSelections` plus report requests for `build_value`.
+// Builds zero-initialized `Build.optimizations` slots and decodes `OptimizationSelections` plus report requests for `build_value`.
+//
+// Slot encoding in `Optimizations.selected`:
+// - `0` = untouched (default: enabled iff `optimization.is_default_enabled()`)
+// - `1` = explicitly enabled (`Optimizations::enable`)
+// - `2` = explicitly disabled (`Optimizations::disable` / `Optimizations::disable_all`)
 
 use build_model::values::BuildTimeValue;
 use optimization_selections::{Optimization, OptimizationSelections};
@@ -79,12 +84,16 @@ pub(super) fn extract(
             ));
         };
         match *count {
-            0 => {}
+            0 => {
+                if optimization.is_default_enabled() {
+                    selected.push(optimization);
+                }
+            }
             1 => selected.push(optimization),
-            count if count > 1 => {
+            2 => {}
+            count if count > 2 => {
                 return Err(format!(
-                    "optimization `{}` is enabled more than once",
-                    optimization.build_case_name()
+                    "Build.optimizations.selected state for `{name}` has invalid value {count}"
                 ));
             }
             count => {

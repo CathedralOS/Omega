@@ -3,6 +3,7 @@ use {omega}/language/core/process/arguments.omg as options;
 
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "profile_rollback" };
+    Optimizations::disable_all(@mutable builder.optimizations);
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
 }
 

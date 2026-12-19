@@ -24,7 +24,12 @@ pub(crate) fn audit(root: &Path) -> Result<Value, String> {
 // Deliberately exhaustive. A new Build choice needs an explicit review here.
 fn classification(rule: Optimization) -> (&'static str, &'static str) {
     use Optimization::*;
-    match rule {
+    let status = if rule.is_default_enabled() {
+        "Default"
+    } else {
+        "Experimental"
+    };
+    let target = match rule {
         ControlFlowCleanup
         | SparseConditionalConstantPropagation
         | CopyPropagation
@@ -91,17 +96,18 @@ fn classification(rule: Optimization) -> (&'static str, &'static str) {
         | InterproceduralRegisterAllocation
         | ColdCallLiveRangeSplitting
         | PostColoringCoalescing
-        | TailCallTrampolineBypass => ("Target-independent", "Experimental"),
+        | TailCallTrampolineBypass => "Target-independent",
         X86RelaxConditionalBranchesToRel8
         | X86SelectXorZeroI64Materialization
         | X86ScaledIndexedLoad
         | X86ThreadDirectBranches
-        | X86ElideFallthroughJumps => ("x86-64", "Experimental"),
+        | X86ElideFallthroughJumps => "x86-64",
         SelectedBoundedExactExtraction
         | SelectedPlacementRevisiting
         | SelectedExtendedSearchBudget
-        | SelectedRegionLookback => ("x86-64 and AArch64", "Experimental"),
-    }
+        | SelectedRegionLookback => "x86-64 and AArch64",
+    };
+    (target, status)
 }
 
 fn compare(rules: &str, catalog: &str) -> Result<Value, String> {

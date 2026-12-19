@@ -34,7 +34,8 @@ use package_compilation::build_execution::{
     BuildNetworkInvocation, BuildProgramInvocation, BuildSnapshotRequest, RetainedBuildOutputs,
 };
 use package_compilation::optimization_requests::{
-    OptimizationReportRequest, OptimizationRollback, OptimizationRollbackReceipt, RollbackScope,
+    OptimizationReportRequest, OptimizationRollback, OptimizationRollbackReceipt,
+    OptimizationSelections, RollbackScope,
 };
 use platform_custody::directory_mappings::DirectoryMappings;
 use preparation::{PreparedProduct, PreparedTarget};
@@ -370,6 +371,8 @@ pub trait BuildObserver {
     }
 
     fn on_subject_start(&mut self, _root: &Path) {}
+
+    fn on_disabled_default_optimizations(&mut self, _disabled: &OptimizationSelections) {}
 
     fn on_test_plan_rows(&mut self, _rows: &[String]) {}
 
@@ -748,6 +751,22 @@ fn compile_subject(
     let prepared = observer.record_timeline("prepare_targets", || {
         preparation::prepare_targets(request, plans.as_ref(), targets)
     });
+    if !matches!(request.mode, ProjectBuildMode::Check { .. })
+        && let Some(target) = prepared.iter().find_map(|(_, result)| result.as_ref().ok())
+    {
+        let (_, disabled_defaults) = OptimizationSelections::default_enabled().partition_subtract(
+            &target
+                .planned
+                .evaluated()
+                .configuration
+                .config
+                .settings
+                .optimizations,
+        );
+        if !disabled_defaults.is_empty() {
+            observer.on_disabled_default_optimizations(&disabled_defaults);
+        }
+    }
     for target in prepared
         .iter()
         .filter_map(|(_, result)| result.as_ref().ok())

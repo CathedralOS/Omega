@@ -13,11 +13,22 @@ checks or lowering them to native code.
 
 ## Exact selection
 
-Builds enable optimizations by exact canonical name via
-`builder.optimizations.enable(...)`, forming a duplicate-free, canonically
-ordered set. Human reports are requested separately. No target, environment
-variable, default, build mode, or broad `O1`/`O2`/`O3` level enables any
-optimization implicitly.
+`BuildPlan.optimizations` starts with the owner-approved set of proven-sound,
+target-independent optimization passes enabled by default (see the
+[exact-rule inventory](../../../source-rust/subsystems/compiler/foundation/optimization-selections/rules.md)).
+Builds adjust that canonical, duplicate-free set by exact canonical name:
+
+- `Optimizations::disable(@mutable builder.optimizations, Optimization::...)`
+  turns off an individual pass (idempotent when already disabled).
+- `Optimizations::disable_all(@mutable builder.optimizations)` turns off every
+  optimization pass (for debug profiles or bisecting), after which individual
+  passes may still be re-enabled with `Optimizations::enable(...)`.
+- `Optimizations::enable(@mutable builder.optimizations, Optimization::...)`
+  enables or re-enables an exact pass (idempotent when already enabled).
+
+Human reports are requested separately via `Optimizations::emit_report(...)`.
+No target, environment variable, build mode, or broad `O0`/`O1`/`O2`/`O3` level
+exists; diagnostics and manifests always name exact rules.
 
 Every optimization belongs to exactly one phase, and the compiler splits the
 complete selection into closed phase-local sets with Psi always first. Which
@@ -266,6 +277,8 @@ Caches bind source, selections, target facts, catalogs, validators, cost model,
 and any workload/profile IDs. Promotion is never automatic: promoting a rule to
 recommended or default requires an owner decision backed by semantic/corruption,
 differential/reference, determinism/bounded-work, target/OS,
-compile-time/output-quality, and exact-rule rollback evidence. No default is
-implied, and promotion never creates broad optimization levels—diagnostics and
-manifests always name exact rules.
+compile-time/output-quality, and exact-rule rollback evidence. Rules promoted to
+default by owner ruling start enabled in `BuildPlan.optimizations` and can be
+disabled individually (`Optimizations::disable`) or cleared as a set
+(`Optimizations::disable_all`); promotion never creates broad `O0`/`O1`/`O2`/`O3`
+optimization levels—diagnostics and manifests always name exact rules.

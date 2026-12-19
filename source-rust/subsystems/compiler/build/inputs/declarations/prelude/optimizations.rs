@@ -27,9 +27,9 @@ pub(super) fn declarations() -> String {
     text
 }
 
-// Synthesized counters increment with `+|` so updates stay obligation-free,
-// clamp at `u8::MAX` instead of wrapping a report count back to zero, and
-// publish no `crashes Trap` bucket.
+// `enable` writes `1u8` (explicitly enabled) and `disable` / `disable_all`
+// write `2u8` (explicitly disabled); zero-initialized slots (`0u8`) inherit
+// each rule's default (`Optimization::is_default_enabled`).
 fn enable_machine() -> String {
     let count = Optimization::ALL.len();
     let mut text = format!(
@@ -41,9 +41,10 @@ fn enable_machine() -> String {
             optimization.build_case_name()
         ));
     }
-    text.push_str(
-        "    }\n}\npublic machine enable(optimizations: @mutable Optimizations, optimization: Optimization) {\n    let slot: u64 = optimization_selection_slot(optimization);\n    optimizations.selected[slot] = optimizations.selected[slot] +| 1u8;\n}\n",
-    );
+    let disabled = vec!["2u8"; count].join(", ");
+    text.push_str(&format!(
+        "    }}\n}}\npublic machine enable(optimizations: @mutable Optimizations, optimization: Optimization) {{\n    let slot: u64 = optimization_selection_slot(optimization);\n    optimizations.selected[slot] = 1u8;\n}}\npublic machine disable(optimizations: @mutable Optimizations, optimization: Optimization) {{\n    let slot: u64 = optimization_selection_slot(optimization);\n    optimizations.selected[slot] = 2u8;\n}}\npublic machine disable_all(optimizations: @mutable Optimizations) {{\n    optimizations.selected = [{disabled}];\n}}\n"
+    ));
     text
 }
 
@@ -81,8 +82,16 @@ mod tests {
         let [(_, module)] = modules.as_slice() else {
             panic!("expected one toolchain Optimizations module");
         };
-        let enable = "public machine enable(optimizations: @mutable Optimizations, optimization: Optimization) {\n    let slot: u64 = optimization_selection_slot(optimization);\n    optimizations.selected[slot] = optimizations.selected[slot] +| 1u8;\n}\n";
+        let enable = "public machine enable(optimizations: @mutable Optimizations, optimization: Optimization) {\n    let slot: u64 = optimization_selection_slot(optimization);\n    optimizations.selected[slot] = 1u8;\n}\n";
+        let disable = "public machine disable(optimizations: @mutable Optimizations, optimization: Optimization) {\n    let slot: u64 = optimization_selection_slot(optimization);\n    optimizations.selected[slot] = 2u8;\n}\n";
         assert_eq!(module.matches(enable).count(), 1);
+        assert_eq!(module.matches(disable).count(), 1);
+        assert_eq!(
+            module
+                .matches("public machine disable_all(optimizations: @mutable Optimizations) {\n")
+                .count(),
+            1
+        );
         for (slot, (_, case)) in catalog.iter().enumerate() {
             assert_eq!(
                 module

@@ -25,6 +25,7 @@ use omega::build::{
     BuildObserver, CommittedProductKind, CommittedTarget, ExecutionOptions, ProjectBuildMode,
     ProjectBuildRequest, TargetSelection, batch_outcome, execute_project_build,
 };
+use package_compilation::optimization_requests::OptimizationSelections;
 use std::fmt::Write as _;
 use std::path::Path;
 use std::time::Instant;
@@ -171,6 +172,22 @@ impl BuildObserver for CliBuildObserver<'_> {
     fn on_subject_start(&mut self, root: &Path) {
         if self.arguments.check_only {
             writeln!(self.report, "validation subject: {}", root.display()).unwrap();
+        }
+    }
+
+    fn on_disabled_default_optimizations(&mut self, disabled: &OptimizationSelections) {
+        if *disabled == OptimizationSelections::default_enabled() {
+            eprintln!("warning: all default optimizations disabled");
+        } else {
+            let names: Vec<_> = disabled
+                .as_slice()
+                .iter()
+                .map(|optimization| optimization.build_case_name())
+                .collect();
+            eprintln!(
+                "warning: default optimizations disabled: {}",
+                names.join(", ")
+            );
         }
     }
 
