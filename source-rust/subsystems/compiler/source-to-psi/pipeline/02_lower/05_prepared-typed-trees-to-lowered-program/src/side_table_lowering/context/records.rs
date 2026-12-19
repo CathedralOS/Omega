@@ -713,11 +713,12 @@ impl<'a> SideTableContext<'a> {
 
         // Collect all machine signatures declared on this trait and its parent traits,
         // carrying each trait's concrete type arguments along inheritance edges.
-        let mut collected_signatures: Vec<(StateSignatureHandle, Vec<u32>)> = Vec::new();
+        let mut collected_signatures: Vec<(String, StateSignatureHandle, Vec<u32>)> = Vec::new();
         let mut visited_traits: Vec<(u32, Vec<u32>)> = Vec::new();
         let mut worklist: Vec<(syntax_trees::item::TraitDefinition, Vec<u32>)> =
             vec![(trait_def.clone(), type_args.to_vec())];
         while let Some((current_trait, current_args)) = worklist.pop() {
+            let current_trait_name = current_trait.name.as_str(self.syntax).to_owned();
             for &sig_handle in self.syntax.items.state_signatures(current_trait.machines) {
                 let sig_name = self
                     .syntax
@@ -725,15 +726,25 @@ impl<'a> SideTableContext<'a> {
                     .state_signature(sig_handle)
                     .name
                     .as_str(self.syntax);
-                if !collected_signatures.iter().any(|&(existing, _)| {
-                    self.syntax
-                        .items
-                        .state_signature(existing)
-                        .name
-                        .as_str(self.syntax)
-                        == sig_name
-                }) {
-                    collected_signatures.push((sig_handle, current_args.clone()));
+                let already_covered =
+                    collected_signatures
+                        .iter()
+                        .any(|(existing_origin, existing, _)| {
+                            self.syntax
+                                .items
+                                .state_signature(*existing)
+                                .name
+                                .as_str(self.syntax)
+                                == sig_name
+                                && (existing_origin == &current_trait_name
+                                    || existing_origin == &trait_name)
+                        });
+                if !already_covered {
+                    collected_signatures.push((
+                        current_trait_name.clone(),
+                        sig_handle,
+                        current_args.clone(),
+                    ));
                 }
             }
             let parent_refs: Vec<TypeReferenceHandle> = self
@@ -794,10 +805,31 @@ impl<'a> SideTableContext<'a> {
 
         let mut fields = Vec::with_capacity(collected_signatures.len());
         let mut field_names = Vec::with_capacity(collected_signatures.len());
+        let short_name_counts: Vec<String> = collected_signatures
+            .iter()
+            .map(|(_, sig_handle, _)| {
+                self.syntax
+                    .items
+                    .state_signature(*sig_handle)
+                    .name
+                    .as_str(self.syntax)
+                    .to_owned()
+            })
+            .collect();
 
-        for (sig_handle, sig_type_args) in collected_signatures {
+        for (origin_trait_name, sig_handle, sig_type_args) in collected_signatures {
             let state_sig = self.syntax.items.state_signature(sig_handle);
             let method_name = state_sig.name.as_str(self.syntax).to_owned();
+            let ambiguous_short_name = short_name_counts
+                .iter()
+                .filter(|name| name.as_str() == method_name.as_str())
+                .count()
+                > 1;
+            let field_key = if ambiguous_short_name {
+                format!("{origin_trait_name}::{method_name}")
+            } else {
+                method_name.clone()
+            };
             if !state_sig.type_parameters.is_empty() {
                 return Err(refuse(
                     machine_id,
@@ -930,11 +962,11 @@ impl<'a> SideTableContext<'a> {
             let field_id = self.allocate_field_id();
             fields.push(RecordField {
                 id: field_id,
-                identity: method_name.clone(),
+                identity: field_key.clone(),
                 value_type: ValueType::plain(ScalarType::Callable(contract_id)),
                 byte_predicates: ByteSequencePredicateSet::EMPTY,
             });
-            field_names.push(method_name);
+            field_names.push(field_key);
         }
 
         let record_id = self.records.push(RecordType {

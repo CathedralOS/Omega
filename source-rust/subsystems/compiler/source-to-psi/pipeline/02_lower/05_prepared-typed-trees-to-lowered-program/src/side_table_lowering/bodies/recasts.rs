@@ -517,11 +517,20 @@ impl BodyLowerer<'_, '_> {
             {
                 target
             }
-            Some(referent) => Some(ValueType::record(self.context.intern_reference_record(
-                self.machine_id,
-                referent,
-                requested,
-            )?)),
+            Some(referent) => {
+                let reference_record =
+                    self.context
+                        .intern_reference_record(self.machine_id, referent, requested)?;
+                let reference_regions = match referent {
+                    ValueType::Record(_, _, regions) => regions,
+                    _ => Default::default(),
+                };
+                Some(ValueType::Record(
+                    reference_record,
+                    referent.qualification(),
+                    reference_regions,
+                ))
+            }
             None => None,
         };
         Ok(Expression {

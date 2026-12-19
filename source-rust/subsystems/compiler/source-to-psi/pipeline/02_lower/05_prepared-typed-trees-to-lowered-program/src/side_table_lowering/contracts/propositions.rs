@@ -894,16 +894,70 @@ pub(super) fn lower_scalar_term(
             Ok((term, left_type))
         }
         ExpressionNode::Cast(cast) => {
-            let (operand, operand_ty) = lower_scalar_term(context, scope, cast.value, None)?;
-            let target_scalar = context
+            let explicit_target = context
                 .type_reference_type(cast.target_type)
                 .and_then(|raw_ty| {
                     let concrete =
                         substitute_generic_param_type(context, raw_ty, scope.spec_type_args);
                     scalar_type_from_type_id(context, concrete)
                 })
-                .or(expected_scalar)
-                .unwrap_or(operand_ty);
+                .or(expected_scalar);
+            if let Some(ScalarType::Integer(target_int)) = explicit_target {
+                let exact_folded = context
+                    .effective_expression_const(None, expr_handle)
+                    .and_then(|const_val| match const_val {
+                        prepared_source::side_table::PreparedConstValue::Uint(value) => {
+                            Some(bignum::BigInt::from_u64(value))
+                        }
+                        prepared_source::side_table::PreparedConstValue::Int(value) => {
+                            Some(bignum::BigInt::from_i64(value))
+                        }
+                        _ => None,
+                    })
+                    .or_else(|| {
+                        fn eval_rational(
+                            syntax: &syntax_trees::SyntaxTrees,
+                            handle: ExpressionHandle,
+                        ) -> Option<bignum::BigRational> {
+                            match syntax.expressions.expression(handle) {
+                                ExpressionNode::Integer(literal) => {
+                                    if literal.landing().is_some() {
+                                        return None;
+                                    }
+                                    Some(bignum::BigRational::from_integer(literal.value_bignum()?))
+                                }
+                                ExpressionNode::Float(spelling) => {
+                                    let literal = spelling.literal(syntax)?;
+                                    if literal.landing().is_some() {
+                                        return None;
+                                    }
+                                    bignum::BigRational::from_decimal_str(literal.text())
+                                }
+                                ExpressionNode::Binary(binary) => {
+                                    let left = eval_rational(syntax, binary.left)?;
+                                    let right = eval_rational(syntax, binary.right)?;
+                                    match binary.operator {
+                                        BinaryOperator::Add => Some(left.add(&right)),
+                                        BinaryOperator::Subtract => Some(left.sub(&right)),
+                                        BinaryOperator::Multiply => Some(left.mul(&right)),
+                                        BinaryOperator::Divide => left.div(&right),
+                                        _ => None,
+                                    }
+                                }
+                                _ => None,
+                            }
+                        }
+                        eval_rational(context.syntax, cast.value)
+                            .and_then(|rational| rational.to_integer_exact())
+                    });
+                if let Some(big) = exact_folded
+                    && let Ok(term) = ScalarTerm::integer_literal(target_int, big)
+                {
+                    return Ok((term, ScalarType::Integer(target_int)));
+                }
+            }
+            let (operand, operand_ty) = lower_scalar_term(context, scope, cast.value, None)?;
+            let target_scalar = explicit_target.unwrap_or(operand_ty);
             if let (ScalarType::Integer(source_int), ScalarType::Integer(target_int)) =
                 (operand_ty, target_scalar)
             {
