@@ -58,7 +58,10 @@ impl ExecutedBuildEntry {
             if span != self.declaration.span() || !source_is_selected(source_file.source_id) {
                 continue;
             }
-            if !source_file.continues_capture_of(self.declaration.source()) {
+            if !(source_file.continues_capture_of(self.declaration.source())
+                || (source_file.origin == source_admission::SourceOrigin::User
+                    && self.declaration.source().continues_capture_of(&source_file)))
+            {
                 continue;
             }
             if let Some((existing_id, _)) = selected
@@ -86,7 +89,7 @@ impl ExecutedBuildEntry {
         if !toolchain_default {
             let subject = self.declaration.source().package_identity;
             let requested = matched_file.package_identity == subject
-                || (subject.is_none()
+                || ((subject.is_none() || matched_file.package_identity.is_none())
                     && matched_file.origin == source_admission::SourceOrigin::User);
             let admitted = source_is_selected(matched_file.source_id)
                 && !matched_file.origin.is_toolchain()

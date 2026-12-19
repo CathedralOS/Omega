@@ -645,11 +645,6 @@ pub fn finish_assembled_in_project(
     let build_source = assembled
         .build_source
         .ok_or_else(|| refusal("Build stage requires a selected declaration".into()))?;
-    if !execution.interpreter_providers.is_empty() {
-        return Err(refusal(
-            "Build stage does not yet support interpreted providers on the side-table path".into(),
-        ));
-    }
     let stage = assembled
         .build_stage_source()
         .map_err(|rows| locate_failure(rows.into(), &assembled.parsed.files, inputs))?;
@@ -659,7 +654,7 @@ pub fn finish_assembled_in_project(
         CompileTimings::default()
     };
     let interval = stage
-        .prepare_side_table(&mut scratch)
+        .prepare_side_table_with_providers(&execution.interpreter_providers, &mut scratch)
         .map_err(|rows| locate_failure(rows.into(), &assembled.parsed.files, inputs))?;
     let needs_provisional_check = execution
         .checks_whole_subject_first(inputs, assembled.anonymous_owner.as_ref())
@@ -685,8 +680,9 @@ pub fn finish_assembled_in_project(
         .selected_machine_at(build_source.entry())
         .map_err(|rows| locate_failure(rows.into(), &assembled.parsed.files, inputs))?;
     let judgment = interval
-        .judge_and_publish_with_timings(
+        .judge_and_publish_with_providers_and_timings(
             entry_item,
+            &execution.interpreter_providers,
             terminal_codec::TerminalPublication::Invocation,
             &mut scratch,
         )

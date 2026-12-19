@@ -69,7 +69,8 @@ pub use side_table_lowering::{
     lower_from_side_tables_with_extra_roots_and_conformances,
     lower_from_side_tables_with_extra_roots_conformances_and_calls,
     lower_from_side_tables_with_metrics, lower_from_side_tables_with_metrics_and_publication,
-    lower_from_side_tables_with_publication, lower_side_table_declaration_forms,
+    lower_from_side_tables_with_providers_and_publication, lower_from_side_tables_with_publication,
+    lower_side_table_declaration_forms,
 };
 
 pub(crate) use publication::SourceOrigin;

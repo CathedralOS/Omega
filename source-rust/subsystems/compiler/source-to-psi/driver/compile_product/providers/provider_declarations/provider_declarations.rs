@@ -19,8 +19,10 @@ mod requests;
 mod retained;
 pub(crate) use record::resolve_provider_operand_in_scope;
 pub use record::{SideTableProviderSelection, SideTableProviderSelectionIdentity};
-pub(crate) use retained::capture_provider_selection_from_side_tables;
 pub use retained::rejoin_provider_defaults_from_side_tables;
+pub(crate) use retained::{
+    capture_provider_selection_from_side_tables, rejoin_in_scope_from_side_tables,
+};
 
 use diagnostics::{Diagnostic, DriverRefusalKind};
 pub use provider_choice_inputs::{

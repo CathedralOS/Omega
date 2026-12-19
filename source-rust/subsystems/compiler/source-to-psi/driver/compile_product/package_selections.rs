@@ -244,6 +244,7 @@ impl PackageHandoffDeclarations {
                 SideTableProviderSelectionIdentity {
                     symbol,
                     path: operand.path.clone(),
+                    application: application.as_ref().map(|(_, id)| id.clone()),
                 },
                 application,
             ))
@@ -645,6 +646,36 @@ fn capture_operand_type(
     }
 }
 
+pub(crate) fn canonicalize_applied_provider_operand(
+    syntax: &SyntaxTrees,
+    dense: &DenseSyntaxIndex,
+    resolved: &symbol_resolved_trees::side_table::ResolvedSideTable,
+    files: &SourceMap,
+    scope: DependencyScope,
+    declaration_handle: syntax_trees::item::ItemHandle,
+    declaration_name: &str,
+    authored_path: &str,
+    author_source: SourceId,
+    graph: &ProductStaticOperandGraph,
+) -> Result<String, Vec<Diagnostic>> {
+    let rejoin = |file: &source_admission::SourceFile| Some(file.source_id);
+    let (_, identity) = capture_applied_provider_operand(
+        syntax,
+        dense,
+        resolved,
+        files,
+        files,
+        scope,
+        declaration_handle,
+        declaration_name,
+        authored_path,
+        author_source,
+        graph,
+        &rejoin,
+    )?;
+    Ok(identity)
+}
+
 fn capture_applied_provider_operand(
     syntax: &SyntaxTrees,
     _dense: &DenseSyntaxIndex,
@@ -824,6 +855,241 @@ fn capture_applied_provider_operand(
     let base_identity = qualified_declaration_identity(files, declaration_span, declaration_name)?;
     let full_identity = format!("{base_identity}<{}>", formatted_parts.join(", "));
     Ok((captured_graph, full_identity))
+}
+
+impl crate::InterpretedProviderSelections {
+    /// Resolve and capture interpreter-targeted Build provider selections for an
+    /// immediate returned successor Build over frozen `SyntaxTrees` + Stage 02
+    /// side-tables without constructing legacy `TypedTrees`.
+    pub fn capture_for_successor(
+        parsed: &crate::ParsedStageSources,
+        activation: Option<&RetainedDeclaration>,
+        executed: &[crate::declaration_selection::ExecutedProductSelection],
+        timings: &mut crate::CompileTimings,
+    ) -> Result<Self, Vec<Diagnostic>> {
+        if !executed
+            .iter()
+            .any(|event| event.request.operation == BuildOperation::ProviderSelection)
+        {
+            return Ok(Self::default());
+        }
+        let activation = activation
+            .ok_or_else(|| invalid("successor provider selection lost its Build activation"))?;
+        let mut parsed = parsed.clone();
+        parsed.syntax.materialize_all_deferred(timings)?;
+        let syntax = std::sync::Arc::unwrap_or_clone(parsed.syntax.trees);
+        let files = parsed.files;
+        let resolution = syntax_trees_to_symbol_resolved_trees::ResolutionRequest {
+            syntax,
+            sources: Some(std::sync::Arc::clone(&files)),
+            top_level_bindings: parsed.imports,
+        };
+        let indexed = syntax_trees_to_symbol_resolved_trees::index_product_declarations(resolution);
+        if !indexed.is_ok() {
+            return Err(indexed
+                .side_table
+                .refusals()
+                .iter()
+                .map(|refusal| {
+                    Diagnostic::error(format!(
+                        "successor provider resolution refused ({:?})",
+                        refusal.kind
+                    ))
+                    .with_source_span(refusal.span)
+                })
+                .collect());
+        }
+        let syntax = &indexed.ast;
+        let dense = &indexed.dense_index;
+        let resolved = &indexed.side_table;
+        let files = files.as_ref();
+        let rejoin = |original: &source_admission::SourceFile| {
+            let mut matches = files
+                .selected_files()
+                .filter(|file| file.continues_capture_of(original));
+            let first = matches.next()?;
+            matches.next().is_none().then_some(first.source_id)
+        };
+        let activated_file = rejoin(activation.source())
+            .and_then(|id| files.get(id))
+            .ok_or_else(|| invalid("successor provider activation lost its source file"))?;
+        let activation = RetainedDeclaration::from_retained_parts(
+            activated_file.clone(),
+            activation.span(),
+            activation.kind(),
+        )
+        .map_err(invalid)?;
+
+        let lookup = |operand: &ProductDeclarationOperand| -> Result<(Option<SourceId>, String), Vec<Diagnostic>> {
+            if !operand.path.starts_with('|') {
+                return Ok((None, operand.path.clone()));
+            }
+            super::ProductNames {
+                sources: files,
+                resolved,
+            }
+            .resolve(operand.source_span.source_id, &operand.path)
+            .map(|(source, path)| (source, path.to_owned()))
+            .map_err(invalid)
+        };
+        let resolve_operand = |operand: &ProductDeclarationOperand,
+                               subject: bool|
+         -> Result<
+            (
+                SideTableProviderSelectionIdentity,
+                Option<(ProductStaticOperandGraph, String)>,
+                DependencyScope,
+            ),
+            Vec<Diagnostic>,
+        > {
+            let (target, name) = lookup(operand)?;
+            let scope = target
+                .and_then(|id| files.get(id))
+                .map(|file| file.dependency_scope)
+                .unwrap_or(DependencyScope::Product);
+            let mut candidates = syntax
+                .root_item_handles()
+                .iter()
+                .copied()
+                .filter_map(|handle| {
+                    let identifier = match syntax.root_item(handle) {
+                        Item::Trait(definition) if subject && definition.is_boundary => {
+                            &definition.name
+                        }
+                        Item::Machine(machine) if subject && machine.boundary => &machine.name,
+                        Item::Conformance(record) if !subject => record.alias.as_ref()?,
+                        _ => return None,
+                    };
+                    let id = identifier.source_span().source_id;
+                    (identifier.as_str(syntax) == name
+                        && target.is_none_or(|expected| id == expected)
+                        && files.source_is_selected(id)
+                        && files.get(id)?.dependency_scope == scope)
+                        .then(|| {
+                            resolved
+                                .item_symbol(dense, handle)
+                                .map(|symbol| (handle, symbol))
+                        })
+                        .flatten()
+                });
+            let (handle, symbol) = match (candidates.next(), candidates.next()) {
+                (Some(found), None) => found,
+                _ => {
+                    return Err(invalid(format!(
+                        "{} requires one named Product declaration",
+                        operand.path
+                    )));
+                }
+            };
+            let application = if let Some(graph) = &operand.application {
+                let captured = capture_applied_provider_operand(
+                    syntax,
+                    dense,
+                    resolved,
+                    files,
+                    files,
+                    scope,
+                    handle,
+                    &name,
+                    &operand.path,
+                    operand.source_span.source_id,
+                    graph,
+                    &rejoin,
+                )?;
+                Some(captured)
+            } else {
+                None
+            };
+            Ok((
+                SideTableProviderSelectionIdentity {
+                    symbol,
+                    path: operand.path.clone(),
+                    application: application.as_ref().map(|(_, id)| id.clone()),
+                },
+                application,
+                scope,
+            ))
+        };
+
+        let mut overrides = Vec::new();
+        for (ordinal, event) in executed.iter().enumerate() {
+            if event.request.operation != BuildOperation::ProviderSelection {
+                continue;
+            }
+            event.request.validate_shape().map_err(invalid)?;
+            let [slot, implementation] = event.request.operands.as_ref() else {
+                return Err(invalid("provider selection lost its operands"));
+            };
+            let selecting = event
+                .selecting_machine
+                .ok_or_else(|| invalid("provider selection lost its author"))?;
+            let occurrence = event.request.source_span;
+            let producer_file = files
+                .file_at(selecting)
+                .filter(|file| {
+                    files.source_is_selected(selecting.source_id)
+                        && selecting.source_id == occurrence.source_id
+                        && file
+                            .source
+                            .get(occurrence.span.start..occurrence.span.end)
+                            .is_some()
+                })
+                .ok_or_else(|| invalid("Build selection lost its author file"))?;
+            let producer = RetainedDeclaration::from_retained_parts(
+                producer_file.clone(),
+                selecting.span,
+                SymbolKind::Machine,
+            )
+            .map_err(invalid)?;
+            let origin = BuildSelectionOrigin::from_retained_parts(
+                activation.clone(),
+                producer,
+                occurrence.span,
+                Some(ordinal as u64),
+            )
+            .map_err(invalid)?;
+            let (slot_identity, slot_application, slot_scope) = resolve_operand(slot, true)?;
+            let (provider_identity, provider_application, _provider_scope) =
+                resolve_operand(implementation, false)?;
+            let choice = provider_declarations::form_provider_selection_from_side_tables(
+                syntax,
+                dense,
+                resolved,
+                files,
+                slot_scope,
+                slot_identity,
+                slot_application.as_ref().map(|(_, id)| id.as_str()),
+                provider_identity,
+                provider_application.as_ref().map(|(_, id)| id.as_str()),
+                event.target,
+                event
+                    .composition
+                    .unwrap_or(semantic_vocabulary::source_selections::CompositionMode::Fused),
+                occurrence,
+            )
+            .map_err(|error| vec![error])?;
+            let retained = provider_declarations::capture_provider_selection_from_side_tables(
+                syntax,
+                dense,
+                resolved,
+                files,
+                slot_scope,
+                &choice.selection,
+                slot_application,
+                provider_application,
+                choice.composition_mode,
+                origin,
+            )
+            .map_err(invalid)?;
+            if !overrides.contains(&retained) {
+                overrides.push(retained);
+            }
+        }
+        Ok(Self {
+            overrides,
+            defaults: Vec::new(),
+        })
+    }
 }
 
 #[cfg(test)]

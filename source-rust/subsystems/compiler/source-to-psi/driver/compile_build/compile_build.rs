@@ -95,7 +95,10 @@ impl SideTableBuildInterval {
             let Some(source_file) = self.files.file_at(span) else {
                 continue;
             };
-            if !source_file.continues_capture_of(declaration.source()) {
+            if !(source_file.continues_capture_of(declaration.source())
+                || (source_file.origin == source_admission::SourceOrigin::User
+                    && declaration.source().continues_capture_of(source_file)))
+            {
                 continue;
             }
             if let Some((existing, _)) = selected
@@ -118,7 +121,7 @@ impl SideTableBuildInterval {
             && file.dependency_scope == DependencyScope::Build;
         if !toolchain_default {
             let requested = matched_file.package_identity == subject
-                || (subject.is_none()
+                || ((subject.is_none() || matched_file.package_identity.is_none())
                     && matched_file.origin == source_admission::SourceOrigin::User);
             let admitted = self.files.source_is_selected(matched_file.source_id)
                 && !matched_file.origin.is_toolchain()
@@ -295,11 +298,30 @@ impl SideTableBuildInterval {
         publication: terminal_codec::TerminalPublication,
         timings: &mut CompileTimings,
     ) -> Result<SideTableBuildJudgment, Vec<Diagnostic>> {
+        self.judge_and_publish_with_providers_and_timings(
+            entry_item,
+            &crate::InterpretedProviderSelections::default(),
+            publication,
+            timings,
+        )
+    }
+
+    /// Lower, check, and publish this Build interval with explicit interpreter
+    /// provider selections (overrides and package defaults) over additive
+    /// side-tables without `TypedTrees`.
+    pub fn judge_and_publish_with_providers_and_timings(
+        self,
+        entry_item: syntax_trees::declarations::ItemHandle,
+        providers: &crate::InterpretedProviderSelections,
+        publication: terminal_codec::TerminalPublication,
+        timings: &mut CompileTimings,
+    ) -> Result<SideTableBuildJudgment, Vec<Diagnostic>> {
         use diagnostics::DiagnosticStage;
         use lowered_program_to_checked_program::{ProofWorkPolicy, judge_publication};
         use prepared_source::side_table::SpecId;
         use prepared_typed_trees_to_lowered_program::{
-            SideTableLoweringInput, lower_from_side_tables_with_publication,
+            SideTableLoweringInput, lower_from_side_tables_with_providers_and_publication,
+            lower_from_side_tables_with_publication,
         };
         use syntax_trees::item::Item;
 
@@ -407,20 +429,162 @@ impl SideTableBuildInterval {
             crate::driver::declaration_usage::AdvisoryRoots::Build(entry_span.source_id),
         );
 
+        let mut provider_conformance_symbols: Vec<(u32, bool)> = Vec::new();
+        let mut prepared_provider_selections: Vec<
+            prepared_typed_trees_to_lowered_program::side_table_lowering::PreparedProviderSelection,
+        > = Vec::new();
+        if !providers.is_empty() {
+            use prepared_typed_trees_to_lowered_program::side_table_lowering::{
+                DeclaredBoundaryMethod, PreparedProviderSelection,
+            };
+            use semantic_vocabulary::source_selections::ProductTarget;
+            use source_provenance::DependencyScope;
+
+            let interpreter_target = ProductTarget::Interpreter.canonical_name();
+            let explicit =
+                crate::compile_product::provider_declarations::rejoin_in_scope_from_side_tables(
+                    &program.ast,
+                    &program.dense_index,
+                    &program.resolved,
+                    files.as_ref(),
+                    &providers.overrides,
+                    DependencyScope::Build,
+                    false,
+                )?;
+            let defaults =
+                crate::compile_product::provider_declarations::rejoin_in_scope_from_side_tables(
+                    &program.ast,
+                    &program.dense_index,
+                    &program.resolved,
+                    files.as_ref(),
+                    &providers.defaults,
+                    DependencyScope::Build,
+                    true,
+                )?;
+            let choices =
+                crate::compile_product::provider_choices::prepare_provider_choices_from_side_tables(
+                    &explicit,
+                    &defaults,
+                    Some(interpreter_target),
+                )?;
+            for selection in &choices.selections {
+                let Some(trait_def) = program.ast.root_item_handles().iter().find_map(|&handle| {
+                    if program.resolved.item_symbol(&program.dense_index, handle)
+                        != Some(selection.subject.symbol)
+                    {
+                        return None;
+                    }
+                    let Item::Trait(trait_def) = program.ast.root_item(handle) else {
+                        return None;
+                    };
+                    trait_def.is_boundary.then_some(trait_def)
+                }) else {
+                    continue;
+                };
+                let Some(conformance) =
+                    program.ast.root_item_handles().iter().find_map(|&handle| {
+                        if program.resolved.item_symbol(&program.dense_index, handle)
+                            != Some(selection.provider.symbol)
+                        {
+                            return None;
+                        }
+                        let Item::Conformance(conformance) = program.ast.root_item(handle) else {
+                            return None;
+                        };
+                        Some(conformance)
+                    })
+                else {
+                    continue;
+                };
+                if program
+                    .resolved
+                    .conformance_trait(selection.provider.symbol)
+                    != Some(selection.subject.symbol)
+                {
+                    return Err(vec![Diagnostic::error(
+                        "selected Build provider does not implement the resolved boundary service",
+                    )]);
+                }
+                let conf_sym = selection.provider.symbol.raw();
+                if !provider_conformance_symbols
+                    .iter()
+                    .any(|&(symbol, _)| symbol == conf_sym)
+                {
+                    provider_conformance_symbols.push((conf_sym, true));
+                }
+                let schema_name = trait_def.name.as_str(&program.ast).to_owned();
+                let provider_name = conformance
+                    .alias
+                    .as_ref()
+                    .map(|alias| alias.as_str(&program.ast))
+                    .unwrap_or(&selection.provider.path)
+                    .to_owned();
+                let package = files
+                    .get(conformance.trait_name.source_span().source_id)
+                    .and_then(|file| file.package_identity);
+                let custody = match package {
+                    Some(pkg) => {
+                        semantic_vocabulary::compiler_evaluation::DeclarationCustody::Package(pkg)
+                    }
+                    None => {
+                        semantic_vocabulary::compiler_evaluation::DeclarationCustody::UnownedUser
+                    }
+                };
+                let methods = DeclaredBoundaryMethod::for_trait_with_parents(
+                    &program.ast,
+                    &program.dense_index,
+                    &program.resolved,
+                    selection.subject.symbol,
+                    trait_def,
+                )
+                .map_err(|reason| vec![Diagnostic::error(reason)])?;
+                if methods.is_empty() {
+                    continue;
+                }
+                if !prepared_provider_selections.iter().any(|row| {
+                    row.selected
+                        && row.target_name == interpreter_target
+                        && row.trait_symbol_id == selection.subject.symbol.raw()
+                        && row.conformance_symbol_id == conf_sym
+                }) {
+                    prepared_provider_selections.push(PreparedProviderSelection {
+                        target_name: interpreter_target.to_owned(),
+                        schema_name,
+                        trait_symbol_id: selection.subject.symbol.raw(),
+                        provider_name,
+                        conformance_symbol_id: conf_sym,
+                        package,
+                        custody,
+                        selected: true,
+                        methods,
+                    });
+                }
+            }
+        }
+
         // Stage 05: lower to canonical Terminal Psi and drop all frontend tables at the cliff.
         let elaboration = timings
             .record_result(artifacts::compile_timings::source::LOWER, || {
-                lower_from_side_tables_with_publication(
-                    SideTableLoweringInput {
-                        syntax: &program.ast,
-                        dense_index: &program.dense_index,
-                        resolved: &program.resolved,
-                        typed: &program.typed,
-                        prepared: &prepared,
-                        entry_specialization: Some(entry_specialization),
-                    },
-                    publication,
-                )
+                let input = SideTableLoweringInput {
+                    syntax: &program.ast,
+                    dense_index: &program.dense_index,
+                    resolved: &program.resolved,
+                    typed: &program.typed,
+                    prepared: &prepared,
+                    entry_specialization: Some(entry_specialization),
+                };
+                if prepared_provider_selections.is_empty() {
+                    lower_from_side_tables_with_publication(input, publication)
+                } else {
+                    lower_from_side_tables_with_providers_and_publication(
+                        input,
+                        files.as_ref(),
+                        &provider_conformance_symbols,
+                        &[],
+                        &prepared_provider_selections,
+                        publication,
+                    )
+                }
                 .map_err(crate::driver::side_table_pipeline::lowering_diagnostics)
             })
             .map_err(|rows| DiagnosticStage::Lowering.attribute(rows))?;
@@ -787,7 +951,8 @@ impl SideTableProductDeclarations {
 
 fn resolve_and_type_stage_via_side_tables(
     mut parsed: ParsedStageSources,
-    primary: SourceId,
+    entry: source_text::SourceSpan,
+    providers: &crate::InterpretedProviderSelections,
     deferred: imports::DeferredBuildImports,
     timings: &mut CompileTimings,
 ) -> Result<
@@ -797,6 +962,7 @@ fn resolve_and_type_stage_via_side_tables(
     ),
     Vec<Diagnostic>,
 > {
+    let primary = entry.source_id;
     if !parsed.files.source_is_selected(primary)
         || parsed
             .roots
@@ -812,18 +978,334 @@ fn resolve_and_type_stage_via_side_tables(
     parsed.syntax.materialize_all_deferred(timings)?;
     let syntax = Arc::unwrap_or_clone(parsed.syntax.trees);
     let files = parsed.files;
+    let imports = parsed.imports;
     let resolution = syntax_trees_to_symbol_resolved_trees::ResolutionRequest {
-        syntax,
+        syntax: syntax.clone(),
         sources: Some(Arc::clone(&files)),
-        top_level_bindings: parsed.imports,
+        top_level_bindings: imports.clone(),
     };
     let resolved = syntax_trees_to_symbol_resolved_trees::resolve_to_side_table(resolution);
     if !resolved.is_ok() {
-        return Err(deferred.resolution_diagnostics(&resolved));
+        if deferred.is_empty() || !deferred.all_refusals_are_deferred(&resolved) {
+            return Err(deferred.resolution_diagnostics(&resolved));
+        }
+        let program = symbol_resolved_trees_to_typed_trees::type_resolved_syntax_program(resolved);
+        let pruned = prune_unreachable_deferred_build_declarations(
+            syntax,
+            &program,
+            files.as_ref(),
+            entry,
+            providers,
+            &deferred,
+        )?;
+        let clean_resolution = syntax_trees_to_symbol_resolved_trees::ResolutionRequest {
+            syntax: pruned,
+            sources: Some(Arc::clone(&files)),
+            top_level_bindings: imports,
+        };
+        let clean_resolved =
+            syntax_trees_to_symbol_resolved_trees::resolve_to_side_table(clean_resolution);
+        if !clean_resolved.is_ok() {
+            return Err(deferred.resolution_diagnostics(&clean_resolved));
+        }
+        let clean_program =
+            symbol_resolved_trees_to_typed_trees::type_resolved_syntax_program(clean_resolved);
+        require_typed(&clean_program)?;
+        return Ok((clean_program, files));
     }
     let program = symbol_resolved_trees_to_typed_trees::type_resolved_syntax_program(resolved);
     require_typed(&program)?;
     Ok((program, files))
+}
+
+fn root_item_anchor_span(
+    syntax: &syntax_trees::SyntaxTrees,
+    handle: syntax_trees::declarations::ItemHandle,
+) -> source_text::SourceSpan {
+    use syntax_trees::item::Item;
+    match syntax.root_item(handle) {
+        Item::Machine(item) => item.name.source_span(),
+        Item::Trait(item) => item.name.source_span(),
+        Item::Conformance(item) => item.alias.as_ref().map_or_else(
+            || item.trait_name.source_span(),
+            |alias| alias.source_span(),
+        ),
+        Item::Data(item) => item.name.source_span(),
+        Item::Const(item) => item.declaration.name.source_span(),
+        Item::TypeAlias(item) => item.name.source_span(),
+        Item::Domain(item) => item.name.source_span(),
+        Item::Capability(item) => item.name.source_span(),
+        Item::Proposition(item) => item.name.source_span(),
+        Item::Measure(item) => syntax
+            .items
+            .identifier_path_members(item.name)
+            .first()
+            .map_or_else(source_text::SourceSpan::default, |id| id.source_span()),
+        Item::Package(item) => syntax
+            .items
+            .identifier_path_members(item.path)
+            .first()
+            .map_or_else(source_text::SourceSpan::default, |id| id.source_span()),
+        Item::Use(item) => item.span,
+    }
+}
+
+/// Computes each root item's half-open byte range `(source_id, start, end)` within
+/// its source file from sorted root anchor positions.
+fn root_item_ranges(
+    syntax: &syntax_trees::SyntaxTrees,
+) -> Vec<(source_text::SourceId, usize, usize)> {
+    let handles = syntax.root_item_handles();
+    let mut order: Vec<(usize, source_text::SourceId, usize)> = handles
+        .iter()
+        .copied()
+        .enumerate()
+        .map(|(index, handle)| {
+            let anchor = root_item_anchor_span(syntax, handle);
+            (index, anchor.source_id, anchor.span.start)
+        })
+        .collect();
+    order.sort_unstable_by_key(|&(_, src, start)| (src.0, start));
+    let mut ranges = vec![(source_text::SourceId(0), 0usize, 0usize); handles.len()];
+    for pos in 0..order.len() {
+        let (index, src, start) = order[pos];
+        let end = order
+            .get(pos + 1)
+            .filter(|&&(_, next_src, _)| next_src == src)
+            .map_or(usize::MAX, |&(_, _, next_start)| next_start);
+        ranges[index] = (src, start, end);
+    }
+    ranges
+}
+
+fn range_contains(
+    range: (source_text::SourceId, usize, usize),
+    span: source_text::SourceSpan,
+) -> bool {
+    range.0 == span.source_id && range.1 <= span.span.start && span.span.end <= range.2
+}
+
+/// When a Build stage has unavailable `DeferredBuildImports` whose only
+/// Stage 02 refusals belong to declarations referencing those imports, check
+/// whether any such declaration is reachable from the Build entry or its
+/// selected interpreter providers. Reachable deferred declarations fail closed
+/// with their import refusal; unreachable ones are pruned before clean
+/// re-resolution and typing.
+fn prune_unreachable_deferred_build_declarations(
+    mut syntax: syntax_trees::SyntaxTrees,
+    program: &symbol_resolved_trees_to_typed_trees::TypedSyntaxProgram,
+    files: &crate::source_inputs::SourceMap,
+    entry: source_text::SourceSpan,
+    providers: &crate::InterpretedProviderSelections,
+    deferred: &imports::DeferredBuildImports,
+) -> Result<syntax_trees::SyntaxTrees, Vec<Diagnostic>> {
+    use syntax_trees::expression::ExpressionNode;
+    use syntax_trees::item::Item;
+
+    let root_handles = program.ast.root_item_handles();
+    let ranges = root_item_ranges(&program.ast);
+
+    let mut is_deferred = vec![false; root_handles.len()];
+    for (index, &(src, start, end)) in ranges.iter().enumerate() {
+        if deferred.has_declaration_in_range(src, start, end) {
+            is_deferred[index] = true;
+        }
+    }
+
+    // Fail closed if any typing refusal occurred outside a deferred declaration.
+    for refusal in program.typed.refusals() {
+        let inside_deferred = ranges
+            .iter()
+            .enumerate()
+            .any(|(index, &range)| is_deferred[index] && range_contains(range, refusal.span));
+        if !inside_deferred {
+            return Err(program.typing_diagnostics());
+        }
+    }
+
+    // Map Stage 02 SymbolId -> root item index.
+    let mut symbol_to_root: Vec<(u32, usize)> = root_handles
+        .iter()
+        .copied()
+        .enumerate()
+        .filter_map(|(index, handle)| {
+            program
+                .resolved
+                .item_symbol(&program.dense_index, handle)
+                .map(|sym| (sym.raw(), index))
+        })
+        .collect();
+    symbol_to_root.sort_unstable_by_key(|&(sym, _)| sym);
+    let lookup_root = |sym: u32| -> Option<usize> {
+        symbol_to_root
+            .binary_search_by_key(&sym, |&(key, _)| key)
+            .ok()
+            .map(|position| symbol_to_root[position].1)
+    };
+
+    let owner_of = |span: source_text::SourceSpan| -> Option<usize> {
+        ranges
+            .iter()
+            .enumerate()
+            .find(|&(_, &range)| range_contains(range, span))
+            .map(|(index, _)| index)
+    };
+
+    // Build adjacency list between root items from typed call targets,
+    // resolved expression symbols, and resolved type references.
+    let mut adjacency: Vec<Vec<usize>> = vec![Vec::new(); root_handles.len()];
+    let mut resolved_call_callees: Vec<u32> = Vec::new();
+    for dense_idx in 0..program.dense_index.expressions.len() {
+        let Some(expr_handle) = program.dense_index.expressions.handle_at(dense_idx) else {
+            continue;
+        };
+        let expr_slot = dense_idx as u32;
+        if let Some(target_sym) = program.typed.call_target_for_expression(expr_slot) {
+            let expr_node = program.ast.expressions.expression(expr_handle);
+            let expr_span = program.ast.expressions.source_span(expr_handle);
+            if let ExpressionNode::Call(call) = expr_node
+                && let Some(callee_slot) = program.dense_index.expression_slot(call.callee)
+            {
+                resolved_call_callees.push(callee_slot);
+            }
+            if let (Some(owner), Some(target)) = (owner_of(expr_span), lookup_root(target_sym)) {
+                adjacency[owner].push(target);
+            }
+        }
+    }
+    resolved_call_callees.sort_unstable();
+    for dense_idx in 0..program.dense_index.expressions.len() {
+        let Some(expr_handle) = program.dense_index.expressions.handle_at(dense_idx) else {
+            continue;
+        };
+        let expr_slot = dense_idx as u32;
+        if resolved_call_callees.binary_search(&expr_slot).is_ok() {
+            continue;
+        }
+        if let Some(target_sym) = program
+            .resolved
+            .expression_symbol(&program.dense_index, expr_handle)
+        {
+            let expr_span = program.ast.expressions.source_span(expr_handle);
+            if let (Some(owner), Some(target)) =
+                (owner_of(expr_span), lookup_root(target_sym.raw()))
+            {
+                adjacency[owner].push(target);
+            }
+        }
+    }
+    for dense_idx in 0..program.dense_index.type_references.len() {
+        let Some(ty_handle) = program.dense_index.type_references.handle_at(dense_idx) else {
+            continue;
+        };
+        if let Some(target_sym) = program
+            .resolved
+            .type_symbol(&program.dense_index, ty_handle)
+        {
+            use syntax_trees::types::TypeReferenceNode;
+            let ty_span = match program.ast.type_references.type_reference(ty_handle) {
+                TypeReferenceNode::Named(ident) => Some(ident.source_span()),
+                TypeReferenceNode::Generic { base_name, .. } => Some(base_name.source_span()),
+                TypeReferenceNode::StaticSelection(arg)
+                | TypeReferenceNode::ConstructorCarrier(arg) => {
+                    arg.path.last().map(|ident| ident.source_span())
+                }
+                TypeReferenceNode::Reference { .. }
+                | TypeReferenceNode::Constrained { .. }
+                | TypeReferenceNode::FixedArray { .. }
+                | TypeReferenceNode::Slice { .. }
+                | TypeReferenceNode::Callable { .. }
+                | TypeReferenceNode::ConstExpression(_)
+                | TypeReferenceNode::SomeOpening(_)
+                | TypeReferenceNode::Unit => None,
+            };
+            if let Some(ty_span) = ty_span
+                && let (Some(owner), Some(target)) =
+                    (owner_of(ty_span), lookup_root(target_sym.raw()))
+            {
+                adjacency[owner].push(target);
+            }
+        }
+    }
+
+    // Seed reachability from the Build entry and any selected interpreter providers.
+    let mut visited = vec![false; root_handles.len()];
+    let mut worklist = Vec::new();
+    for (index, &handle) in root_handles.iter().enumerate() {
+        if let Item::Machine(machine) = program.ast.root_item(handle)
+            && machine.name.source_span() == entry
+        {
+            visited[index] = true;
+            worklist.push(index);
+        }
+    }
+    if !providers.is_empty() {
+        use source_provenance::DependencyScope;
+        let explicit =
+            crate::compile_product::provider_declarations::rejoin_in_scope_from_side_tables(
+                &program.ast,
+                &program.dense_index,
+                &program.resolved,
+                files,
+                &providers.overrides,
+                DependencyScope::Build,
+                false,
+            )?;
+        let defaults =
+            crate::compile_product::provider_declarations::rejoin_in_scope_from_side_tables(
+                &program.ast,
+                &program.dense_index,
+                &program.resolved,
+                files,
+                &providers.defaults,
+                DependencyScope::Build,
+                true,
+            )?;
+        for selection in explicit.iter().chain(defaults.iter()) {
+            if let Some(target) = lookup_root(selection.provider.symbol.raw())
+                && !visited[target]
+            {
+                visited[target] = true;
+                worklist.push(target);
+            }
+        }
+    }
+
+    while let Some(current) = worklist.pop() {
+        for &next in &adjacency[current] {
+            if !visited[next] {
+                visited[next] = true;
+                worklist.push(next);
+            }
+        }
+    }
+
+    let reached_deferred_ranges: Vec<(source_text::SourceId, usize, usize)> = ranges
+        .iter()
+        .enumerate()
+        .filter(|&(index, _)| visited[index] && is_deferred[index])
+        .map(|(_, &range)| range)
+        .collect();
+    if !reached_deferred_ranges.is_empty() {
+        deferred.require_in_ranges(&reached_deferred_ranges)?;
+    }
+
+    let prune_anchors: Vec<source_text::SourceSpan> = root_handles
+        .iter()
+        .copied()
+        .enumerate()
+        .filter(|&(index, _)| is_deferred[index] && !visited[index])
+        .map(|(_, handle)| root_item_anchor_span(&program.ast, handle))
+        .collect();
+    let kept: Vec<_> = syntax
+        .roots
+        .items
+        .iter()
+        .copied()
+        .filter(|&handle| !prune_anchors.contains(&root_item_anchor_span(&syntax, handle)))
+        .collect();
+    syntax.roots.items = kept;
+    Ok(syntax)
 }
 
 pub(super) fn resolve_and_type_declarations(
@@ -931,7 +1413,8 @@ impl ProductDeclarationSource {
         let deferred = imports::DeferredBuildImports::new(self.0.pending_imports)?;
         let (program, files) = resolve_and_type_stage_via_side_tables(
             self.0.parsed,
-            self.0.entry.source_id,
+            self.0.entry,
+            &crate::InterpretedProviderSelections::default(),
             deferred,
             timings,
         )?;
@@ -957,12 +1440,24 @@ impl BuildStageSource {
         self,
         timings: &mut CompileTimings,
     ) -> Result<SideTableBuildInterval, Vec<Diagnostic>> {
+        self.prepare_side_table_with_providers(
+            &crate::InterpretedProviderSelections::default(),
+            timings,
+        )
+    }
+
+    pub fn prepare_side_table_with_providers(
+        self,
+        providers: &crate::InterpretedProviderSelections,
+        timings: &mut CompileTimings,
+    ) -> Result<SideTableBuildInterval, Vec<Diagnostic>> {
         let deferred = imports::DeferredBuildImports::new(self.pending_imports)?;
         let entry = self.entry;
         let build_sources = self.build_sources;
         let (program, files) = resolve_and_type_stage_via_side_tables(
             self.parsed,
-            entry.source_id,
+            entry,
+            providers,
             deferred,
             timings,
         )?;

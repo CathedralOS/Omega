@@ -1282,7 +1282,22 @@ pub(crate) fn check_standalone_stage_via_side_tables(
     let request =
         side_table_request_from_stage_source(parsed, product, entry_machine_name, timings)?;
     if let Some(retained) = product.policy.activation {
-        let Some(source_id) = parsed.files.rejoined_source_id(retained.source()) else {
+        let rejoined = parsed
+            .files
+            .rejoined_source_id(retained.source())
+            .or_else(|| {
+                let mut captures = parsed.files.selected_files().filter(|file| {
+                    (file.package_identity == product.subject
+                        && file.continues_capture_of(retained.source()))
+                        || (product.subject.is_none()
+                            && file.origin == source_admission::SourceOrigin::User
+                            && (file.continues_capture_of(retained.source())
+                                || retained.source().continues_capture_of(file)))
+                });
+                let candidate = captures.next()?;
+                captures.next().is_none().then_some(candidate.source_id)
+            });
+        let Some(source_id) = rejoined else {
             return Err(vec![Diagnostic::error(
                 "retained declaration is absent or changed in the admitted source context",
             )]);
