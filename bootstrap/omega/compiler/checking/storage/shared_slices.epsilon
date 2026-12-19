@@ -2882,6 +2882,14 @@ machine OmegaScalarCompiler::derived_scalar_order(
             (b.field == fld) && ((b.is_slice_len == 5) || (b.is_slice_len == 6)) && (b.param_offset < crow.argument_count) &&
             (self.result_cond_guard_discharged(state_index, before, lroot, b, guard, truth) == 1) {
             true -> rf_bound_cond_dispatch(lroot, fld, callee, crow, offset, b)
+            _ -> rf_bound_param_slice_cond(lroot, fld, callee, crow, offset, b)
+        }
+    }
+    machine rf_bound_param_slice_cond(lroot: i32, fld: i32, callee: i32, crow: OmegaCallExpressionSyntax, offset: i32, b: OmegaResultFieldBound) {
+        let rslot: i32 = self.checked_slice_length_slot(right);
+        transition (fld >= 0) && (b.field == fld) && (b.is_slice_len == 30) && (b.strict >= strict) &&
+            (self.param_slice_cond_discharged(source, state_index, before, crow, b, rslot, guard, truth) == 1) {
+            true -> 1
             _ -> rf_scan(lroot, fld, callee, crow, offset + 1)
         }
     }
@@ -4457,6 +4465,61 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
         }
     }
     machine cancel_sub_add_right(row: OmegaBinaryExpressionSyntax) {
+        let u: i32 = self.call_result_upper_arg(state_index, row.right);
+        transition (self.derived_order_depth < 4) && (u >= 0) {
+            true -> call_sub_cancel_check(row, row.left, u, self.immutable_value_source(u), 1)
+            _ -> call_sub_cancel_left(row)
+        }
+    }
+    machine call_sub_cancel_left(row: OmegaBinaryExpressionSyntax) {
+        let u: i32 = self.call_result_upper_arg(state_index, row.left);
+        transition (self.derived_order_depth < 4) && (u >= 0) {
+            true -> call_sub_cancel_check(row, row.right, u, self.immutable_value_source(u), 0)
+            _ -> cancel_sub_add_right_orig(row)
+        }
+    }
+    machine call_sub_cancel_check(row: OmegaBinaryExpressionSyntax, base: i32, u: i32, sub_orig: i32, try_left: i32) {
+        transition self.value_kinds[sub_orig] {
+            OmegaCheckedValueKind::ExactSubtraction -> call_sub_cancel_eval(row, base, u, sub_orig,
+                self.parser.binary_expressions[self.value_payloads[sub_orig]], try_left)
+            OmegaCheckedValueKind::ExactWordArithmetic -> call_sub_cancel_word(row, base, u, sub_orig,
+                self.parser.binary_expressions[self.parser.expressions[sub_orig].payload0], try_left)
+            OmegaCheckedValueKind::WidthBoundArithmetic -> call_sub_cancel_word(row, base, u, sub_orig,
+                self.parser.binary_expressions[self.parser.expressions[sub_orig].payload0], try_left)
+            _ -> call_sub_cancel_next(row, try_left)
+        }
+    }
+    machine call_sub_cancel_word(row: OmegaBinaryExpressionSyntax, base: i32, u: i32, sub_orig: i32,
+        srow: OmegaBinaryExpressionSyntax, try_left: i32) {
+        transition srow.operator {
+            OmegaBinaryOperatorKind::Subtract -> call_sub_cancel_eval(row, base, u, sub_orig, srow, try_left)
+            _ -> call_sub_cancel_next(row, try_left)
+        }
+    }
+    machine call_sub_cancel_eval(row: OmegaBinaryExpressionSyntax, base: i32, u: i32, sub_orig: i32,
+        srow: OmegaBinaryExpressionSyntax, try_left: i32) {
+        transition (self.same_unsigned_or_place(srow.right, base) == 1) &&
+            ((sub_orig == u) || (self.stable_predicate(state_index, srow.left) == 1)) {
+            true -> call_sub_cancel_prove(row, srow.left, try_left)
+            _ -> call_sub_cancel_next(row, try_left)
+        }
+    }
+    machine call_sub_cancel_prove(row: OmegaBinaryExpressionSyntax, target: i32, try_left: i32) {
+        self.derived_order_depth = self.derived_order_depth + 1;
+        let ok: i32 = self.prove_index_at_length(source, state_index, before, target, slot, guard, truth, strict);
+        self.derived_order_depth = self.derived_order_depth - 1;
+        transition ok {
+            1 -> 1
+            _ -> call_sub_cancel_next(row, try_left)
+        }
+    }
+    machine call_sub_cancel_next(row: OmegaBinaryExpressionSyntax, try_left: i32) {
+        transition try_left {
+            1 -> call_sub_cancel_left(row)
+            _ -> cancel_sub_add_right_orig(row)
+        }
+    }
+    machine cancel_sub_add_right_orig(row: OmegaBinaryExpressionSyntax) {
         let k2: i32 = self.interval_literal(row.right);
         transition (self.derived_order_depth < 4) && (k2 >= 0) {
             true -> cancel_sub_add_check(row, row.left, k2, 1)
@@ -4793,6 +4856,13 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
             (b.field == fld) && ((b.is_slice_len == 5) || (b.is_slice_len == 6)) && (b.param_offset < crow.argument_count) &&
             (self.result_cond_guard_discharged(state_index, before, lroot, b, guard, truth) == 1) {
             true -> rf_len_cond_dispatch(lroot, origin, fld, callee, crow, offset, b)
+            _ -> rf_len_param_slice_cond(lroot, origin, fld, callee, crow, offset, b)
+        }
+    }
+    machine rf_len_param_slice_cond(lroot: i32, origin: i32, fld: i32, callee: i32, crow: OmegaCallExpressionSyntax, offset: i32, b: OmegaResultFieldBound) {
+        transition (fld >= 0) && (b.field == fld) && (b.is_slice_len == 30) && (b.strict >= strict) &&
+            (self.param_slice_cond_discharged(source, state_index, before, crow, b, slot, guard, truth) == 1) {
+            true -> 1
             _ -> rf_len_scan(lroot, origin, fld, callee, crow, offset + 1)
         }
     }

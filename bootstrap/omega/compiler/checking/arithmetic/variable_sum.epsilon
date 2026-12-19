@@ -59,18 +59,24 @@ machine OmegaScalarCompiler::guard_variable_sum(@mutable self, state: i32, a: i3
     machine check(low: i32, high: i32) {
         let sum: i32 = self.immutable_value_source(low);
         transition self.value_kinds[sum] {
-            OmegaCheckedValueKind::ExactAddition -> addition(sum, high)
-            OmegaCheckedValueKind::ExactWordArithmetic -> addition(sum, high)
-            OmegaCheckedValueKind::WidthBoundArithmetic -> addition(sum, high)
+            OmegaCheckedValueKind::ExactAddition -> addition(low, sum, high)
+            OmegaCheckedValueKind::ExactWordArithmetic -> addition(low, sum, high)
+            OmegaCheckedValueKind::WidthBoundArithmetic -> addition(low, sum, high)
             _ -> capacity(low, self.immutable_value_source(high))
         }
     }
-    machine addition(sum: i32, high: i32) {
+    machine addition(low: i32, sum: i32, high: i32) {
         let row: OmegaBinaryExpressionSyntax = self.parser.binary_expressions[self.parser.expressions[sum].payload0];
         transition row.operator {
-            OmegaBinaryOperatorKind::Add -> (self.same_sum_operand(state, high, limit) == 1) &&
-                (self.same_variable_addends(state, a, b, row.left, row.right) == 1)
-            _ -> 0
+            OmegaBinaryOperatorKind::Add -> addition_match(low, row, high)
+            _ -> capacity(low, self.immutable_value_source(high))
+        }
+    }
+    machine addition_match(low: i32, row: OmegaBinaryExpressionSyntax, high: i32) {
+        transition (self.same_sum_operand(state, high, limit) == 1) &&
+            (self.same_variable_addends(state, a, b, row.left, row.right) == 1) {
+            true -> 1
+            _ -> capacity(low, self.immutable_value_source(high))
         }
     }
     machine capacity(low: i32, high: i32) {
@@ -88,8 +94,41 @@ machine OmegaScalarCompiler::guard_variable_sum(@mutable self, state: i32, a: i3
         }
     }
     machine difference(low: i32, row: OmegaBinaryExpressionSyntax) {
-        return (self.same_sum_operand(state, row.left, limit) == 1) &&
-            (self.same_variable_addends(state, a, b, low, row.right) == 1);
+        transition self.same_sum_operand(state, row.left, limit) {
+            1 -> difference_low(low, row.right)
+            _ -> 0
+        }
+    }
+    machine difference_low(low: i32, sub_right: i32) {
+        transition self.same_variable_addends(state, a, b, low, sub_right) {
+            1 -> 1
+            _ -> difference_sub_addend(self.immutable_value_source(low), sub_right)
+        }
+    }
+    machine difference_sub_addend(low_src: i32, sub_right: i32) {
+        transition (reverse == 0) && (omega_unsigned_width(self.cell_types[98304 + low_src]) > 0) {
+            true -> difference_sub_addend_kind(low_src, sub_right)
+            _ -> 0
+        }
+    }
+    machine difference_sub_addend_kind(low_src: i32, sub_right: i32) {
+        transition self.value_kinds[low_src] {
+            OmegaCheckedValueKind::ExactAddition -> difference_sub_addend_op(
+                self.parser.binary_expressions[self.value_payloads[low_src]], sub_right)
+            OmegaCheckedValueKind::ExactWordArithmetic -> difference_sub_addend_op(
+                self.parser.binary_expressions[self.parser.expressions[low_src].payload0], sub_right)
+            OmegaCheckedValueKind::WidthBoundArithmetic -> difference_sub_addend_op(
+                self.parser.binary_expressions[self.parser.expressions[low_src].payload0], sub_right)
+            _ -> 0
+        }
+    }
+    machine difference_sub_addend_op(arow: OmegaBinaryExpressionSyntax, sub_right: i32) {
+        transition arow.operator {
+            OmegaBinaryOperatorKind::Add ->
+                (self.same_variable_addends(state, a, b, arow.left, sub_right) == 1) ||
+                (self.same_variable_addends(state, a, b, arow.right, sub_right) == 1)
+            _ -> 0
+        }
     }
 }
 
@@ -191,6 +230,46 @@ machine OmegaScalarCompiler::prove_variable_sum_direct(@mutable self, state: i32
     machine zero_right(y: i32) {
         transition y == 0 {
             true -> zero_other(a)
+            _ -> const_limit_check(self.interval_literal(a), y, self.interval_literal(limit))
+        }
+    }
+    machine const_limit_check(lx: i32, ly: i32, lz: i32) {
+        transition lz >= 0 {
+            true -> const_limit_rel(lx, ly, lz)
+            _ -> definition()
+        }
+    }
+    machine const_limit_rel(lx: i32, ly: i32, lz: i32) {
+        transition relation {
+            OmegaSumRelation::AtMost -> const_limit_side(lx, ly, lz, 0)
+            OmegaSumRelation::Strict -> const_limit_side(lx, ly, lz, 1)
+            _ -> definition()
+        }
+    }
+    machine const_limit_side(lx: i32, ly: i32, lz: i32, is_strict: i32) {
+        transition (ly >= 0) && (lz >= ly + is_strict) {
+            true -> const_limit_prove(a, lz - ly - is_strict, lx, lz, is_strict, 1)
+            _ -> const_limit_left(lx, lz, is_strict)
+        }
+    }
+    machine const_limit_left(lx: i32, lz: i32, is_strict: i32) {
+        transition (lx >= 0) && (lz >= lx + is_strict) {
+            true -> const_limit_prove(b, lz - lx - is_strict, -1, lz, is_strict, 0)
+            _ -> definition()
+        }
+    }
+    machine const_limit_prove(other: i32, cap: i32, lx: i32, lz: i32, is_strict: i32, retry_left: i32) {
+        let oslot: i32 = self.sum_operand(state, other);
+        transition (oslot >= 0) &&
+            (((guard >= 0) && (self.guard_implies(OmegaGuardGoal::WordCeiling(oslot, 0, cap, 0), guard, truth) == 1)) ||
+             (self.statement_arm_stable_goal(state, before, OmegaGuardGoal::WordCeiling(oslot, 0, cap, 0)) == 1)) {
+            true -> 1
+            _ -> const_limit_retry(lx, lz, is_strict, retry_left)
+        }
+    }
+    machine const_limit_retry(lx: i32, lz: i32, is_strict: i32, retry_left: i32) {
+        transition retry_left {
+            1 -> const_limit_left(lx, lz, is_strict)
             _ -> definition()
         }
     }

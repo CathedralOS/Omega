@@ -2794,10 +2794,78 @@ machine OmegaScalarCompiler::same_sum_place_at(@mutable self, expr: i32, expecte
     }
     machine slice_operand() {
         transition self.value_kinds[expected] {
-            OmegaCheckedValueKind::ForwardedReference -> self.slice_length_operand(expr, self.value_payloads[expected])
+            OmegaCheckedValueKind::ForwardedReference -> slice_fwd(self.value_payloads[expected])
             OmegaCheckedValueKind::Place -> self.same_scalar_place(expr, expected)
+            OmegaCheckedValueKind::SliceSubrange -> slice_subrange(self.value_states[expected])
             _ -> 0
         }
+    }
+    machine slice_subrange(st: i32) {
+        transition st >= 0 {
+            true -> slice_subrange_len(self.subrange_exact_length_expr(st, self.slice_subranges[expected]))
+            _ -> 0
+        }
+    }
+    machine slice_subrange_len(len_expr: i32) {
+        return (len_expr >= 0) &&
+            ((self.same_scalar_place(expr, len_expr) == 1) ||
+             (self.same_unsigned_value(expr, len_expr) == 1));
+    }
+    machine slice_fwd(slot: i32) {
+        transition self.slice_length_operand(expr, slot) {
+            1 -> 1
+            _ -> self.nonzero_match_slice_length(expr, slot)
+        }
+    }
+}
+
+// When `expr` is an immutable unsigned place initialized by a 2-arm MatchExpr
+// whose arms are `0` and `slot.length` (in either order), and the active scope
+// proves `expr >= 1`, `expr` is equal to `slot.length`.
+machine OmegaScalarCompiler::nonzero_match_slice_length(
+    @mutable self, expr: i32, slot: i32
+) -> i32 {
+    transition (expr >= 0) && (slot >= 0) {
+        true -> check_place()
+        _ -> 0
+    }
+    machine check_place() {
+        transition self.value_kinds[expr] {
+            OmegaCheckedValueKind::Place -> check_floor()
+            _ -> 0
+        }
+    }
+    machine check_floor() {
+        transition (self.place_indirect[expr] == 0) && (self.place_fields[expr] < 0) &&
+            (omega_unsigned_width(self.place_types[expr]) > 0) &&
+            (self.active_scope_goal(expr,
+                OmegaGuardGoal::WordFloor(self.place_roots[expr], self.place_offsets[expr], 1, 0), 1) == 1) {
+            true -> check_origin(self.immutable_value_source(expr))
+            _ -> 0
+        }
+    }
+    machine check_origin(orig: i32) {
+        transition (orig >= 0) && (orig != expr) {
+            true -> origin_kind(orig)
+            _ -> 0
+        }
+    }
+    machine origin_kind(orig: i32) {
+        transition self.value_kinds[orig] {
+            OmegaCheckedValueKind::MatchExpr -> match_row(self.parser.expressions[orig])
+            _ -> 0
+        }
+    }
+    machine match_row(mrow: OmegaExpressionSyntax) {
+        transition (mrow.payload0 >= 0) && (mrow.payload1 >= 0) {
+            true -> match_arm(mrow.payload1, self.parser.match_arms[mrow.payload0])
+            _ -> 0
+        }
+    }
+    machine match_arm(fallback: i32, arm: OmegaValueMatchArm) {
+        return (arm.next_arm < 0) &&
+            (((self.interval_literal(arm.value) == 0) && (self.slice_length_operand(fallback, slot) == 1)) ||
+             ((self.interval_literal(fallback) == 0) && (self.slice_length_operand(arm.value, slot) == 1)));
     }
 }
 
@@ -2940,6 +3008,8 @@ machine OmegaScalarCompiler::unsigned_expr_floor(
     machine check(u: i32) {
         transition self.value_kinds[u] {
             OmegaCheckedValueKind::Literal -> (self.value_payloads[u] >= 0) && (self.value_payloads[u] >= minimum)
+            OmegaCheckedValueKind::WideLiteral -> (self.wide_literal_highs[u] != 0) ||
+                (self.value_payloads[u] < 0) || (self.value_payloads[u] >= minimum)
             OmegaCheckedValueKind::Place -> place(u, self.immutable_value_source(u))
             OmegaCheckedValueKind::ExactAddition -> add(u, self.parser.binary_expressions[self.value_payloads[u]])
             OmegaCheckedValueKind::ExactWordArithmetic -> add(u, self.parser.binary_expressions[self.parser.expressions[u].payload0])
@@ -4067,13 +4137,13 @@ machine OmegaScalarCompiler::active_scope_proves(
     machine order_lo_kind(lo: i32, hi: i32, is_strict: i32, fallback_diff: i32, sub_expr: i32, lit_expr: i32, need_lit: i32) {
         transition self.value_kinds[lo] {
             OmegaCheckedValueKind::Place -> order_hi_kind(lo, hi, is_strict, fallback_diff, sub_expr, lit_expr, need_lit)
-            _ -> order_lit_lo(lo, hi, is_strict, self.interval_literal(lo), fallback_diff, sub_expr, lit_expr, need_lit)
+            _ -> order_lit_lo(lo, hi, is_strict, self.small_unsigned_lit(lo), fallback_diff, sub_expr, lit_expr, need_lit)
         }
     }
     machine order_hi_kind(lo: i32, hi: i32, is_strict: i32, fallback_diff: i32, sub_expr: i32, lit_expr: i32, need_lit: i32) {
         transition self.value_kinds[hi] {
             OmegaCheckedValueKind::Place -> order_both_places(lo, hi, is_strict, fallback_diff, sub_expr, lit_expr, need_lit)
-            _ -> order_lit_hi(lo, hi, is_strict, self.interval_literal(hi), fallback_diff, sub_expr, lit_expr, need_lit)
+            _ -> order_lit_hi(lo, hi, is_strict, self.small_unsigned_lit(hi), fallback_diff, sub_expr, lit_expr, need_lit)
         }
     }
     machine order_both_places(lo: i32, hi: i32, is_strict: i32, fallback_diff: i32, sub_expr: i32, lit_expr: i32, need_lit: i32) {
@@ -4087,7 +4157,7 @@ machine OmegaScalarCompiler::active_scope_proves(
                 self.place_roots[lo], self.place_offsets[lo],
                 self.place_roots[hi], self.place_offsets[hi], is_strict), stable_only) == 1) {
             true -> 1
-            _ -> order_lit_hi(lo, hi, is_strict, self.interval_literal(hi), fallback_diff, sub_expr, lit_expr, need_lit)
+            _ -> order_lit_hi(lo, hi, is_strict, self.small_unsigned_lit(hi), fallback_diff, sub_expr, lit_expr, need_lit)
         }
     }
     machine order_lit_hi(lo: i32, hi: i32, is_strict: i32, k: i32, fallback_diff: i32, sub_expr: i32, lit_expr: i32, need_lit: i32) {
@@ -4098,7 +4168,7 @@ machine OmegaScalarCompiler::active_scope_proves(
             (self.active_scope_goal(expr, OmegaGuardGoal::WordCeiling(
                 self.place_roots[lo], self.place_offsets[lo], k - is_strict, 0), stable_only) == 1) {
             true -> 1
-            _ -> order_lit_lo(lo, hi, is_strict, self.interval_literal(lo), fallback_diff, sub_expr, lit_expr, need_lit)
+            _ -> order_lit_lo(lo, hi, is_strict, self.small_unsigned_lit(lo), fallback_diff, sub_expr, lit_expr, need_lit)
         }
     }
     machine order_lit_lo(lo: i32, hi: i32, is_strict: i32, k: i32, fallback_diff: i32, sub_expr: i32, lit_expr: i32, need_lit: i32) {
@@ -4166,14 +4236,16 @@ machine OmegaScalarCompiler::active_scope_proves(
         transition want {
             1 -> (self.active_scope_proves(row.left, 1, stable_only) == 1) &&
                 (self.active_scope_proves(row.right, 1, stable_only) == 1)
-            _ -> 0
+            _ -> (self.active_scope_proves(row.left, 0, stable_only) == 1) ||
+                (self.active_scope_proves(row.right, 0, stable_only) == 1)
         }
     }
     machine both_disj(row: OmegaBinaryExpressionSyntax) {
         transition want {
             0 -> (self.active_scope_proves(row.left, 0, stable_only) == 1) &&
                 (self.active_scope_proves(row.right, 0, stable_only) == 1)
-            _ -> 0
+            _ -> (self.active_scope_proves(row.left, 1, stable_only) == 1) ||
+                (self.active_scope_proves(row.right, 1, stable_only) == 1)
         }
     }
     machine eq_side(left: i32, right: i32, is_eq: i32) {
@@ -5713,6 +5785,21 @@ machine OmegaScalarCompiler::ordered_right_read_scoped(
                 ((self.place_indirect[origin] == 0) || (self.place_indirect[origin] == 1)) &&
                 (omega_unsigned_width(self.place_types[origin]) > 0)
             _ -> 0
+        }
+    }
+}
+
+machine OmegaScalarCompiler::small_unsigned_lit(@mutable self, v: i32) -> i32 {
+    let orig: i32 = self.immutable_value_source(v);
+    transition self.value_kinds[orig] {
+        OmegaCheckedValueKind::Literal -> self.value_payloads[orig]
+        OmegaCheckedValueKind::WideLiteral -> wide(orig)
+        _ -> -1
+    }
+    machine wide(orig: i32) {
+        transition (self.wide_literal_highs[orig] == 0) && (self.value_payloads[orig] >= 0) {
+            true -> self.value_payloads[orig]
+            _ -> -1
         }
     }
 }
