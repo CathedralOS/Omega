@@ -60,6 +60,7 @@ const O_CLOEXEC: c_int = 0o2000000;
 const F_DUPFD_CLOEXEC: c_int = 1030;
 const SOL_SOCKET: c_int = 1;
 const SCM_RIGHTS: c_int = 1;
+const MSG_CTRUNC: c_int = 0x0008;
 const MSG_NOSIGNAL: c_int = 0x4000;
 const MSG_CMSG_CLOEXEC: c_int = 0x4000_0000;
 
@@ -355,6 +356,17 @@ struct LaunchRequest {
     private_root: Option<PrivateRootSpec>,
 }
 
+fn close_received_descriptors(descriptors: &mut Vec<c_int>) {
+    for descriptor in descriptors.drain(..) {
+        if descriptor >= 0 {
+            // SAFETY: each descriptor was received from `SCM_RIGHTS` and is owned here.
+            unsafe {
+                let _ = close(descriptor);
+            }
+        }
+    }
+}
+
 fn recv_fd_batch(
     expected_descriptor_count: usize,
     received_descriptors: &mut Vec<c_int>,
@@ -389,34 +401,40 @@ fn recv_fd_batch(
             if receive_errno == 4 {
                 continue;
             }
+            close_received_descriptors(received_descriptors);
             return Err(io::Error::from_raw_os_error(receive_errno));
         }
-        if received_byte_count != 1 || marker[0] != b'F' {
+        let control_byte_count = message_header.msg_controllen;
+        if received_byte_count != 1
+            || marker[0] != b'F'
+            || (message_header.msg_flags & MSG_CTRUNC) != 0
+            || control_byte_count > 512
+        {
+            close_received_descriptors(received_descriptors);
             return Err(io::Error::from_raw_os_error(22));
         }
+        let before_count = received_descriptors.len();
         let control_header_size = size_of::<CmsgHdr>();
         let mut control_byte_offset = 0usize;
-        // SAFETY: `msg_controllen` bytes were populated by `recvmsg`.
-        let control_byte_count = message_header.msg_controllen;
-        while control_byte_offset + control_header_size <= control_byte_count {
+        // SAFETY: `control_byte_count <= 512` bytes were populated by `recvmsg`.
+        while let Some(header_end) = control_byte_offset.checked_add(control_header_size)
+            && header_end <= control_byte_count
+        {
             let control_header_pointer =
                 unsafe { ancillary_buffer.bytes.as_ptr().add(control_byte_offset) }
                     .cast::<CmsgHdr>();
             let control_header = unsafe { std::ptr::read_unaligned(control_header_pointer) };
-            if control_header.cmsg_len < control_header_size
-                || control_byte_offset + control_header.cmsg_len > control_byte_count
-            {
+            let Some(message_end) = control_byte_offset.checked_add(control_header.cmsg_len) else {
+                break;
+            };
+            if control_header.cmsg_len < control_header_size || message_end > control_byte_count {
                 break;
             }
             if control_header.cmsg_level == SOL_SOCKET && control_header.cmsg_type == SCM_RIGHTS {
                 let descriptor_byte_count = control_header.cmsg_len - control_header_size;
                 let descriptor_count = descriptor_byte_count / size_of::<c_int>();
-                let descriptor_data_pointer = unsafe {
-                    ancillary_buffer
-                        .bytes
-                        .as_ptr()
-                        .add(control_byte_offset + control_header_size)
-                };
+                let descriptor_data_pointer =
+                    unsafe { ancillary_buffer.bytes.as_ptr().add(header_end) };
                 for descriptor_index in 0..descriptor_count {
                     let received_descriptor = unsafe {
                         std::ptr::read_unaligned(
@@ -428,12 +446,24 @@ fn recv_fd_batch(
                     received_descriptors.push(received_descriptor);
                 }
             }
-            let aligned_message_size =
-                (control_header.cmsg_len + size_of::<usize>() - 1) & !(size_of::<usize>() - 1);
+            let Some(padded_len) = control_header.cmsg_len.checked_add(size_of::<usize>() - 1)
+            else {
+                break;
+            };
+            let aligned_message_size = padded_len & !(size_of::<usize>() - 1);
             if aligned_message_size == 0 {
                 break;
             }
-            control_byte_offset += aligned_message_size;
+            let Some(next_offset) = control_byte_offset.checked_add(aligned_message_size) else {
+                break;
+            };
+            control_byte_offset = next_offset;
+        }
+        if received_descriptors.len() == before_count
+            || received_descriptors.len() > expected_descriptor_count
+        {
+            close_received_descriptors(received_descriptors);
+            return Err(io::Error::from_raw_os_error(22));
         }
     }
     Ok(())
@@ -471,7 +501,11 @@ fn read_request() -> io::Result<LaunchRequest> {
     let retained_count = read_u32(&mut r)? as usize;
     let mut target_fds = Vec::with_capacity(retained_count);
     for _ in 0..retained_count {
-        target_fds.push(read_i32(&mut r)?);
+        let target_fd = read_i32(&mut r)?;
+        if target_fd < 0 || target_fd >= c_int::MAX - 1 || target_fds.contains(&target_fd) {
+            return Err(io::Error::from_raw_os_error(22));
+        }
+        target_fds.push(target_fd);
     }
 
     let mut private_root_meta = None;
@@ -515,12 +549,15 @@ fn read_request() -> io::Result<LaunchRequest> {
         ));
     }
 
-    let total_fds = retained_count + extra_fds;
+    let total_fds = retained_count
+        .checked_add(extra_fds)
+        .ok_or_else(|| io::Error::from_raw_os_error(22))?;
     let mut received_fds = Vec::with_capacity(total_fds);
     if total_fds > 0 {
         recv_fd_batch(total_fds, &mut received_fds)?;
     }
     if received_fds.len() != total_fds {
+        close_received_descriptors(&mut received_fds);
         return Err(io::Error::from_raw_os_error(22));
     }
 
@@ -641,6 +678,10 @@ unsafe fn write_proc_file(path: *const c_char, bytes: &[u8]) -> Result<(), c_int
                 close(fd);
                 return Err(err);
             }
+            if n == 0 {
+                close(fd);
+                return Err(5);
+            }
             written += n as usize;
         }
         close(fd);
@@ -704,6 +745,8 @@ unsafe fn send_root_fd(sender: c_int, root_fd: c_int) -> Result<(), c_int> {
 
 unsafe fn enter_private_root(
     spec: &PrivateRootSpec,
+    image_fd: c_int,
+    sender_fd: c_int,
     argv_ptrs: *const *const c_char,
     envp_ptrs: *const *const c_char,
 ) -> c_int {
@@ -791,12 +834,12 @@ unsafe fn enter_private_root(
                 ));
             }
         }
-        if spec.sender_fd >= 0 {
+        if sender_fd >= 0 {
             let root_fd = open(c"/".as_ptr(), spec.o_path_dir_flags, 0_u32);
             if root_fd < 0 {
                 return last_errno();
             }
-            let res = send_root_fd(spec.sender_fd, root_fd);
+            let res = send_root_fd(sender_fd, root_fd);
             close(root_fd);
             if let Err(err) = res {
                 return err;
@@ -854,7 +897,12 @@ unsafe fn enter_private_root(
         check!(syscall(SYS_CAPSET, &raw const header, data.as_ptr()) as c_int);
 
         if spec.purpose != PURPOSE_NATIVE_TEST {
-            let filter_len = spec.seccomp_filter.len() as u16;
+            let Ok(filter_len) = u16::try_from(spec.seccomp_filter.len()) else {
+                return 22;
+            };
+            if filter_len == 0 {
+                return 22;
+            }
             let program = SockFprog {
                 len: filter_len,
                 filter: spec.seccomp_filter.as_ptr().cast::<u8>(),
@@ -871,7 +919,7 @@ unsafe fn enter_private_root(
 
         syscall(
             SYS_EXECVEAT,
-            spec.image_fd,
+            image_fd,
             c"".as_ptr(),
             argv_ptrs,
             envp_ptrs,
@@ -915,8 +963,9 @@ unsafe fn run_child(
             moved_err
         };
 
-        // Relocate received retained descriptors above `max_target` and `err_fd` so
-        // `dup2` onto exact target descriptor numbers cannot clobber any sibling.
+        // Relocate received retained descriptors and any `private_root` descriptors
+        // above `max_target` and `err_fd` so `dup2` onto exact target descriptor
+        // numbers cannot clobber any sibling, `image_fd`, or `sender_fd`.
         // Descriptors received with `MSG_CMSG_CLOEXEC` that already sit above
         // `max_target` and differ from `err_fd` can stay in place.
         let relocation_floor = max_target.max(err_fd) + 1;
@@ -931,6 +980,28 @@ unsafe fn run_child(
             }
             close(received);
             temp_retained[descriptor_index].1 = relocated_fd;
+        }
+        let mut private_root_fds = req
+            .private_root
+            .as_ref()
+            .map(|spec| (spec.image_fd, spec.sender_fd));
+        if let Some((image_fd, sender_fd)) = private_root_fds.as_mut() {
+            if *image_fd <= max_target || *image_fd == err_fd {
+                let relocated_fd = fcntl(*image_fd, F_DUPFD_CLOEXEC, relocation_floor);
+                if relocated_fd < 0 {
+                    child_fail(err_fd, last_errno());
+                }
+                close(*image_fd);
+                *image_fd = relocated_fd;
+            }
+            if *sender_fd >= 0 && (*sender_fd <= max_target || *sender_fd == err_fd) {
+                let relocated_fd = fcntl(*sender_fd, F_DUPFD_CLOEXEC, relocation_floor);
+                if relocated_fd < 0 {
+                    child_fail(err_fd, last_errno());
+                }
+                close(*sender_fd);
+                *sender_fd = relocated_fd;
+            }
         }
 
         close(CTRL_FD);
@@ -962,9 +1033,14 @@ unsafe fn run_child(
             child_fail(err_fd, last_errno());
         }
 
-        if let Some(spec) = &req.private_root {
-            let err =
-                enter_private_root(spec, req.argv.pointers.as_ptr(), req.envp.pointers.as_ptr());
+        if let (Some(spec), Some((image_fd, sender_fd))) = (&req.private_root, private_root_fds) {
+            let err = enter_private_root(
+                spec,
+                image_fd,
+                sender_fd,
+                req.argv.pointers.as_ptr(),
+                req.envp.pointers.as_ptr(),
+            );
             child_fail(err_fd, err);
         }
 
