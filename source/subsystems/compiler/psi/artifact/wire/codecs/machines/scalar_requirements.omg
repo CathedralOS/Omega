@@ -62,6 +62,13 @@ public machine read_obligations(
     }
 }
 
+// Arithmetic operands distinguish literal bits from formal identities.
+public data Operand [copy] {
+    case Invalid;
+    case Value(id: u64);
+    case Constant(bits: u64);
+}
+
 // A scalar SSA identity and a structural place are separate namespaces.
 // A field uses the parameter ordinal and its checked scalar position.
 public data Term [copy] {
@@ -69,12 +76,36 @@ public data Term [copy] {
     case Constant(bits: u64);
     case Value(id: u64);
     case Remainder(id: u64, divisor: u64);
-    case Additive(left: u64, right: u64, subtract: bool);
+    case Additive(left: Operand, right: Operand, subtract: bool);
     case Widened(id: u64, width: u16);
     // A range established by a linked call is not a value identity.
     case Returned(index: u64);
     case Field(place: u64, slot: u64);
     case Indexed(place: u64, first: u64, count: u64, id: u64, width: u16);
+}
+
+public machine operand_id(
+    value: Operand
+) -> u64 {
+    match value {
+        Operand::Value { id } -> id,
+        _ -> 0
+    }
+}
+
+machine same_operand(
+    a: Operand,
+    b: Operand
+) -> bool {
+    match a {
+        Operand::Value { id } -> id != 0 && id == operand_id(b),
+        Operand::Constant { bits } ->
+            match b {
+                Operand::Constant { bits as other } -> bits == other,
+                _ -> false
+            },
+        _ -> false
+    }
 }
 
 public machine value_id(
@@ -92,7 +123,11 @@ public machine formal_id(
     term: Term
 ) -> u64 {
     match term {
-        Term::Additive { left,.. } -> left,
+        Term::Additive { left, right,.. } ->
+            match operand_id(left) == 0 {
+                true -> operand_id(right),
+                false -> operand_id(left)
+            },
         Term::Indexed { id,.. } -> id,
         Term::Remainder { id,.. } -> id,
         Term::Widened { id,.. } -> id,
@@ -160,7 +195,8 @@ machine term(
                 }
             }
         },
-        (size.value == 3 || size.value == 5) && tag.value == 1 && !|scalar|::is_boolean(ty) -> binary(bytes, @mutable reader, ty, size.value == 5, source),
+        !|scalar|::is_boolean(ty) && ((tag.value == 1 && (size.value == 3 || size.value == 5)) || (tag.value == 3 && size.value == 3)) ->
+            binary(bytes, @mutable reader, tag.value, ty, size.value == 5, source),
         size.value == 1 && tag.value == 1 -> {
             let id: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
             match id.status == |err|::CODEC_OK && id.value != 0 {
@@ -219,16 +255,21 @@ machine term(
                 }
             }
         },
-        _ -> {
-            // A closed predicate has no fields. Keep an addressable backing
-            // for the empty view across the evaluator call.
-            mutable fields: [|predicates|::Field; 1];
-            let value: |ranges|::ScalarInterval = |predicates|::evaluate(bytes, |predicates|::Subject { .. }, @fields[..0]).value;
-            match value.valid && value.lo == value.hi && |scalar|::same_type(value.ty, ty) {
-                true -> Term::Constant { bits: |ranges|::word(value.lo) },
-                false -> Term::Invalid
-            }
-        }
+        _ -> closed(bytes, ty)
+    }
+}
+
+machine closed(
+    bytes: @[u8],
+    ty: |scalar|::ScalarType
+) -> Term {
+    // A closed predicate has no fields. Keep an addressable backing
+    // for the empty view across the evaluator call.
+    mutable fields: [|predicates|::Field; 1];
+    let value: |ranges|::ScalarInterval = |predicates|::evaluate(bytes, |predicates|::Subject { .. }, @fields[..0]).value;
+    match value.valid && value.lo == value.hi && |scalar|::same_type(value.ty, ty) {
+        true -> Term::Constant { bits: |ranges|::word(value.lo) },
+        false -> Term::Invalid
     }
 }
 
@@ -309,58 +350,75 @@ machine widening(
 machine binary(
     bytes: @[u8],
     reader: @mutable |wire|::WireReader,
+    first: u8,
     ty: |scalar|::ScalarType,
     widened: bool,
     source: @mutable |scalar|::ScalarType
 ) -> Term {
-    let id: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-    let input: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(reader, bytes);
-    let original: |scalar|::ScalarType = |scalar|::admitted_type(input.value);
-    $source = original;
+    mutable second: |scalar|::ScalarType;
+    let left: Operand = operand(bytes, reader, first, ty, widened, source);
+    let next: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+    let right: Operand = operand(bytes, reader, next.value, ty, widened, @mutable second);
+    let op: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+    let result: |places|::ReadScalarTypeResult = |places|::decode_integer_type_wire(reader, bytes);
     transition {
-        id.status != |err|::CODEC_OK || id.value == 0 || input.status != |err|::CODEC_OK -> Term::Invalid,
-        !widened && !|scalar|::same_type(ty, original) -> Term::Invalid,
-        widened && !extension(bytes, reader, original, ty) -> Term::Invalid,
-        _ ->
-            match |wire|::read_u8(reader, bytes).value {
-                1 -> {
-                    let rhs: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-                    let second: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(reader, bytes);
-                    let valid: bool = !widened || extension(bytes, reader, original, ty);
-                    let operation: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-                    let result: |places|::ReadScalarTypeResult = |places|::decode_integer_type_wire(reader, bytes);
-                    transition {
-                        rhs.status != |err|::CODEC_OK || rhs.value == 0 || second.status != |err|::CODEC_OK -> Term::Invalid,
-                        !valid || (operation.value != 25 && operation.value != 26) || result.status != |err|::CODEC_OK -> Term::Invalid,
-                        !|scalar|::same_type(original, |scalar|::admitted_type(second.value)) || !|scalar|::same_type(ty, |scalar|::admitted_type(result.value)) ->
-                            Term::Invalid,
-                        _ -> Term::Additive {
-                                left: id.value,
-                                right: rhs.value,
-                                subtract: operation.value == 26
-                            }
-                    }
-                },
-                3 -> {
-                    let modulus: |ranges|::ScalarInterval = |predicates|::literal(bytes, reader);
-                    transition {
-                        widened || ty.signed || !modulus.valid || modulus.lo <= 0 || !|scalar|::same_type(ty, modulus.ty) -> Term::Invalid,
-                        |wire|::read_u8(reader, bytes).value != 29 -> Term::Invalid,
-                        _ -> Term::Remainder { id: id.value, divisor: |ranges|::word(modulus.lo) }
-                    }
-                },
+        first == 3 && next.value != 1 -> {
+            $source = ty;
+            closed(bytes, ty)
+        },
+        !|scalar|::same_type($source, second) || left in Operand::Invalid || right in Operand::Invalid -> Term::Invalid,
+        next.status != |err|::CODEC_OK || op.status != |err|::CODEC_OK || result.status != |err|::CODEC_OK -> Term::Invalid,
+        !|scalar|::same_type(ty, |scalar|::admitted_type(result.value)) -> Term::Invalid,
+        op.value == 25 || op.value == 26 -> Term::Additive { left: left, right: right, subtract: op.value == 26 },
+        op.value == 29 && !widened && !ty.signed && operand_id(left) != 0 ->
+            match right {
+                Operand::Constant { bits } ->
+                    match bits != 0 {
+                        true -> Term::Remainder { id: operand_id(left), divisor: bits },
+                        false -> Term::Invalid
+                    },
                 _ -> Term::Invalid
-            }
+            },
+        _ -> Term::Invalid
     }
 
-    machine extension(
+    machine operand(
         bytes: @[u8],
         reader: @mutable |wire|::WireReader,
-        source: |scalar|::ScalarType,
-        target: |scalar|::ScalarType
-    ) -> bool {
-        let operation: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-        operation.status == |err|::CODEC_OK && widening(bytes, reader, operation.value, source, target)
+        tag: u8,
+        ty: |scalar|::ScalarType,
+        widened: bool,
+        source: @mutable |scalar|::ScalarType
+    ) -> Operand {
+        transition {
+            tag == 3 && !widened -> {
+                let literal: |ranges|::ScalarInterval = |predicates|::literal(bytes, reader);
+                $source = literal.ty;
+                transition literal.valid && |scalar|::same_type(literal.ty, ty) {
+                    true -> Operand::Constant { bits: |ranges|::word(literal.lo) },
+                    false -> Operand::Invalid
+                }
+            },
+            tag != 1 -> Operand::Invalid,
+            _ -> {
+                let id: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+                let input: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(reader, bytes);
+                let original: |scalar|::ScalarType = |scalar|::admitted_type(input.value);
+                $source = original;
+                transition {
+                    id.status != |err|::CODEC_OK || id.value == 0 || input.status != |err|::CODEC_OK -> Operand::Invalid,
+                    !widened && !|scalar|::same_type(ty, original) -> Operand::Invalid,
+                    widened -> {
+                        let extension: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+                        transition extension.status == |err|::CODEC_OK && widening(bytes, reader, extension.value, original, ty) {
+                            true -> Operand::Value { id: id.value },
+                            false -> Operand::Invalid
+                        }
+                    },
+                    _ -> Operand::Value { id: id.value }
+                }
+            }
+        }
     }
 }
 
@@ -550,7 +608,7 @@ public machine same(
         Term::Additive { left, right, subtract } ->
             match b {
                 Term::Additive { left as l, right as r, subtract as minus } ->
-                    subtract == minus && ((left == l && right == r) || (!subtract && left == r && right == l)),
+                    subtract == minus && ((same_operand(left, l) && same_operand(right, r)) || (!subtract && same_operand(left, r) && same_operand(right, l))),
                 _ -> false
             },
         Term::Indexed { place, first, count, id, width } ->

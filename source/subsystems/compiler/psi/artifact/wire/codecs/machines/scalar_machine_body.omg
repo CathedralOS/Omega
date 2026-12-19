@@ -3554,14 +3554,25 @@ machine typed(
     term: |conditions|::Term,
     ty: ScalarType
 ) -> bool {
-    let id: u64 = |conditions|::formal_id(term);
-    transition {
-        id != 0 && !same_type(parameter_type(params, n, id), |conditions|::input_type(term, ty)) -> false,
-        _ ->
-            match term {
-                |conditions|::Term::Additive { right,.. } -> same_type(parameter_type(params, n, right), ty),
-                _ -> true
-            }
+    match term {
+        |conditions|::Term::Additive { left, right,.. } -> valid(params, n, left, ty) && valid(params, n, right, ty),
+        _ -> {
+            let id: u64 = |conditions|::formal_id(term);
+            id == 0 || same_type(parameter_type(params, n, id), |conditions|::input_type(term, ty))
+        }
+    }
+
+    machine valid(
+        params: @[ScalarValue],
+        n: u64,
+        operand: |conditions|::Operand,
+        ty: ScalarType
+    ) -> bool {
+        match operand {
+            |conditions|::Operand::Value { id } -> id != 0 && same_type(parameter_type(params, n, id), ty),
+            |conditions|::Operand::Constant { bits } -> literal_range(bits, ty).valid,
+            _ -> false
+        }
     }
 }
 
@@ -3799,6 +3810,18 @@ machine structural_returns(
     }
 }
 
+machine result_operand(
+    ops: @[ScalarOperation],
+    end: u64,
+    value: u64
+) -> |conditions|::Operand {
+    let slot: u64 = producer(ops, end, value);
+    transition slot < ops.length && ops[slot].kind == INTEGER_CONSTANT {
+        true -> |conditions|::Operand::Constant { bits: ops[slot].constant },
+        false -> |conditions|::Operand::Value { id: value }
+    }
+}
+
 // Exact operations name their operands in this body. Linked calls carry
 // the callee equation with those same caller identities substituted.
 machine returns_expression(
@@ -3818,8 +3841,8 @@ machine returns_expression(
                     |conditions|::same(
                         expected,
                         |conditions|::Term::Additive {
-                            left: ops[slot].left,
-                            right: ops[slot].right,
+                            left: result_operand(ops, slot, ops[slot].left),
+                            right: result_operand(ops, slot, ops[slot].right),
                             subtract: ops[slot].kind == |structural|::OP_EXACT_INTEGER_SUBTRACT
                         }
                     ),
@@ -7174,8 +7197,8 @@ machine coupled(
             let partner: u64 = match expression {
                 |conditions|::Term::Additive { left, right,.. } ->
                     match {
-                        left == id -> right,
-                        right == id -> left,
+                        |conditions|::operand_id(left) == id -> |conditions|::operand_id(right),
+                        |conditions|::operand_id(right) == id -> |conditions|::operand_id(left),
                         _ -> 0
                     },
                 _ -> 0
@@ -7187,7 +7210,8 @@ machine coupled(
                     let total: |ranges|::ScalarInterval = narrow(facts, expression, full, facts.count);
                     let other: |ranges|::ScalarInterval = narrow(facts, |conditions|::Term::Value { id: partner }, full, facts.count);
                     match expression {
-                        |conditions|::Term::Additive { right, subtract,.. } -> |ranges|::operand_bound(current, total, other, subtract, right == id),
+                        |conditions|::Term::Additive { right, subtract,.. } ->
+                            |ranges|::operand_bound(current, total, other, subtract, |conditions|::operand_id(right) == id),
                         _ -> current
                     }
                 }
@@ -7378,6 +7402,22 @@ public machine guarded_range(
     }
 }
 
+machine operand_range(
+    caller: @ScalarBodyResult,
+    table: @ScalarBlocks,
+    arguments: @[u64],
+    params: @[ScalarValue],
+    prior: @[ScalarOperation],
+    ty: ScalarType,
+    atom: |conditions|::Operand
+) -> |ranges|::ScalarInterval {
+    match atom {
+        |conditions|::Operand::Value { id } -> |operand_ranges|::of_value(caller, table, arguments, params, prior, id),
+        |conditions|::Operand::Constant { bits } -> literal_range(bits, ty),
+        _ -> |ranges|::ScalarInterval { .. }
+    }
+}
+
 public machine term_range(
     term: |conditions|::Term,
     ty: ScalarType,
@@ -7416,8 +7456,8 @@ public machine term_range(
         |conditions|::Term::Value { id } -> |operand_ranges|::of_value(caller, table, arguments, params, prior, id),
         |conditions|::Term::Additive { left, right, subtract } ->
             |ranges|::exact_additive(
-                |operand_ranges|::of_value(caller, table, arguments, params, prior, left),
-                |operand_ranges|::of_value(caller, table, arguments, params, prior, right),
+                operand_range(caller, table, arguments, params, prior, ty, left),
+                operand_range(caller, table, arguments, params, prior, ty, right),
                 ty,
                 subtract
             ),
@@ -7464,21 +7504,38 @@ public machine substitute(
     params: @[ScalarValue],
     args: @[u64]
 ) -> |conditions|::Term {
-    let first: u64 = parameter_position(params, params.length, |conditions|::formal_id(term));
-    transition {
-        first >= params.length || first >= args.length || args[first] == 0 -> |conditions|::Term::Invalid,
-        _ ->
-            match term {
-                |conditions|::Term::Value { .. } -> |conditions|::Term::Value { id: args[first] },
-                |conditions|::Term::Additive { right, subtract,.. } -> {
-                    let second: u64 = parameter_position(params, params.length, right);
-                    transition second < params.length && second < args.length && args[second] != 0 {
-                        true -> |conditions|::Term::Additive { left: args[first], right: args[second], subtract: subtract },
-                        false -> |conditions|::Term::Invalid
-                    }
-                },
+    match term {
+        |conditions|::Term::Value { id } ->
+            match bind(|conditions|::Operand::Value { id: id }, params, args) {
+                |conditions|::Operand::Value { id as actual } -> |conditions|::Term::Value { id: actual },
                 _ -> |conditions|::Term::Invalid
+            },
+        |conditions|::Term::Additive { left, right, subtract } -> {
+            let a: |conditions|::Operand = bind(left, params, args);
+            let b: |conditions|::Operand = bind(right, params, args);
+            transition a in |conditions|::Operand::Invalid || b in |conditions|::Operand::Invalid {
+                true -> |conditions|::Term::Invalid,
+                false -> |conditions|::Term::Additive { left: a, right: b, subtract: subtract }
             }
+        },
+        _ -> |conditions|::Term::Invalid
+    }
+
+    machine bind(
+        operand: |conditions|::Operand,
+        params: @[ScalarValue],
+        args: @[u64]
+    ) -> |conditions|::Operand {
+        match operand {
+            |conditions|::Operand::Value { id } -> {
+                let at: u64 = parameter_position(params, params.length, id);
+                transition at < params.length && at < args.length && args[at] != 0 {
+                    true -> |conditions|::Operand::Value { id: args[at] },
+                    false -> |conditions|::Operand::Invalid
+                }
+            },
+            _ -> operand
+        }
     }
 }
 
