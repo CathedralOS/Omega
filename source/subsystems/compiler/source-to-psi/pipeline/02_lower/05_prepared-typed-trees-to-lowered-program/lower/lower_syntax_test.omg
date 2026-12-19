@@ -5007,4 +5007,64 @@ public machine test_file_selected_bounded_distance_and_proof_only_inductive_twin
     // Negative twin: non-recursive runtime boundary machine still refuses with LOWER_REFUSAL_MACHINE_SUPPLY.
     |lowerer|::lower_machine(source, "", @tables, @resolved, @typed, @prepared, @params, @clauses, boundary_decl, runtime_boundary_sym, @mutable program);
     require_ok(program.refusal.kind == |lpir|::LOWER_REFUSAL_MACHINE_SUPPLY && program.refusal.related_symbol == runtime_boundary_sym);
+
+    // A shared leaf reached twice is not a cycle. Changing the second field to Nat
+    // reaches the recursive variant, so finding it requires backtracking.
+    let leaf: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_DATA,
+        |rside|::ROOT_SYMBOL,
+        |rside|::intern_name(@mutable resolved.names, "Leaf"),
+        true,
+        0,
+        0,
+        17
+    );
+    let pair: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_DATA,
+        |rside|::ROOT_SYMBOL,
+        |rside|::intern_name(@mutable resolved.names, "Pair"),
+        true,
+        0,
+        0,
+        18
+    );
+    let left: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_FIELD,
+        pair,
+        |rside|::intern_name(@mutable resolved.names, "left"),
+        true,
+        0,
+        0,
+        19
+    );
+    let right: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_FIELD,
+        pair,
+        |rside|::intern_name(@mutable resolved.names, "right"),
+        true,
+        0,
+        0,
+        20
+    );
+    let leaf_type: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, leaf, 0u32, 0u32);
+    let pair_type: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, pair, 0u32, 0u32);
+    require_ok(leaf != 0 && pair != 0);
+    require_ok(left > 0 && (left as u64) <= typed.sym_types.length);
+    require_ok(right > 0 && (right as u64) <= typed.sym_types.length);
+    typed.sym_types[(left - 1u32) as u64] = leaf_type;
+    typed.sym_types[(right - 1u32) as u64] = leaf_type;
+    let pair_sig: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, 0u32, 0u32, pair_type);
+    typed.sym_types[(runtime_boundary_sym - 1u32) as u64] = pair_sig;
+    |lpir|::init_lowered_program(@mutable program);
+    |lowerer|::lower_machine(source, "", @tables, @resolved, @typed, @prepared, @params, @clauses, boundary_decl, runtime_boundary_sym, @mutable program);
+    require_ok(program.refusal.kind == |lpir|::LOWER_REFUSAL_MACHINE_SUPPLY && program.refusal.related_symbol == runtime_boundary_sym);
+
+    typed.sym_types[(right - 1u32) as u64] = nat_ty;
+    |lpir|::init_lowered_program(@mutable program);
+    |lowerer|::lower_machine(source, "", @tables, @resolved, @typed, @prepared, @params, @clauses, boundary_decl, runtime_boundary_sym, @mutable program);
+    require_ok(|lpir|::is_ok(@program) && program.machine_count == 0u32);
 }
