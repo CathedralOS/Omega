@@ -147,9 +147,9 @@ def check_deployment(plan, packet, manifest):
         missing = sorted((Counter(observed_edges) - Counter(edges)).elements())
         extra = sorted((Counter(edges) - Counter(observed_edges)).elements())
         raise ValueError(f'evaluated Product edges differ from the packet: missing={missing}, extra={extra}')
-    # Core supplies the language implicitly. The installed system package is
-    # an ordinary resolved dependency with a stable logical installation path.
-    expected = sorted(('package', row['name'], 'installed/system' if row['role'] == 2 else row['root'])
+    # Only core is implicit. Both system and ordinary bundled dependencies
+    # have logical installation paths in the ordinary Build plan.
+    expected = sorted(('package', row['name'], 'installed/' + row['name'] if row['role'] in (2, 3) else row['root'])
                       for row in packages if row['role'] != 1)
     if sorted(row for row in plan if row[0] == 'package') != expected:
         raise ValueError('evaluated packages differ from the Product dependency graph')
@@ -164,7 +164,7 @@ def check_deployment(plan, packet, manifest):
         if row[0] != 'source':
             continue
         path = row[1]
-        if path.startswith(('installed/system/', 'installed/core/')):
+        if path.startswith('installed/'):
             path = 'source/library/' + path.removeprefix('installed/')
         if path in paths and row[-1] != paths[path]:
             raise ValueError(f'evaluated source bytes differ from the deployment: {path}')

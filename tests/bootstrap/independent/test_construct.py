@@ -221,6 +221,7 @@ class ConstructionInputTests(unittest.TestCase):
 
     def test_product_only_guest_location_and_short_refusal(self):
         wire, manifest = construct.compiler_input()
+        self.assertNotIn(3, [package['role'] for package in manifest['packages']])
         unit = manifest['units'][0]
         observation = b'\0' + struct.pack('<II', 1, unit['start'] + 1)
         _, report = construct.construction_observation(observation, wire, manifest)
@@ -303,11 +304,21 @@ class ConstructionInputTests(unittest.TestCase):
         first = 40 + 12 * package_count
         rows = struct.iter_unpack('<4I', packet[first:first + 16 * edge_count])
         edges = {(owner, target, buffer[start:end].decode()) for owner, target, start, end in rows}
+        bundled = re.compile(rb'Source::Bundled\s*\{\s*name:\s*"([^"]+)"')
+        installed = {package['name']: i for i, package in enumerate(packages) if package['role'] in (2, 3)}
         declared = set()
         for row in manifest['build_units']:
             owner = row['supplier']
             root = packages[owner]['root']
             source = buffer[row['source_start']:row['source_end']]
+            for literal in bundled.findall(source):
+                name = literal.decode()
+                with self.subTest(requester=root, bundled=name):
+                    self.assertIn(name, installed)
+                    target = installed[name]
+                    self.assertEqual(packages[target]['role'], 2 if name == 'system' else 3)
+                    declared.add((owner, target, name))
+                    self.assertIn((owner, target, name), edges)
             for location in registration.findall(source):
                 path = posixpath.normpath(posixpath.join(root, location.decode()))
                 with self.subTest(requester=root, dependency=path):
@@ -317,16 +328,14 @@ class ConstructionInputTests(unittest.TestCase):
                     declared.add((owner, target, name))
                     self.assertTrue((owner, target, name) in edges, f'{root} missing direct edge to {name}')
         for owner, target, name in sorted(edges - declared):
-            # Core and bundled packages do not use a local path registration.
-            if packages[target]['role'] == 0:
-                root = packages[owner]['root']
-                with self.subTest(requester=root, dependency=name):
-                    self.fail(f'{root} has an undeclared direct edge to {name}')
+            root = packages[owner]['root']
+            with self.subTest(requester=root, dependency=name):
+                self.fail(f'{root} has an undeclared direct edge to {name}')
 
     def test_replay_checks_the_encoded_package_and_edge_rows(self):
         packet, manifest = construct.compiler_input(True)
         packages, edges = construct.package_graph()
-        plan = [('package', name, 'installed/system' if role == 2 else root)
+        plan = [('package', name, f'installed/{name}' if role in (2, 3) else root)
                 for name, root, role in packages if role != 1]
         plan.extend(('edge', packages[owner][0], alias, packages[target][0])
                     for owner, target, alias in edges)
@@ -394,7 +403,7 @@ class ConstructionInputTests(unittest.TestCase):
             if owner not in reached:
                 reached.add(owner)
                 pending.extend(target for requester, target, _ in edges if requester == owner)
-        # Core is supplied implicitly. The bundled system library still needs an edge.
+        # Core is implicit. Every bundled dependency still needs an edge.
         self.assertEqual([name for index, (name, _, role) in enumerate(packages)
                           if role != 1 and index not in reached], [])
 

@@ -172,7 +172,7 @@ def main(reader):
             replacing(start + offset, value)
     selections = unit_table + 2 * 20
     for offset, value in [(selections, 1), (selections + 4, 2), (selections + 4, 1),
-                          (40 + 8, 3)]:
+                          (40 + 8, 4)]:
         replacing(offset, value)
     bad_packets.extend([wire.replace(b'build.omg', b'build.omx', 1),
                         fallback.replace(b'defaults/build.omg', b'defaults/build.omx')])
@@ -201,6 +201,12 @@ def main(reader):
                    build_sources=[(0, 'build.omg', build), (1, 'defaults/build.omg', build)],
                    build_entries=[(0, 0), (1, 1)])[0]
     bad_packets.append(changed(local, 40 + 2 * 12 + 20 + 4, 1))
+
+    # An installed dependency can satisfy Bundled without holding the
+    # unique system role. Higher role values remain outside the format.
+    ordinary = changed(wire, 40 + 12 + 8, 3)
+    subprocess.run([reader], input=ordinary, capture_output=True, check=True)
+    bad_packets.append(changed(ordinary, 40 + 12 + 8, 4))
 
     # The reader skips the edge table before reading source descriptors.
     # A complete frame at the limit must preserve their source coordinates.

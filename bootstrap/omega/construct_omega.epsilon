@@ -51,6 +51,9 @@ data Main {
     build_entries: [i32; 2048];
     build_visited: [i32; 2048];
     build_rows_per_package: [i32; 2048];
+    // V2 distinguishes ordinary installed dependencies from the unique
+    // system package. Installation affects Build lookup, never compiler trust.
+    bundled: [i32; 2048];
     package_roots: [OmegaRelativeSpan; 2048];
     root_heads: [i32; 2048];
     root_links: [i32; 2048];
@@ -370,7 +373,22 @@ machine Main::run_deployment(@mutable self, deployment: @[u8], roots: @[u8], pur
     machine package_row(index: i32) {
         self.compiler.parser.sources.packages[index].name.start = self.word();
         self.compiler.parser.sources.packages[index].name.end = self.word();
-        self.compiler.parser.sources.packages[index].role = self.word();
+        transition true { true -> package_role(index, self.word()) }
+    }
+    machine package_role(index: i32, role: i32) {
+        transition (self.has_builds == 1) && (role == 3) {
+            true -> ordinary_bundle(index)
+            _ -> retain_role(index, role)
+        }
+    }
+    machine ordinary_bundle(index: i32) {
+        self.bundled[index] = 1;
+        self.compiler.parser.sources.packages[index].role = 0;
+        transition true { true -> package(index + 1) }
+    }
+    machine retain_role(index: i32, role: i32) {
+        self.bundled[index] = role == 2;
+        self.compiler.parser.sources.packages[index].role = role;
         transition true { true -> package(index + 1) }
     }
     machine dependency(index: i32) {
@@ -481,7 +499,7 @@ machine Main::run_deployment(@mutable self, deployment: @[u8], roots: @[u8], pur
         }
     }
     machine replay(source: @[u8], requester: i32) {
-        transition (self.compiler.parser.sources.unit_count < 512) || (deployment.len > 0) {
+        transition (self.bundled[requester] == 0) && ((self.compiler.parser.sources.unit_count < 512) || (deployment.len > 0)) {
             true -> activated(source, requester)
             _ -> pending(requester)
         }
@@ -883,7 +901,7 @@ machine Main::source_matches_supplier(@mutable self, source: @[u8], supplier: i3
     transition selection {
         GroundSource::Path{location} -> self.compiler.span_equals(source, location.start, location.end,
             self.relative_path.as_slice[0..self.relative_length])
-        GroundSource::Bundled{name} -> (self.compiler.parser.sources.packages[supplier].role == 2) &&
+        GroundSource::Bundled{name} -> (self.bundled[supplier] == 1) &&
             (self.compiler.parser.sources.equal_name(source, name, self.compiler.parser.sources.packages[supplier].name) == 1)
     }
 }

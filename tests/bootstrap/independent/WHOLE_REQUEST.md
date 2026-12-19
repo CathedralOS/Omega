@@ -14,6 +14,18 @@ The application Build selects `product.omg`. Its Alpha binding requests
 select the Alpha file when present in the captured revision. Older revisions
 with a single entry file retain `main.omg`. Build replay checks the requested
 file and machine name against the executed binding.
+
+Installed core supplies only `defaults/build.omg`. Its standalone vector tests
+live in [the collections fixtures](../../fixtures/collections/run/vector_capacity/build.omg).
+Run them with `omega run --tests tests/fixtures/collections/run/vector_capacity/build.omg`.
+
+In the private V2 construction packet, package role 0 means an ordinary
+package, 1 the implicit core, 2 the unique system package and 3 an ordinary
+bundled dependency such as `hardware`. Build replay checks each bundled
+registration against its supplier's name and installed origin. Role 3
+becomes role 0 for Product compilation. It grants no system privileges.
+V1 Product-only requests use role 0 directly for those dependencies.
+
 To capture this customer from immutable sources, run the following command
 from the repository root. Use the [hosted Build replay](#replay-the-selected-hosted-build)
 to check all roots from the same commit and prepare the selected constructor.

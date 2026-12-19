@@ -75,7 +75,7 @@ def packet(subject, filename, check, second_unit=None):
     indices = {name: index for index, name in enumerate(pending, 1)}
     for owner, name in enumerate(pending, 1):
         root, role = ROOTS[name]
-        packages.append((name, role))
+        packages.append((name, construct.product_role(role)))
         for alias in construct.CLI_DEPENDENCIES.get(name, ()):
             if alias not in indices:
                 pending.append(alias)

@@ -1249,6 +1249,7 @@ CLI_PACKAGES = (
     ('standalone_request', 'source/subsystems/compiler/facade/standalone_request', 0),
     ('alpha_native_pipeline', 'source/subsystems/compiler/psi-to-code/driver/alpha_native_pipeline', 0),
     ('psiart_to_admitted_input', 'source/subsystems/compiler/psi-to-code/driver/psiart_to_admitted_input', 0),
+    ('hardware', 'source/library/hardware', 3),
     ('system', 'source/library/system', 2),
     ('omega_language_core', 'source/library/core', 1),
 )
@@ -2088,6 +2089,7 @@ CLI_DEPENDENCIES = {
         'checked_program_to_psi',
         'sync_model',
         'syntax_trees_text',
+        'hardware',
         'system',
         'symbol_resolved_trees_source_inputs',
         'symbol_table',
@@ -3910,10 +3912,18 @@ def committed_sources(snapshot, revision, package, imports=()):
             yield path, read(oid)
 
 
+def product_role(role):
+    # V1 has no Build registrations. An ordinary bundled dependency has
+    # no compiler privileges beyond those of a local package.
+    return 0 if role == 3 else role
+
+
 def compiler_input(with_build_sources=False, *, revision=None, snapshot=ROOT, target='hosted'):
     if revision is not None:
         deployment_origins.check_revision(snapshot, revision)
     package_specs, dependency_edges = package_graph(snapshot=snapshot, revision=revision)
+    if not with_build_sources:
+        package_specs = [(name, root, product_role(role)) for name, root, role in package_specs]
     imports = deployment_origins.hosted_imports(snapshot, revision)
     if not imports.keys() <= {root.encode('ascii') for _, root, _ in package_specs}:
         raise ValueError('explicit hosted import belongs to an absent package')
