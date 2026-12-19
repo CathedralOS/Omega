@@ -303,6 +303,8 @@ impl<'input> SideTableTyper<'input> {
         arg_ref: TypeReferenceHandle,
         expected_type: Option<TypeId>,
         is_value_param: bool,
+        owner_name: Option<&str>,
+        param_name: Option<&str>,
         span: SourceSpan,
     ) -> bool {
         match self.ast.type_references.type_reference(arg_ref) {
@@ -367,14 +369,85 @@ impl<'input> SideTableTyper<'input> {
                             return false;
                         }
                     }
-                    ExpressionNode::Call(_) if self.eval_const_u64(expr, 0).is_none() => {
-                        self.record_refusal(
-                            TypeRefusalKind::ContractMismatch,
-                            span,
-                            expected_type,
-                            None,
-                        );
-                        return false;
+                    ExpressionNode::Call(call) => {
+                        if let Some(transfer) = self.integer_supplier_exit(expr)
+                            && let syntax_trees::statement::TransitionExit::Crash(cause) =
+                                transfer.exit
+                        {
+                            self.record_diagnostic(
+                                TypeRefusalKind::ContractMismatch,
+                                self.ast.expressions.source_span(expr),
+                                expected_type,
+                                None,
+                                format!("the static argument crashes with {cause:?}"),
+                            );
+                            return false;
+                        }
+                        let callee_symbol = self
+                            .resolved
+                            .expression_symbol(self.dense_index, expr)
+                            .or_else(|| {
+                                self.resolved
+                                    .expression_symbol(self.dense_index, call.callee)
+                            });
+                        let return_type_ref = callee_symbol.and_then(|sym| {
+                            self.ast.roots.items.iter().copied().find_map(|item| {
+                                if self.resolved.item_symbol(self.dense_index, item) != Some(sym) {
+                                    return None;
+                                }
+                                let Item::Machine(machine) = self.ast.items.item(item) else {
+                                    return None;
+                                };
+                                let &entry_state =
+                                    self.ast.items.state_handles(machine.states).first()?;
+                                Some(self.ast.items.state(entry_state).return_type)
+                            })
+                        });
+                        let Some(return_type_ref) = return_type_ref else {
+                            if self.eval_const_u64(expr, 0).is_none() {
+                                self.record_refusal(
+                                    TypeRefusalKind::ContractMismatch,
+                                    span,
+                                    expected_type,
+                                    None,
+                                );
+                                return false;
+                            }
+                            return true;
+                        };
+                        let actual = if return_type_ref.is_valid() {
+                            self.lower_type_reference(return_type_ref, span)
+                        } else {
+                            Some(TypeId::UNIT)
+                        };
+                        if let (Some(expected), Some(actual)) = (expected_type, actual)
+                            && !self.types_compatible_with_generic_expected(expected, actual, 0)
+                        {
+                            if let (Some(owner), Some(param), Some(exp_desc), Some(act_desc)) = (
+                                owner_name,
+                                param_name,
+                                self.type_description(expected, 0, None),
+                                self.type_description(actual, 0, None),
+                            ) {
+                                self.record_diagnostic(
+                                    TypeRefusalKind::TypeMismatch,
+                                    span,
+                                    Some(expected),
+                                    Some(actual),
+                                    format!(
+                                        "const argument for `{param}` of `{owner}` must be a `{exp_desc}`, found a call that returns a `{act_desc}`"
+                                    ),
+                                );
+                            } else {
+                                self.record_refusal(
+                                    TypeRefusalKind::TypeMismatch,
+                                    span,
+                                    Some(expected),
+                                    Some(actual),
+                                );
+                            }
+                            return false;
+                        }
                     }
                     _ => {}
                 }
@@ -438,6 +511,8 @@ impl<'input> SideTableTyper<'input> {
                         inner,
                         expected_type,
                         is_value_param,
+                        owner_name,
+                        param_name,
                         span,
                     );
                 }
@@ -1002,6 +1077,8 @@ impl<'input> SideTableTyper<'input> {
                             argument_ref,
                             param.const_type,
                             param.is_value_param,
+                            Some(base_spelling),
+                            Some(param.param_name.as_str()),
                             base_name.source_span(),
                         ) {
                             return None;
@@ -1025,9 +1102,42 @@ impl<'input> SideTableTyper<'input> {
                     let argument_type = if let Some(expected_ty) = expected_const_ty
                         && let TypeReferenceNode::ConstExpression(expr) =
                             self.ast.type_references.type_reference(argument_ref)
-                        && self.is_array_const_expression(*expr)
                     {
-                        expected_ty
+                        if self.is_array_const_expression(*expr) {
+                            expected_ty
+                        } else {
+                            let is_call = matches!(
+                                self.ast.expressions.expression(*expr),
+                                ExpressionNode::Call(_)
+                            );
+                            let inferred = if is_call {
+                                None
+                            } else {
+                                self.type_expression(*expr, Some(expected_ty))
+                            };
+                            self.check_static_arithmetic(*expr);
+                            if expected_ty != TypeId::BOOL
+                                && let Some(value) = self.eval_const_u64(*expr, 0)
+                            {
+                                self.typed.type_pool.intern_const_u64(value)
+                            } else if let Some(transfer) = self.integer_supplier_exit(*expr)
+                                && let syntax_trees::statement::TransitionExit::Crash(cause) =
+                                    transfer.exit
+                            {
+                                self.record_diagnostic(
+                                    TypeRefusalKind::ContractMismatch,
+                                    self.ast.expressions.source_span(*expr),
+                                    None,
+                                    None,
+                                    format!("the static argument crashes with {cause:?}"),
+                                );
+                                self.type_argument_depth -= 1;
+                                self.type_argument_owner = enclosing;
+                                return None;
+                            } else {
+                                inferred.unwrap_or(expected_ty)
+                            }
+                        }
                     } else {
                         let Some(ty) = self.lower_type_reference_for_application(
                             argument_ref,

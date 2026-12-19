@@ -152,6 +152,13 @@ impl<'input> SideTableTyper<'input> {
                     let trait_sym = symbol.map_or(0, SymbolId::raw);
                     let saved_lifetimes = self.push_lifetimes(&trait_def.lifetime_parameters);
                     let saved_generics = self.push_existing_owner_generic_params(trait_sym);
+                    let saved_states = self.active_machine_states.len();
+                    for &sig_handle in self.ast.items.state_signatures(trait_def.machines) {
+                        let sig = self.ast.items.state_signature(sig_handle);
+                        let sig_ty = self.lower_state_signature_type(sig, sig.name.source_span());
+                        self.active_machine_states
+                            .push((sig.name.as_str(self.ast), sig_ty));
+                    }
                     self.type_proof_facts(trait_def.requires_facts);
                     for &sig_handle in self.ast.items.state_signatures(trait_def.machines) {
                         let sig = self.ast.items.state_signature(sig_handle);
@@ -190,6 +197,7 @@ impl<'input> SideTableTyper<'input> {
                             self.active_lifetimes.truncate(saved_method_lifetimes);
                         }
                     }
+                    self.active_machine_states.truncate(saved_states);
                     self.active_generic_params.truncate(saved_generics);
                     self.active_lifetimes.truncate(saved_lifetimes);
                 }

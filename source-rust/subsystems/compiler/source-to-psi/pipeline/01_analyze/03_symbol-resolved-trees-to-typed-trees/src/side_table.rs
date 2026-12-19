@@ -652,6 +652,16 @@ impl<'input> SideTableTyper<'input> {
         if let Some(unified) = self.typed.type_pool.unify_types(left, right) {
             return Some(unified);
         }
+        if self.is_generic_width_integer(left).is_some()
+            && self.typed.type_pool.kind(right) == Some(TypeKind::UntypedInt)
+        {
+            return Some(left);
+        }
+        if self.typed.type_pool.kind(left) == Some(TypeKind::UntypedInt)
+            && self.is_generic_width_integer(right).is_some()
+        {
+            return Some(right);
+        }
         match (
             self.typed.type_pool.kind(left),
             self.typed.type_pool.kind(right),

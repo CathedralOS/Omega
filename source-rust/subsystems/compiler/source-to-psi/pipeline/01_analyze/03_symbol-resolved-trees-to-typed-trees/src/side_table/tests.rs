@@ -4846,3 +4846,130 @@ fn applied_evidence_preserves_the_adjacent_type_argument() {
             .any(|refusal| refusal.kind == TypeRefusalKind::ContractMismatch)
     );
 }
+
+#[test]
+fn generic_width_integer_operators_and_literal_materialization_twins() {
+    let valid = "
+        machine advance<const N: u64>(value: u<N>, limit: u<N>) -> u<N>
+        requires N > 0u64 && value < limit { value + 1 }
+        machine local<const A: u64, const B: u64>() -> bool
+        requires A > 0u64 && B > 1u64 {
+            let x: u<A> = 0;
+            let y: i<B> = 0;
+            let z: u<A> = ~x;
+            z == ~x && x + 1 == 1 && y < 1
+        }
+    ";
+    let typed = parse_resolve_and_type(valid);
+    assert!(typed.is_ok(), "{:?}", typed.typing_diagnostics());
+
+    let wrong = "
+        machine bad<const N: u64>(value: u<N>) -> u<N> requires N > 0u64 { value + true }
+    ";
+    let refused = parse_resolve_and_type(wrong);
+    assert!(
+        refused
+            .refusals()
+            .iter()
+            .any(|refusal| refusal.kind == TypeRefusalKind::InvalidOperator),
+        "adding bool to u<N> must refuse with InvalidOperator, got {:?}",
+        refused.refusals()
+    );
+}
+
+#[test]
+fn trait_default_body_calls_sibling_trait_methods_and_rejects_bad_operator() {
+    let valid = "
+        trait Metric {
+            machine base() -> u32 reaches none;
+            machine doubled() -> u32 reaches none { base() +% base() }
+        }
+    ";
+    let typed = parse_resolve_and_type(valid);
+    assert!(typed.is_ok(), "{:?}", typed.typing_diagnostics());
+
+    let wrong = "
+        trait Metric {
+            machine flag() -> bool reaches none;
+            machine broken() -> u32 reaches none { flag() +% flag() }
+        }
+    ";
+    let refused = parse_resolve_and_type(wrong);
+    assert!(
+        refused
+            .refusals()
+            .iter()
+            .any(|refusal| refusal.kind == TypeRefusalKind::InvalidOperator),
+        "adding bool sibling trait calls must refuse with InvalidOperator, got {:?}",
+        refused.refusals()
+    );
+}
+
+#[test]
+fn unknown_field_diagnostic_names_data_and_missing_field() {
+    let source = "
+        data Config { enabled: bool; }
+        machine check(config: @mutable Config) {
+            config.freestanding = true;
+        }
+    ";
+    let refused = parse_resolve_and_type(source);
+    assert!(
+        refused
+            .refusals()
+            .iter()
+            .any(|refusal| refusal.kind == TypeRefusalKind::UnknownField),
+        "missing field must refuse with UnknownField, got {:?}",
+        refused.refusals()
+    );
+    assert!(
+        refused.typing_diagnostics().iter().any(|diag| diag
+            .message
+            .contains("data `Config` has no field `freestanding`")),
+        "expected data/field names in UnknownField diagnostic, got {:?}",
+        refused.typing_diagnostics()
+    );
+}
+
+#[test]
+fn const_generic_call_arguments_check_return_carrier_and_accept_open_calls() {
+    let valid = "
+        machine width(n: u8) -> u8 { n +% 1u8 }
+        machine identity(index: u64) -> u64 { index }
+        machine select<const N: u64>() -> u64 { N }
+        machine flag_value(enabled: bool) -> bool { enabled }
+        data Buffer<const N: u8> {}
+        data Tagged<const N: u64, const M: u64> [copy] { value: u8; }
+        data Stored<const K: u64> [copy] { item: Tagged<identity(K), select::<11u64>()>; }
+        data Flag<const Enabled: bool> [copy] { active: bool; }
+        data Holder<const Enabled: bool> [copy] { flag: Flag<flag_value(Enabled)>; }
+        machine literal(buffer: Buffer<8>) {}
+        machine computed(buffer: Buffer<width(7u8)>) { literal(buffer) }
+    ";
+    let typed = parse_resolve_and_type(valid);
+    assert!(typed.is_ok(), "{:?}", typed.typing_diagnostics());
+
+    let wrong_return = "
+        data Buffer<const Capacity: u64> { slots: [u8; Capacity]; }
+        machine narrow() -> u8 { 4u8 }
+        machine use_bad(buffer: Buffer<narrow()>) {}
+    ";
+    let refused = parse_resolve_and_type(wrong_return);
+    assert!(
+        refused
+            .refusals()
+            .iter()
+            .any(|refusal| refusal.kind == TypeRefusalKind::TypeMismatch),
+        "mismatched const-call return carrier must refuse with TypeMismatch, got {:?}",
+        refused.refusals()
+    );
+    assert!(
+        refused.typing_diagnostics().iter().any(|diag| {
+            diag.message.contains(
+                "const argument for `Capacity` of `Buffer` must be a `u64`, found a call that returns a `u8`",
+            )
+        }),
+        "expected exact const-call return carrier diagnostic, got {:?}",
+        refused.typing_diagnostics()
+    );
+}
