@@ -170,7 +170,7 @@ pub(crate) fn validate_macho_container_mapping(
             0xd => {
                 let expected = identity.ok_or_else(invalid)?;
                 if singletons & (1 << 8) != 0
-                    || size != expected.command_size()
+                    || size != expected.command_size()?
                     || word(command, 8)? != 24
                     || word(command, 12)? != expected.timestamp
                     || word(command, 16)? != expected.current_version

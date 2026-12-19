@@ -6,7 +6,8 @@ use crate::file_layout::constants::{
     MACHO_EXECUTABLE_BUILD_VERSION_COMMAND_SIZE, MACHO_LOAD_DYLINKER_COMMAND_SIZE,
     MACHO_MAIN_COMMAND_SIZE,
 };
-use crate::file_layout::layout::align_to;
+use crate::file_layout::layout::checked_align_to;
+use diagnostics::Diagnostic;
 use image::OutputBuffer;
 use std::borrow::Cow;
 
@@ -28,11 +29,19 @@ pub(crate) fn write_macho_load_dylinker_command(output: &mut OutputBuffer) {
     output.write_bytes(&LOAD_DYLINKER_COMMAND);
 }
 
-pub(crate) fn write_macho_main_command(output: &mut OutputBuffer, entry_offset: usize) {
+pub(crate) fn write_macho_main_command(
+    output: &mut OutputBuffer,
+    entry_offset: usize,
+) -> Result<(), Diagnostic> {
+    let entry_offset = u64::try_from(entry_offset).map_err(|_| {
+        Diagnostic::error("Mach-O LC_MAIN entry offset overflows u64")
+            .with_refusal_kind(diagnostics::NativeRefusalKind::MachoImageEmissionFailed)
+    })?;
     output.write_u32_le(0x8000_0028); // LC_MAIN
     output.write_u32_le(MACHO_MAIN_COMMAND_SIZE as u32);
-    output.write_u64_le(u64::try_from(entry_offset).expect("Mach-O entry offset overflow"));
+    output.write_u64_le(entry_offset);
     output.write_u64_le(0); // stacksize = 0 (use OS default stack)
+    Ok(())
 }
 
 pub(crate) fn write_macho_executable_build_version_command(output: &mut OutputBuffer) {
@@ -73,8 +82,25 @@ impl MachoDylib {
         b"/System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics",
     );
 
-    pub(crate) fn command_size(&self) -> usize {
-        align_to(24 + self.path.len() + 1, 8)
+    pub(crate) fn command_size(&self) -> Result<usize, Diagnostic> {
+        let raw = 24usize
+            .checked_add(self.path.len())
+            .and_then(|value| value.checked_add(1))
+            .ok_or_else(|| {
+                Diagnostic::error("Mach-O dylib load command size overflows")
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::MachoImageEmissionFailed)
+            })?;
+        let aligned = checked_align_to(raw, 8).ok_or_else(|| {
+            Diagnostic::error("Mach-O dylib load command alignment overflows")
+                .with_refusal_kind(diagnostics::NativeRefusalKind::MachoImageEmissionFailed)
+        })?;
+        if u32::try_from(aligned).is_err() {
+            return Err(
+                Diagnostic::error("Mach-O dylib load command size overflows u32")
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::MachoImageEmissionFailed),
+            );
+        }
+        Ok(aligned)
     }
 
     const KNOWN: &'static [MachoDylib] = &[
@@ -100,26 +126,45 @@ impl MachoDylib {
     }
 }
 
-pub(crate) fn write_macho_load_dylib_command(output: &mut OutputBuffer, dylib: &MachoDylib) {
-    write_macho_dylib_command(output, dylib, 0xc); // LC_LOAD_DYLIB
+pub(crate) fn write_macho_load_dylib_command(
+    output: &mut OutputBuffer,
+    dylib: &MachoDylib,
+) -> Result<(), Diagnostic> {
+    write_macho_dylib_command(output, dylib, 0xc) // LC_LOAD_DYLIB
 }
 
-pub(crate) fn write_macho_id_dylib_command(output: &mut OutputBuffer, dylib: &MachoDylib) {
-    write_macho_dylib_command(output, dylib, 0xd); // LC_ID_DYLIB
+pub(crate) fn write_macho_id_dylib_command(
+    output: &mut OutputBuffer,
+    dylib: &MachoDylib,
+) -> Result<(), Diagnostic> {
+    write_macho_dylib_command(output, dylib, 0xd) // LC_ID_DYLIB
 }
 
-fn write_macho_dylib_command(output: &mut OutputBuffer, dylib: &MachoDylib, command: u32) {
+fn write_macho_dylib_command(
+    output: &mut OutputBuffer,
+    dylib: &MachoDylib,
+    command: u32,
+) -> Result<(), Diagnostic> {
     let start = output.len();
-    let command_size = dylib.command_size();
+    let command_size = dylib.command_size()?;
+    let command_size_u32 = u32::try_from(command_size).map_err(|_| {
+        Diagnostic::error("Mach-O dylib load command size overflows u32")
+            .with_refusal_kind(diagnostics::NativeRefusalKind::MachoImageEmissionFailed)
+    })?;
+    let end = start.checked_add(command_size).ok_or_else(|| {
+        Diagnostic::error("Mach-O dylib load command end offset overflows")
+            .with_refusal_kind(diagnostics::NativeRefusalKind::MachoImageEmissionFailed)
+    })?;
     output.write_u32_le(command);
-    output.write_u32_le(command_size as u32);
+    output.write_u32_le(command_size_u32);
     output.write_u32_le(24); // dylib.name str offset (immediately after the header)
     output.write_u32_le(dylib.timestamp);
     output.write_u32_le(dylib.current_version);
     output.write_u32_le(dylib.compatibility_version);
     output.write_bytes(dylib.path.as_ref());
     output.write_u8(0);
-    output.pad_to(start + command_size);
+    output.pad_to(end);
+    Ok(())
 }
 
 #[cfg(test)]

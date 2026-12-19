@@ -31,7 +31,8 @@ fn plans_macho_data_bss_and_linkedit_layout() {
         0,
         0,
         0,
-    );
+    )
+    .expect("valid Mach-O plan");
 
     assert!(plan.has_dyld_info);
     assert!(plan.has_data_segment);
@@ -73,11 +74,102 @@ fn rebase_only_image_keeps_distinct_linkedit_offsets() {
         0,
         0,
         0,
-    );
+    )
+    .expect("valid rebase-only Mach-O plan");
 
     assert!(plan.has_dyld_info);
     assert_eq!(plan.rebase_offset, PAGE_SIZE * 2);
     assert_eq!(plan.bind_offset, plan.rebase_offset + 8);
     assert_eq!(plan.linkedit_offset, plan.rebase_offset);
     assert_eq!(plan.code_signature_offset, PAGE_SIZE * 3);
+}
+
+#[test]
+fn text_only_image_aligns_linkedit_vmaddr_to_linkedit_offset_even_with_rebases() {
+    let image = crate::test_support::image(
+        FinalImage::default().target,
+        image::FinalImageMemory {
+            text: vec![0; 4],
+            data: Vec::new(),
+            bss_size: 0,
+            bss_alignment: 8,
+        },
+    );
+
+    let plan = plan_macho_container(
+        &image,
+        0,
+        16,
+        0,
+        &[crate::dyld_linking::load_commands::MachoDylib::LIBSYSTEM],
+        "omega-program",
+        MachoIsa::Aarch64,
+        None,
+        0,
+        0,
+        0,
+    )
+    .expect("valid text-only Mach-O plan");
+
+    assert!(!plan.has_data_segment);
+    assert_eq!(plan.linkedit_offset, PAGE_SIZE);
+    assert_eq!(plan.bind_offset, PAGE_SIZE + 16);
+    assert_eq!(
+        plan.linkedit_vmaddr,
+        MACHO_EXECUTABLE_BASE + plan.linkedit_offset as u64
+    );
+    assert_eq!(plan.linkedit_vmaddr % PAGE_SIZE as u64, 0);
+}
+
+#[test]
+fn plan_macho_container_rejects_overflowing_bss_and_linkedit_sizes() {
+    let overflow_bss = crate::test_support::image(
+        FinalImage::default().target,
+        image::FinalImageMemory {
+            text: vec![0; 4],
+            data: Vec::new(),
+            bss_size: usize::MAX,
+            bss_alignment: 8,
+        },
+    );
+    let err = plan_macho_container(
+        &overflow_bss,
+        0,
+        0,
+        0,
+        &[crate::dyld_linking::load_commands::MachoDylib::LIBSYSTEM],
+        "omega-program",
+        MachoIsa::Aarch64,
+        None,
+        0,
+        0,
+        0,
+    )
+    .err()
+    .expect("usize::MAX BSS size must return Diagnostic instead of panicking");
+    assert!(err.message.contains("overflows"), "{err:?}");
+
+    let small = crate::test_support::image(
+        FinalImage::default().target,
+        image::FinalImageMemory {
+            text: vec![0; 4],
+            ..Default::default()
+        },
+    );
+    let err = plan_macho_container(
+        &small,
+        0,
+        0,
+        0,
+        &[crate::dyld_linking::load_commands::MachoDylib::LIBSYSTEM],
+        "omega-program",
+        MachoIsa::Aarch64,
+        None,
+        0,
+        0,
+        usize::MAX,
+    )
+    .err()
+    .expect("usize::MAX strtab size must return Diagnostic instead of panicking");
+    assert!(err.message.contains("overflows"), "{err:?}");
 }

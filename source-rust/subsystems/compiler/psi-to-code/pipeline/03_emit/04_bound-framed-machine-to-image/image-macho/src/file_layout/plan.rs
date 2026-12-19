@@ -9,9 +9,33 @@ use crate::file_layout::constants::{
     MACHO_LOAD_DYLINKER_COMMAND_SIZE, MACHO_MAIN_COMMAND_SIZE, MACHO_SECTION_SIZE,
     MACHO_SEGMENT_COMMAND_SIZE, MACHO_SYMTAB_COMMAND_SIZE, MACHO_UUID_COMMAND_SIZE,
 };
-use crate::file_layout::layout::{align_to, align_to_u64};
+use crate::file_layout::layout::{checked_align_to, checked_align_to_u64};
 use crate::isa::MachoIsa;
+use diagnostics::Diagnostic;
 use image::{FinalImage, FinalImageLayout};
+
+fn layout_error(detail: &str) -> Diagnostic {
+    Diagnostic::error(format!("Mach-O container layout: {detail}"))
+        .with_refusal_kind(diagnostics::NativeRefusalKind::MachoImageEmissionFailed)
+}
+
+fn checked_add_usize(lhs: usize, rhs: usize, label: &str) -> Result<usize, Diagnostic> {
+    lhs.checked_add(rhs)
+        .ok_or_else(|| layout_error(&format!("{label} overflows usize")))
+}
+
+fn checked_add_u64(lhs: u64, rhs: u64, label: &str) -> Result<u64, Diagnostic> {
+    lhs.checked_add(rhs)
+        .ok_or_else(|| layout_error(&format!("{label} overflows u64")))
+}
+
+fn checked_u32(value: usize, label: &str) -> Result<u32, Diagnostic> {
+    u32::try_from(value).map_err(|_| layout_error(&format!("{label} overflows u32")))
+}
+
+fn checked_u64(value: usize, label: &str) -> Result<u64, Diagnostic> {
+    u64::try_from(value).map_err(|_| layout_error(&format!("{label} overflows u64")))
+}
 
 pub(crate) struct MachOImagePlan {
     pub(crate) has_dyld_info: bool, // True iff rebase or bind stream is non-empty.
@@ -61,6 +85,7 @@ pub(crate) fn macho_data_segment_index(image: &FinalImage, dylib: bool) -> Optio
     Some(pagezero_segments + 1) // TEXT precedes DATA.
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn plan_macho_container(
     image: &FinalImage,
     import_count: usize,
@@ -73,86 +98,168 @@ pub(crate) fn plan_macho_container(
     export_size: usize,
     symtab_size: usize,
     strtab_size: usize,
-) -> MachOImagePlan {
-    let page_size = usize::try_from(isa.page_size()).expect("Mach-O page size");
+) -> Result<MachOImagePlan, Diagnostic> {
+    if !image.memory.bss_alignment.is_power_of_two() {
+        return Err(layout_error("BSS alignment must be a nonzero power of two"));
+    }
+    let page_size =
+        usize::try_from(isa.page_size()).map_err(|_| layout_error("page size overflows usize"))?;
     let has_imports = import_count > 0;
     let has_dyld_info = rebase_size > 0 || has_imports;
     let data_section_count =
         usize::from(!image.memory.data.is_empty()) + usize::from(image.memory.bss_size > 0);
     let has_data_segment = data_section_count > 0;
-    let dylib_commands_size: usize = dylibs.iter().map(MachoDylib::command_size).sum();
+    let mut dylib_commands_size = 0usize;
+    for dylib in dylibs {
+        dylib_commands_size = checked_add_usize(
+            dylib_commands_size,
+            dylib.command_size()?,
+            "dylib load commands size",
+        )?;
+    }
     let (root_commands, root_size) = if let Some(identity) = identity {
-        (2, identity.command_size() + 16) // LC_ID_DYLIB and LC_DYLD_EXPORTS_TRIE.
+        (
+            2usize,
+            checked_add_usize(identity.command_size()?, 16, "dylib identity commands size")?,
+        ) // LC_ID_DYLIB and LC_DYLD_EXPORTS_TRIE.
     } else {
         (
-            3,
+            3usize,
             MACHO_SEGMENT_COMMAND_SIZE + MACHO_LOAD_DYLINKER_COMMAND_SIZE + MACHO_MAIN_COMMAND_SIZE,
         )
     };
     // Fixed base of 7 always-emitted commands: `__TEXT`, `LC_UUID`,
     // `LC_BUILD_VERSION`, `LC_SYMTAB`, `LC_DYSYMTAB`, `__LINKEDIT`, and
     // `LC_CODE_SIGNATURE`.
-    let command_count = 7
-        + root_commands
-        + dylibs.len()
-        + usize::from(has_data_segment)
-        + usize::from(has_dyld_info);
-    let sizeofcmds = root_size
-        + (MACHO_SEGMENT_COMMAND_SIZE + MACHO_SECTION_SIZE)
-        + usize::from(has_data_segment)
-            * (MACHO_SEGMENT_COMMAND_SIZE + data_section_count * MACHO_SECTION_SIZE)
+    let command_count = checked_add_usize(7 + root_commands, dylibs.len(), "load command count")?;
+    let command_count = checked_add_usize(
+        command_count,
+        usize::from(has_data_segment) + usize::from(has_dyld_info),
+        "load command count",
+    )?;
+    let data_segment_cmd_size = usize::from(has_data_segment)
+        * (MACHO_SEGMENT_COMMAND_SIZE + data_section_count * MACHO_SECTION_SIZE);
+    let fixed_cmds_size = (MACHO_SEGMENT_COMMAND_SIZE + MACHO_SECTION_SIZE)
+        + data_segment_cmd_size
         + MACHO_UUID_COMMAND_SIZE
         + MACHO_EXECUTABLE_BUILD_VERSION_COMMAND_SIZE
-        + dylib_commands_size
         + usize::from(has_dyld_info) * MACHO_DYLD_INFO_COMMAND_SIZE
         + MACHO_SYMTAB_COMMAND_SIZE
         + MACHO_DYSYMTAB_COMMAND_SIZE
         + MACHO_SEGMENT_COMMAND_SIZE
         + MACHO_CODE_SIGNATURE_COMMAND_SIZE;
-    let text_offset = align_to(MACHO_HEADER_SIZE + sizeofcmds, 16);
-    let data_offset = align_to(text_offset + image.memory.text.len(), page_size);
-    let text_address = MACHO_EXECUTABLE_BASE + text_offset as u64;
-    let data_address = MACHO_EXECUTABLE_BASE + data_offset as u64;
-    let bss_address = align_to_u64(
-        data_address + image.memory.data.len() as u64,
-        image.memory.bss_alignment as u64,
-    );
+    let sizeofcmds = checked_add_usize(root_size, dylib_commands_size, "load command table size")?;
+    let sizeofcmds = checked_add_usize(sizeofcmds, fixed_cmds_size, "load command table size")?;
+
+    let header_and_cmds =
+        checked_add_usize(MACHO_HEADER_SIZE, sizeofcmds, "header + load commands")?;
+    let text_offset = checked_align_to(header_and_cmds, 16)
+        .ok_or_else(|| layout_error("text offset alignment overflows"))?;
+    let text_end = checked_add_usize(text_offset, image.memory.text.len(), "text end offset")?;
+    let data_offset = checked_align_to(text_end, page_size)
+        .ok_or_else(|| layout_error("data offset alignment overflows"))?;
+    let text_address = checked_add_u64(
+        MACHO_EXECUTABLE_BASE,
+        checked_u64(text_offset, "text offset")?,
+        "text virtual address",
+    )?;
+    let data_address = checked_add_u64(
+        MACHO_EXECUTABLE_BASE,
+        checked_u64(data_offset, "data offset")?,
+        "data virtual address",
+    )?;
+    let data_end_address = checked_add_u64(
+        data_address,
+        checked_u64(image.memory.data.len(), "data size")?,
+        "data end virtual address",
+    )?;
+    let bss_alignment_u64 = checked_u64(image.memory.bss_alignment, "BSS alignment")?;
+    let bss_address = checked_align_to_u64(data_end_address, bss_alignment_u64)
+        .ok_or_else(|| layout_error("BSS virtual address alignment overflows"))?;
     let text_file_size = data_offset;
     let data_memory_size = if has_data_segment {
-        (bss_address - data_address)
-            .checked_add(image.memory.bss_size as u64)
-            .expect("Mach-O data memory size overflow")
+        let bss_delta = bss_address
+            .checked_sub(data_address)
+            .ok_or_else(|| layout_error("BSS address precedes data address"))?;
+        checked_add_u64(
+            bss_delta,
+            checked_u64(image.memory.bss_size, "BSS size")?,
+            "data memory size",
+        )?
     } else {
         0
     };
-    let data_vm_size = align_to_u64(data_memory_size, isa.page_size());
+    let data_vm_size = checked_align_to_u64(data_memory_size, isa.page_size())
+        .ok_or_else(|| layout_error("data virtual size alignment overflows"))?;
     let unsigned_file_end = if has_data_segment {
-        data_offset + image.memory.data.len()
+        checked_add_usize(data_offset, image.memory.data.len(), "data end offset")?
     } else {
-        text_offset + image.memory.text.len()
+        text_end
     };
-    let rebase_offset = align_to(unsigned_file_end, page_size);
-    let bind_offset = align_to(rebase_offset + rebase_size, 8);
-    let export_offset = align_to(bind_offset + bind_size, 8);
-    let symtab_offset = align_to(export_offset + export_size, 8);
-    let strtab_offset = align_to(symtab_offset + symtab_size, 8);
-    let code_signature_offset = align_to(strtab_offset + strtab_size, page_size);
+    let rebase_offset = checked_align_to(unsigned_file_end, page_size)
+        .ok_or_else(|| layout_error("rebase offset alignment overflows"))?;
+    let rebase_end = checked_add_usize(rebase_offset, rebase_size, "rebase end offset")?;
+    let bind_offset = checked_align_to(rebase_end, 8)
+        .ok_or_else(|| layout_error("bind offset alignment overflows"))?;
+    let bind_end = checked_add_usize(bind_offset, bind_size, "bind end offset")?;
+    let export_offset = checked_align_to(bind_end, 8)
+        .ok_or_else(|| layout_error("export trie offset alignment overflows"))?;
+    let export_end = checked_add_usize(export_offset, export_size, "export trie end offset")?;
+    let symtab_offset = checked_align_to(export_end, 8)
+        .ok_or_else(|| layout_error("symtab offset alignment overflows"))?;
+    let symtab_end = checked_add_usize(symtab_offset, symtab_size, "symtab end offset")?;
+    let strtab_offset = checked_align_to(symtab_end, 8)
+        .ok_or_else(|| layout_error("strtab offset alignment overflows"))?;
+    let strtab_end = checked_add_usize(strtab_offset, strtab_size, "strtab end offset")?;
+    let code_signature_offset = checked_align_to(strtab_end, page_size)
+        .ok_or_else(|| layout_error("code signature offset alignment overflows"))?;
     let code_signature_size =
-        code_signature_size(code_signature_offset, code_signature_identifier, isa);
-    let linkedit_vmaddr = if has_data_segment {
-        data_address
-            .checked_add(data_vm_size)
-            .expect("Mach-O LINKEDIT vm address overflow")
-    } else {
-        MACHO_EXECUTABLE_BASE
-            .checked_add(bind_offset as u64)
-            .expect("Mach-O LINKEDIT vm address overflow")
-    };
+        code_signature_size(code_signature_offset, code_signature_identifier, isa)?;
     let linkedit_offset = rebase_offset;
-    let linkedit_filesize = code_signature_offset + code_signature_size - linkedit_offset;
-    let linkedit_vmsize = align_to(linkedit_filesize, page_size);
+    let linkedit_vmaddr = if has_data_segment {
+        checked_add_u64(data_address, data_vm_size, "LINKEDIT virtual address")?
+    } else {
+        checked_add_u64(
+            MACHO_EXECUTABLE_BASE,
+            checked_u64(linkedit_offset, "LINKEDIT file offset")?,
+            "LINKEDIT virtual address",
+        )?
+    };
+    let file_end = checked_add_usize(
+        code_signature_offset,
+        code_signature_size,
+        "Mach-O file size",
+    )?;
+    let linkedit_filesize = file_end
+        .checked_sub(linkedit_offset)
+        .ok_or_else(|| layout_error("LINKEDIT file size underflows"))?;
+    let linkedit_vmsize = checked_align_to(linkedit_filesize, page_size)
+        .ok_or_else(|| layout_error("LINKEDIT virtual size alignment overflows"))?;
+    let _ = checked_add_u64(
+        linkedit_vmaddr,
+        checked_u64(linkedit_vmsize, "LINKEDIT virtual size")?,
+        "LINKEDIT virtual end",
+    )?;
 
-    MachOImagePlan {
+    // Validate every 32-bit Mach-O header, section, and load-command field up front.
+    checked_u32(command_count, "load command count")?;
+    checked_u32(sizeofcmds, "load command table size")?;
+    checked_u32(text_offset, "text offset")?;
+    checked_u32(data_offset, "data offset")?;
+    checked_u32(rebase_offset, "rebase offset")?;
+    checked_u32(rebase_size, "rebase size")?;
+    checked_u32(bind_offset, "bind offset")?;
+    checked_u32(bind_size, "bind size")?;
+    checked_u32(export_offset, "export trie offset")?;
+    checked_u32(export_size, "export trie size")?;
+    checked_u32(symtab_offset, "symtab offset")?;
+    checked_u32(symtab_size, "symtab size")?;
+    checked_u32(strtab_offset, "strtab offset")?;
+    checked_u32(strtab_size, "strtab size")?;
+    checked_u32(code_signature_offset, "code signature offset")?;
+    checked_u32(code_signature_size, "code signature size")?;
+
+    Ok(MachOImagePlan {
         has_dyld_info,
         has_data_segment,
         data_segment_index: macho_data_segment_index(image, identity.is_some()),
@@ -176,7 +283,7 @@ pub(crate) fn plan_macho_container(
         linkedit_offset,
         linkedit_filesize,
         linkedit_vmsize,
-    }
+    })
 }
 
 #[cfg(test)]

@@ -546,3 +546,69 @@ fn emit_macho_rejects_nul_code_signature_identifier_and_invalid_bss_alignment() 
         );
     }
 }
+
+#[test]
+fn emit_macho_rejects_malformed_symtab_symbols_and_oob_entry_offset() {
+    // 1. Embedded NUL in a symtab symbol name must be refused.
+    let mut nul_symbol = storage_image(0, 0, 8);
+    nul_symbol.symbol_table.symbols.insert(FinalImageSymbol {
+        name: "bad\0sym".into(),
+        section: FinalImageSection::Text,
+        offset: 0,
+        size: 4,
+        kind: SymbolKind::Function,
+    });
+    let err = super::emit_macho_executable(nul_symbol)
+        .expect_err("embedded NUL in Mach-O symbol name must be refused");
+    assert!(err.message.contains("NUL"), "{err:?}");
+
+    // 2. Symbol targeting .data when no __data section is emitted must be refused.
+    let mut missing_data = storage_image(0, 0, 8);
+    missing_data.symbol_table.symbols.insert(FinalImageSymbol {
+        name: "dangling_data".into(),
+        section: FinalImageSection::Data,
+        offset: 0,
+        size: 0,
+        kind: SymbolKind::Object,
+    });
+    let err = super::emit_macho_executable(missing_data)
+        .expect_err("symbol targeting absent __data section must be refused");
+    assert!(err.message.contains("__data"), "{err:?}");
+
+    // 3. Symbol targeting .bss when no __bss section is emitted must be refused.
+    let mut missing_bss = storage_image(8, 0, 8);
+    missing_bss.symbol_table.symbols.insert(FinalImageSymbol {
+        name: "dangling_bss".into(),
+        section: FinalImageSection::Bss,
+        offset: 0,
+        size: 0,
+        kind: SymbolKind::Object,
+    });
+    let err = super::emit_macho_executable(missing_bss)
+        .expect_err("symbol targeting absent __bss section must be refused");
+    assert!(err.message.contains("__bss"), "{err:?}");
+
+    // 4. Symbol offset beyond section length must be refused.
+    let mut oob_symbol = storage_image(8, 0, 8);
+    oob_symbol.symbol_table.symbols.insert(FinalImageSymbol {
+        name: "past_data".into(),
+        section: FinalImageSection::Data,
+        offset: 16,
+        size: 0,
+        kind: SymbolKind::Object,
+    });
+    let err = super::emit_macho_executable(oob_symbol)
+        .expect_err("symbol offset past .data length must be refused");
+    assert!(err.message.contains("exceeds .data length"), "{err:?}");
+
+    // 5. Entry symbol offset past .text length must be refused.
+    let mut oob_entry = storage_image(0, 0, 8);
+    oob_entry
+        .symbol_table
+        .symbols
+        .get_mut(oob_entry.symbol_table.entry_symbol)
+        .offset = 64;
+    let err = super::emit_macho_executable(oob_entry)
+        .expect_err("entry symbol offset past .text length must be refused");
+    assert!(err.message.contains("exceeds .text length"), "{err:?}");
+}
