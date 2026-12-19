@@ -1,0 +1,92 @@
+use {omega}/language/core/process/external_binding.omg as native;
+use clock.omg;
+use families/windows/clock_native.omg as windows_wait;
+use families/windows/clock.omg as windows_clock;
+use families/windows/time_host_native.omg as windows_time_read;
+use families/windows/time_host.omg as windows_time_host;
+use time_host.omg;
+
+machine configure(
+    builder: @mutable BuildPlan
+) {
+    Build::select_provider::<|clock|::Clock, |windows_clock|::WindowsX8664Clock>(builder, windows_x86_64);
+    Build::select_provider::<|clock|::Clock, |windows_clock|::WindowsX8664Clock>(builder, windows_arm64);
+    Build::bind_native::<|windows_wait|::WindowsClockWait::sleep>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "Sleep" }
+        }
+    );
+    Build::bind_native::<|windows_wait|::WindowsClockWait::sleep>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "Sleep" }
+        }
+    );
+    Build::bind_native::<|windows_time_read|::WindowsTimeRead::query_performance_counter>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "QueryPerformanceCounter" }
+        }
+    );
+    Build::bind_native::<|windows_time_read|::WindowsTimeRead::query_performance_counter>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "QueryPerformanceCounter" }
+        }
+    );
+    Build::bind_native::<|windows_time_read|::WindowsTimeRead::query_performance_frequency>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "QueryPerformanceFrequency" }
+        }
+    );
+    Build::bind_native::<|windows_time_read|::WindowsTimeRead::query_performance_frequency>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "QueryPerformanceFrequency" }
+        }
+    );
+    Build::bind_native::<|windows_time_read|::WindowsTimeRead::system_time_as_file_time>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName {
+                library: "kernel32.dll",
+                export: "GetSystemTimePreciseAsFileTime"
+            }
+        }
+    );
+    Build::bind_native::<|windows_time_read|::WindowsTimeRead::system_time_as_file_time>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName {
+                library: "kernel32.dll",
+                export: "GetSystemTimePreciseAsFileTime"
+            }
+        }
+    );
+    Build::bind_native::<|windows_time_read|::WindowsTimeRead::sleep>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "Sleep" }
+        }
+    );
+    Build::bind_native::<|windows_time_read|::WindowsTimeRead::sleep>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "Sleep" }
+        }
+    );
+    Build::select_provider::<|time_host|::TimeHost, |windows_time_host|::WindowsTimeHost>(builder, windows_x86_64);
+    Build::select_provider::<|time_host|::TimeHost, |windows_time_host|::WindowsTimeHost>(builder, windows_arm64);
+}

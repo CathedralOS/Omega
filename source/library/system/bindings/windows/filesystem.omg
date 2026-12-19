@@ -1,7 +1,9 @@
 use {omega}/language/core/process/external_binding.omg as native;
-use families/windows/filesystem/removal/native.omg as windows_filesystem_removal;
+use families/windows/filesystem_host.omg as windows_filesystem_host;
+use families/windows/filesystem/adapter/provider.omg as windows_filesystem_provider;
 use families/windows/filesystem/raw/directory_native.omg as windows_filesystem_directory;
 use families/windows/filesystem/raw/file_control_native.omg as windows_filesystem_file_control;
+use families/windows/filesystem/raw/impl.omg as windows_filesystem_impl;
 use families/windows/filesystem/raw/lock_native.omg as windows_filesystem_lock;
 use families/windows/filesystem/raw/metadata_native.omg as windows_filesystem_metadata;
 use families/windows/filesystem/raw/native.omg as windows_filesystem;
@@ -9,13 +11,30 @@ use families/windows/filesystem/raw/path_query_native.omg as windows_filesystem_
 use families/windows/filesystem/raw/position_native.omg as windows_filesystem_position;
 use families/windows/filesystem/raw/reparse_native.omg as windows_filesystem_reparse;
 use families/windows/filesystem/raw/transfer_native.omg as windows_filesystem_transfer;
+use families/windows/filesystem/removal/native.omg as windows_filesystem_removal;
+use families/windows/gui_host.omg as windows_gui_host;
+use families/windows/gui.omg as windows_gui_impl;
+use filesystem.omg;
 
-// Bind native Win32/NT DLL imports for the Windows filesystem traits. Several
-// trait methods bind the same DLL export with different contracts.
-machine configure_windows_filesystem(
+// Distinct contracts can share a DLL export. ReadFile and WriteFile pass
+// borrowed slices according to each target's C ABI.
+machine configure(
     builder: @mutable BuildPlan
 ) {
-    // `ReadFile`/`WriteFile` pass borrowed slices using each target's C ABI.
+    Build::select_provider::<|filesystem|::Filesystem, |windows_filesystem_provider|::FilesystemWindowsProvider>(builder, windows_x86_64);
+    Build::select_provider::<|filesystem|::Filesystem, |windows_filesystem_provider|::FilesystemWindowsProvider>(builder, windows_arm64);
+    Build::select_provider::<|windows_filesystem_host|::WindowsFilesystemHost, |windows_filesystem_impl|::NativeWindowsFilesystem>(builder, windows_x86_64);
+    Build::select_provider::<|windows_filesystem_host|::WindowsFilesystemHost, |windows_filesystem_impl|::NativeWindowsFilesystem>(builder, windows_arm64);
+    Build::select_provider::<|windows_gui_host|::WindowsGuiHost, |windows_gui_impl|::NativeWindowsGui>(builder, windows_x86_64);
+    Build::select_provider::<|windows_gui_host|::WindowsGuiHost, |windows_gui_impl|::NativeWindowsGui>(builder, windows_arm64);
+    Build::select_provider::<|windows_filesystem_transfer|::WindowsFilesystemTransfer, |windows_filesystem_transfer|::WindowsX64FilesystemTransfer>(
+        builder,
+        windows_x86_64
+    );
+    Build::select_provider::<|windows_filesystem_transfer|::WindowsFilesystemTransfer, |windows_filesystem_transfer|::WindowsArm64FilesystemTransfer>(
+        builder,
+        windows_arm64
+    );
     Build::bind_native::<|windows_filesystem_directory|::WindowsFilesystemDirectoryIo::next_name>(
         builder,
         windows_x86_64,

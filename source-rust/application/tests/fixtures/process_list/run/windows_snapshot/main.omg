@@ -1,6 +1,8 @@
 use {omega}/language/core/authority/presentation_authority.omg as presentation;
 use {omega}/language/core/authority/process_authority.omg as process;
 use {system}/arguments.omg;
+use {system}/families/windows/tool_help.omg;
+use {system}/families/windows/window_management.omg;
 use {system}/process_list.omg as listing;
 use {omega}/language/core/math/nat.omg;
 
@@ -11,6 +13,7 @@ public machine main()
     mutable rows: [|listing|::ProcessEntry; 4096];
     mutable names: [u8; 262144];
     let current: u32 = |listing|::ProcessListHost::current_id();
+    _ = |window_management|::WindowsAndMessaging::get_top_window(0);
     let small: |listing|::ProcessListResult = |listing|::ProcessListHost::read(@mutable rows[0..0], @mutable names[..]);
     let short: |listing|::ProcessListResult = |listing|::ProcessListHost::read(@mutable rows[..], @mutable names[0..0]);
     let one: |listing|::ProcessListResult = |listing|::ProcessListHost::read(@mutable rows[0..1], @mutable names[..]);
@@ -21,10 +24,9 @@ public machine main()
     let full: |listing|::ProcessListResult = |listing|::ProcessListHost::read(@mutable rows[..], @mutable names[..]);
     transition full {
         |listing|::ProcessListResult::Complete { count, bytes } -> {
-            transition current != 0 && prefix && empty_prefix(small) && empty_prefix(short) && count > 0 && count <= 4096 && bytes <= 262144 && |listing|::ProcessWindowHost::mark_visible(
-                    @mutable rows[0..count],
-                    65536
-                ) && valid(@rows[0..count], @names[0..bytes], current, 0, 0, false) {
+            transition current != 0 && current == |tool_help|::get_current_process_id() && prefix && empty_prefix(small) && empty_prefix(short)
+                    && count > 0 && count <= 4096 && bytes <= 262144 && |listing|::ProcessWindowHost::mark_visible(@mutable rows[0..count], 65536)
+                    && valid(@rows[0..count], @names[0..bytes], current, 0, 0, false) {
                 true -> {},
                 false -> {
                     crash Trap;

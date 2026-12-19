@@ -1,0 +1,107 @@
+use {omega}/language/core/numeric/numeric_conversion.omg as numeric;
+
+public data Conversion [copy] {
+    case Ok(length: u64);
+    case InsufficientStorage(required: u64);
+    case InvalidEncoding;
+    case Overflow;
+}
+
+// Convert the supplied UTF-16 span, excluding any terminator the caller
+// does not want in the result. Count the full UTF-8 size even when the
+// destination is short. Only Ok guarantees a complete UTF-8 string.
+public machine to_utf8(
+    units: @[u16],
+    output: @mutable [u8]
+) -> Conversion {
+    encode(units, output, 0, 0, units.length)
+}
+
+machine encode(
+    units: @[u16],
+    output: @mutable [u8],
+    pos: u64,
+    written: u64,
+    fuel: u64
+) -> Conversion
+    terminates by fuel
+{
+    transition {
+        pos == units.length -> {
+            transition written <= output.length {
+                true -> Conversion::Ok { length: written },
+                false -> Conversion::InsufficientStorage { required: written }
+            }
+        },
+        pos < units.length && fuel > 0 && written <= 18446744073709551611u64 -> {
+            let first: u32 = units[pos] as u32;
+            let next: u64 = pos + 1;
+            transition {
+                first < 55296 || first > 57343 -> {
+                    let size: u64 = put_scalar(output, written, first);
+                    encode(units, output, next, written + size, fuel - 1)
+                },
+                first <= 56319 && next < units.length -> {
+                    let second: u32 = units[next] as u32;
+                    transition second >= 56320 && second <= 57343 {
+                        true -> {
+                            let scalar: u32 = 65536 + (first - 55296) * 1024 + (second - 56320);
+                            let size: u64 = put_scalar(output, written, scalar);
+                            encode(units, output, next + 1, written + size, fuel - 1)
+                        },
+                        false -> Conversion::InvalidEncoding
+                    }
+                },
+                _ -> Conversion::InvalidEncoding
+            }
+        },
+        _ -> Conversion::Overflow
+    }
+}
+
+machine put_byte(
+    output: @mutable [u8],
+    pos: u64,
+    byte: u32
+) {
+    transition pos < output.length {
+        true -> {
+            output[pos] = |numeric|::narrow_u32_to_u8_wrapping(byte);
+        },
+        false -> {}
+    }
+}
+
+machine put_scalar(
+    output: @mutable [u8],
+    pos: u64,
+    point: u32
+) -> u64
+    requires pos <= 18446744073709551611u64
+    ensures result >= 1 && result <= 4
+{
+    transition {
+        point < 128 -> {
+            put_byte(output, pos, point);
+            1
+        },
+        point < 2048 -> {
+            put_byte(output, pos, 192 + point / 64);
+            put_byte(output, pos + 1, 128 + point % 64);
+            2
+        },
+        point < 65536 -> {
+            put_byte(output, pos, 224 + point / 4096);
+            put_byte(output, pos + 1, 128 + (point / 64) % 64);
+            put_byte(output, pos + 2, 128 + point % 64);
+            3
+        },
+        _ -> {
+            put_byte(output, pos, 240 + point / 262144);
+            put_byte(output, pos + 1, 128 + (point / 4096) % 64);
+            put_byte(output, pos + 2, 128 + (point / 64) % 64);
+            put_byte(output, pos + 3, 128 + point % 64);
+            4
+        }
+    }
+}

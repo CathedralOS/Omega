@@ -1,0 +1,24 @@
+use {omega}/language/core/authority/presentation_authority.omg as presentation;
+
+// User32 queries return the native HWND, BOOL and thread ID values.
+// A window may disappear between any two calls.
+public boundary trait WindowsAndMessaging {
+    machine get_top_window(
+        parent: u64
+    ) -> u64
+        reaches |presentation|::WindowManagement;
+    machine get_window(
+        window: u64,
+        order: u32
+    ) -> u64
+        reaches |presentation|::WindowManagement;
+    machine is_window_visible(
+        window: u64
+    ) -> i32
+        reaches |presentation|::WindowManagement;
+    machine get_window_thread_process_id(
+        window: u64,
+        process_id: @mutable u32
+    ) -> u32
+        reaches |presentation|::WindowManagement;
+}
