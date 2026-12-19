@@ -62,12 +62,23 @@ pub(super) fn conservative_baseline_reservation_profile(
     // not dedicate r14 (dispatch) or r15 (metering). Leaving those three
     // callee-saved GPRs allocatable expands x86-64 from 12 to 15 GPRs (and
     // from 3 to 6 callee-saved GPRs).
+    // On AArch64, fixed-frame sp-relative unwinding (.eh_frame / .xdata) does
+    // not maintain a dedicated frame pointer in x29, and baseline codegen does
+    // not dedicate x27 (dispatch) or x28 (metering). Leaving those three
+    // callee-saved GPRs allocatable expands AArch64 from 8 to 11 callee-saved
+    // GPRs (`x19..=x29`, matching the preservation catalog and post-allocation
+    // reload mask).
     let mut active_overlays = Vec::with_capacity(physical.reservations.len());
     for overlay in &physical.reservations {
         let active = match target.architecture {
             Architecture::Aarch64 => {
-                overlay.name != AARCH64_PLATFORM_RESERVATION_OVERLAY
-                    || aarch64_reserves_platform_register(target)
+                !matches!(
+                    overlay.reason,
+                    register_model::ReservationReason::FramePointer
+                        | register_model::ReservationReason::Dispatch
+                        | register_model::ReservationReason::Metering
+                ) && (overlay.name != AARCH64_PLATFORM_RESERVATION_OVERLAY
+                    || aarch64_reserves_platform_register(target))
             }
             Architecture::X86_64 => !matches!(
                 overlay.reason,

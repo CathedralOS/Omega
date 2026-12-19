@@ -14,6 +14,7 @@ pub(crate) struct FailedDomain<'ranges> {
     loop_uses: Option<Vec<u64>>, // Owned fallback loop-use counts indexed by VirtualRegisterId when `index` is None.
     pressure: Vec<(VirtualRegisterId, usize)>, // Sorted `(component_leader, overlapping_member_count)` pairs for component-level relief queries.
     pub(super) direct_pressure: Vec<(VirtualRegisterId, usize)>, // Sorted `(register, overlapping_member_count)` pairs including the failed members themselves.
+    failed_unit_mask: u128, // Physical register unit mask of the failed component (`u128::MAX` when unindexed).
     pub(super) intrinsic: bool, // True for NoCommonCandidate / UnresolvedEntryTransitions, where only the failing register itself can relieve the failure.
 }
 
@@ -148,6 +149,7 @@ impl<'ranges> FailedDomain<'ranges> {
                 loop_uses: None,
                 pressure,
                 direct_pressure,
+                failed_unit_mask,
                 intrinsic: false,
             };
         }
@@ -231,6 +233,7 @@ impl<'ranges> FailedDomain<'ranges> {
             loop_uses: None,
             pressure,
             direct_pressure,
+            failed_unit_mask,
             intrinsic: false,
         }
     }
@@ -320,6 +323,7 @@ impl<'ranges> FailedDomain<'ranges> {
             loop_uses: Some(loop_uses),
             pressure,
             direct_pressure,
+            failed_unit_mask: u128::MAX,
             intrinsic: false,
         }
     }
@@ -653,6 +657,14 @@ impl<'ranges> FailedDomain<'ranges> {
                         && range.edge_connectors.is_empty()
                 })
         }
+    }
+
+    #[inline]
+    fn has_outside_views(&self, register: VirtualRegisterId) -> bool {
+        self.index.is_some_and(|index| {
+            self.failed_unit_mask != u128::MAX
+                && (index.component_unit_mask(register) & !self.failed_unit_mask) != 0
+        })
     }
 
     #[inline]
@@ -1049,6 +1061,7 @@ struct SpillCandidateRank {
     extra_occurrences: u32, // `occurrences.saturating_sub(2)`: proxy for reload sites beyond a single def+use.
     indirect: bool, // True when the candidate only shares a component with a neighbor, not direct interference.
     zero_relief: bool, // True for single-step def->use temps whose spill cannot reduce register pressure.
+    has_outside_views: bool, // True when the candidate has legal physical units outside `failed_unit_mask` (e.g. caller-saved temps vs a call-crossing callee-saved shortage).
     next_use: Option<(u32, u64)>,
     loop_uses: u64,
     live_points: u64,
@@ -1079,7 +1092,8 @@ impl Ord for SpillCandidateRank {
         let relief = self
             .indirect
             .cmp(&other.indirect)
-            .then_with(|| self.zero_relief.cmp(&other.zero_relief));
+            .then_with(|| self.zero_relief.cmp(&other.zero_relief))
+            .then_with(|| self.has_outside_views.cmp(&other.has_outside_views));
         #[cfg(feature = "allocation-research")]
         let relief = relief.then_with(|| self.retain.cmp(&other.retain));
         relief
@@ -1107,6 +1121,7 @@ fn retention_preserves_direct_pressure_and_positive_relief_priority() {
         extra_occurrences: 1,
         indirect: false,
         zero_relief: false,
+        has_outside_views: false,
         next_use: None,
         loop_uses: 0,
         live_points: 16,
@@ -1214,6 +1229,7 @@ pub(super) fn select_roster_candidate(
                 },
                 indirect: direct_relief == 0,
                 zero_relief: domain.is_zero_relief(reg),
+                has_outside_views: domain.has_outside_views(reg),
                 next_use: site
                     .as_ref()
                     .and_then(|s| s.distance(super::next_use::range_for(domain.ranges, reg)?)),
@@ -1308,6 +1324,7 @@ pub(super) fn select_cold_headroom_candidates(
         if direct_relief == 0
             || roster.active_position(reg).is_none()
             || domain.is_zero_relief(reg)
+            || domain.has_outside_views(reg)
             || domain.loop_uses_of(reg) != 0
         {
             continue;
@@ -1381,8 +1398,10 @@ pub(super) fn admissible_split_indexed(
     } else {
         None
     };
-    let mut ordered: Vec<((std::cmp::Reverse<usize>, u32), (usize, VirtualRegisterId))> =
-        Vec::new();
+    let mut ordered: Vec<(
+        (bool, std::cmp::Reverse<usize>, u32),
+        (usize, VirtualRegisterId),
+    )> = Vec::new();
     domain.visit_rewrite_candidates(scope, |reg, direct_relief| {
         let Some(pos) = roster.active_position(reg) else {
             return;
@@ -1397,7 +1416,11 @@ pub(super) fn admissible_split_indexed(
             return;
         }
         ordered.push((
-            (std::cmp::Reverse(direct_relief), pos),
+            (
+                domain.has_outside_views(reg),
+                std::cmp::Reverse(direct_relief),
+                pos,
+            ),
             (roster.function, reg),
         ));
     });
@@ -1479,6 +1502,7 @@ pub(super) fn admissible_rematerialization_indexed(
             || roster.active_position(reg).is_none()
             || roster.is_remat_inadmissible(reg)
             || domain.is_zero_relief(reg)
+            || domain.has_outside_views(reg)
         {
             return;
         }
