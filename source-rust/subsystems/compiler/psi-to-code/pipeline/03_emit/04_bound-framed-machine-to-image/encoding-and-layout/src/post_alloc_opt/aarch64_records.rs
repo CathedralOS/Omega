@@ -372,6 +372,7 @@ pub(super) fn lower(
     frame: &FunctionTargetFrameLayout,
     gprs: u32,
     vectors: u32,
+    writable_gprs: u32,
 ) -> Option<()> {
     if frame.machine != f.machine
         || frame.contains_call
@@ -448,7 +449,7 @@ pub(super) fn lower(
         }
         live |= reads;
     }
-    let protected = live as u32 | !gprs;
+    let protected = live as u32 | !gprs | !writable_gprs;
     let mut path = Vec::new();
     let mut b = first as usize;
     let mut defined = 0u128;
@@ -568,7 +569,7 @@ pub(super) fn lower(
             }
         }
     }
-    let mut result = graph.allocate(gprs, live)?;
+    let mut result = graph.allocate(gprs & writable_gprs, live)?;
     if result.len() >= code.len() {
         return None;
     }

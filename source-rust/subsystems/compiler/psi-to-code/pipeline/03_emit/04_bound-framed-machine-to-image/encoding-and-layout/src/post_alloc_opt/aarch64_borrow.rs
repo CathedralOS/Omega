@@ -39,6 +39,7 @@ pub(super) fn promote(
     edges: &SuccessorGraph,
     c: &SelectedProgramContracts,
     controls: &mut crate::pgo_layout::ResolvedControls,
+    writable_gprs: u32,
 ) -> Option<()> {
     let abi = c.function_abi(f.machine)?;
     let [param] = abi.structural_parameters.as_slice() else {
@@ -350,7 +351,9 @@ pub(super) fn promote(
         pinned,
     );
     for i in pre + 1..f.blocks.len() {
-        if let Some((fall, code)) = diamond(f, edges, i, &live, pinned, volatile, pre) {
+        if let Some((fall, code)) =
+            diamond(f, edges, i, &live, pinned, volatile & writable_gprs, pre)
+        {
             let br = f.blocks[i].instructions.last_mut().unwrap();
             br.bytes.clear();
             controls.record_fallthrough_guard(br.instruction);

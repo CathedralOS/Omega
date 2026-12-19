@@ -145,6 +145,7 @@ fn validate_frame_protocol_application(
         true,
         false,
         false,
+        false,
         candidate,
     )
     .map(|_| ())
@@ -1554,7 +1555,7 @@ fn validate_frame_protocol_handles_borrowed_source_and_protocol_ordering_paths()
 
     // Aligned sorted protocol with run_pgo_layout = false exercises FragmentRef::Borrowed and ProtocolLookup::Aligned.
     super::validate_frame_protocol_application(
-        &plan, &prot, &controls, None, None, false, false, false, &placed,
+        &plan, &prot, &controls, None, None, false, false, false, false, &placed,
     )
     .unwrap();
 
@@ -1570,6 +1571,7 @@ fn validate_frame_protocol_handles_borrowed_source_and_protocol_ordering_paths()
         false,
         false,
         false,
+        false,
         &placed,
     )
     .unwrap();
@@ -1579,7 +1581,7 @@ fn validate_frame_protocol_handles_borrowed_source_and_protocol_ordering_paths()
     dup_prot.functions[1].machine = m1;
     assert_eq!(
         super::validate_frame_protocol_application(
-            &plan, &dup_prot, &controls, None, None, false, false, false, &placed,
+            &plan, &dup_prot, &controls, None, None, false, false, false, false, &placed,
         ),
         Err(FunctionFragmentFrameApplicationError::FunctionRosterMismatch)
     );

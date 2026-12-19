@@ -200,6 +200,7 @@ fn place_with_scratch(blocks: &[(&[u32], Exit)], scratch: u32) -> FunctionFragme
             controls,
             contracts: None,
             next_machine: None,
+            preserve_unwritten_volatiles: false,
         })
     }
     let mut replay_controls = controls.clone();
@@ -920,4 +921,346 @@ fn unused_lane_still_reads_the_full_pair_and_keeps_live_vector_consumers() {
             )
         }
     }
+}
+
+fn aapcs64_void_contracts(machine: MachineId) -> selected_instructions::SelectedProgramContracts {
+    use calling_conventions::{CallSignature, CallingPolicy, evaluate_call_plan};
+    use std::sync::Arc;
+    use target_vocabulary::{
+        LegalizedFunctionAbi, NativeExecutionFacts, NativeExecutionRoots,
+        NativeFunctionPublication, NativePublicationFacts,
+    };
+
+    let call_plan = evaluate_call_plan(
+        CallingPolicy::Aapcs64,
+        &CallSignature {
+            parameters: Vec::new(),
+            result: None,
+        },
+    )
+    .unwrap();
+    let abis = [LegalizedFunctionAbi {
+        machine,
+        call_plan,
+        entry_scalar_codecs: Vec::new(),
+        scalar_parameters: Vec::new(),
+        structural_parameters: Vec::new(),
+        scalar: None,
+        mixed_structural_scalar: None,
+        assembly_return: None,
+        assembly_register_versions: Vec::new(),
+        assembly_hardware_entry: None,
+    }];
+    let publication = [NativeFunctionPublication {
+        machine,
+        operation_count: 0,
+        sites: Vec::new(),
+        call_targets: Vec::new(),
+        byte_literals: Vec::new(),
+    }];
+    let summary = Arc::new(
+        target_vocabulary::execution_facts::ReachableCallableInvocations {
+            roots: vec![machine],
+            reached_machines: vec![machine],
+            invocations: Vec::new(),
+            inputs: Vec::new(),
+        },
+    );
+    let execution = NativeExecutionFacts::seal(
+        NativeExecutionRoots {
+            psi: terminal_psi::TerminalPsiIdentity {
+                vocabulary_marker: terminal_psi::VocabularyMarker::CURRENT,
+                program_fingerprint: terminal_psi::SemanticFingerprint::from_bytes([1; 32]),
+            },
+            optimization_unit: optimization_core::OptimizationUnitIdentity::from_bytes([2; 32]),
+            work_schedule: semantic_vocabulary::WorkScheduleIdentity::new(1).unwrap(),
+            selection: optimization_core::OptimizationSelectionIdentity::from_bytes([3; 32]),
+            budget_per_pass: optimization_core::OptimizationWorkBudget::new(1, 1, 1, 1, 1).unwrap(),
+            entry: machine,
+        },
+        summary,
+        Vec::new(),
+    )
+    .unwrap();
+    selected_instructions::SelectedProgramContracts::new(
+        Default::default(),
+        None,
+        Arc::from(abis),
+        NativePublicationFacts::seal(publication.into(), Default::default()).unwrap(),
+        Some(execution),
+    )
+    .unwrap()
+}
+
+fn written_masks(fragment: &FunctionFragment) -> (u32, u32) {
+    let mut writes = 0u128;
+    for block in &fragment.blocks {
+        for row in &block.instructions {
+            if !matches!(row.control, Control::None) || row.branch.is_some() {
+                continue;
+            }
+            for &bytes in row.bytes.as_chunks::<4>().0 {
+                let word = u32::from_le_bytes(bytes);
+                if let Some((_, w)) = super::super::aarch64_ramp::registers(word) {
+                    writes |= w;
+                } else {
+                    let dec = super::super::aarch64_decode::decode_aarch64(word);
+                    if !dec.is_barrier {
+                        writes |= dec.writes;
+                    }
+                }
+            }
+        }
+    }
+    ((writes as u32) & 0x7fff_ffff, (writes >> 32) as u32)
+}
+
+#[test]
+fn ipra_preserve_unwritten_volatiles_blocks_ramp_and_restricts_lanes_scratch_to_ip_regs() {
+    let machine = MachineId::new(1).unwrap();
+    let contracts = aapcs64_void_contracts(machine);
+
+    // 1. Packed affine ramp: writes only x8, x9, x10 and v1.
+    //    With preserve_unwritten_volatiles=false, ramp hoists an offset vector into
+    //    unwritten x11 and v0. With preserve_unwritten_volatiles=true, no unwritten
+    //    GPR (x0..x7, x11..x15) or vector (v0, v2..v31) may be clobbered.
+    let mut ramp_rows: Vec<_> = [
+        0xd340_3c09u32,
+        0x9100_0528,
+        0xaa08_8128,
+        0x9100_092a,
+        0x9100_0d29,
+        0xaa09_8149,
+        0x9e67_0101,
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(i, w)| {
+        make_row(
+            i as u32,
+            4 * i as u64,
+            w.to_le_bytes().to_vec(),
+            Control::None,
+        )
+    })
+    .collect();
+    ramp_rows[6]
+        .bytes
+        .extend_from_slice(&0x4e18_1d21u32.to_le_bytes());
+    ramp_rows.push(make_row(
+        7,
+        32,
+        0xd65f_03c0u32.to_le_bytes().to_vec(),
+        Control::Return {
+            psi_return_edge: EdgeId::new(1).unwrap(),
+        },
+    ));
+    let ramp_bytes: Vec<u8> = ramp_rows
+        .iter()
+        .flat_map(|r| r.bytes.iter().copied())
+        .collect();
+    let ramp_base = FunctionFragment {
+        machine,
+        attachment: None,
+        provenance: Default::default(),
+        byte_count: ramp_bytes.len() as u64,
+        bytes: ramp_bytes,
+        blocks: vec![FunctionFragmentBlockSpan {
+            block: SelectedBlockId(0),
+            offset: 0,
+            byte_count: 36,
+            instructions: ramp_rows,
+        }],
+    };
+    let (init_gprs, init_vecs) = written_masks(&ramp_base);
+    assert_eq!(init_gprs, (1 << 8) | (1 << 9) | (1 << 10));
+    assert_eq!(init_vecs, 1 << 1);
+
+    // Non-IPRA caller-free mode still hoists the ramp using free caller-saved regs.
+    let mut unguarded = ramp_base.clone();
+    let mut unguarded_controls =
+        ResolvedControls::unchanged(EncodedControlIndex::new(&[]).unwrap());
+    optimize_function_fragment(
+        &mut unguarded,
+        &mut [],
+        Architecture::Aarch64,
+        Some(crate::post_alloc_opt::PlacementContext {
+            controls: &mut unguarded_controls,
+            contracts: Some(&contracts),
+            next_machine: None,
+            preserve_unwritten_volatiles: false,
+        }),
+        None,
+    )
+    .unwrap();
+    let (_, unguarded_vecs) = written_masks(&unguarded);
+    assert_ne!(
+        unguarded_vecs & !init_vecs,
+        0,
+        "without IPRA protection, ramp should hoist into a fresh volatile vector"
+    );
+
+    // IPRA callee mode must NOT write any unwritten GPR (except x16/x17) or vector.
+    let mut guarded = ramp_base.clone();
+    let mut guarded_controls = ResolvedControls::unchanged(EncodedControlIndex::new(&[]).unwrap());
+    let mut replay_controls = ResolvedControls::unchanged(EncodedControlIndex::new(&[]).unwrap());
+    let replayed = replay_optimized_source(
+        &ramp_base,
+        Architecture::Aarch64,
+        Some(crate::post_alloc_opt::PlacementContext {
+            controls: &mut replay_controls,
+            contracts: Some(&contracts),
+            next_machine: None,
+            preserve_unwritten_volatiles: true,
+        }),
+        None,
+    )
+    .unwrap();
+    optimize_function_fragment(
+        &mut guarded,
+        &mut [],
+        Architecture::Aarch64,
+        Some(crate::post_alloc_opt::PlacementContext {
+            controls: &mut guarded_controls,
+            contracts: Some(&contracts),
+            next_machine: None,
+            preserve_unwritten_volatiles: true,
+        }),
+        None,
+    )
+    .unwrap();
+    assert_eq!(guarded, replayed);
+    let (guarded_gprs, guarded_vecs) = written_masks(&guarded);
+    assert_eq!(
+        guarded_gprs & !(init_gprs | (1 << 16) | (1 << 17)),
+        0,
+        "IPRA callee must not clobber unwritten GPRs"
+    );
+    assert_eq!(
+        guarded_vecs & !init_vecs,
+        0,
+        "IPRA callee must not clobber unwritten vector registers"
+    );
+
+    // 2. Lane lowering with an occupied destination:
+    //    writes x4, x10, x11, v2; x9 and x12..x15 are unwritten.
+    //    With preserve_unwritten_volatiles=true, scratch must use x16 (IP0), NOT x9!
+    let lanes_base = placed(&[(
+        &[
+            super::ldr_q(2, 0, 32),
+            add_imm(4, 10, 3),
+            0x9e66_004a,
+            0x4e18_3c4b,
+            super::ldr_q(2, 1, 0),
+        ],
+        Return,
+    )]);
+    let (lanes_init_gprs, lanes_init_vecs) = written_masks(&lanes_base);
+    assert_eq!(lanes_init_gprs & (1 << 9), 0);
+
+    let mut lanes_unguarded = lanes_base.clone();
+    let mut lanes_unguarded_controls =
+        ResolvedControls::unchanged(EncodedControlIndex::new(&[]).unwrap());
+    optimize_function_fragment(
+        &mut lanes_unguarded,
+        &mut [],
+        Architecture::Aarch64,
+        Some(crate::post_alloc_opt::PlacementContext {
+            controls: &mut lanes_unguarded_controls,
+            contracts: Some(&contracts),
+            next_machine: None,
+            preserve_unwritten_volatiles: false,
+        }),
+        None,
+    )
+    .unwrap();
+    let (lanes_unguarded_gprs, _) = written_masks(&lanes_unguarded);
+    assert_ne!(
+        lanes_unguarded_gprs & (1 << 9),
+        0,
+        "without IPRA protection, lanes lowering picks x9"
+    );
+
+    let mut lanes_guarded = lanes_base.clone();
+    let mut lanes_guarded_controls =
+        ResolvedControls::unchanged(EncodedControlIndex::new(&[]).unwrap());
+    let mut lanes_replay_controls =
+        ResolvedControls::unchanged(EncodedControlIndex::new(&[]).unwrap());
+    let lanes_replayed = replay_optimized_source(
+        &lanes_base,
+        Architecture::Aarch64,
+        Some(crate::post_alloc_opt::PlacementContext {
+            controls: &mut lanes_replay_controls,
+            contracts: Some(&contracts),
+            next_machine: None,
+            preserve_unwritten_volatiles: true,
+        }),
+        None,
+    )
+    .unwrap();
+    optimize_function_fragment(
+        &mut lanes_guarded,
+        &mut [],
+        Architecture::Aarch64,
+        Some(crate::post_alloc_opt::PlacementContext {
+            controls: &mut lanes_guarded_controls,
+            contracts: Some(&contracts),
+            next_machine: None,
+            preserve_unwritten_volatiles: true,
+        }),
+        None,
+    )
+    .unwrap();
+    assert_eq!(lanes_guarded, lanes_replayed);
+    let (lanes_guarded_gprs, lanes_guarded_vecs) = written_masks(&lanes_guarded);
+    assert_eq!(
+        lanes_guarded_gprs & !(lanes_init_gprs | (1 << 16) | (1 << 17)),
+        0,
+        "IPRA callee lane lowering must not clobber unwritten GPRs like x9"
+    );
+    assert_ne!(
+        lanes_guarded_gprs & (1 << 16),
+        0,
+        "IPRA callee lane lowering should still succeed using IPRA-clobbered x16"
+    );
+    assert_eq!(lanes_guarded_vecs & !lanes_init_vecs, 0);
+}
+
+#[test]
+fn direct_internal_callee_matches_only_machine_calls_and_tail_calls() {
+    let callee = MachineId::new(42).unwrap();
+    let owner = target_vocabulary::CallSiteOwner::Operation(
+        semantic_vocabulary::OperationId::new(1).unwrap(),
+    );
+    let edge = EdgeId::new(1).unwrap();
+    assert_eq!(
+        super::super::direct_internal_callee(&Control::InternalCall {
+            target: selected_instructions::SelectedCallTarget::Machine(callee),
+            owner,
+        }),
+        Some(callee)
+    );
+    assert_eq!(
+        super::super::direct_internal_callee(&Control::TailCall {
+            target: selected_instructions::SelectedCallTarget::Machine(callee),
+            owner,
+            psi_return_edge: edge,
+        }),
+        Some(callee)
+    );
+    assert_eq!(
+        super::super::direct_internal_callee(&Control::InternalCall {
+            target: selected_instructions::SelectedCallTarget::Callable {
+                contract: semantic_vocabulary::CallableContractId::new(1).unwrap(),
+            },
+            owner,
+        }),
+        None
+    );
+    assert_eq!(
+        super::super::direct_internal_callee(&Control::Return {
+            psi_return_edge: edge,
+        }),
+        None
+    );
 }

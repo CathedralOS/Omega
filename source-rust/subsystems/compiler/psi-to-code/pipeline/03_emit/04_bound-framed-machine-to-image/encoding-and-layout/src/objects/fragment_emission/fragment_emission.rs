@@ -149,6 +149,15 @@ pub(super) fn emit_functions(
     let run_pgo_layout = selections.contains(optimization_core::Optimization::PgoBlockLayout);
     let run_post_alloc_peephole =
         selections.contains(optimization_core::Optimization::PostAllocPeephole);
+    let ipra_callees = if run_post_alloc_peephole
+        && selected.target.architecture == target::Architecture::Aarch64
+        && selected.functions.len() >= 2
+        && selections.contains(optimization_core::Optimization::InterproceduralRegisterAllocation)
+    {
+        collect_origin_direct_callees(&selected.functions)
+    } else {
+        Vec::new()
+    };
     let pgo_profile = if run_pgo_layout
         || worker_budget::experiment::<optimization_core::emission::Comparison>().is_some()
     {
@@ -253,6 +262,9 @@ pub(super) fn emit_functions(
                         .get(index + 1)
                         .filter(|_| adjacent_tails)
                         .map(|next| next.machine),
+                    preserve_unwritten_volatiles: ipra_callees
+                        .binary_search(&function.machine)
+                        .is_ok(),
                 }),
                 frame_layout,
             )?;
@@ -334,6 +346,27 @@ pub(super) fn emit_functions(
         unframed,
         branches,
     })
+}
+
+fn collect_origin_direct_callees(
+    functions: &[FragmentFunctionOrigin],
+) -> Vec<semantic_vocabulary::MachineId> {
+    let mut callees = Vec::new();
+    for function in functions {
+        for block in &function.blocks {
+            for instruction in &block.instructions {
+                if let Ok(control) = instruction.control()
+                    && let Some(callee) = crate::post_alloc_opt::direct_internal_callee(control)
+                    && callee != function.machine
+                {
+                    callees.push(callee);
+                }
+            }
+        }
+    }
+    callees.sort_unstable();
+    callees.dedup();
+    callees
 }
 
 pub(super) enum BlockOriginLookup<'a> {
