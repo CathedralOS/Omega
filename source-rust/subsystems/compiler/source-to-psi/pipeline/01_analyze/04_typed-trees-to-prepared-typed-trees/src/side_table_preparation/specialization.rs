@@ -413,33 +413,47 @@ pub(super) fn close_specializations(
                 // Its enclosing call can have no type arguments at all, or a
                 // different ordering, so reconstructing the target there loses information.
                 for (argument, encoded) in explicit_static_args.iter().zip(&mut call_type_args) {
-                    let Some(application) = argument.application.as_ref() else {
-                        continue;
-                    };
                     let Some(template) = resolved
                         .static_argument_symbol(dense_index, argument)
                         .and_then(|symbol| index.machine_by_symbol(symbol.raw()))
                     else {
                         continue;
                     };
-                    if template.is_bodyless
-                        || application.arguments.is_empty()
-                        || template.generic_param_count != application.arguments.len()
-                    {
+                    if template.is_bodyless {
                         continue;
                     }
-                    effective_args.clear();
-                    collect_static_call_args(
-                        inputs.with_index(index),
-                        prepared,
-                        StaticCallArguments {
-                            arguments: &application.arguments,
-                            call_slot: None,
-                        },
-                        specialization_scope,
-                        &mut effective_args,
-                    );
-                    if effective_args.len() != template.generic_param_count {
+                    let enclosing_count = template.enclosing_generic_param_count;
+                    let has_enclosing =
+                        enclosing_count > 0 && active_spec_args.len() >= enclosing_count;
+                    if let Some(application) = argument.application.as_ref() {
+                        if application.arguments.is_empty()
+                            || template.generic_param_count != application.arguments.len()
+                        {
+                            continue;
+                        }
+                        effective_args.clear();
+                        if has_enclosing {
+                            effective_args.extend_from_slice(&active_spec_args[..enclosing_count]);
+                        }
+                        collect_static_call_args(
+                            inputs.with_index(index),
+                            prepared,
+                            StaticCallArguments {
+                                arguments: &application.arguments,
+                                call_slot: None,
+                            },
+                            specialization_scope,
+                            &mut effective_args,
+                        );
+                        let expected_len = template.generic_param_count
+                            + if has_enclosing { enclosing_count } else { 0 };
+                        if effective_args.len() != expected_len {
+                            continue;
+                        }
+                    } else if has_enclosing && template.generic_param_count == 0 {
+                        effective_args.clear();
+                        effective_args.extend_from_slice(&active_spec_args[..enclosing_count]);
+                    } else {
                         continue;
                     }
                     let before = prepared.specialization_count();
@@ -458,9 +472,13 @@ pub(super) fn close_specializations(
                     }
                 }
 
-                if resolved.intrinsic(callee_symbol_id)
-                    == Some(symbol_resolved_trees::side_table::IntrinsicDeclaration::CodeLayout)
-                    && call_type_args.len() == 1
+                if matches!(
+                    resolved.intrinsic(callee_symbol_id),
+                    Some(
+                        symbol_resolved_trees::side_table::IntrinsicDeclaration::CodeLayout
+                            | symbol_resolved_trees::side_table::IntrinsicDeclaration::Address
+                    )
+                ) && call_type_args.len() == 1
                 {
                     let target_spec =
                         prepared_source::side_table::decode_spec_callable(call_type_args[0])

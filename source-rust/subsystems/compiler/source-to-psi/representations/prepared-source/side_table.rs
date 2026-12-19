@@ -885,6 +885,18 @@ impl PreparedSideTable {
         {
             return existing;
         }
+        if matches!(
+            value,
+            PreparedConstValue::Uint(_)
+                | PreparedConstValue::Int(_)
+                | PreparedConstValue::NullaryCase { .. }
+        ) && let Some(index) = self
+            .const_values
+            .iter()
+            .position(|&existing| existing == value)
+        {
+            return ConstValueId::from_zero_based(index);
+        }
         let id = ConstValueId::from_zero_based(self.const_values.len());
         self.const_values.push(value);
         if let PreparedConstValue::Bool(flag) = value {

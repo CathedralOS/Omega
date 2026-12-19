@@ -334,6 +334,150 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         None
     }
 
+    pub(super) fn resolve_static_boundary_slot_call(
+        &self,
+        call: &syntax_trees::expression::TableCallExpression,
+    ) -> Option<semantic_vocabulary::BoundaryMachineId> {
+        let (owner_name, owner_symbol_hint, method_name) = if call.callee.is_valid()
+            && let ExpressionNode::Name { members, .. } =
+                self.context.syntax.expressions.expression(call.callee)
+            && let path = self
+                .context
+                .syntax
+                .expressions
+                .identifier_path_members(*members)
+            && path.len() >= 2
+        {
+            let owner_ident = &path[path.len() - 2];
+            let method_ident = &path[path.len() - 1];
+            (
+                owner_ident.as_str(self.context.syntax),
+                None,
+                method_ident.as_str(self.context.syntax),
+            )
+        } else if call.receiver.is_valid() && call.target_is_static {
+            let receiver_sym = self
+                .context
+                .resolved
+                .expression_symbol(self.context.dense_index, call.receiver);
+            let owner_name = match self.context.syntax.expressions.expression(call.receiver) {
+                ExpressionNode::Name { members, .. } => self
+                    .context
+                    .syntax
+                    .expressions
+                    .identifier_path_members(*members)
+                    .last()
+                    .map(|ident| ident.as_str(self.context.syntax))?,
+                _ => return None,
+            };
+            (
+                owner_name,
+                receiver_sym,
+                call.target.as_str(self.context.syntax),
+            )
+        } else {
+            return None;
+        };
+
+        let mut bound_trait_symbol = None;
+        let mut resolved_symbol = if let Some(ordinal) = self
+            .effective_type_parameters()
+            .iter()
+            .position(|param| param.name.as_str(self.context.syntax) == owner_name)
+            && let Some(&raw_arg) = self.spec_type_args.get(ordinal)
+        {
+            if let Some(param) = self.effective_type_parameters().get(ordinal)
+                && let syntax_trees::item::TypeParameterKind::Const { type_reference } = param.kind
+            {
+                bound_trait_symbol = self
+                    .context
+                    .resolved
+                    .type_symbol(self.context.dense_index, type_reference);
+            }
+            prepared_source::side_table::decode_spec_symbol(raw_arg)
+                .or_else(|| {
+                    TypeId::new(raw_arg)
+                        .and_then(|ty| self.context.typed.type_pool.row(ty))
+                        .map(|row| row.data_first)
+                })
+                .and_then(symbol_resolved_trees::SymbolId::new)?
+        } else if let Some(sym) = owner_symbol_hint {
+            sym
+        } else {
+            self.context
+                .syntax
+                .root_item_handles()
+                .iter()
+                .find_map(|&handle| {
+                    let matches_name = match self.context.syntax.items.item(handle) {
+                        syntax_trees::item::Item::Trait(trait_def) => {
+                            trait_def.is_boundary
+                                && trait_def.name.as_str(self.context.syntax) == owner_name
+                        }
+                        syntax_trees::item::Item::Const(const_def) => {
+                            const_def.name.as_str(self.context.syntax) == owner_name
+                        }
+                        _ => false,
+                    };
+                    matches_name
+                        .then(|| {
+                            self.context
+                                .resolved
+                                .item_symbol(self.context.dense_index, handle)
+                        })
+                        .flatten()
+                })?
+        };
+
+        for _ in 0..8 {
+            let Some(item_handle) = self.context.item_for_symbol(resolved_symbol.raw()) else {
+                break;
+            };
+            let syntax_trees::item::Item::Const(const_def) =
+                self.context.syntax.items.item(item_handle)
+            else {
+                break;
+            };
+            let value = const_def.value();
+            if !value.is_valid() {
+                break;
+            }
+            let Some(next) = self
+                .context
+                .resolved
+                .expression_symbol(self.context.dense_index, value)
+            else {
+                break;
+            };
+            if next == resolved_symbol {
+                break;
+            }
+            resolved_symbol = next;
+        }
+
+        if let Some(bound_trait) = bound_trait_symbol
+            && !self.context.trait_satisfies(resolved_symbol, bound_trait)
+        {
+            return None;
+        }
+
+        self.context
+            .lowered_requirements
+            .iter()
+            .find(|row| {
+                row.requirement.owner == resolved_symbol
+                    && self
+                        .context
+                        .syntax
+                        .items
+                        .state_signature(row.requirement.signature)
+                        .name
+                        .as_str(self.context.syntax)
+                        == method_name
+            })
+            .map(|row| row.boundary)
+    }
+
     pub(super) fn is_erased_field(
         &self,
         record_id: semantic_vocabulary::StructuralTypeId,

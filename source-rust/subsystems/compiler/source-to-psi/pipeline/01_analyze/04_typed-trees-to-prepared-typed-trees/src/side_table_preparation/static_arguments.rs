@@ -335,6 +335,26 @@ pub(super) fn collect_static_call_args(
             out.push(argument);
             continue;
         }
+        // Unwrap const aliases pointing to boundary traits (`const RealClock = WallClock`)
+        // and encode boundary traits uniformly as spec symbols so `WallClock`, `RealClock`,
+        // and `TransitiveView` share one canonical specialization key.
+        if let Some(symbol) = resolved.static_argument_symbol(dense_index, static_arg) {
+            let unwrapped = unwrap_const_symbol_alias(syntax, dense_index, resolved, symbol);
+            let is_boundary_trait = syntax.roots.items.iter().any(|&handle| {
+                resolved.item_symbol(dense_index, handle) == Some(unwrapped)
+                    && matches!(
+                        syntax.items.item(handle),
+                        Item::Trait(trait_def) if trait_def.is_boundary
+                    )
+            });
+            if is_boundary_trait
+                && let Some(encoded) =
+                    prepared_source::side_table::encode_spec_symbol(unwrapped.raw())
+            {
+                out.push(encoded);
+                continue;
+            }
+        }
         // Stage 03 interns the named implementation's descriptor by declaration
         // symbol. Reuse it for the specialization key, including forwarded calls.
         if let [name] = static_arg.path.as_ref()
@@ -368,13 +388,29 @@ pub(super) fn collect_static_call_args(
                 TypeReferenceNode::Named(_)
             )
         {
-            if let Some(symbol) = resolved.static_argument_symbol(dense_index, static_arg)
-                && let Some(&(_, const_id)) = spec_const_env
+            if let Some(symbol) = resolved.static_argument_symbol(dense_index, static_arg) {
+                if let Some(&(_, const_id)) = spec_const_env
                     .iter()
                     .find(|(parameter, _)| *parameter == symbol)
-            {
-                out.push(encode_spec_const_value(const_id));
-                continue;
+                {
+                    out.push(encode_spec_const_value(const_id));
+                    continue;
+                }
+                let unwrapped = unwrap_const_symbol_alias(syntax, dense_index, resolved, symbol);
+                let is_boundary_trait = syntax.roots.items.iter().any(|&handle| {
+                    resolved.item_symbol(dense_index, handle) == Some(unwrapped)
+                        && matches!(
+                            syntax.items.item(handle),
+                            Item::Trait(trait_def) if trait_def.is_boundary
+                        )
+                });
+                if (unwrapped != symbol || is_boundary_trait)
+                    && let Some(encoded) =
+                        prepared_source::side_table::encode_spec_symbol(unwrapped.raw())
+                {
+                    out.push(encoded);
+                    continue;
+                }
             }
             if let Some(const_id) =
                 resolve_named_const_static_arg(static_arg, syntax, dense_index, resolved, prepared)
@@ -442,11 +478,22 @@ pub(super) fn collect_static_call_args(
                 resolve_named_const_static_arg(static_arg, syntax, dense_index, resolved, prepared)
             {
                 out.push(encode_spec_const_value(const_id));
-            } else if let Some(symbol) = resolved.static_argument_symbol(dense_index, static_arg)
-                && let Some(argument) =
-                    prepared_source::side_table::encode_spec_symbol(symbol.raw())
-            {
-                out.push(argument);
+            } else if let Some(symbol) = resolved.static_argument_symbol(dense_index, static_arg) {
+                let unwrapped = unwrap_const_symbol_alias(syntax, dense_index, resolved, symbol);
+                if let Some(argument) =
+                    prepared_source::side_table::encode_spec_symbol(unwrapped.raw())
+                {
+                    out.push(argument);
+                } else {
+                    let span = last_ident.source_span().span;
+                    prepared.record_refusal(PrepareRefusal {
+                        kind: PrepareRefusalKind::InvalidHandle,
+                        span_start: span.start as u64,
+                        span_end: span.end as u64,
+                        related_symbol_id: owner_symbol_id,
+                        specialization: None,
+                    });
+                }
             } else {
                 let span = last_ident.source_span().span;
                 prepared.record_refusal(PrepareRefusal {
@@ -517,6 +564,40 @@ pub(super) fn resolve_named_const_static_arg(
         break;
     }
     None
+}
+
+fn unwrap_const_symbol_alias(
+    syntax: &SyntaxTrees,
+    dense_index: &DenseSyntaxIndex,
+    resolved: &ResolvedSideTable,
+    mut symbol: SymbolId,
+) -> SymbolId {
+    for _ in 0..8 {
+        let Some(const_def) = syntax.roots.items.iter().find_map(|&handle| {
+            if resolved.item_symbol(dense_index, handle) != Some(symbol) {
+                return None;
+            }
+            if let Item::Const(const_def) = syntax.items.item(handle) {
+                Some(const_def)
+            } else {
+                None
+            }
+        }) else {
+            break;
+        };
+        let value = const_def.value();
+        if !value.is_valid() {
+            break;
+        }
+        let Some(target) = resolved.expression_symbol(dense_index, value) else {
+            break;
+        };
+        if target == symbol {
+            break;
+        }
+        symbol = target;
+    }
+    symbol
 }
 
 pub(super) fn resolve_static_type_argument(

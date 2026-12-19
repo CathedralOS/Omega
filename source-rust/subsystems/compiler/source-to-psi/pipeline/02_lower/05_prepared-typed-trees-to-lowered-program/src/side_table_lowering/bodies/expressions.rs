@@ -1619,11 +1619,29 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             expected_field_ty,
                             false,
                         )?;
-                        if let Some(Some(expected_ty)) = case_field_types.get(field_index)
-                            && !self.coerce_reference_field_value(&mut value, *expected_ty, source)
-                            && value.result != Some(*expected_ty)
-                        {
-                            self.coerce_literal_expression(field.value, &mut value, *expected_ty);
+                        if let Some(Some(expected_ty)) = case_field_types.get(field_index) {
+                            if let Some(actual_ty) = value.result
+                                && let Some(mut detail) = self
+                                    .context
+                                    .const_argument_mismatch(*expected_ty, actual_ty)
+                            {
+                                if let Some(local_name) = self.scope.slot_names().last() {
+                                    detail.push_str(&format!(
+                                        " while initializing `{}::entry::{local_name}`",
+                                        self.names.machine
+                                    ));
+                                }
+                                return Err(crate::reject(self.machine_id, value.source, detail));
+                            }
+                            if !self.coerce_reference_field_value(&mut value, *expected_ty, source)
+                                && value.result != Some(*expected_ty)
+                            {
+                                self.coerce_literal_expression(
+                                    field.value,
+                                    &mut value,
+                                    *expected_ty,
+                                );
+                            }
                         }
                         fields.push((field_index, value));
                     }
@@ -1881,11 +1899,29 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             field_name,
                             &value,
                         )?;
-                        if let Some(Some(expected_ty)) = record_field_types.get(field_index)
-                            && !self.coerce_reference_field_value(&mut value, *expected_ty, source)
-                            && value.result != Some(*expected_ty)
-                        {
-                            self.coerce_literal_expression(field.value, &mut value, *expected_ty);
+                        if let Some(Some(expected_ty)) = record_field_types.get(field_index) {
+                            if let Some(actual_ty) = value.result
+                                && let Some(mut detail) = self
+                                    .context
+                                    .const_argument_mismatch(*expected_ty, actual_ty)
+                            {
+                                if let Some(local_name) = self.scope.slot_names().last() {
+                                    detail.push_str(&format!(
+                                        " while initializing `{}::entry::{local_name}`",
+                                        self.names.machine
+                                    ));
+                                }
+                                return Err(crate::reject(self.machine_id, value.source, detail));
+                            }
+                            if !self.coerce_reference_field_value(&mut value, *expected_ty, source)
+                                && value.result != Some(*expected_ty)
+                            {
+                                self.coerce_literal_expression(
+                                    field.value,
+                                    &mut value,
+                                    *expected_ty,
+                                );
+                            }
                         }
                         fields.push((field_index, value));
                     }

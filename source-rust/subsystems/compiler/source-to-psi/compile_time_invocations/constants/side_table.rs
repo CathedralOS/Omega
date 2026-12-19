@@ -215,6 +215,7 @@ pub fn prepare_constants_from_side_tables_with_providers(
                 syntax_trees::expression::ExpressionNode::ArrayLiteral(_)
                     | syntax_trees::expression::ExpressionNode::StructLiteral(_)
                     | syntax_trees::expression::ExpressionNode::Cast(_)
+                    | syntax_trees::expression::ExpressionNode::Call(_)
             )
         {
             pending_values = true;

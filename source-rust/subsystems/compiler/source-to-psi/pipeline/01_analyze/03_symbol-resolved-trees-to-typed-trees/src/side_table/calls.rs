@@ -886,11 +886,9 @@ impl<'input> SideTableTyper<'input> {
                 .type_references
                 .type_reference(argument.type_reference)
             {
-                if matches!(
-                    self.ast.expressions.expression(*expr),
-                    ExpressionNode::Boolean(_)
-                ) {
-                    return self.type_expression(*expr, Some(TypeId::BOOL));
+                if let ExpressionNode::Boolean(flag) = self.ast.expressions.expression(*expr) {
+                    let _ = self.type_expression(*expr, Some(TypeId::BOOL));
+                    return Some(self.typed.type_pool.intern_const_bool(*flag));
                 }
                 if self.is_array_const_expression(*expr) {
                     return self.validate_const_array_expression(*expr, expected_const_type, span);
@@ -900,6 +898,9 @@ impl<'input> SideTableTyper<'input> {
         }
         if let Some(ident) = argument.path.last() {
             let text = ident.as_str(self.ast);
+            if argument.path.len() == 1 && matches!(text, "true" | "false") {
+                return Some(self.typed.type_pool.intern_const_bool(text == "true"));
+            }
             if let Some(active) = self
                 .active_generic_params
                 .iter()

@@ -688,6 +688,66 @@ pub(crate) fn lower_declarations_and_signatures(
                 ));
             }
         }
+        // Register requirements inherited from ordinary parent traits (e.g.
+        // `boundary trait WallClock: ClockOps<NoState> {}` or transitive
+        // `boundary trait WallClock: ExtendedClock<NoState> {}`).
+        if let Some(owner) = context
+            .resolved
+            .item_symbol(context.dense_index, *item_handle)
+        {
+            let mut inherited = Vec::new();
+            let mut visited = vec![owner];
+            collect_inherited_ordinary_trait_methods(
+                context,
+                trait_def.parents,
+                &[],
+                &mut visited,
+                &mut inherited,
+            );
+            for (sig_handle, parent_type_args) in inherited {
+                let state_sig = context.syntax.items.state_signature(sig_handle);
+                let method_name = state_sig.name.as_str(context.syntax).to_owned();
+                if state_sig.service_reach_keyword_source_spans.is_empty() {
+                    return Err(crate::reject(
+                        bootstrap_machine,
+                        crate::SourceOrigin::of(trait_def.name.source_span()),
+                        format!(
+                            "boundary trait `{trait_name}` inherits `{method_name}` without an explicit `reaches` clause"
+                        ),
+                    ));
+                }
+                if !state_sig.type_parameters.is_empty() {
+                    continue;
+                }
+                let boundary = register_boundary_trait_method(
+                    context,
+                    bootstrap_machine,
+                    &trait_name,
+                    &method_name,
+                    sig_handle,
+                    &parent_type_args,
+                    None,
+                    None,
+                );
+                if let Some(boundary) = boundary {
+                    let service =
+                        context.intern_service_key(super::context::ServiceKey::Declaration(owner));
+                    if let Some(row) = context.boundaries.rows.get_mut(boundary) {
+                        row.owning_service = Some(service);
+                    }
+                    context
+                        .lowered_requirements
+                        .push(super::LoweredRequirement {
+                            service,
+                            requirement: super::BoundaryRequirement {
+                                owner,
+                                signature: sig_handle,
+                            },
+                            boundary,
+                        });
+                }
+            }
+        }
     }
 
     // Pass 4: Plan MachineIds for every state of every registered Stage 04 specialization
@@ -1127,4 +1187,66 @@ fn state_signature_mentions_type_params(
             let formal = syntax.items.state_parameter(param);
             type_ref_mentions(syntax, formal.type_reference, type_params)
         })
+}
+
+fn collect_inherited_ordinary_trait_methods(
+    context: &SideTableContext<'_>,
+    parents: arena::HandleSpan<syntax_trees::types::TypeReferenceHandle>,
+    current_type_args: &[u32],
+    visited: &mut Vec<SymbolId>,
+    out: &mut Vec<(syntax_trees::item::StateSignatureHandle, Vec<u32>)>,
+) {
+    let parent_refs: Vec<syntax_trees::types::TypeReferenceHandle> = context
+        .syntax
+        .type_references
+        .type_reference_handles(parents)
+        .to_vec();
+    for parent_ref in parent_refs {
+        let Some(parent_symbol) = context
+            .resolved
+            .type_symbol(context.dense_index, parent_ref)
+        else {
+            continue;
+        };
+        if visited.contains(&parent_symbol) {
+            continue;
+        }
+        let Some(parent_item) = context.item_for_symbol(parent_symbol.raw()) else {
+            continue;
+        };
+        let Item::Trait(parent_def) = context.syntax.items.item(parent_item) else {
+            continue;
+        };
+        if parent_def.is_boundary || parent_def.name.as_str(context.syntax) == "Calling" {
+            continue;
+        }
+        visited.push(parent_symbol);
+        let parent_args: Vec<u32> = match context.syntax.type_references.type_reference(parent_ref)
+        {
+            syntax_trees::types::TypeReferenceNode::Generic { arguments, .. } => context
+                .syntax
+                .type_references
+                .type_reference_handles(*arguments)
+                .iter()
+                .map(|&arg_ref| {
+                    context.type_reference_type(arg_ref).map_or(0, |ty| {
+                        substitute_generic_param_type(context, ty, current_type_args).raw()
+                    })
+                })
+                .collect(),
+            _ => Vec::new(),
+        };
+        for &sig_handle in context.syntax.items.state_signatures(parent_def.machines) {
+            if !out.iter().any(|(existing, _)| *existing == sig_handle) {
+                out.push((sig_handle, parent_args.clone()));
+            }
+        }
+        collect_inherited_ordinary_trait_methods(
+            context,
+            parent_def.parents,
+            &parent_args,
+            visited,
+            out,
+        );
+    }
 }
