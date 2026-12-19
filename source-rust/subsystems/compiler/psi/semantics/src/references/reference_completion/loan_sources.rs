@@ -373,32 +373,15 @@ pub(crate) fn provider_loan_access_indexed(
     descriptor: &crate::descriptor_lifetimes::DescriptorLocation,
     origins: &[crate::descriptor_results::DescriptorSourceOrigin],
 ) -> Result<Option<StructuralAccess>, &'static str> {
-    if origins.is_empty() {
+    if origins.is_empty()
+        || !origins.iter().all(|origin| {
+            matches!(
+                origin,
+                crate::descriptor_results::DescriptorSourceOrigin::Provider(_)
+            )
+        })
+    {
         return Ok(None);
-    }
-    let mut empty_invocations = false;
-    let mut bad_projection = false;
-    for origin in origins {
-        let crate::descriptor_results::DescriptorSourceOrigin::Provider(provider) = origin else {
-            return Ok(None);
-        };
-        if provider.invocations.is_empty() {
-            empty_invocations = true;
-        } else if !bad_projection
-            && (provider.projection.indirect
-                || !provider
-                    .projection
-                    .original_descriptor_path()
-                    .is_some_and(|path| path.is_empty()))
-        {
-            bad_projection = true;
-        }
-    }
-    if empty_invocations {
-        return Err("provider view has no establishing invocation");
-    }
-    if bad_projection {
-        return Err("a view inside provider storage needs its own original borrow");
     }
     let root = machine
         .structural_place_type(descriptor.root)
@@ -433,6 +416,43 @@ pub(crate) fn provider_loan_access_indexed(
             .map(StructuralTypeShape::ByteSequence)
             .filter(StructuralTypeShape::is_borrowed_byte_carrier)
     };
+    let arrival_access =
+        (descriptor.path.is_empty() && reference_access.is_none() && view_shape.is_none())
+            .then(|| {
+                crate::arrival_parameter(machine, descriptor.root)
+                    .filter(|arrival| arrival.access != StructuralAccess::Owned)
+                    .map(|arrival| arrival.access)
+            })
+            .flatten();
+    let mut empty_invocations = false;
+    let mut bad_projection = false;
+    for origin in origins {
+        let crate::descriptor_results::DescriptorSourceOrigin::Provider(provider) = origin else {
+            return Ok(None);
+        };
+        if provider.invocations.is_empty() {
+            empty_invocations = true;
+        } else if !bad_projection {
+            let direct_arrival_slice_element = arrival_access.is_some()
+                && !provider.projection.indirect
+                && provider.projection.has_captured_reference_crossing() == Ok(false);
+            if !direct_arrival_slice_element
+                && (provider.projection.indirect
+                    || !provider
+                        .projection
+                        .original_descriptor_path()
+                        .is_some_and(|path| path.is_empty()))
+            {
+                bad_projection = true;
+            }
+        }
+    }
+    if empty_invocations {
+        return Err("provider view has no establishing invocation");
+    }
+    if bad_projection {
+        return Err("a view inside provider storage needs its own original borrow");
+    }
     if reference_access.is_some() {
         path.push(StructuralPathSegment::Referent);
     }
@@ -446,9 +466,10 @@ pub(crate) fn provider_loan_access_indexed(
     });
     let access = reference_access
         .or(view_access)
+        .or(arrival_access)
         .unwrap_or(StructuralAccess::SharedBorrow);
     let view = view_shape.is_some();
-    if !(view || reference_access.is_some())
+    if !(view || reference_access.is_some() || arrival_access.is_some())
         || crate::storage::arrival_storage::structural_projection_authority_in(
             machine,
             type_index,

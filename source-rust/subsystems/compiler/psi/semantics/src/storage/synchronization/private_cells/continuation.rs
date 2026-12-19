@@ -48,7 +48,7 @@ pub(super) fn unproved(
     summaries: &mut Summaries,
     imported_obligations: bool,
     from_readiness: bool,
-    async_shared_allocations: &[usize],
+    async_shared_allocations: &[(usize, Vec<terminal_psi::StructuralPathSegment>)],
     scope: ProgressScope,
 ) -> Option<PrivateWaitFailure> {
     let mut pending: Vec<(
@@ -95,7 +95,13 @@ pub(super) fn unproved(
         propagate_block_shared(block, &mut shared_places);
         if let Some((site, wait)) = summaries.leading_retry(module, machine)
             && block.operations.iter().skip(first).any(|op| op.id == *site)
-            && (from_readiness || wait.can_block_without_inputs())
+            && (from_readiness
+                || (!wait.all_subjects_shared(|param_idx| {
+                    machine
+                        .structural_parameters
+                        .get(param_idx)
+                        .is_some_and(|formal| shared_places.get(&formal.place).is_some())
+                }) && wait.can_block_without_inputs()))
         {
             return Some(PrivateWaitFailure {
                 machine: machine_id,
@@ -120,13 +126,16 @@ pub(super) fn unproved(
                          args: &[StructuralArgument],
                          shared: &Facts<PlaceId, ()>| {
             if let Some(wait) = summaries.get(module, id, boundary) {
-                return (from_readiness || wait.can_block_without_inputs()).then_some(
-                    PrivateWaitFailure {
+                let all_shared = wait.all_subjects_shared(|param_idx| {
+                    args.get(param_idx)
+                        .is_some_and(|arg| shared_borrow(arg, shared))
+                });
+                return (from_readiness || (!all_shared && wait.can_block_without_inputs()))
+                    .then_some(PrivateWaitFailure {
                         machine: machine_id,
                         operation: site,
                         cause: ProgressFailure::UnprovedContinuation,
-                    },
-                );
+                    });
             }
             if let Some(body) = module.machine(id) {
                 match super::super::spin::atomic_dependent_cycle_status(module, body, boundary) {
@@ -408,12 +417,22 @@ fn whole_borrow(arg: &StructuralArgument) -> Option<PlaceId> {
         .then_some(arg.place)
 }
 
+fn direct_sub_borrow(arg: &StructuralArgument) -> Option<PlaceId> {
+    (arg.access != terminal_psi::StructuralAccess::Owned
+        && !arg
+            .path
+            .iter()
+            .any(|seg| matches!(seg, terminal_psi::StructuralPathSegment::Referent)))
+    .then_some(arg.place)
+}
+
 fn shared_borrow(arg: &StructuralArgument, shared: &SharedPlaces) -> bool {
-    whole_borrow(arg).is_some_and(|place| shared.get(&place).is_some())
+    direct_sub_borrow(arg).is_some_and(|place| shared.get(&place).is_some())
 }
 
 // A structural operation can consume shared inputs and still produce
-// fresh private storage. Propagate only explicit whole aliases.
+// fresh private storage. Propagate only explicit whole aliases upward,
+// while downward sharing covers direct non-referent sub-projections.
 fn alias_source(op: &terminal_psi::OperationKind) -> Option<PlaceId> {
     match op {
         terminal_psi::OperationKind::EstablishReference {
@@ -429,13 +448,28 @@ fn alias_source(op: &terminal_psi::OperationKind) -> Option<PlaceId> {
     }
 }
 
+fn sub_alias_source(op: &terminal_psi::OperationKind) -> Option<PlaceId> {
+    match op {
+        terminal_psi::OperationKind::EstablishReference {
+            source,
+            storage: None,
+        }
+        | terminal_psi::OperationKind::EstablishAccessReference {
+            source,
+            resident: None,
+        }
+        | terminal_psi::OperationKind::UpgradeMutability { source } => direct_sub_borrow(source),
+        _ => None,
+    }
+}
+
 fn propagate_block_shared(block: &terminal_psi::Block, shared_places: &mut SharedPlaces) {
     if shared_places.entries().next().is_none() {
         return;
     }
     for op in &block.operations {
         if let Some(res) = op.result.as_structural()
-            && let Some(parent) = alias_source(&op.kind)
+            && let Some(parent) = sub_alias_source(&op.kind)
             && shared_places.get(&parent).is_some()
         {
             shared_places.insert(res.place, ());

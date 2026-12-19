@@ -128,6 +128,16 @@ impl Predicate {
             .chain(self.expressions.subjects())
     }
 
+    pub(in super::super) fn subject_refs(&self) -> impl Iterator<Item = &Subject> {
+        self.nodes
+            .iter()
+            .filter_map(|node| match node {
+                Node::Observation(subject, _) => Some(subject),
+                _ => None,
+            })
+            .chain(self.expressions.subject_refs())
+    }
+
     pub(in super::super) fn substitute(
         &mut self,
         map: impl Copy + Fn(Operand) -> Option<Operand>,

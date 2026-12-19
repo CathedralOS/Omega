@@ -54,7 +54,7 @@ pub(super) struct Storage {
     pub(super) step_alternatives: Rc<Vec<usize>>,
     /// Local allocations shared with an asynchronous native worker thread whose
     /// body mutates atomics on that allocation. Preserved across opaque returns.
-    pub(super) async_shared_allocations: Rc<Vec<usize>>,
+    pub(super) async_shared_allocations: Rc<Vec<(usize, Vec<Segment>)>>,
 }
 
 #[derive(Clone)]
@@ -79,10 +79,15 @@ impl Storage {
     }
 
     pub(super) fn mark_async_shared(&mut self, location: &Location) {
-        if let Some(id) = location.whole_local_id()
-            && !self.async_shared_allocations.contains(&id)
+        if let Some((id, path)) = location.async_shared_target()
+            && !self
+                .async_shared_allocations
+                .iter()
+                .any(|(existing_id, existing_path)| {
+                    *existing_id == id && path.starts_with(existing_path)
+                })
         {
-            Rc::make_mut(&mut self.async_shared_allocations).push(id);
+            Rc::make_mut(&mut self.async_shared_allocations).push((id, path));
         }
     }
 

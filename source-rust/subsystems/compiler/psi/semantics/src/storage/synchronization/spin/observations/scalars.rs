@@ -98,6 +98,13 @@ impl Expressions {
         })
     }
 
+    pub(super) fn subject_refs(&self) -> impl Iterator<Item = &Subject> {
+        self.steps.iter().filter_map(|step| match step {
+            Step::Load(subject, _) => Some(subject),
+            Step::Apply { .. } | Step::UnresolvedCall { .. } => None,
+        })
+    }
+
     pub(super) fn substitute(&mut self, map: impl Fn(Operand) -> Option<Operand>) -> Option<()> {
         for step in &mut self.steps {
             if let Step::Apply { inputs, .. } = step {

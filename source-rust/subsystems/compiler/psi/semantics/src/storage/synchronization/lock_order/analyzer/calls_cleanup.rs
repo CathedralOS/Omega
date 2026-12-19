@@ -812,6 +812,42 @@ impl<'m, 'b> Analyzer<'m, 'b> {
                     TargetMachineCallable::Boundary(slot) => self.module.boundary_machine(slot),
                     TargetMachineCallable::Machine(_) => None,
                 };
+                match boundary_row
+                    .and_then(|row| row.declaration.as_ref())
+                    .map(|contract| contract.execution)
+                {
+                    Some(CheckedBoundaryExecution::RunSlice(_)) => {
+                        if let Some(res) = op.result.structural() {
+                            let binding =
+                                call.structural_arguments
+                                    .first()
+                                    .and_then(|arg| capture_argument_binding(places, arg))
+                                    .unwrap_or_else(|| {
+                                        LockBinding::Resource(LockTargets::One(
+                                            LockResource::local(alloc_id, Vec::new()),
+                                        ))
+                                    });
+                            places.insert(res.place, binding);
+                        }
+                        return (false, false);
+                    }
+                    Some(
+                        CheckedBoundaryExecution::ZeroedRun { .. }
+                        | CheckedBoundaryExecution::ByteRun(_),
+                    ) => {
+                        if let Some(res) = op.result.structural() {
+                            places.insert(
+                                res.place,
+                                LockBinding::Resource(LockTargets::One(LockResource::local(
+                                    alloc_id,
+                                    Vec::new(),
+                                ))),
+                            );
+                        }
+                        return (false, false);
+                    }
+                    _ => {}
+                }
                 let is_inert = match call.callee {
                     TargetMachineCallable::Boundary(slot) => {
                         crate::synchronization::spin::is_inert_compiler_boundary(self.module, slot)

@@ -255,7 +255,8 @@ impl<'a> Storage<'a> {
         concerns: Construct,
         whole_record: bool,
     ) -> Checked<bool> {
-        let mut in_referent = false;
+        let mut in_referent = !place.segments.contains(&Segment::Referent)
+            && self.is_borrowed_arrival(place.root, concerns)?;
         let shape = self.shape_with(place.root, &place.segments, concerns, |shape, segment| {
             if *segment == Segment::Referent {
                 in_referent = true;
@@ -343,6 +344,12 @@ impl<'a> Storage<'a> {
                     }
                     match field.field_type {
                         StructuralFieldType::Scalar(scalar) if provider_value_scalar(scalar) => {}
+                        StructuralFieldType::Atomic(scalar)
+                            if semantic_vocabulary::AtomicCellType::from_scalar(scalar)
+                                .is_some_and(|cell| {
+                                    cell.is_supported() && cell.bounds().is_none()
+                                })
+                                && provider_value_scalar(scalar) => {}
                         StructuralFieldType::IeeeFloat(format)
                             if provider_value_scalar(ScalarType::IeeeFloat(format)) => {}
                         StructuralFieldType::Structural(nested)
@@ -460,11 +467,19 @@ impl<'a> Storage<'a> {
         let original = asked.place();
         // Formation supplies the initialized scalar leaves of T. A stored
         // reference also requires its own current backing at this read.
+        let external_split = if let Some(crossing) = original
+            .segments
+            .iter()
+            .rposition(|step| *step == Segment::Referent)
+        {
+            Some((Some(crossing), &original.segments[crossing + 1..]))
+        } else if self.is_borrowed_arrival(original.root, concerns)? {
+            Some((None, original.segments.as_slice()))
+        } else {
+            None
+        };
         if matches!(asked, Asked::Contents(_))
-            && let Some(crossing) = original
-                .segments
-                .iter()
-                .rposition(|step| *step == Segment::Referent)
+            && let Some((crossing, tail)) = external_split
             && matches!(
                 budget.used,
                 None | Some(ProgramPoint::BlockEntry(_) | ProgramPoint::AfterOperation(_))
@@ -474,7 +489,6 @@ impl<'a> Storage<'a> {
             && let Some((referent, terminal_psi::reading_borrow_pair_pattern!(), source)) =
                 self.external_referent(references, original, at, concerns)?
         {
-            let tail = &original.segments[crossing + 1..];
             let established = match source {
                 loans::ExternalReferent::Native => {
                     self.initialized_native_contents(referent, tail, concerns, || {
@@ -531,22 +545,22 @@ impl<'a> Storage<'a> {
                         }
                 }
                 loans::ExternalReferent::Provider => {
-                    original.segments[..crossing]
-                        .iter()
-                        .all(|step| matches!(step, Segment::Field(_)))
-                        && tail.iter().all(|step| {
-                            matches!(
-                                step,
-                                Segment::Field(_)
-                                    | Segment::FixedIndex(_)
-                                    | Segment::RuntimeIndex { .. }
-                            )
-                        })
-                        && self.provider_scalar_contents(
-                            original,
-                            concerns,
-                            matches!(budget.initialization, Initialization::WholeArray),
-                        )?
+                    crossing.is_none_or(|crossing| {
+                        original.segments[..crossing]
+                            .iter()
+                            .all(|step| matches!(step, Segment::Field(_)))
+                    }) && tail.iter().all(|step| {
+                        matches!(
+                            step,
+                            Segment::Field(_)
+                                | Segment::FixedIndex(_)
+                                | Segment::RuntimeIndex { .. }
+                        )
+                    }) && self.provider_scalar_contents(
+                        original,
+                        concerns,
+                        matches!(budget.initialization, Initialization::WholeArray),
+                    )?
                 }
             };
             if established {
@@ -561,7 +575,8 @@ impl<'a> Storage<'a> {
         // A provider permission names no caller address, so a value observed
         // through it is fresh: no earlier write reaches it.
         if matches!(asked, Asked::Contents(_))
-            && original.segments.contains(&Segment::Referent)
+            && (original.segments.contains(&Segment::Referent)
+                || self.is_borrowed_arrival(original.root, concerns)?)
             && let Some(at) = self.descriptor_position((block, up_to))
             && matches!(
                 self.external_referent(references, original, at, concerns)?,

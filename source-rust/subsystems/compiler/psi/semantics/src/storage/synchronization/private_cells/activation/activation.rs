@@ -263,7 +263,10 @@ impl<'m> Frame<'m> {
             scalar_types: Rc::default(),
         })
     }
-    pub(super) fn forget_storage(&mut self, async_shared_allocations: &[usize]) {
+    pub(super) fn forget_storage(
+        &mut self,
+        async_shared_allocations: &[(usize, Vec<terminal_psi::StructuralPathSegment>)],
+    ) {
         for (place, loc) in self.bindings.places.entries() {
             if !async_shared_allocations.is_empty()
                 && loc.is_async_shared(async_shared_allocations)
@@ -281,7 +284,10 @@ impl<'m> Frame<'m> {
 
     /// Propagates newly async-shared allocations to any place identity already
     /// moved into `forgotten_places` by an earlier opaque call.
-    pub(super) fn promote_forgotten_async_shared(&mut self, async_shared_allocations: &[usize]) {
+    pub(super) fn promote_forgotten_async_shared(
+        &mut self,
+        async_shared_allocations: &[(usize, Vec<terminal_psi::StructuralPathSegment>)],
+    ) {
         if async_shared_allocations.is_empty() {
             return;
         }
