@@ -3212,3 +3212,164 @@ fn spill_reload_does_not_forward_across_mmio_or_port_io_barriers() {
         "AArch64 spill_reload must not elide a reload across an MMIO barrier"
     );
 }
+
+#[test]
+fn spill_reload_invalidates_address_taken_spill_slot_absent_from_stable_address_loans() {
+    use machine_code::{
+        FrameUnwindPlan, FunctionTargetFrameLayout, LocalStorageFrameSlot, OutgoingAbiFrameArea,
+        ReturnAddressFrameCustody, StackProbePlan,
+    };
+    use register_model::RegisterViewId;
+    use selected_instructions::{LocalStorageSlotId, MachineAlternativeFamily, VirtualRegisterId};
+
+    let addr_taken_spill = LocalStorageSlotId::Spill {
+        register: VirtualRegisterId(0),
+    };
+    let private_spill = LocalStorageSlotId::Spill {
+        register: VirtualRegisterId(1),
+    };
+    // Spill slots are always excluded from `stable_address_loans` by frame-admission.
+    let frame_layout = FunctionTargetFrameLayout {
+        machine: MachineId::new(1).unwrap(),
+        contains_call: false,
+        stack_pointer: RegisterViewId(0),
+        pre_call_stack_alignment: 16,
+        frame_size_bytes: 0x40,
+        abi_stack_alignment_bytes: 16,
+        red_zone_resident_bytes: 0,
+        outgoing_abi_area: OutgoingAbiFrameArea {
+            byte_size: 0,
+            shadow_bytes: 0,
+        },
+        local_storage_slots: vec![
+            LocalStorageFrameSlot {
+                id: addr_taken_spill,
+                frame_offset_bytes: 0x10,
+                size_bytes: 8,
+                alignment_bytes: 8,
+            },
+            LocalStorageFrameSlot {
+                id: private_spill,
+                frame_offset_bytes: 0x20,
+                size_bytes: 8,
+                alignment_bytes: 8,
+            },
+        ],
+        stable_address_loans: Vec::new(),
+        callee_save_slots: Vec::new(),
+        return_address: ReturnAddressFrameCustody::CallerActivationStack {
+            post_prologue_offset_bytes: 0x40,
+            size_bytes: 8,
+        },
+        stack_probe: StackProbePlan {
+            interval_bytes: 4096,
+            touches: 0,
+        },
+        unwind: FrameUnwindPlan {
+            restores: Vec::new(),
+            released_bytes: 0x40,
+            return_address: ReturnAddressFrameCustody::CallerActivationStack {
+                post_prologue_offset_bytes: 0x40,
+                size_bytes: 8,
+            },
+        },
+    };
+
+    let lea_spill: &[u8] = &[0x48, 0x8d, 0x74, 0x24, 0x10]; // lea 0x10(%rsp), %rsi
+    let load_taken: &[u8] = &[0x48, 0x8b, 0x5c, 0x24, 0x10]; // mov 0x10(%rsp), %rbx
+    let load_private: &[u8] = &[0x4c, 0x8b, 0x64, 0x24, 0x20]; // mov 0x20(%rsp), %r12
+    let store_via_rsi: &[u8] = &[0x48, 0x89, 0x06]; // mov %rax, (%rsi)
+
+    let mut fragment = make_x86_single_block_fragment(&[
+        lea_spill,
+        load_taken,
+        load_private,
+        store_via_rsi,
+        load_taken,
+        load_private,
+    ]);
+    fragment.blocks[0].instructions[0].alternative.family = MachineAlternativeFamily::FrameAddress;
+
+    assert!(
+        super::spill_reload::eliminate_redundant_spill_reloads(
+            &mut fragment,
+            Architecture::X86_64,
+            Some(&frame_layout),
+        ),
+        "private non-address-taken spill slot reload should still be elided"
+    );
+    assert_eq!(
+        fragment.blocks[0].instructions[4].bytes.as_slice(),
+        load_taken,
+        "spill slot whose address was materialized by FrameAddress must be invalidated by non-SP store"
+    );
+    assert!(
+        fragment.blocks[0].instructions[5].bytes.is_empty(),
+        "distinct non-address-taken spill slot reload must still be elided"
+    );
+}
+
+#[test]
+fn spill_reload_detects_x86_64_rsp_store_and_barrier_escapes() {
+    let load_rbx: &[u8] = &[0x48, 0x8b, 0x5c, 0x24, 0x10]; // mov 0x10(%rsp), %rbx
+    let store_non_sp: &[u8] = &[0x48, 0x89, 0x07]; // mov %rax, (%rdi)
+    let escape_insns: &[(&str, &[u8])] = &[
+        ("mov %rsp, (%rdi)", &[0x48, 0x89, 0x27]),
+        ("REX push %rsp", &[0x48, 0x54]),
+        ("xchg %rax, %rsp", &[0x48, 0x94]),
+        ("vmovq %rsp, %xmm0", &[0xc4, 0xe1, 0xf9, 0x6e, 0xc4]),
+    ];
+    for &(label, escape_insn) in escape_insns {
+        let mut fragment =
+            make_x86_single_block_fragment(&[escape_insn, load_rbx, store_non_sp, load_rbx]);
+        assert!(
+            !super::spill_reload::eliminate_redundant_spill_reloads(
+                &mut fragment,
+                Architecture::X86_64,
+                None,
+            ),
+            "{label}: must mark stack escaped so non-SP store invalidates cached reload"
+        );
+        assert_eq!(
+            fragment.blocks[0].instructions[3].bytes.as_slice(),
+            load_rbx,
+            "{label}: reload after non-SP store must be preserved"
+        );
+    }
+}
+
+#[test]
+fn x86_peephole_does_not_elide_mov_r32_self_after_multi_insn_span_or_zero_count_shift() {
+    // Multi-instruction span: `mov eax, ecx` followed by `add rax, rdx` (writes upper 32 bits!).
+    let multi_span: &[u8] = &[0x89, 0xc8, 0x48, 0x01, 0xd0];
+    let trunc_eax: &[u8] = &[0x89, 0xc0]; // mov eax, eax
+    let mut frag_multi = make_x86_single_block_fragment(&[multi_span, trunc_eax]);
+    optimize_function_fragment(&mut frag_multi, &mut [], Architecture::X86_64, None, None)
+        .expect("x86 peephole multi-insn span");
+    assert_eq!(
+        frag_multi.blocks[0].instructions[1].bytes.as_slice(),
+        trunc_eax,
+        "must not elide mov eax, eax after multi-instruction span"
+    );
+
+    // `shl eax, 0` does not perform a 32-bit zero-extending write on x86-64.
+    let shl_zero: &[u8] = &[0xc1, 0xe0, 0x00];
+    let mut frag_zero = make_x86_single_block_fragment(&[shl_zero, trunc_eax]);
+    optimize_function_fragment(&mut frag_zero, &mut [], Architecture::X86_64, None, None)
+        .expect("x86 peephole shl 0");
+    assert_eq!(
+        frag_zero.blocks[0].instructions[1].bytes.as_slice(),
+        trunc_eax,
+        "must not elide mov eax, eax after shl eax, 0"
+    );
+
+    // Positive control: `shl eax, 1` zero-extends eax to 64 bits so `mov eax, eax` is dead.
+    let shl_one: &[u8] = &[0xc1, 0xe0, 0x01];
+    let mut frag_one = make_x86_single_block_fragment(&[shl_one, trunc_eax]);
+    optimize_function_fragment(&mut frag_one, &mut [], Architecture::X86_64, None, None)
+        .expect("x86 peephole shl 1");
+    assert!(
+        frag_one.blocks[0].instructions[1].bytes.is_empty(),
+        "shl eax, 1 zero-extends eax, so trailing mov eax, eax should still be elided"
+    );
+}

@@ -1002,7 +1002,7 @@ fn match_mov_r32_self(bytes: &[u8]) -> Option<u8> {
 /// Returns `true` if `bytes` writes a 32-bit (zero-extended to 64-bit) result into `dst`
 /// (`0..15`), making an immediately following `mov %r32, %r32` a dead NOP.
 fn writes_zero_extended_u32_to(bytes: &[u8], dst: u8) -> bool {
-    if bytes.is_empty() || bytes[0] == 0x66 {
+    if bytes.is_empty() || bytes[0] == 0x66 || decode_x86_64(bytes).is_barrier {
         return false;
     }
     let mut idx = 0;
@@ -1070,7 +1070,12 @@ fn writes_zero_extended_u32_to(bytes: &[u8], dst: u8) -> bool {
         0x89 | 0x01 | 0x09 | 0x21 | 0x29 | 0x31 => mode == 3 && rm == dst,
         // 32-bit immediate ALU (`0x81`/`0x83`, subop != 7 [cmp]) and shifts (`0xc1`, subop in 4|5|7)
         0x81 | 0x83 => mode == 3 && ((modrm >> 3) & 7) != 7 && rm == dst,
-        0xc1 => mode == 3 && matches!((modrm >> 3) & 7, 4 | 5 | 7) && rm == dst,
+        0xc1 => {
+            mode == 3
+                && matches!((modrm >> 3) & 7, 4 | 5 | 7)
+                && rm == dst
+                && bytes.get(idx + 1).is_some_and(|&count| (count & 31) != 0)
+        }
         _ => false,
     }
 }

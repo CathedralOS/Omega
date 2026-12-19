@@ -437,6 +437,7 @@ impl StackEscapeInfo {
     ) -> Self {
         let mut any_escape = false;
         let mut unknown_escape = false;
+        let mut frame_address_offsets: Vec<i64> = Vec::new();
         for block in &fragment.blocks {
             for row in &block.instructions {
                 if matches!(
@@ -450,7 +451,16 @@ impl StackEscapeInfo {
                     break;
                 }
                 if row.alternative.family == MachineAlternativeFamily::FrameAddress {
+                    if row.bytes.is_empty() {
+                        continue;
+                    }
                     any_escape = true;
+                    if let Some(off) = match_frame_address_sp_offset(&row.bytes, architecture) {
+                        frame_address_offsets.push(off);
+                    } else {
+                        unknown_escape = true;
+                        break;
+                    }
                     continue;
                 }
                 if row.bytes.is_empty()
@@ -463,8 +473,10 @@ impl StackEscapeInfo {
                     Architecture::X86_64 => {
                         let d = decode_x86_64(&row.bytes);
                         let decoded_sp_escape = !d.is_barrier
-                            && matches!(d.mem, MemAccess::None)
-                            && (d.reads & (1u128 << X86_RSP)) != 0;
+                            && ((matches!(d.mem, MemAccess::None)
+                                && (d.reads & (1u128 << X86_RSP)) != 0)
+                                || (matches!(d.mem, MemAccess::Store(_))
+                                    && x86_64_stores_rsp(&row.bytes)));
                         let barrier_sp_escape =
                             d.is_barrier && x86_64_barrier_escapes_rsp(&row.bytes);
                         if decoded_sp_escape || barrier_sp_escape {
@@ -519,28 +531,37 @@ impl StackEscapeInfo {
             {
                 let mut escaping_ranges = Vec::new();
                 for slot in &layout.local_storage_slots {
-                    if layout.stable_address_loans.binary_search(&slot.id).is_ok()
-                        && let Ok(off) = i64::try_from(slot.frame_offset_bytes)
-                        && let Some(start) = off.checked_sub(red_zone)
-                        && let Some(end) = start.checked_add(i64::from(slot.size_bytes))
-                    {
-                        escaping_ranges.push((start, end));
+                    if layout.stable_address_loans.binary_search(&slot.id).is_ok() {
+                        if let Ok(off) = i64::try_from(slot.frame_offset_bytes)
+                            && let Some(start) = off.checked_sub(red_zone)
+                            && let Some(end) = start.checked_add(i64::from(slot.size_bytes))
+                        {
+                            escaping_ranges.push((start, end));
+                        } else {
+                            unknown_escape = true;
+                            break;
+                        }
                     }
                 }
-                for slot in &layout.local_storage_slots {
-                    if layout.stable_address_loans.binary_search(&slot.id).is_ok()
-                        || slot.alignment_bytes > layout.abi_stack_alignment_bytes
-                    {
-                        continue;
-                    }
-                    if let Ok(off) = i64::try_from(slot.frame_offset_bytes)
-                        && let Some(start) = off.checked_sub(red_zone)
-                        && let Some(end) = start.checked_add(i64::from(slot.size_bytes))
-                        && !escaping_ranges
-                            .iter()
-                            .any(|&(esc_start, esc_end)| start < esc_end && esc_start < end)
-                    {
-                        non_escaping_ranges.push((start, end));
+                if !unknown_escape {
+                    for slot in &layout.local_storage_slots {
+                        if layout.stable_address_loans.binary_search(&slot.id).is_ok()
+                            || slot.alignment_bytes > layout.abi_stack_alignment_bytes
+                        {
+                            continue;
+                        }
+                        if let Ok(off) = i64::try_from(slot.frame_offset_bytes)
+                            && let Some(start) = off.checked_sub(red_zone)
+                            && let Some(end) = start.checked_add(i64::from(slot.size_bytes))
+                            && !escaping_ranges
+                                .iter()
+                                .any(|&(esc_start, esc_end)| start < esc_end && esc_start < end)
+                            && !frame_address_offsets
+                                .iter()
+                                .any(|&addr_off| start <= addr_off && addr_off < end)
+                        {
+                            non_escaping_ranges.push((start, end));
+                        }
                     }
                 }
             } else {
@@ -986,17 +1007,149 @@ fn match_x86_64_reg_only_write(bytes: &[u8]) -> Option<u8> {
     }
 }
 
-/// Detect single-instruction x86-64 forms that `decode_x86_64` treats as barriers
-/// (`cmovcc r, rsp` and `push rsp`) yet copy `%rsp` into another register or memory.
-fn x86_64_barrier_escapes_rsp(bytes: &[u8]) -> bool {
-    match bytes {
-        [0x54] => true, // `push %rsp`
-        [0x0f, 0x40..=0x4f, modrm] if (*modrm >> 6) == 3 => (*modrm & 7) == X86_RSP,
-        [rex, 0x0f, 0x40..=0x4f, modrm] if (*rex & 0xf2) == 0x40 && (*modrm >> 6) == 3 => {
-            ((*modrm & 7) | ((*rex & 1) << 3)) == X86_RSP
+/// Decode the exact SP-relative displacement materialized by a `FrameAddress`
+/// instruction row. Returns `None` for multi-instruction large-offset forms or
+/// unrecognized encodings so `StackEscapeInfo` fails closed to `unknown_escape`.
+fn match_frame_address_sp_offset(bytes: &[u8], architecture: Architecture) -> Option<i64> {
+    match architecture {
+        Architecture::X86_64 => {
+            if let Some((_, disp)) = match_x86_64_rsp64_mem(bytes, 0x8d) {
+                return Some(disp);
+            }
+            if let Some((src, _)) = match_x86_64_mov_r64_r64(bytes)
+                && src == X86_RSP
+            {
+                return Some(0);
+            }
+            None
         }
-        _ => false,
+        Architecture::Aarch64 => {
+            if let Some(word) = read_u32_le(bytes) {
+                return decode_aarch64_sp_add_sub_imm(word).map(|(_, off)| off);
+            }
+            if bytes.len() == 8 {
+                let w0 = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+                let w1 = u32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]);
+                let (rd, off0) = decode_aarch64_sp_add_sub_imm(w0)?;
+                // Second instruction: `add xd, xd, #imm12[, lsl #12]` (same Rd and Rn).
+                if (w1 & 0xff80_0000) == 0x9100_0000
+                    && ((w1 >> 5) & 0x1f) == rd
+                    && (w1 & 0x1f) == rd
+                {
+                    let imm12 = i64::from((w1 >> 10) & 0xfff);
+                    let shift = ((w1 >> 22) & 1) * 12;
+                    return off0.checked_add(imm12 << shift);
+                }
+            }
+            None
+        }
+        Architecture::Riscv64
+        | Architecture::Alpha
+        | Architecture::Wasm32
+        | Architecture::Wasm64 => None,
     }
+}
+
+/// Decode AArch64 `add`/`sub xd, sp, #imm12[, lsl #12]` (`rd != 31`), returning `(rd, signed_offset)`.
+fn decode_aarch64_sp_add_sub_imm(word: u32) -> Option<(u32, i64)> {
+    let rd = word & 0x1f;
+    if rd == 31 {
+        return None;
+    }
+    let imm12 = i64::from((word >> 10) & 0xfff);
+    let shift = ((word >> 22) & 1) * 12;
+    let delta = imm12 << shift;
+    match word & 0xff80_03e0 {
+        0x9100_03e0 => Some((rd, delta)),
+        0xd100_03e0 => Some((rd, -delta)),
+        _ => None,
+    }
+}
+
+/// Returns `true` if a decoded x86-64 `mov [mem], r` (`0x89`/`0x88`) stores `%rsp`
+/// (or `%esp`/`%spl`) into memory.
+fn x86_64_stores_rsp(bytes: &[u8]) -> bool {
+    let mut idx = usize::from(bytes.first() == Some(&0x66));
+    let rex = if let Some(&b) = bytes.get(idx)
+        && (b & 0xf0) == 0x40
+    {
+        idx += 1;
+        b
+    } else {
+        0
+    };
+    let Some(&op) = bytes.get(idx) else {
+        return false;
+    };
+    if !matches!(op, 0x88 | 0x89) {
+        return false;
+    }
+    if op == 0x88 && rex == 0 {
+        return false;
+    }
+    let Some(&modrm) = bytes.get(idx + 1) else {
+        return false;
+    };
+    let reg = ((modrm >> 3) & 7) | (((rex >> 2) & 1) << 3);
+    reg == X86_RSP
+}
+
+/// Detect x86-64 forms that `decode_x86_64` treats as barriers yet copy or move
+/// `%rsp` into another register or memory (`push rsp`, `xchg` with `rsp`,
+/// `cmovcc` reading `rsp`, `vmovd`/`vmovq xmm, rsp`, BMI2 shifts reading `rsp`).
+fn x86_64_barrier_escapes_rsp(bytes: &[u8]) -> bool {
+    let dl = super::x86_decode::decode_liveness(bytes);
+    if !dl.is_barrier && (dl.reads & (1u128 << X86_RSP)) != 0 {
+        return true;
+    }
+    // Strip optional 0x66 operand-size prefix for legacy forms.
+    let body = bytes.strip_prefix(&[0x66]).unwrap_or(bytes);
+    match body {
+        // `push %rsp` (with or without REX)
+        [0x54] => return true,
+        [rex, 0x54] if (*rex & 0xf0) == 0x40 => return true,
+        // `xchg %rax, %rsp` (`0x94`, REX.B=0)
+        [0x94] => return true,
+        [rex, 0x94] if (*rex & 0xf0) == 0x40 && (*rex & 1) == 0 => return true,
+        // `xchg r, r/m` (`0x87 /r`) touching `rsp` in reg or rm
+        [0x87, modrm, ..] => {
+            if ((*modrm >> 3) & 7) == X86_RSP || ((*modrm >> 6) == 3 && (*modrm & 7) == X86_RSP) {
+                return true;
+            }
+        }
+        [rex, 0x87, modrm, ..] if (*rex & 0xf0) == 0x40 => {
+            let reg = ((*modrm >> 3) & 7) | (((*rex >> 2) & 1) << 3);
+            let rm = (*modrm & 7) | ((*rex & 1) << 3);
+            if reg == X86_RSP || ((*modrm >> 6) == 3 && rm == X86_RSP) {
+                return true;
+            }
+        }
+        // `cmovcc r, rsp` (`0x0f 0x40..=0x4f`, mod == 3)
+        [0x0f, 0x40..=0x4f, modrm] if (*modrm >> 6) == 3 => {
+            if (*modrm & 7) == X86_RSP {
+                return true;
+            }
+        }
+        [rex, 0x0f, 0x40..=0x4f, modrm] if (*rex & 0xf2) == 0x40 && (*modrm >> 6) == 3 => {
+            if ((*modrm & 7) | ((*rex & 1) << 3)) == X86_RSP {
+                return true;
+            }
+        }
+        // VEX `vmovd`/`vmovq xmm, rsp` (`map 1, pp 1, op 0x6e, mod 3, rm 4`)
+        [0xc5, b1, 0x6e, modrm] if (*b1 & 3) == 1 && (*modrm >> 6) == 3 && (*modrm & 7) == 4 => {
+            return true;
+        }
+        [0xc4, b1, b2, 0x6e, modrm]
+            if (*b1 & 0x1f) == 1
+                && (*b2 & 3) == 1
+                && (*modrm >> 6) == 3
+                && (((*modrm & 7) | ((((*b1 >> 5) & 1) ^ 1) << 3)) == 4) =>
+        {
+            return true;
+        }
+        _ => {}
+    }
+    false
 }
 
 /// Match AArch64 `mov xDst, xSrc` (`orr xDst, xzr, xSrc`, both `< 31`).
