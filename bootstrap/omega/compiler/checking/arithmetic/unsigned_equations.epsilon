@@ -667,14 +667,14 @@ machine OmegaScalarCompiler::match_equation_term(@mutable self, state: i32, term
         }
     }
     machine param_field_match(head: OmegaEquationHead, offset: i32, field: i32, expression: i32) {
-        transition self.equation_is_field(head, self.place_roots[expression], offset, field) {
+        transition self.equation_is_field(head, self.place_roots[expression], self.place_offsets[expression] + offset, field) {
             1 -> 1
             _ -> param_field_origin(head, offset, field, self.immutable_value_source(expression))
         }
     }
     machine param_field_origin(head: OmegaEquationHead, offset: i32, field: i32, origin: i32) {
         transition self.immutable_record_place(state, origin) {
-            1 -> self.equation_is_field(head, self.place_roots[origin], offset, field)
+            1 -> self.equation_is_field(head, self.place_roots[origin], self.place_offsets[origin] + offset, field)
             _ -> 0
         }
     }
