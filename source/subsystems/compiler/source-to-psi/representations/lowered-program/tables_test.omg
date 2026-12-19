@@ -3,7 +3,7 @@
 use values/bindings.omg as bnd;
 use proofs/knowledge.omg as kn;
 use lowered_program_ir.omg as lpir;
-use lowered_program_entrypoints.omg as lpe;
+use lowered_program.omg as lpe;
 
 public data TablesTestBufs {
     mk: |kn|::MachineKnowledge;

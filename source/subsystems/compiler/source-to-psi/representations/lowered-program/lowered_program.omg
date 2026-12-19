@@ -1,5 +1,10 @@
-// Package facade wiring all sibling `representations/lowered-program` modules
-// (`lowered_program_ir.omg` and `lowered_program_subpackages.omg`).
+// Lowered-program representation entry point (`lowered_program`).
+//
+// Directory map:
+// - Root: `lowered_program.omg` (entry facade), `lowered_program_ir.omg`, `lowered_program_subpackages.omg`
+// - `control_flow/`: `edges.omg`, `refusals.omg`
+// - `proofs/`: `knowledge.omg`, `obligations.omg`, `propositions.omg`, `propositions_arena.omg`
+// - `values/`: `bindings.omg`, `machine_values.omg`, `names.omg`, `values.omg`
 use lowered_program_ir.omg as ir;
 use lowered_program_subpackages.omg as sub;
 use {lowered_program_contracts_and_math}/contracts_and_math.omg as lp_cm;

@@ -1,3 +1,10 @@
+// Checked-program representation entry point (`checked_program`).
+//
+// Directory map:
+// - `checked_program.omg`: publication metrics, portability checks, guarantee withholding, and elaboration validation
+// - `checked_program_verdict.omg`: checked program verdict records, refusals, and value-range tracking
+// - `checked_facts.omg`: checked-fact sorting, withheld-guarantee dedup, and publication boundary accounting
+//
 // Checker-accepted lowered programs, proof seal headers, publication validation,
 // and withholding of unpublishable guarantee clauses.
 // Mirrors `source-rust/subsystems/compiler/source-to-psi/representations/checked-program/checked_program.rs` 1:1.

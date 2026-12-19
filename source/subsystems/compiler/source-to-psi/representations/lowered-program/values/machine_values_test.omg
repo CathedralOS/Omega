@@ -1,7 +1,7 @@
 // Unit & parity tests for `machine_values.omg`.
 
 use values/machine_values.omg as mv;
-use lowered_program_entrypoints.omg as lpe;
+use lowered_program.omg as lpe;
 
 public data MachineValuesTestBufs {
     pool: |mv|::ValueSectionPool;

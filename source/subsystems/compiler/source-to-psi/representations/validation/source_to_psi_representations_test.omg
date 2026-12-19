@@ -1,6 +1,6 @@
 use validation/source_to_psi_representations.omg as pkg;
 use ingest.omg;
-use representations_entrypoints.omg as rep_ep;
+use representations.omg as rep_ep;
 
 public trait SourceToPsiRepresentationsTests {
     machine run()
