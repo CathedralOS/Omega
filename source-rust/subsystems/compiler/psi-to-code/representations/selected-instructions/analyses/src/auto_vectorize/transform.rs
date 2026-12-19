@@ -15,13 +15,7 @@ pub(super) fn push_vreg(
     instruction: SelectedInstructionId,
     operand: u16,
 ) -> Result<VirtualRegisterId, VectorizationError> {
-    let id = VirtualRegisterId(
-        function
-            .virtual_registers
-            .len()
-            .try_into()
-            .map_err(|_| VectorizationError::MalformedLoop)?,
-    );
+    let id = VirtualRegisterId(next_vreg_id(function)?);
     function.virtual_registers.push(VirtualRegister {
         id,
         scalar_type,
@@ -47,6 +41,19 @@ pub(super) fn transform_loop(
     vector_class: RegisterClassId,
     next_inst_id: &mut u32,
 ) -> Result<(), VectorizationError> {
+    if !function
+        .blocks
+        .iter()
+        .enumerate()
+        .all(|(index, block)| block.id.0 as usize == index)
+        || !function
+            .virtual_registers
+            .iter()
+            .enumerate()
+            .all(|(index, register)| register.id.0 as usize == index)
+    {
+        return Err(VectorizationError::MalformedLoop);
+    }
     let vector_bytes: u32 = if memory.wide { 32 } else { 16 };
     let vl = u64::from(vector_bytes) / u64::from(lp.domain.elem_size());
     let vec128_class = row(
@@ -144,22 +151,41 @@ pub(super) fn transform_loop(
     let byte_sum = !memory.x86 && shift == 0 && matches!(lp.output, LoopOutput::Reduce(_));
     let batch = byte_sum
         && !matches!(lp.limit, LoopLimit::Constant(end) if end < absolute_difference::BYTE_BATCH + 16);
-    let scalar_header_id = SelectedBlockId(
-        function
-            .blocks
-            .len()
-            .try_into()
-            .map_err(|_| VectorizationError::MalformedLoop)?,
+    let scalar_header_id = SelectedBlockId(next_block_id(function)?);
+    let vec_guard_id = SelectedBlockId(
+        scalar_header_id
+            .0
+            .checked_add(1)
+            .ok_or(VectorizationError::MalformedLoop)?,
     );
-    let vec_guard_id = SelectedBlockId(scalar_header_id.0 + 1);
-    let scale_guard_id = SelectedBlockId(vec_guard_id.0 + u32::from(needs_remaining));
-    let vec_preheader_id = SelectedBlockId(scale_guard_id.0 + u32::from(guard_scale));
-    let vec_body_id = SelectedBlockId(vec_preheader_id.0 + 1);
+    let scale_guard_id = SelectedBlockId(
+        vec_guard_id
+            .0
+            .checked_add(u32::from(needs_remaining))
+            .ok_or(VectorizationError::MalformedLoop)?,
+    );
+    let vec_preheader_id = SelectedBlockId(
+        scale_guard_id
+            .0
+            .checked_add(u32::from(guard_scale))
+            .ok_or(VectorizationError::MalformedLoop)?,
+    );
+    let vec_body_id = SelectedBlockId(
+        vec_preheader_id
+            .0
+            .checked_add(1)
+            .ok_or(VectorizationError::MalformedLoop)?,
+    );
     let overlap =
         !memory.x86 && needs_remaining && (advance_bytes || lp.widening) && lp.can_repeat_stores();
     let vector_exit =
         if scaled_counter || group_index || matches!(lp.output, LoopOutput::Reduce(_)) || overlap {
-            SelectedBlockId(vec_body_id.0 + 1)
+            SelectedBlockId(
+                vec_body_id
+                    .0
+                    .checked_add(1)
+                    .ok_or(VectorizationError::MalformedLoop)?,
+            )
         } else {
             scalar_header_id
         };
@@ -1555,6 +1581,7 @@ pub(super) fn transform_loop(
                 lp,
                 recovery,
                 vl,
+                vector_exit,
                 op_cont_edge(vec_guard_id),
                 op_cont_edge(scalar_header_id),
                 op_origin,

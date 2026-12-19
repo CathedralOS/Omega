@@ -86,27 +86,14 @@ pub(super) enum PointerOrigin {
 impl PointerOrigin {
     pub(super) fn index(function: &SelectedFunction) -> Vec<Self> {
         use selected_instructions::{SelectedCasePayloadTransport, SelectedValueTransport};
-        let mut origins: Vec<_> = function
-            .virtual_registers
-            .iter()
-            .map(|register| match register.origin {
-                VirtualRegisterOrigin::StructuralParameter { place, .. }
-                    if register.definition_site.is_none() =>
-                {
-                    Self::Parameter(place)
-                }
-                VirtualRegisterOrigin::ActivationOwner
-                | VirtualRegisterOrigin::InstructionScratch { .. }
-                | VirtualRegisterOrigin::StructuralObservation { .. }
-                | VirtualRegisterOrigin::ScalarAbiAddress { .. }
-                | VirtualRegisterOrigin::SpillAddress { .. }
-                | VirtualRegisterOrigin::StructuralParameter { .. }
-                | VirtualRegisterOrigin::AbiTransport { .. }
-                | VirtualRegisterOrigin::EntryParameter { .. }
-                | VirtualRegisterOrigin::BlockParameter { .. }
-                | VirtualRegisterOrigin::InstructionResult { .. } => Self::Undefined,
-            })
-            .collect();
+        let mut origins = vec![Self::Undefined; vreg_table_len(function)];
+        for register in &function.virtual_registers {
+            if let VirtualRegisterOrigin::StructuralParameter { place, .. } = register.origin
+                && register.definition_site.is_none()
+            {
+                origins[register.id.0 as usize] = Self::Parameter(place);
+            }
+        }
         for block in &function.blocks {
             for instruction in block
                 .instructions
@@ -114,7 +101,9 @@ impl PointerOrigin {
                 .chain(std::iter::once(terminator_instruction(&block.terminator)))
             {
                 for defined in instruction.vreg_defs() {
-                    let slot = &mut origins[defined.0 as usize];
+                    let Some(slot) = origins.get_mut(defined.0 as usize) else {
+                        continue;
+                    };
                     *slot = match (*slot, instruction.kind, instruction.operands.as_slice()) {
                         (Self::Undefined, SelectedInstructionKind::CopyI64, [input, result])
                             if result.virtual_register == defined =>
@@ -134,8 +123,10 @@ impl PointerOrigin {
             }
             for edge in terminator_successors(&block.terminator) {
                 for binding in &edge.bindings {
-                    if let SelectedValueTransport::Registers { parameter, .. } = binding.transport {
-                        origins[parameter.0 as usize] = Self::Unknown;
+                    if let SelectedValueTransport::Registers { parameter, .. } = binding.transport
+                        && let Some(slot) = origins.get_mut(parameter.0 as usize)
+                    {
+                        *slot = Self::Unknown;
                     }
                 }
                 if let Some(case) = &edge.structural_case {
@@ -143,7 +134,9 @@ impl PointerOrigin {
                         match payload.transport {
                             SelectedCasePayloadTransport::Registers { parameter, .. }
                             | SelectedCasePayloadTransport::Unmaterialized { parameter } => {
-                                origins[parameter.0 as usize] = Self::Unknown;
+                                if let Some(slot) = origins.get_mut(parameter.0 as usize) {
+                                    *slot = Self::Unknown;
+                                }
                             }
                             _ => {}
                         }
@@ -199,7 +192,7 @@ impl MemoryPlaceIndex {
     ) -> Option<(SelectedInstructionId, VirtualRegisterId)> {
         let table = self.copy_or_load0_def_by_vreg.get_or_init(|| {
             use selected_instructions::{SelectedCasePayloadTransport, SelectedValueTransport};
-            let vreg_len = function.virtual_registers.len();
+            let vreg_len = vreg_table_len(function);
             let mut defs = vec![CopyOrLoad0Def::Unseen; vreg_len];
             for block in &function.blocks {
                 for inst in block

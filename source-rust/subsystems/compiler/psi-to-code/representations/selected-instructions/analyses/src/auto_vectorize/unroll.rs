@@ -370,6 +370,7 @@ pub(super) fn finish_map(
     candidate: &VectorizableLoop,
     mut recovery: Vec<SelectedInstruction>,
     width: u64,
+    check: SelectedBlockId,
     entry: SelectedSuccessor,
     done: SelectedSuccessor,
     origin: SelectedBlockOrigin,
@@ -377,14 +378,18 @@ pub(super) fn finish_map(
     let LoopLimit::Register(end) = candidate.limit else {
         return Err(VectorizationError::MalformedLoop);
     };
-    let check = SelectedBlockId(
-        emit.function
-            .blocks
-            .len()
-            .try_into()
-            .map_err(|_| VectorizationError::MalformedLoop)?,
+    if check.0 as usize != emit.function.blocks.len() {
+        return Err(VectorizationError::MalformedLoop);
+    }
+    let next = next_block_id(emit.function)?;
+    let rewind = SelectedBlockId(
+        next.max(
+            check
+                .0
+                .checked_add(1)
+                .ok_or(VectorizationError::MalformedLoop)?,
+        ),
     );
-    let rewind = SelectedBlockId(check.0 + 1);
     let keys = &emit.constraints.keys;
     recovery.push(emit.compare(candidate.iv, candidate.limit)?);
     let branch = emit.instruction(
@@ -470,11 +475,16 @@ impl Emitter<'_> {
         like: VirtualRegisterId,
         operand: u16,
     ) -> Result<VirtualRegisterId, VectorizationError> {
-        let template = &self.function.virtual_registers[like.0 as usize];
+        let template = self
+            .function
+            .virtual_register(like)
+            .ok_or(VectorizationError::MalformedLoop)?;
+        let class = template.class;
+        let scalar_type = template.scalar_type;
         push_vreg(
             self.function,
-            template.class,
-            template.scalar_type,
+            class,
+            scalar_type,
             SelectedInstructionId(*self.next_id),
             operand,
         )
@@ -726,15 +736,19 @@ impl GroupLoop<'_> {
             return Ok(());
         }
 
-        let guard = SelectedBlockId(
-            emit.function
-                .blocks
-                .len()
-                .try_into()
-                .map_err(|_| VectorizationError::MalformedLoop)?,
+        let guard = SelectedBlockId(next_block_id(emit.function)?);
+        let main = SelectedBlockId(
+            guard
+                .0
+                .checked_add(1)
+                .ok_or(VectorizationError::MalformedLoop)?,
         );
-        let main = SelectedBlockId(guard.0 + 1);
-        let cleanup = SelectedBlockId(guard.0 + 2);
+        let cleanup = SelectedBlockId(
+            guard
+                .0
+                .checked_add(2)
+                .ok_or(VectorizationError::MalformedLoop)?,
+        );
         let preheader = emit
             .function
             .block_mut(self.preheader)
@@ -871,6 +885,7 @@ impl GroupLoop<'_> {
                 self.candidate,
                 recovery,
                 lanes * u64::from(layout.vectors),
+                cleanup,
                 edge(entry),
                 edge(done),
                 origin,
@@ -958,7 +973,9 @@ impl GroupLoop<'_> {
                 zero_key.ok_or(VectorizationError::MalformedLoop)?,
                 &[accumulator],
             )?;
-            emit.function.blocks[self.preheader.0 as usize]
+            emit.function
+                .block_mut(self.preheader)
+                .ok_or(VectorizationError::MalformedLoop)?
                 .instructions
                 .push(zero);
             accumulators.push(accumulator);
@@ -980,7 +997,11 @@ impl GroupLoop<'_> {
             self.pair_accumulation(),
             &mut tail_updates,
         )?;
-        let tail_insts = &mut emit.function.blocks[self.tail.0 as usize].instructions;
+        let tail_insts = &mut emit
+            .function
+            .block_mut(self.tail)
+            .ok_or(VectorizationError::MalformedLoop)?
+            .instructions;
         for (offset, inst) in tail_updates.into_iter().enumerate() {
             tail_insts.insert(self.tail_update + offset, inst);
         }
@@ -1110,7 +1131,9 @@ impl GroupLoop<'_> {
             &[sum.accumulator, horizontal, total],
         )?);
         epilogue.push(emit.instruction(sum.normalize, keys.copy_i64, &[total, sum.accumulator])?);
-        emit.function.blocks[self.exit.0 as usize]
+        emit.function
+            .block_mut(self.exit)
+            .ok_or(VectorizationError::MalformedLoop)?
             .instructions
             .extend(epilogue);
         Ok(accumulators)
@@ -1667,5 +1690,82 @@ mod score_tests {
                 paired: false
             }
         );
+    }
+
+    #[test]
+    fn vectorize_rejects_non_contiguous_ids_without_mutation_and_keeps_overlap_edges_valid() {
+        use super::super::tests::{TestLoopKind, build_loop_fixture};
+        use std::collections::BTreeSet;
+        use target::NativeTarget;
+
+        // 1. Non-contiguous block IDs (gap before exit block) must fail closed
+        //    without mutating the function or colliding with existing block IDs.
+        let (mut sparse, structural, constraints, catalog) =
+            build_loop_fixture(NativeTarget::macos_arm64(), TestLoopKind::F32Add);
+        let exit_index = sparse.blocks.len() - 1;
+        let old_exit = sparse.blocks[exit_index].id;
+        let new_exit = SelectedBlockId(old_exit.0 + 1);
+        sparse.blocks[exit_index].id = new_exit;
+        for block in &mut sparse.blocks {
+            for edge in selected_instructions::terminator_successors_mut(&mut block.terminator) {
+                if edge.block == old_exit {
+                    edge.block = new_exit;
+                }
+            }
+        }
+        let snapshot = sparse.clone();
+        let err = vectorize_scalar_loops(
+            &mut sparse,
+            Some(&structural),
+            LoopPass::Selection {
+                allow_vector128_copy: true,
+                isa: LoopIsa::Neon,
+            },
+            NativeTarget::macos_arm64(),
+            &constraints,
+            &catalog,
+        );
+        assert!(matches!(err, Err(VectorizationError::MalformedLoop)));
+        assert_eq!(sparse, snapshot);
+
+        // 2. Canonical dense F32Add loop exercises `transform_loop` + `GroupLoop` + `finish_map`
+        //    while preserving unique dense IDs and resolving every successor edge.
+        let (mut function, structural, constraints, catalog) =
+            build_loop_fixture(NativeTarget::macos_arm64(), TestLoopKind::F32Add);
+        let original_block_count = function.blocks.len();
+        vectorize_scalar_loops(
+            &mut function,
+            Some(&structural),
+            LoopPass::Selection {
+                allow_vector128_copy: true,
+                isa: LoopIsa::Neon,
+            },
+            NativeTarget::macos_arm64(),
+            &constraints,
+            &catalog,
+        )
+        .expect("canonical F32Add vectorization should succeed");
+
+        assert!(function.blocks.len() > original_block_count);
+        let mut block_ids = BTreeSet::new();
+        for (index, block) in function.blocks.iter().enumerate() {
+            assert_eq!(block.id.0 as usize, index);
+            assert!(block_ids.insert(block.id));
+        }
+        let mut vreg_ids = BTreeSet::new();
+        for (index, register) in function.virtual_registers.iter().enumerate() {
+            assert_eq!(register.id.0 as usize, index);
+            assert!(vreg_ids.insert(register.id));
+        }
+        for block in &function.blocks {
+            for edge in terminator_successors(&block.terminator) {
+                assert!(
+                    function.block(edge.block).is_some(),
+                    "block {:?} has dangling successor {:?}",
+                    block.id,
+                    edge.block
+                );
+            }
+        }
     }
 }

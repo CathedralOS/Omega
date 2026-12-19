@@ -285,7 +285,7 @@ pub(super) fn analyze_loop_at_header(
     // and verify:
     // - `limit` is never redefined inside the loop,
     // - NO register defined inside the loop (other than `iv`) is used outside the loop.
-    let vreg_len = function.virtual_registers.len();
+    let vreg_len = vreg_table_len(function);
     let mut loop_defs = VregSet::new(vreg_len);
     // The scalar alias and constant tables describe a single definition.
     // Reject new broadcasts when a second write or edge transfer could make
@@ -404,7 +404,8 @@ pub(super) fn analyze_loop_at_header(
                     return Err("external_choice_predecessor");
                 }
                 if edge.block == header.id
-                    && (entry.replace(block).is_some()
+                    && (block.id == header.id
+                        || entry.replace(block).is_some()
                         || !edge.bindings.is_empty()
                         || !edge.structural_bindings.is_empty()
                         || edge.structural_case.is_some())
@@ -569,7 +570,7 @@ pub(super) fn analyze_loop_at_header(
     // read a stable register already available at the vector preheader.
     let invariant = |source: VirtualRegisterId| -> Option<UniformScalar> {
         let classes = broadcast_classes?;
-        let register = function.virtual_registers.get(source.0 as usize)?;
+        let register = function.virtual_register(source)?;
         if source == iv
             || loop_defs.contains(&source)
             || header
@@ -601,7 +602,7 @@ pub(super) fn analyze_loop_at_header(
             return None;
         };
         matches!(
-            function.virtual_registers[register.0 as usize].scalar_type,
+            function.virtual_register(register)?.scalar_type,
             ScalarType::Integer(_)
         )
         .then_some(register)
@@ -1134,7 +1135,14 @@ pub(super) fn analyze_loop_at_header(
                                 Some(UniformScalar::Gpr(original)) => *original,
                                 _ => live_in(count)?,
                             };
-                            let definition = entry?
+                            let entry_block = entry?;
+                            if terminator_instruction(&entry_block.terminator)
+                                .vreg_defs()
+                                .any(|id| id == register)
+                            {
+                                return None;
+                            }
+                            let definition = entry_block
                                 .instructions
                                 .iter()
                                 .rev()
