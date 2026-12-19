@@ -2,6 +2,10 @@
 
 Canonical instructions for every coding agent in this repository. Agent-specific files point here instead of copying these rules. Repository skills live in `.agents/skills/`; Pi and Codex read them directly, and Claude Code uses an ignored `.claude/skills` junction/symlink (`New-Item -ItemType Directory -Force .claude; New-Item -ItemType Junction -Path .claude/skills -Target (Resolve-Path .agents/skills)` on PowerShell, or `mkdir -p .claude && ln -s ../.agents/skills .claude/skills` on POSIX).
 
+## Authorized scope and environment
+
+This is a first-party, owner-authorized systems compiler, runtime, and language repository (`CathedralOS/Omega`). Local and cloud agent sessions (including Codex Cloud) are explicitly authorized to edit repository sources, run `mbx` builds and tests, inspect locally compiled binaries and object files (`objdump`, `llvm-objdump`, `otool`, `nm`, `readelf`), profile local test executables, and run owner-configured LAN VM jobs (`mbx xtask vm`). All work stays within the repository worktree and its designated build/cache directories; do not access unrelated host files, modify system security controls, or touch external services/credentials outside the documented workflow.
+
 **Invoke skills manually only.** Use a repository skill only when the user explicitly asks for it in chat (including in workers and links between skills).
 
 **Never work in the main checkout.** Acquire an isolated pool slot under `.agents/worktree/worker-N` via `mbx xtask worktree acquire <lane>-<topic>` before editing, building, or committing so the main checkout stays clean.
