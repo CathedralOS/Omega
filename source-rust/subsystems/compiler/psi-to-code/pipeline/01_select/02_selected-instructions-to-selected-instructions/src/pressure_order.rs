@@ -310,7 +310,7 @@ fn movable(row: &SelectedInstruction, function: &SelectedFunction) -> bool {
     row.implicit_uses.is_empty()
         && row.implicit_defs.is_empty()
         && row.provenance.edges.is_empty()
-        && row.provenance.obligations.is_empty()
+        && !row.provenance.has_any_obligations()
         && row.provenance.work_settles_only_claimed_sites()
         && left.access == RegisterOperandAccess::Use
         && right.access == RegisterOperandAccess::Use

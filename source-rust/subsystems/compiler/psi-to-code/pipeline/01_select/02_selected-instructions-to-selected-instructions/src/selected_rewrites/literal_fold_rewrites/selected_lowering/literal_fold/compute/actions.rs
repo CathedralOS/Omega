@@ -222,6 +222,14 @@ pub(crate) fn derive_actions(
             {
                 continue;
             }
+            if intervening_work_barrier_or_settlement(
+                function,
+                block,
+                literal_index,
+                site.consumer_index,
+            ) {
+                continue;
+            }
             if let Some(action) = admit_candidate(
                 function,
                 block_index,
@@ -254,6 +262,29 @@ fn producer_victim(literal: &SelectedInstruction) -> Option<VirtualRegisterId> {
         .then_some(operand.virtual_register)
 }
 
+fn intervening_work_barrier_or_settlement(
+    function: &SelectedFunction,
+    block: &selected_instructions::SelectedBlock,
+    literal_index: usize,
+    consumer_index: usize,
+) -> bool {
+    if block.instructions[(literal_index + 1)..consumer_index]
+        .iter()
+        .any(|mid| {
+            mid.kind.is_call_or_barrier()
+                || mid.kind.effect().may_trap
+                || mid.provenance.has_any_obligations()
+        })
+    {
+        return true;
+    }
+    function.boundary_settlements.iter().any(|settlement| {
+        settlement.block == block.id
+            && (settlement.instruction_index as usize) >= literal_index
+            && (settlement.instruction_index as usize) <= consumer_index
+    })
+}
+
 fn producer_record_admits(literal: &SelectedInstruction) -> bool {
     literal.implicit_uses.is_empty()
         && literal.implicit_defs.is_empty()
@@ -261,7 +292,7 @@ fn producer_record_admits(literal: &SelectedInstruction) -> bool {
         && literal.provenance.operations.len() == 1
         && literal.provenance.values.len() == 1
         && literal.provenance.edges.is_empty()
-        && literal.provenance.obligations.is_empty()
+        && !literal.provenance.has_any_obligations()
         && !literal.provenance.work.is_empty()
         && literal.provenance.work.iter().all(|work| {
             work.site
@@ -445,4 +476,201 @@ fn admit_candidate(
         immediate,
         immediate_constraint: row.key,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use operation_evidence::provenance::{PsiProvenance, WorkSettlement};
+    use register_model::{RegisterClassId, RegisterConstraintKey};
+    use selected_instructions::{
+        SelectedBlock, SelectedBlockOrigin, SelectedBlocks, SelectedBoundarySettlement,
+        SelectedBoundarySettlementPayload, SelectedFunctionContracts, SelectedInstructionId,
+        SelectedInstructionProvenance, SelectedOperand, SelectedTerminator, VirtualRegister,
+    };
+    use semantic_vocabulary::{
+        BlockId, EdgeId, IntegerSign, IntegerType, MachineId, ObligationId, OperationId,
+        ScalarType, ValueId,
+    };
+    use std::sync::Arc;
+    use target_vocabulary::TerminalPsiProvenance;
+
+    #[test]
+    fn literal_fold_guards_inlined_obligations_intervening_barriers_and_settlements() {
+        let gpr = RegisterClassId(0);
+        let key = RegisterConstraintKey::instruction(1);
+        let op_id = OperationId::new(1).unwrap();
+        let val_id = ValueId::new(1).unwrap();
+        let mut lit_prov = SelectedInstructionProvenance::default();
+        lit_prov.operations.push(op_id);
+        lit_prov.values.push(val_id);
+        lit_prov.work.push(WorkSettlement {
+            site: PsiProvenance::Operation(op_id),
+            units: 1,
+        });
+        let mk_inst = |id, kind, operands, provenance| SelectedInstruction {
+            id: SelectedInstructionId(id),
+            kind,
+            constraint: key,
+            operands,
+            implicit_uses: Vec::new(),
+            implicit_defs: Vec::new(),
+            clobbers: Vec::new(),
+            provenance,
+        };
+        let mk_op = |operand, vreg, access| SelectedOperand {
+            operand,
+            virtual_register: VirtualRegisterId(vreg),
+            access,
+            class: gpr,
+            fixed_view: None,
+            tied_to: None,
+            early_clobber: false,
+        };
+
+        let mut lit = mk_inst(
+            1,
+            SelectedInstructionKind::MaterializeI64 {
+                value: IntegerValue::Unsigned(5),
+            },
+            vec![mk_op(0, 1, RegisterOperandAccess::Def)],
+            lit_prov.clone(),
+        );
+        assert!(producer_record_admits(&lit));
+        lit.provenance
+            .push_inlined_obligation(MachineId::new(9).unwrap(), ObligationId::new(1).unwrap());
+        assert!(
+            !producer_record_admits(&lit),
+            "MaterializeI64 carrying inlined_obligations must not be admitted for literal folding"
+        );
+
+        let u64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+        let build_func = |mid: SelectedInstruction, settlement_idx: Option<u32>| SelectedFunction {
+            contracts: Arc::new(SelectedFunctionContracts {
+                structural_block_parameters: Vec::new(),
+                machine: MachineId::new(1).unwrap(),
+                attachment: None,
+                provenance: TerminalPsiProvenance::default(),
+                structural: None,
+                local_storage_slots: Vec::new(),
+                outgoing_arguments: Vec::new(),
+                calls: Vec::new(),
+                normalized_foreign_calls: Vec::new(),
+                memory_accesses: Vec::new(),
+                boundary_settlements: settlement_idx
+                    .map(|instruction_index| SelectedBoundarySettlement {
+                        block: SelectedBlockId(0),
+                        instruction_index,
+                        settlement: SelectedBoundarySettlementPayload::HostedExitProcessI32 {
+                            edge: EdgeId::new(1).unwrap(),
+                            execution: target_vocabulary::BoundaryExecutionBinding::CompilerBuiltin(
+                                target_vocabulary::CompilerBuiltinExecution::ZeroedRun,
+                            ),
+                            boundary: semantic_vocabulary::BoundaryMachineId::new(1).unwrap(),
+                            source: val_id,
+                        },
+                    })
+                    .into_iter()
+                    .collect(),
+                virtual_registers: vec![VirtualRegister {
+                    id: VirtualRegisterId(0),
+                    class: gpr,
+                    scalar_type: u64_ty,
+                    origin: VirtualRegisterOrigin::EntryParameter {
+                        source_value: val_id,
+                        parameter_index: 0,
+                    },
+                    definition_site: None,
+                    entry_fixed_view: None,
+                }],
+            }),
+            entry_block: SelectedBlockId(0),
+            blocks: SelectedBlocks::from(vec![SelectedBlock {
+                id: SelectedBlockId(0),
+                origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                instructions: vec![
+                    mk_inst(
+                        1,
+                        SelectedInstructionKind::MaterializeI64 {
+                            value: IntegerValue::Unsigned(5),
+                        },
+                        vec![mk_op(0, 1, RegisterOperandAccess::Def)],
+                        lit_prov.clone(),
+                    ),
+                    mid,
+                    mk_inst(
+                        3,
+                        SelectedInstructionKind::WrappingAddI64,
+                        vec![
+                            mk_op(0, 0, RegisterOperandAccess::Use),
+                            mk_op(1, 1, RegisterOperandAccess::Use),
+                            mk_op(2, 2, RegisterOperandAccess::Def),
+                        ],
+                        SelectedInstructionProvenance::default(),
+                    ),
+                ],
+                terminator: SelectedTerminator::Return {
+                    instruction: mk_inst(
+                        4,
+                        SelectedInstructionKind::ReturnUnit,
+                        Vec::new(),
+                        SelectedInstructionProvenance::default(),
+                    ),
+                    psi_return_edge: EdgeId::new(1).unwrap(),
+                },
+            }]),
+        };
+
+        let plain_mid = mk_inst(
+            2,
+            SelectedInstructionKind::CopyI64,
+            vec![
+                mk_op(0, 0, RegisterOperandAccess::Use),
+                mk_op(1, 3, RegisterOperandAccess::Def),
+            ],
+            SelectedInstructionProvenance::default(),
+        );
+        let plain_fn = build_func(plain_mid.clone(), None);
+        assert!(
+            !intervening_work_barrier_or_settlement(&plain_fn, &plain_fn.blocks[0], 0, 2),
+            "plain CopyI64 with no boundary settlement should allow literal work sinking"
+        );
+
+        let mut obl_mid = plain_mid.clone();
+        obl_mid
+            .provenance
+            .push_inlined_obligation(MachineId::new(9).unwrap(), ObligationId::new(2).unwrap());
+        let obl_fn = build_func(obl_mid, None);
+        assert!(
+            intervening_work_barrier_or_settlement(&obl_fn, &obl_fn.blocks[0], 0, 2),
+            "intervening inlined_obligations must block literal work sinking"
+        );
+
+        let trap_mid = mk_inst(
+            2,
+            SelectedInstructionKind::ExactRemainderI64 {
+                obligation: ObligationId::new(3).unwrap(),
+                accepted_fact: optimization_core::AcceptedObligationFactIdentity::from_bytes(
+                    [1; 32],
+                ),
+            },
+            vec![
+                mk_op(0, 0, RegisterOperandAccess::Use),
+                mk_op(1, 0, RegisterOperandAccess::Use),
+                mk_op(2, 3, RegisterOperandAccess::Def),
+            ],
+            SelectedInstructionProvenance::default(),
+        );
+        let trap_fn = build_func(trap_mid, None);
+        assert!(
+            intervening_work_barrier_or_settlement(&trap_fn, &trap_fn.blocks[0], 0, 2),
+            "intervening trapping ExactRemainderI64 must block literal work sinking"
+        );
+
+        let settled_fn = build_func(plain_mid, Some(1));
+        assert!(
+            intervening_work_barrier_or_settlement(&settled_fn, &settled_fn.blocks[0], 0, 2),
+            "intervening boundary settlement must block literal work sinking"
+        );
+    }
 }
