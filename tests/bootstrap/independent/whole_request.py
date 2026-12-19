@@ -162,14 +162,16 @@ def main():
     product = work / "product.bin"
     if args.deployment_revision:
         try:
-            packet, manifest = construct.compiler_input(True, revision=args.deployment_revision)
+            target = args.plan_target if args.plan_target is not None else args.probe_target
+            packet, manifest = construct.compiler_input(True, revision=args.deployment_revision,
+                                                        target='alpha_bootstrap' if target is None else target)
         except (ValueError, subprocess.CalledProcessError) as error:
             parser.exit(1, f"{parser.prog}: {error}\n")
         write(work, "product.bin", packet)
         if args.plan_target is not None:
-            manifest.update(target=args.plan_target, contract="Build plan only, no Product publication")
+            manifest["contract"] = "Build plan only, no Product publication"
         if args.probe_target is not None:
-            manifest.update(target=args.probe_target, contract="Build and Product probe, no tape publication")
+            manifest["contract"] = "Build and Product probe, no tape publication"
         product.with_suffix(".json").write_text(json.dumps(manifest, indent=2) + "\n")
         guest = deployment_constructor(work, packet, manifest, plan_target=args.plan_target,
                                        probe_target=args.probe_target, pack_spaces=args.pack_spaces)

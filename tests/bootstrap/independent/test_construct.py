@@ -16,6 +16,27 @@ from replay_hosted_build import check_deployment, missing_import, selected_produ
 
 
 class ConstructionInputTests(unittest.TestCase):
+    def test_alpha_and_hosted_deployments_request_the_bound_entry_file(self):
+        alpha, manifest = construct.compiler_input(True, target='alpha_bootstrap')
+        hosted, hosted_manifest = construct.compiler_input(True, target='linux_x86_64')
+        # Both machines are called entry_start. Only the requested unit ordinal changes.
+        self.assertEqual(memoryview(alpha)[:20], memoryview(hosted)[:20])
+        self.assertEqual(memoryview(alpha)[24:], memoryview(hosted)[24:])
+        for wire, capture, target, path in [
+            (alpha, manifest, 'alpha_bootstrap', b'alpha_main.omg'),
+            (hosted, hosted_manifest, 'linux_x86_64', b'main.omg'),
+        ]:
+            with self.subTest(target=target):
+                _, _, packages, edges, _, entry, start, end, size, _ = struct.unpack_from('<10I', wire)
+                self.assertEqual(capture['target'], target)
+                self.assertEqual(entry, capture['entry_unit'])
+                self.assertEqual(capture['units'][entry]['path'], 'source/application/' + path.decode())
+                arena = memoryview(wire)[-size:]
+                self.assertEqual(arena[start:end], b'entry_start')
+                row = 40 + packages * 12 + edges * 16 + entry * 20
+                owner, _, _, lo, hi = struct.unpack_from('<5I', wire, row)
+                self.assertEqual((owner, arena[lo:hi]), (0, path))
+
     def test_deployment_purposes_keep_the_same_guest_and_roots(self):
         import whole_request
         from independent.services.process_domain import epsilon_literal
@@ -391,7 +412,10 @@ class ConstructionInputTests(unittest.TestCase):
                 self.assertEqual(canonical, construct.compiler_input(True, snapshot=repo)[0])
 
             (root / 'main.omg').write_bytes(b'changed after approval')
-            (root / 'extra.omg').touch()
+            (root / 'alpha_main.omg').touch()
+            # Replaying an older revision must ignore the checkout's newer Alpha entry.
+            historical, _ = construct.compiler_input(True, snapshot=repo, revision=revision, target='alpha_bootstrap')
+            self.assertEqual(historical, canonical)
             self.assertEqual(canonical, construct.compiler_input(True, snapshot=repo, revision=revision)[0])
             with patch.object(construct, 'CLI_PACKAGES', packages), patch.object(construct, 'CLI_DEPENDENCIES', {}):
                 self.assertNotEqual(canonical, construct.compiler_input(True, snapshot=repo)[0])
