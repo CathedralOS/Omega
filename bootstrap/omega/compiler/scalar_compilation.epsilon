@@ -3764,7 +3764,11 @@ machine OmegaScalarCompiler::check_value(
     machine subtract_bounds(row: OmegaBinaryExpressionSyntax) {
         transition (self.interval_literal(row.right) == 0) ||
             (self.is_unsigned_carrier_max(row.left, omega_unsigned_width(expected)) == 1) ||
-            (self.prove_actual_scalar_order(source, state_index, before, row.right, row.left, self.value_guard.condition, self.value_guard.truth, 0) == 1) {
+            (self.prove_actual_scalar_order(source, state_index, before, row.right, row.left, self.value_guard.condition, self.value_guard.truth, 0) == 1) ||
+            ((self.interval_literal(row.right) == 1) &&
+                (self.expr_has_positive_floor(state_index, before, row.left, self.value_guard.condition, self.value_guard.truth) == 1)) ||
+            (self.subtract_minus_one_fits(source, state_index, before, row.left, row.right, self.value_guard.condition, self.value_guard.truth) == 1) ||
+            (self.subtract_const_expr_fits(source, state_index, before, row.left, row.right, self.value_guard.condition, self.value_guard.truth) == 1) {
             true -> retain(OmegaCheckedValueKind::ExactSubtraction, self.parser.expressions[expression].payload0)
             _ -> unsupported(row.operator_start)
         }

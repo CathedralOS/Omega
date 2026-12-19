@@ -38362,6 +38362,382 @@ public machine main() -> u8 {
     ]
     return positives, refusals
 
+def fail1_signed_ensures_bool_match_casts_projected_ceiling_and_exact_arith_cases():
+    # 1. Signed result field exact-const postcondition & mutable local record field tracking.
+    pos_result_signed_field_and_mut_local_exact = b"""
+public data LinearTerm [copy] {
+    atom_id: u64;
+    coefficient: i64;
+}
+
+public data LinearForm [copy] {
+    term_count: u64;
+    constant: i64;
+    terms: [LinearTerm; 4];
+}
+
+public machine linear_form_atom(atom_id: u64) -> LinearForm
+    ensures result.term_count == 1u64
+    ensures result.constant == 0i64
+{
+    mutable atom_form: LinearForm;
+    atom_form.term_count = 1u64;
+    atom_form.constant = 0i64;
+    atom_form.terms[0u64] = LinearTerm { atom_id: atom_id, coefficient: 1i64 };
+    atom_form
+}
+
+public machine main() -> u8 {
+    let f: LinearForm = linear_form_atom(7u64);
+    match f.term_count == 1u64 && f.constant == 0i64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+    neg_result_signed_field_wrong_const = b"""
+public data LinearForm [copy] {
+    term_count: u64;
+    constant: i64;
+}
+
+public machine linear_form_bad() -> LinearForm
+    ensures result.constant == 0i64
+{
+    mutable atom_form: LinearForm;
+    atom_form.term_count = 1u64;
+    atom_form.constant = 1i64;
+    atom_form
+}
+
+public machine main() -> u8 { 0u8 }
+"""
+    neg_result_nested_3level_unproved = b"""
+public data Family [copy] { member_count: u64; }
+public data Meta [copy] { family: Family; }
+public data SetRes [copy] { ok: bool; meta: Meta; }
+
+public machine set_row(meta: Meta) -> SetRes
+    ensures result.meta.family.member_count == meta.family.member_count
+{
+    SetRes { ok: true, meta: meta }
+}
+
+public machine main() -> u8 { 0u8 }
+"""
+
+    # 2. ProjectedRead (`slice[idx].field`) narrowing cast under guard ceiling.
+    pos_projected_read_narrowing_cast = b"""
+public data TermNode [copy] {
+    kind: u8;
+    a: u64;
+}
+
+machine extract_op(ns: @[TermNode], head: u64) -> u32 {
+    match head < ns.length && ns[head].kind == 1u8 && ns[head].a <= 4294967295u64 {
+        false -> 0u32,
+        true -> ns[head].a as u32
+    }
+}
+
+public machine main() -> u8 {
+    let nodes: [TermNode; 2] = [
+        TermNode { kind: 0u8, a: 10u64 },
+        TermNode { kind: 1u8, a: 42u64 }
+    ];
+    match extract_op(@nodes[..], 1u64) == 42u32 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+    neg_projected_read_cast_exceeds_u32 = b"""
+public data TermNode [copy] {
+    kind: u8;
+    a: u64;
+}
+
+machine extract_op_bad(ns: @[TermNode], head: u64) -> u32 {
+    match head < ns.length && ns[head].kind == 1u8 && ns[head].a <= 4294967296u64 {
+        false -> 0u32,
+        true -> ns[head].a as u32
+    }
+}
+
+public machine main() -> u8 { 0u8 }
+"""
+
+    # 3. Preserved boolean MatchExpr modus tollens for integer-discriminant & chained boolean casts.
+    pos_bool_match_int_subject_cast = b"""
+machine narrow_byte_count(byte_count: u32, has1: bool, has2: bool, has4: bool, has8: bool) -> u8 {
+    let ok: bool = match byte_count {
+        1u32 -> has1,
+        2u32 -> has2,
+        4u32 -> has4,
+        8u32 -> has8,
+        _ -> false
+    };
+    transition !ok {
+        true -> 0u8,
+        false -> byte_count as u8
+    }
+}
+
+public machine main() -> u8 {
+    match narrow_byte_count(8u32, true, true, true, true) == 8u8 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+    neg_bool_match_int_subject_wildcard_nonfalse = b"""
+machine narrow_byte_count_bad(byte_count: u32, has1: bool, has8: bool) -> u8 {
+    let ok: bool = match byte_count {
+        1u32 -> has1,
+        _ -> has8
+    };
+    transition !ok {
+        true -> 0u8,
+        false -> byte_count as u8
+    }
+}
+
+public machine main() -> u8 { 0u8 }
+"""
+    neg_bool_match_int_subject_arm_exceeds_u8 = b"""
+machine narrow_byte_count_over(byte_count: u32, has1: bool, has_big: bool) -> u8 {
+    let ok: bool = match byte_count {
+        1u32 -> has1,
+        256u32 -> has_big,
+        _ -> false
+    };
+    transition !ok {
+        true -> 0u8,
+        false -> byte_count as u8
+    }
+}
+
+public machine main() -> u8 { 0u8 }
+"""
+    pos_bool_match_chained_bool_cast = b"""
+machine narrow_width_chained(width: u32, has1: bool, has2: bool, has4: bool, has8: bool) -> u8 {
+    let load_ok: bool = match width == 1u32 {
+        true -> has1,
+        false ->
+            match width == 2u32 {
+                true -> has2,
+                false ->
+                    match width == 4u32 {
+                        true -> has4,
+                        false ->
+                            match width == 8u32 {
+                                true -> has8,
+                                false -> false
+                            }
+                    }
+            }
+    };
+    match !load_ok {
+        true -> 0u8,
+        false -> width as u8
+    }
+}
+
+public machine main() -> u8 {
+    match narrow_width_chained(4u32, false, false, true, false) == 4u8 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+    neg_bool_match_chained_missing_false_leaf = b"""
+machine narrow_width_chained_bad(width: u32, has1: bool, has8: bool) -> u8 {
+    let load_ok: bool = match width == 1u32 {
+        true -> has1,
+        false -> has8
+    };
+    match !load_ok {
+        true -> 0u8,
+        false -> width as u8
+    }
+}
+
+public machine main() -> u8 { 0u8 }
+"""
+
+    # 4. Mutable record enclosing positive guard & unchanged local place alias guard upper.
+    pos_mut_record_enclosing_pos_and_local_alias_sum = b"""
+public data Header [copy] {
+    remaining_elements: u64;
+    next_block_id: u64;
+}
+
+machine step_header(header: @mutable Header, flag: bool) -> u64 {
+    match header.remaining_elements == 0u64 {
+        true -> 0u64,
+        false -> {
+            transition !flag {
+                true -> 0u64,
+                false -> {
+                    header.remaining_elements = header.remaining_elements - 1u64;
+                    let obs: u64 = header.next_block_id;
+                    match header.next_block_id < 10000u64 {
+                        true -> {
+                            header.next_block_id = obs + 1u64;
+                        },
+                        false -> {}
+                    };
+                    header.next_block_id
+                }
+            }
+        }
+    }
+}
+
+public machine main() -> u8 {
+    mutable h: Header = Header { remaining_elements: 3u64, next_block_id: 41u64 };
+    match step_header(@mutable h, true) == 42u64 && h.remaining_elements == 2u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+    neg_mut_record_mutated_between_guard_and_sub = b"""
+public data Header [copy] {
+    remaining_elements: u64;
+}
+
+machine step_header_bad(header: @mutable Header) -> u64 {
+    match header.remaining_elements == 0u64 {
+        true -> 0u64,
+        false -> {
+            header.remaining_elements = 0u64;
+            header.remaining_elements - 1u64
+        }
+    }
+}
+
+public machine main() -> u8 { 0u8 }
+"""
+    neg_local_alias_mutated_before_guard = b"""
+public data Header [copy] {
+    next_block_id: u64;
+}
+
+machine alias_mutated_bad(header: @mutable Header) -> u64 {
+    let obs: u64 = header.next_block_id;
+    header.next_block_id = 0u64;
+    match header.next_block_id < 10000u64 {
+        true -> obs + 1u64,
+        false -> 0u64
+    }
+}
+
+public machine main() -> u8 { 0u8 }
+"""
+
+    # 5. Exact subtraction `(a - 1) - b`, constant-folded local `limit - acc`, and modulo sum `start + (x % m)`.
+    pos_sub_minus_one_const_local_and_mod_sum = b"""
+const LIMIT_HALF: u64 = 100u64;
+
+machine check_arith(
+    walk: @[u64],
+    start: u64,
+    cycle_len: u64,
+    rot: u64,
+    pos: u64,
+    payload_arity: u64,
+    arity: u64,
+    acc: u64
+) -> u64
+    requires start <= walk.length
+    requires cycle_len <= walk.length - start
+    requires cycle_len > 0u64
+    requires rot < cycle_len
+    requires pos <= payload_arity
+    requires payload_arity <= arity
+    requires acc <= LIMIT_HALF + LIMIT_HALF + 1u64
+{
+    let limit: u64 = LIMIT_HALF + LIMIT_HALF + 1u64;
+    let rem: u64 = limit - acc;
+    match pos >= payload_arity {
+        true -> rem,
+        false -> {
+            let rev: u64 = arity - 1u64 - pos;
+            match rot <= 1000u64 && pos <= 1000u64 {
+                true -> {
+                    let src_off: u64 = (rot + pos) % cycle_len;
+                    let idx: u64 = start + src_off;
+                    match idx < walk.length {
+                        true -> {
+                            let wv: u64 = walk[idx];
+                            match wv <= 1000u64 && rev <= 1000u64 {
+                                true -> wv + rev,
+                                false -> rev
+                            }
+                        },
+                        false -> rev
+                    }
+                },
+                false -> rev
+            }
+        }
+    }
+}
+
+public machine main() -> u8 {
+    let w: [u64; 4] = [10u64, 20u64, 40u64, 30u64];
+    match check_arith(@w[..], 1u64, 2u64, 1u64, 0u64, 2u64, 3u64, 50u64) == 42u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+    neg_sub_minus_one_inclusive_only = b"""
+machine rev_bad(pos: u64, arity: u64) -> u64
+    requires pos <= arity && arity >= 1u64
+{
+    arity - 1u64 - pos
+}
+
+public machine main() -> u8 { 0u8 }
+"""
+
+    p1, _, _, _ = encode([("app", 0)], [], [(0, pos_result_signed_field_and_mut_local_exact)], 0, b"main", paths=["main.omg"])
+    p2, _, _, _ = encode([("app", 0)], [], [(0, pos_projected_read_narrowing_cast)], 0, b"main", paths=["main.omg"])
+    p3, _, _, _ = encode([("app", 0)], [], [(0, pos_bool_match_int_subject_cast)], 0, b"main", paths=["main.omg"])
+    p5, _, _, _ = encode([("app", 0)], [], [(0, pos_mut_record_enclosing_pos_and_local_alias_sum)], 0, b"main", paths=["main.omg"])
+    p6, _, _, _ = encode([("app", 0)], [], [(0, pos_sub_minus_one_const_local_and_mod_sum)], 0, b"main", paths=["main.omg"])
+    n1, _, _, n1r = encode([("app", 0)], [], [(0, neg_result_signed_field_wrong_const)], 0, b"main", paths=["main.omg"])
+    n2, _, _, n2r = encode([("app", 0)], [], [(0, neg_result_nested_3level_unproved)], 0, b"main", paths=["main.omg"])
+    n3, _, _, n3r = encode([("app", 0)], [], [(0, neg_projected_read_cast_exceeds_u32)], 0, b"main", paths=["main.omg"])
+    n4, _, _, n4r = encode([("app", 0)], [], [(0, neg_bool_match_int_subject_wildcard_nonfalse)], 0, b"main", paths=["main.omg"])
+    n5, _, _, n5r = encode([("app", 0)], [], [(0, neg_bool_match_int_subject_arm_exceeds_u8)], 0, b"main", paths=["main.omg"])
+    n7, _, _, n7r = encode([("app", 0)], [], [(0, neg_mut_record_mutated_between_guard_and_sub)], 0, b"main", paths=["main.omg"])
+    n8, _, _, n8r = encode([("app", 0)], [], [(0, neg_local_alias_mutated_before_guard)], 0, b"main", paths=["main.omg"])
+    n9, _, _, n9r = encode([("app", 0)], [], [(0, neg_sub_minus_one_inclusive_only)], 0, b"main", paths=["main.omg"])
+    return (
+        [
+            ("result-signed-field-mut-local-pr172", p1, 42),
+            ("projected-read-narrowing-cast-pr172", p2, 42),
+            ("bool-match-int-subject-cast-pr172", p3, 42),
+            ("mut-record-enclosing-pos-and-alias-sum-pr172", p5, 42),
+            ("sub-minus-one-const-local-mod-sum-pr172", p6, 42),
+        ],
+        [
+            ("result-signed-field-wrong-const-refused-pr172", n1, (2, n1r[0][1] + neg_result_signed_field_wrong_const.index(b"ensures result.constant == 0i64"))),
+            ("result-nested-3level-unproved-refused-pr172", n2, (2, n2r[0][1] + neg_result_nested_3level_unproved.index(b"ensures result.meta.family.member_count"))),
+            ("projected-read-cast-exceeds-u32-refused-pr172", n3, (2, n3r[0][1] + neg_projected_read_cast_exceeds_u32.index(b"ns[head].a as u32"))),
+            ("bool-match-int-wildcard-nonfalse-refused-pr172", n4, (2, n4r[0][1] + neg_bool_match_int_subject_wildcard_nonfalse.index(b"byte_count as u8"))),
+            ("bool-match-int-arm-exceeds-u8-refused-pr172", n5, (2, n5r[0][1] + neg_bool_match_int_subject_arm_exceeds_u8.index(b"byte_count as u8"))),
+            ("mut-record-mutated-before-sub-refused-pr172", n7, (2, n7r[0][1] + neg_mut_record_mutated_between_guard_and_sub.index(b"- 1u64"))),
+            ("local-alias-mutated-before-guard-refused-pr172", n8, (2, n8r[0][1] + neg_local_alias_mutated_before_guard.index(b"+ 1u64"))),
+            ("sub-minus-one-inclusive-only-refused-pr172", n9, (2, n9r[0][1] + neg_sub_minus_one_inclusive_only.index(b"- pos"))),
+        ],
+    )
+
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -38899,6 +39275,9 @@ if __name__ == "__main__":
     cr_pr175_pos, cr_pr175_neg = calls_and_natural_ranking_pr175_cases()
     programs.extend(cr_pr175_pos)
     refusals.extend(cr_pr175_neg)
+    f1_pr172_pos, f1_pr172_neg = fail1_signed_ensures_bool_match_casts_projected_ceiling_and_exact_arith_cases()
+    programs.extend(f1_pr172_pos)
+    refusals.extend(f1_pr172_neg)
     run_cases(__doc__, programs, refusals)
 
 
