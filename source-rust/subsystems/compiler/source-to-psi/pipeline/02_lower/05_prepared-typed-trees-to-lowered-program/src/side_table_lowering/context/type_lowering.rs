@@ -309,6 +309,48 @@ impl<'a> SideTableContext<'a> {
         }
     }
 
+    pub(in crate::side_table_lowering) fn type_reference_has_spec_param_descendant(
+        &self,
+        handle: TypeReferenceHandle,
+        machine_tparams: &[syntax_trees::item::TypeParameter],
+    ) -> bool {
+        if !handle.is_valid() || machine_tparams.is_empty() {
+            return false;
+        }
+        let matches_param = |symbol: SymbolId| {
+            machine_tparams.iter().any(|parameter| {
+                self.resolved.parameter_symbol(parameter.name.source_span()) == Some(symbol)
+            })
+        };
+        match self.syntax.type_references.type_reference(handle) {
+            syntax_trees::types::TypeReferenceNode::Named(_) => self
+                .resolved
+                .type_symbol(self.dense_index, handle)
+                .is_some_and(matches_param),
+            syntax_trees::types::TypeReferenceNode::ConstExpression(expr) => self
+                .resolved
+                .expression_symbol(self.dense_index, *expr)
+                .is_some_and(matches_param),
+            syntax_trees::types::TypeReferenceNode::Generic { arguments, .. } => self
+                .syntax
+                .type_references
+                .type_reference_handles(*arguments)
+                .iter()
+                .any(|&arg| self.type_reference_has_spec_param_descendant(arg, machine_tparams)),
+            syntax_trees::types::TypeReferenceNode::Reference { referee, .. } => {
+                self.type_reference_has_spec_param_descendant(*referee, machine_tparams)
+            }
+            syntax_trees::types::TypeReferenceNode::Constrained { base_type, .. } => {
+                self.type_reference_has_spec_param_descendant(*base_type, machine_tparams)
+            }
+            syntax_trees::types::TypeReferenceNode::Slice { element_type }
+            | syntax_trees::types::TypeReferenceNode::FixedArray { element_type, .. } => {
+                self.type_reference_has_spec_param_descendant(*element_type, machine_tparams)
+            }
+            _ => false,
+        }
+    }
+
     pub(super) fn value_type_qualification_key(&self, ty: ValueType) -> String {
         match ty {
             ValueType::Record(record_id, qualification, _) => {
@@ -341,16 +383,52 @@ impl<'a> SideTableContext<'a> {
         instance_args: &[u32],
         spec_type_args: &[u32],
     ) -> Checked<StructuralTypeId> {
+        let tparams_span = (!spec_type_args.is_empty())
+            .then(|| {
+                self.active_type_parameters
+                    .filter(|span| !span.is_empty())
+                    .or_else(|| {
+                        let plan = self
+                            .machine_plans
+                            .iter()
+                            .find(|plan| plan.machine_id == machine_id)?;
+                        self.machine_decl(plan.source)
+                            .map(|decl| {
+                                self.effective_machine_type_parameters(Some(plan.source), decl)
+                            })
+                            .filter(|span| !span.is_empty())
+                    })
+            })
+            .flatten();
+        let machine_tparams = tparams_span
+            .map(|span| self.syntax.items.type_parameters(span))
+            .unwrap_or(&[]);
         if arg_refs.len() != instance_args.len()
-            || !arg_refs
-                .iter()
-                .any(|&arg| self.type_reference_has_constrained_descendant(arg))
+            || !arg_refs.iter().any(|&arg| {
+                self.type_reference_has_constrained_descendant(arg)
+                    || self.type_reference_has_spec_param_descendant(arg, machine_tparams)
+            })
         {
             return Ok(base_id);
         }
+        let def_tparams: Vec<_> = self
+            .syntax
+            .items
+            .type_parameters(definition.type_parameters)
+            .to_vec();
         let mut lowered_args = Vec::with_capacity(arg_refs.len());
-        for (&arg_ref, &raw_arg) in arg_refs.iter().zip(instance_args.iter()) {
-            let lowered = if let Some(arg_type_id) = TypeId::new(raw_arg) {
+        for (idx, (&arg_ref, &raw_arg)) in arg_refs.iter().zip(instance_args.iter()).enumerate() {
+            let is_type_param = def_tparams.get(idx).is_none_or(|param| {
+                matches!(
+                    param.kind,
+                    syntax_trees::item::TypeParameterKind::Type
+                        | syntax_trees::item::TypeParameterKind::SomeType
+                )
+            });
+            let lowered = if is_type_param
+                && let Some(arg_type_id) = TypeId::new(raw_arg)
+                && self.typed.type_pool.row(arg_type_id).is_some()
+            {
                 self.lower_type_for_reference(machine_id, arg_ref, arg_type_id, spec_type_args)?
             } else {
                 None
@@ -449,6 +527,47 @@ impl<'a> SideTableContext<'a> {
             }
             other => other,
         };
+        let has_only_type_params = def_tparams.iter().all(|param| {
+            matches!(
+                param.kind,
+                syntax_trees::item::TypeParameterKind::Type
+                    | syntax_trees::item::TypeParameterKind::SomeType
+            )
+        });
+        let decl_prefix = base
+            .identity
+            .strip_prefix("generic(name(")
+            .and_then(|rest| rest.split_once(')'))
+            .map(|(decl, _)| format!("generic(name({decl})"));
+        let same_shape_types = |left: &StorageShape, right: &StorageShape| match (left, right) {
+            (StorageShape::Record(a), StorageShape::Record(b)) => {
+                a.len() == b.len()
+                    && a.iter()
+                        .zip(b.iter())
+                        .all(|(x, y)| x.identity == y.identity && x.value_type == y.value_type)
+            }
+            (StorageShape::Sum(a), StorageShape::Sum(b)) => {
+                a.len() == b.len()
+                    && a.iter().zip(b.iter()).all(|(ca, cb)| {
+                        ca.identity == cb.identity
+                            && ca.fields.len() == cb.fields.len()
+                            && ca.fields.iter().zip(cb.fields.iter()).all(|(x, y)| {
+                                x.identity == y.identity && x.value_type == y.value_type
+                            })
+                    })
+            }
+            _ => false,
+        };
+        if has_only_type_params
+            && let Some(prefix) = decl_prefix.as_deref()
+            && let Some((existing_id, _)) = self.records.iter().find(|(_, row)| {
+                row.multiplicity == base.multiplicity
+                    && row.identity.starts_with(prefix)
+                    && same_shape_types(&row.shape, &shape)
+            })
+        {
+            return Ok(existing_id);
+        }
         if !changed {
             return Ok(base_id);
         }
@@ -1035,7 +1154,17 @@ impl<'a> SideTableContext<'a> {
                         matches!(
                             self.syntax.type_references.type_reference(arg),
                             syntax_trees::types::TypeReferenceNode::ConstExpression(_)
-                        )
+                                | syntax_trees::types::TypeReferenceNode::StaticSelection(_)
+                        ) || (matches!(
+                            self.syntax.type_references.type_reference(arg),
+                            syntax_trees::types::TypeReferenceNode::Named(_)
+                        ) && self
+                            .resolved
+                            .type_symbol(self.dense_index, arg)
+                            .is_some_and(|sym| {
+                                self.resolved.variant_owner(sym).is_some()
+                                    || self.machine_source_for_symbol(sym.raw()).is_some()
+                            }))
                     }))
             && let Some(row) = self.typed.type_pool.row(type_id)
             && row.kind == TypeKind::GenericInstance
@@ -1093,6 +1222,10 @@ impl<'a> SideTableContext<'a> {
                         syntax_trees::types::TypeReferenceNode::Named(_) => {
                             self.resolved.type_symbol(self.dense_index, arg_ref)
                         }
+                        syntax_trees::types::TypeReferenceNode::StaticSelection(selection) => self
+                            .resolved
+                            .static_argument_symbol(self.dense_index, selection)
+                            .or_else(|| self.resolved.type_symbol(self.dense_index, arg_ref)),
                         syntax_trees::types::TypeReferenceNode::ConstExpression(expression)
                             if matches!(
                                 self.syntax.expressions.expression(*expression),
@@ -1145,14 +1278,25 @@ impl<'a> SideTableContext<'a> {
                         };
                         instance_args.push(encoded);
                         substituted_any = true;
+                    } else if let Some(sym) = argument_symbol
+                        && (self.resolved.variant_owner(sym).is_some()
+                            || self.machine_source_for_symbol(sym.raw()).is_some())
+                        && let Some(encoded) =
+                            prepared_source::side_table::encode_spec_symbol(sym.raw())
+                    {
+                        instance_args.push(encoded);
+                        substituted_any = true;
                     } else {
                         instance_args.push(raw_arg);
                     }
                 }
                 if (substituted_any
-                    || arg_refs
-                        .iter()
-                        .any(|&arg| self.type_reference_has_constrained_descendant(arg)))
+                    || arg_refs.iter().any(|&arg| {
+                        self.type_reference_has_constrained_descendant(arg)
+                            || (!spec_type_args.is_empty()
+                                && self
+                                    .type_reference_has_spec_param_descendant(arg, machine_tparams))
+                    }))
                     && let Some(item_handle) = self.item_for_symbol(owner_symbol)
                     && let Item::Data(definition) = self.syntax.items.item(item_handle).clone()
                 {

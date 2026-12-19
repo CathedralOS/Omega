@@ -48,6 +48,41 @@ impl BodyLowerer<'_, '_> {
                 return id;
             }
         }
+        if let Some(name) = identity
+            .strip_prefix("named(name(")
+            .and_then(|rest| rest.strip_suffix("))"))
+        {
+            let scalar = match name {
+                "bool" => Some(ScalarType::Boolean),
+                "f32" => Some(ScalarType::IeeeFloat(
+                    semantic_vocabulary::IeeeFloatFormat::Binary32,
+                )),
+                "f64" => Some(ScalarType::IeeeFloat(
+                    semantic_vocabulary::IeeeFloatFormat::Binary64,
+                )),
+                "i" => Some(ScalarType::Integer(IntegerType::unbounded(
+                    IntegerSign::Signed,
+                ))),
+                "u" => Some(ScalarType::Integer(IntegerType::unbounded(
+                    IntegerSign::Unsigned,
+                ))),
+                _ => name
+                    .strip_prefix('u')
+                    .and_then(|bits| bits.parse::<u16>().ok())
+                    .and_then(|bits| IntegerType::new(IntegerSign::Unsigned, bits).ok())
+                    .or_else(|| {
+                        name.strip_prefix('i')
+                            .and_then(|bits| bits.parse::<u16>().ok())
+                            .and_then(|bits| IntegerType::new(IntegerSign::Signed, bits).ok())
+                    })
+                    .map(ScalarType::Integer),
+            };
+            if let Some(scalar) = scalar {
+                return self
+                    .context
+                    .intern_scalar_element_record(scalar, crate::body::Qualification::NONE);
+            }
+        }
         let id = self.context.records.push(RecordType {
             multiplicity: StructuralMultiplicity::Unrestricted,
             cleanup: None,
@@ -101,8 +136,106 @@ impl BodyLowerer<'_, '_> {
                 return Ok(Some(existing_id));
             }
         }
+        let replacements: Vec<(String, String)> = binders
+            .iter()
+            .zip(opened)
+            .filter_map(|(&formal, &actual)| {
+                let formal_id = self.context.records.get(formal)?.identity.clone();
+                let actual_id = self.context.records.get(actual)?.identity.clone();
+                Some((formal_id, actual_id))
+            })
+            .collect();
         let mut cloned = original;
         cloned.identity = new_identity;
+        let substitute_qualification =
+            |context: &mut SideTableContext<'_>, value_type: &mut ValueType| {
+                let qual = value_type.qualification();
+                if qual.domains.is_empty() {
+                    return;
+                }
+                let mut new_domains = crate::body::DomainSet::EMPTY;
+                let mut domain_changed = false;
+                for domain in qual.domains.members() {
+                    let mut mapped = domain;
+                    if let Some(pos) = domain.identity.0.checked_sub(1)
+                        && let Some((sym, canonical_args, labels, arg_identities)) =
+                            context.generic_access_domains.get(pos as usize).cloned()
+                        && sym == domain.declaration.arena_index()
+                    {
+                        let mut new_ids = arg_identities.clone();
+                        let mut id_changed = false;
+                        for id_str in &mut new_ids {
+                            for (formal_id, actual_id) in &replacements {
+                                if id_str.contains(formal_id.as_str()) {
+                                    *id_str =
+                                        id_str.replace(formal_id.as_str(), actual_id.as_str());
+                                    id_changed = true;
+                                }
+                            }
+                        }
+                        if id_changed {
+                            let new_pos = if let Some(existing) = context
+                                .generic_access_domains
+                                .iter()
+                                .position(|(s, _, _, ids)| *s == sym && ids == &new_ids)
+                            {
+                                existing
+                            } else {
+                                let next = context.generic_access_domains.len();
+                                context.generic_access_domains.push((
+                                    sym,
+                                    canonical_args,
+                                    labels,
+                                    new_ids,
+                                ));
+                                next
+                            };
+                            mapped = crate::body::DomainInstance {
+                                declaration: domain.declaration,
+                                identity: semantic_vocabulary::SemanticDomainId(new_pos as u32 + 1),
+                            };
+                            let carrier = match *value_type {
+                                ValueType::Record(rec, _, _) => Some(ValueType::record(rec)),
+                                ValueType::Scalar(s, _) => Some(ValueType::plain(s)),
+                                ValueType::Rigid(_) => None,
+                            };
+                            if !context.issued_domains.iter().any(|(d, _)| *d == mapped) {
+                                context.issued_domains.push((mapped, carrier));
+                            }
+                            domain_changed = true;
+                        }
+                    }
+                    new_domains = new_domains.with(mapped).unwrap_or(new_domains);
+                }
+                if domain_changed {
+                    let new_qual = crate::body::Qualification {
+                        policy: qual.policy,
+                        domains: new_domains,
+                    };
+                    *value_type = match *value_type {
+                        ValueType::Record(rec, _, regions) => {
+                            ValueType::Record(rec, new_qual, regions)
+                        }
+                        ValueType::Scalar(s, _) => ValueType::Scalar(s, new_qual),
+                        other => other,
+                    };
+                }
+            };
+        match &mut cloned.shape {
+            StorageShape::Record(fields) => {
+                for field in fields {
+                    substitute_qualification(self.context, &mut field.value_type);
+                }
+            }
+            StorageShape::Sum(cases) => {
+                for case in cases {
+                    for field in &mut case.fields {
+                        substitute_qualification(self.context, &mut field.value_type);
+                    }
+                }
+            }
+            _ => {}
+        }
         let new_id = self.context.records.push(cloned);
         if let Some(meta) = self.context.record_metadata.get(record_id).cloned() {
             self.context.record_metadata.push(meta);

@@ -1477,6 +1477,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             }
             ExpressionNode::Unary(unary) => {
                 let operand = self.lower_expression(unary.operand)?;
+                let operand_result = operand.result;
                 let kind = match unary.operator {
                     UnaryOperator::LogicalNot => ExpressionKind::Not(Box::new(operand)),
                     UnaryOperator::BitwiseNot => ExpressionKind::BitwiseNot(Box::new(operand)),
@@ -1489,10 +1490,27 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         ExpressionKind::Referent(Box::new(operand))
                     }
                 };
+                let result = if unary.operator == UnaryOperator::Dereference {
+                    match (result_type, operand_result) {
+                        (Some(ValueType::Record(rec, qual, regions)), Some(op_ty))
+                            if qual.is_none() && !op_ty.qualification().is_none() =>
+                        {
+                            Some(ValueType::Record(rec, op_ty.qualification(), regions))
+                        }
+                        (Some(ValueType::Scalar(scalar, qual)), Some(op_ty))
+                            if qual.is_none() && !op_ty.qualification().is_none() =>
+                        {
+                            Some(ValueType::Scalar(scalar, op_ty.qualification()))
+                        }
+                        (rt, _) => rt,
+                    }
+                } else {
+                    result_type
+                };
                 Ok(Expression {
                     call_context: None,
                     kind,
-                    result: result_type,
+                    result,
                     source,
                 })
             }

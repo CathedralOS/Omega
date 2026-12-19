@@ -281,8 +281,353 @@ impl<'input> SideTableTyper<'input> {
                 let _ = self.typed.bind_item_type(slot, expanded_type);
             }
         }
+        self.check_type_alias_const_arguments(alias, alias_symbol);
         self.active_generic_params.truncate(saved_generics);
         self.active_lifetimes.truncate(saved_lifetimes);
+    }
+
+    fn check_type_alias_const_arguments(
+        &mut self,
+        alias: &'input TypeAliasDefinition,
+        alias_symbol: SymbolId,
+    ) {
+        let expansion = if alias.authored_expansion.is_valid() {
+            alias.authored_expansion
+        } else {
+            alias.expansion
+        };
+        if !expansion.is_valid() {
+            return;
+        }
+        let mut const_expressions = Vec::new();
+        self.collect_type_ref_const_expressions(expansion, &mut const_expressions);
+        for expr_handle in const_expressions {
+            self.check_const_expression_in_type_alias(alias, alias_symbol, expr_handle);
+        }
+    }
+
+    fn collect_type_ref_const_expressions(
+        &self,
+        handle: TypeReferenceHandle,
+        out: &mut Vec<ExpressionHandle>,
+    ) {
+        if !handle.is_valid() {
+            return;
+        }
+        match self.ast.type_references.type_reference(handle) {
+            TypeReferenceNode::ConstExpression(expr) => out.push(*expr),
+            TypeReferenceNode::Generic { arguments, .. } => {
+                for &arg in self.ast.type_references.type_reference_handles(*arguments) {
+                    self.collect_type_ref_const_expressions(arg, out);
+                }
+            }
+            TypeReferenceNode::Reference { referee, .. } => {
+                self.collect_type_ref_const_expressions(*referee, out);
+            }
+            TypeReferenceNode::Constrained { base_type, .. } => {
+                self.collect_type_ref_const_expressions(*base_type, out);
+            }
+            TypeReferenceNode::Slice { element_type }
+            | TypeReferenceNode::FixedArray { element_type, .. } => {
+                self.collect_type_ref_const_expressions(*element_type, out);
+            }
+            TypeReferenceNode::StaticSelection(_)
+            | TypeReferenceNode::ConstructorCarrier(_)
+            | TypeReferenceNode::Callable { .. }
+            | TypeReferenceNode::Named(_)
+            | TypeReferenceNode::SomeOpening(_)
+            | TypeReferenceNode::Unit => {}
+        }
+    }
+
+    fn find_machine_for_symbol(
+        &self,
+        symbol: SymbolId,
+    ) -> Option<&'input syntax_trees::item::Machine> {
+        let item_handle = self
+            .ast
+            .roots
+            .items
+            .iter()
+            .copied()
+            .find(|&item| self.resolved.item_symbol(self.dense_index, item) == Some(symbol))?;
+        match self.ast.items.item(item_handle) {
+            Item::Machine(machine) => Some(machine),
+            Item::Capability(_)
+            | Item::Conformance(_)
+            | Item::Const(_)
+            | Item::Data(_)
+            | Item::Domain(_)
+            | Item::Measure(_)
+            | Item::Package(_)
+            | Item::Proposition(_)
+            | Item::Use(_)
+            | Item::Trait(_)
+            | Item::TypeAlias(_) => None,
+        }
+    }
+
+    fn machine_has_requires_contract(&self, machine: &syntax_trees::item::Machine) -> bool {
+        let states = self.ast.items.state_handles(machine.states);
+        let state_contracts = states.first().map_or(&[][..], |&state| {
+            self.ast
+                .items
+                .capability_contracts(self.ast.items.state(state).contracts)
+        });
+        self.ast
+            .items
+            .capability_contracts(machine.contracts)
+            .iter()
+            .chain(state_contracts)
+            .any(|contract| contract.kind == syntax_trees::item::CapabilityContractKind::Requires)
+    }
+
+    fn expression_references_active_generic_param(
+        &self,
+        handle: ExpressionHandle,
+        alias_symbol: SymbolId,
+    ) -> bool {
+        if !handle.is_valid() {
+            return false;
+        }
+        match self.ast.expressions.expression(handle) {
+            ExpressionNode::Name { .. } => self
+                .resolved
+                .expression_symbol(self.dense_index, handle)
+                .is_some_and(|sym| {
+                    self.generic_params.iter().any(|entry| {
+                        entry.owner_symbol == alias_symbol.raw() && entry.param_symbol == Some(sym)
+                    })
+                }),
+            ExpressionNode::Call(call) => {
+                self.ast
+                    .expressions
+                    .expression_handles(call.arguments)
+                    .iter()
+                    .any(|&arg| self.expression_references_active_generic_param(arg, alias_symbol))
+                    || call.machine_arguments.iter().any(|arg| {
+                        self.type_ref_references_active_generic_param(
+                            arg.type_reference,
+                            alias_symbol,
+                        ) || arg.path.last().is_some_and(|ident| {
+                            let name = ident.as_str(self.ast);
+                            self.active_generic_params.iter().any(|param| {
+                                param.owner_symbol == alias_symbol.raw() && param.param_name == name
+                            })
+                        })
+                    })
+            }
+            ExpressionNode::Binary(binary) => {
+                self.expression_references_active_generic_param(binary.left, alias_symbol)
+                    || self.expression_references_active_generic_param(binary.right, alias_symbol)
+            }
+            ExpressionNode::Unary(unary) => {
+                self.expression_references_active_generic_param(unary.operand, alias_symbol)
+            }
+            ExpressionNode::Match(_)
+            | ExpressionNode::Block(_)
+            | ExpressionNode::SavedSubject(_)
+            | ExpressionNode::ArrayLiteral(_)
+            | ExpressionNode::Atomic(_)
+            | ExpressionNode::Boolean(_)
+            | ExpressionNode::Cast(_)
+            | ExpressionNode::Float(_)
+            | ExpressionNode::UndeterminedNaN(_)
+            | ExpressionNode::Indexed(_)
+            | ExpressionNode::Integer(_)
+            | ExpressionNode::Membership(_)
+            | ExpressionNode::Member(_)
+            | ExpressionNode::Borrow(_)
+            | ExpressionNode::Range(_)
+            | ExpressionNode::RequirementBinding(_)
+            | ExpressionNode::StructLiteral(_)
+            | ExpressionNode::String(_)
+            | ExpressionNode::TypeExpression(_)
+            | ExpressionNode::ZeroValue(_) => false,
+        }
+    }
+
+    fn type_ref_references_active_generic_param(
+        &self,
+        handle: TypeReferenceHandle,
+        alias_symbol: SymbolId,
+    ) -> bool {
+        if !handle.is_valid() {
+            return false;
+        }
+        match self.ast.type_references.type_reference(handle) {
+            TypeReferenceNode::Named(_) => self
+                .resolved
+                .type_symbol(self.dense_index, handle)
+                .is_some_and(|sym| {
+                    self.generic_params.iter().any(|entry| {
+                        entry.owner_symbol == alias_symbol.raw() && entry.param_symbol == Some(sym)
+                    })
+                }),
+            TypeReferenceNode::ConstExpression(expr) => {
+                self.expression_references_active_generic_param(*expr, alias_symbol)
+            }
+            TypeReferenceNode::Generic { arguments, .. } => self
+                .ast
+                .type_references
+                .type_reference_handles(*arguments)
+                .iter()
+                .any(|&arg| self.type_ref_references_active_generic_param(arg, alias_symbol)),
+            TypeReferenceNode::Reference { .. }
+            | TypeReferenceNode::Constrained { .. }
+            | TypeReferenceNode::FixedArray { .. }
+            | TypeReferenceNode::Slice { .. }
+            | TypeReferenceNode::StaticSelection(_)
+            | TypeReferenceNode::ConstructorCarrier(_)
+            | TypeReferenceNode::Callable { .. }
+            | TypeReferenceNode::SomeOpening(_)
+            | TypeReferenceNode::Unit => false,
+        }
+    }
+
+    fn check_const_expression_in_type_alias(
+        &mut self,
+        alias: &'input TypeAliasDefinition,
+        alias_symbol: SymbolId,
+        handle: ExpressionHandle,
+    ) {
+        if !handle.is_valid() {
+            return;
+        }
+        let expr_span = self.ast.expressions.source_span(handle);
+        match self.ast.expressions.expression(handle) {
+            ExpressionNode::Name { .. } => {
+                if alias.is_public
+                    && let Some(sym) = self.resolved.expression_symbol(self.dense_index, handle)
+                    && let Some(machine) = self.find_machine_for_symbol(sym)
+                    && !machine.is_public
+                {
+                    let machine_name = machine.name.as_str(self.ast);
+                    self.record_diagnostic(
+                        TypeRefusalKind::ContractMismatch,
+                        expr_span,
+                        None,
+                        None,
+                        format!(
+                            "a public interface cannot select a private machine `{machine_name}`"
+                        ),
+                    );
+                }
+            }
+            ExpressionNode::Call(call) => {
+                let callee_sym = self
+                    .resolved
+                    .expression_symbol(self.dense_index, handle)
+                    .or_else(|| {
+                        call.callee.is_valid().then(|| {
+                            self.resolved
+                                .expression_symbol(self.dense_index, call.callee)
+                        })?
+                    });
+                if let Some(sym) = callee_sym
+                    && let Some(machine) = self.find_machine_for_symbol(sym)
+                {
+                    if alias.is_public && !machine.is_public {
+                        let machine_name = machine.name.as_str(self.ast);
+                        self.record_diagnostic(
+                            TypeRefusalKind::ContractMismatch,
+                            expr_span,
+                            None,
+                            None,
+                            format!(
+                                "a public interface cannot select a private machine `{machine_name}`"
+                            ),
+                        );
+                    }
+                    if self.machine_has_requires_contract(machine)
+                        && self.expression_references_active_generic_param(handle, alias_symbol)
+                    {
+                        let machine_name = machine.name.as_str(self.ast);
+                        self.record_diagnostic(
+                            TypeRefusalKind::ContractMismatch,
+                            expr_span,
+                            None,
+                            None,
+                            format!(
+                                "called machine `{machine_name}` in a type alias has an unproved precondition"
+                            ),
+                        );
+                    }
+                }
+                let static_args = call.machine_arguments.clone();
+                for arg in &static_args {
+                    if alias.is_public {
+                        let arg_sym = self
+                            .resolved
+                            .static_argument_symbol(self.dense_index, arg)
+                            .or_else(|| {
+                                arg.type_reference.is_valid().then(|| {
+                                    self.resolved
+                                        .type_symbol(self.dense_index, arg.type_reference)
+                                })?
+                            });
+                        if let Some(sym) = arg_sym
+                            && let Some(machine) = self.find_machine_for_symbol(sym)
+                            && !machine.is_public
+                        {
+                            let machine_name = machine.name.as_str(self.ast);
+                            self.record_diagnostic(
+                                TypeRefusalKind::ContractMismatch,
+                                expr_span,
+                                None,
+                                None,
+                                format!(
+                                    "a public interface cannot select a private machine `{machine_name}`"
+                                ),
+                            );
+                        }
+                    }
+                    if arg.type_reference.is_valid()
+                        && let TypeReferenceNode::ConstExpression(inner_expr) =
+                            *self.ast.type_references.type_reference(arg.type_reference)
+                    {
+                        self.check_const_expression_in_type_alias(alias, alias_symbol, inner_expr);
+                    }
+                }
+                let call_args: Vec<_> = self
+                    .ast
+                    .expressions
+                    .expression_handles(call.arguments)
+                    .to_vec();
+                for arg in call_args {
+                    self.check_const_expression_in_type_alias(alias, alias_symbol, arg);
+                }
+            }
+            ExpressionNode::Binary(binary) => {
+                let (left, right) = (binary.left, binary.right);
+                self.check_const_expression_in_type_alias(alias, alias_symbol, left);
+                self.check_const_expression_in_type_alias(alias, alias_symbol, right);
+            }
+            ExpressionNode::Unary(unary) => {
+                let operand = unary.operand;
+                self.check_const_expression_in_type_alias(alias, alias_symbol, operand);
+            }
+            ExpressionNode::Match(_)
+            | ExpressionNode::Block(_)
+            | ExpressionNode::SavedSubject(_)
+            | ExpressionNode::ArrayLiteral(_)
+            | ExpressionNode::Atomic(_)
+            | ExpressionNode::Boolean(_)
+            | ExpressionNode::Cast(_)
+            | ExpressionNode::Float(_)
+            | ExpressionNode::UndeterminedNaN(_)
+            | ExpressionNode::Indexed(_)
+            | ExpressionNode::Integer(_)
+            | ExpressionNode::Membership(_)
+            | ExpressionNode::Member(_)
+            | ExpressionNode::Borrow(_)
+            | ExpressionNode::Range(_)
+            | ExpressionNode::RequirementBinding(_)
+            | ExpressionNode::StructLiteral(_)
+            | ExpressionNode::String(_)
+            | ExpressionNode::TypeExpression(_)
+            | ExpressionNode::ZeroValue(_) => {}
+        }
     }
 
     pub(super) fn type_multiplicity(

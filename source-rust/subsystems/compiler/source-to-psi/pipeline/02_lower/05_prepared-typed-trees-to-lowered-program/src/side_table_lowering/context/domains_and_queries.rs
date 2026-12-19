@@ -1017,10 +1017,45 @@ impl<'a> SideTableContext<'a> {
                 }
             }
         }
+        let identity = if qualification.is_none() {
+            use application_identity::type_identity::encoding::{atom, compound};
+            use application_identity::type_identity::vocabulary::{Label, TypeForm};
+            let canonical_name: Option<String> = match scalar_type {
+                ScalarType::Boolean => Some("bool".to_owned()),
+                ScalarType::IeeeFloat(semantic_vocabulary::IeeeFloatFormat::Binary32) => {
+                    Some("f32".to_owned())
+                }
+                ScalarType::IeeeFloat(semantic_vocabulary::IeeeFloatFormat::Binary64) => {
+                    Some("f64".to_owned())
+                }
+                ScalarType::Integer(integer)
+                    if integer.carrier() == semantic_vocabulary::IntegerCarrier::Fixed =>
+                {
+                    integer.bits().map(|bits| match integer.sign() {
+                        IntegerSign::Signed => format!("i{bits}"),
+                        IntegerSign::Unsigned => format!("u{bits}"),
+                    })
+                }
+                ScalarType::Integer(integer) if integer.is_unbounded() => Some(
+                    match integer.sign() {
+                        IntegerSign::Signed => "i",
+                        IntegerSign::Unsigned => "u",
+                    }
+                    .to_owned(),
+                ),
+                _ => None,
+            };
+            match canonical_name {
+                Some(name) => compound(TypeForm::Named, [atom(Label::Name, &name)]),
+                None => self.scalar_identity(scalar_type, qualification),
+            }
+        } else {
+            self.scalar_identity(scalar_type, qualification)
+        };
         let record_id = self.records.push(RecordType {
             multiplicity: StructuralMultiplicity::Unrestricted,
             cleanup: None,
-            identity: self.scalar_identity(scalar_type, qualification),
+            identity,
             shape: StorageShape::PrimitiveScalar {
                 scalar_type,
                 qualification,
