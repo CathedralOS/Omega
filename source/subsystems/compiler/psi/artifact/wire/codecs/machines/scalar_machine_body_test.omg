@@ -9681,3 +9681,191 @@ public machine test_concurrent_open_element_views_and_aliasing()
     require_true(|homes|::finish_reference(@mutable locals, 3u64, false));
     require_true(!|homes|::has_open_views(@locals));
 }
+
+public machine test_record_view_whole_element_copy()
+    satisfies ScalarMachineBodyTests::run
+    crashes? Trap
+{
+    // Place 1: @[Mix] view where Mix { a: u8 (0, 1B), b: u32 (4, 4B), c: u8 (8, 1B) }, stride=12, element_storage=10.
+    // Place 2: copyable local Mix { a: u8, b: u32, c: u8 }, storage=10, producer=20.
+    let u8_wire: |places|::ScalarTypeWire = |body|::scalar_type_to_wire(|body|::unsigned_type(8));
+    let u32_wire: |places|::ScalarTypeWire = |body|::scalar_type_to_wire(|body|::unsigned_type(32));
+    mutable locals: |homes|::Locals;
+    locals.count = 2;
+    locals.established = 1;
+    locals.readable_parameters = |sets|::single(1);
+    locals.slots[0] = |homes|::Place {
+        live: true,
+        byte_view: true,
+        view_mutable: false,
+        storage: 11u64,
+        element_storage: 10u64,
+        count: 2u64,
+        view_field_first: 0u64,
+        view_field_count: 3u64,
+        view_stride: 12u64,
+        multiplicity: |tags|::MULTIPLICITY_AFFINE,
+        ..
+    };
+    locals.view_fields[0] = |homes|::ViewField {
+        identity: 10u64,
+        byte_offset: 0u64,
+        byte_size: 1u64,
+        scalar: u8_wire
+    };
+    locals.view_fields[1] = |homes|::ViewField {
+        identity: 11u64,
+        byte_offset: 4u64,
+        byte_size: 4u64,
+        scalar: u32_wire
+    };
+    locals.view_fields[2] = |homes|::ViewField {
+        identity: 12u64,
+        byte_offset: 8u64,
+        byte_size: 1u64,
+        scalar: u8_wire
+    };
+    locals.view_field_count = 3u64;
+    locals.slots[1] = |homes|::Place {
+        live: false,
+        storage: 10u64,
+        first: 0u64,
+        count: 3u64,
+        producer: 20u64,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        ..
+    };
+
+    mutable layout: |body|::FieldLayout;
+    layout.first[1] = 0u8;
+    layout.fields[0] = |body|::unsigned_type(8);
+    layout.fields[1] = |body|::unsigned_type(32);
+    layout.fields[2] = |body|::unsigned_type(8);
+    layout.field_count = 3;
+
+    // Wire: source=1(8B), path_len=1(4B), SEG_RUNTIME_INDEX(2)(1B), index_val=5(8B), obligation=9(8B) = 29B.
+    mutable wire: [u8; 29];
+    wire[0] = 1u8;
+    wire[8] = 1u8;
+    wire[12] = |places|::SEG_RUNTIME_INDEX;
+    wire[13] = 5u8;
+    wire[21] = 9u8;
+
+    let produced: |results|::DecodeOperationResult = |results|::DecodeOperationResult {
+        code: |results|::OK,
+        prefix: |results|::OperationResultPrefix {
+            slot_id: 2u64,
+            structural_type: 10u64,
+            multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED
+        },
+        ..
+    };
+    mutable records: |inputs|::Table;
+    mutable scalar_args: [u64; 1];
+    let site: |body|::CallSite = |body|::CallSite { .. };
+
+    // Negative twin 1: zero obligation ID fails closed.
+    wire[21] = 0u8;
+    mutable pos: |cursor|::Cursor;
+    mutable op: |body|::ScalarOperation = |body|::ScalarOperation { id: 20u64, kind: |structural|::OP_STRUCTURAL_LEAF_COPY, .. };
+    require_true(!|body|::read_operands(
+        @wire[..],
+        @mutable pos,
+        @mutable op,
+        site,
+        @mutable records,
+        @mutable scalar_args[..],
+        @mutable locals,
+        @produced,
+        @mutable layout,
+        false
+    ));
+    wire[21] = 9u8;
+
+    // Negative twin 2: mismatched field scalar type (u16 vs u32) fails closed.
+    locals.slots[1].live = false;
+    layout.fields[1] = |body|::unsigned_type(16);
+    pos.offset = 0;
+    op = |body|::ScalarOperation { id: 20u64, kind: |structural|::OP_STRUCTURAL_LEAF_COPY, .. };
+    require_true(!|body|::read_operands(
+        @wire[..],
+        @mutable pos,
+        @mutable op,
+        site,
+        @mutable records,
+        @mutable scalar_args[..],
+        @mutable locals,
+        @produced,
+        @mutable layout,
+        false
+    ));
+    layout.fields[1] = |body|::unsigned_type(32);
+
+    // Negative twin 3: element storage mismatch fails closed.
+    locals.slots[1].live = false;
+    locals.slots[0].element_storage = 99u64;
+    pos.offset = 0;
+    op = |body|::ScalarOperation { id: 20u64, kind: |structural|::OP_STRUCTURAL_LEAF_COPY, .. };
+    require_true(!|body|::read_operands(
+        @wire[..],
+        @mutable pos,
+        @mutable op,
+        site,
+        @mutable records,
+        @mutable scalar_args[..],
+        @mutable locals,
+        @produced,
+        @mutable layout,
+        false
+    ));
+    locals.slots[0].element_storage = 10u64;
+
+    // Negative twin 4: affine destination record fails closed.
+    locals.slots[1].live = false;
+    locals.slots[1].multiplicity = |tags|::MULTIPLICITY_AFFINE;
+    let affine_prod: |results|::DecodeOperationResult = |results|::DecodeOperationResult {
+        code: |results|::OK,
+        prefix: |results|::OperationResultPrefix {
+            slot_id: 2u64,
+            structural_type: 10u64,
+            multiplicity: |tags|::MULTIPLICITY_AFFINE
+        },
+        ..
+    };
+    pos.offset = 0;
+    op = |body|::ScalarOperation { id: 20u64, kind: |structural|::OP_STRUCTURAL_LEAF_COPY, .. };
+    require_true(!|body|::read_operands(
+        @wire[..],
+        @mutable pos,
+        @mutable op,
+        site,
+        @mutable records,
+        @mutable scalar_args[..],
+        @mutable locals,
+        @affine_prod,
+        @mutable layout,
+        false
+    ));
+    locals.slots[1].multiplicity = |tags|::MULTIPLICITY_UNRESTRICTED;
+
+    // Positive: whole-record copy from @[Mix] view decodes stride=12, count=3, runtime_index=(5, obl=9, extent=0).
+    locals.slots[1].live = false;
+    locals.roots = |sets|::PlaceSet { .. };
+    pos.offset = 0;
+    op = |body|::ScalarOperation { id: 20u64, kind: |structural|::OP_STRUCTURAL_LEAF_COPY, .. };
+    require_true(|body|::read_operands(
+        @wire[..],
+        @mutable pos,
+        @mutable op,
+        site,
+        @mutable records,
+        @mutable scalar_args[..],
+        @mutable locals,
+        @produced,
+        @mutable layout,
+        false
+    ));
+    require_true(pos.offset == wire.length && op.left == 2u64 && op.right == 1u64);
+    require_true(op.constant == 12u64 && op.constant_high == 3u64);
+    require_true(op.runtime_index.value == 5u64 && op.runtime_index.obligation == 9u64 && op.runtime_index.extent == 0u64);
+}
