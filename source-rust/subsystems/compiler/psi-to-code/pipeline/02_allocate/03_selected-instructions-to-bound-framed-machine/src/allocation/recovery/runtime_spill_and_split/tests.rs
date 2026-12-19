@@ -10386,3 +10386,130 @@ fn read_only_packed_load_refuses_non_write_place_writes_and_single_use_work_sett
         );
     }
 }
+
+#[test]
+fn runtime_split_before_fixed_use_rebinds_duplicate_same_view_and_refuses_usedef_conflict() {
+    use crate::allocation::{RuntimeSplitError, ValidatedRuntimeSplit};
+    use semantic_vocabulary::{IntegerValue, ValueId};
+
+    let env = baseline_target_register_environment(NativeTarget::linux_x64()).unwrap();
+    let keys = env.selected_keys();
+    let gpr_class = env.constraint(keys.materialize_i64).unwrap().operands[0].class;
+    let rax_view = env.physical().model().view_named("rax").unwrap().id;
+    let add_key = keys
+        .for_semantic(selected_instructions::MachineSemanticKind::WrappingAddI64)
+        .unwrap();
+
+    // 1. Positive: two untied uses of `v0` pinned to the same `fixed_view` (`rax`)
+    //    on one instruction must both rebind to the single fresh split register.
+    {
+        let mut body = Body {
+            environment: &env,
+            instructions: Vec::new(),
+        };
+        let def0 = body.push(
+            SelectedInstructionKind::MaterializeI64 {
+                value: IntegerValue::Unsigned(5),
+            },
+            keys.materialize_i64,
+            &[0],
+        );
+        let use_id = body.push(SelectedInstructionKind::WrappingAddI64, add_key, &[0, 0, 1]);
+        let use_inst = body
+            .instructions
+            .iter_mut()
+            .find(|inst| inst.id == use_id)
+            .unwrap();
+        use_inst.operands[0].fixed_view = Some(rax_view);
+        use_inst.operands[1].fixed_view = Some(rax_view);
+        use_inst.operands[2].tied_to = None;
+
+        let regs = vec![
+            VirtualRegister {
+                id: VirtualRegisterId(0),
+                scalar_type: unsigned(64),
+                class: gpr_class,
+                origin: VirtualRegisterOrigin::InstructionResult {
+                    instruction: def0,
+                    source_value: ValueId::new(1).unwrap(),
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            scratch(1, gpr_class, unsigned(64)),
+        ];
+        let selected = program(&env, Vec::new(), regs, body, Vec::new());
+        let split = ValidatedRuntimeSplit::before_fixed_use(
+            &selected,
+            0,
+            VirtualRegisterId(0),
+            &env,
+            budget(),
+        )
+        .expect("splitting duplicate untied same-fixed-view uses must succeed");
+        let rewritten = split.selected_plan().functions[0].blocks[0]
+            .instructions
+            .iter()
+            .find(|inst| inst.id == use_id)
+            .unwrap();
+        assert_eq!(
+            rewritten.operands[0].virtual_register, rewritten.operands[1].virtual_register,
+            "both uses sharing fixed_view must be rebound to the same split register"
+        );
+        assert_ne!(rewritten.operands[0].virtual_register, VirtualRegisterId(0));
+    }
+
+    // 2. Negative: a `Use` and a `UseDef` of `v0` sharing the same `fixed_view`
+    //    on one instruction must be refused rather than splitting only the `Use`.
+    {
+        let mut body = Body {
+            environment: &env,
+            instructions: Vec::new(),
+        };
+        let def0 = body.push(
+            SelectedInstructionKind::MaterializeI64 {
+                value: IntegerValue::Unsigned(5),
+            },
+            keys.materialize_i64,
+            &[0],
+        );
+        let use_id = body.push(SelectedInstructionKind::WrappingAddI64, add_key, &[0, 0, 1]);
+        let use_inst = body
+            .instructions
+            .iter_mut()
+            .find(|inst| inst.id == use_id)
+            .unwrap();
+        use_inst.operands[0].fixed_view = Some(rax_view);
+        use_inst.operands[1].fixed_view = Some(rax_view);
+        use_inst.operands[1].access = RegisterOperandAccess::UseDef;
+        use_inst.operands[2].tied_to = None;
+
+        let regs = vec![
+            VirtualRegister {
+                id: VirtualRegisterId(0),
+                scalar_type: unsigned(64),
+                class: gpr_class,
+                origin: VirtualRegisterOrigin::InstructionResult {
+                    instruction: def0,
+                    source_value: ValueId::new(1).unwrap(),
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            scratch(1, gpr_class, unsigned(64)),
+        ];
+        let selected = program(&env, Vec::new(), regs, body, Vec::new());
+        assert_eq!(
+            ValidatedRuntimeSplit::before_fixed_use(
+                &selected,
+                0,
+                VirtualRegisterId(0),
+                &env,
+                budget(),
+            )
+            .err(),
+            Some(RuntimeSplitError::UnsupportedUse),
+            "before_fixed_use must refuse splitting when a non-rebindable operand shares the same fixed_view"
+        );
+    }
+}

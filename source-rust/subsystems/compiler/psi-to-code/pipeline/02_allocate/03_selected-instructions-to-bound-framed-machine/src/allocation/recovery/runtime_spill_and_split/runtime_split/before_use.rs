@@ -5,7 +5,6 @@ use super::{RuntimeSplitError, RuntimeSplitReceipt, ValidatedRuntimeSplit, admis
 use crate::allocation::ValidatedSelectedAnalysis;
 use optimization_core::OptimizationWorkBudget;
 use register_environment::ValidatedTargetRegisterEnvironment;
-use register_model::RegisterOperandAccess;
 use selected_instructions::{
     SelectedBlockOrigin, VirtualRegister, VirtualRegisterId, VirtualRegisterOrigin,
 };
@@ -60,7 +59,7 @@ impl ValidatedRuntimeSplit {
         {
             return Err(RuntimeSplitError::UnsupportedValue);
         }
-        let (block_index, instruction_index, operand_index) = function
+        let (block_index, instruction_index, matching_operands) = function
             .blocks
             .iter()
             .enumerate()
@@ -73,31 +72,44 @@ impl ValidatedRuntimeSplit {
             .find_map(|(block_index, block)| {
                 block.instructions.iter().enumerate().find_map(
                     |(instruction_index, instruction)| {
-                        instruction
-                            .operands
-                            .iter()
-                            .position(|operand| {
-                                operand.virtual_register == register
-                                    && operand.fixed_view.is_some()
-                                    && admission::rebindable_use(operand, victim)
-                            })
-                            .map(|operand| (block_index, instruction_index, operand))
+                        instruction.operands.iter().find_map(|chosen| {
+                            if chosen.virtual_register != register
+                                || chosen.fixed_view.is_none()
+                                || !admission::rebindable_use(chosen, victim)
+                            {
+                                return None;
+                            }
+                            let mut indices = Vec::new();
+                            for (idx, operand) in instruction.operands.iter().enumerate() {
+                                if operand.virtual_register != register
+                                    || operand.fixed_view != chosen.fixed_view
+                                {
+                                    continue;
+                                }
+                                // Reject if any operand sharing `(register, fixed_view)` is
+                                // non-rebindable or has another operand tied to it, since
+                                // splitting only a subset would leave `fresh` and `register`
+                                // colliding on that physical view or sever the tie.
+                                if !admission::rebindable_use(operand, victim)
+                                    || instruction
+                                        .operands
+                                        .iter()
+                                        .any(|other| other.tied_to == Some(operand.operand))
+                                {
+                                    return None;
+                                }
+                                indices.push(idx);
+                            }
+                            (!indices.is_empty()).then_some((
+                                block_index,
+                                instruction_index,
+                                indices,
+                            ))
+                        })
                     },
                 )
             })
             .ok_or(RuntimeSplitError::UnsupportedUse)?;
-        let consumer = &function.blocks[block_index].instructions[instruction_index];
-        let chosen = &consumer.operands[operand_index];
-        // Reject if another operand on the consumer is tied to `chosen`:
-        // rebinding only the Use operand would silently sever the tie.
-        if chosen.access != RegisterOperandAccess::Use
-            || consumer
-                .operands
-                .iter()
-                .any(|operand| operand.tied_to == Some(chosen.operand))
-        {
-            return Err(RuntimeSplitError::UnsupportedUse);
-        }
         let (kind, row) = admission::copy_row(environment, victim)?;
         admission::charge(plan, function, 1, budget)?;
         let instruction =
@@ -119,8 +131,10 @@ impl ValidatedRuntimeSplit {
         let mut transformed = plan.clone();
         let body = &mut transformed.functions[function_index];
         let block_id = body.blocks[block_index].id;
-        body.blocks[block_index].instructions[instruction_index].operands[operand_index]
-            .virtual_register = fresh;
+        for operand_index in matching_operands {
+            body.blocks[block_index].instructions[instruction_index].operands[operand_index]
+                .virtual_register = fresh;
+        }
         body.blocks[block_index]
             .instructions
             .insert(instruction_index, copy);

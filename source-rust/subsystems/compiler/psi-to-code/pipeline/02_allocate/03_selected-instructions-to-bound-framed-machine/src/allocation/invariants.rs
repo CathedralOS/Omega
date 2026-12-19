@@ -305,12 +305,91 @@ fn verify_function_register_homes_with_scratch(
     Ok(())
 }
 
+fn collect_slot_address_registers(
+    function: &SelectedFunction,
+    target_frame: FrameStorageSlotId,
+) -> Vec<VirtualRegisterId> {
+    let mut address_registers = Vec::new();
+    for block in function.blocks.iter() {
+        for inst in &block.instructions {
+            if let selected_instructions::SelectedInstructionKind::FrameAddress { slot, .. } =
+                inst.kind
+                && slot == target_frame
+            {
+                for operand in &inst.operands {
+                    if operand.access != register_model::RegisterOperandAccess::Use
+                        && !address_registers.contains(&operand.virtual_register)
+                    {
+                        address_registers.push(operand.virtual_register);
+                    }
+                }
+            }
+        }
+    }
+    if address_registers.is_empty() {
+        return address_registers;
+    }
+    // Propagate through pure pointer copies and constant offsets until fixed point.
+    loop {
+        let mut changed = false;
+        for block in function.blocks.iter() {
+            for inst in &block.instructions {
+                if !matches!(
+                    inst.kind,
+                    selected_instructions::SelectedInstructionKind::CopyI64
+                        | selected_instructions::SelectedInstructionKind::AddressOffset { .. }
+                        | selected_instructions::SelectedInstructionKind::WrappingAddI64Immediate { .. }
+                ) {
+                    continue;
+                }
+                let uses_address = inst.operands.iter().any(|operand| {
+                    operand.access != register_model::RegisterOperandAccess::Def
+                        && address_registers.contains(&operand.virtual_register)
+                });
+                if !uses_address {
+                    continue;
+                }
+                for operand in &inst.operands {
+                    if operand.access != register_model::RegisterOperandAccess::Use
+                        && !address_registers.contains(&operand.virtual_register)
+                    {
+                        address_registers.push(operand.virtual_register);
+                        changed = true;
+                    }
+                }
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    address_registers
+}
+
+fn instruction_writes_frame_slot(
+    inst: &selected_instructions::SelectedInstruction,
+    target_frame: FrameStorageSlotId,
+    slot_address_registers: &[VirtualRegisterId],
+) -> bool {
+    if inst.kind.writes_frame_slot() == Some(target_frame) {
+        return true;
+    }
+    !slot_address_registers.is_empty()
+        && inst.kind.may_write_memory()
+        && inst.kind.writes_frame_slot().is_none()
+        && inst.operands.iter().any(|operand| {
+            operand.access != register_model::RegisterOperandAccess::Def
+                && slot_address_registers.contains(&operand.virtual_register)
+        })
+}
+
 /// Verifies in O(|B| + |I|) linear time that no unrelated store to `slot` can
 /// reach any reload in `victim_reloads` without first passing through one of the
 /// victim's own write/elided-def boundaries in `victim_boundaries`.
 ///
 /// Directly catches the `#10455` bug class where a reused spill slot is
-/// overwritten between a victim's spill store and a later reload.
+/// overwritten (directly or indirectly via `FrameAddress`) between a victim's
+/// spill store and a later reload.
 pub fn verify_spill_reload_not_clobbered(
     function: &SelectedFunction,
     slot: LocalStorageSlotId,
@@ -322,6 +401,7 @@ pub fn verify_spill_reload_not_clobbered(
     }
     let machine = function.machine;
     let target_frame = FrameStorageSlotId::Local(slot);
+    let slot_address_registers = collect_slot_address_registers(function, target_frame);
     let boundary_set = if victim_boundaries.len() > 8 {
         let mut set = StampSet::new();
         for &id in victim_boundaries {
@@ -372,7 +452,7 @@ pub fn verify_spill_reload_not_clobbered(
                     safe_in_block = true;
                     break;
                 }
-                if inst.kind.writes_frame_slot() == Some(target_frame) {
+                if instruction_writes_frame_slot(inst, target_frame, &slot_address_registers) {
                     return Err(PostAllocationInvariantError::ClobberedSpillReload {
                         machine,
                         slot,
@@ -436,7 +516,7 @@ pub fn verify_spill_reload_not_clobbered(
                     hit_boundary = true;
                     break;
                 }
-                if inst.kind.writes_frame_slot() == Some(target_frame) {
+                if instruction_writes_frame_slot(inst, target_frame, &slot_address_registers) {
                     return Err(PostAllocationInvariantError::ClobberedSpillReload {
                         machine,
                         slot,
@@ -475,7 +555,14 @@ pub fn verify_frame_layout_disjointness(
     let mut first_overlap: Option<(LocalStorageSlotId, LocalStorageSlotId)> = None;
     let mut nonempty_count = 0usize;
     for &(slot, offset, size) in slots {
-        let end = offset.saturating_add(size);
+        let Some(end) = offset.checked_add(size) else {
+            return Err(PostAllocationInvariantError::FrameLayoutSlotOutOfBounds {
+                machine,
+                slot,
+                end_byte: u64::MAX,
+                frame_size,
+            });
+        };
         if end > frame_size {
             return Err(PostAllocationInvariantError::FrameLayoutSlotOutOfBounds {
                 machine,
@@ -515,7 +602,7 @@ pub fn verify_frame_layout_disjointness(
     let mut intervals: Vec<(u64, u64, LocalStorageSlotId)> = Vec::with_capacity(nonempty_count);
     for &(slot, offset, size) in slots {
         if size > 0 {
-            intervals.push((offset, offset.saturating_add(size), slot));
+            intervals.push((offset, offset + size, slot));
         }
     }
     intervals.sort_unstable_by_key(|&(start, end, _)| (start, end));
@@ -1065,6 +1152,167 @@ mod tests {
                 end_byte: 16,
                 frame_size: 12,
             })
+        );
+        // `offset + size` overflow must fail closed even when `frame_size == u64::MAX`.
+        assert_eq!(
+            verify_frame_layout_disjointness(machine, u64::MAX, &[(s0, u64::MAX - 4, 8)]),
+            Err(PostAllocationInvariantError::FrameLayoutSlotOutOfBounds {
+                machine,
+                slot: s0,
+                end_byte: u64::MAX,
+                frame_size: u64::MAX,
+            })
+        );
+    }
+
+    #[test]
+    fn catches_indirect_frame_address_clobbered_spill_reload() {
+        let env = test_environment();
+        let x0 = env.physical().model().view_named("x0").expect("x0");
+        let spill_slot = LocalStorageSlotId::Spill {
+            register: VirtualRegisterId(0),
+        };
+        let machine = test_machine();
+        let op = |idx: u16, reg: u32, access: RegisterOperandAccess| SelectedOperand {
+            operand: idx,
+            virtual_register: VirtualRegisterId(reg),
+            access,
+            class: x0.class,
+            fixed_view: None,
+            tied_to: None,
+            early_clobber: false,
+        };
+        let mk_inst = |id: u32, kind: SelectedInstructionKind, operands: Vec<SelectedOperand>| {
+            SelectedInstruction {
+                id: SelectedInstructionId(id),
+                kind,
+                constraint: test_constraint(),
+                operands,
+                implicit_uses: Vec::new(),
+                implicit_defs: Vec::new(),
+                clobbers: Vec::new(),
+                provenance: SelectedInstructionProvenance::default(),
+            }
+        };
+        // inst 0..=1: victim stores via FrameAddress + PackedStore256
+        // inst 2..=3: another value computes FrameAddress (copied through CopyI64)
+        //             and clobbers `spill_slot` via indirect PackedStore256 (inst 4)
+        // inst 5..=6: victim reloads via FrameAddress + PackedLoad256
+        let indirect_fn = SelectedFunction {
+            contracts: Arc::new(SelectedFunctionContracts {
+                machine,
+                attachment: None,
+                provenance: target_vocabulary::TerminalPsiProvenance::default(),
+                structural: None,
+                structural_block_parameters: Vec::new(),
+                local_storage_slots: vec![SelectedLocalStorageSlot {
+                    id: spill_slot,
+                    byte_size: 32,
+                    alignment: 32,
+                }],
+                outgoing_arguments: Vec::new(),
+                calls: Vec::new(),
+                normalized_foreign_calls: Vec::new(),
+                memory_accesses: Vec::new(),
+                boundary_settlements: Vec::new(),
+                virtual_registers: Vec::new(),
+            }),
+            entry_block: SelectedBlockId(0),
+            blocks: SelectedBlocks::from(vec![SelectedBlock {
+                id: SelectedBlockId(0),
+                origin: SelectedBlockOrigin::Source(BlockId::new(1).expect("nonzero block")),
+                instructions: vec![
+                    mk_inst(
+                        0,
+                        SelectedInstructionKind::FrameAddress {
+                            slot: FrameStorageSlotId::Local(spill_slot),
+                            byte_offset: 0,
+                        },
+                        vec![op(0, 10, RegisterOperandAccess::Def)],
+                    ),
+                    mk_inst(
+                        1,
+                        SelectedInstructionKind::PackedStore256 { byte_offset: 0 },
+                        vec![
+                            op(0, 10, RegisterOperandAccess::Use),
+                            op(1, 0, RegisterOperandAccess::Use),
+                        ],
+                    ),
+                    mk_inst(
+                        2,
+                        SelectedInstructionKind::FrameAddress {
+                            slot: FrameStorageSlotId::Local(spill_slot),
+                            byte_offset: 0,
+                        },
+                        vec![op(0, 11, RegisterOperandAccess::Def)],
+                    ),
+                    mk_inst(
+                        3,
+                        SelectedInstructionKind::CopyI64,
+                        vec![
+                            op(0, 11, RegisterOperandAccess::Use),
+                            op(1, 12, RegisterOperandAccess::Def),
+                        ],
+                    ),
+                    mk_inst(
+                        4,
+                        SelectedInstructionKind::PackedStore256 { byte_offset: 0 },
+                        vec![
+                            op(0, 12, RegisterOperandAccess::Use),
+                            op(1, 1, RegisterOperandAccess::Use),
+                        ],
+                    ),
+                    mk_inst(
+                        5,
+                        SelectedInstructionKind::FrameAddress {
+                            slot: FrameStorageSlotId::Local(spill_slot),
+                            byte_offset: 0,
+                        },
+                        vec![op(0, 13, RegisterOperandAccess::Def)],
+                    ),
+                    mk_inst(
+                        6,
+                        SelectedInstructionKind::PackedLoad256 { byte_offset: 0 },
+                        vec![
+                            op(0, 13, RegisterOperandAccess::Use),
+                            op(1, 2, RegisterOperandAccess::Def),
+                        ],
+                    ),
+                ],
+                terminator: SelectedTerminator::Return {
+                    instruction: mk_inst(7, SelectedInstructionKind::ReturnUnit, Vec::new()),
+                    psi_return_edge: EdgeId::new(1).expect("nonzero edge"),
+                },
+            }]),
+        };
+
+        assert_eq!(
+            verify_spill_reload_not_clobbered(
+                &indirect_fn,
+                spill_slot,
+                &[SelectedInstructionId(0), SelectedInstructionId(1)],
+                &[(0, SelectedInstructionId(5))],
+            ),
+            Err(PostAllocationInvariantError::ClobberedSpillReload {
+                machine,
+                slot: spill_slot,
+                reload_instruction: SelectedInstructionId(5),
+                clobbering_store: SelectedInstructionId(4),
+            })
+        );
+        // Including inst 4 as the victim's own store boundary makes the reload safe.
+        assert_eq!(
+            verify_spill_reload_not_clobbered(
+                &indirect_fn,
+                spill_slot,
+                &[
+                    SelectedInstructionId(0),
+                    SelectedInstructionId(1),
+                    SelectedInstructionId(4),
+                ],
+                &[(0, SelectedInstructionId(5))],
+            ),
+            Ok(())
         );
     }
 
