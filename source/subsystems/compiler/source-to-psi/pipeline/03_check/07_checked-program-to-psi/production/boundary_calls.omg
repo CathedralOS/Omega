@@ -133,11 +133,54 @@ machine declaration_scope(
     }
 }
 
+// A `suspends?` boundary requirement may be called directly only when bound
+// to a checked internal provider in this module whose implementation does not
+// suspend or block.
+machine bound_nonwaiting_provider(
+    typed: @|types|::TypedSyntaxSideTable,
+    program: @|ir|::LoweredProgram,
+    member: u32,
+    remaining: u64
+) -> bool
+    requires remaining <= program.boundary_provider_selections.length
+    terminates by remaining
+{
+    transition {
+        remaining == 0 || member == 0 -> false,
+        _ -> {
+            let row: |ir|::BoundaryProviderSelection = program.boundary_provider_selections[remaining - 1];
+            transition row.requirement_member != member {
+                true -> bound_nonwaiting_provider(typed, program, member, remaining - 1),
+                false -> {
+                    let machine_id: u64 = row.provider_machine as u64;
+                    transition {
+                        machine_id == 0 || row.provider_machine > program.machine_count || machine_id > program.machines.length || machine_id > program.machine_requirement.length ->
+                            false,
+                        program.machine_requirement[machine_id - 1] != member -> false,
+                        _ -> {
+                            let impl_symbol: u64 = program.machines[machine_id - 1].sym_id as u64;
+                            let impl_slot: u64 = impl_symbol -| 1;
+                            transition {
+                                impl_symbol == 0 || impl_slot >= typed.waiting.length -> false,
+                                _ -> {
+                                    let wait: |types|::WaitingContract = typed.waiting[impl_slot];
+                                    wait.suspend_modality == |semantics|::MODALITY_NEVER && wait.block_modality == |semantics|::MODALITY_NEVER
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 // Only a closed, nonwaiting signature can use a plain trait declaration.
 // An invocation carrying designated operands also needs selection custody.
 machine owner_of(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
+    program: @|ir|::LoweredProgram,
     row: |types|::BoundaryApplication,
     applied: bool,
     shape: |machine_results|::Shape,
@@ -152,7 +195,10 @@ machine owner_of(
         !is_exit_primitive && resolved.symbol_kind[id - 1] != |symbols|::KIND_STATE -> 0,
         !applied && (row.member_arguments != 0 || resolved.type_parameters[id - 1].count != 0) -> 0,
         (resolved.generic_binders[id - 1].lifetimes != 0 && !independent_result(typed, shape, input)) -> 0,
-        typed.waiting[id - 1].suspend_modality != |semantics|::MODALITY_NEVER || typed.waiting[id - 1].block_modality != |semantics|::MODALITY_NEVER -> 0,
+        typed.waiting[id - 1].block_modality != |semantics|::MODALITY_NEVER -> 0,
+        typed.waiting[id - 1].suspend_modality == |semantics|::MODALITY_MUST -> 0,
+        typed.waiting[id - 1].suspend_modality != |semantics|::MODALITY_NEVER && (program.boundary_provider_selection_count > program.boundary_provider_selections.length || !bound_nonwaiting_provider(typed, program, row.symbol, program.boundary_provider_selection_count)) ->
+            0,
         _ -> {
             let owner: u32 = typed.boundary_owner[id - 1];
             let index: u64 = (owner as u64) -| 1;
@@ -322,7 +368,7 @@ public machine emit(
             let selecting: bool = !(provider in |providers|::Action::Absent);
             let recording: bool = !(locator in |native|::Action::Absent);
             let applied: bool = (provider in |providers|::Action::Option) || (locator in |native|::Action::Commit);
-            let owner: u32 = owner_of(resolved, typed, row, applied, shape, input);
+            let owner: u32 = owner_of(resolved, typed, program, row, applied, shape, input);
             let selected: bool = owner != 0 && owner == resolved.selection_protocol;
             let binding: bool = selected && catalog.collect_requests && |requests|::path_binding(resolved, typed, inst.selection, inst.arg_a);
             let grouping: bool = selected && catalog.collect_requests && |requests|::test_group(resolved, typed, program, inst.selection, inst.arg_a);

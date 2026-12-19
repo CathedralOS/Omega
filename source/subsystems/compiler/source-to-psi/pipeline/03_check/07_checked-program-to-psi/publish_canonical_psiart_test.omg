@@ -9298,3 +9298,393 @@ public machine test_return_settles_only_the_current_machines_owned_record_roots(
     input.block_exts[3].term_source_place = 5;
     require_ok(!|cleanup|::return_discards(input, inherited, 1, 4, true));
 }
+
+public machine test_suspending_application_allows_bound_nonwaiting_internal_provider_and_fails_closed()
+    satisfies PublishCanonicalPsiartTests::run
+    crashes? Trap
+{
+    mutable bufs: CanonicalPsiartTestBufs;
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
+    mutable typed: |typed_table|::TypedSyntaxSideTable;
+    mutable program: |lowered_ir|::LoweredProgram;
+    |resolved_table|::init_side_table(@mutable resolved);
+    |typed_table|::init_typed_side_table(@mutable typed);
+    |lowered_ir|::init_lowered_program(@mutable program);
+
+    let entry_sym: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_MACHINE, |resolved_table|::ROOT_SYMBOL, "entry_start");
+    let trait_sym: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_TRAIT, |resolved_table|::ROOT_SYMBOL, "Scheduler");
+    let park_req: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_STATE, trait_sym, "park");
+    let conf_sym: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_CONFORMANCE, |resolved_table|::ROOT_SYMBOL, "InlineScheduler");
+    let park_impl: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_MACHINE, conf_sym, "park");
+    let entry_slot: u64 = (entry_sym as u64) -| 1;
+    let trait_slot: u64 = (trait_sym as u64) -| 1;
+    let req_slot: u64 = (park_req as u64) -| 1;
+    let impl_slot: u64 = (park_impl as u64) -| 1;
+    let sig: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_MACHINE, 0u32, 0u32, |typed_table|::TYPE_UNIT);
+    transition entry_sym > 0 && trait_sym > 0 && park_req > 0 && conf_sym > 0 && park_impl > 0 && trait_slot < resolved.symbol_is_boundary_trait.length
+            && req_slot < typed.boundary_owner.length && req_slot < typed.sym_types.length && impl_slot < typed.sym_types.length && entry_slot < typed.waiting.length
+            && req_slot < typed.waiting.length && impl_slot < typed.waiting.length {
+        false -> require_ok(false),
+        true -> {
+            resolved.symbol_is_boundary_trait[trait_slot] = true;
+            typed.boundary_owner[req_slot] = trait_sym;
+            typed.sym_types[req_slot] = sig;
+            typed.sym_types[impl_slot] = sig;
+            typed.waiting[entry_slot] = |typed_table|::WaitingContract {
+                suspend_modality: |semantics|::MODALITY_MAY,
+                block_modality: |semantics|::MODALITY_NEVER
+            };
+            typed.waiting[req_slot] = |typed_table|::WaitingContract {
+                suspend_modality: |semantics|::MODALITY_MAY,
+                block_modality: |semantics|::MODALITY_NEVER
+            };
+            typed.waiting[impl_slot] = |typed_table|::WaitingContract {
+                suspend_modality: |semantics|::MODALITY_NEVER,
+                block_modality: |semantics|::MODALITY_NEVER
+            };
+            typed.boundary_applications[0] = |typed_table|::BoundaryApplication { symbol: park_req, signature: sig, .. };
+            typed.boundary_count = 1;
+
+            // Machine 1: entry_start() suspends? { Scheduler::park(); }
+            let b0: u32 = |lowered_ir|::append_block(@mutable program);
+            _ = |lowered_ir|::append_inst(@mutable program, b0, |lowered_ir|::OP_BOUNDARY_CALL, |typed_table|::TYPE_UNIT, 1u32, 0u32, 0u64);
+            |lowered_ir|::set_block_terminator(@mutable program, b0, |lowered_ir|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+            program.machines[0] = |lowered_ir|::LoweredMachine {
+                sym_id: entry_sym,
+                spec_id: 1u32,
+                return_type: |typed_table|::TYPE_UNIT,
+                entry_block: b0,
+                block_start: 0u32,
+                block_count: 1u32,
+                ..
+            };
+
+            // Machine 2: InlineScheduler::park() reaches none { }
+            let b1: u32 = |lowered_ir|::append_block(@mutable program);
+            |lowered_ir|::set_block_terminator(@mutable program, b1, |lowered_ir|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+            program.machines[1] = |lowered_ir|::LoweredMachine {
+                sym_id: park_impl,
+                spec_id: 2u32,
+                return_type: |typed_table|::TYPE_UNIT,
+                entry_block: b1,
+                block_start: 1u32,
+                block_count: 1u32,
+                ..
+            };
+            program.machine_requirement[1] = park_req;
+            program.machine_count = 2u32;
+
+            mutable verdict: |checked_verdict|::CheckedProgramVerdict;
+            |checked_verdict|::init_checked_verdict(@mutable verdict);
+            verdict.admitted = true;
+            verdict.checked_machine_count = 2u32;
+
+            let custody: |canonical_stage07|::CanonicalPublicationCustody = |canonical_stage07|::default_portable_publication_custody();
+
+            // Negative twin 1: unbound `suspends?` boundary call must be refused fail-closed.
+            require_ok(|canonical_stage07|::select_application_entry(@resolved, @typed, @program, "entry_start") == 0u64);
+            let unbound: |canonical_stage07|::CanonicalPsiCustodyPublishResult = |canonical_stage07|::publish_for_entry(
+                @resolved,
+                @typed,
+                @program,
+                @verdict,
+                @custody,
+                "entry_start",
+                @mutable bufs.workspace,
+                @mutable bufs.out_bytes[..]
+            );
+            require_ok(!unbound.result.ok);
+
+            // Positive: binding `Scheduler::park` to non-waiting internal provider `InlineScheduler::park` succeeds.
+            |lowered_ir|::record_boundary_provider_selection(@mutable program, park_req, 2u32);
+            require_ok(|canonical_stage07|::select_application_entry(@resolved, @typed, @program, "entry_start") == 1u64);
+            let bound: |canonical_stage07|::CanonicalPsiCustodyPublishResult = |canonical_stage07|::publish_for_entry(
+                @resolved,
+                @typed,
+                @program,
+                @verdict,
+                @custody,
+                "entry_start",
+                @mutable bufs.workspace,
+                @mutable bufs.out_bytes[..]
+            );
+            require_ok(bound.result.ok && bound.result.written > 0 && bound.result.written <= bufs.out_bytes.length);
+            require_ok(|canonical_stage07|::verify_canonical_psiart_v4_bytes(@bufs.out_bytes[..bound.result.written]) == 2u64);
+
+            // Negative twin 2: a suspending internal provider must still be refused fail-closed.
+            typed.waiting[impl_slot].suspend_modality = |semantics|::MODALITY_MAY;
+            require_ok(|canonical_stage07|::select_application_entry(@resolved, @typed, @program, "entry_start") == 0u64);
+            let susp_impl: |canonical_stage07|::CanonicalPsiCustodyPublishResult = |canonical_stage07|::publish_for_entry(
+                @resolved,
+                @typed,
+                @program,
+                @verdict,
+                @custody,
+                "entry_start",
+                @mutable bufs.workspace,
+                @mutable bufs.out_bytes[..]
+            );
+            require_ok(!susp_impl.result.ok);
+
+            // Negative twin 3: `must` suspend on the requirement must be refused even with a non-waiting provider.
+            typed.waiting[impl_slot].suspend_modality = |semantics|::MODALITY_NEVER;
+            typed.waiting[req_slot].suspend_modality = |semantics|::MODALITY_MUST;
+            let must_req: |canonical_stage07|::CanonicalPsiCustodyPublishResult = |canonical_stage07|::publish_for_entry(
+                @resolved,
+                @typed,
+                @program,
+                @verdict,
+                @custody,
+                "entry_start",
+                @mutable bufs.workspace,
+                @mutable bufs.out_bytes[..]
+            );
+            require_ok(!must_req.result.ok);
+        }
+    }
+}
+
+public machine test_guarded_crash_route_with_checked_condition_publishes_and_unknown_fails_closed()
+    satisfies PublishCanonicalPsiartTests::run
+    crashes? Trap
+{
+    mutable bufs: CanonicalPsiartTestBufs;
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
+    mutable typed: |typed_table|::TypedSyntaxSideTable;
+    mutable program: |lowered_ir|::LoweredProgram;
+    build_constant_add_program(@mutable resolved, @mutable typed, @mutable program);
+    let main_sym: u32 = program.machines[0].sym_id;
+    require_ok(|lowered_ir|::append_crash_route(
+        @mutable program,
+        |lowered_ir|::LoweredCrashRoute {
+            machine_id: 1u32,
+            cause: |lowered_ir|::CRASH_TRAP,
+            unconditional: false,
+            guaranteed: false
+        },
+        main_sym
+    ));
+    program.crash_conditions[0] = |lowered_ir|::CrashCondition::Element { collection: 0u32, index: 1u32, literal: 0u64 };
+
+    mutable verdict: |checked_verdict|::CheckedProgramVerdict;
+    |checked_verdict|::init_checked_verdict(@mutable verdict);
+    verdict.admitted = true;
+    verdict.checked_machine_count = 1u32;
+
+    // Positive: conditional `crashes? Trap` route with a checked `CrashCondition::Element` publishes cleanly.
+    let ok_res: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    require_ok(ok_res.ok && ok_res.written > 0 && ok_res.written <= bufs.out_bytes.length);
+    require_ok(bufs.workspace.input.machines[0].promises.crash_mask == |scalar_body|::CRASH_MASK_TRAP);
+    require_ok(!bufs.workspace.input.machines[0].declared_must_crash);
+    require_ok(|canonical_stage07|::verify_canonical_psiart_v4_bytes(@bufs.out_bytes[..ok_res.written]) == 1u64);
+
+    // Negative twin 1: conditional route with `CrashCondition::Unknown` must be refused with `CANONICAL_PUB_UNSUPPORTED_OP`.
+    program.crash_conditions[0] = |lowered_ir|::CrashCondition::Unknown;
+    let unknown_res: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    require_ok(!unknown_res.ok && unknown_res.error_code == |canonical_stage07|::CANONICAL_PUB_UNSUPPORTED_OP);
+
+    // Negative twin 2: conditional route with `guaranteed = true` must be refused with `CANONICAL_PUB_UNSUPPORTED_OP`.
+    program.crash_conditions[0] = |lowered_ir|::CrashCondition::Element { collection: 0u32, index: 1u32, literal: 0u64 };
+    program.crash_routes[0].guaranteed = true;
+    let must_cond_res: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    require_ok(!must_cond_res.ok && must_cond_res.error_code == |canonical_stage07|::CANONICAL_PUB_UNSUPPORTED_OP);
+}
+
+public machine test_fixed_byte_window_reference_recast_publishes_and_fails_closed()
+    satisfies PublishCanonicalPsiartTests::run
+    crashes? Trap
+{
+    mutable bufs: CanonicalPsiartTestBufs;
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
+    mutable typed: |typed_table|::TypedSyntaxSideTable;
+    mutable program: |lowered_ir|::LoweredProgram;
+    |resolved_table|::init_side_table(@mutable resolved);
+    |typed_table|::init_typed_side_table(@mutable typed);
+    |lowered_ir|::init_lowered_program(@mutable program);
+
+    let pair_sym: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_DATA, |resolved_table|::ROOT_SYMBOL, "Pair");
+    let first_sym: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_FIELD, pair_sym, "first");
+    let second_sym: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_FIELD, pair_sym, "second");
+    let main_sym: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_MACHINE, |resolved_table|::ROOT_SYMBOL, "main");
+    let pair_slot: u64 = (pair_sym as u64) -| 1;
+    let first_slot: u64 = (first_sym as u64) -| 1;
+    let second_slot: u64 = (second_sym as u64) -| 1;
+    transition pair_sym > 0 && first_sym > 0 && second_sym > 0 && main_sym > 0 && pair_slot < resolved.multiplicity.length && pair_slot < program.records.length
+            && first_slot < typed.sym_types.length && second_slot < typed.sym_types.length {
+        false -> require_ok(false),
+        true -> {
+            resolved.multiplicity[pair_slot] = |semantics|::MULTIPLICITY_UNRESTRICTED;
+            typed.sym_types[first_slot] = |typed_table|::TYPE_U8;
+            typed.sym_types[second_slot] = |typed_table|::TYPE_U8;
+
+            let pair_ty: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_DATA, pair_sym, 0u32, 0u32);
+            let pair_ref: u32 = |typed_table|::intern_type(
+                @mutable typed.pool,
+                |typed_table|::TY_KIND_REFERENCE,
+                pair_ty,
+                |typed_table|::REF_ACCESS_SHARED,
+                0u32
+            );
+            let pair_mut_ref: u32 = |typed_table|::intern_type(
+                @mutable typed.pool,
+                |typed_table|::TY_KIND_REFERENCE,
+                pair_ty,
+                |typed_table|::REF_ACCESS_MUTABLE,
+                0u32
+            );
+            let arr_ty: u32 = |typed_table|::intern_array(@mutable typed.pool, |typed_table|::TYPE_U8, |typed_table|::FixedArrayLength::Literal { value: 4 });
+            let slice_u8: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_SLICE, |typed_table|::TYPE_U8, 0u32, 0u32);
+            let ref_slice_u8: u32 = |typed_table|::intern_type(
+                @mutable typed.pool,
+                |typed_table|::TY_KIND_REFERENCE,
+                slice_u8,
+                |typed_table|::REF_ACCESS_SHARED,
+                0u32
+            );
+
+            program.fields[0] = |lowered_ir|::SourceField { symbol: first_sym, type_id: |typed_table|::TYPE_U8, .. };
+            program.fields[1] = |lowered_ir|::SourceField { symbol: second_sym, type_id: |typed_table|::TYPE_U8, .. };
+            program.field_count = 2;
+            program.records[pair_slot] = |lowered_ir|::SourceRecord::Fields { first: 0u32, count: 2u32 };
+
+            let loc_bytes: u32 = |lowered_ir|::append_local(@mutable program, 100u32, arr_ty, false, true);
+            let loc_view: u32 = |lowered_ir|::append_local(@mutable program, 101u32, pair_ref, false, false);
+
+            let b0: u32 = |lowered_ir|::append_block(@mutable program);
+            let c0: u32 = |lowered_ir|::append_inst(@mutable program, b0, |lowered_ir|::OP_CONST_UINT, |typed_table|::TYPE_U8, 0u32, 0u32, 11u64);
+            let c1: u32 = |lowered_ir|::append_inst(@mutable program, b0, |lowered_ir|::OP_CONST_UINT, |typed_table|::TYPE_U8, 0u32, 0u32, 23u64);
+            let c2: u32 = |lowered_ir|::append_inst(@mutable program, b0, |lowered_ir|::OP_CONST_UINT, |typed_table|::TYPE_U8, 0u32, 0u32, 37u64);
+            let c3: u32 = |lowered_ir|::append_inst(@mutable program, b0, |lowered_ir|::OP_CONST_UINT, |typed_table|::TYPE_U8, 0u32, 0u32, 41u64);
+            let arg_base: u32 = program.arg_count as u32;
+            require_ok(|lowered_ir|::append_arg(@mutable program, c0));
+            require_ok(|lowered_ir|::append_arg(@mutable program, c1));
+            require_ok(|lowered_ir|::append_arg(@mutable program, c2));
+            require_ok(|lowered_ir|::append_arg(@mutable program, c3));
+            let arr_init: u32 = |lowered_ir|::append_inst(@mutable program, b0, |lowered_ir|::OP_ARRAY_INIT, arr_ty, arg_base, 4u32, 4u64);
+            _ = |lowered_ir|::append_inst(@mutable program, b0, |lowered_ir|::OP_STORE_LOCAL, arr_ty, loc_bytes, arr_init, 0u64);
+            let load_bytes: u32 = |lowered_ir|::append_inst(@mutable program, b0, |lowered_ir|::OP_LOAD_LOCAL, arr_ty, loc_bytes, 0u32, 0u64);
+            let start_idx: u32 = |lowered_ir|::append_inst(@mutable program, b0, |lowered_ir|::OP_CONST_UINT, |typed_table|::TYPE_U64, 0u32, 0u32, 1u64);
+            let stop_idx: u32 = |lowered_ir|::append_inst(@mutable program, b0, |lowered_ir|::OP_CONST_UINT, |typed_table|::TYPE_U64, 0u32, 0u32, 3u64);
+            let win: u32 = |lowered_ir|::append_inst(
+                @mutable program,
+                b0,
+                |lowered_ir|::OP_COLLECTION_WINDOW,
+                ref_slice_u8,
+                load_bytes,
+                start_idx,
+                stop_idx as u64
+            );
+            let cast_inst: u32 = |lowered_ir|::append_inst(@mutable program, b0, |lowered_ir|::OP_CAST, pair_ref, win, 0u32, 0u64);
+            _ = |lowered_ir|::append_inst(@mutable program, b0, |lowered_ir|::OP_STORE_LOCAL, pair_ref, loc_view, cast_inst, 0u64);
+            let b1: u32 = |lowered_ir|::append_block(@mutable program);
+            |lowered_ir|::set_block_terminator(@mutable program, b0, |lowered_ir|::TERM_JUMP, 0u32, 0u32, b1, 0u32);
+
+            // Block 2 reads `view.second` across the block boundary.
+            let load_view: u32 = |lowered_ir|::append_inst(@mutable program, b1, |lowered_ir|::OP_LOAD_LOCAL, pair_ref, loc_view, 0u32, 0u64);
+            let read_second: u32 = |lowered_ir|::append_inst(@mutable program, b1, |lowered_ir|::OP_FIELD_READ, |typed_table|::TYPE_U8, load_view, 1u32, 0u64);
+            |lowered_ir|::set_block_terminator(@mutable program, b1, |lowered_ir|::TERM_RETURN, read_second, 0u32, 0u32, 0u32);
+
+            program.machines[0] = |lowered_ir|::LoweredMachine {
+                sym_id: main_sym,
+                spec_id: 1u32,
+                return_type: |typed_table|::TYPE_U8,
+                entry_block: b0,
+                block_start: 0u32,
+                block_count: 2u32,
+                local_start: 0u32,
+                local_count: 2u32,
+                ..
+            };
+            program.machine_count = 1u32;
+
+            mutable verdict: |checked_verdict|::CheckedProgramVerdict;
+            |checked_verdict|::init_checked_verdict(@mutable verdict);
+            verdict.admitted = true;
+            verdict.checked_machine_count = 1u32;
+
+            // Positive: fixed byte window `@bytes[1..3] as @Pair` publishes with `SEG_FIXED_RANGE` and verifies.
+            let ok_res: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(
+                @resolved,
+                @typed,
+                @program,
+                @verdict,
+                @mutable bufs.workspace,
+                @mutable bufs.out_bytes[..]
+            );
+            require_ok(ok_res.ok && ok_res.written > 0 && ok_res.written <= bufs.out_bytes.length);
+            require_ok(|canonical_stage07|::verify_canonical_psiart_v4_bytes(@bufs.out_bytes[..ok_res.written]) == 1u64);
+
+            // Negative twins require verified instruction slots.
+            let start_slot: u64 = (start_idx as u64) -| 1;
+            let stop_slot: u64 = (stop_idx as u64) -| 1;
+            let cast_slot: u64 = (cast_inst as u64) -| 1;
+            transition start_idx > 0 && stop_idx > 0 && cast_inst > 0 && start_slot < program.insts.length && stop_slot < program.insts.length
+                    && cast_slot < program.insts.length {
+                false -> require_ok(false),
+                true -> {
+                    // Negative twin 1: out-of-bounds window `1..5` on `[u8; 4]` must fail closed.
+                    program.insts[stop_slot].imm_u64 = 5u64;
+                    let oob_res: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(
+                        @resolved,
+                        @typed,
+                        @program,
+                        @verdict,
+                        @mutable bufs.workspace,
+                        @mutable bufs.out_bytes[..]
+                    );
+                    require_ok(!oob_res.ok && oob_res.error_code == |canonical_stage07|::CANONICAL_PUB_INVALID_OPERAND);
+
+                    // Negative twin 2: inverted window `3..1` must fail closed.
+                    program.insts[start_slot].imm_u64 = 3u64;
+                    program.insts[stop_slot].imm_u64 = 1u64;
+                    let inv_res: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(
+                        @resolved,
+                        @typed,
+                        @program,
+                        @verdict,
+                        @mutable bufs.workspace,
+                        @mutable bufs.out_bytes[..]
+                    );
+                    require_ok(!inv_res.ok && inv_res.error_code == |canonical_stage07|::CANONICAL_PUB_INVALID_OPERAND);
+
+                    // Negative twin 3: mutable recast `@mutable Pair` from immutable backing must fail closed.
+                    program.insts[start_slot].imm_u64 = 1u64;
+                    program.insts[stop_slot].imm_u64 = 3u64;
+                    program.locals[0].is_mutable = false;
+                    program.locals[1].type_id = pair_mut_ref;
+                    program.insts[cast_slot].type_id = pair_mut_ref;
+                    let imm_mut_res: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(
+                        @resolved,
+                        @typed,
+                        @program,
+                        @verdict,
+                        @mutable bufs.workspace,
+                        @mutable bufs.out_bytes[..]
+                    );
+                    require_ok(!imm_mut_res.ok && imm_mut_res.error_code == |canonical_stage07|::CANONICAL_PUB_INVALID_OPERAND);
+                }
+            }
+        }
+    }
+}

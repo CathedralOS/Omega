@@ -801,23 +801,62 @@ machine visit(
                             }
                         },
                         _ -> {
-                            let result: Declaration = match |typed_table|::type_kind(@typed.pool, child) == |typed_table|::TY_KIND_REFERENCE {
-                                false -> leaf(typed, child, false, input),
+                            transition |typed_table|::type_kind(@typed.pool, child) == |typed_table|::TY_KIND_REFERENCE {
+                                false -> {
+                                    let result: Declaration = leaf(typed, child, false, input);
+                                    transition result {
+                                        Declaration::Ready { id } -> {
+                                            map.ids[key] = id;
+                                            pending[depth - 1].next = frame.next +| 1;
+                                            visit(resolved, typed, program, map, input, pending, depth, fuel - 1)
+                                        },
+                                        _ -> result
+                                    }
+                                },
                                 true -> {
                                     let view: u64 = |views|::declare(@typed.pool, child, @mutable map.ids[..], input);
-                                    match view == 0 {
-                                        true -> Declaration::Unsupported,
-                                        false -> Declaration::Ready { id: view }
+                                    transition view != 0 {
+                                        true -> {
+                                            map.ids[key] = view;
+                                            pending[depth - 1].next = frame.next +| 1;
+                                            visit(resolved, typed, program, map, input, pending, depth, fuel - 1)
+                                        },
+                                        false -> {
+                                            let referent: u32 = |typed_table|::type_data_a(@typed.pool, child);
+                                            let ref_key: u64 = (referent as u64) -| 1;
+                                            let access_bits: u32 = |typed_table|::type_data_b(@typed.pool, child);
+                                            let ref_access: u8 = match {
+                                                access_bits == |typed_table|::REF_ACCESS_SHARED -> |declaration|::ACCESS_SHARED_BORROW,
+                                                access_bits == |typed_table|::REF_ACCESS_MUTABLE -> |declaration|::ACCESS_MUTABLE_BORROW,
+                                                access_bits == 2u32 -> |declaration|::ACCESS_WRITE_ONLY_BORROW,
+                                                _ -> 0u8
+                                            };
+                                            transition {
+                                                referent == 0 || ref_key >= map.ids.length || ref_access == 0u8 -> Declaration::Unsupported,
+                                                map.ids[ref_key] == 0 && needs_layout(resolved, typed, referent, false) ->
+                                                    match depth < pending.length {
+                                                        false -> Declaration::Full,
+                                                        true -> {
+                                                            pending[depth] = Frame { ty: referent, next: 0 };
+                                                            visit(resolved, typed, program, map, input, pending, depth + 1, fuel - 1)
+                                                        }
+                                                    },
+                                                map.ids[ref_key] == 0 -> Declaration::Unsupported,
+                                                _ -> {
+                                                    let ref_id: u64 = |canonical_publish|::reference_type(input, map.ids[ref_key], ref_access);
+                                                    transition ref_id == 0 {
+                                                        true -> Declaration::Unsupported,
+                                                        false -> {
+                                                            map.ids[key] = ref_id;
+                                                            pending[depth - 1].next = frame.next +| 1;
+                                                            visit(resolved, typed, program, map, input, pending, depth, fuel - 1)
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
                                     }
                                 }
-                            };
-                            transition result {
-                                Declaration::Ready { id } -> {
-                                    map.ids[key] = id;
-                                    pending[depth - 1].next = frame.next +| 1;
-                                    visit(resolved, typed, program, map, input, pending, depth, fuel - 1)
-                                },
-                                _ -> result
                             }
                         }
                     }
@@ -1072,6 +1111,8 @@ machine members(
             let ty: u64 = applied as u64;
             let index: u64 = symbol -| 1;
             let view: bool = |typed_table|::type_kind(@typed.pool, applied) == |typed_table|::TY_KIND_REFERENCE;
+            let referent_kind: u8 = |typed_table|::type_kind(@typed.pool, |typed_table|::type_data_a(@typed.pool, applied));
+            let nominal_ref: bool = view && (referent_kind == |typed_table|::TY_KIND_DATA || referent_kind == |typed_table|::TY_KIND_GENERIC_INSTANCE);
             transition {
                 field.erased || field.explicit_identity || symbol == 0 || symbol >(resolved.symbol_count as u64) || index >= |resolved_table|::MAX_SYMBOLS || ty == 0 || ty > map.ids.length ->
                     Declaration::Unsupported,
@@ -1079,7 +1120,7 @@ machine members(
                     Declaration::Unsupported,
                 field.type_id != applied && !|applications|::direct_argument(resolved, typed, application.receiver, field.type_id, applied) ->
                     Declaration::Unsupported,
-                view && (application.owner == 0 || resolved.stored_view_owner[index] != application.owner) -> Declaration::Unsupported,
+                view && (application.owner == 0 || (!nominal_ref && resolved.stored_view_owner[index] != application.owner)) -> Declaration::Unsupported,
                 _ -> {
                     let name: Name = push_name(resolved, field.symbol, "", input);
                     let child: u64 = map.ids[ty - 1];
