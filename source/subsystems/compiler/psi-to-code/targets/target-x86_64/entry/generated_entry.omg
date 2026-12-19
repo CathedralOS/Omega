@@ -6,7 +6,7 @@ use {compiler_foundation}/language-core/machine/native_arch.omg as na;
 use {backend_calling_conventions}/vocabulary.omg as voc;
 use {backend_calling_conventions}/plans/plan_identity.omg as pi;
 use {backend_calling_conventions}/plans.omg as pl;
-use instruction_bytes.omg as ib;
+use inspection/instruction_bytes.omg as ib;
 
 public const X86_GEN_OK: u8 = 0u8;
 public const X86_GEN_ERR_EMPTY: u8 = 1u8;
