@@ -1,3 +1,4 @@
+use codecs/layout/record_inputs.omg as inputs;
 use {psi_wire_machine_wire}/machine_wire.omg as formation;
 use {psi_declaration_encoding}/declarations/invocations.omg;
 use codecs/sections/calling/access_and_calling_catalog.omg as access;
@@ -1659,6 +1660,10 @@ machine bind_machines(
                             graph.rows[index].decl.contract.services = match envelope.envelope.service_reach_count == 0 {
                                 true -> 0,
                                 false -> envelope.envelope.service_reach_start
+                            };
+                            graph.rows[index].decl.contract.requirements = |inputs|::RequirementSpan {
+                                start: tables.machines[slot].contract.predicates.requires_start,
+                                end: tables.machines[slot].contract.predicates.requires_end
                             };
                             graph.rows[index].decl.contract.structural_parameters = match tables.machines[slot].contract.structural_parameter_count == 0 {
                                 true -> 0,

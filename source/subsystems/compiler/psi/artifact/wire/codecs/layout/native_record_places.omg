@@ -535,7 +535,9 @@ machine read_parameter_layout(
             home.element_storage = byte_storage(bytes, records, 0);
             parameter.access == |tags|::ACCESS_SHARED_BORROW && shared_bytes(bytes, @records[row]) && describe_view(locals, home)
         },
-        sum_storage(@records[row]) -> parameter.access == |tags|::ACCESS_OWNED && read_storage(bytes, records, home, locals, row),
+        sum_storage(@records[row]) ->
+            (parameter.access == |tags|::ACCESS_OWNED || (parameter.access == |tags|::ACCESS_MUTABLE_BORROW && plain_sum(@records[row]) && records[row].header.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED))
+                && read_storage(bytes, records, home, locals, row),
         records[row].header.shape.shape_tag == |types|::TAG_FIXED_ARRAY ->
             array_access(parameter.access, parameter.multiplicity) && read_storage(bytes, records, home, locals, row) && home.element.tag != 0
                 && home.extent != 0,
@@ -1265,7 +1267,7 @@ public machine live_sum(
     place: u64
 ) -> bool {
     place != 0 && place <= locals.count && place <= locals.slots.length && locals.slots[place - 1].live && locals.slots[place - 1].case_count != 0
-        && (owns_root(locals, place) || |sets|::contains (locals.copies, place))
+        && (owns_root(locals, place) || |sets|::contains (locals.copies, place) || |sets|::contains (locals.readable_parameters, place))
 }
 
 machine case_mask(
@@ -1300,6 +1302,22 @@ public machine refine_cases(
                 },
                 false -> {}
             };
+        },
+        false -> {}
+    };
+}
+
+// A whole replacement or a writable call can change the discriminant.
+// Copies carry separate case rows and retain their own facts.
+machine forget_case(
+    locals: @mutable Locals,
+    place: u64,
+    home: Place
+) {
+    match home.case_count != 0 && place > 0 && place <= locals.slots.length {
+        true -> {
+            locals.excluded = locals.excluded ^ (locals.excluded & case_mask(home));
+            locals.slots[place - 1].selected_case = 0;
         },
         false -> {}
     };
@@ -1839,6 +1857,10 @@ public machine operand_field_path(
                 let at: u64 = left - 1;
                 let tag: u8 = operand.segments[at].tag;
                 transition {
+                    tag == |places|::SEG_CASE && at == 0 -> {
+                        path.segments[at] = |paths|::CanonicalStructuralSegment { tag: |paths|::SEG_CASE, value: operand.segments[at].u64_a };
+                        convert(operand, path, left - 1)
+                    },
                     tag != |places|::SEG_FIELD && tag != |places|::SEG_FIXED_INDEX -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
                     _ -> {
                         path.segments[at] = match tag == |places|::SEG_FIELD {
@@ -2304,7 +2326,17 @@ public machine pass_record(
                 !home.live || home.referent != 0 -> false,
                 home.element.tag != 0 && loan -> pass_array(locals, place, access),
                 home.element.tag == 0 && (home.count == 0 || (home.extent != 0 && home.rank == 0)) -> false,
-                home.case_count != 0 && (loan || !live_sum(locals, place)) -> false,
+                home.case_count != 0 && !live_sum(locals, place) -> false,
+                home.case_count != 0 && loan -> {
+                    transition {
+                        access != |tags|::ACCESS_MUTABLE_BORROW || home.requirements.end != 0 || home.multiplicity != |tags|::MULTIPLICITY_UNRESTRICTED -> false,
+                        borrowed_parameter(locals, place) && !permits_loan(locals, place, access) -> false,
+                        _ -> {
+                            forget_case(locals, place, home);
+                            true
+                        }
+                    }
+                },
                 borrowed_parameter(locals, place) -> permits_loan(locals, place, access),
                 copyable_argument(locals, place) -> {
                     match !loan {
@@ -2426,7 +2458,7 @@ public machine field_position(
                 !home.live || home.first >= locals.first_member.length || home.count == 0 -> locals.scalars.length,
                 home.case_count != 0 -> {
                     transition {
-                        identity || path.identities || path.len == 0 || path.segments[0].tag != |paths|::SEG_CASE || !live_sum(locals, place) ->
+                        identity != path.identities || path.len == 0 || path.segments[0].tag != |paths|::SEG_CASE || !live_sum(locals, place) ->
                             locals.scalars.length,
                         _ -> {
                             let payload: CaseFields = case_fields(locals, home, path.segments[0].value, home.case_count);
@@ -2440,7 +2472,7 @@ public machine field_position(
                                         locals,
                                         path,
                                         field,
-                                        false,
+                                        identity,
                                         home.first,
                                         member_start(locals, payload.place_start),
                                         payload.place_start +| payload.count,
@@ -2652,14 +2684,20 @@ public machine replace_record(
     transition {
         dest == 0 || dest > locals.count || dest > locals.slots.length || dest == source || locals.open_reference != 0 || locals.vacant != 0 -> false,
         source == 0 || source > locals.slots.length || argument.path.len != 0 || argument.access != |tags|::ACCESS_OWNED -> false,
-        is_shared(locals, dest) || (!is_write_only(locals, dest) && !stable_record(locals, dest)) -> false,
-        !stable_record(locals, source) || borrowed_parameter(locals, source) -> false,
+        is_shared(locals, dest) || (!is_write_only(locals, dest) && !stable_record(locals, dest) && !live_sum(locals, dest)) -> false,
+        (!stable_record(locals, source) && !live_sum(locals, source)) || borrowed_parameter(locals, source) -> false,
         _ -> {
             let target: Place = locals.slots[dest - 1];
             let value: Place = locals.slots[source - 1];
-            target.live && !target.primitive && !target.byte_view && target.referent == 0 && target.storage != 0 && target.storage == value.storage
-                && target.count == value.count && target.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED && pass_record(locals, source, argument.access)
-                && mark_fields(locals, dest, target.count)
+            transition target.live && (target.case_count == 0 || target.requirements.end == 0) && !target.primitive && !target.byte_view && target.referent == 0
+                    && target.storage != 0 && target.storage == value.storage && target.count == value.count && target.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED
+                    && pass_record(locals, source, argument.access) && mark_fields(locals, dest, target.count) {
+                false -> false,
+                true -> {
+                    forget_case(locals, dest, target);
+                    true
+                }
+            }
         }
     }
     machine mark_fields(
