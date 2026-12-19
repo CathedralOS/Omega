@@ -10,8 +10,8 @@
 //   - compiler_compile_time_fixed_layouts_tagged
 //   - compiler_compile_time_fixed_layouts_validation
 
-use {compiler_psi}/layouts/geometry/overlay.omg as overlay_geom;
-use {compiler_psi}/layouts/geometry/tagged.omg as tagged_geom;
+use {psi_layouts_geometry}/overlay.omg as overlay_geom;
+use {psi_layouts_geometry}/tagged.omg as tagged_geom;
 use {compiler_compile_time_fixed_layouts_inventory}/fixed_layouts_inventory.omg as layout_inv_pkg;
 use {compiler_compile_time_fixed_layouts_schema}/schema.omg as layout_schema_pkg;
 use {compiler_compile_time_fixed_layouts_placements}/placements.omg as layout_place_pkg;

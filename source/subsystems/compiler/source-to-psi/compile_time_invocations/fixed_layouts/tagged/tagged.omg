@@ -2,8 +2,8 @@
 // Non-overlap and tag uniqueness are checked after restoring semantic declaration order.
 // Mirrors `source-rust/subsystems/compiler/source-to-psi/compile_time_invocations/fixed_layouts/tagged.rs` 1:1.
 
-use {compiler_psi}/layouts/geometry/geometry.omg as geom;
-use {compiler_psi}/layouts/geometry/tagged.omg as tagged_geom;
+use {psi_layouts_geometry}/geometry.omg as geom;
+use {psi_layouts_geometry}/tagged.omg as tagged_geom;
 
 public const MAX_PLAN_ENTRIES: u64 = 64u64;
 public const MAX_SCHEMA_FIELDS: u64 = 64u64;

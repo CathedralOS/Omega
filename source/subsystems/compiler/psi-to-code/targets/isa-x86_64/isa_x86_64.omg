@@ -8,7 +8,7 @@
 // - `system/`: hosted kernel and system register encodings (`hosted_kernel.omg`, `system_registers.omg`)
 
 use {compiler_foundation}/language-core/machine/native_arch.omg as na;
-use {compiler_psi}/layouts/geometry/scalar_fragments.omg as sf;
+use {psi_layouts_geometry}/scalar_fragments.omg as sf;
 use system/hosted_kernel.omg as hk;
 use float/ieee_float.omg as ifl;
 use float/ieee_float_arithmetic_and_calls.omg as ifac;

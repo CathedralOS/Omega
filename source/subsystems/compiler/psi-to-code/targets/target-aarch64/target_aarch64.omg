@@ -7,7 +7,7 @@
 
 use {wire}/hashes/digest_encoder.omg as dde;
 use {compiler_foundation}/language-core/machine/native_arch.omg as na;
-use {compiler_psi}/layouts/geometry/scalar_fragments.omg as sf;
+use {psi_layouts_geometry}/scalar_fragments.omg as sf;
 use {backend_target}/target_profile.omg as tp;
 use {backend_register_model}/register_vocabulary.omg as rv;
 use {backend_register_model}/register_model.omg as rm;

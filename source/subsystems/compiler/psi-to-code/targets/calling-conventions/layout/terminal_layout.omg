@@ -3,7 +3,7 @@
 // opaque-borrow, vector128, and sum layouts with total termination.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/calling-conventions/src/terminal_layout.rs` 1:1.
 
-use {compiler_psi}/layouts/geometry/geometry.omg as geom;
+use {psi_layouts_geometry}/geometry.omg as geom;
 use vocabulary.omg as voc;
 use layout/aggregate_layout.omg as agg;
 

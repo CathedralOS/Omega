@@ -1,12 +1,12 @@
 // Requirement-based unit tests for `layouts/geometry/` mirroring
 // `source-rust/subsystems/compiler/psi/layouts/geometry/` tests 1:1.
 
-use layouts/geometry/geometry.omg as geom;
-use layouts/geometry/packing.omg as pack;
-use layouts/geometry/tagged.omg as tag;
-use layouts/geometry/overlay.omg as ov;
-use layouts/geometry/scalar_fragments.omg as sf;
-use layouts/geometry/layout_reports.omg as rep;
+use geometry.omg as geom;
+use packing.omg as pack;
+use tagged.omg as tag;
+use overlay.omg as ov;
+use scalar_fragments.omg as sf;
+use layout_reports.omg as rep;
 
 public trait LayoutGeometryTests {
     machine run()

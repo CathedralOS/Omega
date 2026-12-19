@@ -692,6 +692,7 @@ const ALIGNED_BUCKET_ALLOWLIST: &[(&str, &[&str])] = &[
     (
         "source/subsystems/compiler/psi-to-code/driver",
         &[
+            "alpha_native_pipeline",
             "back_half_pipeline",
             "canonical_native_pipeline",
             "compile_body_and_observations",
@@ -699,6 +700,7 @@ const ALIGNED_BUCKET_ALLOWLIST: &[(&str, &[&str])] = &[
             "image",
             "inputs",
             "psi_to_native_facade",
+            "psiart_to_admitted_input",
             "runtime",
             "saved_psi_to_native",
         ],

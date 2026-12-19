@@ -33,8 +33,8 @@ use {compiler_compile_time_fixed_layouts_reflection}/reflection.omg as layout_re
 use {compiler_compile_time_fixed_layouts_tagged}/tagged.omg as layout_tagged_pkg;
 use {compiler_compile_time_fixed_layouts_validation}/validation.omg as layout_validate_pkg;
 
-use {compiler_psi}/layouts/geometry/overlay.omg as overlay_geom;
-use {compiler_psi}/layouts/geometry/tagged.omg as tagged_geom;
+use {psi_layouts_geometry}/overlay.omg as overlay_geom;
+use {psi_layouts_geometry}/tagged.omg as tagged_geom;
 
 use refusals.omg as ref;
 use orchestration/demand_and_frontier.omg as demand_stage;

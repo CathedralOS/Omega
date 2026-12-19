@@ -3,7 +3,7 @@
 // multi-file same-package, and cross-package demand-driven compilation.
 
 use alpha_entry.omg as entry;
-use {compiler_facade}/standalone_request.omg as standalone;
+use {standalone_request}/standalone_request.omg as standalone;
 
 public trait AlphaEntryTests {
     machine run()

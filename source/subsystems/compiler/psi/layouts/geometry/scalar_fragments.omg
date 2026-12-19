@@ -4,8 +4,8 @@
 // `materialization_records.rs` (`field_values`, `scalar_fragments`) 1:1.
 
 use {compiler_foundation}/semantic-records/scalars/bit_ranges.omg;
-use layouts/geometry/geometry.omg as geom;
-use layouts/geometry/tagged.omg as tag;
+use geometry.omg as geom;
+use tagged.omg as tag;
 
 public const PLACEMENT_AT: u8 = 0u8;
 public const PLACEMENT_BITS: u8 = 1u8;

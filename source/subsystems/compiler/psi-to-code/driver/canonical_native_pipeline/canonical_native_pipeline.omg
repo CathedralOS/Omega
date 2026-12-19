@@ -15,10 +15,10 @@
 //   `zeroed_record_fields`).
 // - `tests/`: end-to-end native, Wasm, trapping-integer, and bridge test suites.
 
-use lowering/dense_values.omg as dv;
+use {psiart_to_admitted_input}/lowering/dense_values.omg as dv;
 use lowering/stack.omg;
-use lowering/value_types.omg as vt;
-use lowering/zeroed_record_fields.omg as zrf;
+use {psiart_to_admitted_input}/lowering/value_types.omg as vt;
+use {psiart_to_admitted_input}/lowering/zeroed_record_fields.omg as zrf;
 use psiart_to_canonical_native.omg as psiart_bridge;
 use {backend_wasm}/emit.omg as wasm;
 use {psi_artifact_codec}/inspection/scalar_inspection.omg;

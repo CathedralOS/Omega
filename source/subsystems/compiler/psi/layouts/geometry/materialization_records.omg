@@ -5,7 +5,7 @@ from `source-rust/subsystems/compiler/psi/layouts/geometry/materialization_recor
 Uses flat sorted arrays, proved termination, and single-pass coverage vectors.
 */
 
-use layouts/geometry/scalar_fragments.omg as sf;
+use scalar_fragments.omg as sf;
 
 public const MR_OK: u8 = 0u8;
 public const MR_ERR_DUPLICATE_NAME: u8 = 1u8;

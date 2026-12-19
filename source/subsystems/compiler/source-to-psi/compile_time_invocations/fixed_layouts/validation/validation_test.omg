@@ -1,5 +1,5 @@
 use validation.omg as fv;
-use {compiler_psi}/layouts/geometry/overlay.omg as ov;
+use {psi_layouts_geometry}/overlay.omg as ov;
 
 public trait CompileTimeFixedLayoutsValidationTests {
     machine run()

@@ -1,7 +1,7 @@
 // Fixed layouts use the static operand selected by preparation. As in
 // side_table_preparation/layout_queries.rs, unknown geometry stays deferred.
-use {compiler_psi}/layouts/geometry/geometry.omg as geom;
-use {compiler_psi}/layouts/geometry/packing.omg as pack;
+use {psi_layouts_geometry}/geometry.omg as geom;
+use {psi_layouts_geometry}/packing.omg as pack;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 use {syntax_trees_text}/types/types.omg as type_nodes;
 use {symbol_table}/resolved_syntax_side_table.omg as rside;

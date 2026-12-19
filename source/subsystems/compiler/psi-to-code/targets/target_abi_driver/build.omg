@@ -7,7 +7,7 @@ machine build(
     builder.product = BuildProduct::Package { name: "backend_target_abi_driver" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation/wire" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../psi" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../psi/layouts/geometry" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../target" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../layout" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../runtime-abi" }));

@@ -1,4 +1,4 @@
-use {compiler_psi}/layouts/geometry/tagged.omg as tagged_geom;
+use {psi_layouts_geometry}/tagged.omg as tagged_geom;
 use tagged.omg as ft;
 
 public trait CompileTimeFixedLayoutsTaggedTests {

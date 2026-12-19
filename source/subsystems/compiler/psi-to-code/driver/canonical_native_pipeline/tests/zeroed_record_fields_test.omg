@@ -10,8 +10,8 @@ use {psi_artifact_wire}/codecs/values/semantic_prefix.omg;
 use {backend_target}/target_profile.omg as target_profile_mod;
 use canonical_native_pipeline.omg as driver;
 use psiart_to_canonical_native.omg as psiart_bridge;
-use lowering/zeroed_record_fields.omg as places;
-use lowering/dense_values.omg as dense;
+use {psiart_to_admitted_input}/lowering/zeroed_record_fields.omg as places;
+use {psiart_to_admitted_input}/lowering/dense_values.omg as dense;
 use {psi_artifact_wire}/codecs/layout/record_inputs.omg as inputs;
 
 public data RecordFieldTestBufs {
