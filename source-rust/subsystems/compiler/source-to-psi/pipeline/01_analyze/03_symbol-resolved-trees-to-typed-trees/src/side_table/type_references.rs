@@ -1338,6 +1338,71 @@ impl<'input> SideTableTyper<'input> {
                                 signature,
                                 &bindings,
                             ))
+                        } else if application.member.is_valid()
+                            && let Some(member) =
+                                self.ast.expressions.static_member(application.member)
+                            && let Some(owner_name) = self.data_names.get(symbol.raw()).copied()
+                        {
+                            let mut qualified = owner_name.to_owned();
+                            for part in member.path.iter() {
+                                qualified.push_str("::");
+                                qualified.push_str(part.as_str(self.ast));
+                            }
+                            let mut nested_symbol = self
+                                .lookup_data_symbol_by_name_in(&qualified, fallback_span.source_id)
+                                .or_else(|| self.lookup_data_symbol_by_name(&qualified));
+                            if nested_symbol.is_none() && member.path.len() >= 2 {
+                                let mut parent_qualified = owner_name.to_owned();
+                                for part in &member.path[..member.path.len() - 1] {
+                                    parent_qualified.push_str("::");
+                                    parent_qualified.push_str(part.as_str(self.ast));
+                                }
+                                nested_symbol = self
+                                    .lookup_data_symbol_by_name_in(
+                                        &parent_qualified,
+                                        fallback_span.source_id,
+                                    )
+                                    .or_else(|| self.lookup_data_symbol_by_name(&parent_qualified));
+                            }
+                            if let Some(member_app) = &member.application {
+                                for arg in &member_app.arguments {
+                                    let Some(arg_ty) =
+                                        self.lower_static_machine_argument(arg, fallback_span)
+                                    else {
+                                        self.record_refusal(
+                                            TypeRefusalKind::UndeclaredType,
+                                            fallback_span,
+                                            None,
+                                            None,
+                                        );
+                                        return None;
+                                    };
+                                    lowered_args.push(arg_ty.raw());
+                                }
+                            }
+                            if let Some(nested_sym) = nested_symbol {
+                                if self.find_alias(nested_sym).is_some() {
+                                    self.resolve_applied_alias_type(
+                                        nested_sym,
+                                        &lowered_args,
+                                        fallback_span,
+                                    )
+                                } else if lowered_args.is_empty() {
+                                    Some(self.typed.type_pool.intern_data(nested_sym))
+                                } else {
+                                    Some(
+                                        self.typed
+                                            .type_pool
+                                            .intern_generic_instance(nested_sym, &lowered_args),
+                                    )
+                                }
+                            } else {
+                                Some(
+                                    self.typed
+                                        .type_pool
+                                        .intern_generic_instance(symbol.raw(), &lowered_args),
+                                )
+                            }
                         } else if self.find_alias(symbol.raw()).is_some() {
                             self.resolve_applied_alias_type(
                                 symbol.raw(),
