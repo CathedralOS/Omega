@@ -2,7 +2,6 @@
 
 use installation_binding.omg as ib;
 use installed_handlers.omg as ih;
-use installation_binding_entrypoints.omg as ep;
 
 public trait Stage03InstallationBindingTests {
     machine run()
@@ -360,9 +359,9 @@ public machine test_installation_binding_entrypoints_wiring()
     satisfies Stage03InstallationBindingTests::run
     crashes? Trap
 {
-    assert_true(|ep|::installation_binding_is_power_of_two(16u64));
-    assert_true(!|ep|::installation_binding_is_power_of_two(0u64));
-    let sum_ok: |ib|::CheckedSum = |ep|::installation_binding_checked_add_u64(10u64, 5u64);
+    assert_true(|ib|::is_power_of_two(16u64));
+    assert_true(!|ib|::is_power_of_two(0u64));
+    let sum_ok: |ib|::CheckedSum = |ib|::checked_add_u64(10u64, 5u64);
     assert_true(sum_ok.ok && sum_ok.value == 15u64);
 
     let spec: |ih|::FaultClosureSpec = |ih|::FaultClosureSpec {
@@ -379,23 +378,9 @@ public machine test_installation_binding_entrypoints_wiring()
     let no_insts: [|ih|::CorrelatedInstRow; 0] = [];
     mutable sc_a: [u64; 1] = [0u64];
     mutable sc_b: [u64; 1] = [0u64];
-    let ok_res: |ih|::FaultExclusionResult = |ep|::installation_binding_plan_fault_exclusion(
-        spec,
-        @machines[..],
-        @machines[..],
-        @no_insts[..],
-        @mutable sc_a[..],
-        @mutable sc_b[..]
-    );
+    let ok_res: |ih|::FaultExclusionResult = |ih|::plan_fault_exclusion(spec, @machines[..], @machines[..], @no_insts[..], @mutable sc_a[..], @mutable sc_b[..]);
     assert_true(ok_res.status == |ih|::HANDLER_OK);
-    let bad_res: |ih|::FaultExclusionResult = |ep|::installation_binding_plan_fault_exclusion(
-        spec,
-        @machines[..],
-        @drifted[..],
-        @no_insts[..],
-        @mutable sc_a[..],
-        @mutable sc_b[..]
-    );
+    let bad_res: |ih|::FaultExclusionResult = |ih|::plan_fault_exclusion(spec, @machines[..], @drifted[..], @no_insts[..], @mutable sc_a[..], @mutable sc_b[..]);
     assert_true(bad_res.status == |ih|::ERR_MISMATCH);
 }
 
@@ -410,7 +395,7 @@ public machine test_large_retained_handler_heapsort_and_scratch_builder()
     fill_rev_rows(@mutable rev_rows[..], 0u64);
 
     // 1. O(n log n) scratch builder sorts 48 reverse-ordered rows.
-    let res_scratch: |ib|::BuildCatalogResult = |ep|::installation_binding_build_retained_handler_measurements_with_scratch(
+    let res_scratch: |ib|::BuildCatalogResult = |ib|::build_retained_handler_measurements_with_scratch(
         @rev_rows[..],
         @mutable out_rows[..],
         @mutable scratch_rows[..]
@@ -428,7 +413,7 @@ public machine test_large_retained_handler_heapsort_and_scratch_builder()
 
     // 3. Already-sorted input hits O(n) fast-path even with undersized scratch (zero scratch needed).
     mutable out_fast: [|ib|::HandlerRow; 48];
-    let res_fast: |ib|::BuildCatalogResult = |ep|::installation_binding_build_retained_handler_measurements_with_scratch(
+    let res_fast: |ib|::BuildCatalogResult = |ib|::build_retained_handler_measurements_with_scratch(
         @out_rows[..],
         @mutable out_fast[..],
         @mutable small_scratch[..]
@@ -437,7 +422,7 @@ public machine test_large_retained_handler_heapsort_and_scratch_builder()
     verify_sorted_rows(@out_fast[..], 0u64);
 
     // 4. Unsorted input with undersized scratch fails closed without mutating out_fast.
-    let res_small: |ib|::BuildCatalogResult = |ep|::installation_binding_build_retained_handler_measurements_with_scratch(
+    let res_small: |ib|::BuildCatalogResult = |ib|::build_retained_handler_measurements_with_scratch(
         @rev_rows[..],
         @mutable out_fast[..],
         @mutable small_scratch[..]
@@ -452,7 +437,7 @@ public machine test_large_retained_handler_heapsort_and_scratch_builder()
 
     // 6. Duplicate key rejected by scratch builder without mutating out_fast.
     rev_rows[12u64] = rev_rows[35u64];
-    let res_dup: |ib|::BuildCatalogResult = |ep|::installation_binding_build_retained_handler_measurements_with_scratch(
+    let res_dup: |ib|::BuildCatalogResult = |ib|::build_retained_handler_measurements_with_scratch(
         @rev_rows[..],
         @mutable out_fast[..],
         @mutable scratch_rows[..]

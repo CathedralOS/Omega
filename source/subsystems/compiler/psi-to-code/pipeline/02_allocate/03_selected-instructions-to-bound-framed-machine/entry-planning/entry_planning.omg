@@ -1,5 +1,8 @@
-// Canonical facade entrypoints for the native_entry_planning package.
-// Wires all 3 direct sibling modules (activation_and_imports, bridge_values, entry_planning_envelope).
+// Stage 03 entry planning entry point (`native_entry_planning`).
+//
+// Directory map:
+// - Root: `entry_planning.omg` (entry facade), `activation_and_imports.omg`, `bridge_values.omg`, `entry_planning_envelope.omg`
+// - Subpackages: `body-cpu/`, `bridges/`, `entry-dispatch/`, `fixed-activation/`, `hosted/`, `installation-binding/`, `native-entry-bridge/`, `physical-entry/`
 
 use activation_and_imports.omg as ai;
 use bridge_values.omg as bv;

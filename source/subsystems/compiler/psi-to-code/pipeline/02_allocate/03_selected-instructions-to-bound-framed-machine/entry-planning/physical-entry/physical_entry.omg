@@ -1,5 +1,9 @@
-// Unified package entrypoints for Stage 03 entry-planning physical entry and
-// stack-switch planning.
+// Physical entry planning entry point (`physical_entry`).
+//
+// Directory map:
+// - `physical_entry.omg`: entry facade
+// - `physical_entry_plan.omg`: physical entry planning
+// - `physical_stack_switch.omg`: physical stack-switch planning
 
 use physical_stack_switch.omg as sw;
 use physical_entry_plan.omg as pe;

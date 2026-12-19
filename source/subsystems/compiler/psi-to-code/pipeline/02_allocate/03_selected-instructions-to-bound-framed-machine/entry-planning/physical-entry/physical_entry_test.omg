@@ -2,7 +2,7 @@
 
 use physical_stack_switch.omg as sw;
 use physical_entry_plan.omg as pe;
-use physical_entry_entrypoints.omg as ep;
+use physical_entry.omg as ep;
 
 public trait Stage03PhysicalEntryTests {
     machine run()

@@ -1,6 +1,5 @@
 use fixed_activation.omg as fa;
 use import_recipes.omg as imp;
-use fixed_activation_entrypoints.omg as entrypoints;
 
 public trait FixedActivationTests {
     machine run()
@@ -622,16 +621,16 @@ public machine test_wired_all_fixed_activation_entrypoints()
     satisfies FixedActivationTests::run
     crashes? Trap
 {
-    let empty: |fa|::FixedActivationLayout = |entrypoints|::fixed_activation_empty_layout();
+    let empty: |fa|::FixedActivationLayout = |fa|::empty_layout();
     assert_eq_u64(empty.stack_top, 0u64);
 
-    let aligned: |fa|::CheckedU64 = |entrypoints|::fixed_activation_checked_next_multiple_of_u64(17u64, 16u64);
+    let aligned: |fa|::CheckedU64 = |fa|::checked_next_multiple_of_u64(17u64, 16u64);
     assert_true(aligned.ok && aligned.value == 32u64);
 
-    let bad_align: |fa|::CheckedU64 = |entrypoints|::fixed_activation_checked_next_multiple_of_u64(17u64, 0u64);
+    let bad_align: |fa|::CheckedU64 = |fa|::checked_next_multiple_of_u64(17u64, 0u64);
     assert_true(!bad_align.ok);
 
-    let empty_imp: |imp|::ImportBodyResources = |entrypoints|::fixed_activation_empty_import_resources();
+    let empty_imp: |imp|::ImportBodyResources = |imp|::empty_import_resources();
     assert_eq_u64(empty_imp.local_stack_bytes, 0u64);
 }
 
@@ -708,7 +707,7 @@ public machine test_unbounded_split_activation_machines_into()
     ];
     mutable sites: [|fa|::SplitSwitchSiteRow; 8];
 
-    let plan_ok: |fa|::SplitPlanResult = |entrypoints|::fixed_activation_measure_activation_storage_into(
+    let plan_ok: |fa|::SplitPlanResult = |fa|::measure_activation_storage_into(
         |fa|::ARCH_X86_64,
         |fa|::STORAGE_SPLIT,
         false,
@@ -737,7 +736,7 @@ public machine test_unbounded_split_activation_machines_into()
 
     // Negative twin 1: OOB caller (>= may_suspend.length) fails closed with FIX_STATUS_CAPACITY_EXCEEDED.
     let oob_caller_demands: [|fa|::SplitCalleeDemandRow; 1] = [|fa|::SplitCalleeDemandRow { caller: 128u64, callee: 80u64, outgoing_copy_bytes: 0u64, callee_ceiling_bytes: 64u64, callee_stack_alignment: 16u64 }];
-    let plan_oob_caller: |fa|::SplitPlanResult = |entrypoints|::fixed_activation_measure_activation_storage_into(
+    let plan_oob_caller: |fa|::SplitPlanResult = |fa|::measure_activation_storage_into(
         |fa|::ARCH_X86_64,
         |fa|::STORAGE_SPLIT,
         false,

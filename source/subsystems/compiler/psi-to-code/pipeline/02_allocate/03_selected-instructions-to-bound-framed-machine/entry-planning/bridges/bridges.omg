@@ -1,5 +1,9 @@
-// Unified package entrypoints for Stage 03 entry-planning bridge value
-// placement and native foreign-call bridge frame planning.
+// Entry-planning bridges entry point (`entry_planning_bridges`).
+//
+// Directory map:
+// - `bridges.omg`: entry facade
+// - `bridge_values.omg`: bridge value placement
+// - `native_foreign_bridge.omg`: native foreign-call bridge frame planning
 
 use bridge_values.omg as bv;
 use native_foreign_bridge.omg as nf;

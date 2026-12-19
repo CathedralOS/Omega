@@ -1,3 +1,9 @@
+// Installation binding entry point (`installation_binding`).
+//
+// Directory map:
+// - `installation_binding.omg`: installation binding arithmetic and retained handler catalogs
+// - `installed_handlers.omg`: installed handler fault-exclusion planning
+//
 // Native Stage 03 installation binding: retained handler measurement catalog,
 // guard matching, and fixed-activation call deduplication.
 // 1:1 port of `entry-planning/src/installation_binding/installation_binding.rs`.

@@ -1,6 +1,6 @@
 use retained_call.omg as rc;
 use hosted_program.omg as hp;
-use entry_dispatch_entrypoints.omg as entrypoints;
+use entry_dispatch.omg as entrypoints;
 
 public trait EntryDispatchTests {
     machine run()

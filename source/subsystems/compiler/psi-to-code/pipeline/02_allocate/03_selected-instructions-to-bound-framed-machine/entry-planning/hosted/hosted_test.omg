@@ -1,6 +1,6 @@
 use hosted_entry.omg as he;
 use windows_internet.omg as wi;
-use hosted_entrypoints.omg as ep;
+use hosted.omg as ep;
 
 public data Trap {}
 

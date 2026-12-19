@@ -1,3 +1,9 @@
+// Native entry bridge entry point (`native_entry_bridge`).
+//
+// Directory map:
+// - `native_entry_bridge.omg`: native entry bridge lowering and planning
+// - `protocol.omg`: register and alignment protocol predicates
+//
 use protocol.omg as pr;
 
 public data ParameterJoinSpec [copy] {
