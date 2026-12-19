@@ -83,17 +83,6 @@ pub fn analyze_source_rewrites(
     writable_root: &Path,
     timings: &mut CompileTimings,
 ) -> Result<SourceRewriteAnalysis, Vec<Diagnostic>> {
-    // @Cleanup: both branches now call `analyze_source_rewrites_from_side_tables`
-    // identically after the legacy path was retired.
-    if (query.redundant_effect_clauses || query.redundant_terminates)
-        && !query.redundant_call_markers
-        && !query.redundant_invokes
-        && crate::driver::side_table_pipeline::is_standalone_side_table_eligible(&source.product)
-        && let Ok(analysis) =
-            analyze_source_rewrites_from_side_tables(&source.parsed, query, writable_root, timings)
-    {
-        return Ok(analysis);
-    }
     analyze_source_rewrites_from_side_tables(&source.parsed, query, writable_root, timings)
 }
 

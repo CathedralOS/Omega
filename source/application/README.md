@@ -47,8 +47,11 @@ or a usage error. The [dispatcher](application.omg) passes the request through
 [commands/source.omg](commands/source.omg) to [run](commands/rewrite/rewrite.omg).
 
 Follow `execute_rewrite_in_workspace` to see target and input selection.
-`analyze_and_apply_checked_rewrite` plans edits and rechecks the staged
-source. With `--check`, the command reports edits and leaves files alone.
+`analyze_and_apply_checked_rewrite` passes the checked program and source
+to [analysis](commands/rewrite/analysis/analysis.omg). It scans once,
+computes machine effects and plans deletions against those same tokens.
+The command rechecks only a complete plan. With `--check`, it reports the
+edits and leaves files alone.
 For a write, [commit_file_edit](commands/rewrite/commit.omg) checks for a
 pending recovery journal. [Staging](commands/rewrite/stage.omg) writes a
 new sibling with the original permissions, syncs it and closes it. The

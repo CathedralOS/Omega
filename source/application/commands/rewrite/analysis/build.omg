@@ -1,0 +1,24 @@
+use analysis_test.omg as tests;
+use {omega}/build/dependency.omg;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "cli_rewrite_analysis" };
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../../../../subsystems/compiler/source-to-psi/driver/rewrite_analysis" })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../../../../subsystems/compiler/source-to-psi/representations/lowered-program" })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../../../../subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/symbol-table" })
+    );
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../subsystems/source" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../subsystems/source/rewrite" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../foundation/source-text" }));
+    _ = builder.tests.group::<|tests|::AnalysisTests::run, |tests|::with_workspace>();
+}
