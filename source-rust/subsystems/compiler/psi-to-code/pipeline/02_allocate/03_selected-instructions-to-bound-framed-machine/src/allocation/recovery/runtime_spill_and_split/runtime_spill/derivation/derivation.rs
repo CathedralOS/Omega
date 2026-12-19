@@ -552,6 +552,10 @@ pub(crate) fn derive_runtime_spill_with_excluded_slots<'env>(
             .map(charged)
             .transpose()?
             .is_some_and(|total| total <= ceiling);
+    let victim_dead_after_spill = scanned.retained_uses.is_empty()
+        && call_boundary.retained_end_of_block.is_empty()
+        && scanned.resident_bindings.is_empty()
+        && scanned.self_pass_edges.is_empty();
     let assignment = slot::assign(slot::SlotAssignmentRequest {
         function,
         victim: register,
@@ -559,6 +563,8 @@ pub(crate) fn derive_runtime_spill_with_excluded_slots<'env>(
         uses: &scanned.use_positions,
         shared_reload: &spans.shared_reload,
         span_closes: &spans.span_closes,
+        dominance,
+        victim_dead_after_spill,
         reuse_slots,
         excluded_slots,
     });

@@ -670,6 +670,8 @@ pub(crate) struct SlotAssignmentRequest<'a> {
     pub(crate) uses: &'a [BlockUsePositions],
     pub(crate) shared_reload: &'a [bool],
     pub(crate) span_closes: &'a super::derivation::SparseBlockLists<usize>,
+    pub(crate) dominance: &'a super::BlockDominance,
+    pub(crate) victim_dead_after_spill: bool,
     pub(crate) reuse_slots: bool,
     pub(crate) excluded_slots: &'a [LocalStorageSlotId],
 }
@@ -682,6 +684,8 @@ pub(crate) fn assign(request: SlotAssignmentRequest<'_>) -> Assignment {
         uses,
         shared_reload,
         span_closes,
+        dominance,
+        victim_dead_after_spill,
         reuse_slots,
         excluded_slots,
     } = request;
@@ -1109,15 +1113,19 @@ pub(crate) fn assign(request: SlotAssignmentRequest<'_>) -> Assignment {
             for &def_idx in window_definitions {
                 let definition = &definitions[def_idx];
                 if let StoragePosition::AfterInstruction(def_id) = definition.position
-                    && let Some(chain) = find_backward_spill_load_chain(
+                    && let Some(chain) = find_backward_spill_load_chain(&BackwardLoadChainInputs {
                         function,
-                        definition.block_index,
+                        block_index: definition.block_index,
                         def_id,
-                        definition.register,
+                        def_reg: definition.register,
                         victim,
                         definitions,
                         def_idx,
-                    )
+                        dominance,
+                        victim_dead_after_spill,
+                        already_elided: &[],
+                        protected_registers: &[],
+                    })
                     && let Some(slot_idx) = classified.slot_index(chain.source_slot)
                 {
                     let header_reachable = header_reachable_state.get_or_insert_with(|| {
@@ -1260,6 +1268,8 @@ pub(crate) fn assign(request: SlotAssignmentRequest<'_>) -> Assignment {
             shared_reload,
             span_closes,
             window_uses: &window_uses,
+            dominance,
+            victim_dead_after_spill,
         };
         plan_same_slot_elisions(&elision_context, classified, &mut assignment);
     }
@@ -2130,6 +2140,7 @@ pub(crate) fn is_compiler_spill_store64(
         || !inst.provenance.edges.is_empty()
         || !inst.provenance.work.is_empty()
         || !inst.provenance.obligations.is_empty()
+        || !inst.implicit_defs.is_empty()
     {
         return None;
     }
@@ -2164,6 +2175,7 @@ fn is_compiler_spill_load64(
         || !inst.provenance.edges.is_empty()
         || !inst.provenance.work.is_empty()
         || !inst.provenance.obligations.is_empty()
+        || !inst.implicit_defs.is_empty()
     {
         return None;
     }
@@ -2372,6 +2384,10 @@ fn find_forward_spill_store_chain(
     let first_inst = block.instructions.get(use_pos)?;
     if let Some((val_reg, target_slot)) = is_compiler_spill_store64(first_inst)
         && val_reg == victim
+        && !function
+            .memory_accesses
+            .iter()
+            .any(|access| access.instruction == first_inst.id)
     {
         return Some(ForwardStoreChain {
             target_slot,
@@ -2459,6 +2475,10 @@ fn find_forward_spill_store_chain(
         let next_inst = &block.instructions[next_pos];
         if let Some((val_reg, target_slot)) = is_compiler_spill_store64(next_inst)
             && val_reg == dst
+            && !function
+                .memory_accesses
+                .iter()
+                .any(|access| access.instruction == next_inst.id)
         {
             chain_ids.push(next_inst.id);
             return Some(ForwardStoreChain {
@@ -2478,14 +2498,32 @@ fn find_forward_spill_store_chain(
     None
 }
 
-fn find_surviving_binding_replacement(
-    function: &SelectedFunction,
+struct SurvivingBindingReplacementQuery<'a> {
+    function: &'a SelectedFunction,
+    dominance: &'a super::BlockDominance,
+    target_block_index: usize,
     semantic_argument: semantic_vocabulary::ValueId,
     scalar_type: ScalarType,
     class: RegisterClassId,
-    excluded_regs: &[VirtualRegisterId],
-    excluded_insts: &[SelectedInstructionId],
+    excluded_regs: &'a [VirtualRegisterId],
+    excluded_insts: &'a [SelectedInstructionId],
+    already_elided: &'a [(usize, SelectedInstructionId)],
+}
+
+fn find_surviving_binding_replacement(
+    query: &SurvivingBindingReplacementQuery<'_>,
 ) -> Option<VirtualRegisterId> {
+    let SurvivingBindingReplacementQuery {
+        function,
+        dominance,
+        target_block_index,
+        semantic_argument,
+        scalar_type,
+        class,
+        excluded_regs,
+        excluded_insts,
+        already_elided,
+    } = *query;
     for reg in &function.virtual_registers {
         if excluded_regs.contains(&reg.id) || reg.scalar_type != scalar_type || reg.class != class {
             continue;
@@ -2493,16 +2531,31 @@ fn find_surviving_binding_replacement(
         match reg.origin {
             selected_instructions::VirtualRegisterOrigin::EntryParameter {
                 source_value, ..
+            } if source_value == semantic_argument
+                && dominance.dominates(0, target_block_index) =>
+            {
+                return Some(reg.id);
             }
-            | selected_instructions::VirtualRegisterOrigin::BlockParameter {
-                source_value, ..
-            } if source_value == semantic_argument => return Some(reg.id),
+            selected_instructions::VirtualRegisterOrigin::BlockParameter {
+                block,
+                source_value,
+                ..
+            } if source_value == semantic_argument
+                && function.block_index(block).is_some_and(|def_block| {
+                    dominance.dominates(def_block, target_block_index)
+                }) =>
+            {
+                return Some(reg.id);
+            }
             selected_instructions::VirtualRegisterOrigin::InstructionResult {
                 instruction,
                 source_value,
             } if source_value == semantic_argument
                 && !excluded_insts.contains(&instruction)
-                && instruction_block(function, instruction).is_some() =>
+                && !already_elided.iter().any(|&(_, id)| id == instruction)
+                && instruction_block(function, instruction).is_some_and(|def_block| {
+                    dominance.dominates(def_block, target_block_index)
+                }) =>
             {
                 return Some(reg.id);
             }
@@ -2521,15 +2574,36 @@ fn find_surviving_binding_replacement(
     None
 }
 
-fn find_backward_spill_load_chain(
-    function: &SelectedFunction,
+struct BackwardLoadChainInputs<'a> {
+    function: &'a SelectedFunction,
     block_index: usize,
     def_id: SelectedInstructionId,
     def_reg: VirtualRegisterId,
     victim: VirtualRegisterId,
-    definitions: &[StorageDefinition],
+    definitions: &'a [StorageDefinition],
     def_idx: usize,
+    dominance: &'a super::BlockDominance,
+    victim_dead_after_spill: bool,
+    already_elided: &'a [(usize, SelectedInstructionId)],
+    protected_registers: &'a [VirtualRegisterId],
+}
+
+fn find_backward_spill_load_chain(
+    inputs: &BackwardLoadChainInputs<'_>,
 ) -> Option<BackwardLoadChain> {
+    let BackwardLoadChainInputs {
+        function,
+        block_index,
+        def_id,
+        def_reg,
+        victim,
+        definitions,
+        def_idx,
+        dominance,
+        victim_dead_after_spill,
+        already_elided,
+        protected_registers,
+    } = *inputs;
     let block = &function.blocks[block_index];
     let def_pos = function
         .blocks
@@ -2543,6 +2617,10 @@ fn find_backward_spill_load_chain(
         let inst = block.instructions.get(curr_pos)?;
         if let Some((dst, src)) = is_compiler_spill_load64(inst)
             && dst == curr_reg
+            && !function
+                .memory_accesses
+                .iter()
+                .any(|access| access.instruction == inst.id)
         {
             steps.push((curr_pos, inst.id, curr_reg));
             source_slot = Some(src);
@@ -2577,7 +2655,7 @@ fn find_backward_spill_load_chain(
     let step_regs: Vec<VirtualRegisterId> = steps.iter().map(|&(_, _, r)| r).collect();
     let step_insts: Vec<SelectedInstructionId> = steps.iter().map(|&(_, id, _)| id).collect();
     for (k, &(_pos, inst_id, reg)) in steps.iter().enumerate() {
-        if reg == victim {
+        if reg == victim || protected_registers.contains(&reg) {
             break;
         }
         let shared_anchor = definitions.iter().enumerate().any(|(other_idx, other)| {
@@ -2632,7 +2710,11 @@ fn find_backward_spill_load_chain(
                 if argument != reg {
                     continue;
                 }
-                if k != 0 || parameter != victim || step_rewrite.is_some() {
+                if !victim_dead_after_spill
+                    || k != 0
+                    || parameter != victim
+                    || step_rewrite.is_some()
+                {
                     step_binding_ok = false;
                     break;
                 }
@@ -2640,14 +2722,19 @@ fn find_backward_spill_load_chain(
                     step_binding_ok = false;
                     break;
                 };
-                let Some(replacement) = find_surviving_binding_replacement(
-                    function,
-                    binding.semantic.argument,
-                    binding.semantic.scalar_type,
-                    param_reg.class,
-                    &step_regs,
-                    &step_insts,
-                ) else {
+                let Some(replacement) =
+                    find_surviving_binding_replacement(&SurvivingBindingReplacementQuery {
+                        function,
+                        dominance,
+                        target_block_index: block_index,
+                        semantic_argument: binding.semantic.argument,
+                        scalar_type: binding.semantic.scalar_type,
+                        class: param_reg.class,
+                        excluded_regs: &step_regs,
+                        excluded_insts: &step_insts,
+                        already_elided,
+                    })
+                else {
                     step_binding_ok = false;
                     break;
                 };
@@ -2760,6 +2847,8 @@ struct SameSlotElisionContext<'a> {
     shared_reload: &'a [bool],
     span_closes: &'a super::derivation::SparseBlockLists<usize>,
     window_uses: &'a [WindowUse],
+    dominance: &'a super::BlockDominance,
+    victim_dead_after_spill: bool,
 }
 
 fn plan_same_slot_elisions(
@@ -2775,6 +2864,8 @@ fn plan_same_slot_elisions(
         shared_reload,
         span_closes,
         window_uses,
+        dominance,
+        victim_dead_after_spill,
     } = *context;
     let settlement_blocks = (!function.boundary_settlements.is_empty()).then(|| {
         let mut flags = vec![false; function.blocks.len()];
@@ -2905,6 +2996,7 @@ fn plan_same_slot_elisions(
     }
 
     // Direction B: `Load64Frame(src) -> Copy* -> def` where `def` stores into `src`.
+    let mut protected_replacement_regs: Vec<VirtualRegisterId> = Vec::new();
     for (def_idx, definition) in definitions.iter().enumerate() {
         let StoragePosition::AfterInstruction(def_id) = definition.position else {
             continue;
@@ -2920,15 +3012,19 @@ fn plan_same_slot_elisions(
         let Some(accesses) = classified.get(slot_idx) else {
             continue;
         };
-        let Some(chain) = find_backward_spill_load_chain(
+        let Some(chain) = find_backward_spill_load_chain(&BackwardLoadChainInputs {
             function,
             block_index,
             def_id,
-            definition.register,
+            def_reg: definition.register,
             victim,
             definitions,
             def_idx,
-        ) else {
+            dominance,
+            victim_dead_after_spill,
+            already_elided: &assignment.elided_instructions,
+            protected_registers: &protected_replacement_regs,
+        }) else {
             continue;
         };
         if chain.source_slot != store_slot {
@@ -2996,6 +3092,9 @@ fn plan_same_slot_elisions(
                     &mut binding_rewrite_slots,
                     (block_index, old_arg, new_arg, param),
                 );
+                if !protected_replacement_regs.contains(&new_arg) {
+                    protected_replacement_regs.push(new_arg);
+                }
             }
         }
     }
@@ -3035,5 +3134,311 @@ mod tests {
         for (entry_index, &item) in items.iter().enumerate() {
             assert_eq!(item, (entry_index % 4, entry_index));
         }
+    }
+
+    #[test]
+    fn same_slot_binding_replacement_requires_dominance_dead_victim_and_surviving_definition() {
+        use selected_instructions::{
+            FrameStorageSlotId, SelectedBlock, SelectedBlockId, SelectedBlockOrigin,
+            SelectedBlocks, SelectedFunctionContracts, SelectedInstructionProvenance,
+            SelectedLocalStorageSlot, SelectedOperand, SelectedSuccessor, SelectedSuccessorRole,
+            SelectedTerminator, SelectedValueBinding, SelectedValueTransport,
+            VirtualRegisterOrigin,
+        };
+        use semantic_vocabulary::{BlockId, EdgeId, IntegerSign, IntegerType, MachineId, ValueId};
+        use std::sync::Arc;
+        use target_vocabulary::ValueBinding;
+
+        let machine = MachineId::new(1).unwrap();
+        let i64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Signed, 64).unwrap());
+        let gpr = RegisterClassId(0);
+        let shared_slot = LocalStorageSlotId::Spill {
+            register: VirtualRegisterId(99),
+        };
+        let semantic_arg = ValueId::new(7).unwrap();
+        let victim = VirtualRegisterId(3);
+        let mk_inst = |id: u32, kind: SelectedInstructionKind, operands: Vec<SelectedOperand>| {
+            SelectedInstruction {
+                id: SelectedInstructionId(id),
+                kind,
+                constraint: register_model::RegisterConstraintKey::instruction(1),
+                operands,
+                implicit_uses: Vec::new(),
+                implicit_defs: Vec::new(),
+                clobbers: Vec::new(),
+                provenance: SelectedInstructionProvenance::default(),
+            }
+        };
+        let op = |operand: u16, reg: u32, access: RegisterOperandAccess| SelectedOperand {
+            operand,
+            virtual_register: VirtualRegisterId(reg),
+            class: gpr,
+            access,
+            fixed_view: None,
+            tied_to: None,
+            early_clobber: false,
+        };
+        let mk_vreg = |id: u32, origin: VirtualRegisterOrigin| VirtualRegister {
+            id: VirtualRegisterId(id),
+            class: gpr,
+            scalar_type: i64_ty,
+            origin,
+            entry_fixed_view: None,
+            definition_site: None,
+        };
+        let mk_succ =
+            |block: u32, edge: u32, bindings: Vec<SelectedValueBinding>| SelectedSuccessor {
+                role: SelectedSuccessorRole::Semantic,
+                block: SelectedBlockId(block),
+                source_target: BlockId::new(u64::from(block + 1)).unwrap(),
+                psi_edge: Some(EdgeId::new(u64::from(edge)).unwrap()),
+                bindings,
+                structural_bindings: Vec::new(),
+                structural_case: None,
+                work: Vec::new(),
+            };
+
+        // Diamond CFG: B0 -> (B1, B2) -> B3.
+        // r0 (inst 0 in B0) dominates B1 and B2.
+        // r1 (inst 1 in B1) is a Load64Frame(shared_slot) feeding B3's victim param.
+        // r2 (inst 2 in B2) is a sibling Load64Frame(shared_slot) with the SAME semantic_arg,
+        // placed FIRST in `virtual_registers` so naive scanning would pick non-dominating r2!
+        let function = SelectedFunction {
+            contracts: Arc::new(SelectedFunctionContracts {
+                machine,
+                attachment: None,
+                provenance: target_vocabulary::TerminalPsiProvenance::default(),
+                structural: None,
+                structural_block_parameters: Vec::new(),
+                local_storage_slots: vec![SelectedLocalStorageSlot {
+                    id: shared_slot,
+                    byte_size: 8,
+                    alignment: 8,
+                }],
+                outgoing_arguments: Vec::new(),
+                calls: Vec::new(),
+                normalized_foreign_calls: Vec::new(),
+                memory_accesses: Vec::new(),
+                boundary_settlements: Vec::new(),
+                virtual_registers: vec![
+                    mk_vreg(
+                        2,
+                        VirtualRegisterOrigin::InstructionResult {
+                            instruction: SelectedInstructionId(2),
+                            source_value: semantic_arg,
+                        },
+                    ),
+                    mk_vreg(
+                        1,
+                        VirtualRegisterOrigin::InstructionResult {
+                            instruction: SelectedInstructionId(1),
+                            source_value: semantic_arg,
+                        },
+                    ),
+                    mk_vreg(
+                        0,
+                        VirtualRegisterOrigin::InstructionResult {
+                            instruction: SelectedInstructionId(0),
+                            source_value: semantic_arg,
+                        },
+                    ),
+                    mk_vreg(
+                        3,
+                        VirtualRegisterOrigin::BlockParameter {
+                            block: SelectedBlockId(3),
+                            parameter_index: 0,
+                            source_value: ValueId::new(8).unwrap(),
+                        },
+                    ),
+                ],
+            }),
+            entry_block: SelectedBlockId(0),
+            blocks: SelectedBlocks::from(vec![
+                SelectedBlock {
+                    id: SelectedBlockId(0),
+                    origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                    instructions: vec![mk_inst(
+                        0,
+                        SelectedInstructionKind::CopyI64,
+                        vec![
+                            op(0, 99, RegisterOperandAccess::Use),
+                            op(1, 0, RegisterOperandAccess::Def),
+                        ],
+                    )],
+                    terminator: SelectedTerminator::ConditionalBranch {
+                        instruction: mk_inst(
+                            10,
+                            SelectedInstructionKind::BranchIfNonZeroI64,
+                            vec![op(0, 0, RegisterOperandAccess::Use)],
+                        ),
+                        when_nonzero: mk_succ(1, 1, Vec::new()),
+                        when_zero: mk_succ(2, 2, Vec::new()),
+                    },
+                },
+                SelectedBlock {
+                    id: SelectedBlockId(1),
+                    origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
+                    instructions: vec![mk_inst(
+                        1,
+                        SelectedInstructionKind::Load64Frame {
+                            slot: FrameStorageSlotId::Local(shared_slot),
+                            byte_offset: 0,
+                        },
+                        vec![op(0, 1, RegisterOperandAccess::Def)],
+                    )],
+                    terminator: SelectedTerminator::Jump {
+                        instruction: mk_inst(11, SelectedInstructionKind::Jump, Vec::new()),
+                        successor: mk_succ(
+                            3,
+                            3,
+                            vec![SelectedValueBinding {
+                                semantic: ValueBinding {
+                                    argument: semantic_arg,
+                                    parameter: ValueId::new(8).unwrap(),
+                                    scalar_type: i64_ty,
+                                },
+                                transport: SelectedValueTransport::Registers {
+                                    argument: VirtualRegisterId(1),
+                                    parameter: victim,
+                                },
+                            }],
+                        ),
+                    },
+                },
+                SelectedBlock {
+                    id: SelectedBlockId(2),
+                    origin: SelectedBlockOrigin::Source(BlockId::new(3).unwrap()),
+                    instructions: vec![mk_inst(
+                        2,
+                        SelectedInstructionKind::Load64Frame {
+                            slot: FrameStorageSlotId::Local(shared_slot),
+                            byte_offset: 0,
+                        },
+                        vec![op(0, 2, RegisterOperandAccess::Def)],
+                    )],
+                    terminator: SelectedTerminator::Jump {
+                        instruction: mk_inst(12, SelectedInstructionKind::Jump, Vec::new()),
+                        successor: mk_succ(
+                            3,
+                            4,
+                            vec![SelectedValueBinding {
+                                semantic: ValueBinding {
+                                    argument: semantic_arg,
+                                    parameter: ValueId::new(8).unwrap(),
+                                    scalar_type: i64_ty,
+                                },
+                                transport: SelectedValueTransport::Registers {
+                                    argument: VirtualRegisterId(2),
+                                    parameter: victim,
+                                },
+                            }],
+                        ),
+                    },
+                },
+                SelectedBlock {
+                    id: SelectedBlockId(3),
+                    origin: SelectedBlockOrigin::Source(BlockId::new(4).unwrap()),
+                    instructions: Vec::new(),
+                    terminator: SelectedTerminator::Return {
+                        instruction: mk_inst(13, SelectedInstructionKind::ReturnUnit, Vec::new()),
+                        psi_return_edge: EdgeId::new(5).unwrap(),
+                    },
+                },
+            ]),
+        };
+
+        let dominance = super::super::BlockDominance::of_function(0, &function).unwrap();
+        let definitions = vec![StorageDefinition {
+            block_index: 1,
+            position: StoragePosition::AfterInstruction(SelectedInstructionId(1)),
+            register: VirtualRegisterId(1),
+        }];
+
+        // 1. Replacement skips non-dominating sibling r2 and picks dominating r0.
+        let replacement = find_surviving_binding_replacement(&SurvivingBindingReplacementQuery {
+            function: &function,
+            dominance: &dominance,
+            target_block_index: 1,
+            semantic_argument: semantic_arg,
+            scalar_type: i64_ty,
+            class: gpr,
+            excluded_regs: &[VirtualRegisterId(1)],
+            excluded_insts: &[SelectedInstructionId(1)],
+            already_elided: &[],
+        });
+        assert_eq!(replacement, Some(VirtualRegisterId(0)));
+
+        // 2. If r0's defining instruction was already elided, no replacement is returned.
+        let none_when_elided =
+            find_surviving_binding_replacement(&SurvivingBindingReplacementQuery {
+                function: &function,
+                dominance: &dominance,
+                target_block_index: 1,
+                semantic_argument: semantic_arg,
+                scalar_type: i64_ty,
+                class: gpr,
+                excluded_regs: &[VirtualRegisterId(1)],
+                excluded_insts: &[SelectedInstructionId(1)],
+                already_elided: &[(0, SelectedInstructionId(0))],
+            });
+        assert_eq!(none_when_elided, None);
+
+        // 3. When victim is NOT dead after spilling (retained uses exist), Direction B
+        // must not rewrite the edge binding or elide inst 1.
+        let live_victim_chain = find_backward_spill_load_chain(&BackwardLoadChainInputs {
+            function: &function,
+            block_index: 1,
+            def_id: SelectedInstructionId(1),
+            def_reg: VirtualRegisterId(1),
+            victim,
+            definitions: &definitions,
+            def_idx: 0,
+            dominance: &dominance,
+            victim_dead_after_spill: false,
+            already_elided: &[],
+            protected_registers: &[],
+        })
+        .expect("chain found");
+        assert!(live_victim_chain.dead_ids.is_empty());
+        assert_eq!(live_victim_chain.binding_rewrite, None);
+
+        // 4. When victim IS dead after spilling, inst 1 is elided and rewritten to dominating r0,
+        // unless r1 is protected by an earlier accepted binding rewrite.
+        let dead_victim_chain = find_backward_spill_load_chain(&BackwardLoadChainInputs {
+            function: &function,
+            block_index: 1,
+            def_id: SelectedInstructionId(1),
+            def_reg: VirtualRegisterId(1),
+            victim,
+            definitions: &definitions,
+            def_idx: 0,
+            dominance: &dominance,
+            victim_dead_after_spill: true,
+            already_elided: &[],
+            protected_registers: &[],
+        })
+        .expect("chain found");
+        assert_eq!(dead_victim_chain.dead_ids, vec![SelectedInstructionId(1)]);
+        assert_eq!(
+            dead_victim_chain.binding_rewrite,
+            Some((VirtualRegisterId(1), VirtualRegisterId(0), victim))
+        );
+
+        let protected_chain = find_backward_spill_load_chain(&BackwardLoadChainInputs {
+            function: &function,
+            block_index: 1,
+            def_id: SelectedInstructionId(1),
+            def_reg: VirtualRegisterId(1),
+            victim,
+            definitions: &definitions,
+            def_idx: 0,
+            dominance: &dominance,
+            victim_dead_after_spill: true,
+            already_elided: &[],
+            protected_registers: &[VirtualRegisterId(1)],
+        })
+        .expect("chain found");
+        assert!(protected_chain.dead_ids.is_empty());
+        assert_eq!(protected_chain.binding_rewrite, None);
     }
 }
