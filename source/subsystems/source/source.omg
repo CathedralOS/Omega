@@ -11,10 +11,10 @@
 // - `complexity/`: symbolic work estimation and reports (`complexity.omg`)
 // - `analysis/`: advisory layout, access, and allocation analyses (`analysis.omg`)
 
-use {wire}/codec_bytes.omg;
-use keywords.omg as kw;
-use lexer.omg as lex;
-use utf8.omg;
+use {omega_source_text}/source_text.omg as text_helpers;
+use {source_lexer_literals}/keywords.omg as kw;
+use {source_lexer_literals}/lexer.omg as lex;
+use {source_lexer_literals}/utf8.omg;
 use requires.omg as source_requires;
 use format/format.omg as source_format;
 use format/rules.omg as format_rules;
@@ -121,16 +121,7 @@ public machine append_bytes(
     requires cursor <= output.length
     ensures result <= output.length
 {
-    let remaining: u64 = output.length - cursor;
-    let copy_length: u64 = match source.length <= remaining {
-        true -> source.length,
-        false -> remaining
-    };
-    let written: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(output, cursor, @source[0u64..copy_length]);
-    match written.ok && written.next_pos <= output.length {
-        true -> written.next_pos,
-        false -> cursor
-    }
+    |text_helpers|::append_bytes(output, cursor, source)
 }
 
 public machine append_u64_decimal(
@@ -141,54 +132,7 @@ public machine append_u64_decimal(
     requires cursor <= output.length
     ensures result <= output.length
 {
-    mutable digits: [u8; 20];
-    let digit_count: u64 = extract_digits(value, @mutable digits[..], 0u64);
-    emit_reversed(output, cursor, @digits[..], digit_count)
-
-    machine extract_digits(
-        remaining: u64,
-        digit_buffer: @mutable [u8],
-        written_count: u64
-    ) -> u64
-        requires digit_buffer.length == 20u64
-        requires written_count <= 20u64
-        ensures result <= 20u64
-        terminates by 20u64 - written_count
-    {
-        match written_count >= 20u64 {
-            true -> written_count,
-            false -> {
-                let digit_byte: u8 = 48u8 + ((remaining % 10u64) as u8);
-                digit_buffer[written_count] = digit_byte;
-                let quotient: u64 = remaining / 10u64;
-                match quotient == 0u64 {
-                    true -> written_count + 1u64,
-                    false -> extract_digits(quotient, digit_buffer, written_count + 1u64)
-                }
-            }
-        }
-    }
-
-    machine emit_reversed(
-        destination: @mutable [u8],
-        write_cursor: u64,
-        digit_buffer: @[u8],
-        remaining_digits: u64
-    ) -> u64
-        requires write_cursor <= destination.length
-        requires remaining_digits <= digit_buffer.length
-        ensures result <= destination.length
-        terminates by remaining_digits
-    {
-        transition remaining_digits > 0u64 && write_cursor < destination.length {
-            true -> {
-                let next_remaining: u64 = remaining_digits - 1u64;
-                destination[write_cursor] = digit_buffer[next_remaining];
-                emit_reversed(destination, write_cursor + 1u64, digit_buffer, next_remaining)
-            },
-            false -> write_cursor
-        }
-    }
+    |text_helpers|::append_u64_decimal(output, cursor, value)
 }
 
 public machine format_parse_diagnostic(

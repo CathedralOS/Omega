@@ -1,8 +1,10 @@
+use {omega}/build/dependency.omg;
 use literals_test.omg as ltest;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "source_lexer_literals" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation/source-text" }));
     _ = builder.tests.group::<|ltest|::LiteralsTests::run, |ltest|::with_literals_bufs>();
 }

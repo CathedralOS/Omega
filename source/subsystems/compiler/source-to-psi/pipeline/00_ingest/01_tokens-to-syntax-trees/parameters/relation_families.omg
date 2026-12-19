@@ -1,7 +1,7 @@
 // parameters/generics.rs::relation_family_signature. The mathematical
 // reader has already reduced the right-associated arrow. Validate each
 // domain as it becomes a parameter and retain the ordinary result sort.
-use {omega_source}/source.omg as source_text;
+use {omega_source_text}/source_text.omg;
 use {syntax_trees_text}/declarations.omg as decl;
 use {syntax_trees_text}/mathematics.omg as math;
 use {syntax_trees_text}/names/identifiers.omg;

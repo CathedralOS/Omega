@@ -1,5 +1,5 @@
 use driver/source_batch/provider_members.omg as providers;
-use {omega_source}/source.omg as src;
+use {omega_source_text}/source_text.omg as src;
 use source_to_psi_envelope.omg as envelope;
 use {checked_program}/checked_program_verdict.omg as verdict;
 use {lowered_program_to_checked_program}/check_lowered.omg as checking;

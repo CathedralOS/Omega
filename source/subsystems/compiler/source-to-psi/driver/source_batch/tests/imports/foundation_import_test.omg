@@ -8,7 +8,7 @@ use driver/source_batch/imports/foundation_import.omg as foundation;
 use {compiler_foundation}/numerics/arithmetic.omg as numeric;
 use {syntax_trees_text}/expressions/values.omg as exprs;
 use {symbol_resolved_trees_to_typed_trees}/expressions/projection_embeddings.omg as embeddings;
-use {omega_source}/source.omg as src;
+use {omega_source_text}/source_text.omg as src;
 use {bundled_declarations}/bundled_declarations.omg as bundled;
 use {compiler_foundation}/declaration-identity/builtin.omg;
 use {omega_source_text}/source_text.omg;

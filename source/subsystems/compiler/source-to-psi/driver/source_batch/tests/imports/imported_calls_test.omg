@@ -1,4 +1,4 @@
-use {omega_source}/source.omg as src;
+use {omega_source_text}/source_text.omg as src;
 use {checked_program}/checked_program_verdict.omg as checked;
 use {lowered_program_to_checked_program}/check_lowered.omg as stage06;
 use {checked_program_to_psi}/publish_canonical_psiart.omg as stage07;

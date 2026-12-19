@@ -1,7 +1,7 @@
 // Support file: Layer 1 (Lexer) positive and negative twin tests.
 // Edge cases cross-checked against MARK II (00_source-files-to-tokens/tests/lexing.rs).
 
-use lexer.omg as lex;
+use {source_lexer_literals}/lexer.omg as lex;
 
 machine test_lex_empty(
     ts: @mutable |lex|::TokenStream

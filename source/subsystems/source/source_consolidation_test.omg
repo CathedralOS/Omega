@@ -1,8 +1,8 @@
 // Positive and negative twin tests covering Stage 1 `omega_source` consolidation
 // onto canonical `{omega_source_text}` and `{wire}` packages.
 
-use utf8.omg;
-use keywords.omg as kw;
+use {source_lexer_literals}/utf8.omg;
+use {source_lexer_literals}/keywords.omg as kw;
 use source.omg as src;
 use format/format.omg as fmt;
 use format/stream.omg as strm;

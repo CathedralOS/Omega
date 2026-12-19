@@ -1,5 +1,5 @@
 // Exercise Stage 01 with the same Stage 00 stream as source_syntax::parse_text.
-use {omega_source}/source.omg as src;
+use {omega_source_text}/source_text.omg as src;
 use pipeline/00_ingest/00_source-files-to-tokens/lexer.omg;
 use source-syntax/source_syntax.omg as syntax;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;

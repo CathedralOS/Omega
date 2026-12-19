@@ -1,4 +1,4 @@
-use {omega_source}/source.omg as src;
+use {omega_source_text}/source_text.omg as src;
 use source-syntax/source_syntax.omg as syntax;
 use {syntax_trees_text}/expressions/values.omg;
 
