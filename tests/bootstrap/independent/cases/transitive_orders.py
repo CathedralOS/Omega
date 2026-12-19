@@ -36150,6 +36150,354 @@ public machine main() -> u8 { 0u8 }
     )
 
 
+def chained_diff_add_alias_field_rec_order_rfield_upper_and_rec_diff_rank_cases():
+    pos_chained_diff_add = b"""
+machine copy_window(bytes: @[u8], start_offset: u64) -> u8
+    requires start_offset <= bytes.length
+{
+    transition 68u64 <= bytes.length - start_offset && start_offset <= 18446744073709551547u64 {
+        false -> 0u8,
+        true -> {
+            let c_start: u64 = start_offset + 8u64;
+            let c_end: u64 = c_start + 32u64;
+            let sub: @[u8] = @bytes[c_start..c_end];
+            transition sub[0] == 10u8 && sub[31] == 11u8 {
+                true -> 21u8,
+                false -> 0u8
+            }
+        }
+    }
+}
+
+machine copy_window_strict(bytes: @[u8], start_offset: u64) -> u8
+    requires start_offset <= bytes.length
+{
+    transition 67u64 < bytes.length - start_offset && start_offset <= 18446744073709551547u64 {
+        false -> 0u8,
+        true -> {
+            let c_start: u64 = start_offset + 8u64;
+            let c_end: u64 = c_start + 60u64;
+            let sub: @[u8] = @bytes[c_start..c_end];
+            transition sub[0] == 10u8 && sub[59] == 11u8 {
+                true -> 21u8,
+                false -> 0u8
+            }
+        }
+    }
+}
+
+public machine main() -> u8 {
+    mutable buf: [u8; 80] = zero_value::<[u8; 80]>();
+    buf[12] = 10u8;
+    buf[43] = 11u8;
+    buf[71] = 11u8;
+    let a: u8 = copy_window(@buf[0..80], 4u64);
+    let b: u8 = copy_window_strict(@buf[0..80], 4u64);
+    transition a == 21u8 && b == 21u8 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+    pos_alias_local_field = b"""
+data Pos [copy] {
+    index: u64;
+    found: bool;
+}
+
+machine find_pos(entries: @[u64], key: u64) -> Pos
+    ensures result.index <= entries.length
+{
+    transition entries.length > 0u64 && entries[0] == key {
+        true -> Pos { index: 0u64, found: true },
+        false -> Pos { index: entries.length, found: false }
+    }
+}
+
+machine touch_at(entries: @mutable [u64], idx: u64, count: u64) -> u64
+    requires idx <= count, count <= entries.length
+{
+    count - idx
+}
+
+machine run_alias(entries: @mutable [u64], count: u64, key: u64) -> u64
+    requires count <= entries.length
+{
+    let pos: Pos = find_pos(@entries[0..count], key);
+    let idx: u64 = pos.index;
+    touch_at(entries, idx, count)
+}
+
+public machine main() -> u8 {
+    mutable arr: [u64; 4] = [7u64, 8u64, 9u64, 10u64];
+    let r1: u64 = run_alias(@mutable arr[0..4], 3u64, 7u64);
+    let r2: u64 = run_alias(@mutable arr[0..4], 3u64, 99u64);
+    transition r1 == 3u64 && r2 == 0u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+    pos_rec_field_entry_order = b"""
+data DfsState [copy] {
+    dfs_len: u64;
+    visited: u64;
+}
+
+machine pop_top(state: DfsState, n: u64, dfs_node: @[u64]) -> u64
+    requires state.dfs_len > 0u64, state.dfs_len <= n, n <= dfs_node.length
+{
+    let top: u64 = state.dfs_len - 1u64;
+    dfs_node[top]
+}
+
+public machine main() -> u8 {
+    let nodes: [u64; 3] = [10u64, 42u64, 99u64];
+    let st: DfsState = DfsState { dfs_len: 2u64, visited: 1u64 };
+    let v: u64 = pop_top(st, 3u64, @nodes[0..3]);
+    transition v == 42u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+    pos_rfield_param_upper = b"""
+data Upsert [copy] {
+    new_len: u64;
+    inserted: bool;
+}
+
+machine upsert_pair(pairs: @[u64], len: u64, add: bool) -> Upsert
+    requires len < pairs.length
+    ensures result.new_len <= len + 1u64
+{
+    match add {
+        false -> Upsert { new_len: len, inserted: false },
+        true -> Upsert { new_len: len + 1u64, inserted: true }
+    }
+}
+
+machine upsert_strict(pairs: @[u64], len: u64) -> Upsert
+    requires len <= 1000u64, len + 2u64 <= pairs.length
+    ensures result.new_len < len + 2u64
+{
+    Upsert { new_len: len + 1u64, inserted: true }
+}
+
+public machine main() -> u8 {
+    let pairs: [u64; 4] = [1u64, 2u64, 3u64, 4u64];
+    let u1: Upsert = upsert_pair(@pairs[0..4], 2u64, true);
+    let u2: Upsert = upsert_pair(@pairs[0..4], 2u64, false);
+    let u3: Upsert = upsert_strict(@pairs[0..4], 1u64);
+    transition u1.new_len == 3u64 && u2.new_len == 2u64 && u3.new_len == 2u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+    pos_rec_diff_rank = b"""
+data Cursor [copy] {
+    pos: u64;
+    end: u64;
+}
+
+machine advance(c: Cursor) -> Cursor {
+    transition c.pos < c.end {
+        true -> Cursor { pos: c.pos + 1u64, end: c.end },
+        false -> c
+    }
+}
+
+machine scan_diff(c: Cursor) -> u64
+    terminates by c.end - c.pos
+    requires c.pos <= c.end
+{
+    let next: Cursor = advance(c);
+    transition next.pos <= next.end && next.end - next.pos < c.end - c.pos {
+        true -> scan_diff(next),
+        false -> c.pos
+    }
+}
+
+machine scan_comp(c: Cursor) -> u64
+    terminates by c.end - c.pos
+    requires c.pos <= c.end
+{
+    let next: Cursor = advance(c);
+    transition next.pos <= next.end && next.end <= c.end && c.pos < next.pos {
+        true -> scan_comp(next),
+        false -> c.pos
+    }
+}
+
+public machine main() -> u8 {
+    let c: Cursor = Cursor { pos: 2u64, end: 7u64 };
+    let r1: u64 = scan_diff(c);
+    let r2: u64 = scan_comp(c);
+    transition r1 == 7u64 && r2 == 7u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+    neg_chained_diff_oob = b"""
+machine bad_copy(bytes: @[u8], start_offset: u64) -> u8
+    requires start_offset <= bytes.length
+{
+    transition 68u64 <= bytes.length - start_offset && start_offset <= 1000000u64 {
+        false -> 0u8,
+        true -> {
+            let c_start: u64 = start_offset + 8u64;
+            let c_end: u64 = c_start + 61u64;
+            let sub: @[u8] = @bytes[c_start..c_end];
+            sub[0]
+        }
+    }
+}
+
+public machine main() -> u8 { 0u8 }
+"""
+    neg_alias_local_field_strict = b"""
+data Pos [copy] {
+    index: u64;
+    found: bool;
+}
+
+machine find_pos(entries: @[u64]) -> Pos
+    ensures result.index <= entries.length
+{
+    Pos { index: entries.length, found: false }
+}
+
+machine need_strict(entries: @mutable [u64], idx: u64, count: u64) -> u64
+    requires idx < count, count <= entries.length
+{
+    entries[idx]
+}
+
+machine bad_alias(entries: @mutable [u64], count: u64) -> u64
+    requires count <= entries.length
+{
+    let pos: Pos = find_pos(@entries[0..count]);
+    let idx: u64 = pos.index;
+    need_strict(entries, idx, count)
+}
+
+public machine main() -> u8 { 0u8 }
+"""
+    neg_rec_field_missing_upper = b"""
+data DfsState [copy] {
+    dfs_len: u64;
+    visited: u64;
+}
+
+machine bad_pop(state: DfsState, n: u64, dfs_node: @[u64]) -> u64
+    requires state.dfs_len > 0u64, state.dfs_len <= n
+{
+    let top: u64 = state.dfs_len - 1u64;
+    dfs_node[top]
+}
+
+public machine main() -> u8 { 0u8 }
+"""
+    neg_rfield_param_upper_overflow = b"""
+data Upsert [copy] {
+    new_len: u64;
+    inserted: bool;
+}
+
+machine bad_upsert_ovf(pairs: @[u64], len: u64) -> Upsert
+    requires len < pairs.length
+    ensures result.new_len <= len + 2u64
+{
+    Upsert { new_len: len + 1u64, inserted: true }
+}
+
+public machine main() -> u8 { 0u8 }
+"""
+    neg_rfield_param_upper_exceeds = b"""
+data Upsert [copy] {
+    new_len: u64;
+    inserted: bool;
+}
+
+machine bad_upsert_exceeds(pairs: @[u64], len: u64) -> Upsert
+    requires len <= 1000u64, len + 2u64 <= pairs.length
+    ensures result.new_len <= len + 1u64
+{
+    Upsert { new_len: len + 2u64, inserted: true }
+}
+
+public machine main() -> u8 { 0u8 }
+"""
+    neg_rec_diff_rank_missing_req = b"""
+data Cursor [copy] {
+    pos: u64;
+    end: u64;
+}
+
+machine bad_wf(c: Cursor) -> u64
+    terminates by c.end - c.pos
+{
+    c.pos
+}
+
+public machine main() -> u8 { 0u8 }
+"""
+    neg_rec_diff_rank_not_strict = b"""
+data Cursor [copy] {
+    pos: u64;
+    end: u64;
+}
+
+machine advance(c: Cursor) -> Cursor { c }
+
+machine bad_step(c: Cursor) -> u64
+    terminates by c.end - c.pos
+    requires c.pos <= c.end
+{
+    let next: Cursor = advance(c);
+    transition next.pos <= next.end && next.end - next.pos <= c.end - c.pos {
+        true -> bad_step(next),
+        false -> c.pos
+    }
+}
+
+public machine main() -> u8 { 0u8 }
+"""
+
+    p1, _, _, _ = encode([("app", 0)], [], [(0, pos_chained_diff_add)], 0, b"main", paths=["main.omg"])
+    p2, _, _, _ = encode([("app", 0)], [], [(0, pos_alias_local_field)], 0, b"main", paths=["main.omg"])
+    p3, _, _, _ = encode([("app", 0)], [], [(0, pos_rec_field_entry_order)], 0, b"main", paths=["main.omg"])
+    p4, _, _, _ = encode([("app", 0)], [], [(0, pos_rfield_param_upper)], 0, b"main", paths=["main.omg"])
+    p5, _, _, _ = encode([("app", 0)], [], [(0, pos_rec_diff_rank)], 0, b"main", paths=["main.omg"])
+    n1, _, _, n1r = encode([("app", 0)], [], [(0, neg_chained_diff_oob)], 0, b"main", paths=["main.omg"])
+    n2, _, _, n2r = encode([("app", 0)], [], [(0, neg_alias_local_field_strict)], 0, b"main", paths=["main.omg"])
+    n3, _, _, n3r = encode([("app", 0)], [], [(0, neg_rec_field_missing_upper)], 0, b"main", paths=["main.omg"])
+    n4, _, _, n4r = encode([("app", 0)], [], [(0, neg_rfield_param_upper_overflow)], 0, b"main", paths=["main.omg"])
+    n5, _, _, n5r = encode([("app", 0)], [], [(0, neg_rfield_param_upper_exceeds)], 0, b"main", paths=["main.omg"])
+    n6, _, _, n6r = encode([("app", 0)], [], [(0, neg_rec_diff_rank_missing_req)], 0, b"main", paths=["main.omg"])
+    n7, _, _, n7r = encode([("app", 0)], [], [(0, neg_rec_diff_rank_not_strict)], 0, b"main", paths=["main.omg"])
+    return (
+        [
+            ("chained-diff-add-pr169", p1, 42),
+            ("alias-local-field-order-pr169", p2, 42),
+            ("rec-field-entry-order-pr169", p3, 42),
+            ("rfield-param-upper-pr169", p4, 42),
+            ("rec-diff-rank-pr169", p5, 42),
+        ],
+        [
+            ("chained-diff-oob-refused-pr169", n1, (2, n1r[0][1] + neg_chained_diff_oob.index(b"..c_end]"))),
+            ("alias-local-field-strict-refused-pr169", n2, (2, n2r[0][1] + neg_alias_local_field_strict.rindex(b"need_strict(entries"))),
+            ("rec-field-missing-upper-refused-pr169", n3, (2, n3r[0][1] + neg_rec_field_missing_upper.index(b"dfs_node[top]"))),
+            ("rfield-param-upper-ovf-refused-pr169", n4, (2, n4r[0][1] + neg_rfield_param_upper_overflow.index(b"ensures result.new_len <= len + 2u64"))),
+            ("rfield-param-upper-exceeds-refused-pr169", n5, (2, n5r[0][1] + neg_rfield_param_upper_exceeds.index(b"ensures result.new_len <= len + 1u64"))),
+            ("rec-diff-rank-missing-req-refused-pr169", n6, (1, n6r[0][1] + neg_rec_diff_rank_missing_req.index(b"machine bad_wf"))),
+            ("rec-diff-rank-not-strict-refused-pr169", n7, (2, n7r[0][1] + neg_rec_diff_rank_not_strict.index(b"bad_step(next)"))),
+        ],
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -36669,6 +37017,9 @@ if __name__ == "__main__":
     ef_pr168_pos, ef_pr168_neg = entry_floors_noncopy_projection_strict_upper_cond_guard_and_pfield_upper_cases()
     programs.extend(ef_pr168_pos)
     refusals.extend(ef_pr168_neg)
+    cd_pr169_pos, cd_pr169_neg = chained_diff_add_alias_field_rec_order_rfield_upper_and_rec_diff_rank_cases()
+    programs.extend(cd_pr169_pos)
+    refusals.extend(cd_pr169_neg)
     run_cases(__doc__, programs, refusals)
 
 

@@ -2798,6 +2798,15 @@ machine OmegaScalarCompiler::derived_scalar_order(
         transition self.value_kinds[init_expr] {
             OmegaCheckedValueKind::Call -> rf_call(lroot, fld, self.value_payloads[init_expr],
                 self.parser.call_expressions[self.parser.expressions[init_expr].payload0])
+            OmegaCheckedValueKind::Place -> rf_init_place(fld, init_expr)
+            _ -> rf_right_entry()
+        }
+    }
+    machine rf_init_place(fld: i32, init_expr: i32) {
+        transition (fld < 0) && (self.place_fields[init_expr] >= 0) &&
+            (self.place_indirect[init_expr] == 0) &&
+            (self.place_roots[init_expr] >= 65536) && (self.place_roots[init_expr] < 81920) {
+            true -> rf_place(self.place_roots[init_expr], self.place_fields[init_expr])
             _ -> rf_right_entry()
         }
     }
@@ -4228,13 +4237,21 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
         }
     }
     machine guard_diff_len_add(expr: i32, row: OmegaBinaryExpressionSyntax) {
-        transition expr == index {
+        transition (expr == index) ||
+            ((self.stable_predicate(state_index, row.left) == 1) && (self.stable_predicate(state_index, row.right) == 1)) {
             true -> guard_diff_len_check(expr, row,
                 self.guard_diff_upper_operand(state_index, before, row.left, row.right, guard, truth, strict, 1))
             _ -> sub_offset_len_add(expr, row)
         }
     }
     machine guard_diff_len_check(expr: i32, row: OmegaBinaryExpressionSyntax, hi: i32) {
+        transition (hi >= 0) && (self.slice_length_operand(hi, slot) == 1) {
+            true -> 1
+            _ -> guard_diff_len_chain(expr, row,
+                self.guard_diff_chained_const_upper(state_index, before, expr, 0, guard, truth, strict, 4))
+        }
+    }
+    machine guard_diff_len_chain(expr: i32, row: OmegaBinaryExpressionSyntax, hi: i32) {
         transition (hi >= 0) && (self.slice_length_operand(hi, slot) == 1) {
             true -> 1
             _ -> sub_offset_len_add(expr, row)
