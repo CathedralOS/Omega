@@ -1830,6 +1830,27 @@ impl<'a> Permissions<'_, 'a> {
                 sites.push((*position, call.owner));
                 continue;
             }
+            if let Some(op) = operation
+                && call.owner == terminal_psi::InvocationOwner::Operation(op.id)
+                && let OperationKind::BoundaryCall { boundary, .. } = &op.kind
+                && self
+                    .module
+                    .boundary_machine(*boundary)
+                    .is_some_and(|header| {
+                        header.declaration.as_ref().is_some_and(|declaration| {
+                            declaration.execution
+                                == terminal_psi::CheckedBoundaryExecution::OwnedActivation(
+                                    language_core::sealed_intrinsics::ActivationOperation::Park,
+                                )
+                        })
+                    })
+            {
+                // Park transfers the issued request into the suspended frame.
+                // It does not inspect or mutate the request's backing. The
+                // sealed route and linear transfer are checked independently.
+                sites.push((*position, call.owner));
+                continue;
+            }
             if let Some(accesses) = operation.and_then(|op| {
                 self.compiler_owned_argument_accesses(op, call)
                     .or_else(|| self.access_view_accessor_argument_accesses(op, call))
