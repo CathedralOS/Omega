@@ -288,66 +288,79 @@ machine parse_children(
         },
         limit >= stack.frames.length -> Result::Incomplete,
         _ -> {
-            let keyword: |input|::ParserCursor = |input|::skip_public(stream, cursor, |tokens|::COMPACT_MAX_TOKENS);
-            let visible: bool = keyword.pos != cursor.pos;
-            let assembly_body: bool = |bodies|::assembly_prefix(source, stream, @stream.kinds[0..cursor.end], keyword.pos);
-            let boundary: bool = !assembly_body && |input|::cursor_code(stream, keyword) != |tokens|::KEYWORD_BASE + |keywords|::KW_MACHINE;
-            let introducer: |input|::ParserCursor = match boundary || assembly_body {
-                true -> |input|::cursor_advance(stream, keyword),
-                false -> keyword
+            let visible: bool = |input|::cursor_code(stream, cursor) == |tokens|::KEYWORD_BASE + |keywords|::KW_PUBLIC;
+            let keyword: |input|::ParserCursor = match visible {
+                true -> |input|::cursor_advance(stream, cursor),
+                false -> cursor
             };
-            transition |input|::cursor_code(stream, introducer) != |tokens|::KEYWORD_BASE + |keywords|::KW_MACHINE {
-                true -> refuse(stream, introducer, |expected|::MemberError::ExpectedTrait),
+            transition visible && |input|::cursor_code(stream, keyword) == |tokens|::KEYWORD_BASE + |keywords|::KW_PUBLIC {
+                true -> {
+                    let dup_span: |tokens|::TokenSpan = |tokens|::stream_span(stream, keyword.pos);
+                    Result::Refused {
+                        error: |expected|::duplicate_public(dup_span.start as u64, dup_span.end as u64)
+                    }
+                },
                 false -> {
-                    let head: |input|::ParserCursor = |input|::cursor_advance(stream, introducer);
-                    let child: Result = parse_prefix(
-                        source,
-                        stream,
-                        head,
-                        visible,
-                        boundary,
-                        assembly_body,
-                        |ids|::ident_missing(),
-                        generation,
-                        members,
-                        used,
-                        clauses,
-                        parameters,
-                        tables,
-                        pending
-                    );
-                    transition child {
-                        Result::Parsed { declaration, rest, next_member } -> {
-                            transition {
-                                rest.pos <= cursor.pos -> Result::Incomplete,
-                                assembly_body && declaration.service_reach_is_installation_bound -> invalid_bound(stream, rest, declaration.boundary),
-                                visible && (declaration.bodyless || assembly_body) -> refuse(stream, cursor, |expected|::MemberError::Export),
-                                _ -> {
-                                    stack.frames[limit] = Frame { item: declaration, parent: current, site: cursor };
-                                    let open: u64 = match declaration.bodyless || assembly_body {
-                                        true -> current,
-                                        false -> limit
-                                    };
-                                    parse_children(
-                                        source,
-                                        stream,
-                                        rest,
-                                        generation,
-                                        members,
-                                        next_member,
-                                        clauses,
-                                        parameters,
-                                        tables,
-                                        pending,
-                                        stack,
-                                        open,
-                                        limit + 1,
-                                        remaining - 1
-                                    )
-                                }
+                    let assembly_body: bool = |bodies|::assembly_prefix(source, stream, @stream.kinds[0..cursor.end], keyword.pos);
+                    let boundary: bool = !assembly_body && |input|::cursor_code(stream, keyword) != |tokens|::KEYWORD_BASE + |keywords|::KW_MACHINE;
+                    let introducer: |input|::ParserCursor = match boundary || assembly_body {
+                        true -> |input|::cursor_advance(stream, keyword),
+                        false -> keyword
+                    };
+                    transition |input|::cursor_code(stream, introducer) != |tokens|::KEYWORD_BASE + |keywords|::KW_MACHINE {
+                        true -> refuse(stream, introducer, |expected|::MemberError::ExpectedTrait),
+                        false -> {
+                            let head: |input|::ParserCursor = |input|::cursor_advance(stream, introducer);
+                            let child: Result = parse_prefix(
+                                source,
+                                stream,
+                                head,
+                                visible,
+                                boundary,
+                                assembly_body,
+                                |ids|::ident_missing(),
+                                generation,
+                                members,
+                                used,
+                                clauses,
+                                parameters,
+                                tables,
+                                pending
+                            );
+                            transition child {
+                                Result::Parsed { declaration, rest, next_member } -> {
+                                    transition {
+                                        rest.pos <= cursor.pos -> Result::Incomplete,
+                                        assembly_body && declaration.service_reach_is_installation_bound -> invalid_bound(stream, rest, declaration.boundary),
+                                        visible && (declaration.bodyless || assembly_body) -> refuse(stream, cursor, |expected|::MemberError::Export),
+                                        _ -> {
+                                            stack.frames[limit] = Frame { item: declaration, parent: current, site: cursor };
+                                            let open: u64 = match declaration.bodyless || assembly_body {
+                                                true -> current,
+                                                false -> limit
+                                            };
+                                            parse_children(
+                                                source,
+                                                stream,
+                                                rest,
+                                                generation,
+                                                members,
+                                                next_member,
+                                                clauses,
+                                                parameters,
+                                                tables,
+                                                pending,
+                                                stack,
+                                                open,
+                                                limit + 1,
+                                                remaining - 1
+                                            )
+                                        }
+                                    }
+                                },
+                                _ -> child
                             }
-                        },
-                        _ -> child
+                        }
                     }
                 }
             }

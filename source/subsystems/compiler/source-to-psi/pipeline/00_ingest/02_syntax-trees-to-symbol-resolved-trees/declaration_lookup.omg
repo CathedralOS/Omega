@@ -1670,7 +1670,8 @@ public machine domain_constraint(
 }
 
 // A file-qualified domain denotes the same declaration in an annotation
-// and in a domain cast. Leave unqualified and indexed paths to their caller.
+// and in a domain cast. Support both `|pkg|::Domain` and `|pkg|::Carrier::Domain`,
+// enforcing cross-package visibility on both carrier and domain.
 public machine imported_domain(
     source: @[u8],
     tables: @|trees|::SyntaxTreeTables,
@@ -1678,17 +1679,34 @@ public machine imported_domain(
     resolved: @mutable |rside|::ResolvedSyntaxSideTable
 ) -> u32 {
     let at: u64 = name.path.start.arena_index as u64;
+    let count: u64 = name.path.count as u64;
     transition {
-        !resolved.has_file_selection || name.qualifier.kind == |ids|::IDENT_KIND_MISSING || name.path.count != 1 || at == 0 || at > tables.type_references.names.length ->
+        !resolved.has_file_selection || name.qualifier.kind == |ids|::IDENT_KIND_MISSING || (count != 1 && count != 2) || at == 0 || at > tables.type_references.names.length ->
             |rside|::SYMBOL_NONE,
         _ -> {
             let alias: u32 = identifier_name(source, @tables.type_references.generated_names, name.qualifier, false, resolved);
             let file: |rside|::FileAlias = imported_scope(resolved, name.qualifier.source_span.source_id, alias, 0);
             transition {
                 alias == 0 || file.scope == 0 -> |rside|::SYMBOL_NONE,
-                _ -> {
+                count == 1 -> {
                     let leaf: u32 = identifier_name(source, @tables.type_references.generated_names, tables.type_references.names[at - 1], false, resolved);
                     visible_symbol(resolved, file, leaf, |rside|::NS_DOMAIN)
+                },
+                at >= tables.type_references.names.length -> |rside|::SYMBOL_NONE,
+                _ -> {
+                    let carrier_name: u32 = identifier_name(
+                        source,
+                        @tables.type_references.generated_names,
+                        tables.type_references.names[at - 1],
+                        false,
+                        resolved
+                    );
+                    let carrier: u32 = visible_symbol(resolved, file, carrier_name, |rside|::NS_TYPE);
+                    let leaf: u32 = identifier_name(source, @tables.type_references.generated_names, tables.type_references.names[at], false, resolved);
+                    transition carrier == |rside|::SYMBOL_NONE || leaf == 0 {
+                        true -> |rside|::SYMBOL_NONE,
+                        false -> attachment(resolved, file, leaf, carrier, resolved.domain_count)
+                    }
                 }
             }
         }

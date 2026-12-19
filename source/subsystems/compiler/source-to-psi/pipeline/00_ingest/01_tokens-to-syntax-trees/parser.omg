@@ -314,11 +314,19 @@ machine parse_input_items(
 {
     let slot: u64 = roots.count;
     let used: u32 = roots.used;
-    let keyword: |input|::ParserCursor = |input|::skip_public(stream, cursor, |tokens|::COMPACT_MAX_TOKENS);
+    let has_public: bool = |input|::cursor_code(stream, cursor) == |tokens|::KEYWORD_BASE + |keywords|::KW_PUBLIC;
+    let keyword: |input|::ParserCursor = match has_public {
+        true -> |input|::cursor_advance(stream, cursor),
+        false -> cursor
+    };
+    let duplicate_public: bool = has_public && |input|::cursor_code(stream, keyword) == |tokens|::KEYWORD_BASE + |keywords|::KW_PUBLIC;
     let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, keyword.pos);
     let spelling: @[u8] = |text|::spelling(source, span);
     transition {
         cursor.pos == cursor.end -> finish(source, cursor.source_id, generation, roots, pending),
+        duplicate_public -> ParseResult::Refused {
+                error: |expected|::duplicate_public(span.start as u64, span.end as u64)
+            },
         keyword.pos == keyword.end -> ParseResult::Refused { error: |expected|::declaration(stream, keyword) },
         slot >= roots.items.length || spelling.length == 0 -> ParseResult::Incomplete,
         _ -> {

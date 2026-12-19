@@ -1349,3 +1349,54 @@ public machine test_selected_owners_require_visible_declarations_and_real_member
     );
     package_case("app/main.omgleaf/types.omguse {leaf}/types.omg as api; machine read(value: Nat) {}public data Nat {}", 56, |side|::REFUSAL_UNDECLARED_TYPE);
 }
+
+public machine test_cross_package_private_domain_cast_1seg_fails_closed()
+    satisfies ResolveSourceBatchTests::run
+    crashes? Trap
+{
+    // 1-segment cross-package domain cast: public succeeds, private fails closed (#23026).
+    package_case(
+        "app/main.omgleaf/types.omguse {leaf}/types.omg as api; machine f(x: u64) -> u64 { (x as + |api|::Tag) as - |api|::Tag }public domain<T> T::Tag;",
+        93,
+        0
+    );
+    package_case(
+        "app/main.omgleaf/types.omguse {leaf}/types.omg as api; machine f(x: u64) -> u64 { (x as + |api|::Tag) as - |api|::Tag }domain<T> T::Tag;",
+        93,
+        |side|::REFUSAL_UNDECLARED_TYPE
+    );
+}
+
+public machine test_cross_package_private_domain_cast_2seg_fails_closed()
+    satisfies ResolveSourceBatchTests::run
+    crashes? Trap
+{
+    // 2-segment cross-package carrier domain cast: public succeeds, private fails closed (#23026).
+    package_case(
+        "app/main.omgleaf/types.omguse {leaf}/types.omg as api; machine f(x: |api|::Tok) -> |api|::Tok { (x as + |api|::Tok::Tag) as - |api|::Tok::Tag }public data Tok { v: u64; } public domain Tok::Tag;",
+        117,
+        0
+    );
+    package_case(
+        "app/main.omgleaf/types.omguse {leaf}/types.omg as api; machine f(x: |api|::Tok) -> |api|::Tok { (x as + |api|::Tok::Tag) as - |api|::Tok::Tag }public data Tok { v: u64; } domain Tok::Tag;",
+        117,
+        |side|::REFUSAL_UNDECLARED_TYPE
+    );
+}
+
+public machine test_cross_package_private_constrained_domain_fails_closed()
+    satisfies ResolveSourceBatchTests::run
+    crashes? Trap
+{
+    // Cross-package constrained domain reference: public succeeds, private fails closed (#22892).
+    package_case(
+        "app/main.omgleaf/types.omguse {leaf}/types.omg as api; machine f(x: |api|::Tok in |api|::Tok::Tag) {}public data Tok { v: u64; } public domain Tok::Tag;",
+        75,
+        0
+    );
+    package_case(
+        "app/main.omgleaf/types.omguse {leaf}/types.omg as api; machine f(x: |api|::Tok in |api|::Tok::Tag) {}public data Tok { v: u64; } domain Tok::Tag;",
+        75,
+        |side|::REFUSAL_UNDECLARED_TYPE
+    );
+}

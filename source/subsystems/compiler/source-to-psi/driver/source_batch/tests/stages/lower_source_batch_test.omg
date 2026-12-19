@@ -3543,3 +3543,53 @@ public machine test_increasing_view_cannot_use_a_decreasing_cursor()
     check(|envelope|::parse_through_check_text(increasing, @mutable work) in |envelope|::ParseThroughCheckResult::CheckRefused);
     check(work.verdict.refusal.kind == |verdict|::CHECK_REFUSAL_UNRANKED_CYCLE);
 }
+
+public machine test_unary_float_negation_preserves_ieee754_negative_zero()
+    satisfies LowerSourceBatchTests::run
+    crashes? Trap
+{
+    mutable work: |envelope|::Stage05Workspace;
+
+    // `-(+0.0f32)` must lower to `OP_CONST_FLOAT` with `0x8000_0000` (2147483648u64), not `+0.0`.
+    let neg_zero_f32: @[u8] = "machine f() -> f32 { -(0.0f32) }";
+    check(|envelope|::parse_through_lower_text(neg_zero_f32, @mutable work) in |envelope|::ParseThroughLowerResult::Complete);
+    check(has_float_const_bits(@work.lowered, 0u32, 2147483648u64));
+
+    // `-(+0.0f64)` must lower to `OP_CONST_FLOAT` with `0x8000_0000_0000_0000` (9223372036854775808u64).
+    let neg_zero_f64: @[u8] = "machine f() -> f64 { -(0.0f64) }";
+    check(|envelope|::parse_through_lower_text(neg_zero_f64, @mutable work) in |envelope|::ParseThroughLowerResult::Complete);
+    check(has_float_const_bits(@work.lowered, 1u32, 9223372036854775808u64));
+
+    // `-(-0.0f64)` must flip back to `+0.0f64` (`0u64`).
+    let pos_zero_f64: @[u8] = "machine f() -> f64 { -(-0.0f64) }";
+    check(|envelope|::parse_through_lower_text(pos_zero_f64, @mutable work) in |envelope|::ParseThroughLowerResult::Complete);
+    check(has_float_const_bits(@work.lowered, 1u32, 0u64));
+
+    machine has_float_const_bits(
+        program: @|ir|::LoweredProgram,
+        width_flag: u32,
+        bits: u64
+    ) -> bool {
+        scan(program, width_flag, bits, 0u64)
+    }
+
+    machine scan(
+        program: @|ir|::LoweredProgram,
+        width_flag: u32,
+        bits: u64,
+        index: u64
+    ) -> bool
+        requires index <= program.insts.length
+        terminates by program.insts.length - index
+    {
+        transition index < program.insts.length && index < (program.inst_count as u64) {
+            false -> false,
+            true -> {
+                match program.insts[index].op == |ir|::OP_CONST_FLOAT && program.insts[index].arg_a == width_flag && program.insts[index].imm_u64 == bits {
+                    true -> true,
+                    false -> scan(program, width_flag, bits, index + 1u64)
+                }
+            }
+        }
+    }
+}
