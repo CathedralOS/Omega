@@ -1,10 +1,10 @@
-use flat_set_and_tier_scan.omg as fsts;
-use ieee_and_numerals.omg as ian;
-use transport_rewrite.omg as tr;
-use vocabulary_and_data_subjects.omg as vds;
-use logical_and_boolean_denotation.omg as lbd;
-use bounds_and_multiple_remainder.omg as bmr;
-use bounded_denotation_core_entrypoints.omg as bdc_ep;
+use subjects/flat_set_and_tier_scan.omg as fsts;
+use denotation/ieee_and_numerals.omg as ian;
+use subjects/transport_rewrite.omg as tr;
+use subjects/vocabulary_and_data_subjects.omg as vds;
+use denotation/logical_and_boolean_denotation.omg as lbd;
+use denotation/bounds_and_multiple_remainder.omg as bmr;
+use bounded_denotation_core.omg as bdc_ep;
 
 public trait BoundedDenotationCoreTests {
     machine run()
