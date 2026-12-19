@@ -86,8 +86,32 @@ machine OmegaScalarCompiler::check_policy_operator(@mutable self, source: @[u8],
     }
     machine carrier() {
         transition omega_unsigned_width(expected) > 0 {
-            true -> operands()
+            true -> wide_or_ordinary()
+            _ -> signed_wide_check()
+        }
+    }
+    machine signed_wide_check() {
+        transition expected == 129 {
+            true -> signed_wide_rule()
             _ -> other_carrier()
+        }
+    }
+    machine signed_wide_rule() {
+        transition rule {
+            OmegaIntegerPolicy::Wrapping -> operands()
+            _ -> unsupported()
+        }
+    }
+    machine wide_or_ordinary() {
+        transition omega_is_wide_int(expected) {
+            1 -> wide_rule()
+            _ -> operands()
+        }
+    }
+    machine wide_rule() {
+        transition rule {
+            OmegaIntegerPolicy::Saturating -> unsupported()
+            _ -> operands()
         }
     }
     machine other_carrier() {
@@ -104,6 +128,17 @@ machine OmegaScalarCompiler::check_policy_operator(@mutable self, source: @[u8],
         }
     }
     machine retain() {
+        transition omega_is_wide_int(expected) {
+            1 -> retain_wide128()
+            _ -> retain_narrow()
+        }
+    }
+    machine retain_wide128() {
+        self.value_kinds[expression] = OmegaCheckedValueKind::Wide128Binary;
+        self.value_payloads[expression] = expression;
+        return 1;
+    }
+    machine retain_narrow() {
         transition rule {
             OmegaIntegerPolicy::Saturating -> retain_kind(OmegaCheckedValueKind::SaturatingPrimitive)
             _ -> retain_kind(OmegaCheckedValueKind::WrappingPrimitive)

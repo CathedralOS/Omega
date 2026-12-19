@@ -666,6 +666,12 @@ data OmegaNaturalMagnitude {
     case OutOfRange;
 }
 
+data OmegaWideMagnitude {
+    case Value(w0: i32, w1: i32, w2: i32, w3: i32);
+    case Invalid(offset: i32);
+    case OutOfRange;
+}
+
 data OmegaDataFieldSyntax {
     identity: OmegaSchemaIdentity;
     name: OmegaRelativeSpan;
