@@ -18,6 +18,13 @@ public const ASSEMBLY_TARGET_AARCH64: u8 = 2u8;
 const MAX_U64: u64 = 18446744073709551615u64;
 const MAX_U32_AS_U64: u64 = 4294967295u64;
 
+// Standalone prefix and index readers have no enclosing module. An
+// empty module catalog authorizes no runtime callables.
+public data CallableScope [copy] {
+    case Detached;
+    case Module(contracts: u64, descriptors: u64);
+}
+
 public data MachineBodyRow [copy] {
     start: u64;
     blocks_start: u64;
@@ -87,13 +94,26 @@ public machine decode_machine_body_prefix_reader(
     mutable empty: [|prefix|::IdentitySlot; 1];
     mutable goals: [|evidence|::GoalLink; 1];
     mutable values: [|evidence|::ValueSlot; 1];
-    decode_body_with_sites(reader, bytes, out_row, @empty[..0], @mutable sites, @mutable goals[..0], @mutable values[..0])
+    mutable descriptors: [|contracts|::MachineDescriptorRow; 1];
+    decode_body_with_sites(
+        reader,
+        bytes,
+        out_row,
+        CallableScope::Detached,
+        @descriptors[..0],
+        @empty[..0],
+        @mutable sites,
+        @mutable goals[..0],
+        @mutable values[..0]
+    )
 }
 
 public machine decode_body_with_sites(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
     out_row: @mutable MachineBodyRow,
+    scope: CallableScope,
+    descriptors: @[|contracts|::MachineDescriptorRow],
     keys: @[|prefix|::IdentitySlot],
     sites: @mutable |evidence|::SiteMatches,
     goals: @mutable [|evidence|::GoalLink],
@@ -105,7 +125,7 @@ public machine decode_body_with_sites(
     let start_offset: u64 = reader.offset;
     mutable summary: MachineBodyRow = zero_machine_body_row();
     summary.start = start_offset;
-    let status: u8 = decode_machine_fields(reader, bytes, keys, sites, goals, values, @mutable summary);
+    let status: u8 = decode_machine_fields(reader, bytes, scope, descriptors, keys, sites, goals, values, @mutable summary);
     match status == |codec|::CODEC_OK {
         true -> {
             summary.blocks_end = reader.offset;
@@ -179,7 +199,19 @@ public machine skip_operation_kind_payload_pub(
     mutable empty: [|prefix|::IdentitySlot; 1];
     mutable goals: [|evidence|::GoalLink; 1];
     let result: |places|::ScalarTypeWire = |places|::ScalarTypeWire { .. };
-    decode_operation_payload(reader, bytes, @empty[..0], @mutable sites, 0, @mutable goals[..0], operation_tag, result)
+    mutable descriptors: [|contracts|::MachineDescriptorRow; 1];
+    decode_operation_payload(
+        reader,
+        bytes,
+        CallableScope::Detached,
+        @descriptors[..0],
+        @empty[..0],
+        @mutable sites,
+        0,
+        @mutable goals[..0],
+        operation_tag,
+        result
+    )
 }
 
 public machine skip_terminator_payload_pub(
@@ -322,6 +354,8 @@ public machine skip_path_qualifications_pub(
 machine decode_machine_fields(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
+    scope: CallableScope,
+    descriptors: @[|contracts|::MachineDescriptorRow],
     keys: @[|prefix|::IdentitySlot],
     sites: @mutable |evidence|::SiteMatches,
     goals: @mutable [|evidence|::GoalLink],
@@ -345,7 +379,7 @@ machine decode_machine_fields(
                     let attachment_result: |wire|::ReadOptIdResult = |wire|::read_optional_id(reader, bytes);
                     match attachment_result.status != |codec|::CODEC_OK {
                         true -> attachment_result.status,
-                        false -> decode_machine_header_collections(reader, bytes, keys, sites, goals, values, summary)
+                        false -> decode_machine_header_collections(reader, bytes, scope, descriptors, keys, sites, goals, values, summary)
                     }
                 }
             }
@@ -356,6 +390,8 @@ machine decode_machine_fields(
 machine decode_machine_header_collections(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
+    scope: CallableScope,
+    descriptors: @[|contracts|::MachineDescriptorRow],
     keys: @[|prefix|::IdentitySlot],
     sites: @mutable |evidence|::SiteMatches,
     goals: @mutable [|evidence|::GoalLink],
@@ -392,7 +428,7 @@ machine decode_machine_header_collections(
                                         true -> completions_result.status,
                                         false -> {
                                             summary.loan_completion_count = completions_result.value;
-                                            decode_machine_content_and_blocks(reader, bytes, keys, sites, goals, values, summary)
+                                            decode_machine_content_and_blocks(reader, bytes, scope, descriptors, keys, sites, goals, values, summary)
                                         }
                                     }
                                 }
@@ -408,6 +444,8 @@ machine decode_machine_header_collections(
 machine decode_machine_content_and_blocks(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
+    scope: CallableScope,
+    descriptors: @[|contracts|::MachineDescriptorRow],
     keys: @[|prefix|::IdentitySlot],
     sites: @mutable |evidence|::SiteMatches,
     goals: @mutable [|evidence|::GoalLink],
@@ -437,7 +475,7 @@ machine decode_machine_content_and_blocks(
                             };
                             // Field 12: blocks
                             summary.blocks_start = reader.offset;
-                            decode_blocks_list(reader, bytes, keys, sites, goals, values, summary)
+                            decode_blocks_list(reader, bytes, scope, descriptors, keys, sites, goals, values, summary)
                         }
                     }
                 }
@@ -962,6 +1000,8 @@ machine skip_partition_composition_rows(
 machine decode_blocks_list(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
+    scope: CallableScope,
+    descriptors: @[|contracts|::MachineDescriptorRow],
     keys: @[|prefix|::IdentitySlot],
     sites: @mutable |evidence|::SiteMatches,
     goals: @mutable [|evidence|::GoalLink],
@@ -973,7 +1013,7 @@ machine decode_blocks_list(
         true -> block_count.status,
         false -> {
             summary.block_count = block_count.value;
-            decode_block_rows(reader, bytes, keys, sites, goals, values, summary, block_count.value, 0u64)
+            decode_block_rows(reader, bytes, scope, descriptors, keys, sites, goals, values, summary, block_count.value, 0u64)
         }
     }
 }
@@ -981,6 +1021,8 @@ machine decode_blocks_list(
 machine decode_block_rows(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
+    scope: CallableScope,
+    descriptors: @[|contracts|::MachineDescriptorRow],
     keys: @[|prefix|::IdentitySlot],
     sites: @mutable |evidence|::SiteMatches,
     goals: @mutable [|evidence|::GoalLink],
@@ -1000,11 +1042,11 @@ machine decode_block_rows(
             let block_status: u8 = match {
                 block.status != |codec|::CODEC_OK -> block.status,
                 block.value <= previous_block -> |codec|::CODEC_ERR_NON_CANONICAL_ORDER,
-                _ -> decode_block_contents(reader, bytes, keys, sites, goals, values, summary, is_entry)
+                _ -> decode_block_contents(reader, bytes, scope, descriptors, keys, sites, goals, values, summary, is_entry)
             };
             match block_status != |codec|::CODEC_OK {
                 true -> block_status,
-                false -> decode_block_rows(reader, bytes, keys, sites, goals, values, summary, remaining_blocks - 1u64, block.value)
+                false -> decode_block_rows(reader, bytes, scope, descriptors, keys, sites, goals, values, summary, remaining_blocks - 1u64, block.value)
             }
         }
     }
@@ -1013,6 +1055,8 @@ machine decode_block_rows(
 machine decode_block_contents(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
+    scope: CallableScope,
+    descriptors: @[|contracts|::MachineDescriptorRow],
     keys: @[|prefix|::IdentitySlot],
     sites: @mutable |evidence|::SiteMatches,
     goals: @mutable [|evidence|::GoalLink],
@@ -1042,7 +1086,7 @@ machine decode_block_contents(
                 operation_count.value > MAX_U64 - summary.operation_count -> |codec|::CODEC_ERR_COLLECTION_TOO_LONG,
                 _ -> {
                     summary.operation_count = summary.operation_count + operation_count.value;
-                    let ops_status: u8 = decode_operation_rows(reader, bytes, keys, sites, goals, values, operation_count.value);
+                    let ops_status: u8 = decode_operation_rows(reader, bytes, scope, descriptors, keys, sites, goals, values, operation_count.value);
                     let term_status: u8 = match ops_status == |codec|::CODEC_OK {
                         true -> decode_terminator(reader, bytes, keys, sites),
                         false -> ops_status
@@ -1224,6 +1268,8 @@ machine decode_block_parameter_rows(
 machine decode_operation_rows(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
+    scope: CallableScope,
+    descriptors: @[|contracts|::MachineDescriptorRow],
     keys: @[|prefix|::IdentitySlot],
     sites: @mutable |evidence|::SiteMatches,
     goals: @mutable [|evidence|::GoalLink],
@@ -1235,10 +1281,10 @@ machine decode_operation_rows(
     match remaining_operations == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
-            let operation_status: u8 = decode_single_operation(reader, bytes, keys, sites, goals, values);
+            let operation_status: u8 = decode_single_operation(reader, bytes, scope, descriptors, keys, sites, goals, values);
             match operation_status != |codec|::CODEC_OK {
                 true -> operation_status,
-                false -> decode_operation_rows(reader, bytes, keys, sites, goals, values, remaining_operations - 1u64)
+                false -> decode_operation_rows(reader, bytes, scope, descriptors, keys, sites, goals, values, remaining_operations - 1u64)
             }
         }
     }
@@ -1247,6 +1293,8 @@ machine decode_operation_rows(
 machine decode_single_operation(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
+    scope: CallableScope,
+    descriptors: @[|contracts|::MachineDescriptorRow],
     keys: @[|prefix|::IdentitySlot],
     sites: @mutable |evidence|::SiteMatches,
     goals: @mutable [|evidence|::GoalLink],
@@ -1268,7 +1316,7 @@ machine decode_single_operation(
         false -> contract_status
     };
     let kind_status: u8 = match result_status == |codec|::CODEC_OK {
-        true -> decode_operation_kind(reader, bytes, keys, sites, operation.value, goals, scalar_result),
+        true -> decode_operation_kind(reader, bytes, scope, descriptors, keys, sites, operation.value, goals, scalar_result),
         false -> result_status
     };
     match keys.length > 0 && kind_status == |codec|::CODEC_OK {
@@ -1386,6 +1434,8 @@ machine skip_establishment_rows(
 machine decode_operation_kind(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
+    scope: CallableScope,
+    descriptors: @[|contracts|::MachineDescriptorRow],
     keys: @[|prefix|::IdentitySlot],
     sites: @mutable |evidence|::SiteMatches,
     psi_operation: u64,
@@ -1395,7 +1445,7 @@ machine decode_operation_kind(
     let tag_result: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
     match tag_result.status != |codec|::CODEC_OK {
         true -> tag_result.status,
-        false -> decode_operation_payload(reader, bytes, keys, sites, psi_operation, goals, tag_result.value, result)
+        false -> decode_operation_payload(reader, bytes, scope, descriptors, keys, sites, psi_operation, goals, tag_result.value, result)
     }
 }
 
@@ -1404,6 +1454,8 @@ machine decode_operation_kind(
 machine decode_operation_payload(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
+    scope: CallableScope,
+    descriptors: @[|contracts|::MachineDescriptorRow],
     keys: @[|prefix|::IdentitySlot],
     sites: @mutable |evidence|::SiteMatches,
     psi_operation: u64,
@@ -1419,6 +1471,8 @@ machine decode_operation_payload(
                 false -> |codec|::CODEC_ERR_INVALID_TAG
             }
         },
+        operation_tag == 138u8 -> decode_select_machine(reader, bytes, scope, descriptors, result),
+        operation_tag == 139u8 -> decode_call_machine(reader, bytes, scope, keys, sites),
         operation_tag == 151u8 || operation_tag == 113u8 -> decode_byte_projection(reader, bytes, keys, sites, psi_operation, goals, operation_tag == 113u8),
         operation_tag == 89u8 -> decode_projected_place_only(reader, bytes, keys, sites, psi_operation, goals),
         operation_tag == 108u8 -> decode_projected_place_only(reader, bytes, keys, sites, 0, goals),
@@ -1622,7 +1676,7 @@ machine decode_operation_kind_high(
         operation_tag == 119u8 -> decode_atomic_fence(reader, bytes),
         operation_tag == 120u8 -> decode_establish_access_reference(reader, bytes, keys, sites),
         operation_tag == 121u8 -> decode_register_access(reader, bytes, true),
-        operation_tag == 122u8 || operation_tag == 132u8 || operation_tag == 135u8 || operation_tag == 138u8 || operation_tag == 145u8 || operation_tag == 150u8 ->
+        operation_tag == 122u8 || operation_tag == 132u8 || operation_tag == 135u8 || operation_tag == 145u8 || operation_tag == 150u8 ->
             |wire|::read_id(reader, bytes).status,
         operation_tag == 125u8 -> decode_transform_content(reader, bytes, keys, sites),
         operation_tag == 126u8 -> decode_register_access(reader, bytes, false),
@@ -1635,7 +1689,6 @@ machine decode_operation_kind_high(
         operation_tag == 134u8 -> decode_activate_task_register(reader, bytes, keys, sites),
         operation_tag == 136u8 -> decode_reload_segment_descriptors(reader, bytes, keys, sites),
         operation_tag == 137u8 -> decode_read_segment_selector(reader, bytes),
-        operation_tag == 139u8 -> decode_call_machine(reader, bytes, keys, sites),
         operation_tag == 142u8 -> decode_packed_integer_binary(reader, bytes, keys, sites),
         operation_tag == 143u8 -> decode_packed_integer_unary(reader, bytes, keys, sites),
         operation_tag == 144u8 -> decode_element_view_fixed_array(reader, bytes, keys, sites),
@@ -1696,16 +1749,50 @@ machine decode_call_unit_or_structural_scalar(
     }
 }
 
+// SelectMachine produces the exact contract retained by its descriptor.
+// The catalog validates the descriptor's machine after all bodies arrive.
+machine decode_select_machine(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    scope: CallableScope,
+    rows: @[|contracts|::MachineDescriptorRow],
+    result: |places|::ScalarTypeWire
+) -> u8 {
+    let id: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+    transition scope {
+        CallableScope::Detached -> id.status,
+        CallableScope::Module { contracts, descriptors } -> {
+            transition {
+                id.status != |codec|::CODEC_OK -> id.status,
+                id.value == 0 || id.value > descriptors || id.value > rows.length -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                result.tag != |places|::SCALAR_CALLABLE || result.contract_id == 0 || result.contract_id > contracts -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                rows[id.value - 1].descriptor_id != id.value || rows[id.value - 1].contract_id != result.contract_id -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                _ -> |codec|::CODEC_OK
+            }
+        }
+    }
+}
+
 machine decode_call_machine(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
+    scope: CallableScope,
     keys: @[|prefix|::IdentitySlot],
     sites: @mutable |evidence|::SiteMatches
 ) -> u8 {
-    let header_status: u8 = skip_fixed_ids(reader, bytes, 2u64);
-    match header_status == |codec|::CODEC_OK {
-        true -> skip_full_call_arguments_and_routes(reader, bytes, keys, sites),
-        false -> header_status
+    let callee: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+    let contract: |wire|::ReadU64Result = match callee.status == |codec|::CODEC_OK {
+        true -> |wire|::read_id(reader, bytes),
+        false -> callee
+    };
+    let absent: bool = match scope {
+        CallableScope::Detached -> false,
+        CallableScope::Module { contracts, descriptors } -> contract.value > contracts
+    };
+    transition {
+        contract.status != |codec|::CODEC_OK -> contract.status,
+        absent -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+        _ -> skip_full_call_arguments_and_routes(reader, bytes, keys, sites)
     }
 }
 
@@ -7206,9 +7293,10 @@ public machine scan_machine_body_sync(
                     false -> cont_s
                 };
                 mutable goals: [|evidence|::GoalLink; 1];
+                mutable descriptors: [|contracts|::MachineDescriptorRow; 1];
                 let op_tag_offset: u64 = r.offset;
                 let kind_s: u8 = match res_s == |codec|::CODEC_OK {
-                    true -> decode_operation_kind(r, b, ks, ss, 0, @mutable goals[..0], scalar_result),
+                    true -> decode_operation_kind(r, b, CallableScope::Detached, @descriptors[..0], ks, ss, 0, @mutable goals[..0], scalar_result),
                     false -> res_s
                 };
                 let cross: |wire|::ReadOptIdResult = match kind_s == |codec|::CODEC_OK {
