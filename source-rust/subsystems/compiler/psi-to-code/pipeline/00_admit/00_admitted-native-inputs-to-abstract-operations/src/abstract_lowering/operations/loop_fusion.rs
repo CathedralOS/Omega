@@ -2834,6 +2834,7 @@ fn substitute_op(
 pub(crate) fn fuse_tail_chained_loop_machines(
     functions: &mut [AbstractFunction],
     entry: MachineId,
+    exposed_machines: &[MachineId],
 ) -> usize {
     if functions.len() < 2 {
         return 0;
@@ -2841,7 +2842,7 @@ pub(crate) fn fuse_tail_chained_loop_machines(
     let max_rounds = functions.len();
     let mut fused = 0;
     for _ in 0..max_rounds {
-        let Some(plan) = find_fusable_tail_chain(functions, entry) else {
+        let Some(plan) = find_fusable_tail_chain(functions, entry, exposed_machines) else {
             break;
         };
         apply_tail_chain_fusion(functions, plan);
@@ -2904,10 +2905,14 @@ fn is_only_retire_home(actions: &[TerminalAffineCleanupAction]) -> bool {
 fn collect_reachable_and_address_taken(
     functions: &[AbstractFunction],
     entry: MachineId,
+    exposed_machines: &[MachineId],
 ) -> (FlatSet<MachineId>, FlatSet<MachineId>) {
     let by_id: FlatMap<MachineId, &AbstractFunction> =
         functions.iter().map(|f| (f.machine, f)).collect();
     let mut address_taken = FlatSet::new();
+    for &machine in exposed_machines {
+        address_taken.insert(machine);
+    }
     for f in functions {
         for op in f.operations() {
             #[allow(
@@ -2936,7 +2941,9 @@ fn collect_reachable_and_address_taken(
         }
     }
     let mut reachable = FlatSet::new();
-    let mut worklist = vec![entry];
+    let mut worklist = Vec::with_capacity(1 + exposed_machines.len());
+    worklist.push(entry);
+    worklist.extend_from_slice(exposed_machines);
     while let Some(mid) = worklist.pop() {
         if !reachable.insert(mid) {
             continue;
@@ -3318,11 +3325,44 @@ fn is_noop_return_unit_machine(function: &AbstractFunction) -> bool {
         )
 }
 
+fn allowed_body_op_place_mapped(
+    op: &AbstractOperation,
+    place_map: &FlatMap<PlaceId, PlaceTarget>,
+) -> bool {
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "only allowlisted body AbstractOperation variants with place operands require place-map coverage"
+    )]
+    match op {
+        AbstractOperation::ByteSequenceLength { source, .. }
+        | AbstractOperation::ElementViewLength { source, .. }
+        | AbstractOperation::ByteSequenceRead { source, .. }
+        | AbstractOperation::ElementViewRead { source, .. } => {
+            place_map.contains_key(&source.place)
+        }
+        AbstractOperation::ByteSequenceWrite { destination, .. }
+        | AbstractOperation::ElementViewWrite { destination, .. } => {
+            place_map.contains_key(&destination.place)
+        }
+        AbstractOperation::PrimitiveScalarRead { source, .. } => place_map.contains_key(source),
+        AbstractOperation::WriteOnlyPrimitiveStore { destination, .. } => match destination {
+            StructuralScalarStoreDestination::Parameter(param) => {
+                place_map.contains_key(&param.place)
+            }
+            StructuralScalarStoreDestination::OwnedResult { .. }
+            | StructuralScalarStoreDestination::OwnedBlockParameter { .. } => false,
+        },
+        _ => true,
+    }
+}
+
 fn find_fusable_tail_chain(
     functions: &[AbstractFunction],
     entry: MachineId,
+    exposed_machines: &[MachineId],
 ) -> Option<TailChainFusionPlan> {
-    let (reachable, address_taken) = collect_reachable_and_address_taken(functions, entry);
+    let (reachable, address_taken) =
+        collect_reachable_and_address_taken(functions, entry, exposed_machines);
     let noop_machines: FlatSet<MachineId> = functions
         .iter()
         .filter(|f| is_noop_return_unit_machine(f))
@@ -3338,14 +3378,11 @@ fn find_fusable_tail_chain(
         }
     }
 
-    // Collect all reachable call sites (callee -> Vec<(caller_consts, args)>) so we can prove
-    // every reachable call to F1 starts its induction variable at 0.
+    // Collect all call sites across the module so we can prove every call to F1
+    // starts its induction variable at 0.
     let mut call_sites: FlatMap<MachineId, Vec<(FlatMap<ValueId, IntegerValue>, Vec<ValueId>)>> =
         FlatMap::new();
     for func in functions {
-        if !reachable.contains(&func.machine) {
-            continue;
-        }
         let caller_consts = collect_integer_constants(func);
         for op in func.operations() {
             if let Some(inv) = op.module_invocation() {
@@ -3452,22 +3489,36 @@ fn find_fusable_tail_chain(
         }
 
         // Map F2's scalar param indices -> F1's body ValueIds.
+        if call_args.len() != f2.parameters.len() {
+            continue;
+        }
+        let mut f2_pidx_to_header_val = FlatMap::new();
+        for (&h2_val, &pidx) in &l2.header_val_to_param_idx {
+            f2_pidx_to_header_val.insert(pidx, h2_val);
+        }
         let mut f2_body_val_to_f1_body_val = FlatMap::new();
         let mut scalar_map_ok = true;
         for (f2_pidx, &f2_arg) in call_args.iter().enumerate() {
-            let Some(&f2_bval) = l2.param_idx_to_body_val.get(&f2_pidx) else {
-                continue;
-            };
-            if f2_pidx == l2.iv_param_idx {
-                f2_body_val_to_f1_body_val.insert(f2_bval, l1.iv_body);
-                f2_body_val_to_f1_body_val.insert(l2.iv_header, l1.iv_body);
+            let target_f1_val = if f2_pidx == l2.iv_param_idx {
+                l1.iv_body
             } else if let Some(&f1_pidx) = l1.header_val_to_param_idx.get(&f2_arg)
+                && f1_pidx != l1.iv_param_idx
                 && let Some(&f1_bval) = l1.param_idx_to_body_val.get(&f1_pidx)
             {
-                f2_body_val_to_f1_body_val.insert(f2_bval, f1_bval);
+                // Passing `l1.iv_header` (which equals the exit bound `n`, not the
+                // per-iteration counter `0..n-1`) as a loop-invariant argument to L2
+                // must be refused above via `f1_pidx != l1.iv_param_idx`.
+                f1_bval
             } else {
                 scalar_map_ok = false;
                 break;
+            };
+            f2_body_val_to_f1_body_val.insert(f2.parameters[f2_pidx].value, target_f1_val);
+            if let Some(&h2_val) = f2_pidx_to_header_val.get(&f2_pidx) {
+                f2_body_val_to_f1_body_val.insert(h2_val, target_f1_val);
+            }
+            if let Some(&f2_bval) = l2.param_idx_to_body_val.get(&f2_pidx) {
+                f2_body_val_to_f1_body_val.insert(f2_bval, target_f1_val);
             }
         }
         if !scalar_map_ok {
@@ -3648,6 +3699,19 @@ fn find_fusable_tail_chain(
         {
             if skip_indices.contains(&idx) {
                 continue;
+            }
+            // Fail closed if any operand or place used by this F2 body op lacks an
+            // explicit mapping into F1 (for instance, values defined in F2's entry/header
+            // or a skipped `iv2_next`), so raw F2 IDs can never collide with F1 IDs.
+            let mut all_operands_mapped = allowed_body_op_place_mapped(op, &place_map);
+            visit_used_scalar_values(op, |operand| {
+                if !val_map.contains_key(&operand) {
+                    all_operands_mapped = false;
+                }
+            });
+            if !all_operands_mapped {
+                clone_ok = false;
+                break;
             }
             let mut cloned = op.clone();
             if !substitute_op(&mut cloned, &val_map, &place_map) {
@@ -5408,7 +5472,7 @@ mod tests {
         let mut functions = build_tail_chained_machines(false);
         let entry = MachineId::new(1).unwrap();
 
-        let fused = fuse_tail_chained_loop_machines(&mut functions, entry);
+        let fused = fuse_tail_chained_loop_machines(&mut functions, entry, &[]);
         assert_eq!(fused, 1);
 
         // L1's exit block no longer calls L2.
@@ -5457,8 +5521,141 @@ mod tests {
         let original = functions.clone();
         let entry = MachineId::new(1).unwrap();
 
-        let fused = fuse_tail_chained_loop_machines(&mut functions, entry);
+        let fused = fuse_tail_chained_loop_machines(&mut functions, entry, &[]);
         assert_eq!(fused, 0, "shifted stencil tmp[j + 1] must NOT fuse");
+        assert_eq!(functions, original);
+    }
+
+    fn block_mut(function: &mut AbstractFunction, target: BlockId) -> &mut AbstractBlock {
+        function
+            .blocks
+            .iter_mut()
+            .find(|block| block.block == target)
+            .expect("test block exists")
+    }
+
+    #[test]
+    fn negative_tail_chain_refuses_unmapped_f2_header_value_in_body() {
+        let mut functions = build_tail_chained_machines(false);
+        let entry = MachineId::new(1).unwrap();
+        // Define a constant in L2's entry block and consume it in L2's body.
+        // Without explicit cross-block remapping, raw ValueId(99) would leak into F1.
+        let l2_entry = block_mut(&mut functions[2], blk(1));
+        let entry_term = l2_entry.operations.pop().unwrap();
+        l2_entry
+            .operations
+            .push(AbstractOperation::IntegerConstant {
+                psi_operation: op_id(90),
+                observed: None,
+                result: val(99),
+                scalar_type: u8_ty(),
+                value: IntegerValue::Unsigned(7),
+            });
+        l2_entry.operations.push(entry_term);
+
+        let l2_body = block_mut(&mut functions[2], blk(3));
+        let mut rewrote_multiply = false;
+        for op in &mut l2_body.operations {
+            if let AbstractOperation::IntegerArithmetic { right, .. } = op
+                && *right == val(7)
+            {
+                *right = val(99);
+                rewrote_multiply = true;
+            }
+        }
+        assert!(rewrote_multiply);
+        let original = functions.clone();
+        let fused = fuse_tail_chained_loop_machines(&mut functions, entry, &[]);
+        assert_eq!(
+            fused, 0,
+            "unmapped F2 entry/header scalar value used in F2 body must refuse fusion"
+        );
+        assert_eq!(functions, original);
+    }
+
+    #[test]
+    fn negative_tail_chain_refuses_passing_l1_exit_counter_as_l2_invariant() {
+        let mut functions = build_tail_chained_machines(false);
+        let entry = MachineId::new(1).unwrap();
+        // Add a third scalar parameter `extra` to L2, passed L1's exit counter `val(4)`
+        // (`l1.iv_header`, which equals `n` on exit, not the loop-body IV `0..n-1`).
+        let l2 = &mut functions[2];
+        l2.parameters.push(AbstractParameter {
+            value: val(50),
+            scalar_type: u64_ty(),
+        });
+        if let Some(AbstractOperation::Jump { bindings, .. }) =
+            block_mut(l2, blk(1)).operations.last_mut()
+        {
+            bindings.push(ValueBinding {
+                parameter: val(51),
+                argument: val(50),
+                scalar_type: u64_ty(),
+            });
+        }
+        block_mut(l2, blk(2)).parameters.push(AbstractParameter {
+            value: val(51),
+            scalar_type: u64_ty(),
+        });
+        if let Some(AbstractOperation::Jump { bindings, .. }) =
+            block_mut(l2, blk(3)).operations.last_mut()
+        {
+            bindings.push(ValueBinding {
+                parameter: val(51),
+                argument: val(51),
+                scalar_type: u64_ty(),
+            });
+        }
+        // Pass `l1.iv_header` (`val(4)`) as L2's `extra` argument in L1's exit tail call.
+        for op in &mut block_mut(&mut functions[1], blk(4)).operations {
+            if let AbstractOperation::CallStructural { arguments, .. } = op {
+                arguments.push(val(4));
+            }
+        }
+        let original = functions.clone();
+        let fused = fuse_tail_chained_loop_machines(&mut functions, entry, &[]);
+        assert_eq!(
+            fused, 0,
+            "passing L1 exit counter as an L2 loop-invariant argument must refuse fusion"
+        );
+        assert_eq!(functions, original);
+    }
+
+    #[test]
+    fn negative_tail_chain_refuses_exposed_provider_or_callable_producer() {
+        let mut functions = build_tail_chained_machines(false);
+        let entry = MachineId::new(1).unwrap();
+        let l1_machine = functions[1].machine;
+        let original = functions.clone();
+        let fused = fuse_tail_chained_loop_machines(&mut functions, entry, &[l1_machine]);
+        assert_eq!(
+            fused, 0,
+            "externally exposed producer machine must refuse tail-chain fusion"
+        );
+        assert_eq!(functions, original);
+    }
+
+    #[test]
+    fn negative_tail_chain_refuses_f2_body_using_iv2_next() {
+        let mut functions = build_tail_chained_machines(false);
+        let entry = MachineId::new(1).unwrap();
+        // Use `l2.iv_next` (`val(10)`) inside a surviving L2 body operation (e.g., as a
+        // length operand) so skipping `iv2_next` would leave a dangling reference in F1.
+        let l2_body = block_mut(&mut functions[2], blk(3));
+        let mut rewrote_write = false;
+        for op in &mut l2_body.operations {
+            if let AbstractOperation::ByteSequenceWrite { length, .. } = op {
+                *length = val(10);
+                rewrote_write = true;
+            }
+        }
+        assert!(rewrote_write);
+        let original = functions.clone();
+        let fused = fuse_tail_chained_loop_machines(&mut functions, entry, &[]);
+        assert_eq!(
+            fused, 0,
+            "F2 body op consuming skipped iv2_next must refuse fusion"
+        );
         assert_eq!(functions, original);
     }
 
