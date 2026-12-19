@@ -206,6 +206,132 @@ machine establish(
     }
 }
 
+// Lay out a 1D record array with uniform C-ABI element stride so that
+// element k's field f lies at byte offset k * element_stride + field_offset[f].
+machine establish_record_array(
+    locals: @mutable LocalFields,
+    place: u64,
+    count: u64,
+    fields_per_element: u64
+) -> bool {
+    transition {
+        place == 0 || place > locals.homes.length || place > locals.layout.first.length -> false,
+        count == 0 || count > 64 || fields_per_element == 0 || fields_per_element > count || count % fields_per_element != 0 -> false,
+        locals.homes[place - 1].count != 0 -> false,
+        _ -> {
+            let base: u64 = locals.layout.first[place - 1] as u64;
+            let extent: u64 = count / fields_per_element;
+            mutable elem_offsets: [u64; 64];
+            mutable elem_widths: [u64; 64];
+            mutable elem_end: u64 = 0;
+            let alignment: u16 = describe_element(
+                @locals.layout,
+                place,
+                @mutable elem_offsets[..],
+                @mutable elem_widths[..],
+                @mutable elem_end,
+                fields_per_element,
+                0u64,
+                0u64,
+                1u16
+            );
+            let element_stride: u64 = match alignment == 0 {
+                true -> 0,
+                false -> |zeroed|::compute_aligned_stride(elem_end, alignment as u64)
+            };
+            transition {
+                alignment == 0 || element_stride == 0 || element_stride > 512 || extent > 512 / element_stride || base > 64 - count -> false,
+                _ -> {
+                    transition install_elements(locals, @elem_offsets[..], @elem_widths[..], place, base, count, fields_per_element, element_stride, 0u64) {
+                        false -> false,
+                        true -> {
+                            locals.homes[place - 1].alignment = alignment;
+                            true
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine describe_element(
+        layout: @|body|::FieldLayout,
+        place: u64,
+        offsets: @mutable [u64],
+        widths: @mutable [u64],
+        out_end: @mutable u64,
+        fields_per_element: u64,
+        index: u64,
+        end: u64,
+        alignment: u16
+    ) -> u16
+        requires index <= fields_per_element && fields_per_element <= offsets.length && fields_per_element <= widths.length
+        terminates by fields_per_element - index
+    {
+        transition index < fields_per_element {
+            false -> {
+                $out_end = end;
+                alignment
+            },
+            true -> {
+                let geometry: |abi|::ValueShape = field_geometry(|body|::local_field_type(layout, place, index));
+                let width: u64 = geometry.byte_size as u64;
+                let offset: u64 = |zeroed|::compute_aligned_stride(end, geometry.alignment as u64);
+                transition {
+                    geometry.alignment == 0 || width == 0 || width > 8 || offset < end || offset > 512 - width -> 0,
+                    _ -> {
+                        offsets[index] = offset;
+                        widths[index] = width;
+                        let maximum: u16 = match geometry.alignment > alignment {
+                            true -> geometry.alignment,
+                            false -> alignment
+                        };
+                        describe_element(layout, place, offsets, widths, out_end, fields_per_element, index + 1, offset + width, maximum)
+                    }
+                }
+            }
+        }
+    }
+
+    machine install_elements(
+        locals: @mutable LocalFields,
+        offsets: @[u64],
+        widths: @[u64],
+        place: u64,
+        base: u64,
+        count: u64,
+        fields_per_element: u64,
+        element_stride: u64,
+        index: u64
+    ) -> bool
+        requires index <= count && count <= 64u64 && base <= 64u64 - count
+        requires fields_per_element > 0 && fields_per_element <= offsets.length && fields_per_element <= widths.length
+        requires place > 0 && place <= |sets|::CAPACITY
+        terminates by count - index
+    {
+        transition index < count {
+            false -> {
+                locals.homes[place - 1].count = count;
+                locals.homes[place - 1].slot = place as u32;
+                true
+            },
+            true -> {
+                let element_index: u64 = index / fields_per_element;
+                let field_index: u64 = index % fields_per_element;
+                let byte_offset: u64 = (element_index *| element_stride) +| offsets[field_index];
+                let width: u64 = widths[field_index];
+                transition base < 64u64 && index < 64u64 - base && width > 0 && width <= 8 && byte_offset <= 512 && byte_offset <= 512 - width {
+                    false -> false,
+                    true -> {
+                        locals.fields[base + index] = FieldBytes { byte_offset: byte_offset as u32, byte_size: width as u32 };
+                        install_elements(locals, offsets, widths, place, base, count, fields_per_element, element_stride, index + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine store_field(
     locals: @mutable LocalFields,
     field: LocalField,
@@ -1098,8 +1224,13 @@ machine record_address(
         _ -> {
             let count: u64 = locals.homes[place - 1].count;
             let last: LocalField = field_at(locals, place, count - 1);
-            let bytes: u32 = last.byte_offset +| last.byte_size;
-            let pointer: u64 = frame_address(locals, bytes as u64, dominates_uses, operations, cursor);
+            let align: u64 = match locals.homes[place - 1].alignment == 0 {
+                true -> 1,
+                false -> locals.homes[place - 1].alignment as u64
+            };
+            let raw_bytes: u64 = (last.byte_offset +| last.byte_size) as u64;
+            let bytes: u64 = |zeroed|::compute_aligned_stride(raw_bytes, align);
+            let pointer: u64 = frame_address(locals, bytes, dominates_uses, operations, cursor);
             transition last.place != 0 && pointer != 0 && populate(locals, place, pointer, operations, cursor, 0, count) {
                 false -> 0,
                 true -> {
@@ -1847,7 +1978,7 @@ machine subslice(
     let op2: u64 = dest +| 2;
     let op3: u64 = dest +| 3;
     transition {
-        stride != 1 && stride != 2 && stride != 4 && stride != 8 -> failed,
+        stride == 0 || stride > 512 -> failed,
         place == 0 || place > locals.homes.length || op.right == 0 || op.right > locals.homes.length -> failed,
         !|sets|::contains (locals.layout.byte_views, op.right) || !|sets|::contains (locals.layout.byte_views, place) -> failed,
         index.value == 0 || index.end == 0 || index.measurement == 0 || index.obligation == 0 || !|body|::same_type(index.carrier, |body|::unsigned_type(64)) ->
@@ -1907,7 +2038,9 @@ machine indexed_read(
     let member: bool = index.field != 0;
     let first: LocalField = field_at(locals, place, index.field -| 1);
     let shape: |abi|::ValueShape = field_geometry(op.result.scalar_type);
+    let projected_view: bool = measured && op.constant != 0;
     let stride: u64 = match {
+        projected_view -> op.constant,
         measured || member -> |zeroed|::compute_aligned_stride(shape.byte_size as u64, shape.alignment as u64),
         _ -> location(locals, place, 0).stride
     };
@@ -1928,6 +2061,8 @@ machine indexed_read(
         stride != 1 && mul_at >= operations.length -> rejected,
         stride == 0 || place == 0 || place > locals.homes.length || place > locals.arrays.length -> rejected,
         measured != (index.measurement != 0) || (measured && (index.extent != 0 || shape.byte_size == 0 || shape.byte_size > 8)) -> rejected,
+        projected_view && (member || stride > 512 || op.constant_high > stride -| (shape.byte_size as u64)) -> rejected,
+        !projected_view && measured && op.constant_high != 0 -> rejected,
         member && record == 0 -> rejected,
         (!member && index.extent != (locals.arrays[place - 1].extent as u64)) || index.obligation == 0 || index.value == 0 || index.value >= |ir|::MAX_ABSTRACT_VREGS ->
             rejected,
@@ -1951,9 +2086,10 @@ machine indexed_read(
             let field: LocalField = LocalField {
                 address: pointer,
                 shared: measured,
-                byte_offset: match member {
-                    true -> first.byte_offset,
-                    false -> 0
+                byte_offset: match {
+                    projected_view -> op.constant_high as u32,
+                    member -> first.byte_offset,
+                    _ -> 0
                 },
                 byte_size: field_geometry(scalar).byte_size,
                 ..
@@ -2198,6 +2334,15 @@ machine store_view_element(
     let value: u64 = op.right;
     let index: |body|::RuntimeIndex = op.runtime_index;
     let stride: u64 = op.constant;
+    let projected: bool = index.field != 0;
+    let write_bytes: u64 = match projected {
+        true -> index.extent,
+        false -> stride
+    };
+    let field_offset: u64 = match projected {
+        true -> op.constant_high,
+        false -> 0
+    };
     let reg: u64 = locals.next_register;
     let pointer: u64 = match stride == 1 {
         true -> reg,
@@ -2206,10 +2351,11 @@ machine store_view_element(
     let mul_at: u64 = dest +| 1;
     let at: u64 = dest +| (pointer -| reg);
     transition {
-        stride != 1 && stride != 2 && stride != 4 && stride != 8 -> rejected,
+        !projected && ((stride != 1 && stride != 2 && stride != 4 && stride != 8) || index.extent != 0 || op.constant_high != 0) -> rejected,
+        projected && (stride == 0 || stride > 512 || write_bytes == 0 || write_bytes > 8 || field_offset > stride -| write_bytes) -> rejected,
         place == 0 || place > locals.homes.length || !|sets|::contains (locals.layout.byte_views, place) -> rejected,
         value == 0 || value >= |ir|::MAX_ABSTRACT_VREGS -> rejected,
-        index.value == 0 || index.value >= |ir|::MAX_ABSTRACT_VREGS || index.measurement == 0 || index.obligation == 0 || index.extent != 0 -> rejected,
+        index.value == 0 || index.value >= |ir|::MAX_ABSTRACT_VREGS || index.measurement == 0 || index.obligation == 0 -> rejected,
         !|body|::same_type(index.carrier, |body|::unsigned_type(64)) -> rejected,
         dest >= operations.length || at >= operations.length -> rejected,
         stride != 1 && mul_at >= operations.length -> rejected,
@@ -2229,7 +2375,12 @@ machine store_view_element(
                     };
                     operations[at] = address_math(op.id, |ir|::ADMIT_OP_ADD, pointer, base, offset);
                     locals.next_register = pointer +| 1;
-                    let field: LocalField = LocalField { address: pointer, byte_size: stride as u32, .. };
+                    let field: LocalField = LocalField {
+                        address: pointer,
+                        byte_offset: field_offset as u32,
+                        byte_size: write_bytes as u32,
+                        ..
+                    };
                     access_field(operations, at +| 1, field, value, 0, |ir|::SCALAR_TYPE_UNIT)
                 }
             }
@@ -2328,7 +2479,8 @@ public machine lower(
         },
         op.kind == |structural|::OP_ESTABLISH_STRUCTURAL_ARRAY -> {
             mutable cursor: u64 = dest;
-            let ok: bool = unit && establish(locals, op.left, op.constant *| op.right) && initialize_elements(
+            let total: u64 = op.constant *| op.right;
+            let ok: bool = unit && establish_record_array(locals, op.left, total, op.right) && initialize_elements(
                 locals,
                 arguments,
                 out_input,
@@ -2337,7 +2489,7 @@ public machine lower(
                 op.right,
                 op.constant,
                 0
-            );
+            ) && materialize(locals, op.left, total, @mutable out_input.operations[..], @mutable cursor);
             FieldStep { ok: ok, next_dest: cursor }
         },
         |body|::record_copy(op.kind) -> {
@@ -2376,7 +2528,11 @@ public machine lower(
         },
         op.kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL -> {
             mutable cursor: u64 = dest;
-            let ok: bool = unit && op.right != 0u64 && establish(locals, op.left, op.constant) && materialize(
+            let established: bool = match op.constant_high != 0 {
+                true -> establish_record_array(locals, op.left, op.constant, op.constant_high),
+                false -> establish(locals, op.left, op.constant)
+            };
+            let ok: bool = unit && op.right != 0u64 && established && materialize(
                 locals,
                 op.left,
                 op.constant,

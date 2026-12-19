@@ -1907,7 +1907,8 @@ public machine read_collection(
     locals: @|local_records|::Locals
 ) -> bool {
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: pos.offset };
-    let element_view_read: bool = op.kind == |storage_ops|::OP_ELEMENT_VIEW_READ;
+    let projected_view_read: bool = op.kind == |storage_ops|::OP_ELEMENT_VIEW_READ_PROJECTED;
+    let element_view_read: bool = op.kind == |storage_ops|::OP_ELEMENT_VIEW_READ || projected_view_read;
     mutable source: |operands|::StructuralArgument;
     let source_ok: bool = match element_view_read {
         false ->
@@ -1927,6 +1928,47 @@ public machine read_collection(
             transition {
                 !home.live -> false,
                 !element_view_read && source.access == |tags|::ACCESS_MUTABLE_BORROW && !(home.byte_view && home.view_mutable) -> false,
+                projected_view_read -> {
+                    let index: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
+                    let length: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
+                    let obligation: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
+                    mutable element_path: |places|::StructuralPathList;
+                    let path_ok: bool = index.status == |err|::CODEC_OK && length.status == |err|::CODEC_OK && obligation.status == |err|::CODEC_OK
+                        && |places|::decode_structural_path(@mutable reader, bytes, @mutable element_path) == |err|::CODEC_OK;
+                    transition {
+                        !home.byte_view || home.count != 2 || home.view_field_count == 0 || home.view_stride == 0 || home.view_stride > 512 -> false,
+                        !path_ok || length.value == index.value -> false,
+                        element_path.len != 1 || element_path.segments[0].tag != |places|::SEG_FIELD -> false,
+                        _ -> {
+                            let field_slot: u64 = |local_records|::find_view_field_slot(locals, home, element_path.segments[0].field_index as u64);
+                            transition field_slot < locals.view_field_count && field_slot < locals.view_fields.length {
+                                false -> false,
+                                true -> {
+                                    let field: |local_records|::ViewField = locals.view_fields[field_slot];
+                                    let expected: ScalarType = admitted_type(field.scalar);
+                                    transition {
+                                        field.byte_size == 0 || field.byte_size > 8 || field.byte_offset > home.view_stride -| field.byte_size -> false,
+                                        !same_type(op.result.scalar_type, expected) -> false,
+                                        _ -> {
+                                            pos.offset = reader.offset;
+                                            op.kind = |structural|::OP_BYTE_SEQUENCE_READ;
+                                            op.left = place;
+                                            op.constant = home.view_stride;
+                                            op.constant_high = field.byte_offset;
+                                            op.runtime_index = RuntimeIndex {
+                                                value: index.value,
+                                                measurement: length.value,
+                                                obligation: obligation.value,
+                                                ..
+                                            };
+                                            true
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
                 op.kind == |structural|::OP_BYTE_SEQUENCE_READ || element_view_read -> {
                     let index: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
                     let length: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
@@ -1936,7 +1978,8 @@ public machine read_collection(
                         false -> unsigned_type(8)
                     };
                     transition {
-                        !home.byte_view || home.count != 2 || view_stride(expected) == 0 || !same_type(op.result.scalar_type, expected) -> false,
+                        !home.byte_view || home.count != 2 || home.view_field_count != 0 || view_stride(expected) == 0 || !same_type(op.result.scalar_type, expected) ->
+                            false,
                         !element_view_read && !same_type(view_scalar_type(home), unsigned_type(8)) -> false,
                         index.status != |err|::CODEC_OK || length.status != |err|::CODEC_OK || obligation.status != |err|::CODEC_OK || length.value == index.value ->
                             false,
@@ -1996,31 +2039,70 @@ public machine write_element_view(
     let place: u64 = destination.place;
     transition {
         op.kind != |structural|::OP_ELEMENT_VIEW_WRITE || op.result.id != 0 || !same_type(op.result.scalar_type, unit_result_type()) -> false,
-        path_status != |err|::CODEC_OK || destination.access != |tags|::ACCESS_MUTABLE_BORROW || destination.path.len != 0 || element_path.len != 0 -> false,
+        path_status != |err|::CODEC_OK || destination.access != |tags|::ACCESS_MUTABLE_BORROW || destination.path.len != 0 -> false,
         place == 0 || place > locals.count || place > locals.slots.length -> false,
         _ -> {
             let home: |local_records|::Place = locals.slots[place - 1];
-            let stride: u64 = view_stride(view_scalar_type(home));
             let index: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
             let value: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
             let length: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
             let obligation: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
             transition {
-                !home.live || !home.byte_view || !home.view_mutable || home.count != 2 || stride == 0 -> false,
+                !home.live || !home.byte_view || !home.view_mutable || home.count != 2 -> false,
                 index.status != |err|::CODEC_OK || value.status != |err|::CODEC_OK || length.status != |err|::CODEC_OK || obligation.status != |err|::CODEC_OK || length.value == index.value ->
                     false,
+                home.view_field_count > 0 -> {
+                    transition {
+                        element_path.len != 1 || element_path.segments[0].tag != |places|::SEG_FIELD -> false,
+                        home.view_stride == 0 || home.view_stride > 512 -> false,
+                        _ -> {
+                            let field_slot: u64 = |local_records|::find_view_field_slot(locals, home, element_path.segments[0].field_index as u64);
+                            transition field_slot < locals.view_field_count && field_slot < locals.view_fields.length {
+                                false -> false,
+                                true -> {
+                                    let field: |local_records|::ViewField = locals.view_fields[field_slot];
+                                    transition field.byte_size == 0 || field.byte_size > 8 || field.byte_offset > home.view_stride -| field.byte_size {
+                                        true -> false,
+                                        false -> {
+                                            pos.offset = reader.offset;
+                                            op.left = place;
+                                            op.right = value.value;
+                                            op.constant = home.view_stride;
+                                            op.constant_high = field.byte_offset;
+                                            op.runtime_index = RuntimeIndex {
+                                                value: index.value,
+                                                measurement: length.value,
+                                                obligation: obligation.value,
+                                                field: field_slot +| 1,
+                                                extent: field.byte_size,
+                                                ..
+                                            };
+                                            true
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
                 _ -> {
-                    pos.offset = reader.offset;
-                    op.left = place;
-                    op.right = value.value;
-                    op.constant = stride;
-                    op.runtime_index = RuntimeIndex {
-                        value: index.value,
-                        measurement: length.value,
-                        obligation: obligation.value,
-                        ..
-                    };
-                    true
+                    let stride: u64 = view_stride(view_scalar_type(home));
+                    transition element_path.len != 0 || stride == 0 {
+                        true -> false,
+                        false -> {
+                            pos.offset = reader.offset;
+                            op.left = place;
+                            op.right = value.value;
+                            op.constant = stride;
+                            op.runtime_index = RuntimeIndex {
+                                value: index.value,
+                                measurement: length.value,
+                                obligation: obligation.value,
+                                ..
+                            };
+                            true
+                        }
+                    }
                 }
             }
         }
@@ -2418,11 +2500,17 @@ public machine subslice(
             };
             let source_element: ScalarType = view_scalar_type(source_home);
             let target_element: ScalarType = view_scalar_type(target_home);
-            let stride: u64 = view_stride(target_element);
+            let record_view: bool = target_home.view_field_count > 0;
+            let stride: u64 = match record_view {
+                true -> target_home.view_stride,
+                false -> view_stride(target_element)
+            };
             transition {
                 !source_allowed || !access_ok -> false,
-                stride == 0 || !same_type(source_element, target_element) || source_home.element_storage != target_home.element_storage -> false,
-                byte_only && !same_type(target_element, unsigned_type(8)) -> false,
+                stride == 0 || stride > 512 || source_home.element_storage != target_home.element_storage -> false,
+                source_home.view_field_count != target_home.view_field_count || source_home.view_stride != target_home.view_stride -> false,
+                !record_view && !same_type(source_element, target_element) -> false,
+                byte_only && (record_view || !same_type(target_element, unsigned_type(8))) -> false,
                 !|local_records|::establish(produced, op.id, locals).live -> false,
                 _ -> {
                     locals.slots[result - 1].origin = place;
@@ -2485,7 +2573,7 @@ public machine establish_byte_view(
             let source_element: ScalarType = local_field_type(layout, place, member.first);
             let target_element: ScalarType = view_scalar_type(target);
             transition {
-                !record.live || record.byte_view || record.extent != 0 || element.value == 0 -> false,
+                !record.live || record.byte_view || record.extent != 0 || element.value == 0 || target.view_field_count != 0 -> false,
                 member.storage == 0 || member.nested || member.width == 0 || member.first >= record.count || member.width > record.count - member.first -> false,
                 target.element_storage != 0 && target.element_storage != element.value -> false,
                 view_stride(target_element) == 0 || !same_type(source_element, target_element) -> false,
@@ -2506,34 +2594,80 @@ public machine establish_byte_view(
         _ -> {
             let array: |local_records|::Place = locals.slots[place - 1];
             let target: |local_records|::Place = locals.slots[result - 1];
-            let source_element: ScalarType = match array.byte_view {
-                true -> view_scalar_type(array),
-                false -> admitted_type(array.element)
-            };
-            let target_element: ScalarType = view_scalar_type(target);
-            transition {
-                !array.live || array.element_storage != element.value || element.value == 0 -> false,
-                target.element_storage != 0 && target.element_storage != element.value -> false,
-                view_stride(target_element) == 0 || !same_type(source_element, target_element) -> false,
-                writable && array.byte_view && !array.view_mutable -> false,
-                writable && !array.byte_view && |local_records|::is_shared(locals, place) -> false,
-                !array.byte_view && (!|local_records|::live_array(locals, place) || array.extent == 0) -> false,
-                !|local_records|::establish(produced, op.id, locals).live -> false,
-                _ -> {
-                    locals.open_reference = result;
-                    locals.slots[result - 1].origin = place;
-                    op.left = result;
-                    op.right = place;
-                    match array.byte_view {
-                        true -> {
-                            op.kind = |structural|::OP_STRUCTURAL_LEAF_COPY;
-                            op.constant = 2;
+            transition target.view_field_count > 0 {
+                true -> {
+                    transition {
+                        !array.live || element.value == 0 || target.view_stride == 0 || target.view_stride > 512 -> false,
+                        target.element_storage != 0 && target.element_storage != element.value -> false,
+                        array.byte_view -> {
+                            transition {
+                                array.element_storage != element.value || array.view_field_count != target.view_field_count || array.view_stride != target.view_stride ->
+                                    false,
+                                writable && !array.view_mutable -> false,
+                                !|local_records|::establish(produced, op.id, locals).live -> false,
+                                _ -> {
+                                    locals.open_reference = result;
+                                    locals.slots[result - 1].origin = place;
+                                    op.kind = |structural|::OP_STRUCTURAL_LEAF_COPY;
+                                    op.left = result;
+                                    op.right = place;
+                                    op.constant = 2;
+                                    true
+                                }
+                            }
                         },
-                        false -> {
-                            op.constant = array.extent;
+                        _ -> {
+                            transition {
+                                array.record_element != element.value || array.rank > 1 || array.extent == 0 || array.fields_per_element != target.view_field_count ->
+                                    false,
+                                writable && (|local_records|::is_shared(locals, place) || array.requirements.end != 0) -> false,
+                                !mark_address(locals, layout, records, place, entry) -> false,
+                                !|local_records|::establish(produced, op.id, locals).live -> false,
+                                _ -> {
+                                    locals.open_reference = result;
+                                    locals.slots[result - 1].origin = place;
+                                    op.left = result;
+                                    op.right = place;
+                                    op.constant = array.extent;
+                                    op.runtime_index.field = 1;
+                                    true
+                                }
+                            }
                         }
+                    }
+                },
+                false -> {
+                    let source_element: ScalarType = match array.byte_view {
+                        true -> view_scalar_type(array),
+                        false -> admitted_type(array.element)
                     };
-                    true
+                    let target_element: ScalarType = view_scalar_type(target);
+                    transition {
+                        !array.live || array.element_storage != element.value || element.value == 0 -> false,
+                        array.byte_view && array.view_field_count != 0 -> false,
+                        target.element_storage != 0 && target.element_storage != element.value -> false,
+                        view_stride(target_element) == 0 || !same_type(source_element, target_element) -> false,
+                        writable && array.byte_view && !array.view_mutable -> false,
+                        writable && !array.byte_view && |local_records|::is_shared(locals, place) -> false,
+                        !array.byte_view && (!|local_records|::live_array(locals, place) || array.extent == 0) -> false,
+                        !|local_records|::establish(produced, op.id, locals).live -> false,
+                        _ -> {
+                            locals.open_reference = result;
+                            locals.slots[result - 1].origin = place;
+                            op.left = result;
+                            op.right = place;
+                            match array.byte_view {
+                                true -> {
+                                    op.kind = |structural|::OP_STRUCTURAL_LEAF_COPY;
+                                    op.constant = 2;
+                                },
+                                false -> {
+                                    op.constant = array.extent;
+                                }
+                            };
+                            true
+                        }
+                    }
                 }
             }
         }
@@ -2614,7 +2748,7 @@ machine read_operands(
         op.kind == |structural|::OP_BYTE_SEQUENCE_SUBSLICE || op.kind == |structural|::OP_ELEMENT_VIEW_SUBSLICE -> subslice(bytes, pos, op, locals, produced),
         op.kind == |structural|::OP_ELEMENT_VIEW_WRITE ->
             write_element_view(bytes, pos, op, locals) && (locals.open_reference == 0 || op.left == locals.open_reference),
-        locals.open_reference != 0 && (op.kind == |structural|::OP_BYTE_SEQUENCE_READ || op.kind == |storage_ops|::OP_ELEMENT_VIEW_READ || op.kind == |structural|::OP_BYTE_SEQUENCE_LENGTH || op.kind == |structural|::OP_ELEMENT_VIEW_LENGTH) && locals.open_reference <= locals.slots.length && locals.slots[locals.open_reference - 1].byte_view ->
+        locals.open_reference != 0 && (op.kind == |structural|::OP_BYTE_SEQUENCE_READ || op.kind == |storage_ops|::OP_ELEMENT_VIEW_READ || op.kind == |storage_ops|::OP_ELEMENT_VIEW_READ_PROJECTED || op.kind == |structural|::OP_BYTE_SEQUENCE_LENGTH || op.kind == |structural|::OP_ELEMENT_VIEW_LENGTH) && locals.open_reference <= locals.slots.length && locals.slots[locals.open_reference - 1].byte_view ->
             read_collection(bytes, pos, op, locals) && op.left == locals.open_reference,
         locals.open_reference != 0 && (storage_operation(op.kind) || (unit_operation(op.kind) && op.kind != UNIT_CALL)) -> false,
         locals.open_reference != 0 && op.kind != |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED && (local_record_operation(op.kind) || op.kind == |structural|::OP_PRIMITIVE_SCALAR_READ) ->
@@ -2676,7 +2810,7 @@ machine read_operands(
             )
         },
         direct_call(op.kind) || op.kind == |structural|::OP_CALL_STRUCTURAL_SCALAR -> call_operands(bytes, pos, op, site, records, arguments, locals, entry),
-        op.kind == |structural|::OP_BYTE_SEQUENCE_READ || op.kind == |storage_ops|::OP_ELEMENT_VIEW_READ || op.kind == |structural|::OP_FIXED_ARRAY_LENGTH || op.kind == |structural|::OP_BYTE_SEQUENCE_LENGTH || op.kind == |structural|::OP_ELEMENT_VIEW_LENGTH ->
+        op.kind == |structural|::OP_BYTE_SEQUENCE_READ || op.kind == |storage_ops|::OP_ELEMENT_VIEW_READ || op.kind == |storage_ops|::OP_ELEMENT_VIEW_READ_PROJECTED || op.kind == |structural|::OP_FIXED_ARRAY_LENGTH || op.kind == |structural|::OP_BYTE_SEQUENCE_LENGTH || op.kind == |structural|::OP_ELEMENT_VIEW_LENGTH ->
             read_collection(bytes, pos, op, locals),
         op.kind == |structural|::OP_STRUCTURAL_CASE_MEMBERSHIP -> read_membership(bytes, pos, op, locals),
         op.kind == |structural|::OP_MOVE_STRUCTURAL_VALUE -> {
@@ -2784,9 +2918,14 @@ machine read_operands(
             locals.ordered = locals.ordered || (!entry && home.count != 0);
             // The decoded element type identifies an array even when its
             // literal extent and operand count are both zero.
-            op.constant = match op.kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL && home.record_element != 0 && home.rank <= 1 {
+            let zeroed_record_array: bool = op.kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL && home.record_element != 0 && home.rank <= 1;
+            op.constant = match zeroed_record_array {
                 true -> home.extent *| home.fields_per_element,
                 false -> home.count
+            };
+            op.constant_high = match zeroed_record_array {
+                true -> home.fields_per_element,
+                false -> 0
             };
             op.right = match home.count == 0 {
                 true -> home.extent,
@@ -6668,13 +6807,38 @@ machine valid_ops(
                     false,
                 op.kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED && op.runtime_index.field != 0 && !same_qualified_type(visible_type(table, block_slot, params, body, ops, index, op.right), local_field_type(@body.layout, op.left, op.runtime_index.field - 1)) ->
                     false,
-                op.kind == |structural|::OP_ELEMENT_VIEW_WRITE && (op.left == 0 || op.left > locals.slots.length || !locals.slots[op.left - 1].byte_view || !locals.slots[op.left - 1].view_mutable || !same_qualified_type(visible_type(table, block_slot, params, body, ops, index, op.right), view_scalar_type(locals.slots[op.left - 1]))) ->
+                op.kind == |structural|::OP_ELEMENT_VIEW_WRITE && !valid_element_view_write(locals, @op, visible_type(table, block_slot, params, body, ops, index, op.right)) ->
                     false,
                 local_constructor(op.kind) && !valid_initializers(locals, table, body, params, ops, arguments, block_slot, index, op, 0) -> false,
                 local_record_operation(op.kind) -> valid_ops(locals, table, body, params, ops, arguments, block_slot, index + 1, remaining - 1),
                 !direct_call(op.kind) && !valid_scalar_operation(@op, visible_type(table, block_slot, params, body, ops, index, op.left), visible_type(table, block_slot, params, body, ops, index, op.right)) ->
                     false,
                 _ -> valid_ops(locals, table, body, params, ops, arguments, block_slot, index + 1, remaining - 1)
+            }
+        }
+    }
+}
+
+machine valid_element_view_write(
+    locals: @|local_records|::Locals,
+    op: @ScalarOperation,
+    value_type: ScalarType
+) -> bool {
+    transition op.left == 0 || op.left > locals.slots.length {
+        true -> false,
+        false -> {
+            let home: |local_records|::Place = locals.slots[op.left - 1];
+            transition {
+                !home.byte_view || !home.view_mutable -> false,
+                home.view_field_count == 0 -> op.runtime_index.field == 0 && same_qualified_type(value_type, view_scalar_type(home)),
+                _ -> {
+                    let field_slot: u64 = op.runtime_index.field -| 1;
+                    op.runtime_index.field > 0 && field_slot >= home.view_field_first && field_slot < home.view_field_first +| home.view_field_count
+                        && field_slot < locals.view_field_count && field_slot < locals.view_fields.length && same_qualified_type(
+                        value_type,
+                        admitted_type(locals.view_fields[field_slot].scalar)
+                    )
+                }
             }
         }
     }
