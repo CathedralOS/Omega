@@ -7,8 +7,7 @@ use semantic_vocabulary::{BlockId, MachineId};
 // @Volatile: must match the seed loader's maximum raw tape size in
 // `bootstrap/alpha/SEMANTICS.md`.
 const MAX_TAPE_BYTES: usize = 16_777_212;
-const FIRST_CONSTANT_POOL: u8 = 32;
-const CONSTANT_POOL_COUNT: usize = 96; // R32..R127 are unused by selection, binding, and staging.
+const FIRST_CONSTANT_POOL: u8 = 32; // Dynamic constant pool uses any unused register in R32..=R255.
 
 #[derive(Default)]
 pub(crate) struct Tape {
@@ -186,19 +185,42 @@ impl Tape {
         self.bytes.extend([0; 8]);
     }
 
-    /// Compact bound physical Alpha instructions using global constant-pool
-    /// registers (`R2` for `WORD_BYTES = 8`, plus up to 96 hot 64-bit constants
-    /// in `R32..R127`) and fallthrough jump elision. Returns `(startup_inits,
-    /// compacted_code)` where `startup_inits` must execute once before entry.
+    /// Compact bound physical Alpha instructions with two sound passes:
+    /// 1. Pre-pooling straight-line peepholes: fallthrough jump and self-move
+    ///    elision, parallel-copy staging resolution (`R128..`), frame-address
+    ///    static offset folding (`Imm(r, d); Add(r, R1)` + `±8`/dead offset),
+    ///    `R3`/`R8` frame-address reuse and `±STRIDE` stepping, and dead-scratch
+    ///    destination forwarding.
+    /// 2. Dynamic unused-register constant pooling across `R32..R255` (plus
+    ///    `R2` for `WORD_BYTES = 8`) with bounded basic-block deadness folding
+    ///    of `Imm(scratch, K); Op(target, scratch)`.
+    ///
+    /// Returns `(startup_inits, compacted_code)` where `startup_inits` must
+    /// execute once before program entry.
     pub(crate) fn compact_code(code: Vec<Instruction>) -> (Vec<Instruction>, Vec<Instruction>) {
-        // 1. Count immediate frequencies without hashing (sort + run-length count).
-        let mut immediates: Vec<u64> = code
-            .iter()
-            .filter_map(|&instruction| match instruction {
-                Instruction::Imm(_, bits) if bits != super::WORD_BYTES => Some(bits),
-                _ => None,
-            })
-            .collect();
+        let pass1 = Self::peephole_pass(code);
+
+        // 1. Find every unused physical register in `R32..=R255` after Pass 1.
+        let mut used_registers = [false; 256];
+        for &instruction in &pass1 {
+            mark_used_registers(instruction, &mut used_registers);
+        }
+        let mut available_pool_registers: Vec<u8> = Vec::new();
+        for number in FIRST_CONSTANT_POOL..=u8::MAX {
+            if !used_registers[usize::from(number)] {
+                available_pool_registers.push(number);
+            }
+        }
+
+        // 2. Count immediate frequencies without hashing (sort + run-length count).
+        let mut immediates: Vec<u64> = Vec::new();
+        for &instruction in &pass1 {
+            if let Instruction::Imm(_, bits) = instruction
+                && bits != super::WORD_BYTES
+            {
+                immediates.push(bits);
+            }
+        }
         immediates.sort_unstable();
 
         let mut ranked: Vec<(usize, u64)> = Vec::new();
@@ -220,13 +242,13 @@ impl Tape {
         ranked.sort_unstable_by(|left, right| {
             right.0.cmp(&left.0).then_with(|| left.1.cmp(&right.1))
         });
-        ranked.truncate(CONSTANT_POOL_COUNT);
+        ranked.truncate(available_pool_registers.len());
 
         let mut startup = Vec::with_capacity(ranked.len());
         let mut pool: Vec<(u64, Register)> = Vec::with_capacity(ranked.len() + 1);
         pool.push((super::WORD_BYTES, super::STRIDE));
         for (slot, &(_, bits)) in ranked.iter().enumerate() {
-            let register = Register::Fixed(FIRST_CONSTANT_POOL + slot as u8);
+            let register = Register::Fixed(available_pool_registers[slot]);
             startup.push(Instruction::Imm(register, bits));
             pool.push((bits, register));
         }
@@ -238,47 +260,24 @@ impl Tape {
                 .map(|index| pool[index].1)
         };
 
-        let is_scratch =
-            |register: Register| -> bool { matches!(register, Register::Fixed(3 | 4 | 5 | 8)) };
-
-        let is_unconditionally_killed_by =
-            |register: Register, next: Option<&Instruction>| -> bool {
-                match next {
-                    Some(&Instruction::Imm(destination, _)) => destination == register,
-                    Some(&Instruction::Mov(destination, source)) => {
-                        destination == register && source != register
-                    }
-                    Some(&Instruction::Load(destination, address))
-                    | Some(&Instruction::LoadByte(destination, address)) => {
-                        destination == register && address != register
-                    }
-                    Some(&Instruction::Return | &Instruction::Trap) => true,
-                    Some(&Instruction::Halt(result)) => result != register,
-                    Some(&Instruction::Call(Label::Function(_))) => true,
-                    _ => false,
-                }
-            };
-
-        // 2. Rewrite `Imm` via constant-pool registers (folding single-use straight-line
+        // 3. Rewrite `Imm` via constant-pool registers (folding dead straight-line
         //    scratch ops) and elide fallthrough jumps and self-moves.
-        let mut compacted = Vec::with_capacity(code.len());
+        let mut compacted = Vec::with_capacity(pass1.len());
+        let mut in_runtime_helper = false;
         let mut index = 0usize;
-        while index < code.len() {
-            let instruction = code[index];
-            if let Instruction::Jump(target) = instruction {
-                let mut lookahead = index + 1;
-                let mut is_fallthrough = false;
-                while let Some(&Instruction::Label(label)) = code.get(lookahead) {
-                    if label == target {
-                        is_fallthrough = true;
-                        break;
-                    }
-                    lookahead += 1;
-                }
-                if is_fallthrough {
-                    index += 1;
-                    continue;
-                }
+        while index < pass1.len() {
+            let instruction = pass1[index];
+            if let Instruction::Label(label) = instruction {
+                update_helper_region(label, &mut in_runtime_helper);
+                compacted.push(instruction);
+                index += 1;
+                continue;
+            }
+            if let Instruction::Jump(target) = instruction
+                && is_fallthrough_jump(target, &pass1[index + 1..])
+            {
+                index += 1;
+                continue;
             }
             if let Instruction::Mov(destination, source) = instruction
                 && destination == source
@@ -290,59 +289,17 @@ impl Tape {
                 && let Some(const_register) = lookup_constant(bits)
             {
                 // Fold straight-line `Imm(scratch, K); Op(target, scratch)` when `scratch`
-                // is immediately killed at `index + 2`. Never fold branches because the
-                // taken path does not execute `index + 2`.
-                if is_scratch(destination)
-                    && is_unconditionally_killed_by(destination, code.get(index + 2))
+                // is dead in the rest of the current basic block. Never fold branches
+                // because the taken path skips `index + 2`.
+                if is_scratch_or_staging(destination)
+                    && is_dead_in_block(destination, &pass1[index + 2..], in_runtime_helper)
+                    && let Some(next_instruction) = pass1.get(index + 1).copied()
+                    && let Some(folded_instruction) =
+                        fold_constant_operand(next_instruction, destination, const_register)
                 {
-                    let folded = match code.get(index + 1).copied() {
-                        Some(Instruction::Add(target, source))
-                            if source == destination && target != destination =>
-                        {
-                            Some(Instruction::Add(target, const_register))
-                        }
-                        Some(Instruction::Sub(target, source))
-                            if source == destination && target != destination =>
-                        {
-                            Some(Instruction::Sub(target, const_register))
-                        }
-                        Some(Instruction::Mul(target, source))
-                            if source == destination && target != destination =>
-                        {
-                            Some(Instruction::Mul(target, const_register))
-                        }
-                        Some(Instruction::Div(target, source))
-                            if source == destination && target != destination =>
-                        {
-                            Some(Instruction::Div(target, const_register))
-                        }
-                        Some(Instruction::Mod(target, source))
-                            if source == destination && target != destination =>
-                        {
-                            Some(Instruction::Mod(target, const_register))
-                        }
-                        Some(Instruction::Mov(target, source))
-                            if source == destination && target != destination =>
-                        {
-                            Some(Instruction::Mov(target, const_register))
-                        }
-                        Some(Instruction::Store(address, source))
-                            if source == destination && address != destination =>
-                        {
-                            Some(Instruction::Store(address, const_register))
-                        }
-                        Some(Instruction::StoreByte(address, source))
-                            if source == destination && address != destination =>
-                        {
-                            Some(Instruction::StoreByte(address, const_register))
-                        }
-                        _ => None,
-                    };
-                    if let Some(folded_instruction) = folded {
-                        compacted.push(folded_instruction);
-                        index += 2;
-                        continue;
-                    }
+                    compacted.push(folded_instruction);
+                    index += 2;
+                    continue;
                 }
                 if destination != const_register {
                     compacted.push(Instruction::Mov(destination, const_register));
@@ -356,6 +313,192 @@ impl Tape {
         (startup, compacted)
     }
 
+    fn peephole_pass(code: Vec<Instruction>) -> Vec<Instruction> {
+        const SCRATCH_REG: Register = Register::Fixed(3);
+        const ADDRESS_REG: Register = Register::Fixed(8);
+
+        let mut out = Vec::with_capacity(code.len());
+        let mut in_runtime_helper = false;
+        let mut last_r3_disp: Option<u64> = None;
+        let mut last_r8_disp: Option<u64> = None;
+        let mut index = 0usize;
+
+        while index < code.len() {
+            let instruction = code[index];
+            if let Instruction::Label(label) = instruction {
+                update_helper_region(label, &mut in_runtime_helper);
+                last_r3_disp = None;
+                last_r8_disp = None;
+                out.push(instruction);
+                index += 1;
+                continue;
+            }
+            if let Instruction::Jump(target) = instruction
+                && is_fallthrough_jump(target, &code[index + 1..])
+            {
+                index += 1;
+                continue;
+            }
+            if let Instruction::Mov(destination, source) = instruction
+                && destination == source
+            {
+                index += 1;
+                continue;
+            }
+
+            // 1. Parallel-copy staging elimination:
+            //    `Mov(R128+i, src_i)` for `i in 0..k` followed by `Mov(dst_i, R128+i)`.
+            if !in_runtime_helper
+                && let Some(consumed) = try_resolve_parallel_copy(
+                    &code[index..],
+                    &mut out,
+                    &mut last_r3_disp,
+                    &mut last_r8_disp,
+                )
+            {
+                index += consumed;
+                continue;
+            }
+
+            // 2. Frame-address calculation (`Imm(dst, disp); Add(dst, FRAME)`):
+            //    fold trailing static offsets (`±STRIDE`, dead `Imm(off_reg, off); Add/Sub`),
+            //    reuse or `±STRIDE`-step cached `R3`/`R8` displacements, and retarget
+            //    dead-scratch trailing `Mov(target, dst)`.
+            if let Instruction::Imm(initial_dst, mut disp) = instruction
+                && initial_dst != super::FRAME
+                && let Some(Instruction::Add(add_dst, add_src)) = code.get(index + 1).copied()
+                && add_dst == initial_dst
+                && add_src == super::FRAME
+            {
+                let mut next = index + 2;
+                while let Some(candidate) = code.get(next).copied() {
+                    if let Instruction::Add(op_dst, op_src) = candidate
+                        && op_dst == initial_dst
+                        && op_src == super::STRIDE
+                    {
+                        disp = disp.wrapping_add(super::WORD_BYTES);
+                        next += 1;
+                    } else if let Instruction::Sub(op_dst, op_src) = candidate
+                        && op_dst == initial_dst
+                        && op_src == super::STRIDE
+                    {
+                        disp = disp.wrapping_sub(super::WORD_BYTES);
+                        next += 1;
+                    } else if let Instruction::Imm(off_reg, off_bits) = candidate
+                        && off_reg != initial_dst
+                        && off_reg != super::FRAME
+                        && is_scratch_or_staging(off_reg)
+                        && is_dead_in_block(off_reg, &code[next + 2..], in_runtime_helper)
+                    {
+                        if let Some(Instruction::Add(op_dst, op_src)) = code.get(next + 1).copied()
+                            && op_dst == initial_dst
+                            && op_src == off_reg
+                        {
+                            disp = disp.wrapping_add(off_bits);
+                            next += 2;
+                        } else if let Some(Instruction::Sub(op_dst, op_src)) =
+                            code.get(next + 1).copied()
+                            && op_dst == initial_dst
+                            && op_src == off_reg
+                        {
+                            disp = disp.wrapping_sub(off_bits);
+                            next += 2;
+                        } else {
+                            break;
+                        }
+                    } else {
+                        break;
+                    }
+                }
+
+                // Check cached displacement reuse / `±STRIDE` stepping for `R3` and `R8`.
+                let cached = if initial_dst == SCRATCH_REG {
+                    last_r3_disp
+                } else if initial_dst == ADDRESS_REG {
+                    last_r8_disp
+                } else {
+                    None
+                };
+                if let Some(prev) = cached {
+                    if disp == prev {
+                        index = next;
+                        continue;
+                    }
+                    if disp == prev.wrapping_add(super::WORD_BYTES) {
+                        out.push(Instruction::Add(initial_dst, super::STRIDE));
+                        if initial_dst == SCRATCH_REG {
+                            last_r3_disp = Some(disp);
+                        } else {
+                            last_r8_disp = Some(disp);
+                        }
+                        index = next;
+                        continue;
+                    }
+                    if disp == prev.wrapping_sub(super::WORD_BYTES) {
+                        out.push(Instruction::Sub(initial_dst, super::STRIDE));
+                        if initial_dst == SCRATCH_REG {
+                            last_r3_disp = Some(disp);
+                        } else {
+                            last_r8_disp = Some(disp);
+                        }
+                        index = next;
+                        continue;
+                    }
+                }
+
+                // Cache miss: retarget a trailing `Mov(target, initial_dst)` when `initial_dst`
+                // is dead right after the move.
+                let mut final_dst = initial_dst;
+                if is_scratch_or_staging(initial_dst)
+                    && let Some(Instruction::Mov(move_dst, move_src)) = code.get(next).copied()
+                    && move_src == initial_dst
+                    && move_dst != initial_dst
+                    && move_dst != super::FRAME
+                    && is_dead_in_block(initial_dst, &code[next + 1..], in_runtime_helper)
+                {
+                    final_dst = move_dst;
+                    next += 1;
+                }
+
+                if disp == 0 {
+                    out.push(Instruction::Mov(final_dst, super::FRAME));
+                } else {
+                    out.push(Instruction::Imm(final_dst, disp));
+                    out.push(Instruction::Add(final_dst, super::FRAME));
+                }
+                if final_dst == SCRATCH_REG {
+                    last_r3_disp = Some(disp);
+                } else if final_dst == ADDRESS_REG {
+                    last_r8_disp = Some(disp);
+                }
+                index = next;
+                continue;
+            }
+
+            // 3. Dead-scratch destination forwarding:
+            //    `Imm/Mov/Load/LoadByte(scratch, ...); Mov(target, scratch)` -> write `target`
+            //    directly when `scratch` is dead at `index + 2`.
+            if let Some(Instruction::Mov(move_dst, move_src)) = code.get(index + 1).copied()
+                && is_scratch_or_staging(move_src)
+                && move_dst != move_src
+                && let Some(forwarded) = forward_dead_scratch(instruction, move_src, move_dst)
+                && is_dead_in_block(move_src, &code[index + 2..], in_runtime_helper)
+            {
+                if !matches!(forwarded, Instruction::Mov(dst, src) if dst == src) {
+                    update_frame_address_cache(forwarded, &mut last_r3_disp, &mut last_r8_disp);
+                    out.push(forwarded);
+                }
+                index += 2;
+                continue;
+            }
+
+            update_frame_address_cache(instruction, &mut last_r3_disp, &mut last_r8_disp);
+            out.push(instruction);
+            index += 1;
+        }
+        out
+    }
+
     pub(crate) fn finish(mut self) -> Result<Vec<u8>, String> {
         for &(index, label) in &self.fixups {
             let offset = self
@@ -364,5 +507,400 @@ impl Tape {
             self.bytes[index..index + 8].copy_from_slice(&(offset as u64).to_le_bytes());
         }
         Ok(self.bytes)
+    }
+}
+
+fn update_helper_region(label: Label, in_runtime_helper: &mut bool) {
+    match label {
+        Label::RuntimeHelper(_) | Label::RuntimeHelperLocal(_, _) => *in_runtime_helper = true,
+        Label::Function(_) | Label::IndirectDispatch | Label::IndirectDispatchNode(_) => {
+            *in_runtime_helper = false;
+        }
+        Label::Block(_, _) | Label::Local(_, _) => {}
+    }
+}
+
+fn is_fallthrough_jump(target: Label, rest: &[Instruction]) -> bool {
+    for &instruction in rest {
+        if let Instruction::Label(label) = instruction {
+            if label == target {
+                return true;
+            }
+        } else {
+            break;
+        }
+    }
+    false
+}
+
+fn is_scratch_or_staging(register: Register) -> bool {
+    match register {
+        Register::Fixed(number) => (3..=15).contains(&number) || number >= super::FIRST_STAGING,
+        Register::Value(_) => false,
+    }
+}
+
+fn is_staging_register(register: Register) -> bool {
+    match register {
+        Register::Fixed(number) => number >= super::FIRST_STAGING,
+        Register::Value(_) => false,
+    }
+}
+
+/// Bounded straight-line deadness check inside the current basic block.
+/// Returns `true` only when `register` (a non-callee-saved scratch/staging
+/// register) is provably overwritten or discarded before any possible read.
+fn is_dead_in_block(register: Register, rest: &[Instruction], in_runtime_helper: bool) -> bool {
+    const MAX_DEADNESS_SCAN: usize = 32;
+    if !is_scratch_or_staging(register) {
+        return false;
+    }
+    let staging = is_staging_register(register);
+    let limit = rest.len().min(MAX_DEADNESS_SCAN);
+    for &instruction in &rest[..limit] {
+        match instruction {
+            Instruction::Imm(destination, _) | Instruction::Read(destination) => {
+                if destination == register {
+                    return true;
+                }
+            }
+            Instruction::Mov(destination, source)
+            | Instruction::Load(destination, source)
+            | Instruction::LoadByte(destination, source) => {
+                if source == register {
+                    return false;
+                }
+                if destination == register {
+                    return true;
+                }
+            }
+            Instruction::Add(left, right)
+            | Instruction::Sub(left, right)
+            | Instruction::Mul(left, right)
+            | Instruction::Div(left, right)
+            | Instruction::Mod(left, right)
+            | Instruction::StoreByte(left, right)
+            | Instruction::Store(left, right) => {
+                if left == register || right == register {
+                    return false;
+                }
+            }
+            Instruction::Write(source) => {
+                if source == register {
+                    return false;
+                }
+            }
+            Instruction::Halt(result) => return result != register,
+            Instruction::Trap => return true,
+            Instruction::Return => return !in_runtime_helper,
+            Instruction::Call(Label::Function(_)) => return !in_runtime_helper,
+            Instruction::Call(Label::IndirectDispatch) => return staging && !in_runtime_helper,
+            Instruction::Jump(Label::Block(_, _) | Label::Function(_))
+            | Instruction::Label(Label::Block(_, _) | Label::Function(_)) => {
+                return staging && !in_runtime_helper;
+            }
+            Instruction::Call(
+                Label::RuntimeHelper(_)
+                | Label::Block(_, _)
+                | Label::Local(_, _)
+                | Label::IndirectDispatchNode(_)
+                | Label::RuntimeHelperLocal(_, _),
+            )
+            | Instruction::Jump(
+                Label::Local(_, _)
+                | Label::IndirectDispatch
+                | Label::IndirectDispatchNode(_)
+                | Label::RuntimeHelper(_)
+                | Label::RuntimeHelperLocal(_, _),
+            )
+            | Instruction::Label(
+                Label::Local(_, _)
+                | Label::IndirectDispatch
+                | Label::IndirectDispatchNode(_)
+                | Label::RuntimeHelper(_)
+                | Label::RuntimeHelperLocal(_, _),
+            )
+            | Instruction::JumpZero(_, _)
+            | Instruction::JumpLess(_, _, _)
+            | Instruction::JumpEqual(_, _, _)
+            | Instruction::EnterFrame
+            | Instruction::LeaveFrame
+            | Instruction::LocalAddress(_)
+            | Instruction::IncomingStackAddress(_) => return false,
+        }
+    }
+    false
+}
+
+fn forward_dead_scratch(
+    instruction: Instruction,
+    scratch: Register,
+    target: Register,
+) -> Option<Instruction> {
+    match instruction {
+        Instruction::Imm(destination, bits) if destination == scratch => {
+            Some(Instruction::Imm(target, bits))
+        }
+        Instruction::Mov(destination, source) if destination == scratch => {
+            Some(Instruction::Mov(target, source))
+        }
+        Instruction::Load(destination, address) if destination == scratch => {
+            Some(Instruction::Load(target, address))
+        }
+        Instruction::LoadByte(destination, address) if destination == scratch => {
+            Some(Instruction::LoadByte(target, address))
+        }
+        Instruction::Label(_)
+        | Instruction::Imm(_, _)
+        | Instruction::Mov(_, _)
+        | Instruction::Add(_, _)
+        | Instruction::Sub(_, _)
+        | Instruction::Mul(_, _)
+        | Instruction::Div(_, _)
+        | Instruction::Mod(_, _)
+        | Instruction::LoadByte(_, _)
+        | Instruction::StoreByte(_, _)
+        | Instruction::Load(_, _)
+        | Instruction::Store(_, _)
+        | Instruction::Jump(_)
+        | Instruction::JumpZero(_, _)
+        | Instruction::JumpLess(_, _, _)
+        | Instruction::JumpEqual(_, _, _)
+        | Instruction::Call(_)
+        | Instruction::Return
+        | Instruction::Read(_)
+        | Instruction::Write(_)
+        | Instruction::Halt(_)
+        | Instruction::Trap
+        | Instruction::EnterFrame
+        | Instruction::LeaveFrame
+        | Instruction::LocalAddress(_)
+        | Instruction::IncomingStackAddress(_) => None,
+    }
+}
+
+fn fold_constant_operand(
+    instruction: Instruction,
+    scratch: Register,
+    const_register: Register,
+) -> Option<Instruction> {
+    match instruction {
+        Instruction::Add(target, source) if source == scratch && target != scratch => {
+            Some(Instruction::Add(target, const_register))
+        }
+        Instruction::Sub(target, source) if source == scratch && target != scratch => {
+            Some(Instruction::Sub(target, const_register))
+        }
+        Instruction::Mul(target, source) if source == scratch && target != scratch => {
+            Some(Instruction::Mul(target, const_register))
+        }
+        Instruction::Div(target, source) if source == scratch && target != scratch => {
+            Some(Instruction::Div(target, const_register))
+        }
+        Instruction::Mod(target, source) if source == scratch && target != scratch => {
+            Some(Instruction::Mod(target, const_register))
+        }
+        Instruction::Mov(target, source) if source == scratch && target != scratch => {
+            Some(Instruction::Mov(target, const_register))
+        }
+        Instruction::Store(address, source) if source == scratch && address != scratch => {
+            Some(Instruction::Store(address, const_register))
+        }
+        Instruction::StoreByte(address, source) if source == scratch && address != scratch => {
+            Some(Instruction::StoreByte(address, const_register))
+        }
+        Instruction::Write(source) if source == scratch => Some(Instruction::Write(const_register)),
+        Instruction::Label(_)
+        | Instruction::Imm(_, _)
+        | Instruction::Mov(_, _)
+        | Instruction::Add(_, _)
+        | Instruction::Sub(_, _)
+        | Instruction::Mul(_, _)
+        | Instruction::Div(_, _)
+        | Instruction::Mod(_, _)
+        | Instruction::LoadByte(_, _)
+        | Instruction::StoreByte(_, _)
+        | Instruction::Load(_, _)
+        | Instruction::Store(_, _)
+        | Instruction::Jump(_)
+        | Instruction::JumpZero(_, _)
+        | Instruction::JumpLess(_, _, _)
+        | Instruction::JumpEqual(_, _, _)
+        | Instruction::Call(_)
+        | Instruction::Return
+        | Instruction::Read(_)
+        | Instruction::Write(_)
+        | Instruction::Halt(_)
+        | Instruction::Trap
+        | Instruction::EnterFrame
+        | Instruction::LeaveFrame
+        | Instruction::LocalAddress(_)
+        | Instruction::IncomingStackAddress(_) => None,
+    }
+}
+
+fn update_frame_address_cache(
+    instruction: Instruction,
+    last_r3_disp: &mut Option<u64>,
+    last_r8_disp: &mut Option<u64>,
+) {
+    const SCRATCH_REG: Register = Register::Fixed(3);
+    const ADDRESS_REG: Register = Register::Fixed(8);
+    match instruction {
+        Instruction::Label(_)
+        | Instruction::Jump(_)
+        | Instruction::JumpZero(_, _)
+        | Instruction::JumpLess(_, _, _)
+        | Instruction::JumpEqual(_, _, _)
+        | Instruction::Call(_)
+        | Instruction::Return
+        | Instruction::Trap
+        | Instruction::Halt(_)
+        | Instruction::EnterFrame
+        | Instruction::LeaveFrame
+        | Instruction::LocalAddress(_)
+        | Instruction::IncomingStackAddress(_) => {
+            *last_r3_disp = None;
+            *last_r8_disp = None;
+        }
+        Instruction::Imm(destination, _)
+        | Instruction::Mov(destination, _)
+        | Instruction::Add(destination, _)
+        | Instruction::Sub(destination, _)
+        | Instruction::Mul(destination, _)
+        | Instruction::Div(destination, _)
+        | Instruction::Mod(destination, _)
+        | Instruction::LoadByte(destination, _)
+        | Instruction::Load(destination, _)
+        | Instruction::Read(destination) => {
+            if destination == super::FRAME {
+                *last_r3_disp = None;
+                *last_r8_disp = None;
+            } else if destination == SCRATCH_REG {
+                *last_r3_disp = None;
+            } else if destination == ADDRESS_REG {
+                *last_r8_disp = None;
+            }
+        }
+        Instruction::StoreByte(_, _) | Instruction::Store(_, _) | Instruction::Write(_) => {}
+    }
+}
+
+fn try_resolve_parallel_copy(
+    slice: &[Instruction],
+    out: &mut Vec<Instruction>,
+    last_r3_disp: &mut Option<u64>,
+    last_r8_disp: &mut Option<u64>,
+) -> Option<usize> {
+    let mut k = 0usize;
+    while let Some(Instruction::Mov(Register::Fixed(staging), Register::Fixed(source))) =
+        slice.get(k).copied()
+    {
+        if staging != super::FIRST_STAGING.checked_add(k as u8)? || source >= super::FIRST_STAGING {
+            break;
+        }
+        k += 1;
+    }
+    if k == 0 || slice.len() < k * 2 {
+        return None;
+    }
+    let mut pairs: Vec<(u8, u8)> = Vec::with_capacity(k);
+    for index in 0..k {
+        let Instruction::Mov(Register::Fixed(_), Register::Fixed(source)) = slice[index] else {
+            return None;
+        };
+        let Instruction::Mov(Register::Fixed(destination), Register::Fixed(staging)) =
+            slice[k + index]
+        else {
+            return None;
+        };
+        if staging != super::FIRST_STAGING + index as u8 || destination >= super::FIRST_STAGING {
+            return None;
+        }
+        if pairs
+            .iter()
+            .any(|&(existing_dst, _)| existing_dst == destination)
+        {
+            return None;
+        }
+        pairs.push((destination, source));
+    }
+    let tail = &slice[k * 2..];
+    for index in 0..k {
+        if !is_dead_in_block(
+            Register::Fixed(super::FIRST_STAGING + index as u8),
+            tail,
+            false,
+        ) {
+            return None;
+        }
+    }
+
+    // Resolve the parallel assignment `(dst_i <- src_i)` directly, dropping
+    // identity moves and breaking any true cycle with `FIRST_STAGING` (`R128`).
+    pairs.retain(|&(destination, source)| destination != source);
+    while !pairs.is_empty() {
+        let ready = pairs
+            .iter()
+            .position(|&(destination, _)| !pairs.iter().any(|&(_, source)| source == destination));
+        if let Some(position) = ready {
+            let (destination, source) = pairs.remove(position);
+            let emitted = Instruction::Mov(Register::Fixed(destination), Register::Fixed(source));
+            update_frame_address_cache(emitted, last_r3_disp, last_r8_disp);
+            out.push(emitted);
+        } else {
+            let cycle_dst = pairs[0].0;
+            let save = Instruction::Mov(
+                Register::Fixed(super::FIRST_STAGING),
+                Register::Fixed(cycle_dst),
+            );
+            update_frame_address_cache(save, last_r3_disp, last_r8_disp);
+            out.push(save);
+            for &mut (_, ref mut source) in &mut pairs {
+                if *source == cycle_dst {
+                    *source = super::FIRST_STAGING;
+                }
+            }
+        }
+    }
+    Some(k * 2)
+}
+
+fn mark_used_registers(instruction: Instruction, used: &mut [bool; 256]) {
+    let mut mark = |register: Register| {
+        if let Register::Fixed(number) = register {
+            used[usize::from(number)] = true;
+        }
+    };
+    match instruction {
+        Instruction::Label(_)
+        | Instruction::Jump(_)
+        | Instruction::Call(_)
+        | Instruction::Return
+        | Instruction::Trap
+        | Instruction::EnterFrame
+        | Instruction::LeaveFrame
+        | Instruction::LocalAddress(_)
+        | Instruction::IncomingStackAddress(_) => {}
+        Instruction::Imm(register, _)
+        | Instruction::JumpZero(register, _)
+        | Instruction::Read(register)
+        | Instruction::Write(register)
+        | Instruction::Halt(register) => mark(register),
+        Instruction::Mov(left, right)
+        | Instruction::Add(left, right)
+        | Instruction::Sub(left, right)
+        | Instruction::Mul(left, right)
+        | Instruction::Div(left, right)
+        | Instruction::Mod(left, right)
+        | Instruction::LoadByte(left, right)
+        | Instruction::StoreByte(left, right)
+        | Instruction::Load(left, right)
+        | Instruction::Store(left, right)
+        | Instruction::JumpLess(left, right, _)
+        | Instruction::JumpEqual(left, right, _) => {
+            mark(left);
+            mark(right);
+        }
     }
 }
