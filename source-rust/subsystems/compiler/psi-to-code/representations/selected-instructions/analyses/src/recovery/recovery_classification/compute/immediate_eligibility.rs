@@ -86,7 +86,7 @@ pub(super) fn classify(
         || defining.provenance.values.as_slice() != [source_value]
         || defining.provenance.operations.len() != 1
         || !defining.provenance.edges.is_empty()
-        || !defining.provenance.obligations.is_empty()
+        || defining.provenance.has_any_obligations()
         || defining.provenance.work.is_empty()
         || !defining.provenance.work.iter().all(|work| {
             work.site

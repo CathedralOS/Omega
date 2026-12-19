@@ -1326,7 +1326,7 @@ fn pure_self_copy_chain(
             || !def_inst.implicit_defs.is_empty()
             || !def_inst.clobbers.is_empty()
             || !def_inst.provenance.work.is_empty()
-            || !def_inst.provenance.obligations.is_empty()
+            || def_inst.provenance.has_any_obligations()
             || !def_inst.provenance.edges.is_empty()
             || function
                 .memory_accesses

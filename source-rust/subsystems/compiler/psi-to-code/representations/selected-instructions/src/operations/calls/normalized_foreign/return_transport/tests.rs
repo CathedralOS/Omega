@@ -782,3 +782,41 @@ fn return_result_registers_inline_and_heap_modes_and_save_position_duplicates() 
     block.instructions.push(dup_save);
     assert_eq!(save_position(&function, &block, &record, 2, rows), None);
 }
+
+#[test]
+fn save_position_rejects_inlined_obligations_on_save_and_private_transport() {
+    let (function, base_block, record, row) = hosted_spill_reload();
+    let rows = SpillRows {
+        word: Some(&row),
+        float_load: None,
+        float_store: None,
+    };
+    assert_eq!(
+        save_position(&function, &base_block, &record, 2, rows),
+        Some(0)
+    );
+
+    let mut save_with_inlined = base_block.clone();
+    save_with_inlined.instructions[0]
+        .provenance
+        .push_inlined_obligation(
+            MachineId::new(9).unwrap(),
+            semantic_vocabulary::ObligationId::new(4).unwrap(),
+        );
+    assert_eq!(
+        save_position(&function, &save_with_inlined, &record, 2, rows),
+        None
+    );
+
+    let mut transport_with_inlined = base_block;
+    transport_with_inlined.instructions[1]
+        .provenance
+        .push_inlined_obligation(
+            MachineId::new(9).unwrap(),
+            semantic_vocabulary::ObligationId::new(5).unwrap(),
+        );
+    assert_eq!(
+        save_position(&function, &transport_with_inlined, &record, 2, rows),
+        None
+    );
+}

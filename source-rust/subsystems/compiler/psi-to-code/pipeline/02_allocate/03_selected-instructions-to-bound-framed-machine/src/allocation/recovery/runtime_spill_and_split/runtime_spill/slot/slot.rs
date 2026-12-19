@@ -2101,7 +2101,7 @@ fn is_pure_copy_instruction(
         || !inst.implicit_defs.is_empty()
         || !inst.clobbers.is_empty()
         || !inst.provenance.work.is_empty()
-        || !inst.provenance.obligations.is_empty()
+        || inst.provenance.has_any_obligations()
         || !inst.provenance.edges.is_empty()
         || function
             .memory_accesses
@@ -2139,7 +2139,7 @@ pub(crate) fn is_compiler_spill_store64(
     if !inst.provenance.operations.is_empty()
         || !inst.provenance.edges.is_empty()
         || !inst.provenance.work.is_empty()
-        || !inst.provenance.obligations.is_empty()
+        || inst.provenance.has_any_obligations()
         || !inst.implicit_defs.is_empty()
     {
         return None;
@@ -2174,7 +2174,7 @@ fn is_compiler_spill_load64(
     if !inst.provenance.operations.is_empty()
         || !inst.provenance.edges.is_empty()
         || !inst.provenance.work.is_empty()
-        || !inst.provenance.obligations.is_empty()
+        || inst.provenance.has_any_obligations()
         || !inst.implicit_defs.is_empty()
     {
         return None;
@@ -3451,5 +3451,73 @@ mod tests {
         .expect("chain found");
         assert!(protected_chain.dead_ids.is_empty());
         assert_eq!(protected_chain.binding_rewrite, None);
+    }
+
+    #[test]
+    fn compiler_spill_and_pure_copy_recognizers_reject_inlined_obligations() {
+        let slot = LocalStorageSlotId::Spill {
+            register: VirtualRegisterId(0),
+        };
+        let mut store = SelectedInstruction {
+            id: SelectedInstructionId(0),
+            kind: SelectedInstructionKind::Store64 {
+                slot: selected_instructions::FrameStorageSlotId::Local(slot),
+                byte_offset: 0,
+            },
+            constraint: register_model::RegisterConstraintKey::instruction(0),
+            operands: vec![selected_instructions::SelectedOperand {
+                operand: 0,
+                virtual_register: VirtualRegisterId(0),
+                access: RegisterOperandAccess::Use,
+                class: register_model::RegisterClassId(0),
+                fixed_view: None,
+                tied_to: None,
+                early_clobber: false,
+            }],
+            implicit_uses: Vec::new(),
+            implicit_defs: Vec::new(),
+            clobbers: Vec::new(),
+            provenance: selected_instructions::SelectedInstructionProvenance::default(),
+        };
+        assert_eq!(
+            is_compiler_spill_store64(&store),
+            Some((VirtualRegisterId(0), slot))
+        );
+        store.provenance.push_inlined_obligation(
+            semantic_vocabulary::MachineId::new(5).unwrap(),
+            semantic_vocabulary::ObligationId::new(7).unwrap(),
+        );
+        assert_eq!(is_compiler_spill_store64(&store), None);
+
+        let mut load = SelectedInstruction {
+            id: SelectedInstructionId(1),
+            kind: SelectedInstructionKind::Load64Frame {
+                slot: selected_instructions::FrameStorageSlotId::Local(slot),
+                byte_offset: 0,
+            },
+            constraint: register_model::RegisterConstraintKey::instruction(0),
+            operands: vec![selected_instructions::SelectedOperand {
+                operand: 0,
+                virtual_register: VirtualRegisterId(1),
+                access: RegisterOperandAccess::Def,
+                class: register_model::RegisterClassId(0),
+                fixed_view: None,
+                tied_to: None,
+                early_clobber: false,
+            }],
+            implicit_uses: Vec::new(),
+            implicit_defs: Vec::new(),
+            clobbers: Vec::new(),
+            provenance: selected_instructions::SelectedInstructionProvenance::default(),
+        };
+        assert_eq!(
+            is_compiler_spill_load64(&load),
+            Some((VirtualRegisterId(1), slot))
+        );
+        load.provenance.push_inlined_obligation(
+            semantic_vocabulary::MachineId::new(5).unwrap(),
+            semantic_vocabulary::ObligationId::new(8).unwrap(),
+        );
+        assert_eq!(is_compiler_spill_load64(&load), None);
     }
 }

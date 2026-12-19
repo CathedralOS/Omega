@@ -294,7 +294,7 @@ pub fn resolve(
                     && instruction.provenance.edges.as_slice() == [edge]
                     && instruction.provenance.operations.is_empty()
                     && instruction.provenance.values.is_empty()
-                    && instruction.provenance.obligations.is_empty()
+                    && !instruction.provenance.has_any_obligations()
                     && instruction.provenance.work.is_empty()
                     && instruction.operands.is_empty())
             || call_position.checked_add(1)? != block.instructions.len()
@@ -592,7 +592,7 @@ fn copy_result(
         || !instruction.clobbers.is_empty()
         || !instruction.provenance.operations.is_empty()
         || !instruction.provenance.edges.is_empty()
-        || !instruction.provenance.obligations.is_empty()
+        || instruction.provenance.has_any_obligations()
         || !instruction.provenance.work.is_empty()
         || instruction.operands.iter().any(|operand| {
             operand.fixed_view.is_some() || operand.tied_to.is_some() || operand.early_clobber
@@ -691,7 +691,7 @@ pub fn save_position(
         || save.provenance.operations.as_slice() != [operation]
         || !save.provenance.edges.is_empty()
         || !save.provenance.values.is_empty()
-        || !save.provenance.obligations.is_empty()
+        || save.provenance.has_any_obligations()
         || !save.provenance.work.is_empty()
     {
         return None;
@@ -752,7 +752,7 @@ fn private_transport(
     let provenance = &instruction.provenance;
     if !provenance.operations.is_empty()
         || !provenance.edges.is_empty()
-        || !provenance.obligations.is_empty()
+        || provenance.has_any_obligations()
         || !provenance.work.is_empty()
     {
         return false;

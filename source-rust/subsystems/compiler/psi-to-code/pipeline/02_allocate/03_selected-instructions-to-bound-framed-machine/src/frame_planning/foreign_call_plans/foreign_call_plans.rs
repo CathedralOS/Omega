@@ -254,7 +254,7 @@ fn rematerializes_argument(
         && instruction.clobbers.is_empty()
         && instruction.provenance.operations.is_empty()
         && instruction.provenance.edges.is_empty()
-        && instruction.provenance.obligations.is_empty()
+        && !instruction.provenance.has_any_obligations()
         && instruction.provenance.work.is_empty()
         && instruction.provenance.values.as_slice() == [source_value]
 }
