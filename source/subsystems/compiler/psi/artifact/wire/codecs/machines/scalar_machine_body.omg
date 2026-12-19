@@ -288,6 +288,9 @@ public machine admitted_type(
 // The value is an SSA identity until native register assignment. Its
 // carrier comes from the dominating declaration, the extent from the place.
 public data RuntimeIndex [copy] {
+    // One-based first scalar of an indexed field within a record.
+    // A standalone array or byte descriptor uses zero.
+    field: u64;
     // A measured view names a dominating length value. Fixed arrays
     // retain the extent from their declaration instead.
     measurement: u64;
@@ -1646,17 +1649,41 @@ public machine read_scalar_projection(
                 }
             }
         },
-        projection.len == 1 && projection.segments[0].tag == |places|::SEG_RUNTIME_INDEX -> {
-            let value: u64 = projection.segments[0].u64_a;
-            let obligation: u64 = projection.segments[0].u64_b;
+        projection.len > 0 && projection.len <= projection.segments.length && projection.segments[projection.len - 1].tag == |places|::SEG_RUNTIME_INDEX -> {
+            let last: u64 = projection.len - 1;
+            let value: u64 = projection.segments[last].u64_a;
+            let obligation: u64 = projection.segments[last].u64_b;
             let home: |local_records|::Place = locals.slots[place - 1];
-            let element: ScalarType = admitted_type(home.element);
+            projection.len = last;
+            let member: |local_records|::Member = match last == 0 {
+                true -> |local_records|::Member { .. },
+                false -> |local_records|::copy_member(locals, place, @projection)
+            };
+            let element: ScalarType = match last == 0 {
+                true -> admitted_type(home.element),
+                false -> local_field_type(layout, place, member.first)
+            };
             transition {
-                observe || value == 0 || obligation == 0 || home.extent == 0 || element.tag == 0 || !same_type(op.result.scalar_type, element) -> false,
+                observe || value == 0 || obligation == 0 || element.tag == 0 || !same_type(op.result.scalar_type, element) -> false,
+                last == 0 && home.extent == 0 -> false,
+                last != 0 && (member.storage == 0 || member.nested || member.width == 0 || member.first >= home.count || member.width > home.count - member.first) ->
+                    false,
                 _ -> {
                     pos.offset = reader.offset;
                     op.left = place;
-                    op.runtime_index = RuntimeIndex { value: value, obligation: obligation, extent: home.extent, .. };
+                    op.runtime_index = RuntimeIndex {
+                        value: value,
+                        obligation: obligation,
+                        extent: match last == 0 {
+                            true -> home.extent,
+                            false -> member.width
+                        },
+                        field: match last == 0 {
+                            true -> 0,
+                            false -> member.first +| 1
+                        },
+                        ..
+                    };
                     true
                 }
             }
@@ -4780,7 +4807,7 @@ machine check_array_reads(
                     same_type(carrier, unsigned_type(64)) && same_type(length, carrier) && is_view_measurement(ops, source, place)
                 },
                 view -> array_use(table, body, definitions, slot, operation.right, true),
-                !array_use(table, body, definitions, slot, place, runtime.value != 0) -> false,
+                runtime.field == 0 && !array_use(table, body, definitions, slot, place, runtime.value != 0) -> false,
                 measure -> {
                     ops[index].left = 0;
                     true
@@ -6507,7 +6534,8 @@ machine parameter_range(
     bytes: @[u8],
     layout: @FieldLayout,
     records: @|inputs|::Table,
-    op: ScalarOperation,
+    op: @ScalarOperation,
+    position: u64,
     known: |ranges|::ScalarInterval
 ) -> |ranges|::ScalarInterval {
     let span: |inputs|::Span = layout.parameters.span;
@@ -6518,9 +6546,9 @@ machine parameter_range(
         _ -> {
             let parameter: |inputs|::Input = records.rows[at];
             let clauses: |inputs|::RequirementSpan = parameter.requirements;
-            let slot: u64 = (layout.first[place - 1] as u64) +| op.constant;
+            let slot: u64 = (layout.first[place - 1] as u64) +| position;
             transition {
-                parameter.place != place || parameter.access != |tags|::ACCESS_SHARED_BORROW || op.constant >= parameter.count -> known,
+                parameter.place != place || parameter.access != |tags|::ACCESS_SHARED_BORROW || position >= parameter.count -> known,
                 clauses.start >= clauses.end || clauses.end > bytes.length || slot >= layout.field_keys.length -> known,
                 _ -> {
                     let bound: |ranges|::ScalarInterval = |record_rules|::field_range(
@@ -6541,6 +6569,45 @@ machine parameter_range(
     }
 }
 
+// An indexed field can reach any element in the admitted span. Every
+// candidate needs its own reaching value and declaration-relative bound.
+machine projected_range(
+    bytes: @[u8],
+    body: @ScalarBodyResult,
+    table: @ScalarBlocks,
+    arguments: @[u64],
+    params: @[ScalarValue],
+    prior: @[ScalarOperation],
+    op: @ScalarOperation,
+    block: u64,
+    remaining: u64,
+    accumulated: |ranges|::ScalarInterval
+) -> |ranges|::ScalarInterval
+    terminates by remaining
+{
+    transition {
+        remaining == 0 -> accumulated,
+        remaining > body.layout.fields.length -> |ranges|::ScalarInterval { .. },
+        _ -> {
+            let position: u64 = match op.runtime_index.field != 0 {
+                true -> (op.runtime_index.field - 1) +| (remaining - 1),
+                false -> op.constant
+            };
+            let term: |conditions|::Term = |field_sources|::source(table, body, arguments, prior, op.left, position, block);
+            let known: |ranges|::ScalarInterval = term_range(term, op.result.scalar_type, table, body, arguments, params, prior);
+            let value: |ranges|::ScalarInterval = parameter_range(bytes, @body.layout, @table.records, op, position, known);
+            let joined: |ranges|::ScalarInterval = match accumulated.valid {
+                true -> |ranges|::hull(accumulated, value),
+                false -> value
+            };
+            transition joined.valid {
+                false -> joined,
+                true -> projected_range(bytes, body, table, arguments, params, prior, op, block, remaining - 1, joined)
+            }
+        }
+    }
+}
+
 // The reader has checked SSA identity and dominance. Propagate only
 // unconditional facts. A block argument needs evidence from every edge.
 public machine result_interval(
@@ -6555,14 +6622,16 @@ public machine result_interval(
     // A fixed array projection names a scalar initializer just like a
     // record field. A dynamic index carries a value ID instead.
     let projected: bool = op.kind == |structural|::OP_SCALAR_STRUCTURAL_FIELD || (op.kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED
-        && op.runtime_index.value == 0 && op.left != 0 && op.left <= body.layout.array_elements.length && body.layout.array_elements[op.left - 1].tag != 0);
+        && (op.runtime_index.field != 0 || (op.runtime_index.value == 0 && op.left != 0 && op.left <= body.layout.array_elements.length && body.layout.array_elements[op.left - 1].tag != 0)));
     let left: |ranges|::ScalarInterval = match projected {
         false -> |operand_ranges|::of_value(body, table, arguments, params, prior, op.left),
         true -> {
             let slot: u64 = operation_block(table, body, prior.length, body.block_count);
-            let term: |conditions|::Term = |field_sources|::source(table, body, arguments, prior, op.left, op.constant, slot);
-            let known: |ranges|::ScalarInterval = term_range(term, op.result.scalar_type, table, body, arguments, params, prior);
-            parameter_range(bytes, @body.layout, @table.records, op, known)
+            let count: u64 = match op.runtime_index.field != 0 {
+                true -> op.runtime_index.extent,
+                false -> 1
+            };
+            projected_range(bytes, body, table, arguments, params, prior, @op, slot, count, |ranges|::ScalarInterval { .. })
         }
     };
     let right: |ranges|::ScalarInterval = |operand_ranges|::of_value(body, table, arguments, params, prior, op.right);
