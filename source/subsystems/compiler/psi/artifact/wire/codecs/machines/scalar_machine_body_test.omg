@@ -24,6 +24,7 @@ use codecs/layout/place_set.omg as sets;
 use codecs/values/semantic_prefix.omg as names;
 use codecs/machines/scalar_machine_body.omg as body;
 use codecs/machines/scalar_requirements.omg as conditions;
+use codecs/machines/result_choices.omg as choices;
 use codecs/machines/scalar_crash_routes.omg as crash_routes;
 use codecs/machines/field_sources.omg as sources;
 use {wire}/codec_bytes.omg as bytes;
@@ -6838,6 +6839,81 @@ public machine test_only_a_preserving_call_can_forward_a_prior_field()
     require_true(|conditions|::same(|sources|::source(@table, @caller, @args[..], @ops[..], 1, 1, 0), |conditions|::Term::Constant { bits: 0 }));
     ops[1].record_result.place = 1;
     require_true(|sources|::source(@table, @caller, @args[..], @ops[..], 1, 1, 0) in |conditions|::Term::Invalid);
+}
+
+public machine test_result_alternatives_reject_holes_and_wider_callees()
+    satisfies ScalarMachineBodyTests::run
+    crashes? Trap
+{
+    let word: |body|::ScalarType = |body|::unsigned_type(64);
+    let low: |ranges|::ScalarInterval = |body|::literal_range(4, word);
+    let high: |ranges|::ScalarInterval = |body|::literal_range(8, word);
+    let allowed: |choices|::Span = |choices|::Span { first: 0, count: 2 };
+    mutable table: |body|::ScalarBlocks;
+    |body|::reset_blocks(@mutable table);
+    table.count = 1;
+    table.rows[0] = |body|::ScalarBlock {
+        id: 1,
+        op_count: 1,
+        exit: |body|::ScalarExit::Return { edge: 1, value: 2 },
+        ..
+    };
+    table.choices.values[0] = 4;
+    table.choices.values[1] = 8;
+    table.choices.values[2] = 8;
+    table.choices.values[3] = 4;
+    table.choices.values[4] = 6;
+    table.choices.count = 5;
+    let range: |ranges|::ScalarInterval = |ranges|::hull(low, high);
+    let row: |body|::ScalarBodyResult = |body|::ScalarBodyResult {
+        entry_block: 1,
+        block_count: 1,
+        operation_count: 1,
+        result: |body|::ScalarValue { id: 1, scalar_type: word },
+        result_bound: |body|::ResultBound { present: true, count: 1, range: range, choices: allowed, .. },
+        ..
+    };
+    mutable ops: [|body|::ScalarOperation; 1];
+    ops[0] = |body|::ScalarOperation {
+        kind: |body|::SCALAR_CALL,
+        result: |body|::ScalarValue { id: 2, scalar_type: word },
+        result_interval: range,
+        ..
+    };
+    mutable input: [u8; 0];
+    mutable params: [|body|::ScalarValue; 0];
+    mutable args: [u64; 0];
+    require_true(!|body|::proves_normal_bound(@input[..], @row, @table, @params[..], @ops[..], @args[..]));
+    ops[0].choices = |choices|::Span { first: 2, count: 2 };
+    require_true(|body|::proves_normal_bound(@input[..], @row, @table, @params[..], @ops[..], @args[..]));
+    ops[0].choices.count = 3;
+    require_true(!|body|::proves_normal_bound(@input[..], @row, @table, @params[..], @ops[..], @args[..]));
+    ops[0].choices.count = 4;
+    require_true(!|body|::proves_normal_bound(@input[..], @row, @table, @params[..], @ops[..], @args[..]));
+    ops[0].choices = |choices|::Span { .. };
+    ops[0].result_interval = low;
+    require_true(|body|::proves_normal_bound(@input[..], @row, @table, @params[..], @ops[..], @args[..]));
+    ops[0].result_interval = high;
+    require_true(|body|::proves_normal_bound(@input[..], @row, @table, @params[..], @ops[..], @args[..]));
+    check_holes(@table.choices, allowed, word, 7);
+
+    machine check_holes(
+        table: @|choices|::Table,
+        required: |choices|::Span,
+        ty: |body|::ScalarType,
+        value: u64
+    )
+        crashes? Trap
+        terminates by value
+    {
+        match value > 4 {
+            true -> {
+                require_true(!|choices|::covers(table, required, |choices|::Span { .. }, |body|::literal_range(value, ty)));
+                check_holes(table, required, ty, value - 1);
+            },
+            false -> {}
+        }
+    }
 }
 
 public machine test_mathematical_equation_preserves_both_operand_types()

@@ -813,6 +813,7 @@ machine link_result(
     match !recursive {
         true -> {
             result.returned = callee.body.result_bound.fields;
+            result.choices = callee.body.result_bound.choices;
         },
         false -> {}
     };
