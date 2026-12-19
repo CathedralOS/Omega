@@ -260,7 +260,7 @@ pub fn selected_candidate_positions(
     Ok(selections)
 }
 
-fn boundary_slot_belongs_to_surface(
+pub(crate) fn boundary_slot_belongs_to_surface(
     surface: &ServiceSurface,
     module: &TerminalModule,
     boundary: semantic_vocabulary::BoundaryMachineId,

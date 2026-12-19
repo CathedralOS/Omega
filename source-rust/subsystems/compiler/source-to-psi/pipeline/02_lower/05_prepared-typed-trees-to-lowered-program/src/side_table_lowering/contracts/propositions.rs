@@ -360,6 +360,17 @@ pub(super) fn lower_proposition(
                 ))
             }
         }
+        ExpressionNode::Block(block) => {
+            if !block.statements.is_empty() || !block.tail.is_valid() {
+                return Err(refuse(
+                    scope.machine_id,
+                    Construct::Machine,
+                    Unserved::Expression("unsupported block expression in contract proposition"),
+                ));
+            }
+            lower_proposition(context, scope, block.tail)
+        }
+        ExpressionNode::Match(match_expr) => lower_match_proposition(context, scope, match_expr),
         _ => {
             let (term, scalar_ty) =
                 lower_scalar_term(context, scope, expr_handle, Some(ScalarType::Boolean))?;
@@ -374,6 +385,427 @@ pub(super) fn lower_proposition(
             }
         }
     }
+}
+
+fn resolve_contract_match_case_index(
+    context: &SideTableContext<'_>,
+    machine_id: MachineId,
+    record_id: StructuralTypeId,
+    pattern_expr: ExpressionHandle,
+) -> Checked<usize> {
+    let metadata = context.record_metadata_for(record_id).ok_or_else(|| {
+        refuse(
+            machine_id,
+            Construct::Machine,
+            Unserved::Expression("missing sum metadata in contract match"),
+        )
+    })?;
+    if let ExpressionNode::Name {
+        members,
+        application,
+    } = context.syntax.expressions.expression(pattern_expr)
+    {
+        if let Some((owner, ordinal)) = context
+            .effective_expression_symbol(None, pattern_expr)
+            .and_then(|symbol| context.resolved.variant_owner(symbol))
+        {
+            let owner_matches = metadata.owner == Some(owner)
+                || context
+                    .layout_storage_records
+                    .iter()
+                    .any(|row| row.record_id == record_id && row.value_symbol_id == owner.raw());
+            if owner_matches && (ordinal as usize) < metadata.case_names.len() {
+                return Ok(ordinal as usize);
+            }
+        }
+        let trailing_applied_name = application.as_ref().and_then(|applied| {
+            let mut next_member = applied.member;
+            let mut last_name = None;
+            while let Some(member) = context.syntax.expressions.static_member(next_member) {
+                if let Some(ident) = member.path.last() {
+                    last_name = Some(ident.as_str(context.syntax));
+                }
+                next_member = member
+                    .application
+                    .as_ref()
+                    .map_or(arena::Handle::default(), |nested| nested.member);
+            }
+            last_name
+        });
+        let path = context.syntax.expressions.identifier_path_members(*members);
+        let case_name =
+            trailing_applied_name.or_else(|| path.last().map(|ident| ident.as_str(context.syntax)));
+        if let Some(case_name) = case_name
+            && let Some(index) = metadata
+                .case_names
+                .iter()
+                .position(|name| name == case_name)
+        {
+            return Ok(index);
+        }
+    }
+    Err(refuse(
+        machine_id,
+        Construct::Machine,
+        Unserved::Expression("unresolved sum variant in contract match"),
+    ))
+}
+
+fn lower_match_proposition(
+    context: &SideTableContext<'_>,
+    scope: &ClauseScope<'_>,
+    match_expr: syntax_trees::expression::TableMatchExpression,
+) -> Checked<Proposition> {
+    use syntax_trees::expression::{MatchFieldAction, MatchPattern};
+
+    let captures = context.syntax.expressions.match_captures(match_expr);
+    if captures.len() != 1 {
+        return Err(refuse(
+            scope.machine_id,
+            Construct::Machine,
+            Unserved::Expression("contract match requires a single subject"),
+        ));
+    }
+    let subject_expr = context
+        .syntax
+        .expressions
+        .match_subject(captures[0])
+        .subject;
+    let arms = context.syntax.expressions.match_arms(match_expr.arms);
+    if arms.is_empty() {
+        return Err(refuse(
+            scope.machine_id,
+            Construct::Machine,
+            Unserved::Expression("contract match requires at least one arm"),
+        ));
+    }
+    let mut clauses = Vec::new();
+    if let Some((subject_place, subject_path, subject_record_id)) =
+        resolve_structural_place(context, scope, subject_expr)
+    {
+        let record = context.records.get(subject_record_id).ok_or_else(|| {
+            refuse(
+                scope.machine_id,
+                Construct::Machine,
+                Unserved::Expression("missing record definition in contract match"),
+            )
+        })?;
+        let metadata = context.record_metadata_for(subject_record_id);
+        let mut covered_cases = Vec::new();
+        for arm in arms {
+            let patterns = context.syntax.expressions.match_patterns(arm.patterns);
+            if patterns.len() != 1 {
+                return Err(refuse(
+                    scope.machine_id,
+                    Construct::Machine,
+                    Unserved::Expression("contract match arm requires a single pattern"),
+                ));
+            }
+            match &patterns[0] {
+                MatchPattern::Destructure(destructure) => {
+                    if !destructure.proof_selectors.is_empty() {
+                        return Err(refuse(
+                            scope.machine_id,
+                            Construct::Machine,
+                            Unserved::Expression("unsupported proof selector in contract match"),
+                        ));
+                    }
+                    let mut arm_scope = scope.clone();
+                    let mut arm_premises = Vec::new();
+                    if !destructure.head.is_valid() && destructure.subject_binding.is_valid() {
+                        let ExpressionNode::Name { members, .. } = context
+                            .syntax
+                            .expressions
+                            .expression(destructure.subject_binding)
+                        else {
+                            return Err(refuse(
+                                scope.machine_id,
+                                Construct::Machine,
+                                Unserved::Expression(
+                                    "unsupported subject binding in contract match",
+                                ),
+                            ));
+                        };
+                        let idents = context.syntax.expressions.identifier_path_members(*members);
+                        if idents.len() != 1 {
+                            return Err(refuse(
+                                scope.machine_id,
+                                Construct::Machine,
+                                Unserved::Expression(
+                                    "unsupported subject binding in contract match",
+                                ),
+                            ));
+                        }
+                        arm_scope.pattern_place_bindings.push((
+                            idents[0].as_str(context.syntax).to_owned(),
+                            subject_place,
+                            subject_path.clone(),
+                            ValueType::record(subject_record_id),
+                        ));
+                    } else {
+                        let (case_opt, field_names, fields) = match &record.shape {
+                            StorageShape::Sum(cases) => {
+                                let case_index = resolve_contract_match_case_index(
+                                    context,
+                                    scope.machine_id,
+                                    subject_record_id,
+                                    destructure.head,
+                                )?;
+                                covered_cases.push(case_index);
+                                let case = cases.get(case_index).ok_or_else(|| {
+                                    refuse(
+                                        scope.machine_id,
+                                        Construct::Machine,
+                                        Unserved::Expression(
+                                            "sum case index out of bounds in contract match",
+                                        ),
+                                    )
+                                })?;
+                                let membership = Proposition::StructuralCaseMembership {
+                                    subject: semantic_vocabulary::StructuralCaseSubject::new(
+                                        subject_place,
+                                        subject_path.clone(),
+                                    ),
+                                    case: case.id,
+                                };
+                                arm_scope.active_case = Some(case.id);
+                                arm_scope.premises.push(membership.clone());
+                                arm_premises.push(membership);
+                                let names = metadata
+                                    .and_then(|meta| meta.case_field_names.get(case_index))
+                                    .unwrap_or(&[]);
+                                (Some(case.id), names, case.fields.as_slice())
+                            }
+                            StorageShape::Record(fields) => {
+                                let names = metadata
+                                    .map(|meta| meta.field_names.as_slice())
+                                    .unwrap_or(&[]);
+                                (None, names, fields.as_slice())
+                            }
+                            _ => {
+                                return Err(refuse(
+                                    scope.machine_id,
+                                    Construct::Machine,
+                                    Unserved::Expression(
+                                        "destructure match on non-aggregate subject in contract",
+                                    ),
+                                ));
+                            }
+                        };
+                        let match_fields =
+                            context.syntax.expressions.match_fields(destructure.fields);
+                        for (ordinal, field) in match_fields.iter().enumerate() {
+                            let member_name = field.member.as_str(context.syntax);
+                            let field_index = if !member_name.is_empty() {
+                                field_names
+                                    .iter()
+                                    .position(|name| name == member_name)
+                                    .ok_or_else(|| {
+                                        refuse(
+                                            scope.machine_id,
+                                            Construct::Machine,
+                                            Unserved::Expression(
+                                                "unknown field in contract match pattern",
+                                            ),
+                                        )
+                                    })?
+                            } else {
+                                ordinal
+                            };
+                            let record_field = fields.get(field_index).ok_or_else(|| {
+                                refuse(
+                                    scope.machine_id,
+                                    Construct::Machine,
+                                    Unserved::Expression(
+                                        "field index out of bounds in contract match pattern",
+                                    ),
+                                )
+                            })?;
+                            let mut field_path = subject_path.clone();
+                            if let Some(case_id) = case_opt {
+                                field_path.push(CanonicalStructuralPathSegment::Case(case_id));
+                            }
+                            field_path.push(CanonicalStructuralPathSegment::Field(record_field.id));
+                            match &field.action {
+                                MatchFieldAction::Bind(ident) => {
+                                    arm_scope.pattern_place_bindings.push((
+                                        ident.as_str(context.syntax).to_owned(),
+                                        subject_place,
+                                        field_path,
+                                        record_field.value_type,
+                                    ));
+                                }
+                                MatchFieldAction::Waive => {}
+                                MatchFieldAction::Equal(val_expr) => {
+                                    let Some(scalar_ty) = record_field.value_type.scalar() else {
+                                        return Err(refuse(
+                                            scope.machine_id,
+                                            Construct::Machine,
+                                            Unserved::Expression(
+                                                "non-scalar equality pattern in contract match",
+                                            ),
+                                        ));
+                                    };
+                                    let (val_term, _) = lower_scalar_term(
+                                        context,
+                                        &arm_scope,
+                                        *val_expr,
+                                        Some(scalar_ty),
+                                    )?;
+                                    let field_term = scalar_field_term(
+                                        arm_scope.place_version,
+                                        subject_place,
+                                        field_path,
+                                        scalar_ty,
+                                    );
+                                    let eq = crate::canonical::equal(
+                                        field_term,
+                                        val_term,
+                                        scope.machine_id,
+                                    )?;
+                                    arm_scope.premises.push(eq.clone());
+                                    arm_premises.push(eq);
+                                }
+                            }
+                        }
+                    }
+                    if destructure.guard.is_valid() {
+                        let guard = lower_proposition(context, &arm_scope, destructure.guard)?;
+                        push_flattened_proposition(&mut guard.clone(), &mut arm_scope.premises);
+                        arm_premises.push(guard);
+                    }
+                    if arm.guard.is_valid() {
+                        let guard = lower_proposition(context, &arm_scope, arm.guard)?;
+                        push_flattened_proposition(&mut guard.clone(), &mut arm_scope.premises);
+                        arm_premises.push(guard);
+                    }
+                    let mut body_clauses = Vec::new();
+                    lower_proposition_into(context, &arm_scope, arm.value, &mut body_clauses)?;
+                    if arm_premises.is_empty() {
+                        clauses.extend(body_clauses);
+                    } else {
+                        let premise =
+                            crate::canonical::conjunction(arm_premises, scope.machine_id)?;
+                        for conclusion in body_clauses {
+                            clauses.push(Proposition::Implication {
+                                premise: Box::new(premise.clone()),
+                                conclusion: Box::new(conclusion),
+                            });
+                        }
+                    }
+                }
+                MatchPattern::Wildcard => {
+                    let mut arm_scope = scope.clone();
+                    let mut arm_premises = Vec::new();
+                    if let StorageShape::Sum(cases) = &record.shape {
+                        let uncovered: Vec<Proposition> = cases
+                            .iter()
+                            .enumerate()
+                            .filter(|(index, _)| !covered_cases.contains(index))
+                            .map(|(_, case)| Proposition::StructuralCaseMembership {
+                                subject: semantic_vocabulary::StructuralCaseSubject::new(
+                                    subject_place,
+                                    subject_path.clone(),
+                                ),
+                                case: case.id,
+                            })
+                            .collect();
+                        if uncovered.is_empty() {
+                            continue;
+                        }
+                        let rest = crate::canonical::disjunction(uncovered, scope.machine_id)?;
+                        arm_scope.premises.push(rest.clone());
+                        arm_premises.push(rest);
+                    }
+                    if arm.guard.is_valid() {
+                        let guard = lower_proposition(context, &arm_scope, arm.guard)?;
+                        push_flattened_proposition(&mut guard.clone(), &mut arm_scope.premises);
+                        arm_premises.push(guard);
+                    }
+                    let mut body_clauses = Vec::new();
+                    lower_proposition_into(context, &arm_scope, arm.value, &mut body_clauses)?;
+                    if arm_premises.is_empty() {
+                        clauses.extend(body_clauses);
+                    } else {
+                        let premise =
+                            crate::canonical::conjunction(arm_premises, scope.machine_id)?;
+                        for conclusion in body_clauses {
+                            clauses.push(Proposition::Implication {
+                                premise: Box::new(premise.clone()),
+                                conclusion: Box::new(conclusion),
+                            });
+                        }
+                    }
+                }
+                MatchPattern::Value(_) => {
+                    return Err(refuse(
+                        scope.machine_id,
+                        Construct::Machine,
+                        Unserved::Expression(
+                            "value pattern on structural subject in contract match",
+                        ),
+                    ));
+                }
+            }
+        }
+        return crate::canonical::conjunction(clauses, scope.machine_id);
+    }
+
+    let (subject_term, subject_ty) = lower_scalar_term(context, scope, subject_expr, None)?;
+    let mut prior_conditions = Vec::new();
+    for arm in arms {
+        let patterns = context.syntax.expressions.match_patterns(arm.patterns);
+        if patterns.len() != 1 {
+            return Err(refuse(
+                scope.machine_id,
+                Construct::Machine,
+                Unserved::Expression("contract match arm requires a single pattern"),
+            ));
+        }
+        let mut arm_scope = scope.clone();
+        let mut arm_premises: Vec<Proposition> = prior_conditions
+            .iter()
+            .map(negate_proposition_for_premise)
+            .collect();
+        match &patterns[0] {
+            MatchPattern::Value(val_expr) => {
+                let (val_term, _) = lower_scalar_term(context, scope, *val_expr, Some(subject_ty))?;
+                let matched =
+                    crate::canonical::equal(subject_term.clone(), val_term, scope.machine_id)?;
+                prior_conditions.push(matched.clone());
+                arm_premises.push(matched);
+            }
+            MatchPattern::Wildcard => {}
+            MatchPattern::Destructure(_) => {
+                return Err(refuse(
+                    scope.machine_id,
+                    Construct::Machine,
+                    Unserved::Expression("destructure pattern on scalar subject in contract match"),
+                ));
+            }
+        }
+        if arm.guard.is_valid() {
+            let guard = lower_proposition(context, &arm_scope, arm.guard)?;
+            arm_premises.push(guard);
+        }
+        for premise in &arm_premises {
+            push_flattened_proposition(&mut premise.clone(), &mut arm_scope.premises);
+        }
+        let mut body_clauses = Vec::new();
+        lower_proposition_into(context, &arm_scope, arm.value, &mut body_clauses)?;
+        if arm_premises.is_empty() {
+            clauses.extend(body_clauses);
+        } else {
+            let premise = crate::canonical::conjunction(arm_premises, scope.machine_id)?;
+            for conclusion in body_clauses {
+                clauses.push(Proposition::Implication {
+                    premise: Box::new(premise.clone()),
+                    conclusion: Box::new(conclusion),
+                });
+            }
+        }
+    }
+    crate::canonical::conjunction(clauses, scope.machine_id)
 }
 
 pub(super) fn infer_operand_scalar_hint(
@@ -394,6 +826,14 @@ pub(super) fn infer_operand_scalar_hint(
                 let name = idents[0].as_str(context.syntax);
                 if let Some((substituted, caller_scope)) = scope.resolve_arg_substitution(name) {
                     return infer_operand_scalar_hint(context, &caller_scope, substituted);
+                }
+                if let Some((_, _, _, field_ty)) = scope
+                    .pattern_place_bindings
+                    .iter()
+                    .rev()
+                    .find(|(binding_name, _, _, _)| binding_name == name)
+                {
+                    return field_ty.scalar();
                 }
                 if let Some((_, _, ty)) = scope
                     .const_bindings
@@ -586,6 +1026,18 @@ pub(super) fn lower_scalar_term(
                 .find(|(binding_name, _, _)| binding_name == name)
             {
                 return Ok((term.clone(), *ty));
+            }
+            if let Some((_, place_id, path, field_ty)) = scope
+                .pattern_place_bindings
+                .iter()
+                .rev()
+                .find(|(binding_name, _, _, _)| binding_name == name)
+                && let Some(scalar_type) = field_ty.scalar()
+            {
+                return Ok((
+                    scalar_field_term(scope.place_version, *place_id, path.clone(), scalar_type),
+                    scalar_type,
+                ));
             }
             if let Some(pos) = scope.lookup_formal(name) {
                 if let Some(value_id) = scope.formal_values.get(pos).copied().flatten()
@@ -1066,6 +1518,16 @@ pub(super) fn lower_scalar_term(
                 Unserved::Expression("unsupported expression in contract scalar term"),
             ))
         }
+        ExpressionNode::Block(block) => {
+            if !block.statements.is_empty() || !block.tail.is_valid() {
+                return Err(refuse(
+                    scope.machine_id,
+                    Construct::Machine,
+                    Unserved::Expression("unsupported expression in contract scalar term"),
+                ));
+            }
+            lower_scalar_term(context, scope, block.tail, expected_scalar)
+        }
         _ => Err(refuse(
             scope.machine_id,
             Construct::Machine,
@@ -1222,6 +1684,14 @@ pub(super) fn resolve_contract_place(
             if let Some((substituted, caller_scope)) = scope.resolve_arg_substitution(name) {
                 return resolve_contract_place(context, &caller_scope, substituted);
             }
+            if let Some((_, place_id, path, field_ty)) = scope
+                .pattern_place_bindings
+                .iter()
+                .rev()
+                .find(|(binding_name, _, _, _)| binding_name == name)
+            {
+                return Some((*place_id, path.clone(), *field_ty));
+            }
             if name == "self"
                 && let Some((place_id, ref path, record_id)) = scope.self_structural
             {
@@ -1256,6 +1726,14 @@ pub(super) fn resolve_contract_place(
             } else {
                 None
             }
+        }
+        ExpressionNode::SavedSubject(saved) => {
+            let subject_expr = context
+                .syntax
+                .expressions
+                .match_subject(saved.capture)
+                .subject;
+            resolve_contract_place(context, scope, subject_expr)
         }
         ExpressionNode::Borrow(borrow) => resolve_contract_place(context, scope, borrow.target),
         ExpressionNode::Member(inner) => {
@@ -1359,8 +1837,24 @@ pub(super) fn resolve_member_place(
         }
         _ => owner_record,
     };
+    let effective_case = if let ExpressionNode::SavedSubject(saved) =
+        context.syntax.expressions.expression(object_expr)
+        && saved.pattern_head.is_valid()
+        && let Some(StorageShape::Sum(cases)) = context.records.get(owner_record).map(|r| &r.shape)
+        && let Ok(case_index) = resolve_contract_match_case_index(
+            context,
+            scope.machine_id,
+            owner_record,
+            saved.pattern_head,
+        )
+        && let Some(case) = cases.get(case_index)
+    {
+        Some(case.id)
+    } else {
+        scope.active_case
+    };
     let (extra_segments, field_ty) =
-        lookup_record_or_sum_field(context, owner_record, field_name, scope.active_case)?;
+        lookup_record_or_sum_field(context, owner_record, field_name, effective_case)?;
     path.extend(extra_segments);
     Some(((root_place, path), field_ty))
 }
