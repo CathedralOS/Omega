@@ -188,7 +188,11 @@ impl<'a> FormatterTokenStream<'a> {
                     }
                     newlines_since_last_trivia = 0;
                 }
-                code_token_kind => {
+                code_token_kind @ TokenKind::Identifier
+                | code_token_kind @ TokenKind::NumericLiteral(_)
+                | code_token_kind @ TokenKind::StringLiteral
+                | code_token_kind @ TokenKind::Keyword(_)
+                | code_token_kind @ TokenKind::Punctuation(_) => {
                     let touches_previous_token =
                         !code_tokens.is_empty() && !has_trivia_since_previous_code_token;
                     let blank_line_before = if pending_leading_comment_count == 0 {

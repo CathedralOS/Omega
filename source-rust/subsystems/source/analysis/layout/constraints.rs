@@ -77,7 +77,17 @@ pub(super) fn declarations(module: &Psi, peak: &mut usize) -> Vec<bool> {
             StructuralTypeShape::Record { .. } | StructuralTypeShape::TargetSum { .. } => {
                 pending.push(declaration.id)
             }
-            _ => {}
+            StructuralTypeShape::Opaque
+            | StructuralTypeShape::BorrowingOpaque { .. }
+            | StructuralTypeShape::Reference { .. }
+            | StructuralTypeShape::PrimitiveScalar(_)
+            | StructuralTypeShape::ByteSequence(_)
+            | StructuralTypeShape::ElementView { .. }
+            | StructuralTypeShape::FixedArray { .. }
+            | StructuralTypeShape::Sum { .. }
+            | StructuralTypeShape::Mixed { .. }
+            | StructuralTypeShape::AtomicCell(_)
+            | StructuralTypeShape::TypeParameter => {}
         }
     }
 
@@ -102,7 +112,16 @@ pub(super) fn declarations(module: &Psi, peak: &mut usize) -> Vec<bool> {
             StructuralTypeShape::Reference { referent, .. } => pending.push(*referent),
             StructuralTypeShape::FixedArray { element, .. }
             | StructuralTypeShape::ElementView { element, .. } => pending.push(*element),
-            shape => pending.extend(
+            shape @ StructuralTypeShape::Opaque
+            | shape @ StructuralTypeShape::BorrowingOpaque { .. }
+            | shape @ StructuralTypeShape::PrimitiveScalar(_)
+            | shape @ StructuralTypeShape::ByteSequence(_)
+            | shape @ StructuralTypeShape::Record { .. }
+            | shape @ StructuralTypeShape::Sum { .. }
+            | shape @ StructuralTypeShape::Mixed { .. }
+            | shape @ StructuralTypeShape::TargetSum { .. }
+            | shape @ StructuralTypeShape::AtomicCell(_)
+            | shape @ StructuralTypeShape::TypeParameter => pending.extend(
                 shape
                     .fields()
                     .filter_map(|field| field.field_type.as_structural()),

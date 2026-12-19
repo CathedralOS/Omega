@@ -15,6 +15,7 @@
 // `source-to-psi`, not here.
 
 #![forbid(unsafe_code)]
+#![deny(clippy::wildcard_enum_match_arm)]
 
 #[cfg(feature = "analysis")]
 #[path = "analysis/analysis.rs"]
