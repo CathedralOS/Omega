@@ -60,7 +60,10 @@ impl ProjectedClauseInput {
     pub fn indices(&self) -> impl DoubleEndedIterator<Item = &ScalarTerm> {
         self.path.iter().filter_map(|projection| match projection {
             ScalarReadProjection::Index(term) => Some(term.as_ref()),
-            _ => None,
+            ScalarReadProjection::Extent
+            | ScalarReadProjection::Alignment
+            | ScalarReadProjection::Referent
+            | ScalarReadProjection::Static(_) => None,
         })
     }
 
@@ -130,12 +133,21 @@ impl ClauseOperand {
         let (term, path): (_, &mut [ScalarReadProjection]) = match self {
             Self::Scalar(term) => (Some(term), &mut []),
             Self::ProjectedInput(subject) => (None, &mut subject.path),
-            _ => (None, &mut []),
+            Self::Input(_)
+            | Self::Formal(_)
+            | Self::Application { .. }
+            | Self::MathematicalApplication { .. }
+            | Self::FloatMeaning(_)
+            | Self::Construction { .. }
+            | Self::CaseTest { .. } => (None, &mut []),
         };
         term.into_iter()
             .chain(path.iter_mut().filter_map(|step| match step {
                 ScalarReadProjection::Index(index) => Some(index.as_mut()),
-                _ => None,
+                ScalarReadProjection::Extent
+                | ScalarReadProjection::Alignment
+                | ScalarReadProjection::Referent
+                | ScalarReadProjection::Static(_) => None,
             }))
     }
 }
@@ -274,7 +286,7 @@ impl ClauseIdentity {
                             ScalarReadProjection::Extent | ScalarReadProjection::Alignment => {
                                 return Err(invalid());
                             }
-                            _ => {}
+                            ScalarReadProjection::Referent | ScalarReadProjection::Static(_) => {}
                         }
                     }
                     if !has_index {
@@ -295,28 +307,31 @@ impl ClauseIdentity {
                     }
                 }
                 ClauseOperand::Application { arguments, .. }
-                | ClauseOperand::MathematicalApplication { arguments, .. }
-                    if arguments.iter().any(|&arg| arg as usize >= position) =>
-                {
-                    return Err(invalid());
+                | ClauseOperand::MathematicalApplication { arguments, .. } => {
+                    if arguments.iter().any(|&arg| arg as usize >= position) {
+                        return Err(invalid());
+                    }
                 }
-                ClauseOperand::Construction { arguments, .. }
+                ClauseOperand::Construction { arguments, .. } => {
                     if !matches!(value.carrier, ClauseCarrier::Structural(_))
-                        || arguments.iter().any(|&arg| arg as usize >= position) =>
-                {
-                    return Err(invalid());
+                        || arguments.iter().any(|&arg| arg as usize >= position)
+                    {
+                        return Err(invalid());
+                    }
                 }
-                ClauseOperand::CaseTest { subject, .. }
+                ClauseOperand::CaseTest { subject, .. } => {
                     if value.carrier != ClauseCarrier::Scalar(ScalarType::Boolean)
                         || *subject as usize >= position
                         || !matches!(
                             self.values[*subject as usize].carrier,
                             ClauseCarrier::Structural(_)
-                        ) =>
-                {
-                    return Err(invalid());
+                        )
+                    {
+                        return Err(invalid());
+                    }
                 }
-                _ => {}
+                ClauseOperand::Input(_) | ClauseOperand::Formal(_) => {}
+                ClauseOperand::FloatMeaning(_) => return Err(invalid()),
             }
         }
         Ok(())

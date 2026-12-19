@@ -597,7 +597,12 @@ fn walk_iterative(
                             return WalkOutcome::Stopped;
                         }
                     }
-                    term => {
+                    term @ (IntegerMathTerm::Add(_, _)
+                    | IntegerMathTerm::Subtract(_, _)
+                    | IntegerMathTerm::Multiply(_, _)
+                    | IntegerMathTerm::Quotient(_, _)
+                    | IntegerMathTerm::Remainder(_, _)
+                    | IntegerMathTerm::ShiftLeft { .. }) => {
                         term.append_operands(&mut math_operands);
                         pending.extend(math_operands.drain(..).rev().map(Pending::IntegerMath));
                     }
@@ -621,8 +626,11 @@ fn walk_iterative(
                     crate::scalar_term_predicate_quint_pattern!(..) => *complete = false,
                     ScalarTerm::Boolean(_)
                     | crate::scalar_integer_literal!()
-                    | ScalarTerm::IeeeFloatLiteral(_) => {}
-                    _ => {
+                    | ScalarTerm::IeeeFloatLiteral(_)
+                    | ScalarTerm::Application { .. } => {}
+                    ScalarTerm::DeclarationApplication { .. }
+                    | crate::scalar_term_unary_operand!()
+                    | crate::scalar_term_binary_operands!() => {
                         term.append_operands(&mut scalar_operands);
                         pending.extend(scalar_operands.drain(..).rev().map(Pending::Scalar));
                     }

@@ -1993,7 +1993,28 @@ fn logical_hash_keeps_the_derived_ordered_field_protocol() {
                 premise,
                 conclusion,
             } => DerivedFields(tag, (premise, conclusion)).hash(&mut derived),
-            _ => unreachable!("the fixtures cover exact atoms and every logical field shape"),
+            Proposition::CpuSupports(_)
+            | Proposition::LessThan(_, _)
+            | Proposition::LessOrEqual(_, _)
+            | Proposition::IntegerMathEqual(_, _)
+            | Proposition::IntegerMathLessThan(_, _)
+            | Proposition::IntegerMathLessOrEqual(_, _)
+            | Proposition::IeeeFloatComparison { .. }
+            | Proposition::ScalarIeeeFloatComparison { .. }
+            | Proposition::StructuralCaseMembership { .. }
+            | Proposition::ContentConservation(_)
+            | Proposition::DeclarationIdentity(_)
+            | Proposition::FloatIntegerConversion(_)
+            | Proposition::IeeeFloatIntegerExact { .. }
+            | Proposition::IntegerIeeeFloatExact { .. }
+            | Proposition::PortWritten { .. }
+            | Proposition::ModelSpecificWritten { .. }
+            | Proposition::IsMere(_)
+            | Proposition::Squash(_)
+            | Proposition::Boxed(_)
+            | Proposition::Universal { .. } => {
+                unreachable!("the fixtures cover exact atoms and every logical field shape")
+            }
         }
         let mut actual = Trace::default();
         value.hash(&mut actual);

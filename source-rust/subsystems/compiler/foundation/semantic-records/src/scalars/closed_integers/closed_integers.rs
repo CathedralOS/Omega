@@ -205,7 +205,7 @@ impl ClosedScalarType {
     pub const fn as_integer(self) -> Option<ClosedIntegerType> {
         match self {
             Self::Integer(integer) => Some(integer),
-            _ => None,
+            Self::Boolean | Self::IeeeFloat(_) | Self::Callable(_) => None,
         }
     }
 

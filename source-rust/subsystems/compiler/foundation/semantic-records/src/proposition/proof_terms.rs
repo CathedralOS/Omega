@@ -64,7 +64,12 @@ impl ProofTerm {
         match self {
             Self::Array { elements, .. } => !elements.is_empty(),
             Self::Construction { fields, .. } => !fields.is_empty(),
-            _ => false,
+            Self::Mathematical { .. }
+            | Self::MathematicalApplication { .. }
+            | Self::Formal { .. }
+            | Self::InvocationFormal { .. }
+            | Self::Scalar(_)
+            | Self::Projection { .. } => false,
         }
     }
 
@@ -149,7 +154,12 @@ impl ProofTerm {
                     pending.extend(fields.iter().rev().map(|field| &field.term));
                 }
                 ProofTerm::Array { elements, .. } => pending.extend(elements.iter().rev()),
-                _ => {}
+                ProofTerm::Mathematical { .. }
+                | ProofTerm::MathematicalApplication { .. }
+                | ProofTerm::Formal { .. }
+                | ProofTerm::InvocationFormal { .. }
+                | ProofTerm::Scalar(_)
+                | ProofTerm::Projection { .. } => {}
             }
         }
         Ok(())
@@ -172,7 +182,12 @@ impl ProofTerm {
                     element.validate_bounded(next_depth)?;
                 }
             }
-            _ => {}
+            ProofTerm::Mathematical { .. }
+            | ProofTerm::MathematicalApplication { .. }
+            | ProofTerm::Formal { .. }
+            | ProofTerm::InvocationFormal { .. }
+            | ProofTerm::Scalar(_)
+            | ProofTerm::Projection { .. } => {}
         }
         Ok(())
     }
@@ -278,7 +293,12 @@ fn drop_proof_term_iterative(root: &mut ProofTerm) {
         ProofTerm::Construction { fields, .. } => {
             pending.extend(std::mem::take(fields).into_iter().map(|field| field.term));
         }
-        _ => {}
+        ProofTerm::Mathematical { .. }
+        | ProofTerm::MathematicalApplication { .. }
+        | ProofTerm::Formal { .. }
+        | ProofTerm::InvocationFormal { .. }
+        | ProofTerm::Scalar(_)
+        | ProofTerm::Projection { .. } => {}
     };
     take_children(root, &mut pending);
     while let Some(mut node) = pending.pop() {
@@ -290,15 +310,22 @@ impl Drop for ProofTerm {
     #[inline]
     fn drop(&mut self) {
         match self {
-            Self::Array { elements, .. } if elements.iter().any(ProofTerm::has_nested_terms) => {
-                drop_proof_term_iterative(self);
+            Self::Array { elements, .. } => {
+                if elements.iter().any(ProofTerm::has_nested_terms) {
+                    drop_proof_term_iterative(self);
+                }
             }
-            Self::Construction { fields, .. }
-                if fields.iter().any(|field| field.term.has_nested_terms()) =>
-            {
-                drop_proof_term_iterative(self);
+            Self::Construction { fields, .. } => {
+                if fields.iter().any(|field| field.term.has_nested_terms()) {
+                    drop_proof_term_iterative(self);
+                }
             }
-            _ => {}
+            Self::Mathematical { .. }
+            | Self::MathematicalApplication { .. }
+            | Self::Formal { .. }
+            | Self::InvocationFormal { .. }
+            | Self::Scalar(_)
+            | Self::Projection { .. } => {}
         }
     }
 }
@@ -326,23 +353,33 @@ fn clone_nested_proof_term(root: &ProofTerm) -> ProofTerm {
         let (node, visited) = next;
         if !visited {
             match node {
-                Array { elements, .. } if !elements.is_empty() => {
-                    pending.push((node, true));
-                    let (last, rest) = elements
-                        .split_last()
-                        .expect("nonempty array has last element");
-                    pending.extend(rest.iter().map(|child| (child, false)));
-                    next = (last, false);
-                    continue;
+                Array { elements, .. } => {
+                    if !elements.is_empty() {
+                        pending.push((node, true));
+                        let (last, rest) = elements
+                            .split_last()
+                            .expect("nonempty array has last element");
+                        pending.extend(rest.iter().map(|child| (child, false)));
+                        next = (last, false);
+                        continue;
+                    }
                 }
-                Construction { fields, .. } if !fields.is_empty() => {
-                    pending.push((node, true));
-                    let (last, rest) = fields.split_last().expect("nonempty record has last field");
-                    pending.extend(rest.iter().map(|field| (&field.term, false)));
-                    next = (&last.term, false);
-                    continue;
+                Construction { fields, .. } => {
+                    if !fields.is_empty() {
+                        pending.push((node, true));
+                        let (last, rest) =
+                            fields.split_last().expect("nonempty record has last field");
+                        pending.extend(rest.iter().map(|field| (&field.term, false)));
+                        next = (&last.term, false);
+                        continue;
+                    }
                 }
-                _ => {}
+                Mathematical { .. }
+                | MathematicalApplication { .. }
+                | Formal { .. }
+                | InvocationFormal { .. }
+                | Scalar(_)
+                | Projection { .. } => {}
             }
         }
         let copy = match node {

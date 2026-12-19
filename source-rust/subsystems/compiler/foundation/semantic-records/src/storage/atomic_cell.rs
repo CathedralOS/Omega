@@ -17,7 +17,7 @@ impl AtomicCellType {
             ScalarType::Integer(integer) => Self::Integer(integer)
                 .is_supported()
                 .then_some(Self::Integer(integer)),
-            _ => None,
+            ScalarType::IeeeFloat(_) | ScalarType::Callable(_) => None,
         }
     }
 
@@ -32,7 +32,7 @@ impl AtomicCellType {
     pub const fn bounds(self) -> Option<BoundedIntegerType> {
         match self {
             Self::BoundedInteger(bounds) => Some(bounds),
-            _ => None,
+            Self::Boolean | Self::Integer(_) => None,
         }
     }
 
@@ -52,7 +52,7 @@ impl AtomicCellType {
                 self.is_compare_exchange_only()
                     || !integer.is_address() && matches!(integer.bits(), Some(8 | 16 | 32 | 64))
             }
-            _ => false,
+            ScalarType::IeeeFloat(_) | ScalarType::Callable(_) => false,
         }
     }
 }

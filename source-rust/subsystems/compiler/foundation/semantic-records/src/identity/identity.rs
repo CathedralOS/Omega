@@ -89,8 +89,8 @@ pub enum CallableInvocationSite {
 impl CallableInvocationSite {
     pub fn operation(self) -> Option<OperationId> {
         match self {
-            Self::Invocation(InvocationSite::Operation(operation)) => Some(operation),
-            _ => None,
+            Self::Invocation(site) => site.operation(),
+            Self::CleanupAction { .. } => None,
         }
     }
 }

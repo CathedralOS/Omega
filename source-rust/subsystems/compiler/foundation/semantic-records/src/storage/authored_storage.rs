@@ -288,14 +288,14 @@ impl AuthoredFieldStorage {
     pub const fn stored_scalar(&self) -> Option<ScalarType> {
         match self {
             Self::Scalar { stored_scalar, .. } => *stored_scalar,
-            _ => None,
+            Self::Repeated { .. } | Self::Direct { .. } | Self::Fragmented(_) => None,
         }
     }
 
     pub const fn element_stride(&self) -> Option<u64> {
         match self {
             Self::Repeated { element_stride, .. } => Some(*element_stride),
-            _ => None,
+            Self::Scalar { .. } | Self::Direct { .. } | Self::Fragmented(_) => None,
         }
     }
 }

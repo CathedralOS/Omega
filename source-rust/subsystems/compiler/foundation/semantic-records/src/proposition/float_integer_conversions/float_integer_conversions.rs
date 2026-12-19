@@ -214,7 +214,9 @@ pub fn float_integer_failure_condition(
                 *kind = Kind::LessThan;
                 std::mem::swap(left, right);
             }
-            _ => return Err("integer conversion has a noncanonical bound"),
+            Kind::NotEqual | Kind::NotLessThan | Kind::NotLessOrEqual => {
+                return Err("integer conversion has a noncanonical bound");
+            }
         }
     }
     // Consumers substituting actual arguments must canonicalize again.

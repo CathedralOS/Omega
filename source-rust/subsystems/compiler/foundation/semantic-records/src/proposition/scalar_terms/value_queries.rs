@@ -81,19 +81,20 @@ impl ScalarTerm {
     // substitution. Its operand is a float, so neither integer traversal
     // should visit it as an integer subexpression.
     fn integer_leaf(&self) -> Option<(IntegerType, bignum::BigInt)> {
-        match self {
-            Self::Integer { scalar_type, value } => {
-                Some((*scalar_type, IntegerType::big_from_compact(*value)))
-            }
-            Self::WideInteger { scalar_type, value } => Some((*scalar_type, (**value).clone())),
-            Self::IeeeFloatBits { format, operand } => match operand.as_ref() {
-                Self::IeeeFloatLiteral(value) if value.format() == *format => Some((
-                    format.bits_type(),
-                    bignum::BigInt::from_u128(value.raw_bits()),
-                )),
-                _ => None,
-            },
-            _ => None,
+        if let Self::Integer { scalar_type, value } = self {
+            Some((*scalar_type, IntegerType::big_from_compact(*value)))
+        } else if let Self::WideInteger { scalar_type, value } = self {
+            Some((*scalar_type, (**value).clone()))
+        } else if let Self::IeeeFloatBits { format, operand } = self
+            && let Self::IeeeFloatLiteral(value) = operand.as_ref()
+            && value.format() == *format
+        {
+            Some((
+                format.bits_type(),
+                bignum::BigInt::from_u128(value.raw_bits()),
+            ))
+        } else {
+            None
         }
     }
 
@@ -170,185 +171,284 @@ impl ScalarTerm {
                 count_type,
                 value,
                 count,
-            }
-            | Self::WrappingIntegerShiftRight {
+            } => Self::eval_shift_bounded(
+                *value_type,
+                *count_type,
+                value,
+                count,
+                next,
+                IntegerType::wrapping_shift_left_big,
+            ),
+            Self::WrappingIntegerShiftRight {
                 value_type,
                 count_type,
                 value,
                 count,
-            }
-            | Self::ExactIntegerShiftLeft {
+            } => Self::eval_shift_bounded(
+                *value_type,
+                *count_type,
+                value,
+                count,
+                next,
+                IntegerType::wrapping_shift_right_big,
+            ),
+            Self::ExactIntegerShiftLeft {
                 value_type,
                 count_type,
                 value,
                 count,
-            }
-            | Self::ExactIntegerShiftRight {
+            } => Self::eval_shift_bounded(
+                *value_type,
+                *count_type,
+                value,
+                count,
+                next,
+                IntegerType::exact_shift_left_big,
+            ),
+            Self::ExactIntegerShiftRight {
                 value_type,
                 count_type,
                 value,
                 count,
-            } => {
-                let (actual_value_type, value) = value.integer_big_bounded(next)?;
-                if actual_value_type != *value_type {
-                    return None;
-                }
-                let (actual_count_type, count) = count.integer_big_bounded(next)?;
-                if actual_count_type != *count_type {
-                    return None;
-                }
-                let result = match self {
-                    Self::WrappingIntegerShiftLeft { .. } => {
-                        value_type.wrapping_shift_left_big(&value, *count_type, &count)?
-                    }
-                    Self::WrappingIntegerShiftRight { .. } => {
-                        value_type.wrapping_shift_right_big(&value, *count_type, &count)?
-                    }
-                    Self::ExactIntegerShiftLeft { .. } => {
-                        value_type.exact_shift_left_big(&value, *count_type, &count)?
-                    }
-                    Self::ExactIntegerShiftRight { .. } => {
-                        value_type.exact_shift_right_big(&value, *count_type, &count)?
-                    }
-                    _ => unreachable!(),
-                };
-                Some((*value_type, result))
-            }
+            } => Self::eval_shift_bounded(
+                *value_type,
+                *count_type,
+                value,
+                count,
+                next,
+                IntegerType::exact_shift_right_big,
+            ),
             Self::IntegerBitwiseAnd {
                 scalar_type,
                 left,
                 right,
-            }
-            | Self::IntegerBitwiseOr {
+            } => Self::eval_binary_bounded(
+                *scalar_type,
+                left,
+                right,
+                next,
+                IntegerType::bitwise_and_big,
+            ),
+            Self::IntegerBitwiseOr {
                 scalar_type,
                 left,
                 right,
-            }
-            | Self::IntegerBitwiseXor {
+            } => Self::eval_binary_bounded(
+                *scalar_type,
+                left,
+                right,
+                next,
+                IntegerType::bitwise_or_big,
+            ),
+            Self::IntegerBitwiseXor {
                 scalar_type,
                 left,
                 right,
-            }
-            | Self::WrappingIntegerAdd {
+            } => Self::eval_binary_bounded(
+                *scalar_type,
+                left,
+                right,
+                next,
+                IntegerType::bitwise_xor_big,
+            ),
+            Self::WrappingIntegerAdd {
                 scalar_type,
                 left,
                 right,
-            }
-            | Self::SaturatingIntegerAdd {
+            } => Self::eval_binary_bounded(
+                *scalar_type,
+                left,
+                right,
+                next,
+                IntegerType::wrapping_add_big,
+            ),
+            Self::SaturatingIntegerAdd {
                 scalar_type,
                 left,
                 right,
-            }
-            | Self::WrappingIntegerSubtract {
+            } => Self::eval_binary_bounded(
+                *scalar_type,
+                left,
+                right,
+                next,
+                IntegerType::saturating_add_big,
+            ),
+            Self::WrappingIntegerSubtract {
                 scalar_type,
                 left,
                 right,
-            }
-            | Self::SaturatingIntegerSubtract {
+            } => Self::eval_binary_bounded(
+                *scalar_type,
+                left,
+                right,
+                next,
+                IntegerType::wrapping_sub_big,
+            ),
+            Self::SaturatingIntegerSubtract {
                 scalar_type,
                 left,
                 right,
-            }
-            | Self::WrappingIntegerMultiply {
+            } => Self::eval_binary_bounded(
+                *scalar_type,
+                left,
+                right,
+                next,
+                IntegerType::saturating_sub_big,
+            ),
+            Self::WrappingIntegerMultiply {
                 scalar_type,
                 left,
                 right,
-            }
-            | Self::SaturatingIntegerMultiply {
+            } => Self::eval_binary_bounded(
+                *scalar_type,
+                left,
+                right,
+                next,
+                IntegerType::wrapping_mul_big,
+            ),
+            Self::SaturatingIntegerMultiply {
                 scalar_type,
                 left,
                 right,
-            }
-            | Self::ExactIntegerMultiply {
+            } => Self::eval_binary_bounded(
+                *scalar_type,
+                left,
+                right,
+                next,
+                IntegerType::saturating_mul_big,
+            ),
+            Self::ExactIntegerMultiply {
                 scalar_type,
                 left,
                 right,
-            }
-            | Self::ExactIntegerDivide {
+            } => Self::eval_binary_bounded(
+                *scalar_type,
+                left,
+                right,
+                next,
+                IntegerType::exact_mul_big,
+            ),
+            Self::ExactIntegerDivide {
                 scalar_type,
                 left,
                 right,
-            }
-            | Self::ExactIntegerRemainder {
+            } => Self::eval_binary_bounded(
+                *scalar_type,
+                left,
+                right,
+                next,
+                IntegerType::exact_div_big,
+            ),
+            Self::ExactIntegerRemainder {
                 scalar_type,
                 left,
                 right,
-            }
-            | Self::WrappingIntegerDivide {
+            } => Self::eval_binary_bounded(
+                *scalar_type,
+                left,
+                right,
+                next,
+                IntegerType::exact_rem_big,
+            ),
+            Self::WrappingIntegerDivide {
                 scalar_type,
                 left,
                 right,
-            }
-            | Self::WrappingIntegerRemainder {
+            } => Self::eval_binary_bounded(
+                *scalar_type,
+                left,
+                right,
+                next,
+                IntegerType::wrapping_div_big,
+            ),
+            Self::WrappingIntegerRemainder {
                 scalar_type,
                 left,
                 right,
-            }
-            | Self::SaturatingIntegerDivide {
+            } => Self::eval_binary_bounded(
+                *scalar_type,
+                left,
+                right,
+                next,
+                IntegerType::wrapping_rem_big,
+            ),
+            Self::SaturatingIntegerDivide {
                 scalar_type,
                 left,
                 right,
-            }
-            | Self::SaturatingIntegerRemainder {
+            } => Self::eval_binary_bounded(
+                *scalar_type,
+                left,
+                right,
+                next,
+                IntegerType::saturating_div_big,
+            ),
+            Self::SaturatingIntegerRemainder {
                 scalar_type,
                 left,
                 right,
-            } => {
-                let (left_type, left) = left.integer_big_bounded(next)?;
-                if left_type != *scalar_type {
-                    return None;
-                }
-                let (right_type, right) = right.integer_big_bounded(next)?;
-                if right_type != *scalar_type {
-                    return None;
-                }
-                let value = match self {
-                    Self::IntegerBitwiseAnd { .. } => scalar_type.bitwise_and_big(&left, &right)?,
-                    Self::IntegerBitwiseOr { .. } => scalar_type.bitwise_or_big(&left, &right)?,
-                    Self::IntegerBitwiseXor { .. } => scalar_type.bitwise_xor_big(&left, &right)?,
-                    Self::WrappingIntegerAdd { .. } => {
-                        scalar_type.wrapping_add_big(&left, &right)?
-                    }
-                    Self::SaturatingIntegerAdd { .. } => {
-                        scalar_type.saturating_add_big(&left, &right)?
-                    }
-                    Self::WrappingIntegerSubtract { .. } => {
-                        scalar_type.wrapping_sub_big(&left, &right)?
-                    }
-                    Self::SaturatingIntegerSubtract { .. } => {
-                        scalar_type.saturating_sub_big(&left, &right)?
-                    }
-                    Self::WrappingIntegerMultiply { .. } => {
-                        scalar_type.wrapping_mul_big(&left, &right)?
-                    }
-                    Self::SaturatingIntegerMultiply { .. } => {
-                        scalar_type.saturating_mul_big(&left, &right)?
-                    }
-                    Self::ExactIntegerMultiply { .. } => {
-                        scalar_type.exact_mul_big(&left, &right)?
-                    }
-                    Self::ExactIntegerDivide { .. } => scalar_type.exact_div_big(&left, &right)?,
-                    Self::ExactIntegerRemainder { .. } => {
-                        scalar_type.exact_rem_big(&left, &right)?
-                    }
-                    Self::WrappingIntegerDivide { .. } => {
-                        scalar_type.wrapping_div_big(&left, &right)?
-                    }
-                    Self::WrappingIntegerRemainder { .. } => {
-                        scalar_type.wrapping_rem_big(&left, &right)?
-                    }
-                    Self::SaturatingIntegerDivide { .. } => {
-                        scalar_type.saturating_div_big(&left, &right)?
-                    }
-                    Self::SaturatingIntegerRemainder { .. } => {
-                        scalar_type.saturating_rem_big(&left, &right)?
-                    }
-                    _ => unreachable!(),
-                };
-                Some((*scalar_type, value))
-            }
-            _ => self.integer_leaf(),
+            } => Self::eval_binary_bounded(
+                *scalar_type,
+                left,
+                right,
+                next,
+                IntegerType::saturating_rem_big,
+            ),
+            Self::DeclarationApplication { .. }
+            | Self::StructuralRead { .. }
+            | Self::IeeeFloatBits { .. }
+            | Self::BooleanNot { .. }
+            | Self::BooleanEqual { .. }
+            | Self::IntegerEqual { .. }
+            | Self::IntegerLessThan { .. }
+            | Self::IntegerLessOrEqual { .. }
+            | crate::scalar_term_leaf_pattern!() => self.integer_leaf(),
         }
+    }
+
+    fn eval_shift_bounded(
+        value_type: IntegerType,
+        count_type: IntegerType,
+        value: &Self,
+        count: &Self,
+        depth: u8,
+        evaluate: fn(
+            IntegerType,
+            &bignum::BigInt,
+            IntegerType,
+            &bignum::BigInt,
+        ) -> Option<bignum::BigInt>,
+    ) -> Option<(IntegerType, bignum::BigInt)> {
+        let (actual_value_type, value) = value.integer_big_bounded(depth)?;
+        if actual_value_type != value_type {
+            return None;
+        }
+        let (actual_count_type, count) = count.integer_big_bounded(depth)?;
+        if actual_count_type != count_type {
+            return None;
+        }
+        Some((
+            value_type,
+            evaluate(value_type, &value, count_type, &count)?,
+        ))
+    }
+
+    fn eval_binary_bounded(
+        scalar_type: IntegerType,
+        left: &Self,
+        right: &Self,
+        depth: u8,
+        evaluate: fn(IntegerType, &bignum::BigInt, &bignum::BigInt) -> Option<bignum::BigInt>,
+    ) -> Option<(IntegerType, bignum::BigInt)> {
+        let (left_type, left) = left.integer_big_bounded(depth)?;
+        if left_type != scalar_type {
+            return None;
+        }
+        let (right_type, right) = right.integer_big_bounded(depth)?;
+        if right_type != scalar_type {
+            return None;
+        }
+        Some((scalar_type, evaluate(scalar_type, &left, &right)?))
     }
 
     #[cold]
@@ -395,7 +495,15 @@ impl ScalarTerm {
                         pending.push(Step::Visit(right));
                         next = Some(Step::Visit(left));
                     }
-                    _ => next = Some(Step::Finalize(term)),
+                    Self::DeclarationApplication { .. }
+                    | Self::StructuralRead { .. }
+                    | Self::IeeeFloatBits { .. }
+                    | Self::BooleanNot { .. }
+                    | Self::BooleanEqual { .. }
+                    | Self::IntegerEqual { .. }
+                    | Self::IntegerLessThan { .. }
+                    | Self::IntegerLessOrEqual { .. }
+                    | crate::scalar_term_leaf_pattern!() => next = Some(Step::Finalize(term)),
                 },
                 Step::Finalize(term) => {
                     let value = term.integer_big_after_operands(&mut values);
@@ -450,92 +558,73 @@ impl ScalarTerm {
                     source_type.exact_cast_big_to(*target_type, &operand)?,
                 ))
             }
-            Self::WrappingIntegerAdd { scalar_type, .. }
-            | Self::SaturatingIntegerAdd { scalar_type, .. }
-            | Self::WrappingIntegerSubtract { scalar_type, .. }
-            | Self::SaturatingIntegerSubtract { scalar_type, .. }
-            | Self::WrappingIntegerMultiply { scalar_type, .. }
-            | Self::SaturatingIntegerMultiply { scalar_type, .. } => {
-                let (left, right) = Self::pop_typed_integer_operands(operands, *scalar_type)?;
-                let value = match self {
-                    Self::WrappingIntegerAdd { .. } => {
-                        scalar_type.wrapping_add_big(&left, &right)?
-                    }
-                    Self::SaturatingIntegerAdd { .. } => {
-                        scalar_type.saturating_add_big(&left, &right)?
-                    }
-                    Self::WrappingIntegerSubtract { .. } => {
-                        scalar_type.wrapping_sub_big(&left, &right)?
-                    }
-                    Self::SaturatingIntegerSubtract { .. } => {
-                        scalar_type.saturating_sub_big(&left, &right)?
-                    }
-                    Self::WrappingIntegerMultiply { .. } => {
-                        scalar_type.wrapping_mul_big(&left, &right)?
-                    }
-                    Self::SaturatingIntegerMultiply { .. } => {
-                        scalar_type.saturating_mul_big(&left, &right)?
-                    }
-                    _ => unreachable!(),
-                };
-                Some((*scalar_type, value))
+            Self::WrappingIntegerAdd { scalar_type, .. } => {
+                Self::pop_eval_binary(operands, *scalar_type, IntegerType::wrapping_add_big)
             }
-            Self::IntegerBitwiseAnd { scalar_type, .. }
-            | Self::IntegerBitwiseOr { scalar_type, .. }
-            | Self::IntegerBitwiseXor { scalar_type, .. } => {
-                let (left, right) = Self::pop_typed_integer_operands(operands, *scalar_type)?;
-                let value = match self {
-                    Self::IntegerBitwiseAnd { .. } => scalar_type.bitwise_and_big(&left, &right)?,
-                    Self::IntegerBitwiseOr { .. } => scalar_type.bitwise_or_big(&left, &right)?,
-                    Self::IntegerBitwiseXor { .. } => scalar_type.bitwise_xor_big(&left, &right)?,
-                    _ => unreachable!(),
-                };
-                Some((*scalar_type, value))
+            Self::SaturatingIntegerAdd { scalar_type, .. } => {
+                Self::pop_eval_binary(operands, *scalar_type, IntegerType::saturating_add_big)
+            }
+            Self::WrappingIntegerSubtract { scalar_type, .. } => {
+                Self::pop_eval_binary(operands, *scalar_type, IntegerType::wrapping_sub_big)
+            }
+            Self::SaturatingIntegerSubtract { scalar_type, .. } => {
+                Self::pop_eval_binary(operands, *scalar_type, IntegerType::saturating_sub_big)
+            }
+            Self::WrappingIntegerMultiply { scalar_type, .. } => {
+                Self::pop_eval_binary(operands, *scalar_type, IntegerType::wrapping_mul_big)
+            }
+            Self::SaturatingIntegerMultiply { scalar_type, .. } => {
+                Self::pop_eval_binary(operands, *scalar_type, IntegerType::saturating_mul_big)
+            }
+            Self::IntegerBitwiseAnd { scalar_type, .. } => {
+                Self::pop_eval_binary(operands, *scalar_type, IntegerType::bitwise_and_big)
+            }
+            Self::IntegerBitwiseOr { scalar_type, .. } => {
+                Self::pop_eval_binary(operands, *scalar_type, IntegerType::bitwise_or_big)
+            }
+            Self::IntegerBitwiseXor { scalar_type, .. } => {
+                Self::pop_eval_binary(operands, *scalar_type, IntegerType::bitwise_xor_big)
             }
             Self::WrappingIntegerShiftLeft {
                 value_type,
                 count_type,
                 ..
-            }
-            | Self::WrappingIntegerShiftRight {
+            } => Self::pop_eval_shift(
+                operands,
+                *value_type,
+                *count_type,
+                IntegerType::wrapping_shift_left_big,
+            ),
+            Self::WrappingIntegerShiftRight {
                 value_type,
                 count_type,
                 ..
-            }
-            | Self::ExactIntegerShiftLeft {
+            } => Self::pop_eval_shift(
+                operands,
+                *value_type,
+                *count_type,
+                IntegerType::wrapping_shift_right_big,
+            ),
+            Self::ExactIntegerShiftLeft {
                 value_type,
                 count_type,
                 ..
-            }
-            | Self::ExactIntegerShiftRight {
+            } => Self::pop_eval_shift(
+                operands,
+                *value_type,
+                *count_type,
+                IntegerType::exact_shift_left_big,
+            ),
+            Self::ExactIntegerShiftRight {
                 value_type,
                 count_type,
                 ..
-            } => {
-                let count_slot = operands.pop().flatten();
-                let value_slot = operands.pop().flatten();
-                let (actual_count_type, count) = count_slot?;
-                let (actual_value_type, value) = value_slot?;
-                if actual_value_type != *value_type || actual_count_type != *count_type {
-                    return None;
-                }
-                let result = match self {
-                    Self::WrappingIntegerShiftLeft { .. } => {
-                        value_type.wrapping_shift_left_big(&value, *count_type, &count)?
-                    }
-                    Self::WrappingIntegerShiftRight { .. } => {
-                        value_type.wrapping_shift_right_big(&value, *count_type, &count)?
-                    }
-                    Self::ExactIntegerShiftLeft { .. } => {
-                        value_type.exact_shift_left_big(&value, *count_type, &count)?
-                    }
-                    Self::ExactIntegerShiftRight { .. } => {
-                        value_type.exact_shift_right_big(&value, *count_type, &count)?
-                    }
-                    _ => unreachable!(),
-                };
-                Some((*value_type, result))
-            }
+            } => Self::pop_eval_shift(
+                operands,
+                *value_type,
+                *count_type,
+                IntegerType::exact_shift_right_big,
+            ),
             Self::ExactIntegerAdd { scalar_type, .. }
             | Self::ExactIntegerSubtract { scalar_type, .. } => {
                 let right = operands.pop().flatten();
@@ -549,40 +638,70 @@ impl ScalarTerm {
                 };
                 Some((*scalar_type, value))
             }
-            Self::ExactIntegerMultiply { scalar_type, .. }
-            | Self::ExactIntegerDivide { scalar_type, .. }
-            | Self::ExactIntegerRemainder { scalar_type, .. }
-            | Self::WrappingIntegerDivide { scalar_type, .. }
-            | Self::WrappingIntegerRemainder { scalar_type, .. }
-            | Self::SaturatingIntegerDivide { scalar_type, .. }
-            | Self::SaturatingIntegerRemainder { scalar_type, .. } => {
-                let (left, right) = Self::pop_typed_integer_operands(operands, *scalar_type)?;
-                let value = match self {
-                    Self::ExactIntegerMultiply { .. } => {
-                        scalar_type.exact_mul_big(&left, &right)?
-                    }
-                    Self::ExactIntegerDivide { .. } => scalar_type.exact_div_big(&left, &right)?,
-                    Self::ExactIntegerRemainder { .. } => {
-                        scalar_type.exact_rem_big(&left, &right)?
-                    }
-                    Self::WrappingIntegerDivide { .. } => {
-                        scalar_type.wrapping_div_big(&left, &right)?
-                    }
-                    Self::WrappingIntegerRemainder { .. } => {
-                        scalar_type.wrapping_rem_big(&left, &right)?
-                    }
-                    Self::SaturatingIntegerDivide { .. } => {
-                        scalar_type.saturating_div_big(&left, &right)?
-                    }
-                    Self::SaturatingIntegerRemainder { .. } => {
-                        scalar_type.saturating_rem_big(&left, &right)?
-                    }
-                    _ => unreachable!(),
-                };
-                Some((*scalar_type, value))
+            Self::ExactIntegerMultiply { scalar_type, .. } => {
+                Self::pop_eval_binary(operands, *scalar_type, IntegerType::exact_mul_big)
             }
-            _ => self.integer_leaf(),
+            Self::ExactIntegerDivide { scalar_type, .. } => {
+                Self::pop_eval_binary(operands, *scalar_type, IntegerType::exact_div_big)
+            }
+            Self::ExactIntegerRemainder { scalar_type, .. } => {
+                Self::pop_eval_binary(operands, *scalar_type, IntegerType::exact_rem_big)
+            }
+            Self::WrappingIntegerDivide { scalar_type, .. } => {
+                Self::pop_eval_binary(operands, *scalar_type, IntegerType::wrapping_div_big)
+            }
+            Self::WrappingIntegerRemainder { scalar_type, .. } => {
+                Self::pop_eval_binary(operands, *scalar_type, IntegerType::wrapping_rem_big)
+            }
+            Self::SaturatingIntegerDivide { scalar_type, .. } => {
+                Self::pop_eval_binary(operands, *scalar_type, IntegerType::saturating_div_big)
+            }
+            Self::SaturatingIntegerRemainder { scalar_type, .. } => {
+                Self::pop_eval_binary(operands, *scalar_type, IntegerType::saturating_rem_big)
+            }
+            Self::DeclarationApplication { .. }
+            | Self::StructuralRead { .. }
+            | Self::IeeeFloatBits { .. }
+            | Self::BooleanNot { .. }
+            | Self::BooleanEqual { .. }
+            | Self::IntegerEqual { .. }
+            | Self::IntegerLessThan { .. }
+            | Self::IntegerLessOrEqual { .. }
+            | crate::scalar_term_leaf_pattern!() => self.integer_leaf(),
         }
+    }
+
+    fn pop_eval_binary(
+        operands: &mut Vec<Option<(IntegerType, bignum::BigInt)>>,
+        scalar_type: IntegerType,
+        evaluate: fn(IntegerType, &bignum::BigInt, &bignum::BigInt) -> Option<bignum::BigInt>,
+    ) -> Option<(IntegerType, bignum::BigInt)> {
+        let (left, right) = Self::pop_typed_integer_operands(operands, scalar_type)?;
+        Some((scalar_type, evaluate(scalar_type, &left, &right)?))
+    }
+
+    fn pop_eval_shift(
+        operands: &mut Vec<Option<(IntegerType, bignum::BigInt)>>,
+        value_type: IntegerType,
+        count_type: IntegerType,
+        evaluate: fn(
+            IntegerType,
+            &bignum::BigInt,
+            IntegerType,
+            &bignum::BigInt,
+        ) -> Option<bignum::BigInt>,
+    ) -> Option<(IntegerType, bignum::BigInt)> {
+        let count_slot = operands.pop().flatten();
+        let value_slot = operands.pop().flatten();
+        let (actual_count_type, count) = count_slot?;
+        let (actual_value_type, value) = value_slot?;
+        if actual_value_type != value_type || actual_count_type != count_type {
+            return None;
+        }
+        Some((
+            value_type,
+            evaluate(value_type, &value, count_type, &count)?,
+        ))
     }
 
     fn pop_integer_operand(
@@ -606,23 +725,29 @@ impl ScalarTerm {
     }
 
     fn integer_comparison_value(&self) -> Option<bool> {
-        match self {
-            Self::IntegerEqual {
-                scalar_type,
-                left,
-                right,
-            } => Some(left.compare_integer(*scalar_type, right)?.is_eq()),
-            Self::IntegerLessThan {
-                scalar_type,
-                left,
-                right,
-            } => Some(left.compare_integer(*scalar_type, right)?.is_lt()),
-            Self::IntegerLessOrEqual {
-                scalar_type,
-                left,
-                right,
-            } => Some(!left.compare_integer(*scalar_type, right)?.is_gt()),
-            _ => None,
+        if let Self::IntegerEqual {
+            scalar_type,
+            left,
+            right,
+        } = self
+        {
+            Some(left.compare_integer(*scalar_type, right)?.is_eq())
+        } else if let Self::IntegerLessThan {
+            scalar_type,
+            left,
+            right,
+        } = self
+        {
+            Some(left.compare_integer(*scalar_type, right)?.is_lt())
+        } else if let Self::IntegerLessOrEqual {
+            scalar_type,
+            left,
+            right,
+        } = self
+        {
+            Some(!left.compare_integer(*scalar_type, right)?.is_gt())
+        } else {
+            None
         }
     }
 
@@ -654,12 +779,15 @@ impl ScalarTerm {
     // falling back to full evaluation.
     fn comparison_operand(&self) -> Option<(IntegerType, std::borrow::Cow<'_, bignum::BigInt>)> {
         use std::borrow::Cow;
-        match self {
-            Self::WideInteger { scalar_type, value } => Some((*scalar_type, Cow::Borrowed(value))),
-            Self::Integer { scalar_type, value } if !scalar_type.admits(*value) => None,
-            _ => self
-                .integer_big()
-                .map(|(carrier, value)| (carrier, Cow::Owned(value))),
+        if let Self::WideInteger { scalar_type, value } = self {
+            Some((*scalar_type, Cow::Borrowed(value)))
+        } else if let Self::Integer { scalar_type, value } = self
+            && !scalar_type.admits(*value)
+        {
+            None
+        } else {
+            self.integer_big()
+                .map(|(carrier, value)| (carrier, Cow::Owned(value)))
         }
     }
 
@@ -673,15 +801,16 @@ impl ScalarTerm {
             return self.boolean_value_iterative();
         }
         let next = depth - 1;
-        match self {
-            Self::Boolean(value) => Some(*value),
-            Self::BooleanNot { operand } => Some(!operand.boolean_value_bounded(next)?),
-            Self::BooleanEqual { left, right } => {
-                let left = left.boolean_value_bounded(next)?;
-                let right = right.boolean_value_bounded(next)?;
-                Some(left == right)
-            }
-            _ => self.integer_comparison_value(),
+        if let Self::Boolean(value) = self {
+            Some(*value)
+        } else if let Self::BooleanNot { operand } = self {
+            Some(!operand.boolean_value_bounded(next)?)
+        } else if let Self::BooleanEqual { left, right } = self {
+            let left = left.boolean_value_bounded(next)?;
+            let right = right.boolean_value_bounded(next)?;
+            Some(left == right)
+        } else {
+            self.integer_comparison_value()
         }
     }
 
@@ -692,18 +821,18 @@ impl ScalarTerm {
         let mut next = Some(Step::Visit(self));
         while let Some(step) = next.take().or_else(|| pending.pop()) {
             match step {
-                Step::Visit(term) => match term {
-                    Self::BooleanNot { operand } => {
+                Step::Visit(term) => {
+                    if let Self::BooleanNot { operand } = term {
                         pending.push(Step::Finalize(term));
                         next = Some(Step::Visit(operand));
-                    }
-                    Self::BooleanEqual { left, right } => {
+                    } else if let Self::BooleanEqual { left, right } = term {
                         pending.push(Step::Finalize(term));
                         pending.push(Step::Visit(right));
                         next = Some(Step::Visit(left));
+                    } else {
+                        next = Some(Step::Finalize(term));
                     }
-                    _ => next = Some(Step::Finalize(term)),
-                },
+                }
                 Step::Finalize(term) => {
                     let value = term.boolean_value_after_operands(&mut values);
                     if pending.is_empty() {
@@ -718,15 +847,16 @@ impl ScalarTerm {
     }
 
     fn boolean_value_after_operands(&self, operands: &mut Vec<Option<bool>>) -> Option<bool> {
-        match self {
-            Self::Boolean(value) => Some(*value),
-            Self::BooleanNot { .. } => Some(!operands.pop().flatten()?),
-            Self::BooleanEqual { .. } => {
-                let right = operands.pop().flatten();
-                let left = operands.pop().flatten();
-                Some(left? == right?)
-            }
-            _ => self.integer_comparison_value(),
+        if let Self::Boolean(value) = self {
+            Some(*value)
+        } else if matches!(self, Self::BooleanNot { .. }) {
+            Some(!operands.pop().flatten()?)
+        } else if matches!(self, Self::BooleanEqual { .. }) {
+            let right = operands.pop().flatten();
+            let left = operands.pop().flatten();
+            Some(left? == right?)
+        } else {
+            self.integer_comparison_value()
         }
     }
 }

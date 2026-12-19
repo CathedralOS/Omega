@@ -222,7 +222,7 @@ impl Proposition {
             | Self::Squash(inner)
             | Self::Boxed(inner)
             | Self::Universal { body: inner, .. } => inner.validate_bounded(depth - 1),
-            _ => self.validate_leaf(),
+            crate::proposition_atomic_pattern!() => self.validate_leaf(),
         }
     }
 
@@ -409,7 +409,7 @@ impl Proposition {
                     pending.push(conclusion);
                     next = Some(premise);
                 }
-                leaf => leaf.validate_leaf()?,
+                leaf @ crate::proposition_atomic_pattern!() => leaf.validate_leaf()?,
             }
         }
         Ok(())
@@ -652,7 +652,7 @@ impl PropositionContext {
                 let mut context = std::borrow::Cow::Borrowed(self);
                 Self::validate_fused_bounded(&mut context, proposition, INLINE_PROP_VALIDATE_DEPTH)
             }
-            leaf => self.validate_fused_leaf(leaf),
+            leaf @ crate::proposition_atomic_pattern!() => self.validate_fused_leaf(leaf),
         };
         match result {
             Ok(()) => Ok(()),
@@ -782,7 +782,12 @@ impl PropositionContext {
                         crate::ClauseOperand::Input(subject) => {
                             self.check_place_exists(subject.root())?;
                         }
-                        _ => {}
+                        crate::ClauseOperand::Formal(_)
+                        | crate::ClauseOperand::Application { .. }
+                        | crate::ClauseOperand::MathematicalApplication { .. }
+                        | crate::ClauseOperand::FloatMeaning(_)
+                        | crate::ClauseOperand::Construction { .. }
+                        | crate::ClauseOperand::CaseTest { .. } => {}
                     }
                 }
                 Ok(())
@@ -945,7 +950,7 @@ impl PropositionContext {
                 Self::validate_fused_bounded(context, premise.as_ref(), depth - 1)?;
                 Self::validate_fused_bounded(context, conclusion.as_ref(), depth - 1)
             }
-            leaf => context.validate_fused_leaf(leaf),
+            leaf @ crate::proposition_atomic_pattern!() => context.validate_fused_leaf(leaf),
         }
     }
 
@@ -1014,7 +1019,7 @@ impl PropositionContext {
                     pending.push(Pending::Proposition(conclusion));
                     next = Some(Pending::Proposition(premise));
                 }
-                leaf => context.validate_fused_leaf(leaf)?,
+                leaf @ crate::proposition_atomic_pattern!() => context.validate_fused_leaf(leaf)?,
             }
         }
         Ok(())
@@ -1189,8 +1194,13 @@ impl PropositionContext {
                 }
                 ScalarTerm::Boolean(_)
                 | crate::scalar_integer_literal!()
-                | ScalarTerm::IeeeFloatLiteral(_) => {}
-                _ => term.push_operands_reversed(&mut pending),
+                | ScalarTerm::IeeeFloatLiteral(_)
+                | ScalarTerm::Application { .. } => {}
+                ScalarTerm::DeclarationApplication { .. }
+                | crate::scalar_term_unary_operand!()
+                | crate::scalar_term_binary_operands!() => {
+                    term.push_operands_reversed(&mut pending)
+                }
             }
         }
         Ok(())
@@ -1383,6 +1393,32 @@ impl std::fmt::Display for PropositionError {
 }
 
 impl std::error::Error for PropositionError {}
+
+#[macro_export]
+macro_rules! proposition_atomic_pattern {
+    () => {
+        $crate::Proposition::Truth
+            | $crate::Proposition::Falsehood
+            | $crate::Proposition::CpuSupports(_)
+            | $crate::Proposition::Atom(_)
+            | $crate::Proposition::Equal(_, _)
+            | $crate::Proposition::LessThan(_, _)
+            | $crate::Proposition::LessOrEqual(_, _)
+            | $crate::Proposition::IntegerMathEqual(_, _)
+            | $crate::Proposition::IntegerMathLessThan(_, _)
+            | $crate::Proposition::IntegerMathLessOrEqual(_, _)
+            | $crate::Proposition::IeeeFloatComparison { .. }
+            | $crate::Proposition::ScalarIeeeFloatComparison { .. }
+            | $crate::Proposition::StructuralCaseMembership { .. }
+            | $crate::Proposition::ContentConservation(_)
+            | $crate::Proposition::DeclarationIdentity(_)
+            | $crate::Proposition::FloatIntegerConversion(_)
+            | $crate::Proposition::IeeeFloatIntegerExact { .. }
+            | $crate::Proposition::IntegerIeeeFloatExact { .. }
+            | $crate::Proposition::PortWritten { .. }
+            | $crate::Proposition::ModelSpecificWritten { .. }
+    };
+}
 
 #[cfg(test)]
 mod fused_validation_tests {

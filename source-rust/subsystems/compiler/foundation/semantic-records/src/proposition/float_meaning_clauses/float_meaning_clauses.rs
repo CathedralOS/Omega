@@ -71,7 +71,9 @@ impl Table {
         let operation = match source.scalar_type() {
             ScalarType::IeeeFloat(IeeeFloatFormat::Binary32) => FloatProjectionOperation::Meaning32,
             ScalarType::IeeeFloat(IeeeFloatFormat::Binary64) => FloatProjectionOperation::Meaning64,
-            _ => return Err("float meaning equation has a non-float source"),
+            ScalarType::Boolean | ScalarType::Integer(_) | ScalarType::Callable(_) => {
+                return Err("float meaning equation has a non-float source");
+            }
         };
         Ok(FloatMeaningClauseValue::Projection {
             source,
@@ -154,7 +156,9 @@ impl Table {
                         .next()
                         .ok_or("float result equation is missing an integer argument")?,
                 ),
-                _ => return Err("float result equation has an unsupported argument kind"),
+                FloatSemanticValueKind::Class | FloatSemanticValueKind::Bool => {
+                    return Err("float result equation has an unsupported argument kind");
+                }
             });
         }
         if arguments.next().is_some() {
@@ -199,7 +203,9 @@ impl Table {
                         ScalarType::IeeeFloat(IeeeFloatFormat::Binary64) => {
                             FloatProjectionOperation::Meaning64
                         }
-                        _ => return Err("float meaning projection source is not an IEEE float"),
+                        ScalarType::Boolean | ScalarType::Integer(_) | ScalarType::Callable(_) => {
+                            return Err("float meaning projection source is not an IEEE float");
+                        }
                     };
                     if *contract != operation.contract_identity() {
                         return Err("float meaning projection lost its exact catalog contract");
@@ -440,9 +446,12 @@ impl ClauseIdentity {
 
     /// The rows of a FloatMeaning Identity, in slot order.
     pub fn float_meaning_rows(&self) -> impl DoubleEndedIterator<Item = &FloatMeaningClauseValue> {
-        self.values.iter().filter_map(|value| match &value.operand {
-            ClauseOperand::FloatMeaning(row) => Some(row),
-            _ => None,
+        self.values.iter().filter_map(|value| {
+            if let ClauseOperand::FloatMeaning(row) = &value.operand {
+                Some(row)
+            } else {
+                None
+            }
         })
     }
 
@@ -451,28 +460,31 @@ impl ClauseIdentity {
     pub fn float_meaning_rows_mut(
         &mut self,
     ) -> impl DoubleEndedIterator<Item = &mut FloatMeaningClauseValue> {
-        self.values
-            .iter_mut()
-            .filter_map(|value| match &mut value.operand {
-                ClauseOperand::FloatMeaning(row) => Some(row),
-                _ => None,
-            })
+        self.values.iter_mut().filter_map(|value| {
+            if let ClauseOperand::FloatMeaning(row) = &mut value.operand {
+                Some(row)
+            } else {
+                None
+            }
+        })
     }
 
     /// The row at `slot` of a FloatMeaning Identity, to change in place. A
     /// change is checked when the Identity is next validated.
     pub fn float_meaning_row_mut(&mut self, slot: usize) -> Option<&mut FloatMeaningClauseValue> {
-        match &mut self.values.get_mut(slot)?.operand {
-            ClauseOperand::FloatMeaning(row) => Some(row),
-            _ => None,
+        if let ClauseOperand::FloatMeaning(row) = &mut self.values.get_mut(slot)?.operand {
+            Some(row)
+        } else {
+            None
         }
     }
 
     /// The row at `slot` of a FloatMeaning Identity.
     pub fn float_meaning_row(&self, slot: u32) -> Option<&FloatMeaningClauseValue> {
-        match &self.values.get(slot as usize)?.operand {
-            ClauseOperand::FloatMeaning(row) => Some(row),
-            _ => None,
+        if let ClauseOperand::FloatMeaning(row) = &self.values.get(slot as usize)?.operand {
+            Some(row)
+        } else {
+            None
         }
     }
 
@@ -507,7 +519,7 @@ impl ClauseIdentity {
         }
         let source = |slot| match self.float_meaning_row(slot)? {
             FloatMeaningClauseValue::Projection { source, .. } => Some(source),
-            _ => None,
+            FloatMeaningClauseValue::Application { .. } => None,
         };
         Some((source(self.left)?, source(self.right)?))
     }
@@ -581,13 +593,21 @@ impl ClauseIdentity {
                     operands,
                     ..
                 }) => (None, operands),
-                _ => (None, &[]),
+                ClauseOperand::Scalar(_)
+                | ClauseOperand::Input(_)
+                | ClauseOperand::ProjectedInput(_)
+                | ClauseOperand::Formal(_)
+                | ClauseOperand::Application { .. }
+                | ClauseOperand::MathematicalApplication { .. }
+                | ClauseOperand::Construction { .. }
+                | ClauseOperand::CaseTest { .. } => (None, &[]),
             };
             projection
                 .into_iter()
                 .chain(operands.iter().filter_map(|operand| match operand {
                     FloatMeaningClauseOperand::Integer(source) => Some(source),
-                    _ => None,
+                    FloatMeaningClauseOperand::Format(_)
+                    | FloatMeaningClauseOperand::Meaning(_) => None,
                 }))
         })
     }
@@ -595,11 +615,15 @@ impl ClauseIdentity {
     /// Only IEEE projections need the disjoint float-producer correspondence.
     /// Integer operands are bound by ordinary scalar argument substitution.
     pub fn float_projection_sources(&self) -> impl Iterator<Item = &ScalarTerm> {
-        self.values.iter().filter_map(|value| match &value.operand {
-            ClauseOperand::FloatMeaning(FloatMeaningClauseValue::Projection { source, .. }) => {
+        self.values.iter().filter_map(|value| {
+            if let ClauseOperand::FloatMeaning(FloatMeaningClauseValue::Projection {
+                source, ..
+            }) = &value.operand
+            {
                 Some(source)
+            } else {
+                None
             }
-            _ => None,
         })
     }
 }
