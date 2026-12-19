@@ -25,6 +25,7 @@
 // `benchmarks/` (`lexer_timing.rs`, `stage1_scan.rs`).
 
 #![deny(unsafe_code)]
+#![deny(unsafe_op_in_unsafe_fn)]
 #![deny(clippy::wildcard_enum_match_arm)]
 
 mod bitmask_index;

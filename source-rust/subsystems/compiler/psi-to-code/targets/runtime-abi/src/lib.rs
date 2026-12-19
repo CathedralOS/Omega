@@ -39,6 +39,7 @@
 // - `static_interrupts.rs`: x86-64 static-interrupt token offsets and arrival
 //   frame geometry.
 
+#![deny(unsafe_op_in_unsafe_fn)]
 #![deny(clippy::wildcard_enum_match_arm)]
 
 mod activation_owners;
