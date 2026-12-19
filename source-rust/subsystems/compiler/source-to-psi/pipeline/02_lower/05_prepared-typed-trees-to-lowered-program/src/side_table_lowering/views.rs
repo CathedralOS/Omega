@@ -108,7 +108,14 @@ pub(super) fn placed(
         return Ok(None);
     };
     let name = constraint.name.as_str(syntax);
-    let Some(definition) = context.domain_definition_by_name(name) else {
+    let lookup_name = name
+        .strip_prefix('|')
+        .and_then(|rest| rest.split_once("|::").map(|(_, tail)| tail))
+        .unwrap_or(name);
+    let Some(definition) = context
+        .constraint_definition(reference, 0)
+        .or_else(|| context.domain_definition_by_name(lookup_name))
+    else {
         return Ok(None);
     };
     let Some(policy) = definition.access_policy.as_deref() else {
@@ -548,7 +555,7 @@ impl BodyLowerer<'_, '_> {
             let schema = view.schema;
             let item = self
                 .context
-                .item_for_symbol(view.domain.identity.0)
+                .item_for_symbol(view.domain.declaration.arena_index())
                 .ok_or_else(fail)?;
             let Item::Domain(domain) = self.context.syntax.items.item(item) else {
                 return Err(fail());
@@ -629,7 +636,7 @@ impl BodyLowerer<'_, '_> {
             let Some(ValueType::Record(carrier, ..)) = expected else {
                 return Err(fail());
             };
-            let [_placement_argument, source_argument, view_argument] =
+            let [placement_argument, source_argument, view_argument] =
                 call.machine_arguments.as_ref()
             else {
                 return Err(fail());
@@ -648,9 +655,10 @@ impl BodyLowerer<'_, '_> {
                 .iter()
                 .find(|view| view.carrier == carrier)
                 .ok_or_else(fail)?;
+            let view_domain_symbol = view.domain.declaration.arena_index();
             let item = self
                 .context
-                .item_for_symbol(view.domain.identity.0)
+                .item_for_symbol(view_domain_symbol)
                 .ok_or_else(fail)?;
             let Item::Domain(domain) = self.context.syntax.items.item(item) else {
                 return Err(fail());
@@ -661,6 +669,85 @@ impl BodyLowerer<'_, '_> {
                 != source_type.as_str(self.context.syntax)
             {
                 return Err(fail());
+            }
+            let mut placement_ref = placement_argument.type_reference;
+            let expand_alias = |context: &SideTableContext<'_>, alias_source, alias_name: &str| {
+                context.syntax.root_items().find_map(|item| match item {
+                    Item::TypeAlias(a)
+                        if a.name.source_span().source_id == alias_source
+                            && a.name.as_str(context.syntax) == alias_name
+                            && a.authored_expansion.is_valid() =>
+                    {
+                        Some(a.authored_expansion)
+                    }
+                    _ => None,
+                })
+            };
+            if placement_ref.is_valid()
+                && let TypeReferenceNode::Named(alias) = self
+                    .context
+                    .syntax
+                    .type_references
+                    .type_reference(placement_ref)
+            {
+                if let Some(expanded) = self
+                    .context
+                    .resolved
+                    .type_symbol(self.context.dense_index, placement_ref)
+                    .and_then(|sym| self.context.item_for_symbol(sym.raw()))
+                    .and_then(|h| match self.context.syntax.items.item(h) {
+                        Item::TypeAlias(a) if a.authored_expansion.is_valid() => {
+                            Some(a.authored_expansion)
+                        }
+                        _ => None,
+                    })
+                    .or_else(|| {
+                        expand_alias(
+                            self.context,
+                            alias.source_span().source_id,
+                            alias.as_str(self.context.syntax),
+                        )
+                    })
+                {
+                    placement_ref = expanded;
+                }
+            } else if !placement_ref.is_valid()
+                && let [alias] = placement_argument.path.as_ref()
+                && let Some(expanded) = expand_alias(
+                    self.context,
+                    alias.source_span().source_id,
+                    alias.as_str(self.context.syntax),
+                )
+            {
+                placement_ref = expanded;
+            }
+            let placement_matches = placement_ref.is_valid()
+                && matches!(
+                    self.context.syntax.type_references.type_reference(placement_ref),
+                    TypeReferenceNode::Constrained { constraints, .. }
+                    if self.context.syntax.type_references.constraints(*constraints).iter().enumerate().any(|(ordinal, constraint)| {
+                        let name = constraint.name.as_str(self.context.syntax);
+                        let lookup = name
+                            .strip_prefix('|')
+                            .and_then(|rest| rest.split_once("|::").map(|(_, tail)| tail))
+                            .unwrap_or(name);
+                        self.context
+                            .constraint_definition(placement_ref, ordinal)
+                            .or_else(|| self.context.domain_definition_by_name(lookup))
+                            .and_then(|def| super::access::domain_symbol(self.context, def))
+                            == Some(view_domain_symbol)
+                    })
+                );
+            if !placement_matches {
+                let view_domain_name =
+                    super::contracts::format_domain_qualified_name(self.context.syntax, domain);
+                return Err(crate::reject(
+                    machine,
+                    source,
+                    format!(
+                        "resident view domain `{view_domain_name}` does not match resident placement"
+                    ),
+                ));
             }
             let place = self.lower_expression(borrow.target)?;
             let Some(ValueType::Record(extent_carrier, qualification, _)) = place.result else {
@@ -688,7 +775,9 @@ impl BodyLowerer<'_, '_> {
             let mut granted = None;
             let mut resident = None;
             for member in qualification.domains.members() {
-                if let Some(domain_item) = self.context.item_for_symbol(member.identity.0)
+                if let Some(domain_item) = self
+                    .context
+                    .item_for_symbol(member.declaration.arena_index())
                     && let Item::Domain(domain_decl) = self.context.syntax.items.item(domain_item)
                 {
                     let domain_name = domain_decl.name.as_str(self.context.syntax);
@@ -699,8 +788,19 @@ impl BodyLowerer<'_, '_> {
                     }
                 }
             }
-            let (Some(granted), Some(resident)) = (granted, resident) else {
-                return Err(fail());
+            let Some(granted) = granted else {
+                return Err(crate::reject(
+                    machine,
+                    source,
+                    "resident view requires `Extent::Granted` custody",
+                ));
+            };
+            let Some(resident) = resident else {
+                return Err(crate::reject(
+                    machine,
+                    source,
+                    "resident view requires `Extent::Resident` custody",
+                ));
             };
             let reference = self.context.intern_reference_record(
                 machine,
