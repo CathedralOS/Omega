@@ -870,7 +870,7 @@ impl<'a> SideTableContext<'a> {
                         .find(|plan| plan.machine_id == machine_id)?;
                     let machine_span = self
                         .machine_decl(plan.source)
-                        .map(|decl| self.effective_machine_type_parameters(decl))
+                        .map(|decl| self.effective_machine_type_parameters(Some(plan.source), decl))
                         .filter(|span| !span.is_empty());
                     machine_span.or_else(|| match plan.source {
                         MachineSource::ConformanceMember {

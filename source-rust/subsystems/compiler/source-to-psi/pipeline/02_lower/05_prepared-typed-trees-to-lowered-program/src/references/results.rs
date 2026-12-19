@@ -846,6 +846,49 @@ fn publish_results(
                             id,
                             "a returned loan may outlive its local backing storage; local storage cannot establish that promise",
                         ),
+                        LocalReturnBacking::Unobserved
+                            if machine.structural_parameters.is_empty()
+                                && machine.operations().any(|operation| {
+                                    matches!(
+                                        operation.kind,
+                                        terminal_psi::OperationKind::EstablishReference { .. }
+                                            | terminal_psi::OperationKind::EstablishAccessReference { .. }
+                                            | terminal_psi::OperationKind::EstablishElementView { .. }
+                                            | terminal_psi::OperationKind::EstablishMutableElementView { .. }
+                                    )
+                                }) =>
+                        {
+                            let origin = sources
+                                .get(id)
+                                .and_then(|machine_sources| {
+                                    machine.operations().find_map(|operation| {
+                                        matches!(
+                                            operation.kind,
+                                            terminal_psi::OperationKind::EstablishReference { .. }
+                                                | terminal_psi::OperationKind::EstablishAccessReference { .. }
+                                                | terminal_psi::OperationKind::EstablishElementView { .. }
+                                                | terminal_psi::OperationKind::EstablishMutableElementView { .. }
+                                        )
+                                        .then(|| {
+                                            machine_sources
+                                                .operations
+                                                .get(operation.id)
+                                                .copied()
+                                        })
+                                        .flatten()
+                                        .and_then(|origin| origin.span())
+                                        .map(crate::SourceOrigin::of)
+                                    })
+                                })
+                                .unwrap_or(crate::SourceOrigin::Unpositioned(
+                                    crate::Unpositioned::MachineEntry,
+                                ));
+                            crate::reject(
+                                id,
+                                origin,
+                                "returned loan would outlive its local backing storage; local storage cannot establish that promise: borrowed storage does not outlive the call",
+                            )
+                        }
                         LocalReturnBacking::Unobserved => unavailable(
                             id,
                             "reference result has no complete actual return-source correspondence",

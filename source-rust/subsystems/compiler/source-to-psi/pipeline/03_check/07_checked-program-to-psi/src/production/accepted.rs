@@ -261,6 +261,18 @@ fn extract_build_companions(
                                     BuildOperation::TestGroupRegistration,
                                     Selection::PrepareTests | Selection::RegisterTestGroup,
                                     None,
+                                )
+                                | (
+                                    BuildOperation::ProviderReadiness,
+                                    Selection::Prepare | Selection::AwaitProvider,
+                                    None,
+                                )
+                                | (
+                                    BuildOperation::ProviderExport,
+                                    Selection::Prepare
+                                    | Selection::Select
+                                    | Selection::SelectProvider,
+                                    None,
                                 ) => {}
                                 (
                                     BuildOperation::ProviderSelection,

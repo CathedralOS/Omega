@@ -1470,22 +1470,72 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
 
     // A shared loan needs a stable root even when folding produced a value.
     // Preserve existing places so projections still borrow the original storage.
-    fn shared_borrow_place(&mut self, target: ExpressionHandle, place: Expression) -> Expression {
-        if matches!(
-            place.kind,
+    fn is_constant_borrow_root(&self, mut handle: ExpressionHandle) -> bool {
+        let expressions = &self.context.syntax.expressions;
+        while handle.is_valid() {
+            match expressions.expression(handle) {
+                ExpressionNode::Member(member) => handle = member.receiver,
+                ExpressionNode::Indexed(indexed) => handle = indexed.collection,
+                ExpressionNode::Name { members, .. } => {
+                    let path = expressions.identifier_path_members(*members);
+                    if let [ident] = path {
+                        let name = ident.as_str(self.context.syntax);
+                        if self.scope.lookup_name(name).is_some() {
+                            return false;
+                        }
+                        if self.context.const_item_by_name(name).is_some() {
+                            return true;
+                        }
+                    }
+                    return self
+                        .context
+                        .effective_expression_symbol(self.active_spec, handle)
+                        .and_then(|sym| self.context.item_for_symbol(sym.raw()))
+                        .is_some_and(|item| {
+                            matches!(
+                                self.context.syntax.items.item(item),
+                                syntax_trees::item::Item::Const(_)
+                            )
+                        });
+                }
+                _ => return false,
+            }
+        }
+        false
+    }
+
+    fn shared_borrow_place(
+        &mut self,
+        target: ExpressionHandle,
+        mut place: Expression,
+    ) -> Expression {
+        match &mut place.kind {
             ExpressionKind::Slot(_)
-                | ExpressionKind::Field { .. }
-                | ExpressionKind::Index { .. }
-                | ExpressionKind::ByteElement { .. }
-                | ExpressionKind::Payload { .. }
-                | ExpressionKind::SavedSubject(_)
-                | ExpressionKind::Referent(_)
-                | ExpressionKind::OwnedTemporary { .. }
-                | ExpressionKind::Requalify(_)
-                | ExpressionKind::Establish { .. }
-                | ExpressionKind::RequireValueIndices { .. }
-        ) {
-            return place;
+            | ExpressionKind::SavedSubject(_)
+            | ExpressionKind::Referent(_)
+            | ExpressionKind::OwnedTemporary { .. }
+            | ExpressionKind::Requalify(_)
+            | ExpressionKind::Establish { .. }
+            | ExpressionKind::RequireValueIndices { .. } => {
+                return place;
+            }
+            ExpressionKind::Field { base, .. }
+            | ExpressionKind::Index { base, .. }
+            | ExpressionKind::ByteElement { base, .. }
+            | ExpressionKind::Payload { base, .. }
+            | ExpressionKind::CollectionView { base, .. }
+            | ExpressionKind::CollectionSubslice { base, .. } => {
+                let placeholder = Expression {
+                    call_context: None,
+                    result: None,
+                    source: base.source,
+                    kind: ExpressionKind::Zero,
+                };
+                let inner = std::mem::replace(base.as_mut(), placeholder);
+                **base = self.shared_borrow_place(target, inner);
+                return place;
+            }
+            _ => {}
         }
         let scalar_home = match place.result {
             Some(ValueType::Scalar(scalar, qualification)) => Some(

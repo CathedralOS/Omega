@@ -271,7 +271,9 @@ pub(super) fn try_lower_designated_build_statement(
         | BuildCall::ExcludeService
         | BuildCall::SelectRepresentation
         | BuildCall::BindNative
-        | BuildCall::ExportNative => {
+        | BuildCall::ExportNative
+        | BuildCall::AwaitProvider
+        | BuildCall::ExportProvider => {
             let operation = operation.selection().expect("targeted Build selection");
             let expression =
                 lower_targeted_selection(lowerer, expr_handle, call, operation, &arguments)?;
@@ -1443,14 +1445,16 @@ fn lower_targeted_selection(
         (BuildOperation::TestGroupRegistration, None, []) => {
             (Selection::RegisterTestGroup, None, None)
         }
+        (BuildOperation::ProviderReadiness, None, []) => (Selection::AwaitProvider, None, None),
         (
             BuildOperation::ProviderSelection
+            | BuildOperation::ProviderExport
             | BuildOperation::RepresentationSelection
             | BuildOperation::ServiceExclusion,
             None,
             [],
         ) => (Selection::Select, None, None),
-        (BuildOperation::ProviderSelection, Some(_), []) => (
+        (BuildOperation::ProviderSelection | BuildOperation::ProviderExport, Some(_), []) => (
             Selection::SelectProvider,
             Some((
                 TypeId::BOOL,
@@ -1609,7 +1613,7 @@ fn lower_targeted_selection(
         };
         inputs.push(value);
     }
-    Ok(make_boundary_call(
-        commit, inputs, result, designated, origin,
-    ))
+    let mut expression = make_boundary_call(commit, inputs, result, designated, origin);
+    crate::lower::operational::retain(&mut expression, call.operational_acknowledgement, true);
+    Ok(expression)
 }
