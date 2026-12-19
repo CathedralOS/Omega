@@ -37118,6 +37118,395 @@ public machine main() -> u8 {
 
 
 
+
+def ensures_bool_match_var_sum_nested_disj_and_sentinel_cases():
+    def pos_case(name, src):
+        return (name, src, 42, b"")
+
+    def neg_case(name, src, needle):
+        off = src.index(needle)
+        return (name, src, 2, off)
+
+    # 1. Boolean-scrutinee match + record-field entry order (counts.omg:14 hotspot).
+    pos_counts = b"""
+data OutputCounts [copy] {
+    written_count: u64;
+    required_count: u64;
+    count_overflow: bool;
+}
+
+machine include_row(counts: OutputCounts, capacity: u64) -> OutputCounts
+    requires counts.written_count <= capacity
+    ensures result.written_count <= capacity
+{
+    let written: u64 = match counts.written_count < capacity {
+        true -> counts.written_count + 1u64,
+        false -> counts.written_count
+    };
+    match counts.required_count == 18446744073709551615u64 {
+        true -> OutputCounts { written_count: written, required_count: counts.required_count, count_overflow: true },
+        false -> OutputCounts { written_count: written, required_count: counts.required_count + 1u64, count_overflow: counts.count_overflow }
+    }
+}
+
+public machine main() -> u8 {
+    let c0: OutputCounts = OutputCounts { written_count: 1u64, required_count: 1u64, count_overflow: false };
+    let c1: OutputCounts = include_row(c0, 2u64);
+    let c2: OutputCounts = include_row(c1, 2u64);
+    match c1.written_count == 2u64 && c2.written_count == 2u64 && c2.required_count == 3u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+    neg_counts = b"""
+data OutputCounts [copy] {
+    written_count: u64;
+    required_count: u64;
+    count_overflow: bool;
+}
+
+machine include_row(counts: OutputCounts, capacity: u64) -> OutputCounts
+    ensures result.written_count <= capacity
+{
+    let written: u64 = match counts.written_count < capacity {
+        true -> counts.written_count + 1u64,
+        false -> counts.written_count
+    };
+    OutputCounts { written_count: written, required_count: counts.required_count, count_overflow: false }
+}
+
+public machine main() -> u8 { 0u8 }
+"""
+
+    # 2. Variable-sum upper bound in ensures (binary search next_low + add_within_limit).
+    pos_var_sum = b"""
+machine add_within_limit(base: u64, delta: u64, limit: u64) -> u64
+    requires base <= limit && delta <= limit - base
+    ensures result <= limit
+{
+    base + delta
+}
+
+machine bsearch_step(low_index: u64, upper_bound: u64, remaining_span: u64) -> u64
+    requires low_index <= upper_bound
+    requires remaining_span <= upper_bound - low_index
+    ensures result >= low_index && result <= upper_bound
+    terminates by remaining_span
+{
+    transition remaining_span == 0u64 {
+        true -> low_index,
+        false -> {
+            let half_span: u64 = remaining_span / 2u64;
+            match half_span < remaining_span && half_span <= upper_bound - low_index {
+                false -> low_index,
+                true -> {
+                    let mid: u64 = low_index + half_span;
+                    let next_low: u64 = mid + 1u64;
+                    let next_span: u64 = (remaining_span - half_span) - 1u64;
+                    match next_low <= upper_bound && next_span <= upper_bound - next_low && next_span < remaining_span {
+                        true -> bsearch_step(next_low, upper_bound, next_span),
+                        false -> next_low
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine main() -> u8 {
+    let a: u64 = add_within_limit(10u64, 5u64, 20u64);
+    let b: u64 = bsearch_step(2u64, 10u64, 8u64);
+    match a == 15u64 && b == 10u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+    neg_var_sum = b"""
+machine add_within_limit(base: u64, delta: u64, limit: u64) -> u64
+    requires base <= limit && delta <= 10u64 && limit <= 100u64
+    ensures result <= limit
+{
+    base + delta
+}
+
+public machine main() -> u8 { 0u8 }
+"""
+
+    # 3. Guarded literal transitivity (min(min(a, b), CONST) clamp).
+    pos_lit_guard = b"""
+machine min_visit_cap(node_len: u64, visited_len: u64) -> u64
+    ensures result <= visited_len
+    ensures result <= 100u64
+{
+    let bounded: u64 = match node_len <= visited_len {
+        true -> node_len,
+        false -> visited_len
+    };
+    match bounded <= 100u64 {
+        true -> bounded,
+        false -> 100u64
+    }
+}
+
+public machine main() -> u8 {
+    match min_visit_cap(500u64, 200u64) == 100u64 && min_visit_cap(50u64, 200u64) == 50u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+    neg_lit_guard = b"""
+machine min_visit_cap(node_len: u64, visited_len: u64) -> u64
+    ensures result <= visited_len
+{
+    let bounded: u64 = match node_len <= visited_len {
+        true -> node_len,
+        false -> visited_len
+    };
+    match bounded <= 100u64 {
+        true -> bounded,
+        false -> 102u64
+    }
+}
+
+public machine main() -> u8 { 0u8 }
+"""
+
+    # 4. Nested-field conditional disjunction (result.state.row_count <= rows.length || !result.ok) + call transfer.
+    pos_nested_disj = b"""
+data SliceState [copy] {
+    row_count: u64;
+}
+
+data InsertResult [copy] {
+    ok: bool;
+    state: SliceState;
+}
+
+machine insert_inner(state: SliceState, rows: @[u64]) -> InsertResult
+    ensures result.state.row_count <= rows.length || !result.ok
+{
+    match state.row_count > rows.length {
+        true -> InsertResult { ok: false, state: state },
+        false ->
+            match state.row_count < rows.length {
+                false -> InsertResult { ok: false, state: state },
+                true -> InsertResult { ok: true, state: SliceState { row_count: state.row_count + 1u64 } }
+            }
+    }
+}
+
+machine insert_outer(state: SliceState, rows: @[u64]) -> InsertResult
+    ensures result.state.row_count <= rows.length || !result.ok
+{
+    insert_inner(state, rows)
+}
+
+public machine main() -> u8 {
+    let rows: [u64; 2] = [1u64, 2u64];
+    let r1: InsertResult = insert_outer(SliceState { row_count: 1u64 }, @rows[..]);
+    let r2: InsertResult = insert_outer(SliceState { row_count: 2u64 }, @rows[..]);
+    match r1.ok && r1.state.row_count == 2u64 && !r2.ok {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+    neg_nested_disj = b"""
+data SliceState [copy] {
+    row_count: u64;
+}
+
+data InsertResult [copy] {
+    ok: bool;
+    state: SliceState;
+}
+
+machine insert_bad(state: SliceState, rows: @[u64]) -> InsertResult
+    ensures result.state.row_count <= rows.length || !result.ok
+{
+    InsertResult { ok: true, state: state }
+}
+
+public machine main() -> u8 { 0u8 }
+"""
+
+    # 5. Record-parameter-field difference against fixed array length in !result || (...).
+    pos_pfield_diff = b"""
+data Span [copy] {
+    start: u64;
+    count: u64;
+}
+
+data Table [copy] {
+    values: [u64; 8];
+}
+
+machine contains_span(table: @Table, span: Span) -> bool
+    ensures !result || (span.start <= table.values.length && span.count <= table.values.length - span.start)
+{
+    transition {
+        span.start > table.values.length || span.count > table.values.length - span.start -> false,
+        _ -> true
+    }
+}
+
+public machine main() -> u8 {
+    let t: Table = Table { values: [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64] };
+    let ok1: bool = contains_span(@t, Span { start: 3u64, count: 5u64 });
+    let ok2: bool = contains_span(@t, Span { start: 5u64, count: 4u64 });
+    match ok1 && !ok2 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+    neg_pfield_diff = b"""
+data Span [copy] {
+    start: u64;
+    count: u64;
+}
+
+data Table [copy] {
+    values: [u64; 8];
+}
+
+machine contains_span_bad(table: @Table, span: Span) -> bool
+    ensures !result || (span.start <= table.values.length && span.count <= table.values.length - span.start)
+{
+    transition {
+        span.start > table.values.length -> false,
+        _ -> true
+    }
+}
+
+public machine main() -> u8 { 0u8 }
+"""
+
+    # 6. Record-parameter-field sentinel disjunction transfer (result < state.len || result == SENTINEL).
+    pos_pfield_sentinel = b"""
+const EMPTY_SLOT: u64 = 18446744073709551615u64;
+
+data MapState [copy] {
+    len: u64;
+    other: u64;
+}
+
+machine find_linear(row_count: u64, target: u64) -> u64
+    ensures result < row_count || result == EMPTY_SLOT
+{
+    match target < row_count {
+        true -> target,
+        false -> EMPTY_SLOT
+    }
+}
+
+machine find_with_state(state: MapState, target: u64) -> u64
+    ensures result < state.len || result == EMPTY_SLOT
+{
+    find_linear(state.len, target)
+}
+
+public machine main() -> u8 {
+    let st: MapState = MapState { len: 4u64, other: 9u64 };
+    match find_with_state(st, 2u64) == 2u64 && find_with_state(st, 7u64) == EMPTY_SLOT {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+    neg_pfield_sentinel = b"""
+const EMPTY_SLOT: u64 = 18446744073709551615u64;
+
+data MapState [copy] {
+    len: u64;
+    other: u64;
+}
+
+machine find_linear(row_count: u64, target: u64) -> u64
+    ensures result < row_count || result == EMPTY_SLOT
+{
+    match target < row_count {
+        true -> target,
+        false -> EMPTY_SLOT
+    }
+}
+
+machine find_wrong_field(state: MapState, target: u64) -> u64
+    ensures result < state.len || result == EMPTY_SLOT
+{
+    find_linear(state.other, target)
+}
+
+public machine main() -> u8 { 0u8 }
+"""
+
+    # 7. Call-upper subtraction cancellation (go(start, start + len) - start <= len).
+    pos_sub_cancel = b"""
+machine go(base: u64, upper: u64) -> u64
+    requires base <= upper
+    ensures result >= base && result <= upper
+{
+    base
+}
+
+machine lower_bound(start: u64, len: u64) -> u64
+    requires start <= 1000u64 && len <= 1000u64
+    ensures result <= len
+{
+    let end_idx: u64 = start + len;
+    go(start, end_idx) - start
+}
+
+public machine main() -> u8 {
+    match lower_bound(10u64, 5u64) == 0u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+    neg_sub_cancel = b"""
+machine go(base: u64, upper: u64) -> u64
+    requires base <= upper
+    ensures result >= base && result <= upper
+{
+    upper
+}
+
+machine lower_bound_bad(start: u64, len: u64) -> u64
+    requires start <= 1000u64 && len <= 1000u64
+    ensures result <= len
+{
+    let end_idx: u64 = start + len + 1u64;
+    go(start, end_idx) - start
+}
+
+public machine main() -> u8 { 0u8 }
+"""
+
+    positives = [
+        pos_case("pr173_pos_counts_match_field_order", pos_counts),
+        pos_case("pr173_pos_bsearch_variable_sum_upper", pos_var_sum),
+        pos_case("pr173_pos_lit_guard_clamp", pos_lit_guard),
+        pos_case("pr173_pos_nested_field_cond_disj_transfer", pos_nested_disj),
+        pos_case("pr173_pos_pfield_diff_const_guard", pos_pfield_diff),
+        pos_case("pr173_pos_pfield_sentinel_transfer", pos_pfield_sentinel),
+        pos_case("pr173_pos_sub_call_add_cancel", pos_sub_cancel),
+    ]
+    negatives = [
+        neg_case("pr173_neg_counts_match_field_order_unproved", neg_counts, b"ensures result.written_count <= capacity"),
+        neg_case("pr173_neg_bsearch_variable_sum_missing_req", neg_var_sum, b"ensures result <= limit"),
+        neg_case("pr173_neg_lit_guard_clamp_wrong_bound", neg_lit_guard, b"ensures result <= visited_len"),
+        neg_case("pr173_neg_nested_field_cond_disj_unbounded", neg_nested_disj, b"ensures result.state.row_count <= rows.length || !result.ok"),
+        neg_case("pr173_neg_pfield_diff_const_missing_guard", neg_pfield_diff, b"ensures !result || (span.start <= table.values.length && span.count <= table.values.length - span.start)"),
+        neg_case("pr173_neg_pfield_sentinel_wrong_field", neg_pfield_sentinel, b"ensures result < state.len || result == EMPTY_SLOT"),
+        neg_case("pr173_neg_sub_call_add_wrong_sub", neg_sub_cancel, b"ensures result <= len"),
+    ]
+    return positives, negatives
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -37646,6 +38035,9 @@ if __name__ == "__main__":
     rq_pr171_pos, rq_pr171_neg = requires_mut_slice_offset_disj_widened_sum_and_field_litset_cases()
     programs.extend(rq_pr171_pos)
     refusals.extend(rq_pr171_neg)
+    em_pr173_pos, em_pr173_neg = ensures_bool_match_var_sum_nested_disj_and_sentinel_cases()
+    programs.extend(em_pr173_pos)
+    refusals.extend(em_pr173_neg)
     run_cases(__doc__, programs, refusals)
 
 
