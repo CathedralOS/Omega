@@ -148,6 +148,32 @@ public machine diagnostic_attribute_stage(
     d
 }
 
+// Mirrors `DiagnosticStage::attribute`: pins the first source stage across a slice
+// in place without overwriting diagnostics that already carry a stage.
+public machine diagnostic_attribute_stage_batch(
+    diagnostics: @mutable [Diagnostic],
+    stage: u8
+) {
+    attribute_loop(diagnostics, stage, 0u64)
+
+    machine attribute_loop(
+        diagnostics: @mutable [Diagnostic],
+        stage: u8,
+        idx: u64
+    )
+        requires idx <= diagnostics.length
+        terminates by diagnostics.length - idx
+    {
+        transition idx < diagnostics.length {
+            true -> {
+                diagnostics[idx] = diagnostic_attribute_stage(diagnostics[idx], stage);
+                attribute_loop(diagnostics, stage, idx + 1u64)
+            },
+            false -> {}
+        }
+    }
+}
+
 public machine diagnostic_is_error(
     diag: Diagnostic
 ) -> bool {

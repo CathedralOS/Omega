@@ -26,6 +26,13 @@ public machine diagnostic_warning(
     |diag|::diagnostic_warning(message_span)
 }
 
+public machine diagnostic_attribute_stage_batch(
+    diagnostics: @mutable [|diag|::Diagnostic],
+    stage: u8
+) {
+    |diag|::diagnostic_attribute_stage_batch(diagnostics, stage);
+}
+
 public machine line_cursor_new(
 ) -> |lc|::LineCursor {
     |lc|::line_cursor_new()
@@ -113,6 +120,35 @@ public machine write_escaped_literal_bytes(
     write_offset: u64
 ) -> |txt|::FormatOut {
     |txt|::write_escaped_literal_bytes(source_bytes, start, end, output, write_offset)
+}
+
+public machine located_message_len(
+    pool: @[u8],
+    path_span: |st|::Span,
+    position: |st|::SourcePosition,
+    message_len: u64
+) -> u64 {
+    |txt|::located_message_len(pool, path_span, position, message_len)
+}
+
+public machine write_located_message(
+    pool: @[u8],
+    path_span: |st|::Span,
+    position: |st|::SourcePosition,
+    message: @[u8],
+    output: @mutable [u8],
+    write_offset: u64
+) -> |txt|::FormatOut {
+    |txt|::write_located_message(pool, path_span, position, message, output, write_offset)
+}
+
+public machine write_bounded_diagnostics(
+    pool: @[u8],
+    diagnostics: @[|diag|::Diagnostic],
+    output: @mutable [u8],
+    write_offset: u64
+) -> |txt|::FormatOut {
+    |txt|::write_bounded_diagnostics(pool, diagnostics, output, write_offset)
 }
 
 // Resolve pending diagnostics for one source in place. The location supplies

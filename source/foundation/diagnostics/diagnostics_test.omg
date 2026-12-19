@@ -652,3 +652,94 @@ public machine test_diagnostic_line_cursor_and_byte_line_cursor_parity(
         }
     }
 }
+
+public machine test_located_message_bounded_list_and_stage_batch_parity(
+    bufs: @mutable DiagTestBufs
+)
+    satisfies DiagnosticsTests::run
+    crashes? Trap
+{
+    // 1. located_message_len + write_located_message parity across UTF-8, u64::MAX, and Windows verbatim paths.
+    let utf8_path: [u8; 6] = [0xCEu8, 0xB1u8, 46u8, 111u8, 109u8, 103u8]; // "α.omg"
+    let max_pos: |st|::SourcePosition = |st|::SourcePosition { line: 18446744073709551615u64, column: 0u64 };
+    let expected_len: u64 = |entry|::located_message_len(@utf8_path[..], |st|::span_new(0u64, 6u64), max_pos, 4u64);
+    let out_utf8: |txt|::FormatOut = |entry|::write_located_message(@utf8_path[..], |st|::span_new(0u64, 6u64), max_pos, "boom", @mutable bufs.out[..], 0u64);
+    require_true(out_utf8.ok && out_utf8.next_pos == expected_len);
+    let exp_utf8: [u8; 35] = [
+        0xCEu8,
+        0xB1u8,
+        46u8,
+        111u8,
+        109u8,
+        103u8,
+        58u8,
+        49u8,
+        56u8,
+        52u8,
+        52u8,
+        54u8,
+        55u8,
+        52u8,
+        52u8,
+        48u8,
+        55u8,
+        51u8,
+        55u8,
+        48u8,
+        57u8,
+        53u8,
+        53u8,
+        49u8,
+        54u8,
+        49u8,
+        53u8,
+        58u8,
+        48u8,
+        58u8,
+        32u8,
+        98u8,
+        111u8,
+        111u8,
+        109u8
+    ];
+    require_true(bytes_eq(@bufs.out[..], out_utf8.next_pos, @exp_utf8[..]));
+
+    // Windows verbatim prefix `\\?\` and UNC `\\?\UNC\` stripping match exact length prediction.
+    let win_path: [u8; 14] = "\\\\?\\C:\\a\\b.omg";
+    let pos_norm: |st|::SourcePosition = |st|::SourcePosition { line: 12u64, column: 34u64 };
+    let win_len: u64 = |entry|::located_message_len(@win_path[..], |st|::span_new(0u64, 14u64), pos_norm, 2u64);
+    let out_win: |txt|::FormatOut = |entry|::write_located_message(@win_path[..], |st|::span_new(0u64, 14u64), pos_norm, "hi", @mutable bufs.out[..], 0u64);
+    require_true(out_win.ok && out_win.next_pos == win_len && bytes_eq(@bufs.out[..], out_win.next_pos, "C:\\a\\b.omg:12:34: hi"));
+
+    let unc_path: [u8; 16] = "\\\\?\\UNC\\srv\\f.om";
+    let unc_len: u64 = |entry|::located_message_len(@unc_path[..], |st|::span_new(0u64, 16u64), pos_norm, 2u64);
+    let out_unc: |txt|::FormatOut = |entry|::write_located_message(@unc_path[..], |st|::span_new(0u64, 16u64), pos_norm, "ok", @mutable bufs.out[..], 0u64);
+    require_true(out_unc.ok && out_unc.next_pos == unc_len && bytes_eq(@bufs.out[..], out_unc.next_pos, "\\\\srv\\f.om:12:34: ok"));
+
+    // Fail closed on undersized output buffer or inverted path span.
+    mutable tiny: [u8; 8];
+    let too_small: |txt|::FormatOut = |entry|::write_located_message(@win_path[..], |st|::span_new(0u64, 14u64), pos_norm, "hi", @mutable tiny[..], 0u64);
+    require_true(!too_small.ok);
+    let bad_span: |txt|::FormatOut = |entry|::write_located_message(@win_path[..], |st|::span_new(10u64, 4u64), pos_norm, "hi", @mutable bufs.out[..], 0u64);
+    require_true(!bad_span.ok);
+
+    // 2. write_bounded_diagnostics renders empty slice as 0 bytes and multiple diagnostics sequentially.
+    let pool: [u8; 11] = "firstsecond";
+    mutable list: [|diag|::Diagnostic; 2] = [
+        |diag|::diagnostic_error(|st|::span_new(0u64, 5u64)),
+        |diag|::diagnostic_warning(|st|::span_new(5u64, 11u64))
+    ];
+    let empty_list: |txt|::FormatOut = |entry|::write_bounded_diagnostics(@pool[..], @list[0u64..0u64], @mutable bufs.out[..], 0u64);
+    require_true(empty_list.ok && empty_list.next_pos == 0u64);
+    let two_list: |txt|::FormatOut = |entry|::write_bounded_diagnostics(@pool[..], @list[..], @mutable bufs.out[..], 0u64);
+    require_true(two_list.ok && bytes_eq(@bufs.out[..], two_list.next_pos, "\n  error: first\n  warning: second"));
+    let tiny_list: |txt|::FormatOut = |entry|::write_bounded_diagnostics(@pool[..], @list[..], @mutable tiny[..], 0u64);
+    require_true(!tiny_list.ok);
+
+    // 3. diagnostic_attribute_stage_batch preserves existing stages and attributes STAGE_NONE entries.
+    list[0] = |diag|::diagnostic_attribute_stage(list[0], |diag|::STAGE_PARSING);
+    |entry|::diagnostic_attribute_stage_batch(@mutable list[0u64..0u64], |diag|::STAGE_CHECKING);
+    |entry|::diagnostic_attribute_stage_batch(@mutable list[..], |diag|::STAGE_CHECKING);
+    require_true(list[0].stage == |diag|::STAGE_PARSING);
+    require_true(list[1].stage == |diag|::STAGE_CHECKING);
+}
