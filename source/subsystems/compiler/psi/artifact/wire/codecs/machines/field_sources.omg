@@ -37,7 +37,18 @@ public machine indexed(
     width: u16
 ) -> |conditions|::Term {
     transition {
-        count == 0 || count > body.layout.fields.length || id == 0 -> |conditions|::Term::Invalid,
+        count == 0 || id == 0 -> |conditions|::Term::Invalid,
+        // A shared array is immutable and uses an argument span, not
+        // scalar record slots. Its extent identifies the whole input.
+        place != 0 && place <= (body.layout.parameters.span.count as u64) && place <= body.layout.array_elements.length && body.layout.array_elements[place - 1].tag != 0 -> {
+            let at: u64 = (body.layout.parameters.span.first as u64) +| (place - 1);
+            transition first == 0 && at < table.records.count && at < table.records.rows.length && table.records.rows[at].place == place && table.records.rows[at].access == |tags|::ACCESS_SHARED_BORROW
+                    && table.records.rows[at].array_extent == count {
+                true -> |conditions|::Term::Indexed { place: place, first: 0, count: count, id: id, width: width },
+                false -> |conditions|::Term::Invalid
+            }
+        },
+        count > body.layout.fields.length -> |conditions|::Term::Invalid,
         _ ->
             match source(table, body, args, ops, place, first, block) {
                 |conditions|::Term::Field { place as owner, slot } ->
@@ -147,7 +158,7 @@ machine walk(
                     walk(table, body, args, ops, write.right, field, block, end - 1, remaining - 1),
                 |scalar|::direct_call(write.kind) && write.record_result.place == place && field < write.returned.count && field < write.record_result.count ->
                     |conditions|::Term::Returned { index: write.returned.first +| field },
-                |scalar|::direct_call(write.kind) || (|scalar|::local_record_operation(write.kind) && !|scalar|::local_constructor(write.kind) && write.kind != |structural|::OP_SCALAR_STRUCTURAL_FIELD && write.kind != |structural|::OP_ESTABLISH_STRUCTURAL_LOCAL) ->
+                |scalar|::direct_call(write.kind) || (|scalar|::local_record_operation(write.kind) && !|scalar|::local_constructor(write.kind) && write.kind != |structural|::OP_SCALAR_STRUCTURAL_FIELD && write.kind != |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED && write.kind != |structural|::OP_ESTABLISH_STRUCTURAL_LOCAL) ->
                     invalid,
                 _ -> walk(table, body, args, ops, place, field, block, end - 1, remaining - 1)
             }
