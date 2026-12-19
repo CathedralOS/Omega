@@ -4760,7 +4760,11 @@ machine OmegaScalarCompiler::check_slice_read(
         _ -> unsupported()
     }
     machine available() {
-        transition self.backing_available(slot, 0, 16, 0) {
+        let prev_copy_read: i32 = self.reading_copy_value;
+        self.reading_copy_value = 1;
+        let ok: i32 = self.backing_available(slot, 0, 16, 0);
+        self.reading_copy_value = prev_copy_read;
+        transition ok {
             1 -> retain()
             _ -> 0
         }

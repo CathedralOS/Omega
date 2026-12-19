@@ -434,6 +434,8 @@ data OmegaScalarCompiler {
     loan_offsets: [i32; 16384];
     loan_sizes: [i32; 16384];
     loan_count: i32;
+    staging_call_arguments: i32;
+    reading_copy_value: i32;
     // Whole owned inputs consumed by moves in the current state.
     moved_roots: [i32; 32768];
     moved_count: i32;
@@ -2227,6 +2229,21 @@ machine OmegaScalarCompiler::argument_carrier(@mutable self, profile: OmegaArgum
 }
 
 machine OmegaScalarCompiler::check_argument_list(
+    @mutable self, source: @[u8], owner: i32, state_index: i32, before: i32,
+    first_argument: i32, count: i32, profile: OmegaArgumentProfile, returning: i32
+) -> i32 {
+    let prev_staging: i32 = self.staging_call_arguments;
+    let prev_copy_read: i32 = self.reading_copy_value;
+    self.staging_call_arguments = 1;
+    self.reading_copy_value = 0;
+    let ok: i32 = self.check_argument_list_inner(
+        source, owner, state_index, before, first_argument, count, profile, returning);
+    self.staging_call_arguments = prev_staging;
+    self.reading_copy_value = prev_copy_read;
+    return ok;
+}
+
+machine OmegaScalarCompiler::check_argument_list_inner(
     @mutable self, source: @[u8], owner: i32, state_index: i32, before: i32,
     first_argument: i32, count: i32, profile: OmegaArgumentProfile, returning: i32
 ) -> i32 {
@@ -5710,6 +5727,8 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     self.state_invocation_count = 0;
     self.reach_member_count = 0;
     self.loan_count = 0;
+    self.staging_call_arguments = 0;
+    self.reading_copy_value = 0;
     self.moved_count = 0;
     self.layout_depth = 0;
     self.tape.initialize();
@@ -9788,7 +9807,16 @@ machine OmegaScalarCompiler::place_available(
 }
 
 machine OmegaScalarCompiler::backing_available(@mutable self, root_slot: i32, offset: i32, extent: i32, access: i32) -> i32 {
-    transition self.root_live(root_slot) { 1 -> next(0, extent) _ -> 0 }
+    transition self.root_live(root_slot) { 1 -> metadata_check(extent) _ -> 0 }
+    // Reading `.length` of a live slice observes immutable descriptor metadata,
+    // never its backing elements.
+    machine metadata_check(size: i32) {
+        transition (access == 0) && (offset == 8) && (size == 8) &&
+            (omega_slice_element(self.view_cell_type(root_slot)) > 0) {
+            true -> 1
+            _ -> next(0, size)
+        }
+    }
     machine next(index: i32, size: i32) {
         transition index < self.loan_count {
             true -> root(index, size)
@@ -9797,7 +9825,8 @@ machine OmegaScalarCompiler::backing_available(@mutable self, root_slot: i32, of
     }
     machine root(index: i32, size: i32) {
         transition (self.loan_roots[index] == root_slot) &&
-            ((access == 1) || (self.loan_access[index] == 1)) {
+            ((access == 1) || (self.loan_access[index] == 1)) &&
+            ((access != 0) || (self.reading_copy_value == 0) || (self.loan_context[index] != 2)) {
             true -> overlap(index, size)
             _ -> next(index + 1, size)
         }
@@ -9828,6 +9857,16 @@ machine OmegaScalarCompiler::backing_available(@mutable self, root_slot: i32, of
 }
 
 machine OmegaScalarCompiler::check_place_value(
+    @mutable self, source: @[u8], state_index: i32, before: i32, expression: i32, expected: i32
+) -> i32 {
+    let prev_copy_read: i32 = self.reading_copy_value;
+    self.reading_copy_value = 1;
+    let ok: i32 = self.check_place_value_inner(source, state_index, before, expression, expected);
+    self.reading_copy_value = prev_copy_read;
+    return ok;
+}
+
+machine OmegaScalarCompiler::check_place_value_inner(
     @mutable self, source: @[u8], state_index: i32, before: i32, expression: i32, expected: i32
 ) -> i32 {
     transition self.check_place(source, state_index, before, expression, 0) {
@@ -11431,7 +11470,7 @@ machine OmegaScalarCompiler::check_forward_reference(
     }
     machine retain(slot: i32) {
         self.loan_access[self.loan_count] = expected / 100000 - 4;
-        self.loan_context[self.loan_count] = 0;
+        self.loan_context[self.loan_count] = self.staging_call_arguments * 2;
         self.loan_roots[self.loan_count] = slot;
         self.loan_offsets[self.loan_count] = 0;
         self.loan_sizes[self.loan_count] = self.place_extent[expression];
