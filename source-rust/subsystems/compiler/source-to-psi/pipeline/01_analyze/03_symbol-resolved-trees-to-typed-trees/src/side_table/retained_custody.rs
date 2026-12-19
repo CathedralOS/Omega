@@ -139,7 +139,29 @@ impl SideTableTyper<'_> {
                                     .identifier_path_members(membership.domain),
                                 Some(*handle),
                             ),
-                            _ => continue,
+                            ExpressionNode::Match(_)
+                            | ExpressionNode::Block(_)
+                            | ExpressionNode::SavedSubject(_)
+                            | ExpressionNode::ArrayLiteral(_)
+                            | ExpressionNode::Atomic(_)
+                            | ExpressionNode::Binary(_)
+                            | ExpressionNode::Boolean(_)
+                            | ExpressionNode::Cast(_)
+                            | ExpressionNode::Call(_)
+                            | ExpressionNode::Float(_)
+                            | ExpressionNode::UndeterminedNaN(_)
+                            | ExpressionNode::Indexed(_)
+                            | ExpressionNode::Integer(_)
+                            | ExpressionNode::Member(_)
+                            | ExpressionNode::Borrow(_)
+                            | ExpressionNode::Name { .. }
+                            | ExpressionNode::Range(_)
+                            | ExpressionNode::RequirementBinding(_)
+                            | ExpressionNode::StructLiteral(_)
+                            | ExpressionNode::String(_)
+                            | ExpressionNode::Unary(_)
+                            | ExpressionNode::TypeExpression(_)
+                            | ExpressionNode::ZeroValue(_) => continue,
                         }
                     }
                 };
@@ -248,7 +270,17 @@ impl SideTableTyper<'_> {
             }
             match self.ast.type_references.type_reference(reference) {
                 TypeReferenceNode::Constrained { base_type, .. } => reference = *base_type,
-                node => return Some(node),
+                node @ TypeReferenceNode::Reference { .. }
+                | node @ TypeReferenceNode::FixedArray { .. }
+                | node @ TypeReferenceNode::Slice { .. }
+                | node @ TypeReferenceNode::Generic { .. }
+                | node @ TypeReferenceNode::StaticSelection(_)
+                | node @ TypeReferenceNode::ConstructorCarrier(_)
+                | node @ TypeReferenceNode::Callable { .. }
+                | node @ TypeReferenceNode::ConstExpression(_)
+                | node @ TypeReferenceNode::Named(_)
+                | node @ TypeReferenceNode::SomeOpening(_)
+                | node @ TypeReferenceNode::Unit => return Some(node),
             }
         }
     }
@@ -421,7 +453,16 @@ impl SideTableTyper<'_> {
                     carrier = *base_type;
                 }
                 TypeReferenceNode::Reference { referee, .. } => carrier = *referee,
-                _ => break,
+                TypeReferenceNode::FixedArray { .. }
+                | TypeReferenceNode::Slice { .. }
+                | TypeReferenceNode::Generic { .. }
+                | TypeReferenceNode::StaticSelection(_)
+                | TypeReferenceNode::ConstructorCarrier(_)
+                | TypeReferenceNode::Callable { .. }
+                | TypeReferenceNode::ConstExpression(_)
+                | TypeReferenceNode::Named(_)
+                | TypeReferenceNode::SomeOpening(_)
+                | TypeReferenceNode::Unit => break,
             }
         }
         let Some(symbol) = self.resolved.type_symbol(self.dense_index, carrier) else {
@@ -630,7 +671,30 @@ impl SideTableTyper<'_> {
                 {
                     handle = cast.value;
                 }
-                _ => break,
+                ExpressionNode::Match(_)
+                | ExpressionNode::Block(_)
+                | ExpressionNode::SavedSubject(_)
+                | ExpressionNode::ArrayLiteral(_)
+                | ExpressionNode::Atomic(_)
+                | ExpressionNode::Binary(_)
+                | ExpressionNode::Boolean(_)
+                | ExpressionNode::Cast(_)
+                | ExpressionNode::Call(_)
+                | ExpressionNode::Float(_)
+                | ExpressionNode::UndeterminedNaN(_)
+                | ExpressionNode::Indexed(_)
+                | ExpressionNode::Integer(_)
+                | ExpressionNode::Membership(_)
+                | ExpressionNode::Member(_)
+                | ExpressionNode::Borrow(_)
+                | ExpressionNode::Name { .. }
+                | ExpressionNode::Range(_)
+                | ExpressionNode::RequirementBinding(_)
+                | ExpressionNode::StructLiteral(_)
+                | ExpressionNode::String(_)
+                | ExpressionNode::Unary(_)
+                | ExpressionNode::TypeExpression(_)
+                | ExpressionNode::ZeroValue(_) => break,
             }
         }
         handle
@@ -641,7 +705,29 @@ impl SideTableTyper<'_> {
         // slice, in contrast, can forward externally owned backing storage.
         let (target, indexed) = match self.ast.expressions.expression(target) {
             ExpressionNode::Indexed(indexed) => (indexed.collection, true),
-            _ => (target, false),
+            ExpressionNode::Match(_)
+            | ExpressionNode::Block(_)
+            | ExpressionNode::SavedSubject(_)
+            | ExpressionNode::ArrayLiteral(_)
+            | ExpressionNode::Atomic(_)
+            | ExpressionNode::Binary(_)
+            | ExpressionNode::Boolean(_)
+            | ExpressionNode::Cast(_)
+            | ExpressionNode::Call(_)
+            | ExpressionNode::Float(_)
+            | ExpressionNode::UndeterminedNaN(_)
+            | ExpressionNode::Integer(_)
+            | ExpressionNode::Membership(_)
+            | ExpressionNode::Member(_)
+            | ExpressionNode::Borrow(_)
+            | ExpressionNode::Name { .. }
+            | ExpressionNode::Range(_)
+            | ExpressionNode::RequirementBinding(_)
+            | ExpressionNode::StructLiteral(_)
+            | ExpressionNode::String(_)
+            | ExpressionNode::Unary(_)
+            | ExpressionNode::TypeExpression(_)
+            | ExpressionNode::ZeroValue(_) => (target, false),
         };
         let ExpressionNode::Name { members, .. } = self.ast.expressions.expression(target) else {
             return None;

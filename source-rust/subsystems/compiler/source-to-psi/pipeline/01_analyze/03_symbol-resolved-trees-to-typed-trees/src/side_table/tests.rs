@@ -883,7 +883,17 @@ fn type_fixture(source: &str, layout_fixture: bool) -> TypedSyntaxProgram {
                 {
                     IntrinsicDeclaration::Reflection
                 }
-                _ => continue,
+                Item::Capability(_)
+                | Item::Conformance(_)
+                | Item::Const(_)
+                | Item::Domain(_)
+                | Item::Measure(_)
+                | Item::Package(_)
+                | Item::Proposition(_)
+                | Item::Use(_)
+                | Item::Machine(_)
+                | Item::Trait(_)
+                | Item::TypeAlias(_) => continue,
             };
             let symbol = resolved
                 .side_table

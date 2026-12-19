@@ -204,7 +204,24 @@ impl<'input> SideTableTyper<'input> {
                     .typed
                     .type_pool
                     .arguments_slice(row.data_second, row.data_third),
-                _ => return None,
+                TypeKind::Unit
+                | TypeKind::Bool
+                | TypeKind::Never
+                | TypeKind::Str
+                | TypeKind::Int
+                | TypeKind::Float
+                | TypeKind::UntypedInt
+                | TypeKind::UntypedFloat
+                | TypeKind::GenericParam
+                | TypeKind::Reference
+                | TypeKind::Slice
+                | TypeKind::Array
+                | TypeKind::Tuple
+                | TypeKind::Machine
+                | TypeKind::MathematicalSort
+                | TypeKind::MathematicalInteger
+                | TypeKind::PolicyInteger
+                | TypeKind::ConstInteger => return None,
             };
             if arguments.len() != parent.type_param_count as usize {
                 return None;
@@ -481,7 +498,24 @@ impl<'input> SideTableTyper<'input> {
                     .typed
                     .type_pool
                     .arguments_slice(row.data_second, row.data_third),
-                _ => continue,
+                TypeKind::Unit
+                | TypeKind::Bool
+                | TypeKind::Never
+                | TypeKind::Str
+                | TypeKind::Int
+                | TypeKind::Float
+                | TypeKind::UntypedInt
+                | TypeKind::UntypedFloat
+                | TypeKind::GenericParam
+                | TypeKind::Reference
+                | TypeKind::Slice
+                | TypeKind::Array
+                | TypeKind::Tuple
+                | TypeKind::Machine
+                | TypeKind::MathematicalSort
+                | TypeKind::MathematicalInteger
+                | TypeKind::PolicyInteger
+                | TypeKind::ConstInteger => continue,
             };
             if arguments.len() != schema.type_param_count as usize {
                 continue;

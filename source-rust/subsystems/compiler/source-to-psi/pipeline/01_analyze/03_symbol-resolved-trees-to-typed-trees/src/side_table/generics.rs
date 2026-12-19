@@ -232,7 +232,9 @@ fn substitute_type_bounded(
                         None
                     })
                     .unwrap_or(extent),
-                other => other,
+                other @ FixedArrayExtent::Missing
+                | other @ FixedArrayExtent::Literal(_)
+                | other @ FixedArrayExtent::Expression { .. } => other,
             };
             if substituted_element == element && substituted_extent == extent {
                 type_id
@@ -309,7 +311,18 @@ fn substitute_type_bounded(
                 type_id
             }
         }
-        _ => type_id,
+        TypeKind::Unit
+        | TypeKind::Bool
+        | TypeKind::Never
+        | TypeKind::Str
+        | TypeKind::Int
+        | TypeKind::Float
+        | TypeKind::UntypedInt
+        | TypeKind::UntypedFloat
+        | TypeKind::MathematicalSort
+        | TypeKind::MathematicalInteger
+        | TypeKind::PolicyInteger
+        | TypeKind::ConstInteger => type_id,
     }
 }
 
@@ -420,6 +433,30 @@ fn infer_generic_bindings_bounded(
                 );
             }
         }
+        TypeKind::Tuple
+            if actual_row.kind == TypeKind::Tuple
+                && formal_row.data_second == actual_row.data_second =>
+        {
+            let f_elems = pool
+                .arguments_slice(formal_row.data_first, formal_row.data_second)
+                .to_vec();
+            let a_elems = pool
+                .arguments_slice(actual_row.data_first, actual_row.data_second)
+                .to_vec();
+            for (f_raw, a_raw) in f_elems.into_iter().zip(a_elems) {
+                if let (Some(f_ty), Some(a_ty)) = (TypeId::new(f_raw), TypeId::new(a_raw)) {
+                    infer_generic_bindings_bounded(
+                        pool,
+                        generic_params,
+                        owner_symbol,
+                        f_ty,
+                        a_ty,
+                        bindings,
+                        depth + 1,
+                    );
+                }
+            }
+        }
         TypeKind::Machine
             if actual_row.kind == TypeKind::Machine
                 && formal_row.data_second == actual_row.data_second =>
@@ -483,6 +520,24 @@ fn infer_generic_bindings_bounded(
                 }
             }
         }
-        _ => {}
+        TypeKind::Unit
+        | TypeKind::Bool
+        | TypeKind::Never
+        | TypeKind::Str
+        | TypeKind::Int
+        | TypeKind::Float
+        | TypeKind::UntypedInt
+        | TypeKind::UntypedFloat
+        | TypeKind::Data
+        | TypeKind::Reference
+        | TypeKind::Slice
+        | TypeKind::Array
+        | TypeKind::Tuple
+        | TypeKind::GenericInstance
+        | TypeKind::Machine
+        | TypeKind::MathematicalSort
+        | TypeKind::MathematicalInteger
+        | TypeKind::PolicyInteger
+        | TypeKind::ConstInteger => {}
     }
 }

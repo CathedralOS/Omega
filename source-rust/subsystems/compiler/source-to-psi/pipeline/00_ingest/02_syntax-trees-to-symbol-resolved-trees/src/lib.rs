@@ -1,5 +1,5 @@
 #![forbid(unsafe_code)]
-#![cfg_attr(not(test), deny(clippy::wildcard_enum_match_arm))]
+#![deny(clippy::wildcard_enum_match_arm)]
 
 // Stage 02 resolves a parsed `SyntaxTrees` forest and its custody inputs
 // (`ResolutionRequest`) into a zero-copy `ResolvedSyntaxProgram`. We move the

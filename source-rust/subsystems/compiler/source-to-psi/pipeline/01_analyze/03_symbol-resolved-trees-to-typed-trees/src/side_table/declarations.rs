@@ -89,7 +89,11 @@ impl<'input> SideTableTyper<'input> {
                             self.eval_const_u64(constant.value(), 0);
                     }
                 }
-                _ => {}
+                Item::Const(_)
+                | Item::Measure(_)
+                | Item::Package(_)
+                | Item::Proposition(_)
+                | Item::Use(_) => {}
             }
         }
     }
@@ -136,7 +140,17 @@ impl<'input> SideTableTyper<'input> {
                         self.bind_symbol_type(conf_symbol, descriptor_ty);
                     }
                 }
-                _ => {}
+                Item::Capability(_)
+                | Item::Conformance(_)
+                | Item::Const(_)
+                | Item::Data(_)
+                | Item::Domain(_)
+                | Item::Measure(_)
+                | Item::Package(_)
+                | Item::Proposition(_)
+                | Item::Use(_)
+                | Item::Machine(_)
+                | Item::Trait(_) => {}
             }
         }
 
@@ -197,7 +211,7 @@ impl<'input> SideTableTyper<'input> {
                     self.type_proposition_declaration(proposition, symbol)
                 }
                 Item::Measure(measure) => self.type_measure_declaration(measure, symbol, item_slot),
-                _ => {}
+                Item::Conformance(_) | Item::Package(_) | Item::Use(_) | Item::Machine(_) => {}
             }
         }
         // An applied callback names a trait member even when the trait follows the machine.
@@ -460,7 +474,22 @@ impl<'input> SideTableTyper<'input> {
                     type_id
                 }
             }
-            _ => type_id,
+            TypeKind::Unit
+            | TypeKind::Bool
+            | TypeKind::Never
+            | TypeKind::Str
+            | TypeKind::Int
+            | TypeKind::Float
+            | TypeKind::UntypedInt
+            | TypeKind::UntypedFloat
+            | TypeKind::Data
+            | TypeKind::GenericParam
+            | TypeKind::Array
+            | TypeKind::Machine
+            | TypeKind::MathematicalSort
+            | TypeKind::MathematicalInteger
+            | TypeKind::PolicyInteger
+            | TypeKind::ConstInteger => type_id,
         }
     }
 
@@ -493,7 +522,8 @@ impl<'input> SideTableTyper<'input> {
                         MathematicalTypeNode::Ordinary(type_ref) => self
                             .lower_type_reference(*type_ref, span)
                             .unwrap_or(TypeId::UNIT),
-                        _ => TypeId::UNIT,
+                        MathematicalTypeNode::Arrow { .. }
+                        | MathematicalTypeNode::Application { .. } => TypeId::UNIT,
                     };
                     params.push(param_ty);
                     current = *codomain;
@@ -1072,7 +1102,16 @@ impl<'input> SideTableTyper<'input> {
                     let supplied_name = match self.ast.type_references.type_reference(reference) {
                         TypeReferenceNode::Named(ident) => ident.as_str(self.ast),
                         TypeReferenceNode::Generic { base_name, .. } => base_name.as_str(self.ast),
-                        _ => "",
+                        TypeReferenceNode::Reference { .. }
+                        | TypeReferenceNode::Constrained { .. }
+                        | TypeReferenceNode::FixedArray { .. }
+                        | TypeReferenceNode::Slice { .. }
+                        | TypeReferenceNode::StaticSelection(_)
+                        | TypeReferenceNode::ConstructorCarrier(_)
+                        | TypeReferenceNode::Callable { .. }
+                        | TypeReferenceNode::ConstExpression(_)
+                        | TypeReferenceNode::SomeOpening(_)
+                        | TypeReferenceNode::Unit => "",
                     };
                     let supplied_leaf = supplied_name.rsplit("::").next().unwrap_or(supplied_name);
                     let implemented_name = self
@@ -1619,7 +1658,16 @@ impl<'input> SideTableTyper<'input> {
                             ));
                         }
                     }
-                    _ => {}
+                    TypeReferenceNode::Reference { .. }
+                    | TypeReferenceNode::Constrained { .. }
+                    | TypeReferenceNode::FixedArray { .. }
+                    | TypeReferenceNode::Slice { .. }
+                    | TypeReferenceNode::Generic { .. }
+                    | TypeReferenceNode::ConstructorCarrier(_)
+                    | TypeReferenceNode::Callable { .. }
+                    | TypeReferenceNode::ConstExpression(_)
+                    | TypeReferenceNode::SomeOpening(_)
+                    | TypeReferenceNode::Unit => {}
                 }
             }
         }

@@ -125,7 +125,30 @@ impl SideTableTyper<'_> {
                                 {
                                     "type != type"
                                 }
-                                _ => "compound type condition",
+                                ExpressionNode::Match(_)
+                                | ExpressionNode::Block(_)
+                                | ExpressionNode::SavedSubject(_)
+                                | ExpressionNode::ArrayLiteral(_)
+                                | ExpressionNode::Atomic(_)
+                                | ExpressionNode::Binary(_)
+                                | ExpressionNode::Boolean(_)
+                                | ExpressionNode::Cast(_)
+                                | ExpressionNode::Call(_)
+                                | ExpressionNode::Float(_)
+                                | ExpressionNode::UndeterminedNaN(_)
+                                | ExpressionNode::Indexed(_)
+                                | ExpressionNode::Integer(_)
+                                | ExpressionNode::Membership(_)
+                                | ExpressionNode::Member(_)
+                                | ExpressionNode::Borrow(_)
+                                | ExpressionNode::Name { .. }
+                                | ExpressionNode::Range(_)
+                                | ExpressionNode::RequirementBinding(_)
+                                | ExpressionNode::StructLiteral(_)
+                                | ExpressionNode::String(_)
+                                | ExpressionNode::Unary(_)
+                                | ExpressionNode::TypeExpression(_)
+                                | ExpressionNode::ZeroValue(_) => "compound type condition",
                             };
                             self.record_diagnostic(
                                 TypeRefusalKind::VisitorTypeRequirement,
@@ -180,7 +203,18 @@ impl SideTableTyper<'_> {
                 .iter()
                 .find_map(|&handle| match syntax.items.item(handle) {
                     Item::Data(data) if data.name.as_str(syntax) == subject_name => Some(data),
-                    _ => None,
+                    Item::Capability(_)
+                    | Item::Conformance(_)
+                    | Item::Const(_)
+                    | Item::Data(_)
+                    | Item::Domain(_)
+                    | Item::Measure(_)
+                    | Item::Package(_)
+                    | Item::Proposition(_)
+                    | Item::Use(_)
+                    | Item::Machine(_)
+                    | Item::Trait(_)
+                    | Item::TypeAlias(_) => None,
                 })?;
         if !definition.requires_facts.is_empty() || !definition.type_parameters.is_empty() {
             return None;
@@ -200,7 +234,7 @@ impl SideTableTyper<'_> {
                 DataMember::Variant(variant) if active && variant.requires_facts.is_empty() => {
                     syntax.items.data_payload_fields(variant.payload)
                 }
-                _ => continue,
+                DataMember::Field(_) | DataMember::Variant(_) | DataMember::Retired(_) => continue,
             };
             if fields.iter().all(|field| scalar(field).is_some())
                 && let Some(actual) = fields
@@ -239,12 +273,47 @@ impl SideTableTyper<'_> {
                     };
                     Some(equal == (binary.operator == BinaryOperator::Equal))
                 }
-                _ => None,
+                BinaryOperator::Add
+                | BinaryOperator::BitwiseAnd
+                | BinaryOperator::BitwiseOr
+                | BinaryOperator::BitwiseXor
+                | BinaryOperator::Divide
+                | BinaryOperator::Greater
+                | BinaryOperator::GreaterOrEqual
+                | BinaryOperator::Less
+                | BinaryOperator::LessOrEqual
+                | BinaryOperator::Modulo
+                | BinaryOperator::Multiply
+                | BinaryOperator::ShiftLeft
+                | BinaryOperator::ShiftRight
+                | BinaryOperator::Subtract => None,
             },
             ExpressionNode::Unary(unary) if unary.operator == UnaryOperator::LogicalNot => {
                 evaluate(unary.operand).map(|holds| !holds)
             }
-            _ => None,
+            ExpressionNode::Match(_)
+            | ExpressionNode::Block(_)
+            | ExpressionNode::SavedSubject(_)
+            | ExpressionNode::ArrayLiteral(_)
+            | ExpressionNode::Atomic(_)
+            | ExpressionNode::Boolean(_)
+            | ExpressionNode::Cast(_)
+            | ExpressionNode::Call(_)
+            | ExpressionNode::Float(_)
+            | ExpressionNode::UndeterminedNaN(_)
+            | ExpressionNode::Indexed(_)
+            | ExpressionNode::Integer(_)
+            | ExpressionNode::Membership(_)
+            | ExpressionNode::Member(_)
+            | ExpressionNode::Borrow(_)
+            | ExpressionNode::Name { .. }
+            | ExpressionNode::Range(_)
+            | ExpressionNode::RequirementBinding(_)
+            | ExpressionNode::StructLiteral(_)
+            | ExpressionNode::String(_)
+            | ExpressionNode::Unary(_)
+            | ExpressionNode::TypeExpression(_)
+            | ExpressionNode::ZeroValue(_) => None,
         }
     }
 }
@@ -340,7 +409,18 @@ impl TypedSyntaxProgram {
                     {
                         Some(machine.name.as_str(&self.ast))
                     }
-                    _ => None,
+                    Item::Capability(_)
+                    | Item::Conformance(_)
+                    | Item::Const(_)
+                    | Item::Data(_)
+                    | Item::Domain(_)
+                    | Item::Measure(_)
+                    | Item::Package(_)
+                    | Item::Proposition(_)
+                    | Item::Use(_)
+                    | Item::Machine(_)
+                    | Item::Trait(_)
+                    | Item::TypeAlias(_) => None,
                 })
                 .unwrap_or("visitor")
         };
@@ -350,7 +430,7 @@ impl TypedSyntaxProgram {
                 "`{}` does not satisfy the callback binder of reflect::inspect_record_fields: it declares a precondition on its inputs that the binder does not publish",
                 name()
             ),
-            _ => self.refusal_messages[index].clone(),
+            TypeRefusalKind::TypeMismatch | TypeRefusalKind::ArityMismatch | TypeRefusalKind::UnknownField | TypeRefusalKind::NotCallable | TypeRefusalKind::NotIndexable | TypeRefusalKind::InvalidOperator | TypeRefusalKind::NonBoolCondition | TypeRefusalKind::AliasCycle | TypeRefusalKind::UnresolvedSymbol | TypeRefusalKind::Capacity | TypeRefusalKind::InvalidHandle | TypeRefusalKind::MissingAnnotation | TypeRefusalKind::InvalidCast | TypeRefusalKind::AuthoredAssembly | TypeRefusalKind::DomainCarrier | TypeRefusalKind::DomainAmbiguous | TypeRefusalKind::UndeclaredType | TypeRefusalKind::InvalidAtomicOrdering | TypeRefusalKind::NonExhaustive | TypeRefusalKind::PatternMismatch | TypeRefusalKind::ContractMismatch | TypeRefusalKind::BorrowTarget | TypeRefusalKind::PackageField | TypeRefusalKind::PackageOpening | TypeRefusalKind::PackageEscape | TypeRefusalKind::DomainConstraint | TypeRefusalKind::UnsupportedMathematics | TypeRefusalKind::InvalidArrayExtent | TypeRefusalKind::InvalidLifetimeArgument | TypeRefusalKind::VisitorTypeRequirement => self.refusal_messages[index].clone(),
         }
     }
 }
@@ -385,12 +465,47 @@ fn type_requirement(syntax: &SyntaxTrees, expression: ExpressionHandle, paramete
                 (identifier(binary.left) == Some(parameter) && is_type_name(binary.right))
                     || (identifier(binary.right) == Some(parameter) && is_type_name(binary.left))
             }
-            _ => false,
+            BinaryOperator::Add
+            | BinaryOperator::BitwiseAnd
+            | BinaryOperator::BitwiseOr
+            | BinaryOperator::BitwiseXor
+            | BinaryOperator::Divide
+            | BinaryOperator::Greater
+            | BinaryOperator::GreaterOrEqual
+            | BinaryOperator::Less
+            | BinaryOperator::LessOrEqual
+            | BinaryOperator::Modulo
+            | BinaryOperator::Multiply
+            | BinaryOperator::ShiftLeft
+            | BinaryOperator::ShiftRight
+            | BinaryOperator::Subtract => false,
         },
         ExpressionNode::Unary(unary) if unary.operator == UnaryOperator::LogicalNot => {
             type_requirement(syntax, unary.operand, parameter)
         }
-        _ => false,
+        ExpressionNode::Match(_)
+        | ExpressionNode::Block(_)
+        | ExpressionNode::SavedSubject(_)
+        | ExpressionNode::ArrayLiteral(_)
+        | ExpressionNode::Atomic(_)
+        | ExpressionNode::Boolean(_)
+        | ExpressionNode::Cast(_)
+        | ExpressionNode::Call(_)
+        | ExpressionNode::Float(_)
+        | ExpressionNode::UndeterminedNaN(_)
+        | ExpressionNode::Indexed(_)
+        | ExpressionNode::Integer(_)
+        | ExpressionNode::Membership(_)
+        | ExpressionNode::Member(_)
+        | ExpressionNode::Borrow(_)
+        | ExpressionNode::Name { .. }
+        | ExpressionNode::Range(_)
+        | ExpressionNode::RequirementBinding(_)
+        | ExpressionNode::StructLiteral(_)
+        | ExpressionNode::String(_)
+        | ExpressionNode::Unary(_)
+        | ExpressionNode::TypeExpression(_)
+        | ExpressionNode::ZeroValue(_) => false,
     }
 }
 

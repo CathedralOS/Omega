@@ -60,7 +60,15 @@ impl Destination {
             Self::Local(_) => "the local it initializes",
             Self::Argument => "the parameter it is passed for",
             Self::ArrayElement => "the array element it initializes",
-            _ => self.description(),
+            Self::Value
+            | Self::Field { .. }
+            | Self::Assignment
+            | Self::Result
+            | Self::Pattern
+            | Self::RecordPattern
+            | Self::Arm(_)
+            | Self::DomainMembership
+            | Self::RemovedDomain(_) => self.description(),
         }
     }
 
@@ -122,7 +130,9 @@ impl SideTableTyper<'_> {
             TypeKind::Slice => format!("[{}]", inner()?),
             TypeKind::Array => match pool.array_extent(carrier) {
                 FixedArrayExtent::Literal(length) => format!("[{}; {length}]", inner()?),
-                _ => return None,
+                FixedArrayExtent::Missing
+                | FixedArrayExtent::ConstParameter { .. }
+                | FixedArrayExtent::Expression { .. } => return None,
             },
             TypeKind::Data | TypeKind::GenericInstance => {
                 let name = self.data_names.get(row.data_first).copied().or_else(|| {
@@ -184,7 +194,12 @@ impl SideTableTyper<'_> {
                 })?
                 .param_name
                 .clone(),
-            _ => return None,
+            TypeKind::Never
+            | TypeKind::Tuple
+            | TypeKind::Machine
+            | TypeKind::MathematicalSort
+            | TypeKind::MathematicalInteger
+            | TypeKind::PolicyInteger => return None,
         })
     }
 
@@ -283,7 +298,16 @@ impl SideTableTyper<'_> {
                         let prefix = match destination {
                             Destination::Pattern => "the case pattern requires",
                             Destination::RecordPattern => "the record pattern requires",
-                            _ => "requires",
+                            Destination::Value
+                            | Destination::Local(_)
+                            | Destination::ArrayElement
+                            | Destination::Field { .. }
+                            | Destination::Assignment
+                            | Destination::Result
+                            | Destination::Argument
+                            | Destination::Arm(_)
+                            | Destination::DomainMembership
+                            | Destination::RemovedDomain(_) => "requires",
                         };
                         let _ = write!(
                             message,
@@ -381,17 +405,15 @@ impl SideTableTyper<'_> {
             if let Some(row) = pool.row(found)
                 && row.kind == TypeKind::GenericInstance
                 && let Some(outcome) =
-                    self.resolved
-                        .intrinsics
-                        .iter()
-                        .find_map(|&(symbol, kind)| match kind {
-                            super::IntrinsicDeclaration::AtomicOutcome(outcome)
-                                if symbol.raw() == row.data_first =>
-                            {
-                                Some(outcome)
-                            }
-                            _ => None,
-                        })
+                    self.resolved.intrinsics.iter().find_map(|&(symbol, kind)| {
+                        if let super::IntrinsicDeclaration::AtomicOutcome(outcome) = kind
+                            && symbol.raw() == row.data_first
+                        {
+                            Some(outcome)
+                        } else {
+                            None
+                        }
+                    })
                 && let Some(required) = self.type_description(expected, 0, None)
             {
                 return format!(
@@ -487,7 +509,18 @@ impl SideTableTyper<'_> {
                     0,
                     match destination {
                         Destination::Local(reference) if reference.is_valid() => Some(reference),
-                        _ => None,
+                        Destination::Value
+                        | Destination::Local(_)
+                        | Destination::ArrayElement
+                        | Destination::Field { .. }
+                        | Destination::Assignment
+                        | Destination::Result
+                        | Destination::Argument
+                        | Destination::Pattern
+                        | Destination::RecordPattern
+                        | Destination::Arm(_)
+                        | Destination::DomainMembership
+                        | Destination::RemovedDomain(_) => None,
                     },
                 ),
                 self.type_description(found, 0, None),
@@ -596,7 +629,15 @@ impl SideTableTyper<'_> {
                         Destination::Local(_) => "the local it initializes",
                         Destination::Argument => "the parameter it is passed for",
                         Destination::ArrayElement => "the array element it initializes",
-                        _ => place,
+                        Destination::Value
+                        | Destination::Field { .. }
+                        | Destination::Assignment
+                        | Destination::Result
+                        | Destination::Pattern
+                        | Destination::RecordPattern
+                        | Destination::Arm(_)
+                        | Destination::DomainMembership
+                        | Destination::RemovedDomain(_) => place,
                     };
                     return format!(
                         "{receiving} requires the array carrier `{required}` but the supplied array has carrier `{actual}` (TypeMismatch)"
@@ -610,7 +651,15 @@ impl SideTableTyper<'_> {
                         Destination::Local(_) => "the local it initializes",
                         Destination::Argument => "the parameter it is passed for",
                         Destination::ArrayElement => "the array element it initializes",
-                        _ => place,
+                        Destination::Value
+                        | Destination::Field { .. }
+                        | Destination::Assignment
+                        | Destination::Result
+                        | Destination::Pattern
+                        | Destination::RecordPattern
+                        | Destination::Arm(_)
+                        | Destination::DomainMembership
+                        | Destination::RemovedDomain(_) => place,
                     };
                     if expected_row.data_first != found_row.data_first {
                         return format!(
@@ -646,7 +695,14 @@ impl SideTableTyper<'_> {
                         | super::TypeReferenceNode::ConstructorCarrier(path) => {
                             path.path.last().map(|part| part.as_str(self.ast))
                         }
-                        _ => None,
+                        super::TypeReferenceNode::Reference { .. }
+                        | super::TypeReferenceNode::Constrained { .. }
+                        | super::TypeReferenceNode::FixedArray { .. }
+                        | super::TypeReferenceNode::Slice { .. }
+                        | super::TypeReferenceNode::Callable { .. }
+                        | super::TypeReferenceNode::ConstExpression(_)
+                        | super::TypeReferenceNode::SomeOpening(_)
+                        | super::TypeReferenceNode::Unit => None,
                     }
                 } else {
                     None
@@ -676,7 +732,15 @@ impl SideTableTyper<'_> {
             Destination::Local(_) => "the local it initializes",
             Destination::Argument => "the parameter it is passed for",
             Destination::ArrayElement => "the array element it initializes",
-            _ => destination.description(),
+            Destination::Value
+            | Destination::Field { .. }
+            | Destination::Assignment
+            | Destination::Result
+            | Destination::Pattern
+            | Destination::RecordPattern
+            | Destination::Arm(_)
+            | Destination::DomainMembership
+            | Destination::RemovedDomain(_) => destination.description(),
         };
         let reason = match (
             supplied.and_then(|sym| self.domain_display_name(sym)),
