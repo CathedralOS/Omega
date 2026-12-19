@@ -30846,6 +30846,236 @@ public machine main() -> u8 {
     )
 
 
+def facade_wire_pfield_eq_cond_pair_and_preserved_mut_place_cases():
+    cursor_header = b"""data CursorState [copy] {
+    ok: bool;
+    cursor: u64;
+    section_end: u64;
+}
+
+machine take_octet(bytes: @[u8], st: CursorState) -> CursorState
+    requires st.section_end <= bytes.length && st.cursor <= st.section_end
+    ensures result.section_end == st.section_end && result.cursor <= result.section_end
+{
+    match st.ok && st.cursor < st.section_end {
+        false -> st,
+        true -> CursorState { ok: true, cursor: st.cursor + 1u64, section_end: st.section_end }
+    }
+}
+
+machine check_tail(inner_st: CursorState, parent_end: u64) -> CursorState
+    requires inner_st.section_end <= parent_end && inner_st.cursor <= inner_st.section_end
+    ensures result.section_end == parent_end
+    ensures result.cursor <= result.section_end
+{
+    CursorState { ok: inner_st.ok, cursor: inner_st.section_end, section_end: parent_end }
+}
+"""
+    pos_pfield_eq_chain = cursor_header + b"""
+machine decode_chain(bytes: @[u8], st: CursorState, span: u64) -> CursorState
+    requires st.section_end <= bytes.length && st.cursor <= st.section_end
+    ensures result.section_end == st.section_end && result.cursor <= result.section_end
+{
+    let a: CursorState = take_octet(bytes, st);
+    let b: CursorState = take_octet(bytes, a);
+    let c: CursorState = match b.ok { true -> take_octet(bytes, b), _ -> b };
+    let parent_end: u64 = c.section_end;
+    let cur: u64 = c.cursor;
+    match cur <= parent_end && span <= parent_end - cur {
+        false -> c,
+        true -> {
+            let sub_end: u64 = cur + span;
+            let inner: CursorState = CursorState { ok: true, cursor: cur, section_end: sub_end };
+            let after: CursorState = take_octet(bytes, inner);
+            check_tail(after, parent_end)
+        }
+    }
+}
+
+public machine main() -> u8 {
+    let buf: [u8; 6] = [1u8, 2u8, 3u8, 4u8, 5u8, 6u8];
+    let st: CursorState = CursorState { ok: true, cursor: 0u64, section_end: 6u64 };
+    let out: CursorState = decode_chain(@buf[0..6], st, 2u64);
+    match out.ok && out.cursor == 5u64 && out.section_end == 6u64 { true -> 42u8, _ -> 1u8 }
+}
+"""
+    neg_pfield_eq_missing_ensures = b"""data CursorState [copy] {
+    ok: bool;
+    cursor: u64;
+    section_end: u64;
+}
+
+machine take_octet_weak(bytes: @[u8], st: CursorState) -> CursorState
+    requires st.section_end <= bytes.length && st.cursor <= st.section_end
+    ensures result.cursor <= result.section_end
+{
+    st
+}
+
+machine bad_chain(bytes: @[u8], st: CursorState) -> CursorState
+    requires st.section_end <= bytes.length && st.cursor <= st.section_end
+{
+    let a: CursorState = take_octet_weak(bytes, st);
+    take_octet_weak(bytes, a)
+}
+
+public machine main() -> u8 {
+    let buf: [u8; 2] = [0u8, 0u8];
+    let st: CursorState = CursorState { ok: true, cursor: 0u64, section_end: 2u64 };
+    let out: CursorState = bad_chain(@buf[0..2], st);
+    match out.ok { true -> 42u8, _ -> 1u8 }
+}
+"""
+    cond_header = b"""data Env [copy] {
+    complete: bool;
+    start: u64;
+    end: u64;
+}
+
+machine make_env(bytes: @[u8], ok: bool) -> Env
+    ensures !result.complete || (result.start <= result.end && result.end <= bytes.length)
+{
+    match ok && bytes.length >= 2u64 {
+        true -> Env { complete: true, start: 1u64, end: bytes.length },
+        false -> Env { complete: false, start: 5u64, end: 1u64 }
+    }
+}
+"""
+    pos_cond_pair = cond_header + b"""
+machine span_of(bytes: @[u8]) -> u64 {
+    let env: Env = make_env(bytes, true);
+    match env.complete {
+        false -> 0u64,
+        true -> env.end - env.start
+    }
+}
+
+public machine main() -> u8 {
+    let buf: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
+    match span_of(@buf[0..4]) == 3u64 { true -> 42u8, _ -> 1u8 }
+}
+"""
+    neg_cond_pair_unguarded = cond_header + b"""
+machine bad_span(bytes: @[u8]) -> u64 {
+    let env: Env = make_env(bytes, false);
+    env.end - env.start
+}
+
+public machine main() -> u8 {
+    let buf: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
+    match bad_span(@buf[0..4]) == 0u64 { true -> 42u8, _ -> 1u8 }
+}
+"""
+    wire_header = b"""data Writer {
+    offset: u64;
+}
+
+machine copy_loop(dst: @mutable [u8], dst_off: u64, src: @[u8], idx: u64)
+    requires dst_off <= dst.length
+    requires src.length <= dst.length - dst_off
+    requires idx <= src.length
+    terminates by src.length - idx
+{
+    transition idx < src.length {
+        true -> {
+            dst[dst_off + idx] = src[idx];
+            copy_loop(dst, dst_off, src, idx + 1u64)
+        },
+        _ -> done()
+    }
+    machine done() {}
+}
+"""
+    pos_wire_preserved = wire_header + b"""
+machine write_chunk(w: @mutable Writer, buf: @mutable [u8], bytes: @[u8]) -> u8 {
+    match w.offset <= buf.length && bytes.length <= buf.length - w.offset {
+        false -> 1u8,
+        true -> {
+            let off: u64 = w.offset;
+            copy_loop(buf, off, bytes, 0u64);
+            w.offset = off + bytes.length;
+            0u8
+        }
+    }
+}
+
+machine skip_two(w: @mutable Writer, buf: @[u8]) -> u8 {
+    match w.offset <= buf.length && 2u64 <= buf.length - w.offset {
+        false -> 1u8,
+        true -> {
+            let off: u64 = w.offset;
+            w.offset = off + 2u64;
+            0u8
+        }
+    }
+}
+
+public machine main() -> u8 {
+    mutable w: Writer = Writer { offset: 0u64 };
+    mutable buf: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    let src: [u8; 3] = [10u8, 20u8, 30u8];
+    let s1: u8 = write_chunk(@mutable w, @mutable buf[0..8], @src[0..3]);
+    let s2: u8 = skip_two(@mutable w, @buf[0..8]);
+    match s1 == 0u8 && s2 == 0u8 && w.offset == 5u64 && buf[2] == 30u8 { true -> 42u8, _ -> 1u8 }
+}
+"""
+    neg_wire_clobbered_after_guard = wire_header + b"""
+machine bad_write_clobber(w: @mutable Writer, buf: @mutable [u8], bytes: @[u8]) -> u8 {
+    match w.offset <= buf.length && bytes.length <= buf.length - w.offset {
+        false -> 1u8,
+        true -> {
+            w.offset = buf.length;
+            let off: u64 = w.offset;
+            copy_loop(buf, off, bytes, 0u64);
+            0u8
+        }
+    }
+}
+
+public machine main() -> u8 {
+    mutable w: Writer = Writer { offset: 0u64 };
+    mutable buf: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
+    let src: [u8; 2] = [1u8, 2u8];
+    match bad_write_clobber(@mutable w, @mutable buf[0..4], @src[0..2]) == 0u8 { true -> 42u8, _ -> 1u8 }
+}
+"""
+    neg_wire_stale_snapshot = wire_header + b"""
+machine bad_write_stale(w: @mutable Writer, buf: @mutable [u8], bytes: @[u8]) -> u8 {
+    let off: u64 = w.offset;
+    w.offset = 0u64;
+    match w.offset <= buf.length && bytes.length <= buf.length - w.offset {
+        false -> 1u8,
+        true -> {
+            copy_loop(buf, off, bytes, 0u64);
+            0u8
+        }
+    }
+}
+
+public machine main() -> u8 {
+    mutable w: Writer = Writer { offset: 4u64 };
+    mutable buf: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
+    let src: [u8; 2] = [1u8, 2u8];
+    match bad_write_stale(@mutable w, @mutable buf[0..4], @src[0..2]) == 0u8 { true -> 42u8, _ -> 1u8 }
+}
+"""
+    positives = [
+        ("pr154_pfield_eq_chain_and_guard_diff", pos_pfield_eq_chain, 42),
+        ("pr154_cond_field_pair_sub", pos_cond_pair, 42),
+        ("pr154_preserved_mut_place_wire", pos_wire_preserved, 42),
+    ]
+    negatives = [
+        ("pr154_neg_pfield_eq_missing_ensures", neg_pfield_eq_missing_ensures,
+         neg_pfield_eq_missing_ensures.index(b"take_octet_weak(bytes, a)")),
+        ("pr154_neg_cond_field_pair_unguarded", neg_cond_pair_unguarded,
+         neg_cond_pair_unguarded.index(b"- env.start")),
+        ("pr154_neg_wire_clobbered_after_guard", neg_wire_clobbered_after_guard,
+         neg_wire_clobbered_after_guard.index(b"copy_loop(buf, off, bytes, 0u64)")),
+        ("pr154_neg_wire_stale_snapshot", neg_wire_stale_snapshot,
+         neg_wire_stale_snapshot.index(b"copy_loop(buf, off, bytes, 0u64)")),
+    ]
+    return positives, negatives
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -31311,6 +31541,9 @@ if __name__ == "__main__":
     cp_pr153_pos, cp_pr153_neg = call_precond_mut_ensures_const_slice_sub_cancel_and_sum_match_cases()
     programs.extend(cp_pr153_pos)
     refusals.extend(cp_pr153_neg)
+    fw_pr154_pos, fw_pr154_neg = facade_wire_pfield_eq_cond_pair_and_preserved_mut_place_cases()
+    programs.extend(fw_pr154_pos)
+    refusals.extend(fw_pr154_neg)
     run_cases(__doc__, programs, refusals)
 
 

@@ -77,7 +77,7 @@ machine OmegaScalarCompiler::prove_record_field_pair_order(@mutable self, source
         OmegaCheckedValueKind::RecordLiteral -> initializers(
             self.order_initializer(left, bound.offset, bound.field),
             self.order_initializer(right, bound.right_offset, bound.right_field))
-        _ -> 0
+        _ -> delegate_result_pair()
     }
     machine initializers(lower: i32, upper: i32) {
         transition (lower >= 0) && (upper >= 0) &&
@@ -146,8 +146,23 @@ machine OmegaScalarCompiler::prove_record_field_pair_order(@mutable self, source
     }
     machine local_or_call(lroot: i32, loff: i32, rroot: i32, roff: i32) {
         transition lroot == rroot {
-            true -> self.prove_local_or_call_field_pair_order(source, state, before,
-                lroot, loff, bound.field, roff, bound.right_field, guard, truth, strict)
+            true -> local_or_call_check(lroot, loff, roff)
+            _ -> 0
+        }
+    }
+    machine local_or_call_check(root: i32, loff: i32, roff: i32) {
+        transition self.prove_local_or_call_field_pair_order(source, state, before,
+            root, loff, bound.field, roff, bound.right_field, guard, truth, strict) {
+            1 -> 1
+            _ -> delegate_result_pair()
+        }
+    }
+    machine delegate_result_pair() {
+        transition (left == right) && (bound.field >= 0) && (bound.right_field >= 0) &&
+            (bound.offset == self.field_offsets[bound.field]) &&
+            (bound.right_offset == self.field_offsets[bound.right_field]) {
+            true -> self.prove_result_field_pair_order(source, state, before, left,
+                bound.field, bound.right_field, strict, guard, truth, 32)
             _ -> 0
         }
     }
