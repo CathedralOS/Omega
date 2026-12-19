@@ -44,6 +44,10 @@ impl FileImportAdvisories {
         self.observe(stage, DependencyScope::Product, |_| true);
     }
 
+    pub fn observe_build_syntax(&mut self, stage: &ParsedStageSources) {
+        self.observe(stage, DependencyScope::Build, |_| true);
+    }
+
     /// Observe Build import usage directly from frozen `SyntaxTrees` +
     /// [`prepared_source::side_table::PreparedSideTable`] without touching
     /// legacy `TypedTrees`.

@@ -367,10 +367,12 @@ impl SideTableBuildInterval {
         stats.record_syntax(&program.ast);
         stats.record_resolved_side_table(&program.resolved);
         stats.record_typed_side_table(&program.typed);
+        let typed_nodes = stats.typed.total_node_count;
 
         // Stage 04: prepare additive side-table over frozen SyntaxTrees.
-        let prepared =
-            timings.record_result(artifacts::compile_timings::source::PREPARE, || {
+        let prepared = timings.record_result_counted(
+            artifacts::compile_timings::source::PREPARE,
+            || {
                 let prepared =
                     typed_trees_to_prepared_typed_trees::prepare_syntax_side_table_with_requests(
                         &program.ast,
@@ -393,7 +395,20 @@ impl SideTableBuildInterval {
                     return Err(DiagnosticStage::Preparation.attribute(diagnostics));
                 }
                 Ok(prepared)
-            })?;
+            },
+            |result| match result {
+                Ok(prepared) => artifacts::compile_timings::BoundaryCounts::new(
+                    typed_nodes,
+                    "typed_nodes",
+                    crate::driver::frontend_stats::PreparedStageCounts::from_side_table(prepared)
+                        .machine_count,
+                    "prepared_bodies",
+                ),
+                Err(_) => {
+                    artifacts::compile_timings::BoundaryCounts::input(typed_nodes, "typed_nodes")
+                }
+            },
+        )?;
         stats.record_prepared_side_table(&prepared);
 
         let evaluated_constants = collect_evaluated_constant_reads(
@@ -562,33 +577,50 @@ impl SideTableBuildInterval {
             }
         }
 
+        let prepared_bodies = stats.prepared.machine_count;
         // Stage 05: lower to canonical Terminal Psi and drop all frontend tables at the cliff.
         let elaboration = timings
-            .record_result(artifacts::compile_timings::source::LOWER, || {
-                let input = SideTableLoweringInput {
-                    syntax: &program.ast,
-                    dense_index: &program.dense_index,
-                    resolved: &program.resolved,
-                    typed: &program.typed,
-                    prepared: &prepared,
-                    entry_specialization: Some(entry_specialization),
-                };
-                if prepared_provider_selections.is_empty() {
-                    lower_from_side_tables_with_publication(input, publication)
-                } else {
-                    lower_from_side_tables_with_providers_and_publication(
-                        input,
-                        files.as_ref(),
-                        &provider_conformance_symbols,
-                        &[],
-                        &prepared_provider_selections,
-                        publication,
-                    )
-                }
-                .map_err(crate::driver::side_table_pipeline::lowering_diagnostics)
-            })
+            .record_result_counted(
+                artifacts::compile_timings::source::LOWER,
+                || {
+                    let input = SideTableLoweringInput {
+                        syntax: &program.ast,
+                        dense_index: &program.dense_index,
+                        resolved: &program.resolved,
+                        typed: &program.typed,
+                        prepared: &prepared,
+                        entry_specialization: Some(entry_specialization),
+                    };
+                    if prepared_provider_selections.is_empty() {
+                        lower_from_side_tables_with_publication(input, publication)
+                    } else {
+                        lower_from_side_tables_with_providers_and_publication(
+                            input,
+                            files.as_ref(),
+                            &provider_conformance_symbols,
+                            &[],
+                            &prepared_provider_selections,
+                            publication,
+                        )
+                    }
+                    .map_err(crate::driver::side_table_pipeline::lowering_diagnostics)
+                },
+                |result| match result {
+                    Ok(elaboration) => artifacts::compile_timings::BoundaryCounts::new(
+                        prepared_bodies,
+                        "prepared_bodies",
+                        elaboration.lowered_instruction_count(),
+                        "lowered_instructions",
+                    ),
+                    Err(_) => artifacts::compile_timings::BoundaryCounts::input(
+                        prepared_bodies,
+                        "prepared_bodies",
+                    ),
+                },
+            )
             .map_err(|rows| DiagnosticStage::Lowering.attribute(rows))?;
         stats.record_lowered_elaboration(&elaboration);
+        let lowered_instructions = elaboration.lowered_instruction_count();
 
         // Drop all frontend AST and side-table memory at the Stage 05 cliff so
         // Stage 06 checking and Stage 07 publication stay source-free and bounded.
@@ -601,9 +633,22 @@ impl SideTableBuildInterval {
                 elaboration,
             );
         let (checked, _advisories) = timings
-            .record_result(artifacts::compile_timings::source::CHECK, || {
-                judge_publication(lowered, Default::default(), ProofWorkPolicy::default())
-            })
+            .record_result_counted(
+                artifacts::compile_timings::source::CHECK,
+                || judge_publication(lowered, Default::default(), ProofWorkPolicy::default()),
+                |result| match result {
+                    Ok(_) => artifacts::compile_timings::BoundaryCounts::new(
+                        lowered_instructions,
+                        "lowered_instructions",
+                        lowered_instructions,
+                        "checked_instructions",
+                    ),
+                    Err(_) => artifacts::compile_timings::BoundaryCounts::input(
+                        lowered_instructions,
+                        "lowered_instructions",
+                    ),
+                },
+            )
             .map_err(|rows| DiagnosticStage::Checking.attribute(rows))?;
 
         // Stage 07: source-free publication + AcceptedTerminalSummary.
@@ -654,8 +699,12 @@ impl SideTableBuildInterval {
             entry,
         } = self;
 
-        let prepared =
-            timings.record_result(artifacts::compile_timings::source::PREPARE, || {
+        let typed_nodes =
+            crate::driver::frontend_stats::TypedStageCounts::from_side_table(&program.typed)
+                .total_node_count;
+        let prepared = timings.record_result_counted(
+            artifacts::compile_timings::source::PREPARE,
+            || {
                 let prepared =
                     typed_trees_to_prepared_typed_trees::prepare_syntax_side_table_with_requests(
                         &program.ast,
@@ -678,7 +727,20 @@ impl SideTableBuildInterval {
                     return Err(DiagnosticStage::Preparation.attribute(diagnostics));
                 }
                 Ok(prepared)
-            })?;
+            },
+            |result| match result {
+                Ok(prepared) => artifacts::compile_timings::BoundaryCounts::new(
+                    typed_nodes,
+                    "typed_nodes",
+                    crate::driver::frontend_stats::PreparedStageCounts::from_side_table(prepared)
+                        .machine_count,
+                    "prepared_bodies",
+                ),
+                Err(_) => {
+                    artifacts::compile_timings::BoundaryCounts::input(typed_nodes, "typed_nodes")
+                }
+            },
+        )?;
 
         let evaluated_constants = collect_evaluated_constant_reads(
             &program.ast,
@@ -697,23 +759,42 @@ impl SideTableBuildInterval {
             crate::driver::declaration_usage::AdvisoryRoots::Build(entry.source_id),
         );
 
+        let prepared_bodies =
+            crate::driver::frontend_stats::PreparedStageCounts::from_side_table(&prepared)
+                .machine_count;
         let publication = terminal_codec::TerminalPublication::Invocation;
         let elaboration = timings
-            .record_result(artifacts::compile_timings::source::LOWER, || {
-                lower_from_side_tables_with_publication(
-                    SideTableLoweringInput {
-                        syntax: &program.ast,
-                        dense_index: &program.dense_index,
-                        resolved: &program.resolved,
-                        typed: &program.typed,
-                        prepared: &prepared,
-                        entry_specialization: None,
-                    },
-                    publication,
-                )
-                .map_err(crate::driver::side_table_pipeline::lowering_diagnostics)
-            })
+            .record_result_counted(
+                artifacts::compile_timings::source::LOWER,
+                || {
+                    lower_from_side_tables_with_publication(
+                        SideTableLoweringInput {
+                            syntax: &program.ast,
+                            dense_index: &program.dense_index,
+                            resolved: &program.resolved,
+                            typed: &program.typed,
+                            prepared: &prepared,
+                            entry_specialization: None,
+                        },
+                        publication,
+                    )
+                    .map_err(crate::driver::side_table_pipeline::lowering_diagnostics)
+                },
+                |result| match result {
+                    Ok(elaboration) => artifacts::compile_timings::BoundaryCounts::new(
+                        prepared_bodies,
+                        "prepared_bodies",
+                        elaboration.lowered_instruction_count(),
+                        "lowered_instructions",
+                    ),
+                    Err(_) => artifacts::compile_timings::BoundaryCounts::input(
+                        prepared_bodies,
+                        "prepared_bodies",
+                    ),
+                },
+            )
             .map_err(|rows| DiagnosticStage::Lowering.attribute(rows))?;
+        let lowered_instructions = elaboration.lowered_instruction_count();
 
         // Drop all frontend AST and side-table memory at the Stage 05 cliff so
         // Stage 06 checking and Stage 07 publication stay source-free and bounded.
@@ -725,9 +806,22 @@ impl SideTableBuildInterval {
                 elaboration,
             );
         let (_checked, _advisories) = timings
-            .record_result(artifacts::compile_timings::source::CHECK, || {
-                judge_publication(lowered, Default::default(), ProofWorkPolicy::default())
-            })
+            .record_result_counted(
+                artifacts::compile_timings::source::CHECK,
+                || judge_publication(lowered, Default::default(), ProofWorkPolicy::default()),
+                |result| match result {
+                    Ok(_) => artifacts::compile_timings::BoundaryCounts::new(
+                        lowered_instructions,
+                        "lowered_instructions",
+                        lowered_instructions,
+                        "checked_instructions",
+                    ),
+                    Err(_) => artifacts::compile_timings::BoundaryCounts::input(
+                        lowered_instructions,
+                        "lowered_instructions",
+                    ),
+                },
+            )
             .map_err(|rows| DiagnosticStage::Checking.attribute(rows))?;
 
         Ok((evaluated_constants, declaration_usage))
@@ -979,12 +1073,28 @@ fn resolve_and_type_stage_via_side_tables(
     let syntax = Arc::unwrap_or_clone(parsed.syntax.trees);
     let files = parsed.files;
     let imports = parsed.imports;
+    let syntax_nodes = crate::driver::frontend_stats::SyntaxStageCounts::from_syntax_trees(&syntax)
+        .total_node_count;
     let resolution = syntax_trees_to_symbol_resolved_trees::ResolutionRequest {
         syntax: syntax.clone(),
         sources: Some(Arc::clone(&files)),
         top_level_bindings: imports.clone(),
     };
-    let resolved = syntax_trees_to_symbol_resolved_trees::resolve_to_side_table(resolution);
+    let resolved = timings.record_scope_counted(
+        artifacts::compile_timings::source::RESOLVE,
+        |_| syntax_trees_to_symbol_resolved_trees::resolve_to_side_table(resolution),
+        |resolved| {
+            artifacts::compile_timings::BoundaryCounts::new(
+                syntax_nodes,
+                "syntax_nodes",
+                crate::driver::frontend_stats::ResolvedStageCounts::from_side_table(
+                    &resolved.side_table,
+                )
+                .symbol_count,
+                "symbols",
+            )
+        },
+    );
     if !resolved.is_ok() {
         if deferred.is_empty() || !deferred.all_refusals_are_deferred(&resolved) {
             return Err(deferred.resolution_diagnostics(&resolved));
@@ -1008,13 +1118,67 @@ fn resolve_and_type_stage_via_side_tables(
         if !clean_resolved.is_ok() {
             return Err(deferred.resolution_diagnostics(&clean_resolved));
         }
-        let clean_program =
-            symbol_resolved_trees_to_typed_trees::type_resolved_syntax_program(clean_resolved);
-        require_typed(&clean_program)?;
+        let clean_symbols = crate::driver::frontend_stats::ResolvedStageCounts::from_side_table(
+            &clean_resolved.side_table,
+        )
+        .symbol_count;
+        let clean_program = timings.record_result_counted(
+            artifacts::compile_timings::source::TYPE,
+            || {
+                let clean_program =
+                    symbol_resolved_trees_to_typed_trees::type_resolved_syntax_program(
+                        clean_resolved,
+                    );
+                require_typed(&clean_program)?;
+                Ok(clean_program)
+            },
+            |result: &Result<
+                symbol_resolved_trees_to_typed_trees::TypedSyntaxProgram,
+                Vec<Diagnostic>,
+            >| match result {
+                Ok(program) => artifacts::compile_timings::BoundaryCounts::new(
+                    clean_symbols,
+                    "symbols",
+                    crate::driver::frontend_stats::TypedStageCounts::from_side_table(
+                        &program.typed,
+                    )
+                    .total_node_count,
+                    "typed_nodes",
+                ),
+                Err(_) => {
+                    artifacts::compile_timings::BoundaryCounts::input(clean_symbols, "symbols")
+                }
+            },
+        )?;
         return Ok((clean_program, files));
     }
-    let program = symbol_resolved_trees_to_typed_trees::type_resolved_syntax_program(resolved);
-    require_typed(&program)?;
+    let resolved_symbols =
+        crate::driver::frontend_stats::ResolvedStageCounts::from_side_table(&resolved.side_table)
+            .symbol_count;
+    let program = timings.record_result_counted(
+        artifacts::compile_timings::source::TYPE,
+        || {
+            let program =
+                symbol_resolved_trees_to_typed_trees::type_resolved_syntax_program(resolved);
+            require_typed(&program)?;
+            Ok(program)
+        },
+        |result: &Result<
+            symbol_resolved_trees_to_typed_trees::TypedSyntaxProgram,
+            Vec<Diagnostic>,
+        >| match result {
+            Ok(program) => artifacts::compile_timings::BoundaryCounts::new(
+                resolved_symbols,
+                "symbols",
+                crate::driver::frontend_stats::TypedStageCounts::from_side_table(&program.typed)
+                    .total_node_count,
+                "typed_nodes",
+            ),
+            Err(_) => {
+                artifacts::compile_timings::BoundaryCounts::input(resolved_symbols, "symbols")
+            }
+        },
+    )?;
     Ok((program, files))
 }
 

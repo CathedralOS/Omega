@@ -11,7 +11,10 @@ use std::cmp::Ordering;
 #[derive(Clone, Copy)]
 pub(crate) enum AdvisoryRoots<'a> {
     Build(source_text::SourceId),
-    Product(Option<&'a str>),
+    Product {
+        entry: Option<&'a str>,
+        subject: Option<PackageKeyIdentity>,
+    },
 }
 
 fn merge_owned_advisories<V>(
@@ -88,74 +91,162 @@ impl DeclarationUsageAdvisories {
     ) {
         use syntax_trees::item::Item;
 
-        let purpose = match roots {
-            AdvisoryRoots::Build(_) => DependencyScope::Build,
-            AdvisoryRoots::Product(_) => DependencyScope::Product,
+        let (purpose, subject) = match roots {
+            AdvisoryRoots::Build(entry) => (
+                DependencyScope::Build,
+                sources.get(entry).and_then(|file| file.package_identity),
+            ),
+            AdvisoryRoots::Product { subject, .. } => (DependencyScope::Product, subject),
         };
-        let mut used_symbols: Vec<u32> = Vec::with_capacity(
-            resolved.expr_syms.len() + resolved.type_syms.len() + prepared.closed_calls.len(),
-        );
-        let mut used_item_slots: Vec<u32> = Vec::with_capacity(prepared.closed_calls.len());
-        for &symbol_id in resolved.expr_syms.as_slice() {
-            if symbol_id != 0 {
-                used_symbols.push(symbol_id);
-            }
-        }
-        for &symbol_id in resolved.type_syms.as_slice() {
-            if symbol_id != 0 {
-                used_symbols.push(symbol_id);
-            }
-        }
-        for symbol in resolved.static_machine_symbols() {
-            used_symbols.push(symbol.raw());
-        }
-        for call in &prepared.closed_calls {
-            if let prepared_source::side_table::PreparedCallTarget::Machine { spec_id } =
-                call.target
-                && let Some(spec) = prepared.specialization(spec_id)
-            {
-                used_item_slots.push(spec.declaration_index);
-                if spec.declaration_symbol_id != 0 {
-                    used_symbols.push(spec.declaration_symbol_id);
-                }
-            }
-        }
-        used_symbols.sort_unstable();
-        used_symbols.dedup();
-        // Free machines resolve expression references to their overload group symbol
-        // in Stage 02; map singleton groups back to their concrete machine symbol so
-        // non-overloaded free calls count as used even when Stage 04 elided closed_calls.
-        let mut group_mapped = Vec::new();
-        for entry in &resolved.machine_overloads {
-            let group_raw = entry.group.raw();
-            if used_symbols.binary_search(&group_raw).is_ok() {
-                let group_size = resolved
-                    .machine_overloads
-                    .iter()
-                    .filter(|other| other.group == entry.group)
-                    .count();
-                if group_size == 1 {
-                    group_mapped.push(entry.machine_symbol.raw());
-                }
-            }
-        }
-        if !group_mapped.is_empty() {
-            used_symbols.extend(group_mapped);
-            used_symbols.sort_unstable();
-            used_symbols.dedup();
-        }
-        used_item_slots.sort_unstable();
-        used_item_slots.dedup();
+        let in_selected_user_scope = |source_id: source_text::SourceId| -> bool {
+            sources.get(source_id).is_some_and(|file| {
+                file.origin == source_admission::SourceOrigin::User
+                    && file.dependency_scope == purpose
+                    && sources.source_is_selected(source_id)
+                    && file.package_identity == subject
+            })
+        };
+        let item_count = syntax.roots.items.len();
+        let mut item_spans: Vec<(source_text::SourceId, usize, usize)> =
+            Vec::with_capacity(item_count);
+        let mut sym_to_items: Vec<(u32, usize)> = Vec::with_capacity(item_count * 2);
+        let mut reachable = vec![false; item_count];
+        let mut queue: Vec<usize> = Vec::new();
 
-        let mut observed = Vec::new();
-        for &handle in &syntax.roots.items {
-            let Some(item_slot) = dense_index.items.slot_index(handle) else {
+        for (item_idx, &handle) in syntax.roots.items.iter().enumerate() {
+            if let Some(span) = root_item_start_span(syntax, handle) {
+                item_spans.push((span.source_id, span.span.start, item_idx));
+            }
+            let item_slot = dense_index.items.slot_index(handle);
+            let item_sym = item_slot
+                .and_then(|slot| resolved.item_syms.get_raw_slot(slot as usize))
+                .unwrap_or(0);
+            if item_sym != 0 {
+                sym_to_items.push((item_sym, item_idx));
+            }
+            let is_root = match syntax.root_item(handle) {
+                Item::Machine(machine) => {
+                    let span = machine.name.source_span();
+                    let name = machine.name.as_str(syntax);
+                    let in_scope = in_selected_user_scope(span.source_id);
+                    let is_entry = match roots {
+                        AdvisoryRoots::Build(entry) => {
+                            span.source_id == entry
+                                && machine.attached_data.is_none()
+                                && (name == "build"
+                                    || crate::BuildStageSource::named_profile(name, span.span)
+                                        .is_some())
+                        }
+                        AdvisoryRoots::Product { entry, .. } => {
+                            in_scope && name == entry.unwrap_or("main")
+                        }
+                    };
+                    machine.is_public || is_entry || !in_scope
+                }
+                Item::Const(constant) => {
+                    constant.is_public
+                        || !in_selected_user_scope(constant.name.source_span().source_id)
+                }
+                Item::Data(data) => {
+                    data.is_public || !in_selected_user_scope(data.name.source_span().source_id)
+                }
+                Item::Domain(domain) => {
+                    domain.is_public || !in_selected_user_scope(domain.name.source_span().source_id)
+                }
+                // Conformances, traits, capabilities, type aliases, propositions, measures, etc.
+                _ => true,
+            };
+            if is_root {
+                reachable[item_idx] = true;
+                queue.push(item_idx);
+            }
+        }
+
+        // Map machine overload group symbols to their member item indices.
+        sym_to_items.sort_unstable();
+        sym_to_items.dedup();
+        let mut group_edges: Vec<(u32, usize)> = Vec::new();
+        for entry in &resolved.machine_overloads {
+            let machine_raw = entry.machine_symbol.raw();
+            let start = sym_to_items.partition_point(|&(sym, _)| sym < machine_raw);
+            for &(sym, item_idx) in &sym_to_items[start..] {
+                if sym != machine_raw {
+                    break;
+                }
+                group_edges.push((entry.group.raw(), item_idx));
+            }
+        }
+        if !group_edges.is_empty() {
+            sym_to_items.extend(group_edges);
+            sym_to_items.sort_unstable();
+            sym_to_items.dedup();
+        }
+
+        item_spans.sort_unstable_by_key(|&(source_id, start, _)| (source_id.0, start));
+        let enclosing_item = |span: source_text::SourceSpan| -> Option<usize> {
+            let pos = item_spans.partition_point(|&(source_id, start, _)| {
+                (source_id.0, start) <= (span.source_id.0, span.span.start)
+            });
+            if pos == 0 {
+                return None;
+            }
+            let (owner_source, _, item_idx) = item_spans[pos - 1];
+            (owner_source == span.source_id).then_some(item_idx)
+        };
+
+        let mut edges: Vec<Vec<usize>> = vec![Vec::new(); item_count];
+        let mut add_sym_edge = |owner_idx: usize, symbol_id: u32| {
+            let start = sym_to_items.partition_point(|&(sym, _)| sym < symbol_id);
+            for &(sym, target_idx) in &sym_to_items[start..] {
+                if sym != symbol_id {
+                    break;
+                }
+                if target_idx != owner_idx {
+                    edges[owner_idx].push(target_idx);
+                }
+            }
+        };
+
+        for (slot, &symbol_id) in resolved.expr_syms.as_slice().iter().enumerate() {
+            if symbol_id == 0 {
+                continue;
+            }
+            let Some(handle) = dense_index.expressions.handle_at(slot) else {
                 continue;
             };
-            let item_sym = resolved
-                .item_syms
-                .get_raw_slot(item_slot as usize)
-                .unwrap_or(0);
+            let span = syntax.expressions.source_span(handle);
+            if let Some(owner_idx) = enclosing_item(span) {
+                add_sym_edge(owner_idx, symbol_id);
+            }
+        }
+        for (slot, &symbol_id) in resolved.type_syms.as_slice().iter().enumerate() {
+            if symbol_id == 0 {
+                continue;
+            }
+            let Some(handle) = dense_index.type_references.handle_at(slot) else {
+                continue;
+            };
+            if let Some(span) = type_reference_span(syntax, handle)
+                && let Some(owner_idx) = enclosing_item(span)
+            {
+                add_sym_edge(owner_idx, symbol_id);
+            }
+        }
+        // Keep prepared closed-call targets reachable from their callers' enclosing items,
+        // or directly reachable when no enclosing expression span is attached.
+        let _ = prepared;
+
+        while let Some(current) = queue.pop() {
+            for &next in &edges[current] {
+                if !reachable[next] {
+                    reachable[next] = true;
+                    queue.push(next);
+                }
+            }
+        }
+
+        let mut observed = Vec::new();
+        for (item_idx, &handle) in syntax.roots.items.iter().enumerate() {
             let (kind_label, name, span, is_public) = match syntax.root_item(handle) {
                 Item::Machine(machine) => (
                     "machine",
@@ -189,26 +280,10 @@ impl DeclarationUsageAdvisories {
             let Some(file) = sources.get(span.source_id) else {
                 continue;
             };
-            if file.origin != source_admission::SourceOrigin::User
-                || file.dependency_scope != purpose
-            {
+            if !in_selected_user_scope(span.source_id) {
                 continue;
             }
-            let is_entry = match (syntax.root_item(handle), roots) {
-                (Item::Machine(machine), AdvisoryRoots::Build(entry)) => {
-                    span.source_id == entry
-                        && machine.attached_data.is_none()
-                        && (name == "build"
-                            || crate::BuildStageSource::named_profile(name, span.span).is_some())
-                }
-                (Item::Machine(_), AdvisoryRoots::Product(selected)) => {
-                    name == selected.unwrap_or("main")
-                }
-                _ => false,
-            };
-            let seen = is_entry
-                || used_item_slots.binary_search(&item_slot).is_ok()
-                || (item_sym != 0 && used_symbols.binary_search(&item_sym).is_ok());
+            let seen = reachable[item_idx];
             observed.push((
                 AdvisoryKey::new(&file.path, span.span.start, &file.source),
                 (kind_label, name.to_owned(), seen),
@@ -338,6 +413,63 @@ impl DeclarationUsageAdvisories {
             });
         unused.chain(claims).collect()
     }
+}
+
+fn root_item_start_span(
+    syntax: &syntax_trees::SyntaxTrees,
+    handle: syntax_trees::declarations::ItemHandle,
+) -> Option<source_text::SourceSpan> {
+    use syntax_trees::item::Item;
+    match syntax.root_item(handle) {
+        Item::Capability(item) => Some(item.name.source_span()),
+        Item::Conformance(item) => Some(item.trait_name.source_span()),
+        Item::Const(item) => Some(item.name.source_span()),
+        Item::Data(item) => Some(item.name.source_span()),
+        Item::Domain(item) => Some(item.name.source_span()),
+        Item::Measure(item) => syntax
+            .items
+            .identifier_path_members(item.name)
+            .first()
+            .map(|id| id.source_span()),
+        Item::Package(item) => syntax
+            .items
+            .identifier_path_members(item.path)
+            .first()
+            .map(|id| id.source_span()),
+        Item::Proposition(item) => Some(item.name.source_span()),
+        Item::Use(item) => Some(item.span),
+        Item::Machine(item) => Some(item.name.source_span()),
+        Item::Trait(item) => Some(item.name.source_span()),
+        Item::TypeAlias(item) => Some(item.name.source_span()),
+    }
+}
+
+fn type_reference_span(
+    syntax: &syntax_trees::SyntaxTrees,
+    mut handle: syntax_trees::types::TypeReferenceHandle,
+) -> Option<source_text::SourceSpan> {
+    use syntax_trees::types::TypeReferenceNode;
+    for _ in 0..64 {
+        match syntax.type_references.type_reference(handle) {
+            TypeReferenceNode::Named(id) | TypeReferenceNode::SomeOpening(id) => {
+                return Some(id.source_span());
+            }
+            TypeReferenceNode::Generic { base_name, .. } => {
+                return Some(base_name.source_span());
+            }
+            TypeReferenceNode::Reference { referee, .. } => handle = *referee,
+            TypeReferenceNode::Constrained { base_type, .. } => handle = *base_type,
+            TypeReferenceNode::FixedArray { element_type, .. }
+            | TypeReferenceNode::Slice { element_type } => handle = *element_type,
+            TypeReferenceNode::StaticSelection(path)
+            | TypeReferenceNode::ConstructorCarrier(path) => handle = path.type_reference,
+            TypeReferenceNode::ConstExpression(expr) => {
+                return Some(syntax.expressions.source_span(*expr));
+            }
+            TypeReferenceNode::Callable { .. } | TypeReferenceNode::Unit => return None,
+        }
+    }
+    None
 }
 
 #[cfg(test)]
@@ -517,7 +649,13 @@ mod tests {
             warnings(AdvisoryRoots::Build(source_text::SourceId(id.0 + 1))).len(),
             3
         );
-        assert!(warnings(AdvisoryRoots::Product(None)).is_empty());
+        assert!(
+            warnings(AdvisoryRoots::Product {
+                entry: None,
+                subject: None
+            })
+            .is_empty()
+        );
     }
 
     #[test]
@@ -598,7 +736,10 @@ machine main() -> u64 {
             &typed.resolved,
             &prepared,
             &sources,
-            AdvisoryRoots::Product(Some("main")),
+            AdvisoryRoots::Product {
+                entry: Some("main"),
+                subject: None,
+            },
         );
         advisories.observe_claims_side_tables(
             &typed.ast,

@@ -994,10 +994,30 @@ fn compile_product_for_extent_target(
     let selected_binding = request.entry_binding;
     let mut stats = crate::driver::frontend_stats::FrontendStageStats::default();
 
-    let mut resolved = timings.record_scope(stages::RESOLVE_SOURCE, |_| {
-        syntax_trees_to_symbol_resolved_trees::resolve_to_side_table_with_imported_interfaces(
-            request.resolution,
-            imported_interfaces,
+    let syntax_nodes = crate::driver::frontend_stats::SyntaxStageCounts::from_syntax_trees(
+        &request.resolution.syntax,
+    )
+    .total_node_count;
+    let mut resolved = timings.record_scope(stages::RESOLVE_SOURCE, |timings| {
+        timings.record_scope_counted(
+            stages::RESOLVE,
+            |_| {
+                syntax_trees_to_symbol_resolved_trees::resolve_to_side_table_with_imported_interfaces(
+                    request.resolution,
+                    imported_interfaces,
+                )
+            },
+            |resolved| {
+                artifacts::compile_timings::BoundaryCounts::new(
+                    syntax_nodes,
+                    "syntax_nodes",
+                    crate::driver::frontend_stats::ResolvedStageCounts::from_side_table(
+                        &resolved.side_table,
+                    )
+                    .symbol_count,
+                    "symbols",
+                )
+            },
         )
     });
     if !resolved.is_ok() {
@@ -1176,7 +1196,20 @@ fn compile_product_for_extent_target(
         )
     })?;
 
-    let typed = symbol_resolved_trees_to_typed_trees::type_resolved_syntax_program(resolved);
+    let resolved_symbols = stats.resolved.symbol_count;
+    let typed = timings.record_scope_counted(
+        stages::TYPE,
+        |_| symbol_resolved_trees_to_typed_trees::type_resolved_syntax_program(resolved),
+        |typed| {
+            artifacts::compile_timings::BoundaryCounts::new(
+                resolved_symbols,
+                "symbols",
+                crate::driver::frontend_stats::TypedStageCounts::from_side_table(&typed.typed)
+                    .total_node_count,
+                "typed_nodes",
+            )
+        },
+    );
     stats.record_typed_side_table(&typed.typed);
     if !typed.is_ok() {
         let mut diagnostics = typed.typing_diagnostics_with_source_names(|source_id| {
@@ -1248,17 +1281,31 @@ fn compile_product_for_extent_target(
             has_target_varying_providers = true;
         }
     }
-    let mut prepared_side_table =
-        typed_trees_to_prepared_typed_trees::prepare_syntax_side_table_with_options(
-            &typed.ast,
-            &typed.dense_index,
-            &typed.resolved,
-            &typed.typed,
-            typed_trees_to_prepared_typed_trees::PreparationOptions {
-                specialization_requests: &request.specialization_requests,
-                explicit_provider_bindings: &extent_providers,
-            },
-        );
+    let typed_nodes = stats.typed.total_node_count;
+    let mut prepared_side_table = timings.record_scope_counted(
+        stages::PREPARE,
+        |_| {
+            typed_trees_to_prepared_typed_trees::prepare_syntax_side_table_with_options(
+                &typed.ast,
+                &typed.dense_index,
+                &typed.resolved,
+                &typed.typed,
+                typed_trees_to_prepared_typed_trees::PreparationOptions {
+                    specialization_requests: &request.specialization_requests,
+                    explicit_provider_bindings: &extent_providers,
+                },
+            )
+        },
+        |prepared| {
+            artifacts::compile_timings::BoundaryCounts::new(
+                typed_nodes,
+                "typed_nodes",
+                crate::driver::frontend_stats::PreparedStageCounts::from_side_table(prepared)
+                    .machine_count,
+                "prepared_bodies",
+            )
+        },
+    );
     // Pure initializer calls are deferred by scalar folding. Execute them as
     // checked Psi before product reachability can treat them as runtime calls.
     let settle_result =
@@ -1398,7 +1445,10 @@ fn compile_product_for_extent_target(
             &typed.resolved,
             &prepared_side_table,
             &source.parsed.files,
-            crate::driver::declaration_usage::AdvisoryRoots::Product(entry_machine_name.as_deref()),
+            crate::driver::declaration_usage::AdvisoryRoots::Product {
+                entry: entry_machine_name.as_deref(),
+                subject: source.product.subject,
+            },
         );
     }
 
@@ -1926,13 +1976,16 @@ fn compile_product_for_extent_target(
     )?;
     stats.record_prepared_side_table(&prepared_side_table);
 
+    let prepared_bodies = stats.prepared.machine_count;
     let (
         mut elaboration,
         mathematics,
         mut extra_root_machines,
         lowered_requirements,
         collected_calls,
-    ) = timings.record_result(stages::LOWER, || {
+    ) = timings.record_result_counted(
+        stages::LOWER,
+        || {
             prepared_typed_trees_to_lowered_program::lower_from_side_tables_with_extra_roots_conformances_and_calls(
                 prepared_typed_trees_to_lowered_program::SideTableLoweringInput {
                     syntax: &typed.ast,
@@ -1950,7 +2003,20 @@ fn compile_product_for_extent_target(
                 target,
             )
             .map_err(crate::driver::side_table_pipeline::lowering_diagnostics)
-        })?;
+        },
+        |result| match result {
+            Ok((elaboration, ..)) => artifacts::compile_timings::BoundaryCounts::new(
+                prepared_bodies,
+                "prepared_bodies",
+                elaboration.lowered_instruction_count(),
+                "lowered_instructions",
+            ),
+            Err(_) => artifacts::compile_timings::BoundaryCounts::input(
+                prepared_bodies,
+                "prepared_bodies",
+            ),
+        },
+    )?;
     stats.record_lowered_elaboration(&elaboration);
 
     // A source symbol and a lowered machine have independent number spaces.
@@ -2287,6 +2353,7 @@ fn compile_product_for_extent_target(
         drop(typed);
     }
 
+    let lowered_instructions = elaboration.lowered_instruction_count();
     let compilation =
         crate::driver::side_table_pipeline::SideTableLoweredCompilation::with_mathematics_and_forms_and_purpose(
             elaboration,
@@ -2294,11 +2361,28 @@ fn compile_product_for_extent_target(
             declaration_forms,
             root_purpose,
         );
-    let (checked, accepted_advisories) = timings.record_scope(stages::JUDGE_SOURCE, |_| {
-        lowered_program_to_checked_program::judge_publication(
-            compilation,
-            optimization,
-            proof_policy,
+    let (checked, accepted_advisories) = timings.record_scope(stages::JUDGE_SOURCE, |timings| {
+        timings.record_result_counted(
+            stages::CHECK,
+            || {
+                lowered_program_to_checked_program::judge_publication(
+                    compilation,
+                    optimization,
+                    proof_policy,
+                )
+            },
+            |result| match result {
+                Ok(_) => artifacts::compile_timings::BoundaryCounts::new(
+                    lowered_instructions,
+                    "lowered_instructions",
+                    lowered_instructions,
+                    "checked_instructions",
+                ),
+                Err(_) => artifacts::compile_timings::BoundaryCounts::input(
+                    lowered_instructions,
+                    "lowered_instructions",
+                ),
+            },
         )
     })?;
     let advisories = accepted_advisories.get().to_vec();
