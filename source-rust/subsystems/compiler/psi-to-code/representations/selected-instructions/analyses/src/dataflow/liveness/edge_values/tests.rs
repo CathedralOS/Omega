@@ -70,7 +70,7 @@ fn function() -> SelectedFunction {
                 },
             },
             SelectedBlock {
-                id: SelectedBlockId(1),
+                id: SelectedBlockId(0),
                 origin: SelectedBlockOrigin::Operation { source, operation },
                 instructions: Vec::new(),
                 terminator: SelectedTerminator::ConditionalBranch {
@@ -266,4 +266,201 @@ fn edge_use_and_single_occurrence_checks_cover_borrowed_case_pointer() {
         &with_borrowed_case,
         target
     ));
+}
+
+#[test]
+fn case_payload_observed_source_unwraps_bits_to_float64_and_rejects_mismatches() {
+    use register_model::{RegisterClassId, RegisterConstraintFamily, RegisterConstraintKey};
+    use selected_instructions::SelectedInstructionProvenance;
+    use selected_instructions::{
+        SelectedBlock, SelectedBlockOrigin, SelectedInstruction, SelectedInstructionId,
+        SelectedInstructionKind, SelectedOperand, SelectedSuccessor, SelectedSuccessorRole,
+        SelectedTerminator, VirtualRegister, VirtualRegisterOrigin,
+    };
+    use semantic_vocabulary::{
+        BlockId, EdgeId, IeeeFloatFormat, IntegerSign, IntegerType, PlaceId, ScalarType,
+    };
+
+    let gp_class = RegisterClassId(0);
+    let fp_class = RegisterClassId(1);
+    let psi_edge = EdgeId::new(7).unwrap();
+    let target_block = BlockId::new(2).unwrap();
+    let place = PlaceId::new(3).unwrap();
+    let addr_reg = VirtualRegisterId(0);
+    let loaded_reg = VirtualRegisterId(1);
+    let float_reg = VirtualRegisterId(2);
+    let load_inst_id = SelectedInstructionId(0);
+    let conv_inst_id = SelectedInstructionId(1);
+    let constraint = RegisterConstraintKey {
+        family: RegisterConstraintFamily::Instruction,
+        variant: 0,
+    };
+    let mut edge_provenance = SelectedInstructionProvenance::default();
+    edge_provenance.edges.push(psi_edge);
+
+    let mut base = function();
+    base.virtual_registers = vec![
+        VirtualRegister {
+            id: addr_reg,
+            scalar_type: ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap()),
+            class: gp_class,
+            origin: VirtualRegisterOrigin::EntryParameter {
+                source_value: semantic_vocabulary::ValueId::new(1).unwrap(),
+                parameter_index: 0,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+        VirtualRegister {
+            id: loaded_reg,
+            scalar_type: ScalarType::IeeeFloat(IeeeFloatFormat::Binary64),
+            class: gp_class,
+            origin: VirtualRegisterOrigin::StructuralObservation {
+                instruction: load_inst_id,
+                place,
+                byte_offset: 8,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+        VirtualRegister {
+            id: float_reg,
+            scalar_type: ScalarType::IeeeFloat(IeeeFloatFormat::Binary64),
+            class: fp_class,
+            origin: VirtualRegisterOrigin::AbiTransport {
+                instruction: conv_inst_id,
+                place,
+                byte_offset: 8,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+    ];
+    let successor = SelectedSuccessor {
+        block: SelectedBlockId(2),
+        source_target: target_block,
+        psi_edge: Some(psi_edge),
+        role: SelectedSuccessorRole::EdgeTransferContinuation,
+        bindings: Vec::new(),
+        structural_bindings: Vec::new(),
+        structural_case: None,
+        work: Vec::new(),
+    };
+    base.blocks = vec![SelectedBlock {
+        id: SelectedBlockId(0),
+        origin: SelectedBlockOrigin::EdgeTransfer {
+            edge: psi_edge,
+            target: target_block,
+        },
+        instructions: vec![
+            SelectedInstruction {
+                id: load_inst_id,
+                kind: SelectedInstructionKind::Load64 { byte_offset: 8 },
+                constraint,
+                operands: vec![
+                    SelectedOperand {
+                        operand: 0,
+                        virtual_register: addr_reg,
+                        class: gp_class,
+                        access: register_model::RegisterOperandAccess::Use,
+                        fixed_view: None,
+                        tied_to: None,
+                        early_clobber: false,
+                    },
+                    SelectedOperand {
+                        operand: 1,
+                        virtual_register: loaded_reg,
+                        class: gp_class,
+                        access: register_model::RegisterOperandAccess::Def,
+                        fixed_view: None,
+                        tied_to: None,
+                        early_clobber: false,
+                    },
+                ],
+                implicit_uses: Vec::new(),
+                implicit_defs: Vec::new(),
+                clobbers: Vec::new(),
+                provenance: edge_provenance.clone(),
+            },
+            SelectedInstruction {
+                id: conv_inst_id,
+                kind: SelectedInstructionKind::BitsToFloat64,
+                constraint,
+                operands: vec![
+                    SelectedOperand {
+                        operand: 0,
+                        virtual_register: loaded_reg,
+                        class: gp_class,
+                        access: register_model::RegisterOperandAccess::Use,
+                        fixed_view: None,
+                        tied_to: None,
+                        early_clobber: false,
+                    },
+                    SelectedOperand {
+                        operand: 1,
+                        virtual_register: float_reg,
+                        class: fp_class,
+                        access: register_model::RegisterOperandAccess::Def,
+                        fixed_view: None,
+                        tied_to: None,
+                        early_clobber: false,
+                    },
+                ],
+                implicit_uses: Vec::new(),
+                implicit_defs: Vec::new(),
+                clobbers: Vec::new(),
+                provenance: edge_provenance,
+            },
+        ],
+        terminator: SelectedTerminator::Jump {
+            instruction: SelectedInstruction {
+                id: SelectedInstructionId(2),
+                kind: SelectedInstructionKind::Jump,
+                constraint,
+                operands: Vec::new(),
+                implicit_uses: Vec::new(),
+                implicit_defs: Vec::new(),
+                clobbers: Vec::new(),
+                provenance: Default::default(),
+            },
+            successor: successor.clone(),
+        },
+    }]
+    .into();
+
+    // Positive: valid Load64 -> BitsToFloat64 unwraps to the underlying StructuralObservation.
+    let index = FunctionIndex::new(&base);
+    let observed = super::case_payload::observed_source(
+        &index,
+        &successor,
+        index.unique_register(float_reg).unwrap(),
+    );
+    assert_eq!(observed.map(|register| register.id), Some(loaded_reg));
+
+    // Negative 1 (fail-closed): mismatched load width (Load32 feeding BitsToFloat64) is refused.
+    let mut wrong_width = base.clone();
+    wrong_width.blocks[0].instructions[0].kind = SelectedInstructionKind::Load32 { byte_offset: 8 };
+    let wrong_width_index = FunctionIndex::new(&wrong_width);
+    assert!(
+        super::case_payload::observed_source(
+            &wrong_width_index,
+            &successor,
+            wrong_width_index.unique_register(float_reg).unwrap(),
+        )
+        .is_none()
+    );
+
+    // Negative 2 (fail-closed): same-class BitsToFloat64 (no cross-class transfer) is refused.
+    let mut same_class = base;
+    same_class.virtual_registers[2].class = gp_class;
+    same_class.blocks[0].instructions[1].operands[1].class = gp_class;
+    let same_class_index = FunctionIndex::new(&same_class);
+    assert!(
+        super::case_payload::observed_source(
+            &same_class_index,
+            &successor,
+            same_class_index.unique_register(float_reg).unwrap(),
+        )
+        .is_none()
+    );
 }
