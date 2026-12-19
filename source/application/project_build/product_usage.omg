@@ -222,21 +222,21 @@ public machine warn(
 )
     reaches |process|::StandardError
 {
-    let path: u64 = product.files.files[0].path.start;
-    let length: u64 = product.files.files[0].path.len;
-    let first: u64 = product.files.files[0].source.start;
+    let path: u64 = product.files.files[product.primary].path.start;
+    let length: u64 = product.files.files[product.primary].path.len;
+    let first: u64 = product.files.files[product.primary].source.start;
     let used: u64 = product.files.used;
     let limit: u64 = product.checked.parsed.roots.count;
     let id: u64 = product.machine_id;
     mutable graph: Usage;
     transition {
-        used > product.pool.length || first >= used || product.files.files[0].source.len != used - first -> {},
+        used > product.pool.length || first >= used || product.files.files[product.primary].source.len > used - first -> {},
         path > first || length == 0 || length > first - path -> {},
         !product.checked.verdict.admitted || !|ir|::is_ok(@product.checked.lowered) || product.checked.parsed.roots.import_count != 0 -> {},
         product.checked.verdict.checked_machine_count != product.checked.lowered.machine_count || limit != product.checked.lowered.machine_count as u64 -> {},
         id == 0 || id > limit || id > product.checked.lowered.machines.length || limit > graph.rows.length -> {},
         _ -> {
-            let source: @[u8] = @product.pool[first..used];
+            let source: @[u8] = @product.pool[first..first + product.files.files[product.primary].source.len];
             let selected: u32 = product.checked.lowered.machines[id - 1].sym_id;
             transition {
                 !collect(@product.checked, source, selected, @mutable graph, 0, 0, limit) -> {},

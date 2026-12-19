@@ -114,10 +114,75 @@ public data Access<'library> [copy] {
     case Application(registered: bool, library: |bundled|::View<'library>);
 }
 
+// The selected entry is Product source zero. Other bound files follow
+// in capture order, before service declarations and ordinary imports.
+public data Entries<'stage> [copy] {
+    case Empty;
+    case Captured(files: @'stage[|custody|::SourceFile], bytes: @'stage[u8], primary: u64);
+}
+
 public data Origin<'stage, 'library> [copy] {
     case Build;
     case Product;
-    case Bound(inputs: @'stage Workspace, frozen: bool, access: Access<'library>, author: |custody|::SourceFile);
+    case Bound(inputs: @'stage Workspace, entries: Entries<'stage>, frozen: bool, access: Access<'library>, author: |custody|::SourceFile);
+}
+
+public machine with_entries<'stage, 'library>(
+    origin: Origin<'stage, 'library>,
+    files: @'stage[|custody|::SourceFile],
+    bytes: @'stage[u8],
+    primary: u64
+) -> Origin<'stage, 'library> {
+    match origin {
+        Origin::Bound { inputs, frozen, access, author,.. } ->
+            Origin::Bound {
+                inputs: inputs,
+                frozen: frozen,
+                access: access,
+                author: author,
+                entries: Entries::Captured { files: files, bytes: bytes, primary: primary }
+            },
+        _ -> origin
+    }
+}
+
+machine reserve_entries<'stage, 'library>(
+    origin: Origin<'stage, 'library>,
+    requests: @mutable |authored|::EntryImports
+) -> bool {
+    match origin {
+        Origin::Bound { entries,.. } ->
+            match entries {
+                Entries::Empty -> true,
+                Entries::Captured { files, bytes, primary } -> primary < files.length && reserve_files(files, bytes, primary, requests, 0)
+            },
+        _ -> true
+    }
+}
+
+machine reserve_files(
+    files: @[|custody|::SourceFile],
+    bytes: @[u8],
+    primary: u64,
+    requests: @mutable |authored|::EntryImports,
+    index: u64
+) -> bool
+    requires index <= files.length
+    terminates by files.length - index
+{
+    transition {
+        index == files.length -> true,
+        index == primary -> reserve_files(files, bytes, primary, requests, index + 1),
+        _ -> {
+            let path: |custody|::TextSpan = files[index].path;
+            let slot: u64 = requests.local_count;
+            transition {
+                path.len <= 4 || path.start > bytes.length || path.len > bytes.length - path.start -> false,
+                slot >= requests.local_paths.length || |authored|::enqueue_local(@bytes[path.start..path.start + path.len - 4], requests) != slot -> false,
+                _ -> reserve_files(files, bytes, primary, requests, index + 1)
+            }
+        }
+    }
 }
 
 machine has_packages<'stage, 'library>(
@@ -176,6 +241,7 @@ public machine retain<'stage, 'library>(
         source.length == 0 || source.length > workspace.pool.length -> |batch|::BatchResult::InvalidSource,
         product && !|local_sources|::begin(logical_path, @mutable workspace.requests) -> |batch|::BatchResult::InvalidSource,
         !product && !scan_literals(source, parsed, 1, @mutable workspace.successors.reservations, 0) -> |batch|::BatchResult::PageCapacity,
+        !reserve_entries(origin, @mutable workspace.requests) -> |batch|::BatchResult::InvalidSource,
         has_packages(origin) && !|service_declarations|::reserve(@mutable workspace.packages, @mutable workspace.requests) ->
             |batch|::BatchResult::InvalidSource,
         _ -> {
@@ -302,9 +368,30 @@ public machine read<'stage, 'library>(
                     let name: @[u8] = @imports.paths[first..end];
                     let owner: u64 = imports.owners[slot];
                     let stored: bool = match origin {
-                        Origin::Bound { inputs, frozen, access,.. } ->
+                        Origin::Bound { inputs, frozen, access, entries,.. } ->
                             match owner == 0 {
-                                true -> blocks? bound_file(inputs, frozen, name, inventory, prefix, pool, captured, slot),
+                                true ->
+                                    match entries {
+                                        Entries::Captured { files, bytes, primary } ->
+                                            match slot + 1 < files.length {
+                                                false -> blocks? bound_file(inputs, frozen, name, inventory, prefix, pool, captured, slot),
+                                                true -> {
+                                                    let index: u64 = match slot < primary {
+                                                        true -> slot,
+                                                        false -> slot + 1
+                                                    };
+                                                    index < files.length && files[index].dependency_scope == |provenance|::DEP_SCOPE_PRODUCT && reuse_member(
+                                                        name,
+                                                        files[index],
+                                                        bytes,
+                                                        pool,
+                                                        captured,
+                                                        slot
+                                                    )
+                                                }
+                                            },
+                                        _ -> blocks? bound_file(inputs, frozen, name, inventory, prefix, pool, captured, slot)
+                                    },
                                 false ->
                                     match access {
                                         Access::Application { registered, library,.. } ->
@@ -363,35 +450,30 @@ machine bound_file(
         prior > inputs.requests.local_count || reserved > inputs.successors.reservations.requests.local_count -> false,
         frozen || (prior == inputs.requests.local_count && reserved < inputs.successors.reservations.requests.local_count) ->
             store_captured(@inputs.successors, name, pool, files, slot),
-        prior < inputs.requests.local_count -> reuse_member(name, @inputs.captured, @inputs.pool[..], prior, pool, files, slot),
+        prior < inputs.requests.local_count ->
+            prior < inputs.captured.files.length && inputs.captured.used <= inputs.pool.length && inputs.captured.files[prior].dependency_scope == |provenance|::DEP_SCOPE_BUILD
+                && reuse_member(name, inputs.captured.files[prior], @inputs.pool[..inputs.captured.used], pool, files, slot),
         _ -> blocks? |local|::read_file(inventory, prefix, name, pool, files, slot) in |local|::Stored::Present
     }
 }
 
 machine reuse_member(
     name: @[u8],
-    captured: @|local|::Captured,
+    file: |custody|::SourceFile,
     bytes: @[u8],
-    slot: u64,
     pool: @mutable [u8],
     files: @mutable |local|::Captured,
     output: u64
 ) -> bool {
+    let first: u64 = file.path.start;
+    let body: u64 = file.source.start;
+    let end: u64 = body +| file.source.len;
     transition {
-        slot >= captured.files.length || captured.used > bytes.length -> false,
-        _ -> {
-            let file: |custody|::SourceFile = captured.files[slot];
-            let first: u64 = file.path.start;
-            let body: u64 = file.source.start;
-            let end: u64 = body +| file.source.len;
-            transition {
-                file.origin != |custody|::SOURCE_ORIGIN_USER || file.dependency_scope != |provenance|::DEP_SCOPE_BUILD -> false,
-                first >= body || body > bytes.length || body >= end || end > bytes.length || end > captured.used -> false,
-                body - first != file.path.len || end - body != file.source.len -> false,
-                !|tokens|::bytes_equal(name, @bytes[first..body]) -> false,
-                _ -> |local|::store(name, @bytes[body..end], pool, files, output) in |local|::Stored::Present
-            }
-        }
+        file.origin != |custody|::SOURCE_ORIGIN_USER -> false,
+        first >= body || body > bytes.length || body >= end || end > bytes.length -> false,
+        body - first != file.path.len || end - body != file.source.len -> false,
+        !|tokens|::bytes_equal(name, @bytes[first..body]) -> false,
+        _ -> |local|::store(name, @bytes[body..end], pool, files, output) in |local|::Stored::Present
     }
 }
 
@@ -1273,8 +1355,10 @@ machine prepare_product<'stage, 'library>(
                                 @mutable prepared
                             ),
                         false ->
-                            |local_sources|::assemble_package(
+                            |local_sources|::assemble_product(
                                 author.package_identity,
+                                @graph.packages[..0],
+                                private_count,
                                 @workspace.requests,
                                 @mutable workspace.files[..],
                                 count,
@@ -1283,7 +1367,16 @@ machine prepare_product<'stage, 'library>(
                                 @mutable prepared
                             )
                     },
-                _ -> |local_sources|::assemble(@workspace.requests, @mutable workspace.files[..], count, @mutable workspace.pool[..], used, @mutable prepared)
+                _ ->
+                    |local_sources|::assemble_standalone(
+                        private_count,
+                        @workspace.requests,
+                        @mutable workspace.files[..],
+                        count,
+                        @mutable workspace.pool[..],
+                        used,
+                        @mutable prepared
+                    )
             };
             transition {
                 !assembled || private_count >= count || prepared.roots.shared_count != 0 -> false,

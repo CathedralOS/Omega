@@ -9,6 +9,7 @@ use root_bindings.omg as bindings;
 // hidden match so the normal policy can distinguish it from an absent name.
 public machine candidates(
     product: @|symbols|::ResolvedSyntaxSideTable,
+    scope: u32,
     source_id: u64,
     length: u64,
     name: u32,
@@ -26,7 +27,7 @@ public machine candidates(
                 true -> {
                     let selected: bool = product.machine_name_spans[i].source_id == source_id && product.machine_name_spans[i].span.start < product.machine_name_spans[i].span.end
                         && product.machine_name_spans[i].span.end <= length;
-                    let visible: bool = selected && product.symbol_parent[i] == |symbols|::ROOT_SYMBOL && product.symbol_decl_index[i] != |symbols|::NO_ROOT_DECLARATION
+                    let visible: bool = selected && product.symbol_parent[i] == scope && product.symbol_decl_index[i] != |symbols|::NO_ROOT_DECLARATION
                         && product.machine_overloads[i].free && !product.installed_machine_header[i] && product.machine_attached_data[i] == |symbols|::SYMBOL_NONE;
                     let row: |bindings|::MachineBindingCandidate = |bindings|::MachineBindingCandidate {
                         symbol_id: i + 1,
@@ -47,7 +48,7 @@ public machine candidates(
                 },
                 false -> {}
             };
-            candidates(product, source_id, length, name, rows, i + 1)
+            candidates(product, scope, source_id, length, name, rows, i + 1)
         }
     }
 }

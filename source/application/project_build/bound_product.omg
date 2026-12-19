@@ -1,3 +1,4 @@
+use {build_entry}/product/declarations/imported_member.omg as imported;
 // Resolve the alias while the Build page is live. The imported Product has
 // its own file table, syntax and checked workspace, including on a second
 // target in the same command.
@@ -31,6 +32,9 @@ public data Workspace {
     wrong_mode: bool;
     imports: |authored|::EntryImports;
     files: |local|::Captured;
+    file_count: u64;
+    primary: u64;
+    diagnostic: u64;
     capture_failed: bool;
     frozen: bool;
     pool: [u8; 1048576];
@@ -47,6 +51,9 @@ public machine begin(
 ) {
     workspace.checked.verdict.admitted = false;
     workspace.files.used = 0;
+    workspace.file_count = 0;
+    workspace.primary = 0;
+    workspace.diagnostic = 0;
     workspace.files.product = true;
     workspace.capture_failed = false;
     workspace.machine_id = 0;
@@ -165,9 +172,9 @@ public machine preparation_message(
     }
 }
 
-// The alias is a span of the Build that selected the retained Product.
+// The capture is shared across targets. Only the selected source zero changes.
 public data Member [copy] {
-    case Captured(alias: |custody|::TextSpan);
+    case Captured;
     case Failed(reason: Preparation);
 }
 
@@ -212,27 +219,33 @@ public machine capture_entry(
             transition selected {
                 |deferred|::Selection::Refused -> Member::Failed { reason: Preparation::InvisibleBinding },
                 |deferred|::Selection::Local { ordinal } -> {
+                    let size: u64 = workspace.imports.local_count;
+                    let index: u64 = match workspace.planning.validated.binding_count == 1 {
+                        true -> workspace.planning.validated.binding_indices[0],
+                        false -> 0
+                    };
+                    let primary: u64 = capture_slot(@workspace.imports, index);
                     transition {
-                        ordinal >= count || workspace.imports.local_count != 1 -> Member::Failed { reason: Preparation::InvalidImport },
+                        ordinal >= count || primary >= size || size > workspace.files.files.length -> Member::Failed { reason: Preparation::InvalidImport },
+                        workspace.capture_failed -> Member::Failed { reason: Preparation::ReadFailed },
+                        workspace.files.used != 0 && (workspace.frozen != frozen || workspace.file_count != size || !same_members(workspace, 0)) ->
+                            Member::Failed { reason: Preparation::PathChanged },
+                        workspace.files.used == 0 && !blocks? |build|::read(|build|::Origin::Bound { inputs: inputs, entries: |build|::Entries::Empty, author: inputs.files[0], frozen: frozen, access: |build|::Access::Local }, @inputs.packages, @workspace.imports, inventory, prefix, @mutable workspace.pool[..], @mutable workspace.files, 0) -> {
+                            workspace.capture_failed = true;
+                            Member::Failed { reason: Preparation::ReadFailed }
+                        },
                         _ -> {
-                            let first: u64 = roots.imports[ordinal].alias.source_span.span.start;
-                            let limit: u64 = roots.imports[ordinal].alias.source_span.span.end;
-                            transition {
-                                first >= limit || limit > source.length -> Member::Failed { reason: Preparation::InvalidAlias },
-                                workspace.capture_failed -> Member::Failed { reason: Preparation::ReadFailed },
-                                workspace.files.used != 0 && (workspace.frozen != frozen || !same_member(workspace)) ->
-                                    Member::Failed { reason: Preparation::PathChanged },
-                                workspace.files.used == 0 && !blocks? |build|::read(|build|::Origin::Bound { inputs: inputs, author: inputs.files[0], frozen: frozen, access: |build|::Access::Local }, @inputs.packages, @workspace.imports, inventory, prefix, @mutable workspace.pool[..], @mutable workspace.files, 0) -> {
-                                    workspace.capture_failed = true;
-                                    Member::Failed { reason: Preparation::ReadFailed }
+                            match workspace.primary != primary {
+                                true -> {
+                                    workspace.checked.verdict.admitted = false;
                                 },
-                                _ -> {
-                                    workspace.frozen = frozen;
-                                    Member::Captured {
-                                        alias: |custody|::TextSpan { start: first, len: limit - first }
-                                    }
-                                }
-                            }
+                                false -> {}
+                            };
+                            workspace.primary = primary;
+                            workspace.diagnostic = primary;
+                            workspace.file_count = size;
+                            workspace.frozen = frozen;
+                            Member::Captured
                         }
                     }
                 }
@@ -241,58 +254,130 @@ public machine capture_entry(
     }
 }
 
-// One command owns one Build and one local Product. Keep the bytes from
-// the first successful capture even if a second target selects another
-// entry in that file. Each target must still prove its own binding.
-machine same_member(
-    workspace: @Workspace
-) -> bool {
-    let path: |custody|::TextSpan = workspace.imports.local_paths[0];
-    let captured: |custody|::TextSpan = workspace.files.files[0].path;
-    let first: u64 = path.start;
-    let end: u64 = first +| path.len;
-    let count: u64 = captured.len;
+machine capture_slot(
+    imports: @|authored|::EntryImports,
+    index: u64
+) -> u64 {
+    match {
+        index >= imports.count || index >= imports.edges.length -> imports.local_count,
+        _ ->
+            match imports.edges[index].target {
+                |authored|::Target::Local { slot } -> slot,
+                _ -> imports.local_count
+            }
+    }
+}
+
+machine same_members(
+    workspace: @Workspace,
+    i: u64
+) -> bool
+    requires i <= workspace.file_count
+    terminates by workspace.file_count - i
+{
     transition {
-        first >= end || end > workspace.imports.used || end > workspace.imports.paths.length || end - first != path.len -> false,
-        captured.start != 0 || count != path.len || count > workspace.files.used || count > workspace.pool.length -> false,
-        _ -> |targets|::bytes_eq(@workspace.imports.paths[first..end], @workspace.pool[..count])
+        i == workspace.file_count -> true,
+        i >= workspace.files.files.length || i >= workspace.imports.local_paths.length -> false,
+        workspace.files.used > workspace.pool.length || workspace.imports.used > workspace.imports.paths.length -> false,
+        _ ->
+            |custody|::text_span_eq(
+                workspace.imports.local_paths[i],
+                @workspace.imports.paths[..workspace.imports.used],
+                workspace.files.files[i].path,
+                @workspace.pool[..workspace.files.used]
+            ) && same_members(workspace, i + 1)
+    }
+}
+
+machine capture_modes(
+    roots: @|parser|::ParsedRootItems,
+    output: @mutable |product|::Parameters
+) -> bool {
+    let count: u64 = roots.parameters.used as u64;
+    count <= roots.parameters.items.length && |product|::capture_modes(@roots.parameters.items[..count], output)
+}
+
+// Rejoin each binding to its own module, including when two entry
+// declarations have identical spellings. Product page zero is primary.
+machine binding_pages(
+    imports: @|authored|::EntryImports,
+    roots: @|parser|::ParsedRootItems,
+    primary: u64,
+    pages: @|build|::Workspace,
+    parameters: @mutable [|product|::Parameters],
+    output: @mutable [|imported|::Page],
+    i: u64
+) -> bool
+    requires i <= imports.count
+    terminates by imports.count - i
+{
+    transition {
+        i == imports.count -> true,
+        i >= output.length || i >= imports.edges.length -> false,
+        _ -> {
+            let ordinal: u64 = imports.edges[i].ordinal;
+            let slot: u64 = capture_slot(imports, i);
+            let page: u64 = match {
+                slot == primary -> 0,
+                slot < primary -> slot +| 1,
+                _ -> slot
+            };
+            transition {
+                ordinal >= roots.import_count || ordinal >= roots.imports.length || slot >= imports.local_count -> false,
+                page >= pages.retained || page >= pages.files.length || page > pages.additional_bindings.length || page > pages.additional.length || page >= parameters.length ->
+                    false,
+                pages.files[page].source_id.index != page -> false,
+                _ -> {
+                    let start: u64 = roots.imports[ordinal].alias.source_span.span.start;
+                    let end: u64 = roots.imports[ordinal].alias.source_span.span.end;
+                    output[i] = |imported|::Page {
+                        file: pages.files[page],
+                        alias: |custody|::TextSpan { start: start, len: end -| start },
+                        scope: match page == 0 {
+                            true -> |symbols|::ROOT_SYMBOL,
+                            false -> pages.additional_bindings[page - 1].module_scope
+                        }
+                    };
+                    transition {
+                        page != 0 && !capture_modes(@pages.additional[page - 1].parsed.roots, @mutable parameters[page]) -> false,
+                        _ -> binding_pages(imports, roots, primary, pages, parameters, output, i + 1)
+                    }
+                }
+            }
+        }
     }
 }
 
 // Resolve the binding only after the Product entry has passed the same
 // source checks as a directly selected file. Recheck every target slot.
 public machine select_entry(
-    build_file: @|custody|::SourceFile,
-    alias: @[u8],
+    inputs: @|build|::Workspace,
+    roots: @|parser|::ParsedRootItems,
+    pages: @|build|::Workspace,
     target: u8,
     workspace: @mutable Workspace
 ) -> Preparation
     crashes? Trap
 {
-    // read() captured the exact relative path and bytes authorized by the
-    // project inventory. Establish the Product's own source zero, never a
-    // Build-scope resolver row or a package chosen by the imported source.
-    let member: |custody|::SourceFile = |custody|::SourceFile {
-        path: workspace.files.files[0].path,
-        source: workspace.files.files[0].source,
-        origin: |custody|::SOURCE_ORIGIN_USER,
-        dependency_scope: |provenance|::DEP_SCOPE_PRODUCT,
-        resolution_stratum: |custody|::STRATUM_BASE,
-        has_package_identity: build_file.has_package_identity,
-        package_identity: build_file.package_identity,
-        ..
-    };
+    mutable parameters: [|product|::Parameters; |product|::ENTRY_CAPACITY];
+    mutable rows: [|imported|::Page; |product|::ENTRY_CAPACITY];
+    let member: |custody|::SourceFile = workspace.files.files[workspace.primary];
+    mutable author: |custody|::SourceFile = inputs.files[0];
+    author.has_package_identity = pages.files[0].has_package_identity;
+    author.package_identity = pages.files[0].package_identity;
     let start: u64 = member.source.start;
     let length: u64 = member.source.len;
     let used: u64 = workspace.files.used;
     transition {
-        used > workspace.pool.length || start > used || length == 0 || length != used - start -> Preparation::InvalidSource,
+        used > workspace.pool.length || start > used || length == 0 || length > used - start -> Preparation::InvalidSource,
+        inputs.source_length > inputs.pool.length || pages.retained == 0 || pages.retained - 1 > pages.additional.length -> Preparation::InvalidSources,
+        workspace.imports.count != workspace.selected.count || workspace.imports.count > rows.length -> Preparation::InvalidBinding,
+        !binding_pages(@workspace.imports, roots, workspace.primary, pages, @mutable parameters[..], @mutable rows[..], 0) -> Preparation::InvalidImport,
         _ -> {
-            let source: @[u8] = @workspace.pool[start..used];
+            let source: @[u8] = @workspace.pool[start..start + length];
             transition {
                 !workspace.checked.verdict.admitted -> Preparation::InvalidSource,
-                (workspace.checked.parsed.roots.parameters.used as u64) > workspace.checked.parsed.roots.parameters.items.length ->
-                    Preparation::InvalidParameters,
+                !capture_modes(@workspace.checked.parsed.roots, @mutable parameters[0]) -> Preparation::InvalidParameters,
                 _ -> {
                     let planned_index: u64 = match workspace.planning.validated.binding_count == 1 {
                         true -> workspace.planning.validated.binding_indices[0],
@@ -300,17 +385,18 @@ public machine select_entry(
                     };
                     let choice: |product|::Selection = |product|::select(
                         @workspace.selected,
-                        build_file,
-                        alias,
-                        @member,
+                        @author,
+                        @inputs.pool[..inputs.source_length],
+                        @rows[..workspace.imports.count],
                         @workspace.checked.resolved,
-                        @workspace.checked.parsed.roots.parameters.items[..workspace.checked.parsed.roots.parameters.used as u64],
+                        @parameters[..],
                         @workspace.checked.typed,
                         target,
                         planned_index
                     );
                     transition choice {
                         |product|::Selection::WrongArguments { name, index, actual, mode } -> {
+                            workspace.diagnostic = capture_slot(@workspace.imports, index);
                             workspace.wrong_mode = mode;
                             workspace.argument_type = actual;
                             workspace.wrong_arguments = index;
@@ -321,12 +407,14 @@ public machine select_entry(
                             workspace.unknown = index;
                             Preparation::UnknownMachine
                         },
-                        |product|::Selection::UnexpectedResult { name } -> {
+                        |product|::Selection::UnexpectedResult { name, index } -> {
+                            workspace.diagnostic = capture_slot(@workspace.imports, index);
                             workspace.mismatch.name = name;
                             workspace.unexpected_result = true;
                             Preparation::UnexpectedResult
                         },
                         |product|::Selection::WrongArity { problem } -> {
+                            workspace.diagnostic = capture_slot(@workspace.imports, problem.index);
                             workspace.mismatch = problem;
                             Preparation::WrongArity
                         },

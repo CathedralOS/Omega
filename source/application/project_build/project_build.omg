@@ -3087,17 +3087,17 @@ machine report_member_check(
 ) -> bool
     reaches |process|::StandardError
 {
-    let file: |custody|::TextSpan = product.files.files[0].source;
-    let name: |custody|::TextSpan = product.files.files[0].path;
+    let file: |custody|::TextSpan = product.files.files[product.primary].source;
+    let name: |custody|::TextSpan = product.files.files[product.primary].path;
     let used: u64 = product.files.used;
     let owner: |planner|::ManifestTextSpan = product.planning.manifest.product_name;
     let size: u64 = product.planning.manifest.text_len;
     transition {
-        used > product.pool.length || file.start > used || file.len != used - file.start -> failure("omega: invalid Product source"),
+        used > product.pool.length || file.start > used || file.len > used - file.start -> failure("omega: invalid Product source"),
         name.start > file.start || name.len == 0 || name.len > file.start - name.start -> failure("omega: invalid Product path"),
         size > product.planning.manifest.text_pool.length || owner.offset > size || owner.length > size - owner.offset -> failure("omega: invalid Product name"),
         _ -> {
-            let bytes: @[u8] = @product.pool[file.start..used];
+            let bytes: @[u8] = @product.pool[file.start..file.start + file.len];
             let member: @[u8] = @product.pool[name.start..name.start + name.len];
             let package_name: @[u8] = @product.planning.manifest.text_pool[owner.offset..owner.offset + owner.length];
             mutable path: [u8; 12288];
@@ -3135,18 +3135,18 @@ machine report_entry_shape(
     let problem: |local|::ArityMismatch = product.mismatch;
     let first: u64 = problem.name.start;
     let end: u64 = problem.name.end;
-    let source: |custody|::TextSpan = product.files.files[0].source;
-    let path: |custody|::TextSpan = product.files.files[0].path;
+    let source: |custody|::TextSpan = product.files.files[product.diagnostic].source;
+    let path: |custody|::TextSpan = product.files.files[product.diagnostic].path;
     let used: u64 = product.files.used;
     let package_name: |planner|::ManifestTextSpan = product.planning.manifest.product_name;
     let length: u64 = product.planning.manifest.text_len;
     transition {
         first >= end || end > source.len -> false,
-        used > product.pool.length || source.start > used || source.len != used - source.start -> false,
+        used > product.pool.length || source.start > used || source.len > used - source.start -> false,
         path.start > source.start || path.len == 0 || path.len > source.start - path.start -> false,
         length > product.planning.manifest.text_pool.length || package_name.offset > length || package_name.length > length - package_name.offset -> false,
         _ -> {
-            let bytes: @[u8] = @product.pool[source.start..used];
+            let bytes: @[u8] = @product.pool[source.start..source.start + source.len];
             let description: @[u8] = match problem.expected == 0 {
                 true -> "hosted `ProgramEntry` exposes no arrival parameters, but `",
                 false -> "the installed entry supplies its declared arrival parameters, but `"
@@ -3379,6 +3379,7 @@ public machine prepare_application(
                         false -> inputs.files[0]
                     };
                     let origin: |build_sources|::Origin = |build_sources|::Origin::Bound {
+                        entries: |build_sources|::Entries::Empty,
                         inputs: inputs,
                         frozen: frozen_successor,
                         author: author,
@@ -3458,7 +3459,7 @@ public machine prepare_application(
                             product.machine_id = 0;
                             false
                         },
-                        frozen_successor && (used == 0 || used > product.pool.length || !|build_sources|::frozen_product(inputs, product.files.files[0], @product.pool[..used])) -> {
+                        frozen_successor && (used == 0 || used > product.pool.length || product.file_count > product.files.files.length || !frozen_entries(inputs, @product.files.files[..product.file_count], @product.pool[..used], 0)) -> {
                             product.machine_id = 0;
                             fail_child(command, root_display, "successor Product differs from captured package")
                         },
@@ -3601,6 +3602,21 @@ machine bind_services(
     }
 }
 
+machine frozen_entries(
+    inputs: @|build_sources|::Workspace,
+    files: @[|custody|::SourceFile],
+    pool: @[u8],
+    index: u64
+) -> bool
+    requires index <= files.length
+    terminates by files.length - index
+{
+    transition index == files.length {
+        true -> true,
+        false -> |build_sources|::frozen_product(inputs, files[index], pool) && frozen_entries(inputs, files, pool, index + 1)
+    }
+}
+
 machine prepare_bound_member<'stage, 'library>(
     inputs: @|build_sources|::Workspace,
     roots: @|parser|::ParsedRootItems,
@@ -3621,17 +3637,16 @@ machine prepare_bound_member<'stage, 'library>(
 {
     transition blocks? |bound|::capture_entry(frozen, inputs, roots, inventory, prefix, product) {
         |bound|::Member::Failed { reason } -> reason,
-        |bound|::Member::Captured { alias } -> {
-            let path: |custody|::TextSpan = product.files.files[0].path;
-            let body: |custody|::TextSpan = product.files.files[0].source;
+        |bound|::Member::Captured -> {
+            let path: |custody|::TextSpan = product.files.files[product.primary].path;
+            let body: |custody|::TextSpan = product.files.files[product.primary].source;
             let used: u64 = product.files.used;
             transition {
-                inputs.source_length > inputs.pool.length || alias.start > inputs.pool.length || alias.len > inputs.pool.length - alias.start ->
-                    |bound|::Preparation::InvalidAlias,
-                used > product.pool.length || body.start >= used || body.len != used - body.start -> |bound|::Preparation::InvalidSource,
-                path.start != 0 || path.len == 0 || path.len != body.start -> |bound|::Preparation::InvalidSource,
+                used > product.pool.length || body.start >= used || body.len > used - body.start -> |bound|::Preparation::InvalidSource,
+                path.len == 0 || path.start > body.start || path.len != body.start - path.start -> |bound|::Preparation::InvalidSource,
+                product.file_count > product.files.files.length -> |bound|::Preparation::InvalidSource,
                 _ -> {
-                    let source: @[u8] = @product.pool[body.start..used];
+                    let source: @[u8] = @product.pool[body.start..body.start + body.len];
                     let prepared: |bound|::Preparation = match {
                         product.checked.verdict.admitted && product.checked.lowered.boundary_provider_selection_count == 0 && product.checked.lowered.native_binding_count == 0 && product.planning.providers.requests.count == 0 && retained_children.provider_count == 0 && retained_children.native_count == 0 ->
                             |bound|::Preparation::Ready,
@@ -3639,8 +3654,22 @@ machine prepare_bound_member<'stage, 'library>(
                         !(|syntax|::parse_page(source, 0, 1, false, @mutable product.checked.parsed) in |syntax|::ParseResult::Complete) ->
                             |bound|::Preparation::ParseFailed,
                         _ -> {
-                            let logical_path: @[u8] = @product.pool[..path.len];
-                            let loaded: SourceCheck = blocks? lower_product(origin, source, logical_path, prefix, inventory, pages, @mutable product.checked);
+                            let logical_path: @[u8] = @product.pool[path.start..body.start];
+                            let bound_origin: |build_sources|::Origin = |build_sources|::with_entries(
+                                origin,
+                                @product.files.files[..product.file_count],
+                                @product.pool[..used],
+                                product.primary
+                            );
+                            let loaded: SourceCheck = blocks? lower_product(
+                                bound_origin,
+                                source,
+                                logical_path,
+                                prefix,
+                                inventory,
+                                pages,
+                                @mutable product.checked
+                            );
                             let count: u64 = pages.packages.ceilings.count;
                             let index: u64 = match loaded in SourceCheck::Pending {
                                 true -> bind_services(pages, @product.checked.resolved, 0, count),
@@ -3683,7 +3712,7 @@ machine prepare_bound_member<'stage, 'library>(
                     };
                     transition prepared in |bound|::Preparation::Ready {
                         false -> prepared,
-                        true -> |bound|::select_entry(@inputs.files[0], @inputs.pool[alias.start..alias.start + alias.len], target, product)
+                        true -> |bound|::select_entry(inputs, roots, pages, target, product)
                     }
                 }
             }
@@ -3905,6 +3934,7 @@ machine prepare_registered_test_product(
                 },
                 _ -> {
                     let origin: |build_sources|::Origin = |build_sources|::Origin::Bound {
+                        entries: |build_sources|::Entries::Empty,
                         inputs: inputs,
                         author: inputs.files[0],
                         frozen: frozen,

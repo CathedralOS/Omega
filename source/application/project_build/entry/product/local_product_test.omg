@@ -1,3 +1,4 @@
+use product/declarations/imported_member.omg as imported;
 use host/provider_requests.omg as selections;
 use host/provider_requests_test.omg as provider_fixture;
 use {build_evaluation_host_results}/binding_tickets.omg as tickets;
@@ -356,6 +357,25 @@ machine check_provider_package(
     |fixture|::check(graph.requires_admission && graph.pending_providers == 0);
 }
 
+machine select(
+    roots: @|executed|::Executed,
+    author: @|custody|::SourceFile,
+    alias: @[u8],
+    member: @|custody|::SourceFile,
+    product: @|symbols|::ResolvedSyntaxSideTable,
+    parameters: @[|machines|::StateParameterNode],
+    typed: @|types|::TypedSyntaxSideTable,
+    target: u8,
+    index: u64
+) -> |local|::Selection {
+    let pages: [|imported|::Page; 3] = |fixture|::pages(member, alias.length);
+    mutable modes: [|local|::Parameters; 1];
+    transition {
+        !|local|::capture_modes(parameters, @mutable modes[0]) -> |local|::Selection::Refused,
+        _ -> |local|::select(roots, author, alias, @pages[..], product, @modes[..], typed, target, index)
+    }
+}
+
 public trait LocalProductTests {
     machine run(
         product: @mutable |symbols|::ResolvedSyntaxSideTable
@@ -390,27 +410,27 @@ public machine test_two_targets_select_different_local_machines(
     roots.rows[1].slot = |symbols|::intern_name(@mutable roots.names, "macos_arm64::ProgramEntry");
     roots.rows[1].implementation = |symbols|::intern_name(@mutable roots.names, "|app|::main");
     roots.count = 2;
-    match |local|::select(@roots, @build_file, "app", @member, product, @parameters[..], @typed, |targets|::PROFILE_LINUX_X64, 0) {
+    match select(@roots, @build_file, "app", @member, product, @parameters[..], @typed, |targets|::PROFILE_LINUX_X64, 0) {
         |local|::Selection::Selected { slot, symbol } -> |fixture|::check(slot.owner == |targets|::PROFILE_LINUX_X64 && symbol == (other as u64)),
         _ -> {
             crash Trap;
         }
     };
-    match |local|::select(@roots, @build_file, "app", @member, product, @parameters[..], @typed, |targets|::PROFILE_MACOS_ARM64, 1) {
+    match select(@roots, @build_file, "app", @member, product, @parameters[..], @typed, |targets|::PROFILE_MACOS_ARM64, 1) {
         |local|::Selection::Selected { slot, symbol } -> |fixture|::check(slot.owner == |targets|::PROFILE_MACOS_ARM64 && symbol == (primary as u64)),
         _ -> {
             crash Trap;
         }
     };
-    |fixture|::check(|local|::select(@roots, @build_file, "app", @member, product, @parameters[..], @typed, |targets|::PROFILE_WINDOWS_X64, 2) in |local|::Selection::Missing);
-    |fixture|::check(|local|::select(@roots, @build_file, "other", @member, product, @parameters[..], @typed, |targets|::PROFILE_LINUX_X64, 0) in |local|::Selection::Refused);
-    |fixture|::check(|local|::select(@roots, @build_file, "app", @member, product, @parameters[..], @typed, |targets|::PROFILE_LINUX_X64, 1) in |local|::Selection::Refused);
+    |fixture|::check(select(@roots, @build_file, "app", @member, product, @parameters[..], @typed, |targets|::PROFILE_WINDOWS_X64, 2) in |local|::Selection::Missing);
+    |fixture|::check(select(@roots, @build_file, "other", @member, product, @parameters[..], @typed, |targets|::PROFILE_LINUX_X64, 0) in |local|::Selection::Refused);
+    |fixture|::check(select(@roots, @build_file, "app", @member, product, @parameters[..], @typed, |targets|::PROFILE_LINUX_X64, 1) in |local|::Selection::Refused);
     // Target selection cannot hide a malformed binding for another profile.
     typed.sym_types[main_row] = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_MACHINE, 0, 0, |types|::TYPE_U32);
-    |fixture|::check(|local|::select(@roots, @build_file, "app", @member, product, @parameters[..], @typed, |targets|::PROFILE_LINUX_X64, 0) in |local|::Selection::UnexpectedResult);
+    |fixture|::check(select(@roots, @build_file, "app", @member, product, @parameters[..], @typed, |targets|::PROFILE_LINUX_X64, 0) in |local|::Selection::UnexpectedResult);
     typed.sym_types[main_row] = unit;
     product.machine_overloads[main_row].parameter_count = 1;
-    match |local|::select(@roots, @build_file, "app", @member, product, @parameters[..], @typed, |targets|::PROFILE_LINUX_X64, 0) {
+    match select(@roots, @build_file, "app", @member, product, @parameters[..], @typed, |targets|::PROFILE_LINUX_X64, 0) {
         |local|::Selection::WrongArity { problem } ->
             |fixture|::check(problem.expected == 0 && problem.actual == 1 && problem.name.start == 8 && problem.name.end == 12),
         _ -> {
@@ -420,18 +440,18 @@ public machine test_two_targets_select_different_local_machines(
     product.machine_overloads[main_row].parameter_count = 0;
     // An invalid binding for macOS must also invalidate the Linux request.
     roots.rows[1].implementation = |symbols|::intern_name(@mutable roots.names, "|app|::absent");
-    match |local|::select(@roots, @build_file, "app", @member, product, @parameters[..], @typed, |targets|::PROFILE_LINUX_X64, 0) {
+    match select(@roots, @build_file, "app", @member, product, @parameters[..], @typed, |targets|::PROFILE_LINUX_X64, 0) {
         |local|::Selection::Unknown { index } -> |fixture|::check(index == 1 && |targets|::bytes_eq(|local|::implementation(@roots, index), "|app|::absent")),
         _ -> {
             crash Trap;
         }
     };
     roots.rows[1].slot = roots.rows[0].slot;
-    |fixture|::check(|local|::select(@roots, @build_file, "app", @member, product, @parameters[..], @typed, |targets|::PROFILE_LINUX_X64, 0) in |local|::Selection::Unknown);
+    |fixture|::check(select(@roots, @build_file, "app", @member, product, @parameters[..], @typed, |targets|::PROFILE_LINUX_X64, 0) in |local|::Selection::Unknown);
     |fixture|::check(|local|::implementation(@roots, roots.count).length == 0);
     roots.rows[1].implementation = |symbols|::intern_name(@mutable roots.names, "|app|::main");
     roots.rows[1].slot = |symbols|::intern_name(@mutable roots.names, "linux_x86_64::CliEntry");
-    match |local|::select(@roots, @build_file, "app", @member, product, @parameters[..], @typed, |targets|::PROFILE_LINUX_X64, 0) {
+    match select(@roots, @build_file, "app", @member, product, @parameters[..], @typed, |targets|::PROFILE_LINUX_X64, 0) {
         |local|::Selection::WrongArity { problem } -> |fixture|::check(problem.expected == 1 && problem.actual == 0),
         _ -> {
             crash Trap;
@@ -439,7 +459,7 @@ public machine test_two_targets_select_different_local_machines(
     };
     // Both arities are wrong. Report the first executed request first.
     product.machine_overloads[start_row].parameter_count = 1;
-    match |local|::select(@roots, @build_file, "app", @member, product, @parameters[..], @typed, |targets|::PROFILE_LINUX_X64, 0) {
+    match select(@roots, @build_file, "app", @member, product, @parameters[..], @typed, |targets|::PROFILE_LINUX_X64, 0) {
         |local|::Selection::WrongArity { problem } -> |fixture|::check(problem.expected == 0 && problem.actual == 1 && problem.name.end == 13),
         _ -> {
             crash Trap;
@@ -454,7 +474,7 @@ public machine test_two_targets_select_different_local_machines(
     let wrong: u32 = typed.pool.args_count;
     |fixture|::check(|types|::append_type_arg(@mutable typed.pool, |types|::TYPE_U64));
     typed.sym_types[main_row] = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_MACHINE, wrong, 1, |types|::TYPE_UNIT);
-    match |local|::select(@roots, @build_file, "app", @member, product, @parameters[..], @typed, |targets|::PROFILE_LINUX_X64, 0) {
+    match select(@roots, @build_file, "app", @member, product, @parameters[..], @typed, |targets|::PROFILE_LINUX_X64, 0) {
         |local|::Selection::WrongArguments { name, index, actual, mode } ->
             |fixture|::check(name.end == 12 && index == 1 && actual == |types|::TYPE_U64 && !mode && |targets|::bytes_eq(
                 |local|::slot_path(@roots, index),
@@ -483,7 +503,7 @@ public machine test_two_targets_select_different_local_machines(
     roots.rows[1].slot = |symbols|::intern_name(@mutable roots.names, "linux_arm64::CliEntry");
     // The x64 target must reject an inadmissible ARM64 binding too.
     parameters[0].is_const = true;
-    match |local|::select(@roots, @build_file, "app", @member, product, @parameters[..], @typed, |targets|::PROFILE_LINUX_X64, 0) {
+    match select(@roots, @build_file, "app", @member, product, @parameters[..], @typed, |targets|::PROFILE_LINUX_X64, 0) {
         |local|::Selection::WrongArguments { index, actual, mode,.. } -> |fixture|::check(mode && index == 1 && actual == arguments),
         _ -> {
             crash Trap;
@@ -491,29 +511,29 @@ public machine test_two_targets_select_different_local_machines(
     };
     parameters[0].is_const = false;
     parameters[0].is_erased = true;
-    |fixture|::check(|local|::select(@roots, @build_file, "app", @member, product, @parameters[..], @typed, |targets|::PROFILE_LINUX_ARM64, 1) in |local|::Selection::WrongArguments);
+    |fixture|::check(select(@roots, @build_file, "app", @member, product, @parameters[..], @typed, |targets|::PROFILE_LINUX_ARM64, 1) in |local|::Selection::WrongArguments);
     parameters[0].is_erased = false;
     parameters[0].is_mutable = true;
-    |fixture|::check(|local|::select(@roots, @build_file, "app", @member, product, @parameters[..], @typed, |targets|::PROFILE_LINUX_X64, 0) in |local|::Selection::WrongArguments);
+    |fixture|::check(select(@roots, @build_file, "app", @member, product, @parameters[..], @typed, |targets|::PROFILE_LINUX_X64, 0) in |local|::Selection::WrongArguments);
     parameters[0].is_mutable = false;
-    |fixture|::check(|local|::select(@roots, @build_file, "app", @member, product, @parameters[..0], @typed, |targets|::PROFILE_LINUX_X64, 0) in |local|::Selection::Refused);
-    match |local|::select(@roots, @build_file, "app", @member, product, @parameters[..], @typed, |targets|::PROFILE_LINUX_ARM64, 1) {
+    |fixture|::check(select(@roots, @build_file, "app", @member, product, @parameters[..0], @typed, |targets|::PROFILE_LINUX_X64, 0) in |local|::Selection::Refused);
+    match select(@roots, @build_file, "app", @member, product, @parameters[..], @typed, |targets|::PROFILE_LINUX_ARM64, 1) {
         |local|::Selection::Selected { slot, symbol } ->
             |fixture|::check(|targets|::entry_slot_eq(slot, |targets|::profile_alternate_entry_slot(|targets|::PROFILE_LINUX_ARM64)) && symbol == (primary as u64)),
         _ -> {
             crash Trap;
         }
     };
-    |fixture|::check(|local|::select(@roots, @build_file, "app", @member, product, @parameters[..], @typed, |targets|::PROFILE_LINUX_ARM64, 0) in |local|::Selection::Refused);
-    |fixture|::check(|local|::select(@roots, @build_file, "app", @member, product, @parameters[..], @typed, |targets|::PROFILE_LINUX_X64, 0) in |local|::Selection::Selected);
+    |fixture|::check(select(@roots, @build_file, "app", @member, product, @parameters[..], @typed, |targets|::PROFILE_LINUX_ARM64, 0) in |local|::Selection::Refused);
+    |fixture|::check(select(@roots, @build_file, "app", @member, product, @parameters[..], @typed, |targets|::PROFILE_LINUX_X64, 0) in |local|::Selection::Selected);
     roots.rows[1].slot = |symbols|::intern_name(@mutable roots.names, "linux_x86_64::CliEntry");
-    |fixture|::check(|local|::select(@roots, @build_file, "app", @member, product, @parameters[..], @typed, |targets|::PROFILE_LINUX_X64, 0) in |local|::Selection::Refused);
+    |fixture|::check(select(@roots, @build_file, "app", @member, product, @parameters[..], @typed, |targets|::PROFILE_LINUX_X64, 0) in |local|::Selection::Refused);
     roots.rows[0].slot = roots.rows[1].slot;
     roots.rows[1].slot = |symbols|::intern_name(@mutable roots.names, "linux_x86_64::ProgramEntry");
     roots.rows[0].implementation = |symbols|::intern_name(@mutable roots.names, "|app|::main");
     roots.rows[1].implementation = |symbols|::intern_name(@mutable roots.names, "|app|::start");
     roots.count = 1;
-    match |local|::select(@roots, @build_file, "app", @member, product, @parameters[..], @typed, |targets|::PROFILE_LINUX_X64, 0) {
+    match select(@roots, @build_file, "app", @member, product, @parameters[..], @typed, |targets|::PROFILE_LINUX_X64, 0) {
         |local|::Selection::Selected { slot, symbol } ->
             |fixture|::check(|targets|::entry_slot_eq(slot, |targets|::profile_alternate_entry_slot(|targets|::PROFILE_LINUX_X64)) && symbol == (primary as u64)),
         _ -> {
@@ -521,20 +541,20 @@ public machine test_two_targets_select_different_local_machines(
         }
     };
     roots.count = 2;
-    |fixture|::check(|local|::select(@roots, @build_file, "app", @member, product, @parameters[..], @typed, |targets|::PROFILE_LINUX_X64, 0) in |local|::Selection::Refused);
+    |fixture|::check(select(@roots, @build_file, "app", @member, product, @parameters[..], @typed, |targets|::PROFILE_LINUX_X64, 0) in |local|::Selection::Refused);
     product.machine_overloads[main_row].parameter_count = 0;
-    match |local|::select(@roots, @build_file, "app", @member, product, @parameters[..], @typed, |targets|::PROFILE_LINUX_X64, 1) {
+    match select(@roots, @build_file, "app", @member, product, @parameters[..], @typed, |targets|::PROFILE_LINUX_X64, 1) {
         |local|::Selection::WrongArity { problem } -> |fixture|::check(problem.expected == 1 && problem.actual == 0 && problem.name.end == 12),
         _ -> {
             crash Trap;
         }
     };
     product.machine_overloads[main_row].parameter_count = 1;
-    |fixture|::check(|local|::select(@roots, @build_file, "app", @member, product, @parameters[..], @typed, |targets|::PROFILE_LINUX_X64, 1) in |local|::Selection::Refused);
+    |fixture|::check(select(@roots, @build_file, "app", @member, product, @parameters[..], @typed, |targets|::PROFILE_LINUX_X64, 1) in |local|::Selection::Refused);
     roots.rows[0].slot = roots.rows[1].slot;
     roots.rows[1].implementation = roots.rows[0].implementation;
     roots.rows[1].slot = roots.rows[0].slot;
-    |fixture|::check(|local|::select(@roots, @build_file, "app", @member, product, @parameters[..], @typed, |targets|::PROFILE_LINUX_X64, 0) in |local|::Selection::Refused);
+    |fixture|::check(select(@roots, @build_file, "app", @member, product, @parameters[..], @typed, |targets|::PROFILE_LINUX_X64, 0) in |local|::Selection::Refused);
 }
 
 machine check_arguments(

@@ -85,6 +85,30 @@ machine plan(
     roots.count = 1;
 }
 
+public machine pages(
+    member: @|custody|::SourceFile,
+    length: u64
+) -> [|imported|::Page; 3] {
+    let page: |imported|::Page = |imported|::Page {
+        file: $member,
+        alias: |custody|::TextSpan { start: 0, len: length },
+        scope: |symbols|::ROOT_SYMBOL
+    };
+    [page, page, page]
+}
+
+machine collect(
+    roots: @|executed|::Executed,
+    build_file: @|custody|::SourceFile,
+    member: @|custody|::SourceFile,
+    product: @|symbols|::ResolvedSyntaxSideTable,
+    missing: @mutable |imported|::MissingMember,
+    output: @mutable |bindings|::AdmittedRootBindingTable
+) -> u8 {
+    let bound: [|imported|::Page; 3] = pages(member, 3);
+    |imported|::collect_local(roots, build_file, "app", @bound[..], product, missing, output)
+}
+
 public machine test_only_the_selected_local_product_supplies_the_executed_roots(
     product: @mutable |symbols|::ResolvedSyntaxSideTable
 )
@@ -106,18 +130,48 @@ public machine test_only_the_selected_local_product_supplies_the_executed_roots(
     roots.rows[1].slot = |symbols|::intern_name(@mutable roots.names, "macos_arm64::ProgramEntry");
     roots.rows[1].implementation = |symbols|::intern_name(@mutable roots.names, "|app|::main");
     roots.count = 2;
-    check(|imported|::collect_local(@roots, @build_file, "app", @member, product, @mutable missing, @mutable result) == |bindings|::ROOT_BIND_OK);
+    check(collect(@roots, @build_file, @member, product, @mutable missing, @mutable result) == |bindings|::ROOT_BIND_OK);
     check(result.count == 2 && result.rows[0].implementation_symbol_id == (wanted as u64) && result.rows[1].implementation_symbol_id == (main as u64));
     check(result.rows[0].slot_id == |imported|::slot_id(|targets|::profile_program_entry_slot(|targets|::PROFILE_LINUX_X64)));
     roots.rows[1].slot = roots.rows[0].slot;
-    check(|imported|::collect_local(@roots, @build_file, "app", @member, product, @mutable missing, @mutable result) == |bindings|::ROOT_BIND_DUPLICATE_SLOT);
+    check(collect(@roots, @build_file, @member, product, @mutable missing, @mutable result) == |bindings|::ROOT_BIND_DUPLICATE_SLOT);
     check(result.count == 0);
     roots.count = 1;
     member.source_id = |source_text|::source_id_new(7);
-    check(|imported|::collect_local(@roots, @build_file, "app", @member, product, @mutable missing, @mutable result) == |bindings|::ROOT_BIND_TARGET_NOT_VISIBLE_IN_PACKAGE);
+    check(collect(@roots, @build_file, @member, product, @mutable missing, @mutable result) == |bindings|::ROOT_BIND_TARGET_NOT_VISIBLE_IN_PACKAGE);
     member.source_id = |source_text|::source_id_new(0);
     _ = declare(product, "start", 0, |symbols|::ROOT_SYMBOL);
-    check(|imported|::collect_local(@roots, @build_file, "app", @member, product, @mutable missing, @mutable result) == |bindings|::ROOT_BIND_TARGET_AMBIGUOUS);
+    check(collect(@roots, @build_file, @member, product, @mutable missing, @mutable result) == |bindings|::ROOT_BIND_TARGET_AMBIGUOUS);
+    check(result.count == 0);
+}
+
+public machine test_equal_names_bind_to_their_own_entry_modules(
+    product: @mutable |symbols|::ResolvedSyntaxSideTable
+)
+    satisfies ImportedMemberTests::run
+    crashes? Trap
+{
+    let primary: u32 = declare(product, "start", 0, |symbols|::ROOT_SYMBOL);
+    let scope: u32 = |symbols|::insert_symbol_raw(product, |symbols|::KIND_MODULE, |symbols|::ROOT_SYMBOL, 0, false, 0, 0, 0);
+    let secondary: u32 = declare(product, "start", 1, scope);
+    mutable roots: |executed|::Executed;
+    plan(@mutable roots, "|app|::start");
+    roots.rows[1] = roots.rows[0];
+    roots.rows[1].slot = |symbols|::intern_name(@mutable roots.names, "macos_arm64::ProgramEntry");
+    roots.rows[1].implementation = |symbols|::intern_name(@mutable roots.names, "|alt|::start");
+    roots.count = 2;
+    let author: |custody|::SourceFile = file(|provenance|::DEP_SCOPE_BUILD);
+    let member: |custody|::SourceFile = file(|provenance|::DEP_SCOPE_PRODUCT);
+    mutable bound: [|imported|::Page; 3] = pages(@member, 3);
+    bound[1].alias.start = 4;
+    bound[1].file.source_id = |source_text|::source_id_new(1);
+    bound[1].scope = scope;
+    mutable missing: |imported|::MissingMember;
+    mutable result: |bindings|::AdmittedRootBindingTable;
+    check(|imported|::collect_local(@roots, @author, "app alt", @bound[..2], product, @mutable missing, @mutable result) == |bindings|::ROOT_BIND_OK);
+    check(result.count == 2 && result.rows[0].implementation_symbol_id == (primary as u64) && result.rows[1].implementation_symbol_id == (secondary as u64));
+    bound[1].scope = |symbols|::ROOT_SYMBOL;
+    check(|imported|::collect_local(@roots, @author, "app alt", @bound[..2], product, @mutable missing, @mutable result) == |bindings|::ROOT_BIND_TARGET_NOT_VISIBLE_IN_PACKAGE);
     check(result.count == 0);
 }
 
@@ -134,43 +188,43 @@ public machine test_foreign_or_missing_paths_never_fall_back_to_main(
     mutable missing: |imported|::MissingMember;
     mutable result: |bindings|::AdmittedRootBindingTable;
     plan(@mutable roots, "|app|::absent");
-    check(|imported|::collect_local(@roots, @build_file, "app", @member, product, @mutable missing, @mutable result) == |bindings|::ROOT_BIND_TARGET_NOT_FOUND);
+    check(collect(@roots, @build_file, @member, product, @mutable missing, @mutable result) == |bindings|::ROOT_BIND_TARGET_NOT_FOUND);
     check(missing.index == 0 && result.count == 0);
     _ = |symbols|::intern_name(@mutable product.names, "absent");
-    check(|imported|::collect_local(@roots, @build_file, "app", @member, product, @mutable missing, @mutable result) == |bindings|::ROOT_BIND_TARGET_NOT_FOUND);
+    check(collect(@roots, @build_file, @member, product, @mutable missing, @mutable result) == |bindings|::ROOT_BIND_TARGET_NOT_FOUND);
     check(missing.index == 0 && result.count == 0);
     // The first spelling is interned for a non-machine. A second,
     // unknown spelling cannot replace its occurrence in the diagnostic.
     roots.rows[1] = roots.rows[0];
     roots.rows[1].implementation = |symbols|::intern_name(@mutable roots.names, "|app|::unknown");
     roots.count = 2;
-    check(|imported|::collect_local(@roots, @build_file, "app", @member, product, @mutable missing, @mutable result) == |bindings|::ROOT_BIND_TARGET_NOT_FOUND);
+    check(collect(@roots, @build_file, @member, product, @mutable missing, @mutable result) == |bindings|::ROOT_BIND_TARGET_NOT_FOUND);
     check(missing.index == 0 && result.count == 0);
     roots.rows[2] = roots.rows[1];
     roots.rows[0].implementation = |symbols|::intern_name(@mutable roots.names, "|app|::main");
     roots.rows[1] = roots.rows[0];
     roots.count = 3;
-    check(|imported|::collect_local(@roots, @build_file, "app", @member, product, @mutable missing, @mutable result) == |bindings|::ROOT_BIND_DUPLICATE_SLOT);
+    check(collect(@roots, @build_file, @member, product, @mutable missing, @mutable result) == |bindings|::ROOT_BIND_DUPLICATE_SLOT);
     check(missing.index == roots.count && result.count == 0);
     plan(@mutable roots, "|lib|::main");
-    check(|imported|::collect_local(@roots, @build_file, "app", @member, product, @mutable missing, @mutable result) == |bindings|::ROOT_BIND_TARGET_NOT_FOUND);
+    check(collect(@roots, @build_file, @member, product, @mutable missing, @mutable result) == |bindings|::ROOT_BIND_TARGET_NOT_FOUND);
     check(missing.index == roots.count);
     plan(@mutable roots, "main");
-    check(|imported|::collect_local(@roots, @build_file, "app", @member, product, @mutable missing, @mutable result) == |bindings|::ROOT_BIND_TARGET_NOT_FOUND);
+    check(collect(@roots, @build_file, @member, product, @mutable missing, @mutable result) == |bindings|::ROOT_BIND_TARGET_NOT_FOUND);
     plan(@mutable roots, "|app|::main");
     roots.rows[0].slot = |symbols|::intern_name(@mutable roots.names, "linux_x86_64::Other");
-    check(|imported|::collect_local(@roots, @build_file, "app", @member, product, @mutable missing, @mutable result) == |bindings|::ROOT_BIND_SLOT_MISMATCH);
+    check(collect(@roots, @build_file, @member, product, @mutable missing, @mutable result) == |bindings|::ROOT_BIND_SLOT_MISMATCH);
     plan(@mutable roots, "|app|::main");
     build_file.source_id.index = 2;
-    check(|imported|::collect_local(@roots, @build_file, "app", @member, product, @mutable missing, @mutable result) == |bindings|::ROOT_BIND_SOURCE_UNSELECTED);
+    check(collect(@roots, @build_file, @member, product, @mutable missing, @mutable result) == |bindings|::ROOT_BIND_SOURCE_UNSELECTED);
     build_file.source_id.index = 0;
     member.dependency_scope = |provenance|::DEP_SCOPE_BUILD;
-    check(|imported|::collect_local(@roots, @build_file, "app", @member, product, @mutable missing, @mutable result) == |bindings|::ROOT_BIND_TARGET_NOT_VISIBLE_IN_PACKAGE);
+    check(collect(@roots, @build_file, @member, product, @mutable missing, @mutable result) == |bindings|::ROOT_BIND_TARGET_NOT_VISIBLE_IN_PACKAGE);
     member.dependency_scope = |provenance|::DEP_SCOPE_PRODUCT;
     member.has_package_identity = true;
-    check(|imported|::collect_local(@roots, @build_file, "app", @member, product, @mutable missing, @mutable result) == |bindings|::ROOT_BIND_TARGET_NOT_VISIBLE_IN_PACKAGE);
+    check(collect(@roots, @build_file, @member, product, @mutable missing, @mutable result) == |bindings|::ROOT_BIND_TARGET_NOT_VISIBLE_IN_PACKAGE);
     build_file.has_package_identity = true;
     build_file.package_identity.digest[31] = 1;
-    check(|imported|::collect_local(@roots, @build_file, "app", @member, product, @mutable missing, @mutable result) == |bindings|::ROOT_BIND_TARGET_NOT_VISIBLE_IN_PACKAGE);
+    check(collect(@roots, @build_file, @member, product, @mutable missing, @mutable result) == |bindings|::ROOT_BIND_TARGET_NOT_VISIBLE_IN_PACKAGE);
     check(result.count == 0);
 }
