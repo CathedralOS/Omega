@@ -267,3 +267,189 @@ fn dependency_path_resolves_root_leaf_and_absent_packages() {
 
     assert!(closure.dependency_path(absent.key()).is_none());
 }
+
+fn synthetic_source(
+    base: &PackageSourceCustody,
+    name: &str,
+    product: &[&str],
+    build: &[&str],
+) -> PackageSourceCustody {
+    let requests = |names: &[&str]| {
+        names
+            .iter()
+            .map(|entry| DependencySourceRequest::Path {
+                explicit_alias: None,
+                location: (*entry).to_owned(),
+            })
+            .collect::<Vec<_>>()
+            .into()
+    };
+    PackageSourceCustody::from_resolved_parts(
+        PackageKey::new(
+            PackageName::parse(name).unwrap(),
+            base.key().source_lineage().clone(),
+        ),
+        BuildDeclarationKind::Package,
+        base.resolution().clone(),
+        base.materialization().clone(),
+        base.snapshot_root().to_path_buf(),
+        base.navigation().clone(),
+        base.selection_evidence().clone(),
+        base.source_limits(),
+        DependencyProjections::new(requests(product), requests(build)),
+    )
+}
+
+#[test]
+fn diamond_conflict_with_dead_end_branch_bounds_requesting_paths_without_blowup() {
+    let base = source("root", &[], &[]);
+    let layers = 32usize;
+    let mut catalog: std::collections::HashMap<String, PackageSourceCustody> =
+        std::collections::HashMap::new();
+
+    for (prefix, terminal_product, terminal_build) in [
+        ("dead", &[][..], &[][..]),
+        ("live", &["shared"][..], &["shared"][..]),
+    ] {
+        for layer in 0..layers {
+            let left = format!("{prefix}_left_{layer}");
+            let right = format!("{prefix}_right_{layer}");
+            let next = format!("{prefix}_{}", layer + 1);
+            catalog.insert(
+                format!("{prefix}_{layer}"),
+                synthetic_source(&base, &format!("{prefix}_{layer}"), &[&left, &right], &[]),
+            );
+            catalog.insert(left.clone(), synthetic_source(&base, &left, &[&next], &[]));
+            catalog.insert(
+                right.clone(),
+                synthetic_source(&base, &right, &[&next], &[]),
+            );
+        }
+        let terminal = format!("{prefix}_{layers}");
+        catalog.insert(
+            terminal.clone(),
+            synthetic_source(&base, &terminal, terminal_product, terminal_build),
+        );
+    }
+
+    let root = synthetic_source(&base, "root", &["dead_0", "live_0"], &[]);
+    let limits = PackageSourceClosureLimits {
+        max_packages: 512,
+        max_dependency_requests: 1024,
+        max_depth: 128,
+    };
+    let mut step = begin(root, limits).unwrap();
+    let result = loop {
+        let pending = match step {
+            SourceClosureStep::Request(pending) => pending,
+            SourceClosureStep::Complete(_) => panic!("expected conflicting custody"),
+        };
+        let DependencySourceRequest::Path { location, .. } = pending.source() else {
+            panic!("expected path dependency");
+        };
+        let custody = if location == "shared" {
+            match pending.purpose() {
+                DependencyPurpose::Product => synthetic_source(&base, "shared", &[], &[]),
+                DependencyPurpose::Build => synthetic_source(&base, "shared", &["different"], &[]),
+            }
+        } else {
+            catalog.get(location).expect("catalogued node").clone()
+        };
+        match pending.complete::<String>(custody) {
+            Ok(next) => step = next,
+            Err(error) => break error,
+        }
+    };
+
+    let PackageSourceClosureResolutionError::ConflictingCustody { conflicts } = result else {
+        panic!("expected conflicting custody, got: {result:?}");
+    };
+    assert_eq!(conflicts.len(), 1);
+    assert_eq!(conflicts[0].key.name().as_str(), "shared");
+    assert_eq!(conflicts[0].candidates.len(), 2);
+    for candidate in &conflicts[0].candidates {
+        assert!(!candidate.requesting_paths.is_empty());
+        assert!(candidate.requesting_paths.len() <= MAX_CONFLICT_REQUESTING_PATHS);
+        for path in &candidate.requesting_paths {
+            assert_eq!(path.root().name().as_str(), "root");
+            assert_eq!(
+                path.steps().last().unwrap().target().name().as_str(),
+                "shared"
+            );
+        }
+    }
+}
+
+#[test]
+fn deep_dependency_chain_validates_and_detects_cycle_iteratively() {
+    use crate::resolution::graph::PackageClosureValidationError;
+
+    let base = source("node_0", &[], &[]);
+    let chain_len = 2500usize;
+    let keys: Vec<PackageKey> = (0..chain_len)
+        .map(|index| {
+            PackageKey::new(
+                PackageName::parse(format!("node_{index}")).unwrap(),
+                base.key().source_lineage().clone(),
+            )
+        })
+        .collect();
+    let make_nodes = |close_cycle: bool| {
+        (0..chain_len)
+            .map(|index| {
+                let mut deps = Vec::new();
+                if index + 1 < chain_len {
+                    let target = keys[index + 1].clone();
+                    deps.push(ResolvedDependency::new(
+                        DependencyPurpose::Product,
+                        0,
+                        AliasName::parse(format!("node_{}", index + 1)).unwrap(),
+                        target,
+                    ));
+                } else if close_cycle {
+                    deps.push(ResolvedDependency::new(
+                        DependencyPurpose::Product,
+                        0,
+                        AliasName::parse("node_0").unwrap(),
+                        keys[0].clone(),
+                    ));
+                }
+                ResolvedPackageNode::new(
+                    ResolvedSourceIdentity::from_validated_parts(
+                        keys[index].clone(),
+                        base.resolution().clone(),
+                    ),
+                    deps,
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+
+    let acyclic = ResolvedPackageClosure::new(
+        keys[0].clone(),
+        BuildDeclarationKind::Package,
+        make_nodes(false),
+    )
+    .expect("deep acyclic chain validates iteratively");
+    assert_eq!(acyclic.packages().len(), chain_len);
+
+    let errors = ResolvedPackageClosure::new(
+        keys[0].clone(),
+        BuildDeclarationKind::Package,
+        make_nodes(true),
+    )
+    .expect_err("deep cyclic chain must report DependencyCycle");
+    let cycle = errors
+        .iter()
+        .find_map(|error| {
+            if let PackageClosureValidationError::DependencyCycle { cycle } = error {
+                Some(cycle)
+            } else {
+                None
+            }
+        })
+        .expect("expected DependencyCycle error");
+    assert_eq!(cycle.len(), chain_len + 1);
+    assert_eq!(cycle.first(), Some(&keys[0]));
+    assert_eq!(cycle.last(), Some(&keys[0]));
+}

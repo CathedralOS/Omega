@@ -503,12 +503,19 @@ impl RequesterResolution {
     }
 }
 
+// Cap conflict explanation path collection and exploration steps so a diamond
+// dependency graph (with up to 2^depth simple paths) or a cyclic conflict graph
+// cannot hang or exhaust memory while constructing `ConflictingCustody`.
+const MAX_CONFLICT_REQUESTING_PATHS: usize = 64;
+const MAX_CONFLICT_PATH_VISITS: usize = 4096;
+
 fn collect_conflicts(
     root_index: usize,
     root: &PackageKey,
     packages: &[AcceptedPackage],
     package_indices_by_key: &[u32],
 ) -> Vec<PackageSourceClosureConflict> {
+    let mut reverse_adjacency: Option<Vec<Vec<u32>>> = None;
     package_indices_by_key
         .iter()
         .filter_map(|&package_position| {
@@ -516,6 +523,8 @@ fn collect_conflicts(
             if package.conflicting_custodies.is_empty() {
                 return None;
             }
+            let reverse =
+                reverse_adjacency.get_or_insert_with(|| build_reverse_adjacency(packages));
             let key = &package.key;
             let candidates =
                 std::iter::once((&package.custody, package.primary_origins.as_slice()))
@@ -525,14 +534,27 @@ fn collect_conflicts(
                             .iter()
                             .map(|candidate| (&candidate.custody, candidate.origins.as_slice())),
                     )
-                    .map(|(custody, origins)| PackageSourceClosureConflictCandidate {
-                        custody: custody.clone(),
-                        requesting_paths: origins
-                            .iter()
-                            .flat_map(|origin| {
-                                paths_for_origin(root_index, root, origin, key, packages)
-                            })
-                            .collect(),
+                    .map(|(custody, origins)| {
+                        let mut requesting_paths = Vec::new();
+                        for origin in origins {
+                            if requesting_paths.len() >= MAX_CONFLICT_REQUESTING_PATHS {
+                                break;
+                            }
+                            append_paths_for_origin(
+                                root_index,
+                                root,
+                                origin,
+                                key,
+                                packages,
+                                reverse,
+                                &mut requesting_paths,
+                                MAX_CONFLICT_REQUESTING_PATHS,
+                            );
+                        }
+                        PackageSourceClosureConflictCandidate {
+                            custody: custody.clone(),
+                            requesting_paths,
+                        }
                     })
                     .collect();
             Some(PackageSourceClosureConflict {
@@ -543,18 +565,53 @@ fn collect_conflicts(
         .collect()
 }
 
-fn paths_for_origin(
+fn build_reverse_adjacency(packages: &[AcceptedPackage]) -> Vec<Vec<u32>> {
+    let mut reverse = vec![Vec::new(); packages.len()];
+    for (requester_index, package) in packages.iter().enumerate() {
+        let requester_u32 = requester_index as u32;
+        for &target_u32 in &package.dependency_target_indices {
+            reverse[target_u32 as usize].push(requester_u32);
+        }
+    }
+    reverse
+}
+
+fn reverse_reachable_from(target_index: usize, reverse: &[Vec<u32>]) -> Vec<bool> {
+    let mut can_reach = vec![false; reverse.len()];
+    let mut pending = Vec::new();
+    can_reach[target_index] = true;
+    pending.push(target_index);
+    while let Some(node) = pending.pop() {
+        for &predecessor in &reverse[node] {
+            let predecessor_slot = predecessor as usize;
+            if !can_reach[predecessor_slot] {
+                can_reach[predecessor_slot] = true;
+                pending.push(predecessor_slot);
+            }
+        }
+    }
+    can_reach
+}
+
+#[allow(clippy::too_many_arguments)]
+fn append_paths_for_origin(
     root_index: usize,
     root: &PackageKey,
     origin: &CustodyOrigin,
     target: &PackageKey,
     packages: &[AcceptedPackage],
-) -> Vec<DependencyRequestPath> {
+    reverse: &[Vec<u32>],
+    paths: &mut Vec<DependencyRequestPath>,
+    limit: usize,
+) {
+    if paths.len() >= limit {
+        return;
+    }
     match origin {
-        CustodyOrigin::Root => vec![DependencyRequestPath {
+        CustodyOrigin::Root => paths.push(DependencyRequestPath {
             root: root.clone(),
             steps: Vec::new(),
-        }],
+        }),
         CustodyOrigin::Dependency {
             requester_index,
             purpose,
@@ -563,8 +620,17 @@ fn paths_for_origin(
         } => {
             let requester_slot = *requester_index as usize;
             let requester = &packages[requester_slot].key;
-            let mut requester_paths = paths_to_package(root_index, root, requester_slot, packages);
-            for path in &mut requester_paths {
+            let start_len = paths.len();
+            collect_paths_to_package(
+                root_index,
+                root,
+                requester_slot,
+                packages,
+                reverse,
+                paths,
+                limit,
+            );
+            for path in &mut paths[start_len..] {
                 path.steps.push(DependencyRequestPathStep {
                     requester: requester.clone(),
                     purpose: *purpose,
@@ -573,92 +639,90 @@ fn paths_for_origin(
                     target: target.clone(),
                 });
             }
-            requester_paths
         }
     }
 }
 
-fn paths_to_package(
+fn collect_paths_to_package(
     root_index: usize,
     root: &PackageKey,
     target_index: usize,
     packages: &[AcceptedPackage],
-) -> Vec<DependencyRequestPath> {
-    let mut paths = Vec::new();
-    let mut steps = Vec::new();
-    let mut active = vec![false; packages.len()];
-    collect_paths(
-        root,
-        root_index,
-        target_index,
-        packages,
-        &mut active,
-        &mut steps,
-        &mut paths,
-    );
-    paths
-}
-
-fn collect_paths(
-    root: &PackageKey,
-    current_index: usize,
-    target_index: usize,
-    packages: &[AcceptedPackage],
-    active: &mut [bool],
-    steps: &mut Vec<DependencyRequestPathStep>,
+    reverse: &[Vec<u32>],
     paths: &mut Vec<DependencyRequestPath>,
+    limit: usize,
 ) {
-    if current_index == target_index {
+    if paths.len() >= limit {
+        return;
+    }
+    if root_index == target_index {
         paths.push(DependencyRequestPath {
             root: root.clone(),
-            steps: steps.clone(),
+            steps: Vec::new(),
         });
         return;
     }
-    if active[current_index] {
+    let can_reach_target = reverse_reachable_from(target_index, reverse);
+    if !can_reach_target[root_index] {
         return;
     }
-    active[current_index] = true;
+    let mut active = vec![false; packages.len()];
+    let mut steps: Vec<DependencyRequestPathStep> = Vec::new();
+    let mut frames: Vec<(usize, usize)> = Vec::new();
+    let mut remaining_visits = MAX_CONFLICT_PATH_VISITS;
+    active[root_index] = true;
+    frames.push((root_index, 0));
 
-    let current = &packages[current_index];
-    debug_assert_eq!(
-        current
-            .custody
-            .dependency_projections()
-            .authored_request_count(),
-        current.dependencies.len()
-    );
-    debug_assert_eq!(
-        current.dependencies.len(),
-        current.dependency_target_indices.len()
-    );
-    for (dependency, &next_u32) in current
-        .dependencies
-        .iter()
-        .zip(&current.dependency_target_indices)
-    {
-        let next_index = next_u32 as usize;
-        if active[next_index] {
+    while let Some((current_index, next_edge)) = frames.last_mut() {
+        if paths.len() >= limit || remaining_visits == 0 {
+            break;
+        }
+        let current_slot = *current_index;
+        let current = &packages[current_slot];
+        debug_assert_eq!(
+            current
+                .custody
+                .dependency_projections()
+                .authored_request_count(),
+            current.dependencies.len()
+        );
+        debug_assert_eq!(
+            current.dependencies.len(),
+            current.dependency_target_indices.len()
+        );
+        if *next_edge >= current.dependencies.len() {
+            active[current_slot] = false;
+            frames.pop();
+            steps.pop();
             continue;
         }
-        steps.push(DependencyRequestPathStep {
+        let edge_index = *next_edge;
+        *next_edge += 1;
+        let next_slot = current.dependency_target_indices[edge_index] as usize;
+        if active[next_slot] || !can_reach_target[next_slot] {
+            continue;
+        }
+        remaining_visits -= 1;
+        let dependency = &current.dependencies[edge_index];
+        let step = DependencyRequestPathStep {
             requester: current.key.clone(),
             purpose: dependency.purpose(),
             dependency_index: dependency.dependency_index(),
             alias: dependency.alias().clone(),
             target: dependency.target().clone(),
-        });
-        collect_paths(
-            root,
-            next_index,
-            target_index,
-            packages,
-            active,
-            steps,
-            paths,
-        );
-        steps.pop();
+        };
+        if next_slot == target_index {
+            let mut completed_steps = Vec::with_capacity(steps.len() + 1);
+            completed_steps.extend(steps.iter().cloned());
+            completed_steps.push(step);
+            paths.push(DependencyRequestPath {
+                root: root.clone(),
+                steps: completed_steps,
+            });
+            continue;
+        }
+        steps.push(step);
+        active[next_slot] = true;
+        frames.push((next_slot, 0));
     }
-
-    active[current_index] = false;
 }
