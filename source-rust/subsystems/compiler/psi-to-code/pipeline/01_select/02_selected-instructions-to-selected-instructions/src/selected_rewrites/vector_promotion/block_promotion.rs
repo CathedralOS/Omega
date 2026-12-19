@@ -1576,8 +1576,8 @@ impl<'a> BlockCtx<'a> {
                         self.clear_call_clobbered_state();
                         out.push(inst.clone());
                     } else if let Some(spec) = packed_op_spec(&inst.kind) {
-                        if self.can_promote_packed_op(inst, spec) {
-                            self.promote_packed_inst(&mut out, inst, spec)?;
+                        if let Some(promotion) = self.packed_promotion(inst, spec) {
+                            self.promote_packed_inst(&mut out, inst, spec, promotion)?;
                         } else {
                             for i in 0..spec.in_count {
                                 if let Some(PtrOrigin::Local { slot, offset }) =

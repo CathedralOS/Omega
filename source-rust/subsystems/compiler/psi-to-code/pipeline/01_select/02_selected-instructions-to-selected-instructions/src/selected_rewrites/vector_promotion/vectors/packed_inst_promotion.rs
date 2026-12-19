@@ -5,149 +5,128 @@
 
 use super::*;
 
-pub(super) fn can_promote_packed_keys(
-    packed_keys: &PackedRegKeys,
-    kind: &SelectedInstructionKind,
-) -> bool {
-    #[allow(clippy::wildcard_enum_match_arm)]
-    // Only packed ops requiring extra target keys are gated here; all other packed ops use baseline keys already checked.
-    match kind {
-        SelectedInstructionKind::PackedConcatU8x8 => packed_keys.concat_u8x8_reg.is_some(),
-        SelectedInstructionKind::PackedWidenAddU8x8ToI16x8
-        | SelectedInstructionKind::PackedWidenAddLowU8x16ToI16x8
-        | SelectedInstructionKind::PackedWidenAddHighU8x16ToI16x8 => {
-            packed_keys.abs_diff_i16x8_reg.is_some()
-        }
-        SelectedInstructionKind::PackedShuffleGeneralI16x8 { .. } => {
-            packed_keys.shuffle_general_i16x8_reg.is_some()
-        }
-        SelectedInstructionKind::PackedDeinterleave3U8x16 => {
-            packed_keys.deinterleave3_u8x16_mem_to_regs.is_some()
-        }
-        SelectedInstructionKind::PackedDeinterleave4U8x16 => {
-            packed_keys.deinterleave4_u8x16_mem_to_regs.is_some()
-        }
-        SelectedInstructionKind::PackedInterleave3U8x16 => {
-            packed_keys.interleave3_u8x16_regs_to_mem.is_some()
-        }
-        SelectedInstructionKind::PackedInterleave4U8x16 => {
-            packed_keys.interleave4_u8x16_regs_to_mem.is_some()
-        }
-        SelectedInstructionKind::PackedInterleave4U8x8 => {
-            packed_keys.interleave4_u8x8_regs_to_mem.is_some()
-        }
-        SelectedInstructionKind::PackedMovemaskU8x16 => packed_keys.movemask_u8x16_reg.is_some(),
-        SelectedInstructionKind::PackedMovemaskU32x4 => packed_keys.movemask_u32x4_reg.is_some(),
-        SelectedInstructionKind::PackedMovemaskU64x2 => packed_keys.movemask_u64x2_reg.is_some(),
-        _ => true,
+pub(super) enum PackedPromotion {
+    Register,
+    Deinterleave {
+        count: usize,
+        reg_kind: SelectedInstructionKind,
+        reg_key: RegisterConstraintKey,
+    },
+    Interleave {
+        count: usize,
+        chunk_bytes: u32,
+        reg_kind: SelectedInstructionKind,
+        reg_key: RegisterConstraintKey,
+    },
+    Movemask {
+        reg_kind: SelectedInstructionKind,
+        reg_key: RegisterConstraintKey,
+    },
+}
+
+impl PackedForm {
+    pub(super) fn resolve(self, keys: &PackedRegKeys) -> Option<PackedPromotion> {
+        Some(match self {
+            Self::Register => PackedPromotion::Register,
+            Self::Concat => {
+                keys.concat_u8x8_reg?;
+                PackedPromotion::Register
+            }
+            Self::WidenAdd => {
+                keys.abs_diff_i16x8_reg?;
+                PackedPromotion::Register
+            }
+            Self::ShuffleGeneral => {
+                keys.shuffle_general_i16x8_reg?;
+                PackedPromotion::Register
+            }
+            Self::MovemaskU8x16 => PackedPromotion::Movemask {
+                reg_kind: SelectedInstructionKind::PackedMovemaskU8x16Reg,
+                reg_key: keys.movemask_u8x16_reg?,
+            },
+            Self::MovemaskU32x4 => PackedPromotion::Movemask {
+                reg_kind: SelectedInstructionKind::PackedMovemaskU32x4Reg,
+                reg_key: keys.movemask_u32x4_reg?,
+            },
+            Self::MovemaskU64x2 => PackedPromotion::Movemask {
+                reg_kind: SelectedInstructionKind::PackedMovemaskU64x2Reg,
+                reg_key: keys.movemask_u64x2_reg?,
+            },
+            Self::Deinterleave3U8x16 => PackedPromotion::Deinterleave {
+                count: 3,
+                reg_kind: SelectedInstructionKind::PackedDeinterleave3U8x16MemToRegs,
+                reg_key: keys.deinterleave3_u8x16_mem_to_regs?,
+            },
+            Self::Deinterleave4U8x16 => PackedPromotion::Deinterleave {
+                count: 4,
+                reg_kind: SelectedInstructionKind::PackedDeinterleave4U8x16MemToRegs,
+                reg_key: keys.deinterleave4_u8x16_mem_to_regs?,
+            },
+            Self::Interleave3U8x16 => PackedPromotion::Interleave {
+                count: 3,
+                chunk_bytes: 16,
+                reg_kind: SelectedInstructionKind::PackedInterleave3U8x16RegsToMem,
+                reg_key: keys.interleave3_u8x16_regs_to_mem?,
+            },
+            Self::Interleave4U8x16 => PackedPromotion::Interleave {
+                count: 4,
+                chunk_bytes: 16,
+                reg_kind: SelectedInstructionKind::PackedInterleave4U8x16RegsToMem,
+                reg_key: keys.interleave4_u8x16_regs_to_mem?,
+            },
+            Self::Interleave4U8x8 => PackedPromotion::Interleave {
+                count: 4,
+                chunk_bytes: 8,
+                reg_kind: SelectedInstructionKind::PackedInterleave4U8x8RegsToMem,
+                reg_key: keys.interleave4_u8x8_regs_to_mem?,
+            },
+        })
     }
 }
 
 impl<'a> BlockCtx<'a> {
-    pub(super) fn can_promote_packed_op(
+    pub(super) fn packed_promotion(
         &self,
         inst: &SelectedInstruction,
         spec: PackedOpSpec,
-    ) -> bool {
-        let addr_ok = |ptr: VirtualRegisterId| -> bool {
-            match self.resolve_ptr(ptr) {
-                Some(PtrOrigin::Local { offset, .. } | PtrOrigin::External { offset, .. }) => {
-                    offset == 0 || self.keys.address_offset.is_some()
-                }
-                None => false,
+    ) -> Option<PackedPromotion> {
+        let promotion = spec.form.resolve(self.packed_keys)?;
+        let source = inst.operands.first()?.virtual_register;
+        let destination = inst.operands.get(spec.in_count)?.virtual_register;
+        let address_supported = |pointer| match self.resolve_ptr(pointer) {
+            Some(PtrOrigin::Local { offset, .. } | PtrOrigin::External { offset, .. }) => {
+                offset == 0 || self.keys.address_offset.is_some()
+            }
+            None => false,
+        };
+        let supported = match &promotion {
+            PackedPromotion::Register => true,
+            PackedPromotion::Deinterleave { count, .. } => {
+                let architecture = self.environment.physical().model().architecture;
+                let destination_supported = match self.resolve_ptr(destination)? {
+                    PtrOrigin::Local { .. } => true,
+                    PtrOrigin::External { offset, .. } => {
+                        (0..u32::try_from(*count).ok()?).all(|lane| {
+                            offset.checked_add(lane * 16).is_some_and(|lane_offset| {
+                                packed_mem_offset_supported(architecture, lane_offset, 16)
+                                    || self.keys.address_offset.is_some()
+                            })
+                        })
+                    }
+                };
+                address_supported(source) && destination_supported
+            }
+            PackedPromotion::Interleave { .. } => {
+                matches!(self.resolve_ptr(source), Some(PtrOrigin::Local { .. }))
+                    && address_supported(destination)
+            }
+            PackedPromotion::Movemask { .. } => {
+                self.keys.store.is_some()
+                    && address_supported(source)
+                    && address_supported(destination)
             }
         };
-        #[allow(clippy::wildcard_enum_match_arm)]
-        // Only deinterleave/interleave ops need extra address/key preconditions; other packed ops pass directly to lowering.
-        match &inst.kind {
-            SelectedInstructionKind::PackedConcatU8x8 => self.packed_keys.concat_u8x8_reg.is_some(),
-            SelectedInstructionKind::PackedWidenAddU8x8ToI16x8
-            | SelectedInstructionKind::PackedWidenAddLowU8x16ToI16x8
-            | SelectedInstructionKind::PackedWidenAddHighU8x16ToI16x8 => {
-                self.packed_keys.abs_diff_i16x8_reg.is_some()
-            }
-            SelectedInstructionKind::PackedShuffleGeneralI16x8 { .. } => {
-                self.packed_keys.shuffle_general_i16x8_reg.is_some()
-            }
-            SelectedInstructionKind::PackedDeinterleave3U8x16 => {
-                let arch = self.environment.physical().model().architecture;
-                let dst_ok = match self.resolve_ptr(inst.operands[spec.in_count].virtual_register) {
-                    Some(PtrOrigin::Local { .. }) => true,
-                    Some(PtrOrigin::External { offset, .. }) => (0u32..3).all(|lane_index| {
-                        offset.checked_add(lane_index * 16).is_some_and(|lane_off| {
-                            packed_mem_offset_supported(arch, lane_off, 16)
-                                || self.keys.address_offset.is_some()
-                        })
-                    }),
-                    None => false,
-                };
-                self.packed_keys.deinterleave3_u8x16_mem_to_regs.is_some()
-                    && addr_ok(inst.operands[0].virtual_register)
-                    && dst_ok
-            }
-            SelectedInstructionKind::PackedDeinterleave4U8x16 => {
-                let arch = self.environment.physical().model().architecture;
-                let dst_ok = match self.resolve_ptr(inst.operands[spec.in_count].virtual_register) {
-                    Some(PtrOrigin::Local { .. }) => true,
-                    Some(PtrOrigin::External { offset, .. }) => (0u32..4).all(|lane_index| {
-                        offset.checked_add(lane_index * 16).is_some_and(|lane_off| {
-                            packed_mem_offset_supported(arch, lane_off, 16)
-                                || self.keys.address_offset.is_some()
-                        })
-                    }),
-                    None => false,
-                };
-                self.packed_keys.deinterleave4_u8x16_mem_to_regs.is_some()
-                    && addr_ok(inst.operands[0].virtual_register)
-                    && dst_ok
-            }
-            SelectedInstructionKind::PackedInterleave3U8x16 => {
-                self.packed_keys.interleave3_u8x16_regs_to_mem.is_some()
-                    && matches!(
-                        self.resolve_ptr(inst.operands[0].virtual_register),
-                        Some(PtrOrigin::Local { .. })
-                    )
-                    && addr_ok(inst.operands[spec.in_count].virtual_register)
-            }
-            SelectedInstructionKind::PackedInterleave4U8x16 => {
-                self.packed_keys.interleave4_u8x16_regs_to_mem.is_some()
-                    && matches!(
-                        self.resolve_ptr(inst.operands[0].virtual_register),
-                        Some(PtrOrigin::Local { .. })
-                    )
-                    && addr_ok(inst.operands[spec.in_count].virtual_register)
-            }
-            SelectedInstructionKind::PackedInterleave4U8x8 => {
-                self.packed_keys.interleave4_u8x8_regs_to_mem.is_some()
-                    && matches!(
-                        self.resolve_ptr(inst.operands[0].virtual_register),
-                        Some(PtrOrigin::Local { .. })
-                    )
-                    && addr_ok(inst.operands[spec.in_count].virtual_register)
-            }
-            SelectedInstructionKind::PackedMovemaskU8x16 => {
-                self.packed_keys.movemask_u8x16_reg.is_some()
-                    && self.keys.store.is_some()
-                    && inst.operands.len() >= 2
-                    && addr_ok(inst.operands[0].virtual_register)
-                    && addr_ok(inst.operands[1].virtual_register)
-            }
-            SelectedInstructionKind::PackedMovemaskU32x4 => {
-                self.packed_keys.movemask_u32x4_reg.is_some()
-                    && self.keys.store.is_some()
-                    && inst.operands.len() >= 2
-                    && addr_ok(inst.operands[0].virtual_register)
-                    && addr_ok(inst.operands[1].virtual_register)
-            }
-            SelectedInstructionKind::PackedMovemaskU64x2 => {
-                self.packed_keys.movemask_u64x2_reg.is_some()
-                    && self.keys.store.is_some()
-                    && inst.operands.len() >= 2
-                    && addr_ok(inst.operands[0].virtual_register)
-                    && addr_ok(inst.operands[1].virtual_register)
-            }
-            _ => true,
-        }
+        supported.then_some(promotion)
     }
 
     fn match_bsl_fusion(
@@ -183,30 +162,16 @@ impl<'a> BlockCtx<'a> {
         out: &mut Vec<SelectedInstruction>,
         inst: &SelectedInstruction,
         spec: PackedOpSpec,
+        promotion: PackedPromotion,
     ) -> Result<(), StructuralRewriteError> {
         // AoS <-> SoA multi-register NEON forms (`ld3`/`ld4`/`st3`/`st4`) map directly between
         // contiguous memory and 3 or 4 `VECTOR128` registers.
-        #[allow(clippy::wildcard_enum_match_arm)]
-        // Specialized fast-path ops return early; remaining packed ops proceed to the general dispatch below.
-        match inst.kind {
-            SelectedInstructionKind::PackedDeinterleave3U8x16
-            | SelectedInstructionKind::PackedDeinterleave4U8x16 => {
-                let (count, reg_kind, reg_key) = match inst.kind {
-                    SelectedInstructionKind::PackedDeinterleave3U8x16 => (
-                        3usize,
-                        SelectedInstructionKind::PackedDeinterleave3U8x16MemToRegs,
-                        self.packed_keys
-                            .deinterleave3_u8x16_mem_to_regs
-                            .ok_or_else(StructuralRewriteError::custody)?,
-                    ),
-                    _ => (
-                        4usize,
-                        SelectedInstructionKind::PackedDeinterleave4U8x16MemToRegs,
-                        self.packed_keys
-                            .deinterleave4_u8x16_mem_to_regs
-                            .ok_or_else(StructuralRewriteError::custody)?,
-                    ),
-                };
+        match promotion {
+            PackedPromotion::Deinterleave {
+                count,
+                reg_kind,
+                reg_key,
+            } => {
                 let (src_addr, is_ext_read) = match self
                     .resolve_ptr(inst.operands[0].virtual_register)
                 {
@@ -291,35 +256,12 @@ impl<'a> BlockCtx<'a> {
                 }
                 return Ok(());
             }
-            SelectedInstructionKind::PackedInterleave3U8x16
-            | SelectedInstructionKind::PackedInterleave4U8x16
-            | SelectedInstructionKind::PackedInterleave4U8x8 => {
-                let (count, chunk_bytes, reg_kind, reg_key) = match inst.kind {
-                    SelectedInstructionKind::PackedInterleave3U8x16 => (
-                        3usize,
-                        16u32,
-                        SelectedInstructionKind::PackedInterleave3U8x16RegsToMem,
-                        self.packed_keys
-                            .interleave3_u8x16_regs_to_mem
-                            .ok_or_else(StructuralRewriteError::custody)?,
-                    ),
-                    SelectedInstructionKind::PackedInterleave4U8x16 => (
-                        4usize,
-                        16u32,
-                        SelectedInstructionKind::PackedInterleave4U8x16RegsToMem,
-                        self.packed_keys
-                            .interleave4_u8x16_regs_to_mem
-                            .ok_or_else(StructuralRewriteError::custody)?,
-                    ),
-                    _ => (
-                        4usize,
-                        8u32,
-                        SelectedInstructionKind::PackedInterleave4U8x8RegsToMem,
-                        self.packed_keys
-                            .interleave4_u8x8_regs_to_mem
-                            .ok_or_else(StructuralRewriteError::custody)?,
-                    ),
-                };
+            PackedPromotion::Interleave {
+                count,
+                chunk_bytes,
+                reg_kind,
+                reg_key,
+            } => {
                 let Some(PtrOrigin::Local {
                     slot: src_slot,
                     offset: src_off,
@@ -392,30 +334,10 @@ impl<'a> BlockCtx<'a> {
                 }
                 return Ok(());
             }
-            SelectedInstructionKind::PackedMovemaskU8x16
-            | SelectedInstructionKind::PackedMovemaskU32x4
-            | SelectedInstructionKind::PackedMovemaskU64x2 => {
-                let (movemask_key, reg_kind) = match inst.kind {
-                    SelectedInstructionKind::PackedMovemaskU8x16 => (
-                        self.packed_keys
-                            .movemask_u8x16_reg
-                            .ok_or_else(StructuralRewriteError::custody)?,
-                        SelectedInstructionKind::PackedMovemaskU8x16Reg,
-                    ),
-                    SelectedInstructionKind::PackedMovemaskU32x4 => (
-                        self.packed_keys
-                            .movemask_u32x4_reg
-                            .ok_or_else(StructuralRewriteError::custody)?,
-                        SelectedInstructionKind::PackedMovemaskU32x4Reg,
-                    ),
-                    SelectedInstructionKind::PackedMovemaskU64x2 => (
-                        self.packed_keys
-                            .movemask_u64x2_reg
-                            .ok_or_else(StructuralRewriteError::custody)?,
-                        SelectedInstructionKind::PackedMovemaskU64x2Reg,
-                    ),
-                    _ => unreachable!(),
-                };
+            PackedPromotion::Movemask {
+                reg_key: movemask_key,
+                reg_kind,
+            } => {
                 let (read_id, v_in) = self.resolve_packed_input(
                     out,
                     inst.operands[0].virtual_register,
@@ -478,7 +400,7 @@ impl<'a> BlockCtx<'a> {
                 }
                 return Ok(());
             }
-            _ => {}
+            PackedPromotion::Register => {}
         }
 
         let mut remapped_reads = [SelectedInstructionId(0); 4];

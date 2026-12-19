@@ -87,7 +87,8 @@ pub(crate) mod mathematical_proof_evidence_wire {
                             push(child);
                         }
                     })*
-                    _ => {}
+                    Term::Dummy | Term::Variable(_) | Term::Sort(_) | Term::Constant { .. }
+                    $(| Term::$u_var)* => {}
                 }
             }
 

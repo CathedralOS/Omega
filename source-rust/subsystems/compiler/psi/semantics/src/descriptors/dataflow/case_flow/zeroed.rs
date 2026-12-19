@@ -408,7 +408,7 @@ impl ZeroedSubtree {
             return None;
         }
         let sub_type = zeroed_tip(types.clone(), self.structural_type, rel)?;
-        if !values::contains_case(types, sub_type, &mut Vec::new(), &mut Vec::new()) {
+        if !values::contains_case(types, sub_type) {
             return None;
         }
         let Some(excluded) = self.excluded.as_deref() else {

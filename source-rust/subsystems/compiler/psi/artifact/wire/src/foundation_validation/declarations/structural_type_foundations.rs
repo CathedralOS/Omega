@@ -247,7 +247,15 @@ pub(crate) fn validate_catalog_type_shape(
                             }
                         }
                     }
-                    _ => {}
+                    (StructuralRecordStorage::Authored(_), None)
+                    | (
+                        StructuralRecordStorage::Packed
+                        | StructuralRecordStorage::FiniteFamily
+                        | StructuralRecordStorage::AccessView(_)
+                        | StructuralRecordStorage::Accessor(_)
+                        | StructuralRecordStorage::TargetLayout(_),
+                        _,
+                    ) => {}
                 }
                 validate_field_decl(
                     module,

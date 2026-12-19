@@ -121,15 +121,7 @@ impl PreparedStateCache {
 // Plain data occupies its resident home. References, views and access
 // records carry a location or permission for other storage.
 pub(in crate::descriptors) fn carries_backing(shape: &StructuralTypeShape) -> bool {
-    shape.is_borrowed_descriptor()
-        || matches!(
-            shape,
-            StructuralTypeShape::Record {
-                storage: terminal_psi::StructuralRecordStorage::AccessView(_)
-                    | terminal_psi::StructuralRecordStorage::Accessor(_),
-                ..
-            }
-        )
+    shape.is_borrowed_descriptor() || shape.is_access_record()
 }
 
 /// The type index an analysis reads. An analysis over a `ModuleAnalyses` bundle

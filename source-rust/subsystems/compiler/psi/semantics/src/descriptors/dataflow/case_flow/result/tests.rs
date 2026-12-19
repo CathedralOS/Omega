@@ -574,6 +574,78 @@ fn array_case_types() -> [StructuralTypeDeclaration; 2] {
 }
 
 #[test]
+fn target_sum_cases_are_tracked_inside_arrays() {
+    let mut types = array_case_types();
+    let StructuralTypeShape::Sum { cases } = &mut types[0].shape else {
+        unreachable!()
+    };
+    types[0].shape = StructuralTypeShape::TargetSum {
+        storage: terminal_psi::StructuralSumStorage::Target(terminal_psi::LayoutApplicationId(1)),
+        fields: Vec::new(),
+        cases: std::mem::take(cases),
+    };
+    let machine = machine(1, 1, &[vec![]]);
+    let dataflow = DescriptorDataflow::new(&types, std::slice::from_ref(&machine));
+    assert!(Storage::new(&dataflow, &machine).has_copyable_case_types());
+    assert!(super::super::contains_case(types.iter(), types[1].id));
+}
+
+#[test]
+fn target_sum_array_preserves_case_payload_reference_slots() {
+    let [mut sum, array] = array_case_types();
+    let mut reference = sum.clone();
+    reference.id = StructuralTypeId::new(3).unwrap();
+    reference.identity = TerminalIdentityIndex(3);
+    reference.shape = StructuralTypeShape::Reference {
+        referent: sum.id,
+        access: terminal_psi::StructuralAccess::SharedBorrow,
+    };
+    let StructuralTypeShape::Sum { mut cases } = sum.shape else {
+        unreachable!()
+    };
+    let case = cases[0].id;
+    let field = semantic_vocabulary::StructuralFieldId::new(1).unwrap();
+    cases[0]
+        .fields
+        .push(terminal_psi::StructuralFieldDeclaration {
+            declaration_identity: Default::default(),
+            inline_carrier: None,
+            id: field,
+            identity: TerminalIdentityIndex(4),
+            relevance: terminal_psi::BindingRelevance::Relevant,
+            field_type: terminal_psi::StructuralFieldType::Structural(reference.id),
+            storage: None,
+        });
+    sum.shape = StructuralTypeShape::TargetSum {
+        storage: terminal_psi::StructuralSumStorage::Target(terminal_psi::LayoutApplicationId(1)),
+        fields: Vec::new(),
+        cases,
+    };
+    let types = [sum, array, reference];
+    let dataflow = DescriptorDataflow::new(&types, &[]);
+    let root = place(1).root;
+    let kind = DescriptorSlotKind::References;
+    for inventory in [
+        kind.owned_inventory(&types, root, types[1].id),
+        kind.owned_inventory_indexed(&dataflow.type_index, root, types[1].id),
+    ] {
+        let slots = inventory.unwrap().slots;
+        assert_eq!(slots.len(), 64);
+        for (index, slot) in slots.iter().enumerate() {
+            assert_eq!(slot.root, root);
+            assert_eq!(
+                slot.path,
+                [
+                    DescriptorPathSegment::FixedIndex(index as u64),
+                    DescriptorPathSegment::Case(case),
+                    DescriptorPathSegment::Field(field),
+                ]
+            );
+        }
+    }
+}
+
+#[test]
 fn missing_result_roots_cannot_support_case_evidence() {
     let types = array_case_types();
     let selected = StructuralCaseId::new(1).unwrap();

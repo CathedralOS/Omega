@@ -774,43 +774,6 @@ pub fn spin_wait(module: &TerminalModule, machine: &TerminalMachine) -> Option<S
     spin_observation(module, machine).map(|(_, wait)| wait)
 }
 
-fn terminator_target_at(terminator: &Terminator, idx: usize) -> Option<BlockId> {
-    match terminator {
-        Terminator::Jump { target, .. } => (idx == 0).then_some(*target),
-        Terminator::Conditional {
-            when_true,
-            when_false,
-            ..
-        } => match idx {
-            0 => Some(when_true.target),
-            1 => Some(when_false.target),
-            _ => None,
-        },
-        Terminator::StructuralCase { cases, .. } => cases.get(idx).map(|case| case.target),
-        _ => None,
-    }
-}
-
-fn for_each_successor_target(terminator: &Terminator, mut f: impl FnMut(BlockId)) {
-    match terminator {
-        Terminator::Jump { target, .. } => f(*target),
-        Terminator::Conditional {
-            when_true,
-            when_false,
-            ..
-        } => {
-            f(when_true.target);
-            f(when_false.target);
-        }
-        Terminator::StructuralCase { cases, .. } => {
-            for case in cases {
-                f(case.target);
-            }
-        }
-        _ => {}
-    }
-}
-
 /// Flat CSR index of scalar and structural uses per operation in a machine,
 /// built once per analysis so fixpoint passes avoid cloning `OperationKind`.
 struct OpUseTable {
@@ -901,8 +864,10 @@ pub(super) fn has_control_cycle(machine: &TerminalMachine) -> bool {
         color[start] = 1;
         stack.push((start, 0));
         while let Some((node, next_edge)) = stack.last_mut() {
-            if let Some(target) =
-                terminator_target_at(&machine.blocks[*node].terminator, *next_edge)
+            if let Some(target) = machine.blocks[*node]
+                .terminator
+                .successor_target_iter()
+                .nth(*next_edge)
             {
                 *next_edge += 1;
                 let Some(target_slot) = slot_of(target) else {
@@ -914,7 +879,8 @@ pub(super) fn has_control_cycle(machine: &TerminalMachine) -> bool {
                         color[target_slot] = 1;
                         stack.push((target_slot, 0));
                     }
-                    _ => {}
+                    2 => {}
+                    _ => unreachable!("invalid depth-first search color"),
                 }
             } else {
                 color[*node] = 2;
@@ -938,11 +904,11 @@ fn block_reaches(machine: &TerminalMachine, start: BlockId, goal: BlockId) -> bo
         let Some(block) = machine.block(&current) else {
             continue;
         };
-        for_each_successor_target(&block.terminator, |target| {
+        for target in block.terminator.successor_target_iter() {
             if !visited.contains(target) {
                 stack.push(target);
             }
-        });
+        }
     }
     false
 }
@@ -1181,7 +1147,17 @@ fn callee_return_uses_scalar_param(
                     result = true;
                     break 'fixpoint;
                 }
-                _ => {}
+                Terminator::Conditional { .. }
+                | Terminator::StructuralCase { .. }
+                | Terminator::Jump { .. }
+                | Terminator::EliminateEmpty { .. }
+                | Terminator::Return { .. }
+                | Terminator::ReturnUnit { .. }
+                | Terminator::ReturnStructural { .. }
+                | Terminator::Crash { .. }
+                | Terminator::PrivilegeExit { .. }
+                | Terminator::ExternalCompletion { .. }
+                | Terminator::InvokeNoNormal { .. } => {}
             }
             let mut propagate_edge =
                 |target: &BlockId,
@@ -1204,35 +1180,8 @@ fn callee_return_uses_scalar_param(
                         }
                     }
                 };
-            match &block.terminator {
-                Terminator::Jump {
-                    target,
-                    arguments,
-                    structural_arguments,
-                    ..
-                } => propagate_edge(target, arguments, structural_arguments),
-                Terminator::Conditional {
-                    when_true,
-                    when_false,
-                    ..
-                } => {
-                    propagate_edge(
-                        &when_true.target,
-                        &when_true.arguments,
-                        &when_true.structural_arguments,
-                    );
-                    propagate_edge(
-                        &when_false.target,
-                        &when_false.arguments,
-                        &when_false.structural_arguments,
-                    );
-                }
-                Terminator::StructuralCase { cases, .. } => {
-                    for case in cases {
-                        propagate_edge(&case.target, &[], &case.structural_arguments);
-                    }
-                }
-                _ => {}
+            for (target, arguments, structural) in block.terminator.successor_arguments() {
+                propagate_edge(&target, arguments, structural);
             }
         }
     }
@@ -1331,26 +1280,8 @@ fn build_place_parents(
                     }
                 }
             };
-        match &block.terminator {
-            Terminator::Jump {
-                target,
-                structural_arguments,
-                ..
-            } => record_edge_aliases(target, structural_arguments),
-            Terminator::Conditional {
-                when_true,
-                when_false,
-                ..
-            } => {
-                record_edge_aliases(&when_true.target, &when_true.structural_arguments);
-                record_edge_aliases(&when_false.target, &when_false.structural_arguments);
-            }
-            Terminator::StructuralCase { cases, .. } => {
-                for edge in cases {
-                    record_edge_aliases(&edge.target, &edge.structural_arguments);
-                }
-            }
-            _ => {}
+        for (_, target, structural_arguments) in block.terminator.successor_edge_transfers() {
+            record_edge_aliases(&target, structural_arguments);
         }
     }
     parent_places
@@ -1480,11 +1411,11 @@ fn cycle_deferred_to_pending_provider(
         if block_defers(block) {
             continue;
         }
-        for_each_successor_target(&block.terminator, |target| {
+        for target in block.terminator.successor_target_iter() {
             if !visited.contains(target) {
                 stack.push(target);
             }
-        });
+        }
     }
     !reached_goal_without_provider
 }
@@ -1558,7 +1489,14 @@ pub(in crate::storage::synchronization) fn atomic_dependent_cycle_status(
                 observed_callees.insert(id, observed);
                 observed
             }
-            _ => true,
+            None
+            | Some(
+                super::selected::SelectedCall::PendingProvider
+                | super::selected::SelectedCall::ImportedWait(_)
+                | super::selected::SelectedCall::ImportedEffects(..)
+                | super::selected::SelectedCall::ImportedLockOrder(_)
+                | super::selected::SelectedCall::UnresolvedImport,
+            ) => true,
         }
     };
     let mut tainted_values = Facts::<ValueId, AtomicOrigin>::default();
@@ -1715,75 +1653,34 @@ pub(in crate::storage::synchronization) fn atomic_dependent_cycle_status(
                         }
                     }
                 };
-            match &block.terminator {
-                Terminator::Jump {
-                    target,
-                    arguments,
-                    structural_arguments,
-                    ..
-                } => {
-                    propagate_edge_args(target, arguments, structural_arguments);
-                }
-                Terminator::Conditional {
-                    condition,
-                    when_true,
-                    when_false,
-                    ..
-                } => {
-                    propagate_edge_args(
-                        &when_true.target,
-                        &when_true.arguments,
-                        &when_true.structural_arguments,
-                    );
-                    propagate_edge_args(
-                        &when_false.target,
-                        &when_false.arguments,
-                        &when_false.structural_arguments,
-                    );
-                    if let Some(cond_origin) = tainted_values.get(condition).cloned() {
-                        for target in [&when_true.target, &when_false.target] {
-                            if let Some(dest) = machine.block(target) {
-                                for formal in &dest.parameters {
-                                    if taint_value(formal.id, &cond_origin, &mut tainted_values) {
-                                        changed = true;
-                                    }
-                                }
-                                for formal in &dest.structural_parameters {
-                                    if taint_place(formal.place, &cond_origin, &mut tainted_places)
-                                    {
-                                        changed = true;
-                                    }
-                                }
-                            }
+            for (target, arguments, structural) in block.terminator.successor_arguments() {
+                propagate_edge_args(&target, arguments, structural);
+            }
+            let control_origin = match &block.terminator {
+                Terminator::Conditional { condition, .. } => tainted_values.get(condition),
+                Terminator::StructuralCase { source, .. } => tainted_places.get(source),
+                Terminator::Jump { .. }
+                | Terminator::EliminateEmpty { .. }
+                | Terminator::Return { .. }
+                | Terminator::ReturnUnit { .. }
+                | Terminator::ReturnStructural { .. }
+                | Terminator::Crash { .. }
+                | Terminator::PrivilegeExit { .. }
+                | Terminator::ExternalCompletion { .. }
+                | Terminator::InvokeNoNormal { .. } => None,
+            }
+            .cloned();
+            if let Some(origin) = control_origin {
+                for target in block.terminator.successor_target_iter() {
+                    if let Some(destination) = machine.block(&target) {
+                        for formal in &destination.parameters {
+                            changed |= taint_value(formal.id, &origin, &mut tainted_values);
+                        }
+                        for formal in &destination.structural_parameters {
+                            changed |= taint_place(formal.place, &origin, &mut tainted_places);
                         }
                     }
                 }
-                Terminator::StructuralCase { source, cases, .. } => {
-                    for edge in cases {
-                        propagate_edge_args(&edge.target, &[], &edge.structural_arguments);
-                    }
-                    if let Some(source_origin) = tainted_places.get(source).cloned() {
-                        for edge in cases {
-                            if let Some(dest) = machine.block(&edge.target) {
-                                for formal in &dest.parameters {
-                                    if taint_value(formal.id, &source_origin, &mut tainted_values) {
-                                        changed = true;
-                                    }
-                                }
-                                for formal in &dest.structural_parameters {
-                                    if taint_place(
-                                        formal.place,
-                                        &source_origin,
-                                        &mut tainted_places,
-                                    ) {
-                                        changed = true;
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                _ => {}
             }
             for (_, actions) in block.terminator.cleanup_rosters() {
                 for action in actions {
@@ -1822,7 +1719,7 @@ pub(in crate::storage::synchronization) fn atomic_dependent_cycle_status(
         };
         let mut has_cyclic = false;
         let mut all_deferred = true;
-        for_each_successor_target(&block.terminator, |target| {
+        for target in block.terminator.successor_target_iter() {
             if block_reaches(machine, target, block.id) {
                 has_cyclic = true;
                 if all_deferred
@@ -1839,7 +1736,7 @@ pub(in crate::storage::synchronization) fn atomic_dependent_cycle_status(
                     all_deferred = false;
                 }
             }
-        });
+        }
         if !has_cyclic || all_deferred {
             continue;
         }

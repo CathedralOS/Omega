@@ -589,6 +589,14 @@ impl Terminator {
         jump.into_iter().chain(branches).chain(cases)
     }
 
+    /// Runtime inputs in edge order. Case edges carry only structural arguments.
+    pub fn successor_arguments(
+        &self,
+    ) -> impl Iterator<Item = (BlockId, &[ValueId], &[StructuralArgument])> {
+        self.successors()
+            .map(|edge| (edge.target, edge.arguments, edge.structural_arguments))
+    }
+
     /// Scalar actuals supplied by each edge to this successor, in parameter order.
     pub fn scalar_arguments_to(&self, block: BlockId) -> impl Iterator<Item = &[ValueId]> {
         self.successors()

@@ -237,19 +237,16 @@ pub(crate) fn settle_empty_releases<'execution>(
                     .with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid),
             ]);
         };
+        let refusal = |operation: &str, reason: &str| {
+            vec![
+                Diagnostic::error(format!("{operation} {:?}: {reason}", boundary.id))
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid),
+            ]
+        };
         let (mechanism, realization) = match boundary.declaration.as_ref().map(|row| row.execution)
         {
             Some(CheckedBoundaryExecution::EmptyRunRelease) => {
-                let fail = |reason: &str| {
-                    vec![
-                        Diagnostic::error(
-                            format!("empty-run release {:?}: {reason}", boundary.id,),
-                        )
-                        .with_refusal_kind(
-                            diagnostics::NativeRefusalKind::ProviderAdmissionInvalid,
-                        ),
-                    ]
-                };
+                let fail = |reason: &str| refusal("empty-run release", reason);
                 terminal_semantics::empty_run_release_contract(
                     &module.types.structural_types,
                     boundary,
@@ -261,14 +258,7 @@ pub(crate) fn settle_empty_releases<'execution>(
                 )
             }
             Some(CheckedBoundaryExecution::RunPartition(operation)) => {
-                let fail = |reason: &str| {
-                    vec![
-                        Diagnostic::error(format!("run partition {:?}: {reason}", boundary.id,))
-                            .with_refusal_kind(
-                                diagnostics::NativeRefusalKind::ProviderAdmissionInvalid,
-                            ),
-                    ]
-                };
+                let fail = |reason: &str| refusal("run partition", reason);
                 match operation {
                     language_core::sealed_intrinsics::RunPartitionOperation::Split => {
                         terminal_semantics::run_split_contract(
@@ -291,14 +281,7 @@ pub(crate) fn settle_empty_releases<'execution>(
                 )
             }
             Some(CheckedBoundaryExecution::RunSlice(operation)) => {
-                let fail = |reason: &str| {
-                    vec![
-                        Diagnostic::error(format!("run slice {:?}: {reason}", boundary.id,))
-                            .with_refusal_kind(
-                                diagnostics::NativeRefusalKind::ProviderAdmissionInvalid,
-                            ),
-                    ]
-                };
+                let fail = |reason: &str| refusal("run slice", reason);
                 terminal_semantics::run_slice_contract(&module.types.structural_types, boundary)
                     .map_err(fail)?;
                 (
@@ -307,14 +290,7 @@ pub(crate) fn settle_empty_releases<'execution>(
                 )
             }
             Some(CheckedBoundaryExecution::ByteRun(operation)) => {
-                let fail = |reason: &str| {
-                    vec![
-                        Diagnostic::error(format!("byte run {:?}: {reason}", boundary.id,))
-                            .with_refusal_kind(
-                                diagnostics::NativeRefusalKind::ProviderAdmissionInvalid,
-                            ),
-                    ]
-                };
+                let fail = |reason: &str| refusal("byte run", reason);
                 match operation {
                     language_core::sealed_intrinsics::ByteRunOperation::InitializeZeroedBytes => {
                         terminal_semantics::byte_run_initialize_contract(
@@ -338,14 +314,7 @@ pub(crate) fn settle_empty_releases<'execution>(
                 )
             }
             Some(CheckedBoundaryExecution::ZeroedRun { element }) => {
-                let fail = |reason: &str| {
-                    vec![
-                        Diagnostic::error(format!("zeroed run {:?}: {reason}", boundary.id,))
-                            .with_refusal_kind(
-                                diagnostics::NativeRefusalKind::ProviderAdmissionInvalid,
-                            ),
-                    ]
-                };
+                let fail = |reason: &str| refusal("zeroed run", reason);
                 terminal_semantics::zeroed_run_initialize_contract(
                     &module.types.structural_types,
                     boundary,
@@ -426,14 +395,25 @@ pub(crate) fn settle_empty_releases<'execution>(
                     target_vocabulary::BoundaryRealization::AlphaConsoleWriteByte,
                 )
             }
-            _ => continue,
+            None
+            | Some(
+                CheckedBoundaryExecution::Provider
+                | CheckedBoundaryExecution::NumericPrimitive
+                | CheckedBoundaryExecution::LayoutTargetFacts
+                | CheckedBoundaryExecution::OwnedActivation(_)
+                | CheckedBoundaryExecution::HostedPrimitive { .. }
+                | CheckedBoundaryExecution::AccessInitialize
+                | CheckedBoundaryExecution::AccessMoveOut
+                | CheckedBoundaryExecution::AccessRelocate
+                | CheckedBoundaryExecution::AccessView
+                | CheckedBoundaryExecution::StaticInterruptInstall
+                | CheckedBoundaryExecution::StaticInterruptContext
+                | CheckedBoundaryExecution::StaticInterruptBeginCompletion
+                | CheckedBoundaryExecution::StaticInterruptFinishCompletion
+                | CheckedBoundaryExecution::StaticInterruptArrivalFrame,
+            ) => continue,
         };
-        let fail = |reason: &str| {
-            vec![
-                Diagnostic::error(format!("run custody {:?}: {reason}", boundary.id,))
-                    .with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid),
-            ]
-        };
+        let fail = |reason: &str| refusal("run custody", reason);
         policy.classify(mechanism).map_err(|error| {
             fail(&format!(
                 "missing execution classification for {:?}",

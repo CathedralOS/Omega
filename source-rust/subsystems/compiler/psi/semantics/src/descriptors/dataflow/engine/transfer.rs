@@ -714,7 +714,9 @@ impl<'a> DescriptorDataflow<'a> {
                         }
                         DescriptorCallOrigin::NativeAddress { .. }
                         | DescriptorCallOrigin::AccessFormation { .. } => false,
-                        _ => true,
+                        DescriptorCallOrigin::Invocation { .. }
+                        | DescriptorCallOrigin::Empty
+                        | DescriptorCallOrigin::Literal { .. } => true,
                     };
                     if !guest_storage {
                         return Some(TransferDestination::Slot(slot));

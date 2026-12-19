@@ -621,11 +621,7 @@ impl DescriptorContentsQuery {
                 DescriptorContentsStep::Address(DescriptorPathSegment::Field(_)) => {
                     matches!(path.last(), Some(DescriptorPathSegment::Case(_)))
                         || container().is_some_and(|shape| match shape {
-                            StructuralTypeShape::Record { storage, .. } => !matches!(
-                                storage,
-                                terminal_psi::StructuralRecordStorage::AccessView(_)
-                                    | terminal_psi::StructuralRecordStorage::Accessor(_)
-                            ),
+                            StructuralTypeShape::Record { .. } => !shape.is_access_record(),
                             StructuralTypeShape::Mixed { .. } => true,
                             _ => false,
                         })
