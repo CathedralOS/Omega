@@ -755,7 +755,12 @@ pub fn compile_adapted_cohort(
         })
         .transpose()?
         .unwrap_or_default();
+    let numeric_support: Vec<_> = profile
+        .into_iter()
+        .map(|target| &target.numeric_support)
+        .collect();
     let target = prepared_typed_trees_to_lowered_program::SideTableTarget {
+        numeric_support: &numeric_support,
         address_type: profile
             .and_then(|profile| profile.address_model.as_ref())
             .map_or_else(

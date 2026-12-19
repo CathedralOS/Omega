@@ -748,6 +748,7 @@ pub(super) struct LoweredLayoutStorageRecord {
 }
 
 pub(crate) struct SideTableContext<'a> {
+    pub(super) checked_numeric: Vec<super::CheckedNumericImplementation>,
     pub(super) structural_laws: Vec<(&'a Machine, u32, MachineId, u32)>,
     pub(super) machine_contract_texts:
         Vec<Option<(Vec<crate::ClauseText>, Vec<crate::ClauseText>)>>,
@@ -978,6 +979,7 @@ impl<'a> SideTableContext<'a> {
             description_boundaries: Vec::new(),
             callables: CallableNamespace::default(),
             numeric_boundaries: Vec::new(),
+            checked_numeric: Vec::new(),
             boundaries: BoundaryNamespace::default(),
             spec_to_machine: vec![None; prepared.specialization_count()],
             symbol_to_item: vec![None; initial_symbol_capacity],

@@ -4,8 +4,20 @@ use crate::TargetProfile;
 use language_core::bundled_files::BundledFile;
 pub use language_core::float_operations::{
     CANONICAL_FLOAT_OPERATIONS, CheckedFloatMachine, NumericOperationSupport,
-    canonical_float_operation_name,
 };
+
+/// Published Psi includes the empty result-dispatch coordinate even when
+/// the operation has no result policy. Keep the catalog's full path and
+/// parameter checks for both encodings of the same callable.
+pub fn canonical_float_operation_name(requirement: &str) -> Option<&'static str> {
+    use language_core::float_operations::canonical_float_operation_name as catalog_name;
+    if requirement.starts_with("named-callable(")
+        && let Some(callable) = requirement.strip_suffix(",result-dispatch())")
+    {
+        return catalog_name(&format!("{callable})"));
+    }
+    catalog_name(requirement)
+}
 
 /// ISA feature required before emitting native code for a float operation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -131,8 +143,9 @@ impl TargetProfile {
         self,
         requirement: &str,
     ) -> Option<CanonicalFloatRealization> {
-        let declaration =
-            language_core::float_operations::canonical_float_declaration(requirement)?;
+        let declaration = language_core::float_operations::canonical_exact_entry(
+            canonical_float_operation_name(requirement)?,
+        )?;
         Some(self.float_realization(declaration))
     }
 
@@ -399,6 +412,18 @@ mod tests {
                 "named-callable(path(nominal\\(toolchain-owner\\,path\\(Float::less\\)\\)),parameters())"
             ),
             Some("Float::less")
+        );
+        assert_eq!(
+            canonical_float_operation_name(
+                r"named-callable(path(nominal\(toolchain-owner\,path\(Float::less\)\)),parameters(),result-dispatch())"
+            ),
+            Some("Float::less")
+        );
+        assert_eq!(
+            canonical_float_operation_name(
+                r"named-callable(path(nominal\(toolchain-owner\,path\(Float::less\)\)),parameters(),extra(),result-dispatch())"
+            ),
+            None
         );
         assert_eq!(
             canonical_float_operation_name("operator::F32::negate_twice(named(name(f32)))"),

@@ -19,6 +19,8 @@ pub struct SideTableOpaqueRepresentationInput {
 #[derive(Clone, Copy)]
 pub struct SideTableTarget<'a> {
     pub address_type: IntegerType,
+    /// Checked numeric implementations required by any selected target.
+    pub numeric_support: &'a [&'a language_core::float_operations::NumericTargetCapabilities],
     /// Each row describes a selected target. An absent row keeps portable obligations.
     pub cpu_feature_policies: &'a [Option<TargetCpuFeaturePolicies>], // Empty or containing `None` keeps portable obligations.
     /// Build-selected opaque representations lowered alongside their opaque declarations.
@@ -30,6 +32,7 @@ impl Default for SideTableTarget<'_> {
         Self {
             address_type: IntegerType::supported_address_representation(),
             cpu_feature_policies: &[],
+            numeric_support: &[],
             opaque_representations: &[],
         }
     }
