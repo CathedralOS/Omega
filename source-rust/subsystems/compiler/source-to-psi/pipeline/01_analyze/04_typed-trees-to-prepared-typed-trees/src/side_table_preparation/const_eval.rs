@@ -925,9 +925,13 @@ pub(super) fn evaluate_const_expression_inner(
                     &mut fractional_expr,
                 )
             {
-                if let Some((kind, detail)) =
-                    integer_landing_refusal(typed, expression_slot, numerator, fractional)
-                {
+                if let Some((kind, detail)) = integer_landing_refusal(
+                    typed,
+                    expression_slot,
+                    numerator,
+                    denominator,
+                    fractional,
+                ) {
                     let (span_start, span_end) =
                         expression_span_bounds(syntax, fractional_expr.unwrap_or(expression));
                     prepared.record_detailed_refusal(
