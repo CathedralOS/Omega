@@ -427,3 +427,398 @@ public machine validate_sorted_reference_path_set(
                 && verify_lockstep_pair_paths(declared_path_keys, offered_path_keys, 0u64, declared_count)
     }
 }
+
+// =========================================================================
+// #21099 lockstep + flat CSR referent reference-path set verification
+// =========================================================================
+
+public data ReferentPathSegment [copy] {
+    kind: u8;
+    value: u64;
+}
+
+public data ReferentPathSpan [copy] {
+    start: u64;
+    len: u64;
+}
+
+public data ReferentPathMatchResult [copy] {
+    matched: bool;
+    used_lockstep_fast_path: bool;
+}
+
+const REF_CMP_LESS: i8 = -1i8;
+const REF_CMP_EQUAL: i8 = 0i8;
+const REF_CMP_GREATER: i8 = 1i8;
+
+machine span_in_bounds(
+    segs_len: u64,
+    span: ReferentPathSpan
+) -> bool
+    reaches none
+{
+    span.start <= segs_len && span.len <= segs_len - span.start
+}
+
+machine all_spans_in_bounds(
+    segs_len: u64,
+    spans: @[ReferentPathSpan],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= spans.length && idx <= count
+    reaches none
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> true,
+        true ->
+            match span_in_bounds(segs_len, spans[idx]) {
+                false -> false,
+                true -> all_spans_in_bounds(segs_len, spans, count, idx + 1u64)
+            }
+    }
+}
+
+machine compare_two_ref_spans_loop(
+    a_segs: @[ReferentPathSegment],
+    a_start: u64,
+    a_len: u64,
+    b_segs: @[ReferentPathSegment],
+    b_start: u64,
+    b_len: u64,
+    offset: u64,
+    min_len: u64
+) -> i8
+    requires a_start <= a_segs.length && a_len <= a_segs.length - a_start
+    requires b_start <= b_segs.length && b_len <= b_segs.length - b_start
+    requires min_len <= a_len && min_len <= b_len && offset <= min_len
+    reaches none
+    terminates by min_len - offset
+{
+    transition offset < min_len {
+        false ->
+            match a_len < b_len {
+                true -> REF_CMP_LESS,
+                false ->
+                    match a_len > b_len {
+                        true -> REF_CMP_GREATER,
+                        false -> REF_CMP_EQUAL
+                    }
+            },
+        true -> {
+            let sa: ReferentPathSegment = a_segs[a_start + offset];
+            let sb: ReferentPathSegment = b_segs[b_start + offset];
+            match sa.kind < sb.kind {
+                true -> REF_CMP_LESS,
+                false ->
+                    match sa.kind > sb.kind {
+                        true -> REF_CMP_GREATER,
+                        false ->
+                            match sa.value < sb.value {
+                                true -> REF_CMP_LESS,
+                                false ->
+                                    match sa.value > sb.value {
+                                        true -> REF_CMP_GREATER,
+                                        false -> compare_two_ref_spans_loop(a_segs, a_start, a_len, b_segs, b_start, b_len, offset + 1u64, min_len)
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine compare_ref_spans(
+    a_segs: @[ReferentPathSegment],
+    a: ReferentPathSpan,
+    b_segs: @[ReferentPathSegment],
+    b: ReferentPathSpan
+) -> i8
+    reaches none
+{
+    let a_start: u64 = a.start;
+    let a_len: u64 = a.len;
+    let b_start: u64 = b.start;
+    let b_len: u64 = b.len;
+    transition a_start <= a_segs.length && a_len <= a_segs.length - a_start && b_start <= b_segs.length && b_len <= b_segs.length - b_start {
+        false -> REF_CMP_LESS,
+        true -> {
+            let min_len: u64 = match a_len < b_len {
+                true -> a_len,
+                false -> b_len
+            };
+            compare_two_ref_spans_loop(a_segs, a_start, a_len, b_segs, b_start, b_len, 0u64, min_len)
+        }
+    }
+}
+
+machine lockstep_ref_spans_equal(
+    a_segs: @[ReferentPathSegment],
+    a_spans: @[ReferentPathSpan],
+    b_segs: @[ReferentPathSegment],
+    b_spans: @[ReferentPathSpan],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= a_spans.length && count <= b_spans.length && idx <= count
+    reaches none
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> true,
+        true ->
+            match compare_ref_spans(a_segs, a_spans[idx], b_segs, b_spans[idx]) == REF_CMP_EQUAL {
+                false -> false,
+                true -> lockstep_ref_spans_equal(a_segs, a_spans, b_segs, b_spans, count, idx + 1u64)
+            }
+    }
+}
+
+machine ref_spans_is_sorted(
+    segs: @[ReferentPathSegment],
+    spans: @[ReferentPathSpan],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= spans.length && count >= 1u64 && idx <= count - 1u64
+    reaches none
+    terminates by count - 1u64 - idx
+{
+    transition idx < count - 1u64 {
+        false -> true,
+        true ->
+            match compare_ref_spans(segs, spans[idx], segs, spans[idx + 1u64]) == REF_CMP_GREATER {
+                true -> false,
+                false -> ref_spans_is_sorted(segs, spans, count, idx + 1u64)
+            }
+    }
+}
+
+machine ref_spans_sift_down(
+    segs: @[ReferentPathSegment],
+    spans: @mutable [ReferentPathSpan],
+    heap_len: u64,
+    root: u64
+)
+    requires heap_len <= spans.length && root < heap_len && heap_len <= 9223372036854775807u64
+    reaches none
+    terminates by heap_len - root
+{
+    let left: u64 = root * 2u64 + 1u64;
+    transition left < heap_len {
+        false -> {},
+        true -> {
+            let best1: u64 = match compare_ref_spans(segs, spans[left], segs, spans[root]) == REF_CMP_GREATER {
+                true -> left,
+                false -> root
+            };
+            let right: u64 = left + 1u64;
+            let best: u64 = match right < heap_len {
+                false -> best1,
+                true ->
+                    match compare_ref_spans(segs, spans[right], segs, spans[best1]) == REF_CMP_GREATER {
+                        true -> right,
+                        false -> best1
+                    }
+            };
+            transition best != root && best < heap_len && heap_len - best < heap_len - root {
+                false -> {},
+                true -> {
+                    let tmp: ReferentPathSpan = spans[root];
+                    spans[root] = spans[best];
+                    spans[best] = tmp;
+                    ref_spans_sift_down(segs, spans, heap_len, best)
+                }
+            }
+        }
+    }
+}
+
+machine sort_ref_spans_in_place(
+    segs: @[ReferentPathSegment],
+    spans: @mutable [ReferentPathSpan],
+    count: u64
+)
+    reaches none
+{
+    transition count <= spans.length && count > 1u64 && count <= 9223372036854775807u64 {
+        false -> {},
+        true -> {
+            transition ref_spans_is_sorted(segs, @spans[..], count, 0u64) {
+                true -> {},
+                false -> {
+                    build_heap(segs, spans, count, count / 2u64);
+                    drain_heap(segs, spans, count);
+                }
+            }
+        }
+    }
+
+    machine build_heap(
+        segs: @[ReferentPathSegment],
+        spans: @mutable [ReferentPathSpan],
+        heap_len: u64,
+        remaining: u64
+    )
+        requires heap_len <= spans.length && heap_len <= 9223372036854775807u64 && remaining <= heap_len
+        reaches none
+        terminates by remaining
+    {
+        transition remaining == 0u64 {
+            true -> {},
+            false -> {
+                let root: u64 = remaining - 1u64;
+                ref_spans_sift_down(segs, spans, heap_len, root);
+                build_heap(segs, spans, heap_len, root)
+            }
+        }
+    }
+
+    machine drain_heap(
+        segs: @[ReferentPathSegment],
+        spans: @mutable [ReferentPathSpan],
+        end_idx: u64
+    )
+        requires end_idx <= spans.length && end_idx <= 9223372036854775807u64
+        reaches none
+        terminates by end_idx
+    {
+        transition end_idx <= 1u64 {
+            true -> {},
+            false -> {
+                let last: u64 = end_idx - 1u64;
+                let tmp: ReferentPathSpan = spans[0u64];
+                spans[0u64] = spans[last];
+                spans[last] = tmp;
+                ref_spans_sift_down(segs, spans, last, 0u64);
+                drain_heap(segs, spans, last)
+            }
+        }
+    }
+}
+
+machine small_contains_ref_span(
+    hay_segs: @[ReferentPathSegment],
+    hay_spans: @[ReferentPathSpan],
+    count: u64,
+    idx: u64,
+    needle_segs: @[ReferentPathSegment],
+    needle: ReferentPathSpan
+) -> bool
+    requires count <= hay_spans.length && idx <= count
+    reaches none
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> false,
+        true ->
+            match compare_ref_spans(hay_segs, hay_spans[idx], needle_segs, needle) == REF_CMP_EQUAL {
+                true -> true,
+                false -> small_contains_ref_span(hay_segs, hay_spans, count, idx + 1u64, needle_segs, needle)
+            }
+    }
+}
+
+machine small_all_contained(
+    a_segs: @[ReferentPathSegment],
+    a_spans: @[ReferentPathSpan],
+    b_segs: @[ReferentPathSegment],
+    b_spans: @[ReferentPathSpan],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= a_spans.length && count <= b_spans.length && idx <= count
+    reaches none
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> true,
+        true ->
+            match small_contains_ref_span(b_segs, b_spans, count, 0u64, a_segs, a_spans[idx]) {
+                false -> false,
+                true -> small_all_contained(a_segs, a_spans, b_segs, b_spans, count, idx + 1u64)
+            }
+    }
+}
+
+machine small_has_duplicates(
+    segs: @[ReferentPathSegment],
+    spans: @[ReferentPathSpan],
+    count: u64,
+    i: u64
+) -> bool
+    requires count <= spans.length && i <= count
+    reaches none
+    terminates by count - i
+{
+    transition i < count {
+        false -> false,
+        true ->
+            match small_contains_ref_span(segs, spans, count, i + 1u64, segs, spans[i]) {
+                true -> true,
+                false -> small_has_duplicates(segs, spans, count, i + 1u64)
+            }
+    }
+}
+
+/// 1:1 port of `#21099` `stage_host_referent` reference-path set verification:
+/// 1. Lockstep O(N) zero-mutation fast path when `declared` and `offered` match in order.
+/// 2. Small (`<= 8`) zero-mutation out-of-order path check (rejecting duplicates).
+/// 3. Large (`> 8`) in-place O(N log N) CSR span heapsort + lockstep verification.
+public machine validate_referent_reference_paths_csr(
+    declared_segments: @[ReferentPathSegment],
+    declared_spans: @mutable [ReferentPathSpan],
+    declared_count: u64,
+    offered_segments: @[ReferentPathSegment],
+    offered_spans: @mutable [ReferentPathSpan],
+    offered_count: u64
+) -> ReferentPathMatchResult
+    reaches none
+{
+    transition declared_count != offered_count || declared_count > declared_spans.length || offered_count > offered_spans.length {
+        true -> ReferentPathMatchResult { matched: false, used_lockstep_fast_path: false },
+        false -> {
+            let bounds_ok: bool = all_spans_in_bounds(declared_segments.length, @declared_spans[..], declared_count, 0u64) && all_spans_in_bounds(
+                offered_segments.length,
+                @offered_spans[..],
+                offered_count,
+                0u64
+            );
+            transition !bounds_ok {
+                true -> ReferentPathMatchResult { matched: false, used_lockstep_fast_path: false },
+                false -> {
+                    transition lockstep_ref_spans_equal(declared_segments, @declared_spans[..], offered_segments, @offered_spans[..], declared_count, 0u64) {
+                        true -> ReferentPathMatchResult { matched: true, used_lockstep_fast_path: true },
+                        false -> {
+                            transition declared_count <= 8u64 {
+                                true -> {
+                                    let small_ok: bool = !small_has_duplicates(declared_segments, @declared_spans[..], declared_count, 0u64) && !small_has_duplicates(
+                                        offered_segments,
+                                        @offered_spans[..],
+                                        offered_count,
+                                        0u64
+                                    ) && small_all_contained(declared_segments, @declared_spans[..], offered_segments, @offered_spans[..], declared_count, 0u64);
+                                    ReferentPathMatchResult { matched: small_ok, used_lockstep_fast_path: false }
+                                },
+                                false -> {
+                                    sort_ref_spans_in_place(declared_segments, declared_spans, declared_count);
+                                    sort_ref_spans_in_place(offered_segments, offered_spans, offered_count);
+                                    let sorted_ok: bool = lockstep_ref_spans_equal(
+                                        declared_segments,
+                                        @declared_spans[..],
+                                        offered_segments,
+                                        @offered_spans[..],
+                                        declared_count,
+                                        0u64
+                                    );
+                                    ReferentPathMatchResult { matched: sorted_ok, used_lockstep_fast_path: false }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

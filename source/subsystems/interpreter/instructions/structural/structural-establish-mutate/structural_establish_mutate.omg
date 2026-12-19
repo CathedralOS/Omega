@@ -42,6 +42,19 @@ public machine validate_sorted_reference_path_set(
     |ec|::validate_sorted_reference_path_set(declared_path_keys, declared_count, offered_path_keys, offered_count)
 }
 
+public machine validate_referent_reference_paths_csr(
+    declared_segments: @[|ec|::ReferentPathSegment],
+    declared_spans: @mutable [|ec|::ReferentPathSpan],
+    declared_count: u64,
+    offered_segments: @[|ec|::ReferentPathSegment],
+    offered_spans: @mutable [|ec|::ReferentPathSpan],
+    offered_count: u64
+) -> |ec|::ReferentPathMatchResult
+    reaches none
+{
+    |ec|::validate_referent_reference_paths_csr(declared_segments, declared_spans, declared_count, offered_segments, offered_spans, offered_count)
+}
+
 public machine scalar_store_projection_access(
     param_access: u64
 ) -> u64 {
