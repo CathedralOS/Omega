@@ -662,3 +662,148 @@ public machine is_valid_utf8_range(
         _ -> false
     }
 }
+
+public machine append_bytes(
+    output: @mutable [u8],
+    cursor: u64,
+    source: @[u8]
+) -> u64
+    requires cursor <= output.length
+    ensures result <= output.length
+{
+    let remaining: u64 = output.length - cursor;
+    let copy_length: u64 = match source.length <= remaining {
+        true -> source.length,
+        false -> remaining
+    };
+    copy_loop(output, cursor, source, 0u64, copy_length)
+
+    machine copy_loop(
+        destination: @mutable [u8],
+        start_cursor: u64,
+        source_bytes: @[u8],
+        read_index: u64,
+        limit: u64
+    ) -> u64
+        requires read_index <= limit
+        requires limit <= source_bytes.length
+        requires start_cursor <= destination.length
+        requires limit <= destination.length - start_cursor
+        ensures result <= destination.length
+        terminates by limit - read_index
+    {
+        transition read_index < limit {
+            true -> {
+                destination[start_cursor + read_index] = source_bytes[read_index];
+                copy_loop(destination, start_cursor, source_bytes, read_index + 1u64, limit)
+            },
+            false -> start_cursor + limit
+        }
+    }
+}
+
+public machine append_u64_decimal(
+    output: @mutable [u8],
+    cursor: u64,
+    value: u64
+) -> u64
+    requires cursor <= output.length
+    ensures result <= output.length
+{
+    mutable digits: [u8; 20];
+    let digit_count: u64 = extract_digits(value, @mutable digits[..], 0u64);
+    emit_reversed(output, cursor, @digits[..], digit_count)
+
+    machine extract_digits(
+        remaining: u64,
+        digit_buffer: @mutable [u8],
+        written_count: u64
+    ) -> u64
+        requires digit_buffer.length == 20u64
+        requires written_count <= 20u64
+        ensures result <= 20u64
+        terminates by 20u64 - written_count
+    {
+        match written_count >= 20u64 {
+            true -> written_count,
+            false -> {
+                let digit_byte: u8 = 48u8 + ((remaining % 10u64) as u8);
+                digit_buffer[written_count] = digit_byte;
+                let quotient: u64 = remaining / 10u64;
+                match quotient == 0u64 {
+                    true -> written_count + 1u64,
+                    false -> extract_digits(quotient, digit_buffer, written_count + 1u64)
+                }
+            }
+        }
+    }
+
+    machine emit_reversed(
+        destination: @mutable [u8],
+        write_cursor: u64,
+        digit_buffer: @[u8],
+        remaining_digits: u64
+    ) -> u64
+        requires write_cursor <= destination.length
+        requires remaining_digits <= digit_buffer.length
+        ensures result <= destination.length
+        terminates by remaining_digits
+    {
+        transition remaining_digits > 0u64 && write_cursor < destination.length {
+            true -> {
+                let next_remaining: u64 = remaining_digits - 1u64;
+                destination[write_cursor] = digit_buffer[next_remaining];
+                emit_reversed(destination, write_cursor + 1u64, digit_buffer, next_remaining)
+            },
+            false -> write_cursor
+        }
+    }
+}
+
+public machine line_column_at_offset(
+    bytes: @[u8],
+    offset: u64
+) -> SourcePosition {
+    let clamped_offset: u64 = match offset <= bytes.length {
+        true -> offset,
+        false -> bytes.length
+    };
+    match clamped_offset < 18446744073709551615u64 {
+        true -> compute_line_column_loop(bytes, clamped_offset, 0u64, 1u64, 1u64),
+        false -> SourcePosition { line: 1u64, column: 1u64 }
+    }
+
+    machine compute_line_column_loop(
+        source: @[u8],
+        limit: u64,
+        byte_index: u64,
+        line_number: u64,
+        column_number: u64
+    ) -> SourcePosition
+        requires limit <= source.length
+        requires limit < 18446744073709551615u64
+        requires byte_index <= limit
+        requires line_number >= 1u64
+        requires line_number <= byte_index + 1u64
+        requires column_number >= 1u64
+        requires column_number <= byte_index + 1u64
+        terminates by limit - byte_index
+    {
+        match byte_index < limit {
+            false -> SourcePosition { line: line_number, column: column_number },
+            true -> {
+                let current_byte: u8 = source[byte_index];
+                match current_byte == 10u8 {
+                    true -> compute_line_column_loop(source, limit, byte_index + 1u64, line_number + 1u64, 1u64),
+                    false -> {
+                        let next_column: u64 = match (current_byte & 192u8) != 128u8 {
+                            true -> column_number + 1u64,
+                            false -> column_number
+                        };
+                        compute_line_column_loop(source, limit, byte_index + 1u64, line_number, next_column)
+                    }
+                }
+            }
+        }
+    }
+}

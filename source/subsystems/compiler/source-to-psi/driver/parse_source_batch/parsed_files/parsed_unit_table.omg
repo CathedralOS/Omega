@@ -1,4 +1,4 @@
-use store/source_bytes.omg;
+use source_bytes.omg;
 
 // Per-build parsed_unit_table.rs. The capture owner supplies the hash of
 // the full key and one canonical ID per path. Hashes only choose a probe.

@@ -24,7 +24,7 @@ use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {syntax_trees_text}/declarations.omg as decl;
 use {syntax_trees_text}/types/float_spelling.omg as fspell;
 use {syntax_trees_text}/types/types.omg as references;
-use {omega_source}/lexer.omg as source_lexer;
+use {omega_source_text}/float_literal.omg as source_lexer;
 use {compiler_foundation}/numeric-literals/numeric_literals.omg as numbers;
 use {compiler_foundation}/numerics/integer_carrier.omg as carrier;
 use {compiler_foundation}/semantic-records/scalars/bit_ranges.omg as bits;

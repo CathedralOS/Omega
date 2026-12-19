@@ -6,7 +6,7 @@ use {syntax_trees_text}/names/identifiers.omg as ids;
 use {syntax_trees_text}/statements/control_flow.omg as flow;
 use {syntax_trees_text}/expressions/values.omg;
 use {syntax_trees_text}/storage/relocation.omg as spans;
-use {omega_source}/source.omg as src;
+use {omega_source_text}/source_text.omg as src;
 
 public machine bind(
     table: @mutable |trees|::SyntaxTreeTables,

@@ -7,7 +7,7 @@ classification and token-kind lookup tables. Pure proof-checked Omega (0 Unsafe,
 */
 
 use {omega}/language/core/collections/byte_observation.omg as bytes;
-use {omega_source}/lexer.omg as lex;
+use {source_lexer_literals}/lexer.omg as lex;
 
 public const HASH_MULT: u32 = 2017311405u32;
 

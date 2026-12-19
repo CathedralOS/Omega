@@ -2,8 +2,8 @@
 // `omega_source` (`format`, `rewrite`, `complexity`, and `analysis`).
 use source.omg as src;
 use requires.omg as req;
-use utf8.omg;
-use lexer.omg as lex;
+use {source_lexer_literals}/utf8.omg;
+use {source_lexer_literals}/lexer.omg as lex;
 use source.omg as entry;
 use format/format.omg as fmt;
 use {source_rewrite}/plan.omg as rw_plan;

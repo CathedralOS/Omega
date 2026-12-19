@@ -6,8 +6,8 @@
 use {omega_source_text}/source_text.omg;
 use {source_lexer_literals}/identifiers.omg;
 use {source_lexer_literals}/numbers.omg;
-use keywords.omg as keywords_mod;
-use utf8.omg;
+use {source_lexer_literals}/keywords.omg as keywords_mod;
+use {source_lexer_literals}/utf8.omg;
 
 public const FK_NONE: u8 = 0;
 public const FK_IDENT: u8 = |keywords_mod|::IDENT;

@@ -1,5 +1,5 @@
 use {syntax_trees_text}/types/types.omg;
-use {omega_source}/source.omg as src;
+use {omega_source_text}/source_text.omg as src;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/errors/expected.omg;
 use {psi_tokens}/keywords.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;

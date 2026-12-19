@@ -1,7 +1,7 @@
 use pipeline/00_ingest/00_source-files-to-tokens/lexer.omg;
 use {source_parser_token_input}/token_input.omg as input;
 use {stage01_statements_and_transitions}/sequence.omg;
-use {omega_source}/source.omg as src;
+use {omega_source_text}/source_text.omg as src;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/errors/expected.omg;
 use {psi_tokens}/keywords.omg;
 use {syntax_trees_text}/storage/relocation.omg as spans;

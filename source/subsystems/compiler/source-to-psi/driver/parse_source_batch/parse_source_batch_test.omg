@@ -1,10 +1,10 @@
 use {source_files}/source_files.omg as files;
 use {wire}/hashes/digest_encoder.omg as dde;
-use store/source_bytes.omg;
+use {compiler_driver_parsed_files}/source_bytes.omg;
 use {omega_diagnostics}/diagnostic.omg;
-use batch/batch_paging.omg as paging_mod;
+use {compiler_driver_parsed_files}/batch_paging.omg as paging_mod;
 use store/toolchain_store.omg;
-use batch/parsed_unit_table.omg as units;
+use {compiler_driver_parsed_files}/parsed_unit_table.omg as units;
 use batch/import_advisories.omg as imports;
 use {compiler_driver_advisories}/advisories.omg;
 use parse_source_batch.omg as psbe;

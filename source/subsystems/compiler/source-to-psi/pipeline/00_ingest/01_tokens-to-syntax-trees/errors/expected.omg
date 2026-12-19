@@ -11,8 +11,7 @@ use {psi_tokens}/compact.omg as tokens;
 use {psi_tokens}/keywords.omg;
 use {stage01_data_and_domain_declarations}/imports.omg;
 use {stage01_data_and_domain_declarations}/data_identity_and_members.omg as members;
-use {omega_source}/source.omg as src;
-use {omega_source}/utf8.omg;
+use {omega_source_text}/source_text.omg as src;
 use {stage01_machines_and_math_bindings}/clauses/clauses.omg;
 use {stage01_machines_and_math_bindings}/clauses/facts.omg;
 use {stage01_machines_and_math_bindings}/clauses/effects.omg as services;
@@ -1404,7 +1403,7 @@ public machine error_message(
         Reason::PublicUnsupported -> |src|::append_bytes(out, 0, "`public` is not yet supported on this declaration kind"),
         Reason::DuplicatePublic -> |src|::append_bytes(out, 0, "duplicate `public` visibility modifier"),
         Reason::Duplicate { original } -> {
-            let pos: |utf8|::SourcePosition = |utf8|::line_column_at_offset(source, original);
+            let pos: |src|::SourcePosition = |src|::line_column_at_offset(source, original);
             transition error.start <= error.end && error.end <= source.length {
                 true -> {
                     let a: u64 = |src|::append_bytes(out, 0, "duplicate file import alias `");
@@ -1497,7 +1496,7 @@ machine clause_message(
         |clauses|::Issue::RefinementBlocks -> |src|::append_bytes(out, 0, "duplicate `blocks` clause on a refinement member"),
         |clauses|::Issue::RefinementTerminates -> |src|::append_bytes(out, 0, "duplicate `terminates?` clause on a refinement member"),
         |clauses|::Issue::RefinementBareTermination ->
-            |src|::append_bytes(out, 0, "bare `terminates` is retired: termination is the uniform default — write `terminates?` to opt out"),
+            |src|::append_bytes(out, 0, "bare `terminates` is retired: termination is the uniform default Ã¢â‚¬â€ write `terminates?` to opt out"),
         |clauses|::Issue::DuplicateTermination -> |src|::append_bytes(out, 0, "duplicate `terminates?` operational clause"),
         |clauses|::Issue::DuplicateBlock -> |src|::append_bytes(out, 0, "duplicate `blocks` operational clause"),
         |clauses|::Issue::DuplicateSuspend -> |src|::append_bytes(out, 0, "duplicate `suspends` operational clause"),
@@ -1588,13 +1587,13 @@ machine clause_message(
             |src|::append_bytes(
                 out,
                 0,
-                "bare `terminates` is retired: termination is the uniform default — omit it to promise termination or write `terminates?` to opt out"
+                "bare `terminates` is retired: termination is the uniform default Ã¢â‚¬â€ omit it to promise termination or write `terminates?` to opt out"
             ),
         |clauses|::Issue::BareTermination ->
             |src|::append_bytes(
                 out,
                 0,
-                "bare `terminates` is retired: termination is the uniform default — omit it to promise termination, write `terminates?` to opt out, or write `terminates by <subjects> [-> View]` for a cyclic witness"
+                "bare `terminates` is retired: termination is the uniform default Ã¢â‚¬â€ omit it to promise termination, write `terminates?` to opt out, or write `terminates by <subjects> [-> View]` for a cyclic witness"
             ),
         |clauses|::Issue::ConflictingOptOut -> |src|::append_bytes(out, 0, "`terminates?` cannot be combined with a `terminates by` ranking witness"),
         |clauses|::Issue::RetiredDecreases ->

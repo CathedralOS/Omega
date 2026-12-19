@@ -1,4 +1,4 @@
-use {omega_source}/source.omg as source_text;
+use {omega_source_text}/source_text.omg;
 use source-syntax/source_syntax.omg as syntax;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use {syntax_trees_text}/names/machine_declarations.omg as declarations;
