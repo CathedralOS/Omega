@@ -253,21 +253,38 @@ fn cleanup_inner(
         // 3. Delete dead pure view-descriptor `Load64`s (offset 0 or 8) and any
         //    dead pure `CopyI64` (such as unused subslice length copies or copies
         //    freed when a view-descriptor load is deleted).
+        let origin_index =
+            selected_instructions::compaction::OriginInstructionIndex::from_function(function);
+        let has_settlements = !function.boundary_settlements.is_empty();
         let mut deleted: Vec<bool> = Vec::new();
         let mut any_deleted = false;
 
         for block in &function.blocks {
-            for inst in block.instructions.iter().rev() {
+            for (pos, inst) in block.instructions.iter().enumerate().rev() {
                 if !inst.clobbers.is_empty()
                     || !inst.implicit_defs.is_empty()
                     || !inst.implicit_uses.is_empty()
+                    || !inst.provenance.work.is_empty()
+                    || inst.provenance.has_any_obligations()
+                    || !inst.provenance.edges.is_empty()
+                {
+                    continue;
+                }
+                if has_settlements
+                    && function
+                        .boundary_settlements
+                        .iter()
+                        .any(|s| s.block == block.id && s.instruction_index as usize == pos)
                 {
                     continue;
                 }
                 let Some(def_reg) = single_unpinned_def(inst) else {
                     continue;
                 };
-                if is_entry_fixed(function, def_reg) || usage.uses_of(def_reg) != 0 {
+                if is_entry_fixed(function, def_reg)
+                    || usage.uses_of(def_reg) != 0
+                    || origin_index.has_other(inst.id, def_reg)
+                {
                     continue;
                 }
                 #[allow(
@@ -287,9 +304,6 @@ fn cleanup_inner(
                     }
                     SelectedInstructionKind::CopyI64 => {
                         inst_accesses.of(inst.id).is_empty()
-                            && inst.provenance.work.is_empty()
-                            && inst.provenance.obligations.is_empty()
-                            && inst.provenance.edges.is_empty()
                             && !inst_in_sorted_foreign_call_ops(&foreign_call_ops, inst)
                     }
                     _ => false,
@@ -2584,66 +2598,161 @@ fn terminator_accepts_merged_provenance(
     })
 }
 
-fn append_merged_provenance(
-    slot: &mut Option<selected_instructions::SelectedInstructionProvenanceData>,
-    inst: &SelectedInstruction,
+fn is_obligation_memory_role(role: &SelectedMemoryAccessRole) -> bool {
+    match role {
+        SelectedMemoryAccessRole::ReadByteSpan { .. }
+        | SelectedMemoryAccessRole::WriteByteSpan { .. }
+        | SelectedMemoryAccessRole::WriteByteSequence { .. }
+        | SelectedMemoryAccessRole::ReadByteSequence { .. }
+        | SelectedMemoryAccessRole::WriteIndexedPrimitive { .. }
+        | SelectedMemoryAccessRole::WriteIndexedStructural { .. }
+        | SelectedMemoryAccessRole::ReadIndexedPrimitive { .. }
+        | SelectedMemoryAccessRole::ReadElementView { .. }
+        | SelectedMemoryAccessRole::WriteElementView { .. } => true,
+        SelectedMemoryAccessRole::ReadReturnedView { .. }
+        | SelectedMemoryAccessRole::ReadMeasuredSpan { .. }
+        | SelectedMemoryAccessRole::ReadPlace
+        | SelectedMemoryAccessRole::WritePlace
+        | SelectedMemoryAccessRole::ReadBacking
+        | SelectedMemoryAccessRole::WriteBacking
+        | SelectedMemoryAccessRole::ReadBackingSpan
+        | SelectedMemoryAccessRole::WriteBackingSpan
+        | SelectedMemoryAccessRole::ReadLocal { .. }
+        | SelectedMemoryAccessRole::WriteLocal { .. }
+        | SelectedMemoryAccessRole::AddressLocal { .. }
+        | SelectedMemoryAccessRole::WriteOutgoing { .. }
+        | SelectedMemoryAccessRole::AddressOutgoing { .. } => false,
+    }
+}
+
+fn has_provenance_to_merge(provenance: &SelectedInstructionProvenance) -> bool {
+    !provenance.operations.is_empty()
+        || !provenance.values.is_empty()
+        || !provenance.work.is_empty()
+        || provenance.has_any_obligations()
+}
+
+fn merge_provenance_into(
+    target: &mut SelectedInstructionProvenance,
+    extra: &SelectedInstructionProvenance,
 ) {
-    if inst.provenance.operations.is_empty()
-        && inst.provenance.values.is_empty()
-        && inst.provenance.obligations.is_empty()
-        && inst.provenance.work.is_empty()
-    {
+    if !has_provenance_to_merge(extra) {
         return;
     }
-    let extra = inst.provenance.clone().into_data();
-    let entry = slot.get_or_insert_with(Default::default);
-    entry.operations.extend(extra.operations);
-    entry.values.extend(extra.values);
-    entry.obligations.extend(extra.obligations);
-    entry.work.extend(extra.work);
+    if !extra.operations.is_empty() {
+        target.operations.extend(extra.operations.iter().copied());
+        if target.operations.len() > 1 {
+            if !target.operations.is_sorted() {
+                target.operations.sort_unstable();
+            }
+            target.operations.dedup();
+        }
+    }
+    if !extra.values.is_empty() {
+        target.values.extend(extra.values.iter().copied());
+        if target.values.len() > 1 {
+            if !target.values.is_sorted() {
+                target.values.sort_unstable();
+            }
+            target.values.dedup();
+        }
+    }
+    if !extra.obligations.is_empty() {
+        target.obligations.extend(extra.obligations.iter().copied());
+        if target.obligations.len() > 1 {
+            if !target.obligations.is_sorted() {
+                target.obligations.sort_unstable();
+            }
+            target.obligations.dedup();
+        }
+    }
+    if !extra.work.is_empty() {
+        for &item in &extra.work {
+            if let Some(existing) = target.work.iter_mut().find(|w| w.site == item.site) {
+                existing.units = existing.units.saturating_add(item.units);
+            } else {
+                target.work.push(item);
+            }
+        }
+    }
+    if !extra.inlined_obligations().is_empty() {
+        target.extend_inlined_obligations(extra.inlined_obligations().iter().copied());
+    }
+}
+
+fn try_stage_merged_provenance(
+    slot: &mut Option<SelectedInstructionProvenance>,
+    base: &SelectedInstructionProvenance,
+    inst: &SelectedInstruction,
+) -> bool {
+    if !has_provenance_to_merge(&inst.provenance) {
+        return true;
+    }
+    let mut candidate = slot.as_ref().unwrap_or(base).clone();
+    merge_provenance_into(&mut candidate, &inst.provenance);
+    if !candidate.work_settles_only_claimed_sites() {
+        return false;
+    }
+    *slot = Some(candidate);
+    true
+}
+
+fn can_move_provenance_between(
+    block: &selected_instructions::SelectedBlock,
+    settlements: &[selected_instructions::SelectedBoundarySettlement],
+    src_pos: usize,
+    dst_pos: usize,
+    has_work: bool,
+    has_obl: bool,
+) -> bool {
+    let has_work_or_obl = has_work || has_obl;
+    if !settlements.is_empty() {
+        let (lo_s, hi_s) = if src_pos <= dst_pos {
+            (src_pos + 1, dst_pos)
+        } else {
+            (dst_pos, src_pos)
+        };
+        if settlements.iter().any(|s| {
+            if s.block != block.id {
+                return false;
+            }
+            let idx = s.instruction_index as usize;
+            idx == src_pos || (has_work_or_obl && idx >= lo_s && idx <= hi_s)
+        }) {
+            return false;
+        }
+    }
+    if !has_work_or_obl || src_pos == dst_pos {
+        return true;
+    }
+    let range = if src_pos < dst_pos {
+        (src_pos + 1)..dst_pos
+    } else {
+        dst_pos..src_pos
+    };
+    for mid in &block.instructions[range] {
+        if mid.kind.is_call_or_barrier()
+            || mid.kind.effect().may_trap
+            || mid.provenance.has_any_obligations()
+        {
+            return false;
+        }
+        if has_obl && !mid.provenance.work.is_empty() {
+            return false;
+        }
+    }
+    true
 }
 
 fn flush_merged_terminator_provenance(
     function: &mut SelectedFunction,
-    merged_term_prov: Vec<Option<selected_instructions::SelectedInstructionProvenanceData>>,
+    merged_term_prov: Vec<Option<SelectedInstructionProvenance>>,
 ) {
-    for (block_idx, extra_opt) in merged_term_prov.into_iter().enumerate() {
-        let Some(extra) = extra_opt else {
-            continue;
-        };
-        let term = terminator_instruction_mut(&mut function.blocks[block_idx].terminator);
-        let mut data = term.provenance.clone().into_data();
-        if !extra.operations.is_empty() {
-            data.operations.extend(extra.operations);
-            if data.operations.len() > 1 {
-                if !data.operations.is_sorted() {
-                    data.operations.sort_unstable();
-                }
-                data.operations.dedup();
-            }
+    for (block_idx, prov_opt) in merged_term_prov.into_iter().enumerate() {
+        if let Some(prov) = prov_opt {
+            terminator_instruction_mut(&mut function.blocks[block_idx].terminator).provenance =
+                prov;
         }
-        if !extra.values.is_empty() {
-            data.values.extend(extra.values);
-            if data.values.len() > 1 {
-                if !data.values.is_sorted() {
-                    data.values.sort_unstable();
-                }
-                data.values.dedup();
-            }
-        }
-        if !extra.obligations.is_empty() {
-            data.obligations.extend(extra.obligations);
-            if data.obligations.len() > 1 {
-                if !data.obligations.is_sorted() {
-                    data.obligations.sort_unstable();
-                }
-                data.obligations.dedup();
-            }
-        }
-        if !extra.work.is_empty() {
-            data.work.extend(extra.work);
-        }
-        term.provenance = SelectedInstructionProvenance::from_data(data);
     }
 }
 
@@ -3346,9 +3455,7 @@ fn reuse_pure_expressions(
     let exact_arithmetic_operands = collect_exact_arithmetic_operand_registers(function);
     let mut substitutions: Vec<Option<VirtualRegisterId>> = Vec::new();
     let mut deleted: Vec<bool> = Vec::new();
-    let mut merged_term_prov: Vec<
-        Option<selected_instructions::SelectedInstructionProvenanceData>,
-    > = Vec::new();
+    let mut merged_term_prov: Vec<Option<SelectedInstructionProvenance>> = Vec::new();
     let mut any_reused = false;
     let mut visited = vec![false; block_count];
     let max_cross_call_fp_consts = if callee_saved_fp_regs >= 10 {
@@ -3366,14 +3473,14 @@ fn reuse_pure_expressions(
         usage: &'a RegisterUsage,
         edge_transported: &'a [bool],
         exact_arithmetic_operands: &'a [bool],
+        origin_index: &'a selected_instructions::compaction::OriginInstructionIndex,
         cfg: &'a CfgDominators,
         block_has_call: &'a [bool],
         any_block_has_call: bool,
         max_cross_call_fp_consts: usize,
         substitutions: &'a mut Vec<Option<VirtualRegisterId>>,
         deleted: &'a mut Vec<bool>,
-        merged_term_prov:
-            &'a mut Vec<Option<selected_instructions::SelectedInstructionProvenanceData>>,
+        merged_term_prov: &'a mut Vec<Option<SelectedInstructionProvenance>>,
         any_reused: &'a mut bool,
         reach_marks: Vec<u32>,
         reach_epoch: u32,
@@ -3448,7 +3555,7 @@ fn reuse_pure_expressions(
         let block_may_call = ctx.block_has_call[block_idx];
         let term_accepts_prov = terminator_accepts_merged_provenance(&block.terminator);
 
-        for inst in &block.instructions {
+        for (pos, inst) in block.instructions.iter().enumerate() {
             if block_may_call && is_cse_call_barrier(inst) {
                 dom_exprs.clear_scope();
                 ctx.local_exprs.clear_all();
@@ -3555,12 +3662,15 @@ fn reuse_pure_expressions(
                     (None, None)
                 };
 
+                let inst_has_work = !inst.provenance.work.is_empty();
+                let inst_has_obl = inst.provenance.has_any_obligations();
                 if let Some(prev_reg) = existing
                     && !ctx
                         .edge_transported
                         .get(dst.0 as usize)
                         .copied()
                         .unwrap_or(true)
+                    && !ctx.origin_index.has_other(inst.id, dst)
                     && same_register_class_and_type(ctx.function, prev_reg, dst)
                     && preserves_exact_arithmetic_provenance(
                         ctx.function,
@@ -3569,15 +3679,16 @@ fn reuse_pure_expressions(
                         prev_reg,
                     )
                     && inst.provenance.edges.is_empty()
-                    && (term_accepts_prov
-                        || (inst.provenance.work.is_empty()
-                            && inst.provenance.obligations.is_empty()))
+                    && (term_accepts_prov || (!inst_has_work && !inst_has_obl))
+                    && can_move_provenance_between(
+                        block,
+                        &ctx.function.boundary_settlements,
+                        pos,
+                        block.instructions.len(),
+                        inst_has_work,
+                        inst_has_obl,
+                    )
                 {
-                    if let Some(ext_reg) = crossed_call_reg
-                        && !ctx.extended_fp_consts.contains(&ext_reg)
-                    {
-                        ctx.extended_fp_consts.push(ext_reg);
-                    }
                     if ctx.substitutions.is_empty() {
                         ctx.substitutions
                             .resize(ctx.function.virtual_registers.len(), None);
@@ -3592,12 +3703,23 @@ fn reuse_pure_expressions(
                         ctx.deleted.resize(max_inst_id, false);
                         ctx.merged_term_prov.resize(ctx.function.blocks.len(), None);
                     }
+                    if term_accepts_prov
+                        && !try_stage_merged_provenance(
+                            &mut ctx.merged_term_prov[block_idx],
+                            &terminator_instruction(&block.terminator).provenance,
+                            inst,
+                        )
+                    {
+                        continue;
+                    }
+                    if let Some(ext_reg) = crossed_call_reg
+                        && !ctx.extended_fp_consts.contains(&ext_reg)
+                    {
+                        ctx.extended_fp_consts.push(ext_reg);
+                    }
                     ctx.substitutions[dst.0 as usize] = Some(prev_reg);
                     ctx.deleted[inst.id.0 as usize] = true;
                     *ctx.any_reused = true;
-                    if term_accepts_prov {
-                        append_merged_provenance(&mut ctx.merged_term_prov[block_idx], inst);
-                    }
                     continue;
                 }
 
@@ -3641,6 +3763,8 @@ fn reuse_pure_expressions(
         dom_exprs.restore_scope(saved);
     }
 
+    let origin_index =
+        selected_instructions::compaction::OriginInstructionIndex::from_function(function);
     let mut ctx = CseContext {
         function,
         foreign_call_ops,
@@ -3648,6 +3772,7 @@ fn reuse_pure_expressions(
         usage: &usage,
         edge_transported: &edge_transported,
         exact_arithmetic_operands: &exact_arithmetic_operands,
+        origin_index: &origin_index,
         cfg,
         block_has_call: &block_has_call,
         any_block_has_call,
