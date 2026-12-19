@@ -3530,6 +3530,7 @@ fn lower_from_side_tables_internal(
             }
         }
     }
+    let callback_plans = prepare_callback_plans(&context, &mut elaboration.module);
     if updated_boundary_reach {
         // Propagate updated boundary `reaches` ceilings transitively into
         // machines with derived ceilings (`declared_service_reach.is_none()`),
@@ -4537,6 +4538,7 @@ fn lower_from_side_tables_internal(
     // The callback template commits to the final contract, including the write frame inferred during storage planning.
     let mut identities = std::mem::take(&mut elaboration.module.identities).into_builder();
     attach_side_table_closed_reach_applications(
+        callback_plans,
         &context,
         &mut elaboration.module,
         &mut identities,
@@ -5714,7 +5716,67 @@ fn attach_side_table_hosted_process_exit_primitive(
     }
 }
 
+// Resolve authored binder ordinals once, before storage inference commits the
+// declaration. The selected contracts themselves are available only afterwards.
+struct CallbackPlan {
+    owner: context::LoweredMachinePlan,
+    // One slot per parameter. Type arguments have no selected machine.
+    parameters: Vec<Option<MachineId>>,
+}
+
+fn prepare_callback_plans(
+    context: &context::SideTableContext<'_>,
+    module: &mut terminal_psi::TerminalModule,
+) -> std::collections::VecDeque<CallbackPlan> {
+    use syntax_trees::item::TypeParameterKind;
+    context
+        .machine_plans
+        .iter()
+        .filter(|plan| plan.state_index == 0)
+        .filter_map(|plan| {
+            let arguments = context.prepared.specialization_type_args(plan.spec_id?);
+            let declaration = context.machine_decl(plan.source)?;
+            let parameters = context
+                .syntax
+                .items
+                .type_parameters(declaration.type_parameters);
+            let mut selected = Vec::with_capacity(parameters.len());
+            for (index, parameter) in parameters.iter().enumerate() {
+                match parameter.kind {
+                    TypeParameterKind::Type => selected.push(None),
+                    TypeParameterKind::Const { .. } => {
+                        let callee = context.callback_machine(*arguments.get(index)?, arguments)?;
+                        module.machine(callee)?.declaration.as_ref()?;
+                        selected.push(Some(callee));
+                    }
+                    _ => return None,
+                }
+            }
+            if selected.iter().all(Option::is_none) {
+                return None;
+            }
+            let slot = module.machine_position(plan.machine_id)?;
+            let machine = &mut module.machines[slot];
+            machine.declaration.as_ref()?;
+            for block in &mut machine.blocks {
+                for operation in &mut block.operations {
+                    if let Some(callee) = operation.kind.direct_callee()
+                        && let Some(binder) = selected.iter().position(|&id| id == Some(callee))
+                    {
+                        operation.static_reach_binding = Some(binder as u32);
+                    }
+                }
+            }
+            Some(CallbackPlan {
+                owner: *plan,
+                parameters: selected,
+            })
+        })
+        .collect()
+}
+
 fn attach_side_table_closed_reach_applications(
+    mut pending: std::collections::VecDeque<CallbackPlan>,
     context: &self::context::SideTableContext<'_>,
     module: &mut terminal_psi::TerminalModule,
     identities: &mut terminal_psi::TerminalIdentityTableBuilder,
@@ -5768,96 +5830,60 @@ fn attach_side_table_closed_reach_applications(
 
     // A forwarded call needs its callee's completed application. Revisit
     // deferred plans only when a newly attached application can help.
-    let mut pending: std::collections::VecDeque<_> = context
-        .machine_plans
-        .iter()
-        .filter(|plan| plan.state_index == 0 && plan.spec_id.is_some())
-        .collect();
     let mut remaining = pending.len();
     while remaining > 0 {
-        let Some(plan) = pending.pop_front() else {
+        let Some(callback) = pending.pop_front() else {
             break;
         };
         remaining -= 1;
-        let Some(spec_id) = plan.spec_id else {
-            continue;
-        };
+        let plan = callback.owner;
+        let parameters = &callback.parameters;
         let Some(machine_decl) = context.machine_decl(plan.source) else {
             continue;
         };
-        let type_params = context
-            .syntax
-            .items
-            .type_parameters(machine_decl.type_parameters);
-        if type_params.is_empty() {
-            continue;
-        }
-
-        // Resolve callback parameters and build telescope entries.
-        let mut callback_binders: Vec<(u32, MachineId)> = Vec::new();
-        let mut parameter_kinds: Vec<u8> = Vec::with_capacity(type_params.len());
-        let mut telescope: Vec<ClosedReachParameter> = Vec::with_capacity(type_params.len());
-        let mut supported = true;
-
-        for (index, param) in type_params.iter().enumerate() {
-            match param.kind {
-                syntax_trees::item::TypeParameterKind::Type => {
-                    parameter_kinds.push(0);
-                    telescope.push(ClosedReachParameter::Type {
-                        argument: format!("arg_{index}"),
-                    });
-                }
-                syntax_trees::item::TypeParameterKind::Const { .. } => {
-                    let arguments = context.prepared.specialization_type_args(spec_id);
-                    let Some(selected_id) = arguments
-                        .get(index)
-                        .and_then(|&argument| context.callback_machine(argument, arguments))
-                    else {
-                        supported = false;
-                        break;
-                    };
-                    let Some(meta) = metas.iter().find(|entry| entry.id == selected_id) else {
-                        supported = false;
-                        break;
-                    };
-                    callback_binders.push((index as u32, selected_id));
-                    parameter_kinds.push(3);
-                    telescope.push(ClosedReachParameter::Machine(ClosedReachMachineBinding {
-                        nominal_requirement: None,
-                        requirement_parameter_kinds: Vec::new(),
-                        requirement_arguments: Vec::new(),
-                        upper_bound: None,
-                        upper_bound_may_suspend: true,
-                        upper_bound_may_block: true,
-                        upper_bound_crashes: [true, true],
-                        upper_bound_terminates: false,
-                        selected_may_suspend: meta.may_suspend,
-                        selected_may_block: meta.may_block,
-                        selected_crashes: meta.crashes,
-                        selected_terminates: meta.terminates,
-                        selected_identity: meta.identity,
-                        selected_contract_commitment: meta.contract,
-                        selected_reach: meta.reach.clone(),
-                        selected_writes: meta.writes.clone(),
-                        callee: Some(selected_id),
-                        schema: None,
-                    }));
-                }
-                _ => {
-                    supported = false;
-                    break;
-                }
+        let mut parameter_kinds: Vec<u8> = Vec::with_capacity(parameters.len());
+        let mut telescope = Vec::with_capacity(parameters.len());
+        for (index, &selection) in parameters.iter().enumerate() {
+            if let Some(selected_id) = selection {
+                let meta = metas
+                    .iter()
+                    .find(|entry| entry.id == selected_id)
+                    .ok_or_else(|| {
+                        refuse(
+                            plan.machine_id,
+                            Construct::Machine,
+                            Unserved::Machine("selected callback lost its declaration"),
+                        )
+                    })?;
+                parameter_kinds.push(3);
+                telescope.push(ClosedReachParameter::Machine(ClosedReachMachineBinding {
+                    nominal_requirement: None,
+                    requirement_parameter_kinds: Vec::new(),
+                    requirement_arguments: Vec::new(),
+                    upper_bound: None,
+                    upper_bound_may_suspend: true,
+                    upper_bound_may_block: true,
+                    upper_bound_crashes: [true, true],
+                    upper_bound_terminates: false,
+                    selected_may_suspend: meta.may_suspend,
+                    selected_may_block: meta.may_block,
+                    selected_crashes: meta.crashes,
+                    selected_terminates: meta.terminates,
+                    selected_identity: meta.identity,
+                    selected_contract_commitment: meta.contract,
+                    selected_reach: meta.reach.clone(),
+                    selected_writes: meta.writes.clone(),
+                    callee: Some(selected_id),
+                    schema: None,
+                }));
+            } else {
+                parameter_kinds.push(0);
+                telescope.push(ClosedReachParameter::Type {
+                    argument: format!("arg_{index}"),
+                });
             }
         }
-        if !supported || callback_binders.is_empty() {
-            continue;
-        }
-
-        let Some(machine_index) = module
-            .machines
-            .iter()
-            .position(|machine| machine.id == plan.machine_id)
-        else {
+        let Some(machine_index) = module.machine_position(plan.machine_id) else {
             continue;
         };
 
@@ -5866,15 +5892,12 @@ fn attach_side_table_closed_reach_applications(
         let mut called_binders: Vec<u32> = Vec::new();
         let mut concrete_services: Vec<ServiceId> = Vec::new();
 
-        for block in &mut module.machines[machine_index].blocks {
-            for operation in &mut block.operations {
+        for block in &module.machines[machine_index].blocks {
+            for operation in &block.operations {
                 let Some(callee_id) = operation.kind.direct_callee() else {
                     continue;
                 };
-                if let Some(&(binder, _)) =
-                    callback_binders.iter().find(|&&(_, mid)| mid == callee_id)
-                {
-                    operation.static_reach_binding = Some(binder);
+                if let Some(binder) = operation.static_reach_binding {
                     calls.push(ClosedReachCall {
                         site: semantic_vocabulary::InvocationSite::Operation(operation.id),
                         binder,
@@ -5912,12 +5935,14 @@ fn attach_side_table_closed_reach_applications(
                 else {
                     continue;
                 };
-                let mut matching = callback_binders
+                let mut matching = parameters
                     .iter()
-                    .filter(|(_, selected)| Some(*selected) == selection.callee);
-                if let Some(&(owner, _)) = matching.next()
+                    .enumerate()
+                    .filter(|(_, selected)| selected.is_some() && **selected == selection.callee);
+                if let Some((owner, _)) = matching.next()
                     && matching.next().is_none()
                 {
+                    let owner = owner as u32;
                     bindings.push((binder, owner));
                     called_binders.push(owner);
                 }
@@ -5942,7 +5967,7 @@ fn attach_side_table_closed_reach_applications(
         }
         forwarded_calls.sort_unstable_by_key(|call| call.site);
         if calls.is_empty() && forwarded_calls.is_empty() {
-            pending.push_back(plan);
+            pending.push_back(callback);
             continue;
         }
         called_binders.sort_unstable();

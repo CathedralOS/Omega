@@ -41,7 +41,7 @@ pub(crate) fn publish_write_frames(
             .iter()
             .map(|operation| operation.callee)
     });
-    let frames = inferred_published_write_frames(module, selected).map_err(|error| {
+    let mut frames = inferred_published_write_frames(module, selected).map_err(|error| {
         Refusal::at(
             RefusalReason::ForeignIdentity,
             error
@@ -50,6 +50,33 @@ pub(crate) fn publish_write_frames(
             error.detail,
         )
     })?;
+    // A concrete body may confine a call to local storage. A static binder
+    // additionally depends on the selected public frame (Invoked), whose
+    // opaque ceiling absorbs the term even without an escaping argument.
+    // Propagate that ceiling through selections before committing any header.
+    let mut callers = std::collections::BTreeMap::<MachineId, Vec<MachineId>>::new();
+    let mut opaque = Vec::new();
+    for machine in &module.machines {
+        for call in machine
+            .module_invocations()
+            .filter(|call| call.static_reach_binding.is_some())
+        {
+            let callee = call.inputs.callee;
+            callers.entry(callee).or_default().push(machine.id);
+            if frames.get(callee).is_some_and(Option::is_none) {
+                opaque.push(callee);
+            }
+        }
+    }
+    while let Some(callee) = opaque.pop() {
+        if let Some(owners) = callers.remove(&callee) {
+            for owner in owners {
+                if frames.get_mut(owner).and_then(Option::take).is_some() {
+                    opaque.push(owner);
+                }
+            }
+        }
+    }
     for machine in &mut module.machines {
         machine.contract.published_writes = frames
             .get(machine.id)
