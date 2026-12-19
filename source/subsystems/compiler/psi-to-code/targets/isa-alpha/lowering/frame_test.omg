@@ -9710,4 +9710,179 @@ public machine test_alpha_frame_cases()
     test_alpha_direct_register_ops_and_aliasing();
     test_alpha_direct_mem_offsets_compares_and_mul_add_shifted();
     test_alpha_const_tracking_r2_stepping_and_direct_cond_branch();
+    test_alpha_subword_store_preserves_const_tracking();
+}
+
+public machine test_alpha_subword_store_preserves_const_tracking()
+    crashes? Trap
+{
+    mutable prog: |bound|::BoundFramedMachineProgram;
+    prog.admitted = true;
+    prog.target_arch = |bound|::BOUND_ARCH_ALPHA;
+    prog.entry_machine_id = 2u64;
+    prog.function_count = 3u64;
+    prog.block_count = 3u64;
+    prog.instruction_count = 8u64;
+
+    // Function 1: hits R2 == 8 const_tracking before any sub-word store.
+    prog.functions[0u64] = |bound|::BoundFunctionEntry {
+        machine_id: 1u64,
+        blocks_start: 0u64,
+        blocks_len: 1u64,
+        entry_block_id: 1u64,
+        ..
+    };
+    prog.blocks[0u64] = |bound|::BoundBlockEntry {
+        block_id: 1u64,
+        instructions_start: 0u64,
+        instructions_len: 1u64
+    };
+    prog.instructions[0u64] = |bound|::BoundInstructionEntry {
+        opcode: |selected|::SEL_OP_MOV_IMM64,
+        destination_preg: 16u8,
+        source_left_preg: |bound|::PHYS_REG_NONE,
+        source_right_preg: |bound|::PHYS_REG_NONE,
+        immediate_value: 8u64,
+        ..
+    };
+    prog.terminators[0u64] = |bound|::BoundTerminatorEntry {
+        terminator_kind: |selected|::SEL_TERM_RETURN_VALUE,
+        condition_preg: 16u8,
+        ..
+    };
+
+    // Function 2: performs a 4-byte SEL_OP_STORE_MEM (store_mem_fallback path).
+    prog.functions[1u64] = |bound|::BoundFunctionEntry {
+        machine_id: 2u64,
+        blocks_start: 1u64,
+        blocks_len: 1u64,
+        entry_block_id: 2u64,
+        spill_slot_count: 2u64,
+        frame_size_bytes: 16u64,
+        ..
+    };
+    prog.blocks[1u64] = |bound|::BoundBlockEntry {
+        block_id: 2u64,
+        instructions_start: 1u64,
+        instructions_len: 5u64
+    };
+    prog.instructions[1u64] = |bound|::BoundInstructionEntry {
+        opcode: |selected|::SEL_OP_FRAME_ADDRESS,
+        destination_preg: 16u8,
+        source_left_preg: |bound|::PHYS_REG_NONE,
+        source_right_preg: |bound|::PHYS_REG_NONE,
+        memory_offset: 0u32,
+        ..
+    };
+    prog.instructions[2u64] = |bound|::BoundInstructionEntry {
+        opcode: |selected|::SEL_OP_MOV_IMM64,
+        destination_preg: 17u8,
+        source_left_preg: |bound|::PHYS_REG_NONE,
+        source_right_preg: |bound|::PHYS_REG_NONE,
+        immediate_value: 42u64,
+        ..
+    };
+    prog.instructions[3u64] = |bound|::BoundInstructionEntry {
+        opcode: |selected|::SEL_OP_STORE_MEM,
+        destination_preg: |bound|::PHYS_REG_NONE,
+        source_left_preg: 16u8,
+        source_right_preg: 17u8,
+        memory_width_bytes: 4u8,
+        ..
+    };
+    // Immediately after 4-byte store_mem, const_tracking must be restored and cache reset,
+    // so loading 8 reuses R2 (MOV R18, R2 = 3 bytes, not IMM R18, 8 = 10 bytes).
+    prog.instructions[4u64] = |bound|::BoundInstructionEntry {
+        opcode: |selected|::SEL_OP_MOV_IMM64,
+        destination_preg: 18u8,
+        source_left_preg: |bound|::PHYS_REG_NONE,
+        source_right_preg: |bound|::PHYS_REG_NONE,
+        immediate_value: 8u64,
+        ..
+    };
+    prog.instructions[5u64] = |bound|::BoundInstructionEntry {
+        opcode: |selected|::SEL_OP_LOAD_MEM,
+        destination_preg: 19u8,
+        source_left_preg: 16u8,
+        source_right_preg: |bound|::PHYS_REG_NONE,
+        memory_width_bytes: 4u8,
+        ..
+    };
+    prog.terminators[1u64] = |bound|::BoundTerminatorEntry {
+        terminator_kind: |selected|::SEL_TERM_RETURN_VALUE,
+        condition_preg: 19u8,
+        ..
+    };
+
+    // Function 3: emitted after Function 2; must still emit compact MOV R16, R2 (3 bytes) for immediate 8.
+    prog.functions[2u64] = |bound|::BoundFunctionEntry {
+        machine_id: 3u64,
+        blocks_start: 2u64,
+        blocks_len: 1u64,
+        entry_block_id: 3u64,
+        ..
+    };
+    prog.blocks[2u64] = |bound|::BoundBlockEntry {
+        block_id: 3u64,
+        instructions_start: 6u64,
+        instructions_len: 2u64
+    };
+    prog.instructions[6u64] = |bound|::BoundInstructionEntry {
+        opcode: |selected|::SEL_OP_MOV_IMM64,
+        destination_preg: 16u8,
+        source_left_preg: |bound|::PHYS_REG_NONE,
+        source_right_preg: |bound|::PHYS_REG_NONE,
+        immediate_value: 8u64,
+        ..
+    };
+    prog.instructions[7u64] = |bound|::BoundInstructionEntry {
+        opcode: |selected|::SEL_OP_MOV_IMM64,
+        destination_preg: 16u8,
+        source_left_preg: |bound|::PHYS_REG_NONE,
+        source_right_preg: |bound|::PHYS_REG_NONE,
+        immediate_value: 8u64,
+        ..
+    };
+    prog.terminators[2u64] = |bound|::BoundTerminatorEntry {
+        terminator_kind: |selected|::SEL_TERM_RETURN_VALUE,
+        condition_preg: 16u8,
+        ..
+    };
+
+    mutable out: [u8; 2048];
+    let empty_imports: [|encoding|::AlphaPackageSymbol; 0] = [];
+    mutable exports: [|encoding|::AlphaPackageSymbol; 4];
+    mutable patches: [|encoding|::AlphaCallPatch; 4];
+    match |encoding|::encode_package_relocatable(
+            @prog,
+            |tape|::ENTRY_STUB_BYTES,
+            @empty_imports[..],
+            @mutable out[..],
+            @mutable exports[..],
+            @mutable patches[..]
+        ) {
+        |encoding|::RelocatablePackageOutcome::Ready { length, symbol_count, patch_count } -> {
+            let f3_addr: u64 = exports[2u64].address;
+            transition symbol_count == 3u64 && patch_count == 0u64 && length > 0u64 && length <= out.length && f3_addr >= |tape|::ENTRY_STUB_BYTES {
+                false -> {
+                    crash Trap;
+                },
+                true -> {
+                    let f3_off: u64 = f3_addr - |tape|::ENTRY_STUB_BYTES;
+                    transition f3_off <= length && f3_off <= 2045u64 && length - f3_off == 7u64 {
+                        false -> {
+                            crash Trap;
+                        },
+                        true -> {
+                            // Function 3 starts with MOV R16, R2 (opcode 2, dst 16, src 2), proving const_tracking remained active after 4-byte store_mem.
+                            require_true(out[f3_off] == |tape|::MOV && out[f3_off + 1u64] == 16u8 && out[f3_off + 2u64] == 2u8);
+                        }
+                    }
+                }
+            }
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
 }

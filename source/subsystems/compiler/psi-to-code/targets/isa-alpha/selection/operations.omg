@@ -1022,51 +1022,63 @@ machine store_mem(
         _ -> {
             let saved_tracking: bool = t.const_tracking;
             t.const_tracking = false;
-            let ok: bool = match !|frame|::read_home(t, out, func, op.source_left_preg, op.source_left_spill_slot, 5) || !|frame|::read_home(
-                    t,
-                    out,
-                    func,
-                    op.source_right_preg,
-                    op.source_right_spill_slot,
-                    6
-                ) {
-                true -> false,
-                false -> {
-                    match op.memory_offset != 0u32 {
-                        true -> {
-                            |tape|::immediate(t, out, 3, op.memory_offset as u64);
-                            |tape|::pair(t, out, |tape|::ADD, 5, 3);
-                        },
-                        false -> {}
-                    };
-                    transition {
-                        width == 8u8 -> {
-                            |tape|::pair(t, out, |tape|::STORE, 5, 6);
-                            true
-                        },
-                        width == 1u8 -> {
-                            |tape|::pair(t, out, |tape|::STOREB, 5, 6);
-                            true
-                        },
-                        _ ->
-                            match reduce(t, out, 6, (width as u16) * 8u16, false) {
-                                false -> false,
-                                true -> {
-                                    |tape|::immediate(t, out, 3, 1u64);
-                                    |tape|::immediate(t, out, 4, 256u64);
-                                    store_mem_le_bytes(t, out, width);
-                                    true
-                                }
-                            }
-                    }
-                }
-            };
+            let ok: bool = store_mem_fallback(t, out, func, op, width);
             t.const_tracking = saved_tracking;
             match saved_tracking {
                 true -> |tape|::reset_const_cache(t),
                 false -> {}
             };
             ok
+        }
+    }
+}
+
+machine store_mem_fallback(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    func: @|bound|::BoundFunctionEntry,
+    op: @|bound|::BoundInstructionEntry,
+    width: u8
+) -> bool
+    requires width >= 1u8 && width <= 8u8
+{
+    transition !|frame|::read_home(t, out, func, op.source_left_preg, op.source_left_spill_slot, 5) || !|frame|::read_home(
+            t,
+            out,
+            func,
+            op.source_right_preg,
+            op.source_right_spill_slot,
+            6
+        ) {
+        true -> false,
+        false -> {
+            match op.memory_offset != 0u32 {
+                true -> {
+                    |tape|::immediate(t, out, 3, op.memory_offset as u64);
+                    |tape|::pair(t, out, |tape|::ADD, 5, 3);
+                },
+                false -> {}
+            };
+            transition {
+                width == 8u8 -> {
+                    |tape|::pair(t, out, |tape|::STORE, 5, 6);
+                    true
+                },
+                width == 1u8 -> {
+                    |tape|::pair(t, out, |tape|::STOREB, 5, 6);
+                    true
+                },
+                _ ->
+                    match reduce(t, out, 6, (width as u16) * 8u16, false) {
+                        false -> false,
+                        true -> {
+                            |tape|::immediate(t, out, 3, 1u64);
+                            |tape|::immediate(t, out, 4, 256u64);
+                            store_mem_le_bytes(t, out, width);
+                            true
+                        }
+                    }
+            }
         }
     }
 }

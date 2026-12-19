@@ -138,6 +138,7 @@ public machine encode_package(
                     let length: u64 = end_address - base_address;
                     t.length = base_address;
                     t.writing = true;
+                    t.const_tracking = true;
                     |tape|::reset_const_cache(@mutable t);
                     patch_cursor.count = 0u64;
                     transition functions(@mutable t, out, program, imports, false, @mutable no_patches[..], @mutable patch_cursor, 0u64) && t.length == end_address {
@@ -190,6 +191,7 @@ public machine encode_package_relocatable(
                     let expected_patches: u64 = patch_cursor.count;
                     t.length = base_address;
                     t.writing = true;
+                    t.const_tracking = true;
                     |tape|::reset_const_cache(@mutable t);
                     patch_cursor.count = 0u64;
                     transition functions(@mutable t, out, program, imports, true, pending_patches, @mutable patch_cursor, 0u64) && t.length == end_address
