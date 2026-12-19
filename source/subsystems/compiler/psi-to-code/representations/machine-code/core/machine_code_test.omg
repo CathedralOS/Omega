@@ -10,7 +10,7 @@ use layout/layout_requirements.omg as lr;
 use layout/relaxation_policy.omg as rp;
 use storage_frames.omg as sf;
 use layout/text_section.omg as ts;
-use machine_code_core_entrypoints.omg as mcc_ep;
+use core.omg as mcc_ep;
 
 public data MachineCodeTestBufs {
     template: [u8; 8];

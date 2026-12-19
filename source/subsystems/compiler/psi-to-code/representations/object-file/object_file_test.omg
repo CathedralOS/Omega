@@ -4,7 +4,7 @@ use {published_object}/publication.omg as pub_obj;
 use {published_object}/sections.omg as pub_sec;
 use target_matrix.omg as tm;
 use names.omg as nm;
-use object_file_entrypoints.omg as ofe;
+use object_file.omg as ofe;
 use object_plan.omg as op;
 use relocation_free_object.omg as rfo;
 

@@ -1,3 +1,9 @@
+// Placed machine-code representation entry point (`machine_code_placed`).
+//
+// Directory map:
+// - `placed.omg`: placed body evidence summaries
+// - `branches.omg`: checked branch spans
+//
 // Issued placed text sections, placed body evidence, and retained frame applications
 // produced by stage 12 for object publication and independent replay verification.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/machine-code/placed/src/lib.rs` 1:1.

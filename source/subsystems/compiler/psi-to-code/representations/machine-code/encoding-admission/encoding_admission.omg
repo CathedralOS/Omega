@@ -1,3 +1,9 @@
+// Encoding admission entry point (`machine_code_encoding_admission`).
+//
+// Directory map:
+// - Root: `encoding_admission.omg` (entry facade), `frame_address.omg`, `layout_geometry.omg`, `validate_encoding.omg`
+// - Subpackages: `control_encoding/`, `exit_requirements/`, `fragment_origins/`, `frame_protocol/`, `jump_threading/`, `layout_relaxation/`, `layout_validation/`, `row_validation/`
+
 use {wire}/codec_bytes.omg as cb;
 use {encoding_admission_jump_threading}/jump_threading.omg as jt;
 use {encoding_admission_layout_relaxation}/layout_relaxation.omg as lr;

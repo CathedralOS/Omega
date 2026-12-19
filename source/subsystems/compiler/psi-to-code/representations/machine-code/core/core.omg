@@ -1,7 +1,9 @@
-// Package facade wiring all 12 canonical `machine_code_core` modules:
-// `boundary`, `calls`, `encoding/{branch_encoding, encoding_records, import_code}`,
-// `exit_requirements`, `fragments`, `layout/{layout, layout_requirements,
-// relaxation_policy, text_section}`, and `storage_frames`.
+// Machine-code core representation entry point (`machine_code_core`).
+//
+// Directory map:
+// - Root: `core.omg` (entry facade), `boundary.omg`, `calls.omg`, `exit_requirements.omg`, `fragments.omg`, `storage_frames.omg`
+// - `encoding/`: `branch_encoding.omg`, `encoding_records.omg`, `import_code.omg`
+// - `layout/`: `layout.omg`, `layout_requirements.omg`, `relaxation_policy.omg`, `text_section.omg`
 
 use boundary.omg as bnd;
 use calls.omg as cl;

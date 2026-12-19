@@ -1,3 +1,10 @@
+// Encoded machine-code representation entry point (`machine_code_encoded`).
+//
+// Directory map:
+// - `encoded.omg`: encoded function bodies and validation
+// - `entries.omg`: issued fixed activation calls and entries
+// - `issuer.omg`: encoding issuers
+//
 // Issued selected-form encoding records produced by stage 11 and consumed by stage 12.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/machine-code/encoded/src/lib.rs` 1:1.
 

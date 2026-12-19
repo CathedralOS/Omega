@@ -1,5 +1,8 @@
-// Unified entrypoints for all 4 `published_object` modules:
-// `sections`, `foreign_calls`, `entries`, and `publication`.
+// Published object representation entry point (`published_object`).
+//
+// Directory map:
+// - `published.omg`: entry facade
+// - `sections.omg`, `foreign_calls.omg`, `entries.omg`, `publication.omg`: published object sections, entries, and publication
 
 use sections.omg as sec;
 use foreign_calls.omg as fc;

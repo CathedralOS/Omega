@@ -5,7 +5,7 @@ use {backend_register_model}/register_vocabulary.omg as rv;
 use operands.omg as op;
 use instructions.omg as inst;
 use adapters.omg as ad;
-use post_allocation_machine_entrypoints.omg as pame;
+use post_allocation_machine.omg as pame;
 use program.omg as prog;
 
 public data PamTestBufs {
