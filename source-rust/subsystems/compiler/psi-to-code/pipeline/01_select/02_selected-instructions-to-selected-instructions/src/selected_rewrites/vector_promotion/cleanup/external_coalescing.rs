@@ -229,10 +229,11 @@ fn is_unconstrained_coalesce_inst(inst: &SelectedInstruction) -> bool {
         && inst.implicit_uses.is_empty()
         && inst.implicit_defs.is_empty()
         && inst.clobbers.is_empty()
-        && inst
-            .operands
-            .iter()
-            .all(|o| o.fixed_view.is_none() && o.tied_to.is_none())
+        && inst.operands.iter().all(|o| {
+            o.fixed_view.is_none()
+                && o.tied_to.is_none()
+                && (o.access == RegisterOperandAccess::Def || !o.early_clobber)
+        })
 }
 
 fn inst_is_work_motion_barrier(inst: &SelectedInstruction) -> bool {
@@ -1030,8 +1031,10 @@ pub(super) fn coalesce_packed_dest_copies(
             }
         };
         if insts[i].operands.len() <= dest_op
+            || insts[i].operands[dest_op].access != RegisterOperandAccess::Use
             || insts[i].operands[dest_op].fixed_view.is_some()
             || insts[i].operands[dest_op].tied_to.is_some()
+            || insts[i].operands[dest_op].early_clobber
         {
             i += 1;
             continue;
@@ -1065,7 +1068,12 @@ pub(super) fn coalesce_packed_dest_copies(
             && insts[copy_idx].operands.len() >= 3
             && is_pure_provenance(&insts[copy_idx].provenance)
             && !is_obligation_mem(insts[copy_idx].id)
+            && insts[copy_idx].implicit_uses.is_empty()
             && insts[copy_idx].implicit_defs.is_empty()
+            && matches!(
+                insts[copy_idx].operands[0].access,
+                RegisterOperandAccess::Use
+            )
             && matches!(
                 insts[copy_idx].operands[1].access,
                 RegisterOperandAccess::Use
@@ -1074,6 +1082,14 @@ pub(super) fn coalesce_packed_dest_copies(
                 insts[copy_idx].operands[2].access,
                 RegisterOperandAccess::Use
             )
+            && insts[copy_idx].operands[3..]
+                .iter()
+                .all(|o| matches!(o.access, RegisterOperandAccess::Def))
+            && insts[copy_idx].operands.iter().all(|o| {
+                o.fixed_view.is_none()
+                    && o.tied_to.is_none()
+                    && (o.access == RegisterOperandAccess::Def || !o.early_clobber)
+            })
         {
             let src_reg = insts[copy_idx].operands[0].virtual_register;
             let dst_reg = insts[copy_idx].operands[1].virtual_register;
@@ -1146,14 +1162,16 @@ pub(super) fn coalesce_packed_dest_copies(
                 || !load_inst.implicit_defs.is_empty()
                 || !store_inst.implicit_uses.is_empty()
                 || !store_inst.implicit_defs.is_empty()
-                || load_inst
-                    .operands
-                    .iter()
-                    .any(|o| o.fixed_view.is_some() || o.tied_to.is_some())
-                || store_inst
-                    .operands
-                    .iter()
-                    .any(|o| o.fixed_view.is_some() || o.tied_to.is_some())
+                || load_inst.operands.iter().any(|o| {
+                    o.fixed_view.is_some()
+                        || o.tied_to.is_some()
+                        || (o.access != RegisterOperandAccess::Def && o.early_clobber)
+                })
+                || store_inst.operands.iter().any(|o| {
+                    o.fixed_view.is_some()
+                        || o.tied_to.is_some()
+                        || (o.access != RegisterOperandAccess::Def && o.early_clobber)
+                })
             {
                 matched = false;
                 break;
@@ -1441,12 +1459,30 @@ pub(super) fn coalesce_16byte_vector_copies(
     let arch = environment.physical().model().architecture;
     let load128_row = constraint_row(environment, packed_keys.load_128)?;
     let store128_row = constraint_row(environment, packed_keys.store_128)?;
+    if !load128_row.implicit_uses.is_empty()
+        || !load128_row.implicit_defs.is_empty()
+        || !load128_row.clobbers.is_empty()
+        || !store128_row.implicit_uses.is_empty()
+        || !store128_row.implicit_defs.is_empty()
+        || !store128_row.clobbers.is_empty()
+    {
+        return Ok(false);
+    }
     if !function_has_16byte_vector_copy_candidate(function) {
         return Ok(false);
     }
     let vec256_rows = vec256_keys.and_then(|(load256_key, store256_key)| {
         let load256_row = environment.constraint(load256_key)?;
         let store256_row = environment.constraint(store256_key)?;
+        if !load256_row.implicit_uses.is_empty()
+            || !load256_row.implicit_defs.is_empty()
+            || !load256_row.clobbers.is_empty()
+            || !store256_row.implicit_uses.is_empty()
+            || !store256_row.implicit_defs.is_empty()
+            || !store256_row.clobbers.is_empty()
+        {
+            return None;
+        }
         let vec256_class = load256_row.operands.get(1)?.class;
         Some((
             load256_key,
@@ -4183,5 +4219,171 @@ mod ptr_and_slot_bfs_tests {
         assert!(!can_skip_external_store_coalescing(2, 0));
         assert!(!can_skip_external_store_coalescing(0, 4));
         assert!(!can_skip_external_store_coalescing(2, 4));
+    }
+
+    #[test]
+    fn coalesce_packed_dest_copies_refuses_constrained_copy_bytes_and_early_clobber_dest() {
+        use register_model::{
+            RegisterClassId, RegisterConstraintKey, RegisterOperandAccess, RegisterUnitId,
+            RegisterViewId,
+        };
+        use selected_instructions::{
+            SelectedBlock, SelectedBlockId, SelectedBlockOrigin, SelectedBlocks,
+            SelectedInstruction, SelectedInstructionId, SelectedInstructionKind,
+            SelectedInstructionProvenance, SelectedOperand, SelectedTerminator,
+        };
+        use semantic_vocabulary::{BlockId, EdgeId, IntegerValue, OperationId, PlaceId};
+
+        let op = |index: u16, reg: u32, access: RegisterOperandAccess| SelectedOperand {
+            operand: index,
+            virtual_register: VirtualRegisterId(reg),
+            access,
+            class: RegisterClassId(0),
+            fixed_view: None,
+            tied_to: None,
+            early_clobber: false,
+        };
+        let slot = LocalStorageSlotId::Structural {
+            operation: OperationId::new(1).unwrap(),
+            place: PlaceId::new(1).unwrap(),
+        };
+
+        #[derive(Clone, Copy)]
+        enum Mutation {
+            Clean,
+            DestEarlyClobber,
+            CopyImplicitUse,
+            CopyFixedView,
+            CopyExtraUseOperand,
+        }
+
+        let run = |mutation: Mutation| {
+            let mut packed_ops = vec![
+                op(0, 0, RegisterOperandAccess::Use),
+                op(1, 2, RegisterOperandAccess::Use),
+            ];
+            if matches!(mutation, Mutation::DestEarlyClobber) {
+                packed_ops[1].early_clobber = true;
+            }
+            let mut copy_ops = vec![
+                op(0, 2, RegisterOperandAccess::Use),
+                op(1, 1, RegisterOperandAccess::Use),
+                op(2, 3, RegisterOperandAccess::Use),
+                op(
+                    3,
+                    4,
+                    if matches!(mutation, Mutation::CopyExtraUseOperand) {
+                        RegisterOperandAccess::Use
+                    } else {
+                        RegisterOperandAccess::Def
+                    },
+                ),
+            ];
+            if matches!(mutation, Mutation::CopyFixedView) {
+                copy_ops[0].fixed_view = Some(RegisterViewId(0));
+            }
+            let copy_implicit_uses = if matches!(mutation, Mutation::CopyImplicitUse) {
+                vec![RegisterUnitId(0)]
+            } else {
+                Vec::new()
+            };
+            let mut insts = vec![
+                SelectedInstruction {
+                    id: SelectedInstructionId(0),
+                    kind: SelectedInstructionKind::FrameAddress {
+                        slot: FrameStorageSlotId::Local(slot),
+                        byte_offset: 0,
+                    },
+                    constraint: RegisterConstraintKey::instruction(0),
+                    operands: vec![op(0, 2, RegisterOperandAccess::Def)],
+                    implicit_uses: Vec::new(),
+                    implicit_defs: Vec::new(),
+                    clobbers: Vec::new(),
+                    provenance: SelectedInstructionProvenance::default(),
+                },
+                SelectedInstruction {
+                    id: SelectedInstructionId(1),
+                    kind: SelectedInstructionKind::MaterializeI64 {
+                        value: IntegerValue::Unsigned(48),
+                    },
+                    constraint: RegisterConstraintKey::instruction(1),
+                    operands: vec![op(0, 3, RegisterOperandAccess::Def)],
+                    implicit_uses: Vec::new(),
+                    implicit_defs: Vec::new(),
+                    clobbers: Vec::new(),
+                    provenance: SelectedInstructionProvenance::default(),
+                },
+                SelectedInstruction {
+                    id: SelectedInstructionId(2),
+                    kind: SelectedInstructionKind::PackedDeinterleave3U8x16,
+                    constraint: RegisterConstraintKey::instruction(2),
+                    operands: packed_ops,
+                    implicit_uses: Vec::new(),
+                    implicit_defs: Vec::new(),
+                    clobbers: Vec::new(),
+                    provenance: SelectedInstructionProvenance::default(),
+                },
+                SelectedInstruction {
+                    id: SelectedInstructionId(3),
+                    kind: SelectedInstructionKind::CopyBytes,
+                    constraint: RegisterConstraintKey::instruction(3),
+                    operands: copy_ops,
+                    implicit_uses: copy_implicit_uses,
+                    implicit_defs: Vec::new(),
+                    clobbers: Vec::new(),
+                    provenance: SelectedInstructionProvenance::default(),
+                },
+            ];
+            let all_blocks = SelectedBlocks::from(vec![SelectedBlock {
+                id: SelectedBlockId(0),
+                origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                instructions: insts.clone(),
+                terminator: SelectedTerminator::Return {
+                    instruction: SelectedInstruction {
+                        id: SelectedInstructionId(4),
+                        kind: SelectedInstructionKind::ReturnUnit,
+                        constraint: RegisterConstraintKey::instruction(4),
+                        operands: Vec::new(),
+                        implicit_uses: Vec::new(),
+                        implicit_defs: Vec::new(),
+                        clobbers: Vec::new(),
+                        provenance: SelectedInstructionProvenance::default(),
+                    },
+                    psi_return_edge: EdgeId::new(1).unwrap(),
+                },
+            }]);
+            let mut remapped = false;
+            coalesce_packed_dest_copies(
+                &mut insts,
+                0,
+                &all_blocks,
+                |_| false,
+                |_| false,
+                |_, _, _| remapped = true,
+                |_| {},
+            );
+            remapped
+        };
+
+        assert!(
+            run(Mutation::Clean),
+            "unconstrained PackedDeinterleave3U8x16 + CopyBytes should coalesce"
+        );
+        assert!(
+            !run(Mutation::DestEarlyClobber),
+            "early-clobber destination operand must block packed dest coalescing"
+        );
+        assert!(
+            !run(Mutation::CopyImplicitUse),
+            "CopyBytes with implicit_uses must block packed dest coalescing"
+        );
+        assert!(
+            !run(Mutation::CopyFixedView),
+            "CopyBytes with fixed_view must block packed dest coalescing"
+        );
+        assert!(
+            !run(Mutation::CopyExtraUseOperand),
+            "CopyBytes with extra Use operand must block packed dest coalescing"
+        );
     }
 }
