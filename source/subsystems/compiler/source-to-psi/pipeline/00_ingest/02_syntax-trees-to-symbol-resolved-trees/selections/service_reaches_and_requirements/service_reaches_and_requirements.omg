@@ -1,3 +1,11 @@
+// Package entry point for Stage 02 `selections/service_reaches_and_requirements`.
+//
+// Directory map:
+// - `service_reaches_and_requirements.omg`: package entry point wiring service reaches and free requirements.
+// - `service_reaches.omg`: service reach resolution.
+// - `signature_free_requirements.omg`: signature free requirement collection.
+// - `service_reaches_and_requirements_test.omg`: Psi + native verification suite.
+
 use service_reaches.omg as sr;
 use signature_free_requirements.omg as sfr;
 

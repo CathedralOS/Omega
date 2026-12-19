@@ -1,3 +1,11 @@
+// Package entry point for Stage 02 `names/top_level_declarations`.
+//
+// Directory map:
+// - `top_level_declarations.omg`: package entry point wiring child matching and machine satisfaction origins.
+// - `declaration_child_matching.omg`: declaration child name matching.
+// - `machine_satisfaction_and_origins.omg`: machine trait satisfaction and origin tracking.
+// - `top_level_declarations_test.omg`: Psi + native verification suite.
+
 use declaration_child_matching.omg as dcm;
 use machine_satisfaction_and_origins.omg as mso;
 

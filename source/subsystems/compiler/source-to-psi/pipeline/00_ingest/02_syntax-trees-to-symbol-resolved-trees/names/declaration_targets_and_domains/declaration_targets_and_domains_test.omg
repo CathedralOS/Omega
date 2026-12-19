@@ -1,7 +1,7 @@
 use call_and_transition_targets.omg;
 use domain_homes_and_static_namespaces.omg;
 use static_argument_and_build_routing.omg as sabr;
-use declaration_targets_and_domains_entrypoints.omg as entry;
+use declaration_targets_and_domains.omg as entry;
 
 public trait Stage02DeclarationTargetsAndDomainsTests {
     machine run()

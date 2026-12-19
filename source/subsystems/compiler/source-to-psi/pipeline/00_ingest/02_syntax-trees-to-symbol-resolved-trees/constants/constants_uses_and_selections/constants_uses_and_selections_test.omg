@@ -1,6 +1,6 @@
 use constant_carriers_and_selections.omg;
 use constant_declaration_collisions_and_uses.omg;
-use constants_uses_and_selections_entrypoints.omg as entrypoints;
+use constants_uses_and_selections.omg as entrypoints;
 
 public trait Stage02ConstantsUsesAndSelectionsTests {
     machine run()

@@ -10,7 +10,7 @@ use {stage02_namespace_validation}/evidence_and_imports.omg as n_nsval;
 use {stage02_runtime_callables_and_predicates}/type_predicates.omg as n_pred;
 use {stage02_tables}/handle_map.omg as n_tab;
 use {stage02_top_level_declarations}/declaration_child_matching.omg as n_top;
-use {stage02_type_reference_resolution}/type_reference_resolution_entrypoints.omg as n_tref_ep;
+use {stage02_type_reference_resolution}/type_reference_resolution.omg as n_tref_ep;
 use domain_projections.omg as dp;
 use symbol_table_extension.omg as ste;
 use template_subjects.omg as ts;
