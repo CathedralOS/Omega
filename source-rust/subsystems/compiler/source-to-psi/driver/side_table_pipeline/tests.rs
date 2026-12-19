@@ -7457,6 +7457,50 @@ public machine main() -> f64 {
 }
 
 #[test]
+fn borrowed_field_view_survives_short_circuit_reslicing() {
+    assert_main_returns_true(
+        r#"
+data Text { length: u64; bytes: [u8; 12]; }
+data Page { text: Text; }
+data Book { page: Page; enabled: bool; }
+data Library { book: Book; }
+
+machine page(book: @Book) -> @Page { @book.page }
+machine enabled(book: @Book) -> bool { book.enabled }
+machine view(text: @Text) -> @[u8] {
+    transition text.length <= 12 {
+        true -> (@text.bytes[0..text.length]),
+        false -> (@text.bytes[..])
+    }
+}
+machine size(bytes: @[u8]) -> u64 { bytes.length }
+machine matches(first: @[u8], second: @[u8]) -> bool { first.length == second.length }
+
+machine read(library: @Library, expected: @[u8]) -> u64 {
+    let current: @Book = @library.book;
+    let selected: @Page = page(current);
+    let contents: @[u8] = view(@selected.text);
+    let end: u64 = size(contents);
+    transition enabled(current) && end <= contents.length && matches(expected, @contents[0..end]) {
+        true -> end,
+        false -> 0
+    }
+}
+
+machine main() -> bool {
+    mutable library: Library;
+    library.book.enabled = true;
+    library.book.page.text.length = 3;
+    let found: u64 = read(@library, "abc");
+    let missed: u64 = read(@library, "extra");
+    library.book.enabled = false;
+    found == 3 && missed == 0 && read(@library, "abc") == 0
+}
+"#,
+    );
+}
+
+#[test]
 fn conflicting_call_loan_reports_exact_lender_expression_and_active_borrow() {
     let invalid_twice_exclusive = r#"
 machine receive(line: @mutable [u8; 4]) {
