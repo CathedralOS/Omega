@@ -42,7 +42,22 @@ impl<'input> SideTableTyper<'input> {
             (None, _) | (_, None) => false,
             (Some(TypeKind::ConstInteger), Some(TypeKind::ConstInteger)) => expected == actual,
             _ if self.implementation_argument(expected) || self.implementation_argument(actual) => {
-                expected == actual
+                if expected == actual {
+                    true
+                } else if let (Some(exp_row), Some(act_row)) =
+                    (pool.row(expected), pool.row(actual))
+                    && exp_row.kind == TypeKind::Data
+                    && act_row.kind == TypeKind::Data
+                    && exp_row.data_first != act_row.data_first
+                    && let (Some(exp_id), Some(act_id)) = (
+                        self.conformance_identities.get(exp_row.data_first),
+                        self.conformance_identities.get(act_row.data_first),
+                    )
+                {
+                    exp_id == act_id
+                } else {
+                    false
+                }
             }
             _ => true,
         }
@@ -116,6 +131,55 @@ impl<'input> SideTableTyper<'input> {
         }
     }
 
+    fn is_exact_integer_float_literal(&self, expression: ExpressionHandle) -> bool {
+        let ExpressionNode::Float(spelling) = self.ast.expressions.expression(expression) else {
+            return false;
+        };
+        let Some(literal) = spelling.literal(self.ast) else {
+            return false;
+        };
+        if literal.landing().is_some() {
+            return false;
+        }
+        let text = literal.text();
+        let (mantissa, exponent_text) = match text.find(['e', 'E']) {
+            Some(index) => (&text[..index], Some(&text[index + 1..])),
+            None => (text, None),
+        };
+        let exponent: i64 = match exponent_text {
+            Some(exp) => {
+                let cleaned: String = exp.chars().filter(|ch| *ch != '_').collect();
+                let Ok(value) = cleaned.parse::<i64>() else {
+                    return false;
+                };
+                value
+            }
+            None => 0,
+        };
+        let mantissa_unsigned = mantissa.trim_start_matches(['+', '-']);
+        let (int_part, frac_part) = match mantissa_unsigned.split_once('.') {
+            Some((whole, frac)) => (whole, frac),
+            None => (mantissa_unsigned, ""),
+        };
+        let mut digits = Vec::new();
+        for byte in int_part.bytes().chain(frac_part.bytes()) {
+            if byte == b'_' {
+                continue;
+            }
+            if !byte.is_ascii_digit() {
+                return false;
+            }
+            digits.push(byte);
+        }
+        let frac_len = frac_part.bytes().filter(|byte| *byte != b'_').count() as i64;
+        let fractional_digits = frac_len - exponent;
+        if fractional_digits <= 0 {
+            return true;
+        }
+        let tail_start = digits.len().saturating_sub(fractional_digits as usize);
+        digits[tail_start..].iter().all(|byte| *byte == b'0')
+    }
+
     pub(super) fn apply_at_destination(
         &mut self,
         expression: ExpressionHandle,
@@ -180,6 +244,27 @@ impl<'input> SideTableTyper<'input> {
                         target_type: expected,
                     });
                     self.land_numeric_arms(expression, expected);
+                }
+                return Some(expected);
+            }
+            (Some(TypeKind::Int), Some(TypeKind::UntypedFloat))
+                if self.is_exact_integer_float_literal(expression) =>
+            {
+                if let Some(slot) = expression_slot {
+                    let _ = self.typed.bind_expression_type(slot, expected);
+                    self.typed.record_coercion(CoercionEntry {
+                        expression_slot: slot,
+                        kind: CoercionKind::UntypedIntMaterialize,
+                        source_type: actual,
+                        target_type: expected,
+                    });
+                    self.land_numeric_arms(expression, expected);
+                }
+                return Some(expected);
+            }
+            (Some(TypeKind::UntypedFloat), Some(TypeKind::UntypedInt)) => {
+                if let Some(slot) = expression_slot {
+                    let _ = self.typed.bind_expression_type(slot, expected);
                 }
                 return Some(expected);
             }
@@ -605,14 +690,27 @@ impl<'input> SideTableTyper<'input> {
         if self.refuse_implicit_read(expression, actual, expected) {
             return None;
         }
-        let mut message = self.refusal_message(
-            TypeRefusalKind::TypeMismatch,
-            Some(expected),
-            Some(actual),
-            destination,
-            Some(expression),
-        );
-        self.explain_generic_mismatch(destination, expected, actual, &mut message);
+        let is_different_provider_schema =
+            self.typed.type_pool.row(expected).is_some_and(|row| {
+                matches!(row.kind, TypeKind::Data | TypeKind::GenericInstance)
+                    && self.find_trait_schema(row.data_first).is_some()
+            }) && self.typed.type_pool.row(actual).is_some_and(|row| {
+                matches!(row.kind, TypeKind::Data | TypeKind::GenericInstance)
+                    && self.conformance_owners.contains(&row.data_first)
+            });
+        let message = if is_different_provider_schema {
+            "provider belongs to a different schema than declared (TypeMismatch)".to_owned()
+        } else {
+            let mut msg = self.refusal_message(
+                TypeRefusalKind::TypeMismatch,
+                Some(expected),
+                Some(actual),
+                destination,
+                Some(expression),
+            );
+            self.explain_generic_mismatch(destination, expected, actual, &mut msg);
+            msg
+        };
         self.record_diagnostic(
             TypeRefusalKind::TypeMismatch,
             self.ast.expressions.source_span(expression),
@@ -763,16 +861,61 @@ impl<'input> SideTableTyper<'input> {
                 // `members` is `["Header"]` and `application.member` carries `"window"`.
                 if let Some(app) = application
                     && app.member.is_valid()
-                    && let Some(member_ident) = self
-                        .ast
-                        .expressions
-                        .static_member(app.member)
-                        .and_then(|member| member.selected_members(self.ast).last())
+                    && let Some(static_member) = self.ast.expressions.static_member(app.member)
                     && let Some(symbol) = resolved_symbol
-                    && let Some(signature) =
-                        self.member_signature(symbol, member_ident.as_str(self.ast))
                 {
-                    return Some(signature);
+                    let selected: Vec<_> = static_member.selected_members(self.ast).collect();
+                    if let Some(&member_ident) = selected.last()
+                        && let Some(signature) =
+                            self.member_signature(symbol, member_ident.as_str(self.ast))
+                    {
+                        return Some(signature);
+                    }
+                    if let Some(owner_name) = self.data_names.get(symbol.raw()).copied()
+                        && !selected.is_empty()
+                    {
+                        let mut lowered_args = Vec::new();
+                        for arg in &app.arguments {
+                            if let Some(arg_ty) = self.lower_static_machine_argument(arg, span) {
+                                lowered_args.push(arg_ty.raw());
+                            }
+                        }
+                        let mut qualified = owner_name.to_owned();
+                        for &part in &selected {
+                            qualified.push_str("::");
+                            qualified.push_str(part.as_str(self.ast));
+                        }
+                        let mut nested_sym = self
+                            .lookup_data_symbol_by_name_in(&qualified, span.source_id)
+                            .or_else(|| self.lookup_data_symbol_by_name(&qualified));
+                        if nested_sym.is_none() && selected.len() >= 2 {
+                            let mut parent_qualified = owner_name.to_owned();
+                            for &part in &selected[..selected.len() - 1] {
+                                parent_qualified.push_str("::");
+                                parent_qualified.push_str(part.as_str(self.ast));
+                            }
+                            nested_sym = self
+                                .lookup_data_symbol_by_name_in(&parent_qualified, span.source_id)
+                                .or_else(|| self.lookup_data_symbol_by_name(&parent_qualified));
+                        }
+                        if let Some(target_sym) = nested_sym {
+                            if self.find_alias(target_sym).is_some() {
+                                return self.resolve_applied_alias_type(
+                                    target_sym,
+                                    &lowered_args,
+                                    span,
+                                );
+                            }
+                            let ty = if lowered_args.is_empty() {
+                                self.typed.type_pool.intern_data(target_sym)
+                            } else {
+                                self.typed
+                                    .type_pool
+                                    .intern_generic_instance(target_sym, &lowered_args)
+                            };
+                            return Some(ty);
+                        }
+                    }
                 }
                 if let Some(local_type) = self
                     .lookup_local(resolved_symbol, name_text)

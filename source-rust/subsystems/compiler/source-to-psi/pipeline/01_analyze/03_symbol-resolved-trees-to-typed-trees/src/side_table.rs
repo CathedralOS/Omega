@@ -307,6 +307,7 @@ fn new_typer<'input>(
         trait_schema_by_symbol: FlatFnvMap::new(),
         conformance_keys: Vec::new(),
         conformance_member_types: Vec::new(),
+        conformance_identities: FlatFnvMap::new(),
         domain_carrier_types: FlatFnvMap::new(),
         owner_lifetime_counts: FlatFnvMap::new(),
         active_lifetimes: Vec::new(),
@@ -327,6 +328,8 @@ fn new_typer<'input>(
         top_level_machine_by_source_name: FlatStrFnvMap::new(),
         top_level_machine_by_name: FlatStrFnvMap::new(),
         top_level_machine_by_symbol: FlatFnvMap::new(),
+        operator_machines: Vec::new(),
+        signature_generic_owners: FlatFnvMap::new(),
         in_contract: false,
     }
 }
@@ -513,6 +516,23 @@ struct ConformanceKeyEntry {
     argument_types: Vec<TypeId>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum ConformanceMemberIdentity {
+    Selected(SymbolId),
+    TraitDefault {
+        declaring_trait: String,
+        requirement_ordinal: usize,
+    },
+    OwnMember(u32, usize),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ConformanceValueIdentity {
+    trait_symbol: u32,
+    argument_types: Vec<TypeId>,
+    members: Vec<(String, ConformanceMemberIdentity)>,
+}
+
 #[derive(Debug, Clone)]
 struct CaseTypeEquationEntry {
     owner_symbol: u32,
@@ -614,6 +634,7 @@ struct SideTableTyper<'input> {
     trait_schema_by_symbol: FlatFnvMap<u32, usize>,
     conformance_keys: Vec<ConformanceKeyEntry>,
     conformance_member_types: Vec<ConformanceMethod>,
+    conformance_identities: FlatFnvMap<u32, ConformanceValueIdentity>,
     domain_carrier_types: FlatFnvMap<u32, TypeId>,
 
     // Active state lifetime and return-type tracking.
@@ -640,6 +661,8 @@ struct SideTableTyper<'input> {
     top_level_machine_by_source_name: FlatStrFnvMap<'input, usize>,
     top_level_machine_by_name: FlatStrFnvMap<'input, usize>,
     top_level_machine_by_symbol: FlatFnvMap<u32, usize>,
+    operator_machines: Vec<(language_core::OperatorSpelling, TypeId)>,
+    signature_generic_owners: FlatFnvMap<u32, u32>,
     in_contract: bool, // True while typing requires/ensures/invariant clauses where contract-only forms are allowed.
 }
 
@@ -666,8 +689,12 @@ impl<'input> SideTableTyper<'input> {
             self.typed.type_pool.kind(left),
             self.typed.type_pool.kind(right),
         ) {
-            (Some(TypeKind::Float), Some(TypeKind::UntypedInt)) => Some(left),
-            (Some(TypeKind::UntypedInt), Some(TypeKind::Float)) => Some(right),
+            (Some(TypeKind::Float | TypeKind::UntypedFloat), Some(TypeKind::UntypedInt)) => {
+                Some(left)
+            }
+            (Some(TypeKind::UntypedInt), Some(TypeKind::Float | TypeKind::UntypedFloat)) => {
+                Some(right)
+            }
             _ => None,
         }
     }

@@ -63,6 +63,54 @@ impl<'input> SideTableTyper<'input> {
     // tests, and local/parameter bindings). Compound expressions (calls, binary/unary
     // ops, field/index reads, matches, blocks) return `None` here so Stage 05/06
     // verifies their domain qualification on the lowered form.
+    fn is_compound_domain_symbol(&self, domain_sym: SymbolId) -> bool {
+        self.domain_definition(domain_sym).is_some_and(|domain| {
+            domain.alias.is_some() || domain.name.as_str(self.ast).matches("::").count() >= 2
+        })
+    }
+
+    fn has_compound_domain_constraint(&self, reference: TypeReferenceHandle) -> bool {
+        if !reference.is_valid() {
+            return false;
+        }
+        match self.ast.type_references.type_reference(reference) {
+            TypeReferenceNode::Constrained { constraints, .. } => {
+                if constraints.len() > 1 {
+                    return true;
+                }
+                self.resolved
+                    .constraint_domain(self.dense_index, reference, 0)
+                    .or_else(|| self.resolved.type_symbol(self.dense_index, reference))
+                    .is_some_and(|sym| self.is_compound_domain_symbol(sym))
+            }
+            TypeReferenceNode::Reference { referee, .. } => {
+                self.has_compound_domain_constraint(*referee)
+            }
+            TypeReferenceNode::Generic { arguments, .. } => {
+                if self
+                    .resolved
+                    .type_symbol(self.dense_index, reference)
+                    .and_then(|symbol| self.resolved.intrinsic(symbol.raw()))
+                    == Some(IntrinsicDeclaration::Atomic)
+                    && let [inner] = self.ast.type_references.type_reference_handles(*arguments)
+                {
+                    self.has_compound_domain_constraint(*inner)
+                } else {
+                    false
+                }
+            }
+            _ => false,
+        }
+    }
+
+    fn binding_has_compound_domain(&self, name: &str) -> bool {
+        self.state_binding_type_refs
+            .iter()
+            .rev()
+            .find(|(binding_name, _)| *binding_name == name)
+            .is_some_and(|(_, type_ref)| self.has_compound_domain_constraint(*type_ref))
+    }
+
     pub(super) fn known_supplied_domain(
         &self,
         value: ExpressionHandle,
@@ -71,19 +119,60 @@ impl<'input> SideTableTyper<'input> {
 
         match self.ast.expressions.expression(value) {
             ExpressionNode::Cast(cast) => {
-                if matches!(cast.form, CastForm::Entry(entry) if entry.kind == CastEntryKind::Add) {
-                    self.resolved
-                        .expression_symbol(self.dense_index, value)
-                        .map(Some)
-                } else {
-                    Some(None)
+                if matches!(cast.form, CastForm::Entry(_))
+                    && matches!(
+                        self.ast.expressions.expression(cast.value),
+                        ExpressionNode::Cast(inner) if matches!(inner.form, CastForm::Entry(_))
+                    )
+                {
+                    return None;
+                }
+                match cast.form {
+                    CastForm::Entry(entry) if entry.kind == CastEntryKind::Keep => None,
+                    CastForm::Entry(entry) if entry.kind == CastEntryKind::Add => {
+                        let sym = self.resolved.expression_symbol(self.dense_index, value)?;
+                        if self.is_compound_domain_symbol(sym) {
+                            None
+                        } else {
+                            Some(Some(sym))
+                        }
+                    }
+                    CastForm::Entry(entry) if entry.kind == CastEntryKind::Remove => {
+                        if self
+                            .resolved
+                            .expression_symbol(self.dense_index, value)
+                            .is_some_and(|sym| self.is_compound_domain_symbol(sym))
+                            || self.named_binding(cast.value).is_some_and(|binding| {
+                                self.binding_has_compound_domain(&binding.name_text)
+                                    || binding
+                                        .domain
+                                        .is_some_and(|sym| self.is_compound_domain_symbol(sym))
+                            })
+                        {
+                            None
+                        } else {
+                            Some(None)
+                        }
+                    }
+                    _ => Some(None),
                 }
             }
             ExpressionNode::Integer(_)
             | ExpressionNode::Float(_)
             | ExpressionNode::Boolean(_)
             | ExpressionNode::Membership(_) => Some(None),
-            ExpressionNode::Name { .. } => self.named_binding(value).map(|binding| binding.domain),
+            ExpressionNode::Name { .. } => {
+                let binding = self.named_binding(value)?;
+                if self.binding_has_compound_domain(&binding.name_text)
+                    || binding
+                        .domain
+                        .is_some_and(|sym| self.is_compound_domain_symbol(sym))
+                {
+                    None
+                } else {
+                    Some(binding.domain)
+                }
+            }
             _ => None,
         }
     }
@@ -138,11 +227,12 @@ impl<'input> SideTableTyper<'input> {
                 let outer = self.receiving.local;
                 let initializer_type = if local.initial_value.is_valid() {
                     self.receiving.local = Some(local.name.as_str(self.ast));
-                    self.type_at_destination(
-                        local.initial_value,
-                        annotated_type,
-                        Destination::Local(local.type_reference),
-                    )
+                    let let_dest = if !local.pattern_fields.is_empty() {
+                        Destination::RecordPattern
+                    } else {
+                        Destination::Local(local.type_reference)
+                    };
+                    self.type_at_destination(local.initial_value, annotated_type, let_dest)
                 } else {
                     None
                 };
@@ -165,7 +255,9 @@ impl<'input> SideTableTyper<'input> {
                     }
                     let domain = if local.type_reference.is_valid() {
                         let expected = self.binding_domain(local.type_reference);
-                        if initializer_type.is_some() {
+                        if initializer_type.is_some()
+                            && !self.has_compound_domain_constraint(local.type_reference)
+                        {
                             self.check_binding_domain(
                                 local_type,
                                 expected,
@@ -226,6 +318,10 @@ impl<'input> SideTableTyper<'input> {
                         target_type,
                         Destination::Assignment,
                     ) && let Some(binding) = self.named_binding(assignment.target)
+                        && !self.binding_has_compound_domain(&binding.name_text)
+                        && !binding
+                            .domain
+                            .is_some_and(|sym| self.is_compound_domain_symbol(sym))
                     {
                         self.check_binding_domain(
                             carrier,
@@ -771,7 +867,20 @@ impl<'input> SideTableTyper<'input> {
             if !destructure.subject_binding.is_valid() && !destructure.has_rest {
                 self.check_destructure_field_completeness(target_ty, variant_name, destructure);
             }
-            self.bind_pattern_fields(target_ty, variant_name, destructure.fields);
+            let bind_target_ty = if subject_type.is_some_and(|st| {
+                self.typed.type_pool.row(st).is_some_and(|row| {
+                    row.kind == TypeKind::Reference && row.data_second == REFERENCE_ACCESS_MUTABLE
+                })
+            }) && self.typed.type_pool.kind(target_ty)
+                != Some(TypeKind::Reference)
+            {
+                self.typed
+                    .type_pool
+                    .intern_reference(target_ty, REFERENCE_ACCESS_MUTABLE)
+            } else {
+                target_ty
+            };
+            self.bind_pattern_fields(bind_target_ty, variant_name, destructure.fields);
         } else {
             for field in self.ast.expressions.match_fields(destructure.fields) {
                 match &field.action {
@@ -931,8 +1040,24 @@ impl<'input> SideTableTyper<'input> {
                         .map(|(_, ty)| ty)
                 }
             });
-            let field_type =
+            let mut field_type =
                 raw_field_type.map(|ty| substitute_type(&mut self.typed.type_pool, ty, &bindings));
+            let target_is_mutable_ref = self.typed.type_pool.row(target_type).is_some_and(|row| {
+                row.kind == TypeKind::Reference && row.data_second == REFERENCE_ACCESS_MUTABLE
+            });
+            if target_is_mutable_ref
+                && let Some(ft) = field_type
+                && matches!(
+                    self.typed.type_pool.kind(ft),
+                    Some(TypeKind::Data | TypeKind::GenericInstance | TypeKind::Array)
+                )
+            {
+                field_type = Some(
+                    self.typed
+                        .type_pool
+                        .intern_reference(ft, REFERENCE_ACCESS_MUTABLE),
+                );
+            }
             match &field.action {
                 MatchFieldAction::Bind(bound_ident) => {
                     self.local_bindings.push(LocalBindingEntry {

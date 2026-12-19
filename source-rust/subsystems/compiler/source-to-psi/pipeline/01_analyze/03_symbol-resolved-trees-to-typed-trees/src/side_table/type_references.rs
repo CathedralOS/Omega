@@ -580,7 +580,7 @@ impl<'input> SideTableTyper<'input> {
         fallback_span: SourceSpan,
         alias_argument: bool,
     ) -> Option<TypeId> {
-        const MAX_TYPE_LOWERING_DEPTH: u16 = 128;
+        const MAX_TYPE_LOWERING_DEPTH: u16 = 2048;
         if self.type_lowering_depth >= MAX_TYPE_LOWERING_DEPTH {
             self.record_refusal(TypeRefusalKind::Capacity, fallback_span, None, None);
             return None;
@@ -756,6 +756,23 @@ impl<'input> SideTableTyper<'input> {
                             Some(self.typed.type_pool.intern_data(symbol.raw()))
                         }
                     }
+                } else if let Some(active_gp) = self
+                    .active_generic_params
+                    .iter()
+                    .rev()
+                    .find(|param| !param.is_const && param.param_name == spelling)
+                    .cloned()
+                {
+                    let canonical_sym = active_gp
+                        .param_symbol
+                        .map(SymbolId::raw)
+                        .unwrap_or(active_gp.owner_symbol);
+                    Some(self.typed.type_pool.intern(
+                        TypeKind::GenericParam,
+                        canonical_sym,
+                        active_gp.param_index,
+                        0,
+                    ))
                 } else {
                     self.record_refusal(
                         TypeRefusalKind::UndeclaredType,
