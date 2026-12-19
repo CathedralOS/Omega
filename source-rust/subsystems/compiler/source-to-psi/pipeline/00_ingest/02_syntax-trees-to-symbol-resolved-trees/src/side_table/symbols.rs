@@ -301,7 +301,7 @@ pub(crate) struct SymbolRecord {
     /// carrier prefix name (`Capacity`); `0` for unqualified domains.
     pub(crate) domain_carrier_name_id: u32,
     /// A refinement is itself the qualified owner of its children.
-    domain_path_name_id: u32,
+    pub(crate) domain_path_name_id: u32,
 }
 
 #[derive(Debug, Clone, Copy, Default)]

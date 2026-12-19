@@ -298,20 +298,95 @@ impl<'input> SideTableTyper<'input> {
                         ),
                     );
                 }
-                let annotated_type = if local.type_reference.is_valid() {
-                    self.lower_type_reference(local.type_reference, local.name.source_span())
+                let is_record_pattern =
+                    local.role == language_core::LocalBindingRole::RecordPattern;
+                let mut pattern_variant_name: Option<String> = None;
+                let mut annotated_type = if local.type_reference.is_valid() {
+                    if is_record_pattern
+                        && let Some(resolved_sym) = self
+                            .resolved
+                            .type_symbol(self.dense_index, local.type_reference)
+                        && let Some((owner_sym, ordinal)) =
+                            self.resolved.variant_owner(resolved_sym)
+                        && let Some(&variant_index) =
+                            self.data_variant_by_ordinal.get((owner_sym.raw(), ordinal))
+                        && let Some(variant_entry) = self.data_variants.get(variant_index)
+                    {
+                        pattern_variant_name = Some(variant_entry.variant_name.to_owned());
+                        match self
+                            .ast
+                            .type_references
+                            .type_reference(local.type_reference)
+                        {
+                            TypeReferenceNode::Generic { arguments, .. } => {
+                                let lowered_args: Option<Vec<u32>> = self
+                                    .ast
+                                    .type_references
+                                    .type_reference_handles(*arguments)
+                                    .iter()
+                                    .map(|&arg| {
+                                        self.lower_type_reference(arg, local.name.source_span())
+                                            .map(TypeId::raw)
+                                    })
+                                    .collect();
+                                lowered_args.map(|args| {
+                                    self.typed
+                                        .type_pool
+                                        .intern_generic_instance(owner_sym.raw(), &args)
+                                })
+                            }
+                            TypeReferenceNode::Named(_)
+                            | TypeReferenceNode::Reference { .. }
+                            | TypeReferenceNode::Constrained { .. }
+                            | TypeReferenceNode::FixedArray { .. }
+                            | TypeReferenceNode::Slice { .. }
+                            | TypeReferenceNode::StaticSelection(_)
+                            | TypeReferenceNode::ConstructorCarrier(_)
+                            | TypeReferenceNode::Callable { .. }
+                            | TypeReferenceNode::ConstExpression(_)
+                            | TypeReferenceNode::SomeOpening(_)
+                            | TypeReferenceNode::Unit => {
+                                Some(self.typed.type_pool.intern_data(owner_sym.raw()))
+                            }
+                        }
+                    } else {
+                        self.lower_type_reference(local.type_reference, local.name.source_span())
+                    }
                 } else {
                     None
                 };
                 let outer = self.receiving.local;
                 let initializer_type = if local.initial_value.is_valid() {
                     self.receiving.local = Some(local.name.as_str(self.ast));
-                    let let_dest = if !local.pattern_fields.is_empty() {
+                    let let_dest = if is_record_pattern || !local.pattern_fields.is_empty() {
                         Destination::RecordPattern
                     } else {
                         Destination::Local(local.type_reference)
                     };
-                    self.type_at_destination(local.initial_value, annotated_type, let_dest)
+                    if pattern_variant_name.is_some() {
+                        // A case-headed `let` pattern may destructure either an owned sum
+                        // value (`Shape`) or a borrowed sum (`@Shape` / `@mutable Shape`).
+                        let init_ty = self.type_expression(local.initial_value, None);
+                        if let (Some(expected_carrier), Some(actual_ty)) = (annotated_type, init_ty)
+                        {
+                            let peeled = self.typed.type_pool.peel_references(actual_ty);
+                            if peeled == expected_carrier {
+                                annotated_type = Some(actual_ty);
+                                Some(actual_ty)
+                            } else {
+                                self.apply_at_destination(
+                                    local.initial_value,
+                                    expected_carrier,
+                                    actual_ty,
+                                    let_dest,
+                                )
+                            }
+                        } else {
+                            init_ty
+                        }
+                    } else {
+                        self.type_at_destination(local.initial_value, annotated_type, let_dest)
+                    }
                 } else {
                     None
                 };
@@ -389,7 +464,11 @@ impl<'input> SideTableTyper<'input> {
                             .push((binding_index, local_name.to_owned()));
                     }
                     if !local.pattern_fields.is_empty() {
-                        self.bind_pattern_fields(local_type, None, local.pattern_fields);
+                        self.bind_pattern_fields(
+                            local_type,
+                            pattern_variant_name.as_deref(),
+                            local.pattern_fields,
+                        );
                     }
                     self.typed.metrics.local_bindings_indexed =
                         self.typed.metrics.local_bindings_indexed.saturating_add(1);

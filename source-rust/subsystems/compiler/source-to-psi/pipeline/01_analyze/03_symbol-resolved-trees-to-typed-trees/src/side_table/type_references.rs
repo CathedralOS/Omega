@@ -756,7 +756,7 @@ impl<'input> SideTableTyper<'input> {
                         || self.data_names.contains_key(symbol.raw())
                         || self.active_generic_params.iter().any(|param| {
                             if param.is_const {
-                                param.param_symbol == Some(symbol)
+                                self.type_argument_depth > 0 && param.param_symbol == Some(symbol)
                             } else {
                                 param.param_name == spelling
                             }
@@ -896,7 +896,10 @@ impl<'input> SideTableTyper<'input> {
                     .active_generic_params
                     .iter()
                     .rev()
-                    .find(|param| !param.is_const && param.param_name == spelling)
+                    .find(|param| {
+                        (!param.is_const || self.type_argument_depth > 0)
+                            && param.param_name == spelling
+                    })
                     .cloned()
                 {
                     let canonical_sym = active_gp
@@ -1215,8 +1218,164 @@ impl<'input> SideTableTyper<'input> {
                 {
                     return None;
                 }
+                let mut inferred_trailing_const_args: Vec<TypeId> = Vec::new();
                 if !owner_params.is_empty() {
-                    if arg_handles.len() != owner_params.len() {
+                    if arg_handles.len() < owner_params.len() {
+                        let data_item = self.ast.roots.items.iter().copied().find(|&item| {
+                            self.resolved
+                                .item_symbol(self.dense_index, item)
+                                .map(SymbolId::raw)
+                                == Some(owner_symbol_id)
+                        });
+                        if let Some(item_handle) = data_item
+                            && let Item::Data(data_def) = self.ast.items.item(item_handle)
+                        {
+                            for trailing in &owner_params[arg_handles.len()..] {
+                                if !trailing.is_const {
+                                    break;
+                                }
+                                let target_name = trailing.param_name.as_str();
+                                let mut found_val: Option<TypeId> = None;
+                                for fact in self.ast.items.proof_facts(data_def.requires_facts) {
+                                    let syntax_trees::item::ProofFact::Expression(fact_expr) = fact
+                                    else {
+                                        continue;
+                                    };
+                                    let ExpressionNode::Binary(bin) =
+                                        self.ast.expressions.expression(*fact_expr)
+                                    else {
+                                        continue;
+                                    };
+                                    if bin.operator != BinaryOperator::Equal {
+                                        continue;
+                                    }
+                                    for (lhs, rhs) in [(bin.left, bin.right), (bin.right, bin.left)]
+                                    {
+                                        let ExpressionNode::Name {
+                                            members,
+                                            application: None,
+                                            ..
+                                        } = self.ast.expressions.expression(lhs)
+                                        else {
+                                            continue;
+                                        };
+                                        let idents =
+                                            self.ast.expressions.identifier_path_members(*members);
+                                        if idents.len() != 1 {
+                                            continue;
+                                        }
+                                        let lhs_name = idents[0].as_str(self.ast);
+                                        let Some(lhs_idx) = owner_params
+                                            .iter()
+                                            .position(|p| p.param_name == lhs_name)
+                                        else {
+                                            continue;
+                                        };
+                                        let Some(&supplied_ref) = arg_handles.get(lhs_idx) else {
+                                            continue;
+                                        };
+                                        let ExpressionNode::TypeExpression(pat_ref) =
+                                            self.ast.expressions.expression(rhs)
+                                        else {
+                                            continue;
+                                        };
+                                        if let (
+                                            TypeReferenceNode::Constrained {
+                                                constraints: pat_constraints,
+                                                ..
+                                            },
+                                            TypeReferenceNode::Constrained {
+                                                constraints: sup_constraints,
+                                                ..
+                                            },
+                                        ) = (
+                                            self.ast.type_references.type_reference(*pat_ref),
+                                            self.ast.type_references.type_reference(supplied_ref),
+                                        ) {
+                                            let pat_list = self
+                                                .ast
+                                                .type_references
+                                                .constraints(*pat_constraints);
+                                            let sup_list = self
+                                                .ast
+                                                .type_references
+                                                .constraints(*sup_constraints);
+                                            for (pc, sc) in pat_list.iter().zip(sup_list.iter()) {
+                                                let pc_args = self
+                                                    .ast
+                                                    .type_references
+                                                    .type_reference_handles(pc.arguments);
+                                                let sc_args = self
+                                                    .ast
+                                                    .type_references
+                                                    .type_reference_handles(sc.arguments);
+                                                for (&pa, &sa) in pc_args.iter().zip(sc_args.iter())
+                                                {
+                                                    let matches_target = match self
+                                                        .ast
+                                                        .type_references
+                                                        .type_reference(pa)
+                                                    {
+                                                        TypeReferenceNode::Named(id) => {
+                                                            id.as_str(self.ast) == target_name
+                                                        }
+                                                        TypeReferenceNode::ConstExpression(e) => {
+                                                            matches!(
+                                                                self.ast.expressions.expression(*e),
+                                                                ExpressionNode::Name { members: m, .. }
+                                                                    if {
+                                                                        let ids = self.ast.expressions.identifier_path_members(*m);
+                                                                        ids.len() == 1 && ids[0].as_str(self.ast) == target_name
+                                                                    }
+                                                            )
+                                                        }
+                                                        TypeReferenceNode::Reference { .. }
+                                                        | TypeReferenceNode::Constrained {
+                                                            ..
+                                                        }
+                                                        | TypeReferenceNode::FixedArray {
+                                                            ..
+                                                        }
+                                                        | TypeReferenceNode::Slice { .. }
+                                                        | TypeReferenceNode::Generic { .. }
+                                                        | TypeReferenceNode::StaticSelection(_)
+                                                        | TypeReferenceNode::ConstructorCarrier(
+                                                            _,
+                                                        )
+                                                        | TypeReferenceNode::Callable { .. }
+                                                        | TypeReferenceNode::SomeOpening(_)
+                                                        | TypeReferenceNode::Unit => false,
+                                                    };
+                                                    if matches_target
+                                                        && let TypeReferenceNode::ConstExpression(
+                                                            se,
+                                                        ) = self
+                                                            .ast
+                                                            .type_references
+                                                            .type_reference(sa)
+                                                        && let Some(v) = self.eval_const_u64(*se, 0)
+                                                    {
+                                                        found_val = Some(
+                                                            self.typed
+                                                                .type_pool
+                                                                .intern_const_u64(v),
+                                                        );
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                if let Some(val) = found_val {
+                                    inferred_trailing_const_args.push(val);
+                                } else {
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    if arg_handles.len() + inferred_trailing_const_args.len() != owner_params.len()
+                    {
                         self.record_refusal(
                             TypeRefusalKind::ArityMismatch,
                             base_name.source_span(),
@@ -1346,6 +1505,7 @@ impl<'input> SideTableTyper<'input> {
                         lowered_arguments.push(argument_type.raw());
                     }
                 }
+                lowered_arguments.extend(inferred_trailing_const_args.into_iter().map(TypeId::raw));
                 self.type_argument_depth -= 1;
                 self.type_argument_owner = enclosing;
                 if matches!(base_spelling, "u" | "i") && lowered_arguments.len() == 1 {

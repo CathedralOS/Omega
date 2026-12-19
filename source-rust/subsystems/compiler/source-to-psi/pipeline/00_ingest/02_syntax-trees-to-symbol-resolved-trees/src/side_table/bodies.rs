@@ -2185,13 +2185,46 @@ fn resolve_reference_inner(
             let single = constraints.len() == 1;
             for (ordinal, domain_constraint) in constraints.iter().enumerate() {
                 let domain_text = domain_constraint.name.as_str(ast);
-                match symbols.resolve_path_str(
+                let mut domain_lookup = symbols.resolve_path_str(
                     sink.side_table,
                     scope,
                     source_id,
                     domain_text,
                     NS_DOMAIN | NS_TYPE,
-                ) {
+                );
+                if matches!(
+                    domain_lookup,
+                    QualifiedNameLookup::NotFound | QualifiedNameLookup::UnknownMember { .. }
+                ) && !domain_text.contains("::")
+                    && !domain_text.starts_with('|')
+                    && let Some(owner_sym) = base_sym
+                    && let Some(owner_rec) = symbols.record(owner_sym)
+                    && let Some(leaf_name_id) = symbols.names.lookup(domain_text)
+                {
+                    let candidate = symbols
+                        .find_direct_child_in_namespace(owner_sym, leaf_name_id, NS_DOMAIN)
+                        .or_else(|| {
+                            owner_rec.parent.and_then(|owner_module| {
+                                symbols.find_direct_domain_for_carrier(
+                                    owner_module,
+                                    leaf_name_id,
+                                    owner_rec.domain_path_name_id,
+                                    Some(owner_rec.name_id),
+                                )
+                            })
+                        });
+                    if let Some(domain_sym) = candidate
+                        && let Some(domain_rec) = symbols.record(domain_sym)
+                        && (domain_rec.source_id == source_id || domain_rec.is_public)
+                    {
+                        domain_lookup = QualifiedNameLookup::Resolved {
+                            symbol: domain_sym,
+                            call_route: None,
+                            public_only: false,
+                        };
+                    }
+                }
+                match domain_lookup {
                     QualifiedNameLookup::Resolved { symbol, .. }
                         if symbols
                             .record(symbol)
@@ -3879,7 +3912,14 @@ fn resolve_call_expression(
             .is_some_and(|locator| locator.alias.is_some());
     if !possible_query {
         for (position, &argument) in arg_handles.iter().enumerate() {
-            if is_root_binding_call && matches!(position, 1 | 2) {
+            if is_root_binding_call
+                && (position == 1
+                    || (position == 2
+                        && matches!(
+                            ast.expressions.expression(argument),
+                            ExpressionNode::Name { .. }
+                        )))
+            {
                 continue;
             }
             resolve_expression(ast, sink, symbols, scope, source_id, argument, false);
