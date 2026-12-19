@@ -5316,6 +5316,156 @@ public machine test_service_requests_bind_the_installed_pair_to_one_catalog_entr
     require_ok(bufs.workspace.input.service_count == 1);
 }
 
+public machine test_boundary_acceptance_requests_bind_the_installed_pair_and_fail_closed()
+    satisfies PublishCanonicalPsiartTests::run
+    crashes? Trap
+{
+    mutable bufs: CanonicalPsiartTestBufs;
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
+    mutable typed: |typed_table|::TypedSyntaxSideTable;
+    let prepare: u32 = prepare_selection(@mutable resolved, @mutable typed);
+    let owner: u32 = resolved.selection_protocol;
+    let helper: u32 = resolved.selection_receiver;
+    let next: u32 = typed.pool.args_count;
+    require_ok(|typed_table|::append_type_arg(@mutable typed.pool, |typed_table|::TYPE_U64));
+    let commit: u32 = boundary_application(@mutable resolved, @mutable typed, owner, "select", next, |typed_table|::TYPE_UNIT);
+    typed.selection_count = 1;
+    typed.selections[0] = |typed_table|::BuildSelection {
+        receiver: |typed_table|::SelectionReceiver::Helper { symbol: helper },
+        route: |resolved_table|::CallRoute {
+            kind: |resolved_table|::CALL_PRODUCT,
+            operation: |build_ops|::BUILD_OP_BOUNDARY_ACCEPTANCE
+        },
+        protocol: |build_ops|::SEL_PROTO_SELECT,
+        names: |handles|::page_handle_span(0, 1, 1),
+        prepare: prepare,
+        commit: commit,
+        ..
+    };
+    typed.selections[0].operands.source_span.source_id = 3;
+    typed.selections[0].operands.source_span.span.start = 4;
+    typed.selections[0].operands.source_span.span.end = 20;
+    typed.selections[0].operands.subject.name = |resolved_table|::intern_name(@mutable typed.selection_names, "|app|::Provider");
+    typed.selections[0].operands.subject.written.start = 24;
+    typed.selections[0].operands.subject.written.end = 39;
+    |canonical_publish|::reset_publish_input(@mutable bufs.workspace.input);
+    bufs.workspace.boundaries = zero_value::<|boundaries|::Catalog>();
+    require_ok(selected_request(@resolved, @typed, 1, prepare, @mutable bufs) in |requests|::Request::Unsupported);
+    bufs.workspace.boundaries.collect_requests = true;
+    match selected_request(@resolved, @typed, 1, prepare, @mutable bufs) {
+        |requests|::Request::PrepareBoundaryAcceptance { occurrence, operand } -> {
+            require_ok(occurrence == 1 && operand.source_span.source_id == 3 && operand.provider.name == 0);
+            require_ok(|resolved_table|::name_equals(@bufs.workspace.boundaries.requests.service_names, operand.subject.name, "|app|::Provider"));
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match selected_request(@resolved, @typed, 1, commit, @mutable bufs) {
+        |requests|::Request::SelectBoundaryAcceptance { occurrence, operand } -> {
+            require_ok(occurrence == 1 && operand.subject.written.start == 24 && operand.subject.written.end == 39);
+            require_ok(|resolved_table|::name_equals(@bufs.workspace.boundaries.requests.service_names, operand.subject.name, "|app|::Provider"));
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    require_ok(bufs.workspace.input.service_count == 0);
+    // Fail closed on extra operand, wrong arity, bad span ordering, or local requirement symbol.
+    typed.selections[0].operands.provider.name = 1;
+    require_ok(selected_request(@resolved, @typed, 1, commit, @mutable bufs) in |requests|::Request::Unsupported);
+    typed.selections[0].operands.provider.name = 0;
+    typed.selections[0].names = |handles|::page_handle_span(0, 2, 1);
+    require_ok(selected_request(@resolved, @typed, 1, commit, @mutable bufs) in |requests|::Request::Unsupported);
+    typed.selections[0].names = |handles|::page_handle_span(0, 1, 1);
+    typed.selections[0].operands.subject.written.start = 20;
+    require_ok(selected_request(@resolved, @typed, 1, prepare, @mutable bufs) in |requests|::Request::Unsupported);
+    typed.selections[0].operands.subject.written.start = 24;
+    typed.selections[0].requirement_symbol = owner;
+    require_ok(selected_request(@resolved, @typed, 1, commit, @mutable bufs) in |requests|::Request::Unsupported);
+}
+
+public machine test_representation_selection_requests_bind_both_operands_and_fail_closed()
+    satisfies PublishCanonicalPsiartTests::run
+    crashes? Trap
+{
+    mutable bufs: CanonicalPsiartTestBufs;
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
+    mutable typed: |typed_table|::TypedSyntaxSideTable;
+    let prepare: u32 = prepare_selection(@mutable resolved, @mutable typed);
+    let owner: u32 = resolved.selection_protocol;
+    let helper: u32 = resolved.selection_receiver;
+    let next: u32 = typed.pool.args_count;
+    require_ok(|typed_table|::append_type_arg(@mutable typed.pool, |typed_table|::TYPE_U64));
+    let commit: u32 = boundary_application(@mutable resolved, @mutable typed, owner, "select", next, |typed_table|::TYPE_UNIT);
+    typed.selection_count = 1;
+    typed.selections[0] = |typed_table|::BuildSelection {
+        receiver: |typed_table|::SelectionReceiver::Helper { symbol: helper },
+        route: |resolved_table|::CallRoute {
+            kind: |resolved_table|::CALL_PRODUCT,
+            operation: |build_ops|::BUILD_OP_REPRESENTATION_SELECTION
+        },
+        protocol: |build_ops|::SEL_PROTO_SELECT,
+        names: |handles|::page_handle_span(0, 2, 1),
+        prepare: prepare,
+        commit: commit,
+        ..
+    };
+    typed.selections[0].operands.source_span.source_id = 5;
+    typed.selections[0].operands.source_span.span.start = 4;
+    typed.selections[0].operands.source_span.span.end = 26;
+    typed.selections[0].operands.subject.name = |resolved_table|::intern_name(@mutable typed.selection_names, "|producer|::InternetAddress");
+    typed.selections[0].operands.subject.written.start = 30;
+    typed.selections[0].operands.subject.written.end = 57;
+    typed.selections[0].operands.provider.name = |resolved_table|::intern_name(@mutable typed.selection_names, "|producer|::AddressRepresentation");
+    typed.selections[0].operands.provider.written.start = 59;
+    typed.selections[0].operands.provider.written.end = 92;
+    |canonical_publish|::reset_publish_input(@mutable bufs.workspace.input);
+    bufs.workspace.boundaries = zero_value::<|boundaries|::Catalog>();
+    bufs.workspace.boundaries.collect_requests = true;
+    match selected_request(@resolved, @typed, 1, prepare, @mutable bufs) {
+        |requests|::Request::PrepareRepresentation { occurrence, operand } -> {
+            require_ok(occurrence == 1 && operand.source_span.source_id == 5);
+            require_ok(|resolved_table|::name_equals(@bufs.workspace.boundaries.requests.service_names, operand.subject.name, "|producer|::InternetAddress"));
+            require_ok(|resolved_table|::name_equals(
+                @bufs.workspace.boundaries.requests.service_names,
+                operand.provider.name,
+                "|producer|::AddressRepresentation"
+            ));
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match selected_request(@resolved, @typed, 1, commit, @mutable bufs) {
+        |requests|::Request::SelectRepresentation { occurrence, operand } -> {
+            require_ok(occurrence == 1 && operand.provider.written.start == 59 && operand.provider.written.end == 92);
+            require_ok(|resolved_table|::name_equals(@bufs.workspace.boundaries.requests.service_names, operand.subject.name, "|producer|::InternetAddress"));
+            require_ok(|resolved_table|::name_equals(
+                @bufs.workspace.boundaries.requests.service_names,
+                operand.provider.name,
+                "|producer|::AddressRepresentation"
+            ));
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    require_ok(bufs.workspace.input.service_count == 0);
+    // Fail closed on wrong arity, overlapping spans, missing provider name, or non-zero requirement symbol.
+    typed.selections[0].names = |handles|::page_handle_span(0, 1, 1);
+    require_ok(selected_request(@resolved, @typed, 1, commit, @mutable bufs) in |requests|::Request::Unsupported);
+    typed.selections[0].names = |handles|::page_handle_span(0, 2, 1);
+    typed.selections[0].operands.provider.written.start = 57;
+    require_ok(selected_request(@resolved, @typed, 1, commit, @mutable bufs) in |requests|::Request::Unsupported);
+    typed.selections[0].operands.provider.written.start = 59;
+    typed.selections[0].operands.provider.name = 0;
+    require_ok(selected_request(@resolved, @typed, 1, prepare, @mutable bufs) in |requests|::Request::Unsupported);
+    typed.selections[0].operands.provider.name = 2;
+    typed.selections[0].requirement_symbol = owner;
+    require_ok(selected_request(@resolved, @typed, 1, commit, @mutable bufs) in |requests|::Request::Unsupported);
+}
+
 public machine test_unsafe_requests_require_the_same_installed_atom_on_both_calls()
     satisfies PublishCanonicalPsiartTests::run
     crashes? Trap
