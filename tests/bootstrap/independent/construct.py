@@ -4034,8 +4034,11 @@ def construction_observation(observation, wire, manifest):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--input', type=Path, default=ROOT / 'build/omega-construction/input.bin')
-    parser.add_argument('--with-build-sources', action='store_true',
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument('--with-build-sources', action='store_true',
                         help='include package-owned Build sources and entry selections in a closed-set v2 input')
+    source.add_argument('--prepared-revision', metavar='COMMIT',
+                        help='verify an existing Alpha v2 packet and manifest against an exact Git commit')
     parser.add_argument('--epsilon-compiler', type=Path,
                         help='compiled Epsilon bootstrap compiler that writes a framed guest outcome')
     parser.add_argument('--output', type=Path, default=ROOT / 'build/omega-construction/omega.tape')
@@ -4046,11 +4049,29 @@ def main():
                  producer, args.output]
         if len({path.resolve() for path in paths}) != len(paths):
             parser.error('the constructor, input, manifests and output need distinct paths')
-    wire, manifest = compiler_input(with_build_sources=args.with_build_sources, target='alpha_bootstrap')
-    args.input.parent.mkdir(parents=True, exist_ok=True)
-    args.input.write_bytes(wire)
     manifest_path = args.input.with_suffix('.json')
-    manifest_path.write_text(json.dumps(manifest, indent=2) + '\n')
+    prepared = args.prepared_revision is not None
+    try:
+        wire, manifest = compiler_input(with_build_sources=prepared or args.with_build_sources,
+                                        revision=args.prepared_revision, target='alpha_bootstrap')
+    except (ValueError, subprocess.CalledProcessError) as error:
+        parser.error(str(error))
+
+    manifest_text = json.dumps(manifest, indent=2) + '\n'
+
+    def matches_capture():
+        try:
+            return manifest_path.read_text() == manifest_text and args.input.read_bytes() == wire
+        except (OSError, UnicodeError):
+            return False
+
+    if prepared:
+        if not matches_capture():
+            parser.error('prepared Alpha packet or manifest differs from the pinned deployment')
+    else:
+        args.input.parent.mkdir(parents=True, exist_ok=True)
+        args.input.write_bytes(wire)
+        manifest_path.write_text(manifest_text)
     print(f'compiler closure: {len(manifest["units"])} units, {manifest["source_bytes"]} source bytes; entry {manifest["units"][manifest["entry_unit"]]["path"]}::{ENTRY_NAME.decode()}')
     print(f'input: {args.input} sha256={manifest["input_sha256"]}')
     if producer is None:
@@ -4061,14 +4082,20 @@ def main():
     started = time.monotonic()
     result = subprocess.run([str(compiler)], input=wire, capture_output=True, check=False)
     tape, outcome = construction_observation(result.stdout, wire, manifest)
-    current, _ = compiler_input(with_build_sources=args.with_build_sources, target='alpha_bootstrap')
-    unchanged = current == wire and digest(compiler.read_bytes()) == compiler_sha
-    accepted = result.returncode == 0 and bool(tape) and unchanged
+    if prepared:
+        unchanged = matches_capture()
+    else:
+        current, _ = compiler_input(with_build_sources=args.with_build_sources, target='alpha_bootstrap')
+        unchanged = current == wire
+    unchanged = unchanged and digest(compiler.read_bytes()) == compiler_sha
+    accepted = result.returncode == 0 and not result.stderr and bool(tape) and unchanged
     receipt = {'compiler': str(compiler), 'compiler_kind': 'epsilon-executable', 'compiler_sha256': compiler_sha,
                'input_sha256': manifest['input_sha256'], 'elapsed_seconds': time.monotonic() - started,
                'runner_sha256': compiler_sha, 'exit': result.returncode, 'stdout_bytes': len(result.stdout),
                'stdout_sha256': digest(result.stdout), 'stderr': result.stderr.decode(errors='replace'),
                'inputs_unchanged': unchanged, 'published': accepted, **outcome}
+    if prepared:
+        receipt['source_revision'] = args.prepared_revision
     if accepted:
         receipt.update(tape_bytes=len(tape), tape_sha256=digest(tape))
         with tempfile.NamedTemporaryFile(dir=args.output.parent, delete=False) as output:
