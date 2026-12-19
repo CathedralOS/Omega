@@ -350,22 +350,35 @@ pub(crate) fn emit_branch_comparison(
 }
 
 pub(crate) fn merge_static_branch_provenance(
-    compare_provenance: super::super::SelectedInstructionProvenance,
+    mut compare_provenance: super::super::SelectedInstructionProvenance,
     not_rows: &[&legalized_operations::LegalizedScalarInstruction],
     condition: semantic_vocabulary::ValueId,
 ) -> super::super::SelectedInstructionProvenance {
-    let mut data = compare_provenance.into_data();
     for not_row in not_rows {
-        data.operations.push(not_row.operation);
-        if let Some(res) = not_row.result {
-            data.values.push(res.value);
+        if !compare_provenance.operations.contains(&not_row.operation) {
+            compare_provenance.operations.push(not_row.operation);
         }
-        data.work.extend(not_row.work.iter().copied());
+        if let Some(res) = not_row.result
+            && !compare_provenance.values.contains(&res.value)
+        {
+            compare_provenance.values.push(res.value);
+        }
+        for &settlement in &not_row.work {
+            if let Some(existing) = compare_provenance
+                .work
+                .iter_mut()
+                .find(|existing| existing.site == settlement.site)
+            {
+                existing.units = existing.units.saturating_add(settlement.units);
+            } else {
+                compare_provenance.work.push(settlement);
+            }
+        }
     }
-    if not_rows.is_empty() && !data.values.contains(&condition) {
-        data.values.push(condition);
+    if not_rows.is_empty() && !compare_provenance.values.contains(&condition) {
+        compare_provenance.values.push(condition);
     }
-    super::super::SelectedInstructionProvenance::from_data(data)
+    compare_provenance
 }
 
 pub(super) fn comparison_signedness(
@@ -537,5 +550,39 @@ impl super::super::ValueSequence<'_, '_> {
             provenance,
         )?;
         Ok(output)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::merge_static_branch_provenance;
+    use operation_evidence::provenance::{PsiProvenance, WorkSettlement};
+    use selected_instructions::{SelectedInstructionProvenance, SelectedInstructionProvenanceData};
+    use semantic_vocabulary::{MachineId, ObligationId, OperationId, ValueId};
+
+    #[test]
+    fn merge_static_branch_provenance_preserves_inlined_metadata() {
+        let op = OperationId::new(1).unwrap();
+        let cond = ValueId::new(2).unwrap();
+        let machine = MachineId::new(7).unwrap();
+        let obl = ObligationId::new(8).unwrap();
+
+        let mut cmp_prov =
+            SelectedInstructionProvenance::from_data(SelectedInstructionProvenanceData {
+                operations: vec![op],
+                work: vec![WorkSettlement {
+                    site: PsiProvenance::Operation(op),
+                    units: 1,
+                }],
+                ..Default::default()
+            });
+        cmp_prov.set_inlined_machine(machine);
+        cmp_prov.push_inlined_obligation(machine, obl);
+
+        let merged = merge_static_branch_provenance(cmp_prov, &[], cond);
+        assert_eq!(merged.inlined_machine(), Some(machine));
+        assert_eq!(merged.inlined_obligations(), &[(machine, obl)]);
+        assert_eq!(merged.values, vec![cond]);
+        assert!(merged.work_settles_only_claimed_sites());
     }
 }

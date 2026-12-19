@@ -1204,9 +1204,7 @@ pub(crate) fn select_function(
                 environment,
             )?
         };
-        if !builder.pending_provenance.operations.is_empty()
-            || !builder.pending_result_origins.is_empty()
-        {
+        if !builder.pending_provenance.is_empty() || !builder.pending_result_origins.is_empty() {
             return Err(invalid());
         }
         let body_end = builder.block_body_end.take().unwrap_or(
@@ -1695,16 +1693,11 @@ impl Builder<'_> {
         &mut self,
         provenance: SelectedInstructionProvenance,
     ) -> SelectedInstructionProvenance {
-        if self.pending_provenance.operations.is_empty() {
+        if self.pending_provenance.is_empty() {
             return provenance;
         }
         let mut pending = std::mem::take(&mut self.pending_provenance);
-        let provenance = provenance.into_data();
-        pending.operations.extend(provenance.operations);
-        pending.values.extend(provenance.values);
-        pending.edges.extend(provenance.edges);
-        pending.obligations.extend(provenance.obligations);
-        pending.work.extend(provenance.work);
+        merge_selected_provenance(&mut pending, provenance);
         pending
     }
 
@@ -2464,5 +2457,114 @@ impl Builder<'_> {
             value_provenance(value),
         )?;
         Ok(output)
+    }
+}
+
+fn merge_selected_provenance(
+    dst: &mut SelectedInstructionProvenance,
+    src: SelectedInstructionProvenance,
+) {
+    if src.is_empty() {
+        return;
+    }
+    if dst.inlined_machine().is_none()
+        && let Some(machine) = src.inlined_machine()
+    {
+        dst.set_inlined_machine(machine);
+    }
+    if dst.inlined_call_chain().is_empty() && !src.inlined_call_chain().is_empty() {
+        dst.set_inlined_call_chain(src.inlined_call_chain().to_vec());
+    }
+    dst.extend_inlined_obligations(src.inlined_obligations().iter().copied());
+    let src_data = src.into_data();
+    for op in src_data.operations {
+        if !dst.operations.contains(&op) {
+            dst.operations.push(op);
+        }
+    }
+    for val in src_data.values {
+        if !dst.values.contains(&val) {
+            dst.values.push(val);
+        }
+    }
+    for edge in src_data.edges {
+        if !dst.edges.contains(&edge) {
+            dst.edges.push(edge);
+        }
+    }
+    for obl in src_data.obligations {
+        if !dst.obligations.contains(&obl) {
+            dst.obligations.push(obl);
+        }
+    }
+    for settlement in src_data.work {
+        if let Some(existing) = dst
+            .work
+            .iter_mut()
+            .find(|existing| existing.site == settlement.site)
+        {
+            existing.units = existing.units.saturating_add(settlement.units);
+        } else {
+            dst.work.push(settlement);
+        }
+    }
+}
+
+#[cfg(test)]
+mod provenance_tests {
+    use super::merge_selected_provenance;
+    use operation_evidence::provenance::{PsiProvenance, WorkSettlement};
+    use selected_instructions::{SelectedInstructionProvenance, SelectedInstructionProvenanceData};
+    use semantic_vocabulary::{EdgeId, MachineId, ObligationId, OperationId, ValueId};
+
+    #[test]
+    fn merge_selected_provenance_preserves_inlined_metadata_and_coalesces_work() {
+        let op = OperationId::new(1).unwrap();
+        let val = ValueId::new(2).unwrap();
+        let edge = EdgeId::new(3).unwrap();
+        let obl_a = ObligationId::new(4).unwrap();
+        let obl_b = ObligationId::new(5).unwrap();
+        let machine = MachineId::new(9).unwrap();
+
+        let mut pending =
+            SelectedInstructionProvenance::from_data(SelectedInstructionProvenanceData {
+                operations: vec![op],
+                values: vec![val],
+                edges: vec![edge],
+                obligations: vec![obl_a],
+                work: vec![WorkSettlement {
+                    site: PsiProvenance::Operation(op),
+                    units: 2,
+                }],
+            });
+        let mut incoming =
+            SelectedInstructionProvenance::from_data(SelectedInstructionProvenanceData {
+                operations: vec![op],
+                values: vec![val],
+                edges: vec![edge],
+                obligations: vec![obl_a],
+                work: vec![WorkSettlement {
+                    site: PsiProvenance::Operation(op),
+                    units: 3,
+                }],
+            });
+        incoming.set_inlined_machine(machine);
+        incoming.push_inlined_obligation(machine, obl_b);
+
+        merge_selected_provenance(&mut pending, incoming);
+        assert_eq!(pending.operations, vec![op]);
+        assert_eq!(pending.values, vec![val]);
+        assert_eq!(pending.edges, vec![edge]);
+        assert_eq!(pending.obligations, vec![obl_a]);
+        assert_eq!(pending.inlined_machine(), Some(machine));
+        assert_eq!(pending.inlined_obligations(), &[(machine, obl_b)]);
+        assert_eq!(
+            pending.work,
+            vec![WorkSettlement {
+                site: PsiProvenance::Operation(op),
+                units: 5,
+            }]
+        );
+        assert!(pending.work_settles_only_claimed_sites());
     }
 }
