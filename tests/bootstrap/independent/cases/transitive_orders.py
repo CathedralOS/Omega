@@ -30410,6 +30410,119 @@ public machine main() -> u8 { 42u8 }
 
 
 
+
+def i64_const_arith_and_tuple_case_match_cases():
+    pos_i64_const = b"""const I64_MIN_VAL: i64 = -9223372036854775807i64 - 1i64;
+const I64_MIN_PLUS_ONE: i64 = I64_MIN_VAL + 1i64;
+const I64_MAX_VAL: i64 = 9223372036854775806i64 + 1i64;
+const ZERO_SUM: i64 = I64_MIN_VAL + I64_MAX_VAL + 1i64;
+const DIFF_MAX: i64 = -1i64 - I64_MIN_VAL;
+
+public machine main() -> u8 {
+    match ZERO_SUM == 0i64 && I64_MIN_PLUS_ONE == -9223372036854775807i64 &&
+        I64_MIN_VAL < I64_MIN_PLUS_ONE && DIFF_MAX == I64_MAX_VAL {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
+"""
+    pos_tuple_match = b"""data Kind [copy] {
+    case Lit(value: u64);
+    case Param(symbol: u32);
+    case Empty;
+}
+
+data Tag [copy] {
+    case Alpha;
+    case Beta;
+}
+
+machine same_kind(first: Kind, second: Kind) -> bool {
+    match (first, second) {
+        (Kind::Lit { value as a }, Kind::Lit { value as b }) -> a == b,
+        (Kind::Param { symbol as a }, Kind::Param { symbol as b }) -> a == b,
+        (_, Kind::Empty) -> true,
+        _ -> false
+    }
+}
+
+machine pair_score(a: Tag, b: Tag) -> u8 {
+    match (a, b) {
+        (Tag::Alpha, Tag::Alpha) -> 10u8,
+        (Tag::Alpha, Tag::Beta) -> 20u8,
+        (Tag::Beta, _) -> 12u8
+    }
+}
+
+public machine main() -> u8 {
+    let k1: Kind = Kind::Lit { value: 7u64 };
+    let k2: Kind = Kind::Lit { value: 7u64 };
+    let k3: Kind = Kind::Lit { value: 9u64 };
+    let k4: Kind = Kind::Param { symbol: 3u32 };
+    let k5: Kind = Kind::Empty;
+    let ok1: bool = same_kind(k1, k2);
+    let ok2: bool = !same_kind(k1, k3);
+    let ok3: bool = same_kind(k4, k5);
+    let ok4: bool = !same_kind(k5, k4);
+    let s1: u8 = pair_score(Tag::Alpha, Tag::Alpha);
+    let s2: u8 = pair_score(Tag::Alpha, Tag::Beta);
+    let s3: u8 = pair_score(Tag::Beta, Tag::Alpha);
+    let s4: u8 = pair_score(Tag::Beta, Tag::Beta);
+    match ok1 && ok2 && ok3 && ok4 && s1 == 10u8 && s2 == 20u8 && s3 == 12u8 && s4 == 12u8 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
+"""
+    neg_i64_sub_underflow = b"""const BAD: i64 = -9223372036854775808i64 - 1i64;
+public machine main() -> u8 { match BAD == 0i64 { true -> 42u8, _ -> 1u8 } }
+"""
+    neg_i64_add_overflow = b"""const BAD: i64 = 9223372036854775807i64 + 1i64;
+public machine main() -> u8 { match BAD == 0i64 { true -> 42u8, _ -> 1u8 } }
+"""
+    neg_tuple_non_exhaustive = b"""data Tag [copy] {
+    case Alpha;
+    case Beta;
+}
+machine bad(a: Tag, b: Tag) -> u8 {
+    match (a, b) {
+        (Tag::Alpha, Tag::Alpha) -> 1u8,
+        (Tag::Beta, _) -> 2u8
+    }
+}
+public machine main() -> u8 { bad(Tag::Alpha, Tag::Beta) }
+"""
+    neg_tuple_dup_binding = b"""data Kind [copy] {
+    case Lit(value: u64);
+    case Empty;
+}
+machine bad(a: Kind, b: Kind) -> u64 {
+    match (a, b) {
+        (Kind::Lit { value as dup }, Kind::Lit { value as dup }) -> dup,
+        _ -> 0u64
+    }
+}
+public machine main() -> u8 { match bad(Kind::Empty, Kind::Empty) == 0u64 { true -> 42u8, _ -> 1u8 } }
+"""
+    p1 = encode([("app", 0)], [], [(0, pos_i64_const)], 0, b"main", paths=["main.omg"])[0]
+    p2 = encode([("app", 0)], [], [(0, pos_tuple_match)], 0, b"main", paths=["main.omg"])[0]
+    n1, _, _, n1r = encode([("app", 0)], [], [(0, neg_i64_sub_underflow)], 0, b"main", paths=["main.omg"])
+    n2, _, _, n2r = encode([("app", 0)], [], [(0, neg_i64_add_overflow)], 0, b"main", paths=["main.omg"])
+    n3, _, _, n3r = encode([("app", 0)], [], [(0, neg_tuple_non_exhaustive)], 0, b"main", paths=["main.omg"])
+    n4, _, _, n4r = encode([("app", 0)], [], [(0, neg_tuple_dup_binding)], 0, b"main", paths=["main.omg"])
+    return (
+        [
+            ("i64-const-add-sub-min-pr155", p1, 42),
+            ("tuple-case-match-destructure-pr155", p2, 42),
+        ],
+        [
+            ("i64-const-sub-underflow-pr155", n1, (1, n1r[0][1] + neg_i64_sub_underflow.index(b" - 1i64") + 1)),
+            ("i64-const-add-overflow-pr155", n2, (1, n2r[0][1] + neg_i64_add_overflow.index(b" + 1i64") + 1)),
+            ("tuple-case-match-non-exhaustive-pr155", n3, (1, n3r[0][1] + neg_tuple_non_exhaustive.index(b"match (a, b)"))),
+            ("tuple-case-match-dup-binding-pr155", n4, (1, n4r[0][1] + neg_tuple_dup_binding.index(b"value as dup })") + len(b"value as "))),
+        ],
+    )
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -30869,6 +30982,9 @@ if __name__ == "__main__":
     sr_pr149_pos, sr_pr149_neg = standalone_request_full_proof_and_use_site_match_cases()
     programs.extend(sr_pr149_pos)
     refusals.extend(sr_pr149_neg)
+    it_pr155_pos, it_pr155_neg = i64_const_arith_and_tuple_case_match_cases()
+    programs.extend(it_pr155_pos)
+    refusals.extend(it_pr155_neg)
     run_cases(__doc__, programs, refusals)
 
 

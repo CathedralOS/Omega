@@ -2,7 +2,33 @@
 // it makes. Coverage allows the last arm to finish an exhaustive match.
 machine OmegaScalarCompiler::emit_case_match(@mutable self, expression: i32) -> i32 {
     let row: OmegaExpressionSyntax = self.parser.expressions[expression];
-    transition self.emit_value(row.payload2) { 1 -> dispatch(row) _ -> 0 }
+    transition self.emit_value(row.payload2) { 1 -> after_first(row) _ -> 0 }
+    machine after_first(subject_row: OmegaExpressionSyntax) {
+        transition subject_row.payload5 >= 0 {
+            true -> save_first_then_second(subject_row)
+            _ -> dispatch(subject_row)
+        }
+    }
+    machine save_first_then_second(subject_row: OmegaExpressionSyntax) {
+        transition (self.emit_value_store(98304 + subject_row.payload2) == 1) &&
+            (self.emit_value(subject_row.payload5) == 1) {
+            true -> dispatch_tuple(subject_row)
+            _ -> 0
+        }
+    }
+    machine dispatch_tuple(subject_row: OmegaExpressionSyntax) {
+        transition subject_row.payload0 < 0 {
+            true -> (subject_row.payload1 >= 0) && (self.emit_value(subject_row.payload1) == 1)
+            _ -> with_tuple_arms(subject_row, self.tape.new_label())
+        }
+    }
+    machine with_tuple_arms(item_row: OmegaExpressionSyntax, done: i32) {
+        transition (done >= 0) &&
+            (self.emit_value_store(98304 + item_row.payload5) == 1) {
+            true -> arm(item_row.payload0, item_row.payload1, item_row.payload2, item_row.payload5, done)
+            _ -> 0
+        }
+    }
     machine dispatch(subject_row: OmegaExpressionSyntax) {
         transition subject_row.payload0 < 0 {
             true -> (subject_row.payload1 >= 0) && (self.emit_value(subject_row.payload1) == 1)
@@ -12,30 +38,62 @@ machine OmegaScalarCompiler::emit_case_match(@mutable self, expression: i32) -> 
     machine with_arms(item_row: OmegaExpressionSyntax, done: i32) {
         transition (done >= 0) &&
             (self.emit_value_store(98304 + item_row.payload2) == 1) {
-            true -> arm(item_row.payload0, item_row.payload1, item_row.payload2, done)
+            true -> arm(item_row.payload0, item_row.payload1, item_row.payload2, -1, done)
             _ -> 0
         }
     }
-    machine arm(index: i32, fallback: i32, subject: i32, done: i32) {
+    machine arm(index: i32, fallback: i32, subject: i32, second: i32, done: i32) {
         transition index >= 0 {
-            true -> branch(index, fallback, subject, done, self.parser.match_arms[index])
+            true -> branch(index, fallback, subject, second, done, self.parser.match_arms[index])
             _ -> finish(fallback, done)
         }
     }
-    machine branch(index: i32, fallback: i32, subject: i32, done: i32, item: OmegaValueMatchArm) {
+    machine branch(index: i32, fallback: i32, subject: i32, second: i32, done: i32, item: OmegaValueMatchArm) {
         transition (item.next_arm < 0) && (fallback < 0) {
             true -> finish(item.value, done)
-            _ -> compare(index, fallback, subject, done, item, self.tape.new_label())
+            _ -> compare(index, fallback, subject, second, done, item, self.tape.new_label())
         }
     }
-    machine compare(index: i32, fallback: i32, subject: i32, done: i32, item: OmegaValueMatchArm, next: i32) {
-        transition (next >= 0) && (self.emit_value_load(98304 + subject) == 1) &&
+    machine compare(index: i32, fallback: i32, subject: i32, second: i32, done: i32, item: OmegaValueMatchArm, next: i32) {
+        transition next >= 0 {
+            true -> compare_first(index, fallback, subject, second, done, item, next)
+            _ -> 0
+        }
+    }
+    machine compare_first(index: i32, fallback: i32, subject: i32, second: i32, done: i32, item: OmegaValueMatchArm, next: i32) {
+        transition self.match_arm_cases[index] >= 0 {
+            true -> emit_first_check(index, fallback, subject, second, done, item, next)
+            _ -> compare_second(index, fallback, subject, second, done, item, next)
+        }
+    }
+    machine emit_first_check(index: i32, fallback: i32, subject: i32, second: i32, done: i32, item: OmegaValueMatchArm, next: i32) {
+        transition (self.emit_value_load(98304 + subject) == 1) &&
             (self.tape.emit_rr(10, 0, 0) == 1) &&
             (self.tape.emit_imm(2, self.match_arm_cases[index], 0) == 1) &&
-            (self.emit_comparison_result(16, 0, 2, 1) == 1) && (self.tape.emit_rx_label(13, 0, next) == 1) &&
-            (self.emit_value(item.value) == 1) && (self.tape.emit_jump_label(12, done) == 1) &&
+            (self.emit_comparison_result(16, 0, 2, 1) == 1) && (self.tape.emit_rx_label(13, 0, next) == 1) {
+            true -> compare_second(index, fallback, subject, second, done, item, next)
+            _ -> 0
+        }
+    }
+    machine compare_second(index: i32, fallback: i32, subject: i32, second: i32, done: i32, item: OmegaValueMatchArm, next: i32) {
+        transition (second >= 0) && (self.match_arm_second_cases[index] >= 0) {
+            true -> emit_second_check(index, fallback, subject, second, done, item, next)
+            _ -> emit_arm_body(fallback, subject, second, done, item, next)
+        }
+    }
+    machine emit_second_check(index: i32, fallback: i32, subject: i32, second: i32, done: i32, item: OmegaValueMatchArm, next: i32) {
+        transition (self.emit_value_load(98304 + second) == 1) &&
+            (self.tape.emit_rr(10, 0, 0) == 1) &&
+            (self.tape.emit_imm(2, self.match_arm_second_cases[index], 0) == 1) &&
+            (self.emit_comparison_result(16, 0, 2, 1) == 1) && (self.tape.emit_rx_label(13, 0, next) == 1) {
+            true -> emit_arm_body(fallback, subject, second, done, item, next)
+            _ -> 0
+        }
+    }
+    machine emit_arm_body(fallback: i32, subject: i32, second: i32, done: i32, item: OmegaValueMatchArm, next: i32) {
+        transition (self.emit_value(item.value) == 1) && (self.tape.emit_jump_label(12, done) == 1) &&
             (self.tape.define_label(next) == 1) {
-            true -> arm(item.next_arm, fallback, subject, done)
+            true -> arm(item.next_arm, fallback, subject, second, done)
             _ -> 0
         }
     }

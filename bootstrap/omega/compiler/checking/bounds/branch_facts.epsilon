@@ -597,6 +597,7 @@ machine OmegaScalarCompiler::syntax_no_mut_pass(
     }
     machine case_match_expr(row: OmegaExpressionSyntax) {
         transition (self.syntax_no_mut_pass(source, state, before, row.payload2, 0, depth - 1) == 1) &&
+            ((row.payload5 < 0) || (self.syntax_no_mut_pass(source, state, before, row.payload5, 0, depth - 1) == 1)) &&
             ((row.payload1 < 0) || (self.syntax_no_mut_pass(source, state, before, row.payload1, 0, depth - 1) == 1)) {
             true -> case_match_arms(row.payload0)
             _ -> 0
@@ -1646,6 +1647,7 @@ machine OmegaScalarCompiler::read_only_value(@mutable self, expression: i32, dep
     }
     machine case_match_expr(row: OmegaExpressionSyntax) {
         transition (self.read_only_value(row.payload2, depth - 1) == 1) &&
+            ((row.payload5 < 0) || (self.read_only_value(row.payload5, depth - 1) == 1)) &&
             ((row.payload1 < 0) || (self.read_only_value(row.payload1, depth - 1) == 1)) {
             true -> case_match_arms(row.payload0)
             _ -> 0
