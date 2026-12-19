@@ -1,6 +1,14 @@
-// Canonical package entrypoint facade for 01_tokens-to-syntax-trees/parameters.
-// Wires all 6 modules (callable, generic_parameters, properties, relation_families,
-// requirements, type_and_binding_properties) through one package boundary.
+// Package entry point for Stage 01 `parameters`.
+//
+// Directory map:
+// - `parameters.omg`: package entry point wiring callable, generic, relation, requirement, and property parameter parsers.
+// - `callable.omg`: callable parameter list parsing.
+// - `generic_parameters.omg`: generic type/const/lifetime parameter parsing.
+// - `properties.omg`: declaration property parsing.
+// - `relation_families.omg`: relation family parameter parsing.
+// - `requirements.omg`: requirement clause parameter parsing.
+// - `type_and_binding_properties.omg`: type and binding property parsing.
+// - `parameters_and_properties_test.omg`: Psi + native verification suite.
 
 use {psi_tokens}/compact.omg as tokens;
 use {source_parser_token_input}/token_input.omg as input;

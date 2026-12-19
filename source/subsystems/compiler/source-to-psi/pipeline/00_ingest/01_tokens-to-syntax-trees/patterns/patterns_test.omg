@@ -9,7 +9,7 @@ use {syntax_trees_text}/names/identifiers.omg as ids;
 use {syntax_trees_text}/storage/relocation.omg as spans;
 use positional.omg as pos;
 use properties.omg as prop;
-use patterns_entrypoints.omg as pe;
+use patterns.omg as pe;
 
 public data PatternsTestBufs {
     stream: |cm|::CompactTokenStream;

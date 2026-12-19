@@ -4,7 +4,7 @@ use {psi_tokens}/delimiters.omg;
 use {psi_tokens}/keywords.omg;
 use {psi_tokens}/punctuation.omg;
 use nested_data_scopes.omg;
-use nested_data_and_bodies_entrypoints.omg as entrypoints;
+use nested_data_and_bodies.omg as entrypoints;
 
 public trait Stage01NestedDataAndBodiesTests {
     machine run()

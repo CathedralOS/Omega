@@ -1,5 +1,12 @@
-// Pattern operations exposed to the Stage 01 driver. Dispatch rows are
-// consumed directly by the statement parser.
+// Package entry point for Stage 01 `patterns`.
+//
+// Directory map:
+// - `patterns.omg`: package entry point wiring field, positional, property, and subpackage pattern parsers.
+// - `fields.omg`: named field pattern parsing.
+// - `positional.omg`: positional pattern parsing.
+// - `properties.omg`: pattern property parsing.
+// - `destructuring_and_local_data/`, `pattern_bindings/`, `pattern_rows/`, `patterns_and_membership/`: pattern subpackages.
+// - `patterns_test.omg`: Psi + native verification suite.
 
 use {psi_tokens}/compact.omg as cm;
 use {syntax_trees_text}/expressions/values.omg;

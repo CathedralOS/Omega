@@ -1,5 +1,5 @@
 use context.omg as ctx;
-use expressions_entrypoints.omg as ep;
+use expressions.omg as ep;
 use operators/postfix.omg;
 use parse.omg;
 use primary/struct_literals.omg as constructors;

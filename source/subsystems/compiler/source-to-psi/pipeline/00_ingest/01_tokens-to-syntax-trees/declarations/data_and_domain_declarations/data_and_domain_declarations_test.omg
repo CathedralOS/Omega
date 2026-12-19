@@ -7,7 +7,7 @@ use {psi_tokens}/delimiters.omg;
 use {psi_tokens}/keywords.omg;
 use {psi_tokens}/punctuation.omg;
 use domain_and_import_rules.omg as rules;
-use data_and_domain_declarations_entrypoints.omg as ep;
+use data_and_domain_declarations.omg as ep;
 
 public trait Stage01DataAndDomainDeclarationsTests {
     machine run()

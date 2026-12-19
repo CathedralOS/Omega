@@ -1,5 +1,10 @@
-// Stage 01 domain name/policy rules, proposition declaration retirement, and package path scanning.
-// Mirrors source-rust/.../01_tokens-to-syntax-trees/src/declarations/{domains.rs,propositions.rs,namespaces.rs,traits.rs}.
+// Package entry point for Stage 01 `declarations/domain_propositions_and_namespaces`.
+// Domain proposition declarations, trait header requires rules, and package namespaces.
+//
+// Directory map:
+// - `domain_propositions_and_namespaces.omg`: package entry point for proposition and trait-header validation.
+// - `namespaces.omg`: package declaration parsing.
+// - `domain_propositions_and_namespaces_test.omg`: Psi + native verification suite.
 
 use {psi_tokens}/compact.omg as tokens;
 use {psi_tokens}/keywords.omg;

@@ -1,5 +1,10 @@
-// Canonical package entrypoint facade for 01_tokens-to-syntax-trees/assembly.
-// Wires assembly_contracts and signature_and_fact_clauses through one package boundary.
+// Package entry point for Stage 01 `assembly`.
+//
+// Directory map:
+// - `assembly.omg`: package entry point wiring assembly contract and signature/fact clause parsers.
+// - `assembly_contracts.omg`: inline assembly contract clause parsing.
+// - `signature_and_fact_clauses.omg`: machine signature and fact clause parsing.
+// - `assembly_and_signatures_test.omg`: Psi + native verification suite.
 
 use assembly_contracts.omg;
 use signature_and_fact_clauses.omg as signature_clauses;

@@ -1,5 +1,10 @@
-// Canonical package entrypoint facade for 01_tokens-to-syntax-trees/declarations/dispatch.
-// Wires item_dispatch and traits_and_conformances through one package boundary.
+// Package entry point for Stage 01 `declarations/dispatch`.
+//
+// Directory map:
+// - `dispatch.omg`: package entry point wiring item dispatch and trait/conformance parsing.
+// - `item_dispatch.omg`: top-level item header dispatch.
+// - `traits_and_conformances.omg`: trait and conformance declaration parsing.
+// - `declarations_test.omg`: Psi + native verification suite.
 
 use item_dispatch.omg;
 use traits_and_conformances.omg as traits_conformances;

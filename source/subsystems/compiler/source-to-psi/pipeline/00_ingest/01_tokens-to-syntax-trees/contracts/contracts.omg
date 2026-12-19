@@ -1,5 +1,11 @@
-// Parent facade wiring `signature_clauses_and_facts`, `effects_and_clauses`,
-// and `outcome_ensures_validation` into `stage01_contracts`.
+// Package entry point for Stage 01 `contracts`.
+//
+// Directory map:
+// - `contracts.omg`: package entry point wiring effect clauses and outcome ensures validation.
+// - `effects_and_clauses.omg`: effect and contract clause parsing.
+// - `outcome_ensures_validation.omg`: outcome ensures clause validation.
+// - `signature_clauses_and_facts/`: signature clause and fact subpackage.
+// - `contracts_test.omg`: Psi + native verification suite.
 
 use {stage01_signature_clauses_and_facts}/signature_clauses_and_facts.omg as scf;
 use effects_and_clauses.omg as ec;

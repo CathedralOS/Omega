@@ -1,6 +1,6 @@
 use effects_and_clauses.omg;
 use outcome_ensures_validation.omg;
-use contracts_entrypoints.omg as ce;
+use contracts.omg as ce;
 
 public trait Stage01ContractsTests {
     machine run()
