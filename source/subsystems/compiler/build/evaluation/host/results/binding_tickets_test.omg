@@ -419,8 +419,8 @@ machine native_arguments(
     }
 }
 
-// The installed system Build alone contains more than 512 native
-// selections. Drive the host through the last valid pair and ticket.
+// The installed system Build alone contains more than 1024 native, provider,
+// and unsafe selections. Drive the host through the last valid pair and ticket.
 public machine test_native_batch_reaches_the_last_ticket()
     satisfies BindingTests::run
     crashes? Trap
@@ -430,7 +430,7 @@ public machine test_native_batch_reaches_the_last_ticket()
     let original: |tickets|::Receiver = |tickets|::Receiver { root: 41, record_type: 12 };
     let receiver: |tickets|::Arguments = |tickets|::Arguments::Original { receiver: original };
     let count: u64 = |tickets|::MAX_BINDING_PAIRS;
-    check(count >= 991);
+    check(count >= 1044);
     |tickets|::begin(@mutable host, owner, original);
     install_batch(@mutable host, 0, count);
     check(!|tickets|::install_native(@mutable host, site(5001, 1), site(5002, 2), count, |vocabulary|::EXT_BIND_FOREIGN));
@@ -480,6 +480,185 @@ public machine test_native_batch_reaches_the_last_ticket()
                 let args: |tickets|::Arguments = native_arguments(ticket, 0, |vocabulary|::EXT_BIND_FOREIGN, ticket +| 1);
                 check(|tickets|::dispatch(host, owner, site(op +| 2, 2), args) in |tickets|::Result::Unit);
                 run_batch(host, owner, receiver, remaining - 1)
+            },
+            false -> {}
+        }
+    }
+}
+
+// Mirrors `{system}`'s Build selection mix (unsafe + native + provider > 1024):
+// installation and ticket retirement succeed past the legacy 1024-pair cap, and
+// exceeding MAX_BINDING_PAIRS fails closed without mutating host state.
+public machine test_mixed_system_scale_batch_exceeds_legacy_cap_and_refuses_overflow()
+    satisfies BindingTests::run
+    crashes? Trap
+{
+    mutable host: |tickets|::Activation;
+    let owner: |tickets|::Owner = |tickets|::Owner { invocation: 29, .. };
+    let original: |tickets|::Receiver = |tickets|::Receiver { root: 41, record_type: 12 };
+    let receiver: |tickets|::Arguments = |tickets|::Arguments::Original { receiver: original };
+    let unsafe_total: u64 = 4;
+    let native_total: u64 = 808;
+    let provider_total: u64 = 232;
+    let system_total: u64 = unsafe_total + native_total + provider_total;
+    check(system_total == 1044 && system_total <= |tickets|::MAX_BINDING_PAIRS);
+    |tickets|::begin(@mutable host, owner, original);
+    install_unsafe_batch(@mutable host, 0, unsafe_total);
+    install_native_batch(@mutable host, 0, native_total, unsafe_total *| 2);
+    install_provider_batch(@mutable host, 0, provider_total, (unsafe_total + native_total) *| 2);
+    check(host.count == system_total && host.native_sites == native_total && host.provider_sites == provider_total);
+    run_unsafe_batch(@mutable host, owner, receiver, 0, unsafe_total);
+    run_native_batch(@mutable host, owner, receiver, 0, native_total, unsafe_total *| 2, unsafe_total);
+    run_provider_batch(@mutable host, owner, receiver, 0, provider_total, (unsafe_total + native_total) *| 2, unsafe_total + native_total);
+    check(host.issued == system_total && host.consumed == system_total);
+    check(host.unsafe_enables == unsafe_total && host.native_count == native_total && host.provider_count == provider_total);
+    check(|tickets|::finish(@mutable host, owner, true) in |tickets|::Completion::Returned);
+
+    // Negative twin: fill the shared pair table across unsafe + native + provider
+    // up to MAX_BINDING_PAIRS and confirm the next provider/native/unsafe install
+    // fails closed with host.count unchanged.
+    let overflow_owner: |tickets|::Owner = |tickets|::Owner { invocation: 30, .. };
+    |tickets|::begin(@mutable host, overflow_owner, original);
+    let fill_native: u64 = |tickets|::MAX_BINDING_PAIRS - unsafe_total - provider_total;
+    install_unsafe_batch(@mutable host, 0, unsafe_total);
+    install_native_batch(@mutable host, 0, fill_native, unsafe_total *| 2);
+    install_provider_batch(@mutable host, 0, provider_total, (unsafe_total + fill_native) *| 2);
+    check(host.count == |tickets|::MAX_BINDING_PAIRS);
+    let extra_op: u64 = |tickets|::MAX_BINDING_PAIRS *| 2 +| 10;
+    check(!|tickets|::install_provider(@mutable host, site(extra_op, 1), site(extra_op +| 1, 2), provider_total, |tickets|::ProviderForm::Target));
+    check(!|tickets|::install_native(@mutable host, site(extra_op +| 2, 1), site(extra_op +| 3, 2), fill_native, |vocabulary|::EXT_BIND_FOREIGN));
+    check(!|tickets|::install_unsafe(@mutable host, site(extra_op +| 4, 1), site(extra_op +| 5, 2), 99, 0));
+    check(host.count == |tickets|::MAX_BINDING_PAIRS && host.provider_sites == provider_total && host.native_sites == fill_native);
+
+    machine install_unsafe_batch(
+        host: @mutable |tickets|::Activation,
+        index: u64,
+        limit: u64
+    )
+        requires index <= limit && limit <= 1000
+        crashes? Trap
+        terminates by limit - index
+    {
+        transition index < limit {
+            true -> {
+                let op: u64 = index *| 2;
+                let atom: u8 = (index % |vocabulary|::UNSAFE_ATOM_COUNT) as u8;
+                check(|tickets|::install_unsafe(host, site(op +| 1, 1), site(op +| 2, 2), (index +| 1) as u32, atom));
+                install_unsafe_batch(host, index + 1, limit)
+            },
+            false -> {}
+        }
+    }
+
+    machine install_native_batch(
+        host: @mutable |tickets|::Activation,
+        index: u64,
+        limit: u64,
+        base_op: u64
+    )
+        requires index <= limit
+        crashes? Trap
+        terminates by limit - index
+    {
+        transition index < limit {
+            true -> {
+                let op: u64 = base_op +| (index *| 2);
+                check(|tickets|::install_native(host, site(op +| 1, 1), site(op +| 2, 2), index, |vocabulary|::EXT_BIND_FOREIGN));
+                install_native_batch(host, index + 1, limit, base_op)
+            },
+            false -> {}
+        }
+    }
+
+    machine install_provider_batch(
+        host: @mutable |tickets|::Activation,
+        index: u64,
+        limit: u64,
+        base_op: u64
+    )
+        requires index <= limit
+        crashes? Trap
+        terminates by limit - index
+    {
+        transition index < limit {
+            true -> {
+                let op: u64 = base_op +| (index *| 2);
+                check(|tickets|::install_provider(host, site(op +| 1, 1), site(op +| 2, 2), index, |tickets|::ProviderForm::Target));
+                install_provider_batch(host, index + 1, limit, base_op)
+            },
+            false -> {}
+        }
+    }
+
+    machine run_unsafe_batch(
+        host: @mutable |tickets|::Activation,
+        owner: |tickets|::Owner,
+        receiver: |tickets|::Arguments,
+        index: u64,
+        limit: u64
+    )
+        requires index <= limit
+        crashes? Trap
+        terminates by limit - index
+    {
+        transition index < limit {
+            true -> {
+                let op: u64 = index *| 2;
+                check(|tickets|::dispatch(host, owner, site(op +| 1, 1), receiver) in |tickets|::Result::Ticket);
+                check(|tickets|::dispatch(host, owner, site(op +| 2, 2), |tickets|::Arguments::Unsigned { ticket: index }) in |tickets|::Result::Unit);
+                run_unsafe_batch(host, owner, receiver, index + 1, limit)
+            },
+            false -> {}
+        }
+    }
+
+    machine run_native_batch(
+        host: @mutable |tickets|::Activation,
+        owner: |tickets|::Owner,
+        receiver: |tickets|::Arguments,
+        index: u64,
+        limit: u64,
+        base_op: u64,
+        ticket_base: u64
+    )
+        requires index <= limit
+        crashes? Trap
+        terminates by limit - index
+    {
+        transition index < limit {
+            true -> {
+                let op: u64 = base_op +| (index *| 2);
+                let ticket: u64 = ticket_base +| index;
+                check(|tickets|::dispatch(host, owner, site(op +| 1, 1), receiver) in |tickets|::Result::Ticket);
+                let args: |tickets|::Arguments = native_arguments(ticket, 0, |vocabulary|::EXT_BIND_FOREIGN, index +| 1);
+                check(|tickets|::dispatch(host, owner, site(op +| 2, 2), args) in |tickets|::Result::Unit);
+                run_native_batch(host, owner, receiver, index + 1, limit, base_op, ticket_base)
+            },
+            false -> {}
+        }
+    }
+
+    machine run_provider_batch(
+        host: @mutable |tickets|::Activation,
+        owner: |tickets|::Owner,
+        receiver: |tickets|::Arguments,
+        index: u64,
+        limit: u64,
+        base_op: u64,
+        ticket_base: u64
+    )
+        requires index <= limit
+        crashes? Trap
+        terminates by limit - index
+    {
+        transition index < limit {
+            true -> {
+                let op: u64 = base_op +| (index *| 2);
+                let ticket: u64 = ticket_base +| index;
+                check(|tickets|::dispatch(host, owner, site(op +| 1, 1), receiver) in |tickets|::Result::Ticket);
+                let args: |tickets|::Arguments = |tickets|::Arguments::Target { ticket: ticket, code: 0 };
+                check(|tickets|::dispatch(host, owner, site(op +| 2, 2), args) in |tickets|::Result::Unit);
+                run_provider_batch(host, owner, receiver, index + 1, limit, base_op, ticket_base)
             },
             false -> {}
         }
