@@ -838,8 +838,27 @@ impl FoldedExtLoadGroup {
     }
 }
 
+/// The packed opcode table selects the register or memory form before
+/// either slot planning or block rewriting consults target keys.
+#[derive(Clone, Copy)]
+enum PackedForm {
+    Register,
+    MovemaskU8x16,
+    MovemaskU32x4,
+    MovemaskU64x2,
+    Concat,
+    WidenAdd,
+    ShuffleGeneral,
+    Deinterleave3U8x16,
+    Deinterleave4U8x16,
+    Interleave3U8x16,
+    Interleave4U8x16,
+    Interleave4U8x8,
+}
+
 #[derive(Clone, Copy)]
 struct PackedOpSpec {
+    form: PackedForm,
     in_widths: [u32; 3],
     in_count: usize,
     out_bytes: u32,
@@ -929,6 +948,7 @@ fn packed_op_spec(kind: &SelectedInstructionKind) -> Option<PackedOpSpec> {
         | SelectedInstructionKind::PackedSubI32x4
         | SelectedInstructionKind::PackedPackI32x4PairToI16x8Saturating
         | SelectedInstructionKind::PackedNarrowPairI16x8ToU8x16Saturating => Some(PackedOpSpec {
+            form: PackedForm::Register,
             in_widths: [16, 16, 0],
             in_count: 2,
             out_bytes: 16,
@@ -937,6 +957,7 @@ fn packed_op_spec(kind: &SelectedInstructionKind) -> Option<PackedOpSpec> {
         | SelectedInstructionKind::PackedFmaF64x2
         | SelectedInstructionKind::PackedBitSelectF32x4
         | SelectedInstructionKind::PackedTableLookup2U8x16 => Some(PackedOpSpec {
+            form: PackedForm::Register,
             in_widths: [16, 16, 16],
             in_count: 3,
             out_bytes: 16,
@@ -963,6 +984,7 @@ fn packed_op_spec(kind: &SelectedInstructionKind) -> Option<PackedOpSpec> {
         | SelectedInstructionKind::PackedSqrtF64x2
         | SelectedInstructionKind::PackedConvertI32x4ToF32x4
         | SelectedInstructionKind::PackedConvertF32x4ToI32x4Saturating => Some(PackedOpSpec {
+            form: PackedForm::Register,
             in_widths: [16, 0, 0],
             in_count: 1,
             out_bytes: 16,
@@ -970,56 +992,100 @@ fn packed_op_spec(kind: &SelectedInstructionKind) -> Option<PackedOpSpec> {
         SelectedInstructionKind::PackedWidenU8x8ToI16x8
         | SelectedInstructionKind::PackedLoadI16x4ZeroExtend
         | SelectedInstructionKind::PackedWidenI16x4ToI32x4 => Some(PackedOpSpec {
+            form: PackedForm::Register,
             in_widths: [8, 0, 0],
             in_count: 1,
             out_bytes: 16,
         }),
         SelectedInstructionKind::PackedWidenU8x4ToI16x8
         | SelectedInstructionKind::PackedWidenDupU8x4ToI16x8 => Some(PackedOpSpec {
+            form: PackedForm::Register,
             in_widths: [4, 0, 0],
             in_count: 1,
             out_bytes: 16,
         }),
         SelectedInstructionKind::PackedNarrowI16x8ToU8x8Saturating
         | SelectedInstructionKind::PackedNarrowI32x4ToI16x4Saturating => Some(PackedOpSpec {
+            form: PackedForm::Register,
             in_widths: [16, 0, 0],
             in_count: 1,
             out_bytes: 8,
         }),
-        SelectedInstructionKind::PackedNarrowI16x8ToU8x4Saturating
-        | SelectedInstructionKind::PackedMovemaskU8x16
-        | SelectedInstructionKind::PackedMovemaskU32x4
-        | SelectedInstructionKind::PackedMovemaskU64x2 => Some(PackedOpSpec {
+        SelectedInstructionKind::PackedNarrowI16x8ToU8x4Saturating => Some(PackedOpSpec {
+            form: PackedForm::Register,
             in_widths: [16, 0, 0],
             in_count: 1,
             out_bytes: 4,
         }),
-        SelectedInstructionKind::PackedConcatU8x8
-        | SelectedInstructionKind::PackedWidenAddU8x8ToI16x8 => Some(PackedOpSpec {
+        SelectedInstructionKind::PackedMovemaskU8x16 => Some(PackedOpSpec {
+            form: PackedForm::MovemaskU8x16,
+            in_widths: [16, 0, 0],
+            in_count: 1,
+            out_bytes: 4,
+        }),
+        SelectedInstructionKind::PackedMovemaskU32x4 => Some(PackedOpSpec {
+            form: PackedForm::MovemaskU32x4,
+            in_widths: [16, 0, 0],
+            in_count: 1,
+            out_bytes: 4,
+        }),
+        SelectedInstructionKind::PackedMovemaskU64x2 => Some(PackedOpSpec {
+            form: PackedForm::MovemaskU64x2,
+            in_widths: [16, 0, 0],
+            in_count: 1,
+            out_bytes: 4,
+        }),
+        SelectedInstructionKind::PackedConcatU8x8 => Some(PackedOpSpec {
+            form: PackedForm::Concat,
+            in_widths: [8, 8, 0],
+            in_count: 2,
+            out_bytes: 16,
+        }),
+        SelectedInstructionKind::PackedWidenAddU8x8ToI16x8 => Some(PackedOpSpec {
+            form: PackedForm::WidenAdd,
             in_widths: [8, 8, 0],
             in_count: 2,
             out_bytes: 16,
         }),
         SelectedInstructionKind::PackedWidenAddLowU8x16ToI16x8
-        | SelectedInstructionKind::PackedWidenAddHighU8x16ToI16x8
-        | SelectedInstructionKind::PackedShuffleGeneralI16x8 { .. } => Some(PackedOpSpec {
+        | SelectedInstructionKind::PackedWidenAddHighU8x16ToI16x8 => Some(PackedOpSpec {
+            form: PackedForm::WidenAdd,
             in_widths: [16, 16, 0],
             in_count: 2,
             out_bytes: 16,
         }),
-        SelectedInstructionKind::PackedDeinterleave3U8x16
-        | SelectedInstructionKind::PackedInterleave3U8x16 => Some(PackedOpSpec {
+        SelectedInstructionKind::PackedShuffleGeneralI16x8 { .. } => Some(PackedOpSpec {
+            form: PackedForm::ShuffleGeneral,
+            in_widths: [16, 16, 0],
+            in_count: 2,
+            out_bytes: 16,
+        }),
+        SelectedInstructionKind::PackedDeinterleave3U8x16 => Some(PackedOpSpec {
+            form: PackedForm::Deinterleave3U8x16,
             in_widths: [48, 0, 0],
             in_count: 1,
             out_bytes: 48,
         }),
-        SelectedInstructionKind::PackedDeinterleave4U8x16
-        | SelectedInstructionKind::PackedInterleave4U8x16 => Some(PackedOpSpec {
+        SelectedInstructionKind::PackedDeinterleave4U8x16 => Some(PackedOpSpec {
+            form: PackedForm::Deinterleave4U8x16,
+            in_widths: [64, 0, 0],
+            in_count: 1,
+            out_bytes: 64,
+        }),
+        SelectedInstructionKind::PackedInterleave3U8x16 => Some(PackedOpSpec {
+            form: PackedForm::Interleave3U8x16,
+            in_widths: [48, 0, 0],
+            in_count: 1,
+            out_bytes: 48,
+        }),
+        SelectedInstructionKind::PackedInterleave4U8x16 => Some(PackedOpSpec {
+            form: PackedForm::Interleave4U8x16,
             in_widths: [64, 0, 0],
             in_count: 1,
             out_bytes: 64,
         }),
         SelectedInstructionKind::PackedInterleave4U8x8 => Some(PackedOpSpec {
+            form: PackedForm::Interleave4U8x8,
             in_widths: [32, 0, 0],
             in_count: 1,
             out_bytes: 32,
@@ -1062,8 +1128,6 @@ struct VecBlockParam {
     param_source_value: ValueId,
     parameter_index: usize,
 }
-
-use packed_inst_promotion::can_promote_packed_keys;
 
 fn collect_slot_raw_read_blocks(
     function: &SelectedFunction,
@@ -1563,7 +1627,7 @@ fn compute_chunk_liveness(
             let Some(spec) = packed_op_spec(&inst.kind) else {
                 continue;
             };
-            if !can_promote_packed_keys(packed_keys, &inst.kind) {
+            if spec.form.resolve(packed_keys).is_none() {
                 continue;
             }
             for op_pos in 0..=spec.in_count {

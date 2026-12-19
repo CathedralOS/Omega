@@ -1513,14 +1513,10 @@ impl SourceMap {
         if reference.span.start == reference.span.end {
             return true;
         }
-        let Some(reference) = self.file_at(reference) else {
-            return true;
-        };
-        let Some(declaration) = self.file_at(declaration) else {
-            return true;
-        };
-        reference.dependency_scope == declaration.dependency_scope
-            && self.reference_can_see_stratum_at(reference, declaration)
+        self.visible_source_pair(reference, declaration)
+            .is_some_and(|(reference, declaration)| {
+                reference.dependency_scope == declaration.dependency_scope
+            })
     }
 
     pub fn reference_can_see_stratum(
@@ -1531,12 +1527,18 @@ impl SourceMap {
         if reference.span.start == reference.span.end {
             return true;
         }
-        match (self.file_at(reference), self.file_at(declaration)) {
-            (Some(reference), Some(declaration)) => {
-                self.reference_can_see_stratum_at(reference, declaration)
-            }
-            _ => true,
-        }
+        self.visible_source_pair(reference, declaration).is_some()
+    }
+
+    fn visible_source_pair(
+        &self,
+        reference: SourceSpan,
+        declaration: SourceSpan,
+    ) -> Option<(&SourceFile, &SourceFile)> {
+        let reference = self.file_at(reference)?;
+        let declaration = self.file_at(declaration)?;
+        self.reference_can_see_stratum_at(reference, declaration)
+            .then_some((reference, declaration))
     }
 
     fn reference_can_see_stratum_at(
@@ -2415,6 +2417,21 @@ mod tests {
         let source_span = SourceSpan::new(SourceId(99), Span::new(0, 4));
 
         assert_eq!(sources.text_at(source_span), "");
+    }
+
+    #[test]
+    fn authored_visibility_requires_both_source_files() {
+        let mut sources = SourceMap::default();
+        let known = sources
+            .add(PathBuf::from("main.omg"), String::from("name"))
+            .source_span(Span::new(0, 4));
+        let missing = SourceSpan::new(SourceId(99), Span::new(0, 4));
+        assert!(sources.reference_can_see_declaration(known, known));
+        assert!(sources.reference_can_see_stratum(known, known));
+        for (reference, declaration) in [(missing, known), (known, missing), (missing, missing)] {
+            assert!(!sources.reference_can_see_declaration(reference, declaration));
+            assert!(!sources.reference_can_see_stratum(reference, declaration));
+        }
     }
 
     #[test]

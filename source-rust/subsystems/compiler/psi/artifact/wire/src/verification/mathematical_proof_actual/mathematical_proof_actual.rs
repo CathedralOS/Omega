@@ -532,7 +532,7 @@ pub fn verify_module_mathematical_actuals(
                 {
                     return Err(Error::KernelCarrierMismatch);
                 }
-                _ => {}
+                (_, None) => {}
             }
         }
     }

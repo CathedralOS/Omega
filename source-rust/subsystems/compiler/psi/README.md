@@ -18,6 +18,8 @@
 
 [Source publication](../source-to-psi/pipeline/03_check/07_checked-program-to-psi/src/source/publication.rs) produces a program after source checking. [Psi artifacts](artifact/) define its canonical encoding, publication metadata and receiving trust decision. The [shared semantics](semantics/) give operations their meaning. The [execution inputs](execution-inputs/) bind the program's declarations to a particular target and supplied resources.
 
+[Structural shapes](types/structural/mod.rs) enumerate common fields and case payloads in declaration order, including sums with target-selected storage. [Terminators](machines/terminator.rs) expose each successor's runtime arguments in edge order. A case edge transfers structural arguments only.
+
 ## Changes to Psi
 
 An activation demand names either a scheduler selection or the worker and

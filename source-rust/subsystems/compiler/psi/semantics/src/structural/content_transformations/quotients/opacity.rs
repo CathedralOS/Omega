@@ -88,7 +88,13 @@ fn quotient_path_tip(
                         !source.is_some_and(|source| contains_quotient_storage(types, source))
                             && !contains_quotient_storage(types, *structural_type)
                     }
-                    _ => true,
+                    P::AllElements
+                    | P::Case(_)
+                    | P::Field(_)
+                    | P::FixedIndex(_)
+                    | P::FixedRange { .. }
+                    | P::RuntimeIndex { .. }
+                    | P::Referent => true,
                 }
         },
     )

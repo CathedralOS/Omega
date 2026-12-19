@@ -319,7 +319,17 @@ impl FlowAdapter<'_> {
                                     DescriptorStoredOrigin::Parameter { position, .. } => {
                                         !is_caller_local_stack_borrow(*position)
                                     }
-                                    _ => true,
+                                    DescriptorStoredOrigin::Invocation { .. }
+                                    | DescriptorStoredOrigin::Provider(_)
+                                    | DescriptorStoredOrigin::AccessFormation { .. }
+                                    | DescriptorStoredOrigin::NativeAddress { .. }
+                                    | DescriptorStoredOrigin::Empty
+                                    | DescriptorStoredOrigin::IncomingSlot { .. }
+                                    | DescriptorStoredOrigin::IncomingContents { .. }
+                                    | DescriptorStoredOrigin::ProducedContents(_)
+                                    | DescriptorStoredOrigin::OwnerBacking(_)
+                                    | DescriptorStoredOrigin::Literal { .. }
+                                    | DescriptorStoredOrigin::Carried { .. } => true,
                                 })
                                 .cloned()
                                 .collect()

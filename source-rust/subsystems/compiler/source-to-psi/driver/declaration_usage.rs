@@ -107,6 +107,24 @@ impl DeclarationUsageAdvisories {
                     && file.package_identity == subject
             })
         };
+        // Items outside the unused-declaration advisory are always roots.
+        let advisory_declaration = |handle| {
+            let (kind, name, public) = match syntax.root_item(handle) {
+                Item::Machine(machine) => ("machine", &machine.name, machine.is_public),
+                Item::Const(constant) => ("const", &constant.name, constant.is_public),
+                Item::Data(data) => ("data", &data.name, data.is_public),
+                Item::Domain(domain) => ("domain", &domain.name, domain.is_public),
+                Item::Conformance(_)
+                | Item::Trait(_)
+                | Item::Capability(_)
+                | Item::TypeAlias(_)
+                | Item::Proposition(_)
+                | Item::Measure(_)
+                | Item::Package(_)
+                | Item::Use(_) => return None,
+            };
+            Some((kind, name.as_str(syntax), name.source_span(), public))
+        };
         let item_count = syntax.roots.items.len();
         let mut item_spans: Vec<(source_text::SourceId, usize, usize)> =
             Vec::with_capacity(item_count);
@@ -125,44 +143,30 @@ impl DeclarationUsageAdvisories {
             if item_sym != 0 {
                 sym_to_items.push((item_sym, item_idx));
             }
-            let is_root = match syntax.root_item(handle) {
-                Item::Machine(machine) => {
-                    let span = machine.name.source_span();
-                    let name = machine.name.as_str(syntax);
-                    let in_scope = in_selected_user_scope(span.source_id);
-                    let is_entry = match roots {
-                        AdvisoryRoots::Build(entry) => {
-                            span.source_id == entry
-                                && machine.attached_data.is_none()
-                                && (name == "build"
-                                    || crate::BuildStageSource::named_profile(name, span.span)
-                                        .is_some())
-                        }
+            let is_root = advisory_declaration(handle).is_none_or(|(_, name, span, is_public)| {
+                let is_entry = match (syntax.root_item(handle), roots) {
+                    (Item::Machine(machine), AdvisoryRoots::Build(entry)) => {
+                        span.source_id == entry
+                            && machine.attached_data.is_none()
+                            && (name == "build"
+                                || crate::BuildStageSource::named_profile(name, span.span)
+                                    .is_some())
+                    }
+                    (
+                        Item::Machine(_),
                         AdvisoryRoots::Product {
                             entry, bindings, ..
-                        } => {
-                            in_scope
-                                && (name == entry.unwrap_or("main")
-                                    || bindings.iter().any(|binding| {
-                                        binding.implementation_symbol.raw() == item_sym
-                                    }))
-                        }
-                    };
-                    machine.is_public || is_entry || !machine.satisfies.is_empty() || !in_scope
-                }
-                Item::Const(constant) => {
-                    constant.is_public
-                        || !in_selected_user_scope(constant.name.source_span().source_id)
-                }
-                Item::Data(data) => {
-                    data.is_public || !in_selected_user_scope(data.name.source_span().source_id)
-                }
-                Item::Domain(domain) => {
-                    domain.is_public || !in_selected_user_scope(domain.name.source_span().source_id)
-                }
-                // Conformances, traits, capabilities, type aliases, propositions, measures, etc.
-                _ => true,
-            };
+                        },
+                    ) => {
+                        name == entry.unwrap_or("main")
+                            || bindings
+                                .iter()
+                                .any(|binding| binding.implementation_symbol.raw() == item_sym)
+                    }
+                    _ => false,
+                };
+                is_public || is_entry || matches!(syntax.root_item(handle), Item::Machine(machine) if !machine.satisfies.is_empty()) || !in_selected_user_scope(span.source_id)
+            });
             if is_root {
                 reachable[item_idx] = true;
                 queue.push(item_idx);
@@ -254,32 +258,8 @@ impl DeclarationUsageAdvisories {
 
         let mut observed = Vec::new();
         for (item_idx, &handle) in syntax.roots.items.iter().enumerate() {
-            let (kind_label, name, span, is_public) = match syntax.root_item(handle) {
-                Item::Machine(machine) => (
-                    "machine",
-                    machine.name.as_str(syntax),
-                    machine.name.source_span(),
-                    machine.is_public,
-                ),
-                Item::Const(constant) => (
-                    "const",
-                    constant.name.as_str(syntax),
-                    constant.name.source_span(),
-                    constant.is_public,
-                ),
-                Item::Data(data) => (
-                    "data",
-                    data.name.as_str(syntax),
-                    data.name.source_span(),
-                    data.is_public,
-                ),
-                Item::Domain(domain) => (
-                    "domain",
-                    domain.name.as_str(syntax),
-                    domain.name.source_span(),
-                    domain.is_public,
-                ),
-                _ => continue,
+            let Some((kind_label, name, span, is_public)) = advisory_declaration(handle) else {
+                continue;
             };
             if is_public {
                 continue;

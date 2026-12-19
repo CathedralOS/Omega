@@ -12,6 +12,8 @@ Tests check rewrite repeatability and postconditions. Explicit validation
 with [FactTransportAccounting](../../../verification/stage_validators.rs)
 retains intermediate plans to check how proofs cross the stage.
 
+The [packed operation table](src/selected_rewrites/vector_promotion/vector_promotion.rs) supplies operand widths and the promotion form. Slot planning and block rewriting resolve the same target keys. Block rewriting also checks addresses before passing the selected form to [instruction lowering](src/selected_rewrites/vector_promotion/vectors/packed_inst_promotion.rs).
+
 A signed conversion helper can become a sign extension after inlining
 and packed promotion. When selection allowed automatic vectorization,
 promotion checks those newly exposed maps with the same

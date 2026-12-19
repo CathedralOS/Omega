@@ -158,6 +158,21 @@ pub enum StructuralTypeShape {
 }
 
 impl StructuralTypeShape {
+    /// Access records describe other storage even when their fields are plain scalars.
+    pub fn is_access_record(&self) -> bool {
+        use crate::StructuralRecordStorage;
+        let Self::Record { storage, .. } = self else {
+            return false;
+        };
+        match storage {
+            StructuralRecordStorage::AccessView(_) | StructuralRecordStorage::Accessor(_) => true,
+            StructuralRecordStorage::Packed
+            | StructuralRecordStorage::FiniteFamily
+            | StructuralRecordStorage::Authored(_)
+            | StructuralRecordStorage::TargetLayout(_) => false,
+        }
+    }
+
     pub fn fixed_range_element(&self, start: u64, end: u64) -> Option<StructuralTypeId> {
         if let Self::FixedArray {
             element,

@@ -3,7 +3,6 @@
 
 use super::*;
 use crate::descriptors::descriptor_lifetimes::{DescriptorFlowEdge, DescriptorPathSegment};
-use terminal_psi::StructuralFieldType;
 
 #[derive(Clone, Default)]
 pub(crate) struct Copies {
@@ -966,28 +965,18 @@ fn contains_case_in_table<'a>(
         active.pop();
         return false;
     };
-    let mut child = |field: &terminal_psi::StructuralFieldDeclaration| match field.field_type {
-        StructuralFieldType::Structural(child) => {
-            contains_case_in_table(types.clone(), child, complete, active)
-        }
-        _ => false,
-    };
+    // Visit every field even after finding a case. Storage also needs the
+    // complete set of nested types that participate in copy tracking.
     let result = match &declaration.shape {
-        StructuralTypeShape::Record { fields, .. } => fields
-            .iter()
-            .fold(false, |found, field| child(field) | found),
-        StructuralTypeShape::Mixed { fields, cases } => fields
-            .iter()
-            .chain(cases.iter().flat_map(|case| &case.fields))
-            .fold(!cases.is_empty(), |found, field| child(field) | found),
-        StructuralTypeShape::Sum { cases } => cases
-            .iter()
-            .flat_map(|case| &case.fields)
-            .fold(!cases.is_empty(), |found, field| child(field) | found),
         StructuralTypeShape::FixedArray { element, .. } => {
             contains_case_in_table(types, *element, complete, active)
         }
-        _ => false,
+        shape => shape
+            .fields()
+            .filter_map(|field| field.field_type.as_structural())
+            .fold(!shape.cases().is_empty(), |found, child| {
+                contains_case_in_table(types.clone(), child, complete, active) | found
+            }),
     };
     active.pop();
     complete.insert_if_absent(structural_type, result);
@@ -997,48 +986,13 @@ fn contains_case_in_table<'a>(
 pub(crate) fn contains_case<'a>(
     types: impl crate::StructuralDeclarations<'a>,
     structural_type: StructuralTypeId,
-    complete: &mut Vec<(StructuralTypeId, bool)>,
-    active: &mut Vec<StructuralTypeId>,
 ) -> bool {
-    if let Ok(index) = complete.binary_search_by_key(&structural_type, |(id, _)| *id) {
-        return complete[index].1;
-    }
-    if active.contains(&structural_type) {
-        return false;
-    }
-    active.push(structural_type);
-    let Some(declaration) = types.find_declaration(structural_type) else {
-        active.pop();
-        return false;
-    };
-    let mut child = |field: &terminal_psi::StructuralFieldDeclaration| match field.field_type {
-        StructuralFieldType::Structural(child) => {
-            contains_case(types.clone(), child, complete, active)
-        }
-        _ => false,
-    };
-    let result = match &declaration.shape {
-        StructuralTypeShape::Record { fields, .. } => fields
-            .iter()
-            .fold(false, |found, field| child(field) | found),
-        StructuralTypeShape::Mixed { fields, cases } => fields
-            .iter()
-            .chain(cases.iter().flat_map(|case| &case.fields))
-            .fold(!cases.is_empty(), |found, field| child(field) | found),
-        StructuralTypeShape::Sum { cases } => cases
-            .iter()
-            .flat_map(|case| &case.fields)
-            .fold(!cases.is_empty(), |found, field| child(field) | found),
-        StructuralTypeShape::FixedArray { element, .. } => {
-            contains_case(types, *element, complete, active)
-        }
-        _ => false,
-    };
-    active.pop();
-    if let Err(index) = complete.binary_search_by_key(&structural_type, |(id, _)| *id) {
-        complete.insert(index, (structural_type, result));
-    }
-    result
+    contains_case_in_table(
+        types,
+        structural_type,
+        &mut TypeFlagTable::default(),
+        &mut Vec::new(),
+    )
 }
 
 fn ordinary_type(
@@ -1055,31 +1009,17 @@ fn ordinary_type(
         return false;
     };
     active.push(structural_type);
-    let mut child = |field: &terminal_psi::StructuralFieldDeclaration| match field.field_type {
-        StructuralFieldType::Structural(child) => ordinary_type(dataflow, child, active),
-        _ => true,
-    };
     let ordinary = match &declaration.shape {
-        StructuralTypeShape::Record {
-            storage, fields, ..
-        } => {
-            !matches!(
-                storage,
-                terminal_psi::StructuralRecordStorage::AccessView(_)
-                    | terminal_psi::StructuralRecordStorage::Accessor(_)
-            ) && fields.iter().all(&mut child)
-        }
-        StructuralTypeShape::Mixed { fields, cases } => fields
-            .iter()
-            .chain(cases.iter().flat_map(|case| &case.fields))
-            .all(&mut child),
-        StructuralTypeShape::Sum { cases } => {
-            cases.iter().flat_map(|case| &case.fields).all(&mut child)
-        }
         StructuralTypeShape::FixedArray { element, .. } => {
             ordinary_type(dataflow, *element, active)
         }
-        _ => true,
+        shape => {
+            !shape.is_access_record()
+                && shape
+                    .fields()
+                    .filter_map(|field| field.field_type.as_structural())
+                    .all(|child| ordinary_type(dataflow, child, active))
+        }
     };
     active.pop();
     ordinary

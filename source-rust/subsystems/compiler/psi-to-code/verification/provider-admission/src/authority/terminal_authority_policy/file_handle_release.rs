@@ -693,7 +693,14 @@ fn collect_target_mechanisms(
                     ));
                 }
             }
-            _ => {}
+            (
+                _,
+                TerminalMechanismIdentity::CompilerIntrinsic(_)
+                | TerminalMechanismIdentity::CheckedPhysical(_)
+                | TerminalMechanismIdentity::Table { .. }
+                | TerminalMechanismIdentity::NormalizedForeign(_)
+                | TerminalMechanismIdentity::Syscall(_),
+            ) => {}
         }
     }
 

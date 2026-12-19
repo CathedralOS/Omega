@@ -31,7 +31,6 @@
 
 use crate::descriptors::descriptor_lifetimes::{DescriptorPathSegment, descriptor_path};
 use crate::descriptors::descriptor_results::*;
-use crate::exactly_one::exactly_one;
 
 mod input_contents;
 pub(crate) use input_contents::{retained_input_debts_indexed, retained_parameter_debts};
@@ -491,44 +490,35 @@ impl DescriptorStoredEffect {
     }
 }
 
-fn may_contain_descriptor(
+fn may_contain_descriptor<'a>(
     kind: DescriptorSlotKind,
     scope: DescriptorStorageScope,
-    types: &[StructuralTypeDeclaration],
+    types: impl crate::StructuralDeclarations<'a>,
     ty: StructuralTypeId,
     active: &mut Vec<StructuralTypeId>,
 ) -> bool {
-    if active.contains(&ty) {
+    let Some(declaration) = types.unique(ty) else {
+        return true;
+    };
+    if kind.is_slot_declaration(declaration) || active.contains(&ty) {
         return true;
     }
-    let Some(declaration) = find_structural_type(types, ty) else {
-        return true;
-    };
     active.push(ty);
-    let mut fields_contain = |fields: &[terminal_psi::StructuralFieldDeclaration]| {
-        fields.iter().any(|field| match field.field_type {
-            terminal_psi::StructuralFieldType::Structural(ty) => {
-                may_contain_descriptor(kind, scope, types, ty, active)
-            }
-            _ => kind.is_view_field_slot(&field.field_type),
-        })
-    };
     let contains = match &declaration.shape {
-        StructuralTypeShape::Record { fields, .. } => fields_contain(fields),
-        StructuralTypeShape::Mixed { fields, cases } => {
-            fields_contain(fields) || cases.iter().any(|case| fields_contain(&case.fields))
-        }
-        StructuralTypeShape::Sum { cases } => cases.iter().any(|case| fields_contain(&case.fields)),
         StructuralTypeShape::Reference { referent, .. } => {
-            kind.is_slot(types, ty)
-                || (scope != DescriptorStorageScope::Owned
-                    && may_contain_descriptor(kind, scope, types, *referent, active))
+            scope != DescriptorStorageScope::Owned
+                && may_contain_descriptor(kind, scope, types, *referent, active)
         }
         StructuralTypeShape::FixedArray { element, .. } => {
             may_contain_descriptor(kind, scope, types, *element, active)
         }
         StructuralTypeShape::TypeParameter | StructuralTypeShape::BorrowingOpaque { .. } => true,
-        _ => kind.is_slot(types, ty),
+        shape => shape
+            .fields()
+            .any(|field| match field.field_type.as_structural() {
+                Some(child) => may_contain_descriptor(kind, scope, types.clone(), child, active),
+                None => kind.is_view_field_slot(&field.field_type),
+            }),
     };
     active.pop();
     contains
@@ -552,12 +542,7 @@ impl DescriptorSlotKind {
             .is_some_and(|inventory| {
                 !inventory.slots.is_empty() || !inventory.unknown_contents.is_empty()
             })
-            || case_flow::contains_case(
-                types.iter(),
-                structural_type,
-                &mut Vec::new(),
-                &mut Vec::new(),
-            )
+            || case_flow::contains_case(types.iter(), structural_type)
     }
 
     pub fn tracks_views(self) -> bool {
@@ -571,15 +556,10 @@ impl DescriptorSlotKind {
     pub(crate) fn is_slot_declaration(self, declaration: &StructuralTypeDeclaration) -> bool {
         match self {
             Self::Views => declaration.shape.is_view_descriptor(),
-            Self::AccessOrigins => matches!(
-                declaration.shape,
-                StructuralTypeShape::Reference { .. }
-                    | StructuralTypeShape::Record {
-                        storage: terminal_psi::StructuralRecordStorage::AccessView(_)
-                            | terminal_psi::StructuralRecordStorage::Accessor(_),
-                        ..
-                    }
-            ),
+            Self::AccessOrigins => {
+                matches!(declaration.shape, StructuralTypeShape::Reference { .. })
+                    || declaration.shape.is_access_record()
+            }
             Self::References => {
                 matches!(declaration.shape, StructuralTypeShape::Reference { .. })
             }
@@ -682,7 +662,13 @@ impl DescriptorSlotKind {
                     matches!(prefix.shape, StructuralTypeShape::ElementView { .. })
                 })
         });
-        indirect_contents_contain_slot(self, types, selected.id, behind_view, &mut Vec::new())
+        indirect_contents_contain_slot(
+            self,
+            types.iter(),
+            selected.id,
+            behind_view,
+            &mut Vec::new(),
+        )
     }
 
     pub fn overwritten_slots(
@@ -753,31 +739,21 @@ impl DescriptorSlotKind {
     }
 }
 
-fn indirect_contents_contain_slot(
+fn indirect_contents_contain_slot<'a>(
     kind: DescriptorSlotKind,
-    types: &[StructuralTypeDeclaration],
+    types: impl crate::StructuralDeclarations<'a>,
     structural_type: StructuralTypeId,
     behind_view: bool,
     active: &mut Vec<StructuralTypeId>,
 ) -> bool {
-    if behind_view && kind.is_slot(types, structural_type) {
-        return true;
-    }
-    if active.contains(&structural_type) {
-        return true;
-    }
-    let Some(declaration) = find_structural_type(types, structural_type) else {
+    // An unresolved path may contain a slot. Only a complete walk can rule it out.
+    let Some(declaration) = types.unique(structural_type) else {
         return true;
     };
+    if (behind_view && kind.is_slot_declaration(declaration)) || active.contains(&structural_type) {
+        return true;
+    }
     active.push(structural_type);
-    let mut fields_contain = |fields: &[terminal_psi::StructuralFieldDeclaration]| {
-        fields.iter().any(|field| match field.field_type {
-            terminal_psi::StructuralFieldType::Structural(child) => {
-                indirect_contents_contain_slot(kind, types, child, behind_view, active)
-            }
-            _ => behind_view && kind.is_view_field_slot(&field.field_type),
-        })
-    };
     let contains = match &declaration.shape {
         StructuralTypeShape::ElementView { element, .. } => {
             indirect_contents_contain_slot(kind, types, *element, true, active)
@@ -786,13 +762,15 @@ fn indirect_contents_contain_slot(
         | StructuralTypeShape::Reference {
             referent: element, ..
         } => indirect_contents_contain_slot(kind, types, *element, behind_view, active),
-        StructuralTypeShape::Record { fields, .. } => fields_contain(fields),
-        StructuralTypeShape::Mixed { fields, cases } => {
-            fields_contain(fields) || cases.iter().any(|case| fields_contain(&case.fields))
-        }
-        StructuralTypeShape::Sum { cases } => cases.iter().any(|case| fields_contain(&case.fields)),
         StructuralTypeShape::TypeParameter | StructuralTypeShape::BorrowingOpaque { .. } => true,
-        _ => false,
+        shape => shape
+            .fields()
+            .any(|field| match field.field_type.as_structural() {
+                Some(child) => {
+                    indirect_contents_contain_slot(kind, types.clone(), child, behind_view, active)
+                }
+                None => behind_view && kind.is_view_field_slot(&field.field_type),
+            }),
     };
     active.pop();
     contains
@@ -935,247 +913,34 @@ fn slot_inventory(
     root: PlaceId,
     structural_type: StructuralTypeId,
 ) -> Option<DescriptorSlotInventory> {
-    fn walk(
-        kind: DescriptorSlotKind,
-        scope: DescriptorStorageScope,
-        types: &[StructuralTypeDeclaration],
-        ty: StructuralTypeId,
-        location: DescriptorLocation,
-        active: &mut Vec<StructuralTypeId>,
-        result: &mut DescriptorSlotInventory,
-    ) -> Option<()> {
-        if active.contains(&ty) || result.slots.len() + result.unknown_contents.len() > 4096 {
-            return None;
-        }
-        let declaration = exactly_one(types.iter(), |declaration| declaration.id == ty)?;
-        active.push(ty);
-        if kind.is_slot_declaration(declaration) {
-            result.slots.push(location.clone());
-            if !kind.tracks_references()
-                || (scope == DescriptorStorageScope::Owned && !declaration.has_erased_lifetimes)
-            {
-                active.pop();
-                return Some(());
-            }
-        }
-        match &declaration.shape {
-            StructuralTypeShape::TypeParameter | StructuralTypeShape::BorrowingOpaque { .. } => {
-                let mut contents = location.clone();
-                contents.path.push(DescriptorPathSegment::UnknownContents);
-                result.unknown_contents.push(UnknownDescriptorContents {
-                    location: contents,
-                    kind: if scope == DescriptorStorageScope::Referent {
-                        UnknownContentsKind::Referent
-                    } else {
-                        UnknownContentsKind::Value
-                    },
-                });
-            }
-            StructuralTypeShape::Reference { referent, .. }
-                if scope != DescriptorStorageScope::Owned =>
-            {
-                let mut child = location.clone();
-                child.path.push(DescriptorPathSegment::Referent);
-                if active.contains(referent) || find_structural_type(types, *referent).is_none() {
-                    result.unknown_contents.push(UnknownDescriptorContents {
-                        location: child,
-                        kind: UnknownContentsKind::Referent,
-                    });
-                } else {
-                    walk(
-                        kind,
-                        DescriptorStorageScope::Referent,
-                        types,
-                        *referent,
-                        child,
-                        active,
-                        result,
-                    )?;
-                }
-            }
-            terminal_psi::record_or_mixed_shape_pattern!(fields) => {
-                for field in fields.iter().filter(|field| !field.relevance.is_erased()) {
-                    let mut child = location.clone();
-                    child.path.push(DescriptorPathSegment::Field(field.id));
-                    match field.field_type {
-                        terminal_psi::StructuralFieldType::Structural(ty) => {
-                            walk(kind, scope, types, ty, child, active, result)?
-                        }
-                        _ if kind.is_view_field_slot(&field.field_type) => result.slots.push(child),
-                        _ => {}
-                    }
-                }
-            }
-            StructuralTypeShape::FixedArray { element, length } => {
-                if !may_contain_descriptor(kind, scope, types, *element, &mut Vec::new()) {
-                    active.pop();
-                    return Some(());
-                }
-                let Some(length) = length.literal() else {
-                    if scope == DescriptorStorageScope::Referent {
-                        return None;
-                    }
-                    let mut contents = location;
-                    contents.path.push(DescriptorPathSegment::UnknownContents);
-                    result.unknown_contents.push(UnknownDescriptorContents {
-                        location: contents,
-                        kind: UnknownContentsKind::SymbolicArray,
-                    });
-                    active.pop();
-                    return Some(());
-                };
-                if length > 4096 {
-                    return None;
-                }
-                for index in 0..length {
-                    let mut child = location.clone();
-                    child.path.push(DescriptorPathSegment::FixedIndex(index));
-                    walk(kind, scope, types, *element, child, active, result)?;
-                }
-            }
-            _ => {}
-        }
-        if let terminal_psi::sum_or_mixed_shape_pattern!(cases) = &declaration.shape {
-            for case in cases {
-                for field in case
-                    .fields
-                    .iter()
-                    .filter(|field| !field.relevance.is_erased())
-                {
-                    let mut child = location.clone();
-                    child.path.extend([
-                        DescriptorPathSegment::Case(case.id),
-                        DescriptorPathSegment::Field(field.id),
-                    ]);
-                    match field.field_type {
-                        terminal_psi::StructuralFieldType::Structural(ty) => {
-                            walk(kind, scope, types, ty, child, active, result)?
-                        }
-                        _ if kind.is_view_field_slot(&field.field_type) => result.slots.push(child),
-                        _ => {}
-                    }
-                }
-            }
-        }
-        active.pop();
-        Some(())
-    }
-    let mut result = DescriptorSlotInventory {
-        slots: Vec::new(),
-        unknown_contents: Vec::new(),
-    };
-    walk(
-        kind,
-        scope,
-        types,
-        structural_type,
-        DescriptorLocation::whole(root),
-        &mut Vec::new(),
-        &mut result,
-    )?;
-    Some(result)
+    let paths = slot_paths(kind, scope, types.iter(), structural_type)?;
+    Some(DescriptorSlotInventory {
+        slots: paths
+            .slots
+            .into_iter()
+            .map(|path| DescriptorLocation { root, path })
+            .collect(),
+        unknown_contents: paths
+            .unknown_contents
+            .into_iter()
+            .map(|(path, kind)| UnknownDescriptorContents {
+                location: DescriptorLocation { root, path },
+                kind,
+            })
+            .collect(),
+    })
 }
 
-fn may_contain_descriptor_indexed(
+fn slot_paths<'a>(
     kind: DescriptorSlotKind,
     scope: DescriptorStorageScope,
-    types: &crate::descriptor_lifetimes::locations::StructuralTypeIndex<'_>,
-    ty: StructuralTypeId,
-    active: &mut Vec<StructuralTypeId>,
-) -> bool {
-    if active.contains(&ty) {
-        return true;
-    }
-    active.push(ty);
-    let Some(declaration) = types.find(ty) else {
-        active.pop();
-        return true;
-    };
-    let mut fields_contain = |fields: &[terminal_psi::StructuralFieldDeclaration]| {
-        fields.iter().any(|field| match field.field_type {
-            terminal_psi::StructuralFieldType::Structural(ty) => {
-                may_contain_descriptor_indexed(kind, scope, types, ty, active)
-            }
-            _ => kind.is_view_field_slot(&field.field_type),
-        })
-    };
-    let contains = match &declaration.shape {
-        StructuralTypeShape::Record { fields, .. } => fields_contain(fields),
-        StructuralTypeShape::Mixed { fields, cases } => {
-            fields_contain(fields) || cases.iter().any(|case| fields_contain(&case.fields))
-        }
-        StructuralTypeShape::Sum { cases } => cases.iter().any(|case| fields_contain(&case.fields)),
-        StructuralTypeShape::Reference { referent, .. } => {
-            kind.is_slot_indexed(types, ty)
-                || (scope != DescriptorStorageScope::Owned
-                    && may_contain_descriptor_indexed(kind, scope, types, *referent, active))
-        }
-        StructuralTypeShape::FixedArray { element, .. } => {
-            may_contain_descriptor_indexed(kind, scope, types, *element, active)
-        }
-        StructuralTypeShape::TypeParameter | StructuralTypeShape::BorrowingOpaque { .. } => true,
-        _ => kind.is_slot_indexed(types, ty),
-    };
-    active.pop();
-    contains
-}
-
-fn indirect_contents_contain_slot_indexed(
-    kind: DescriptorSlotKind,
-    types: &crate::descriptor_lifetimes::locations::StructuralTypeIndex<'_>,
-    structural_type: StructuralTypeId,
-    behind_view: bool,
-    active: &mut Vec<StructuralTypeId>,
-) -> bool {
-    if behind_view && kind.is_slot_indexed(types, structural_type) {
-        return true;
-    }
-    if active.contains(&structural_type) {
-        return true;
-    }
-    active.push(structural_type);
-    let Some(declaration) = types.find(structural_type) else {
-        active.pop();
-        return true;
-    };
-    let mut fields_contain = |fields: &[terminal_psi::StructuralFieldDeclaration]| {
-        fields.iter().any(|field| match field.field_type {
-            terminal_psi::StructuralFieldType::Structural(child) => {
-                indirect_contents_contain_slot_indexed(kind, types, child, behind_view, active)
-            }
-            _ => behind_view && kind.is_view_field_slot(&field.field_type),
-        })
-    };
-    let contains = match &declaration.shape {
-        StructuralTypeShape::ElementView { element, .. } => {
-            indirect_contents_contain_slot_indexed(kind, types, *element, true, active)
-        }
-        StructuralTypeShape::FixedArray { element, .. }
-        | StructuralTypeShape::Reference {
-            referent: element, ..
-        } => indirect_contents_contain_slot_indexed(kind, types, *element, behind_view, active),
-        StructuralTypeShape::Record { fields, .. } => fields_contain(fields),
-        StructuralTypeShape::Mixed { fields, cases } => {
-            fields_contain(fields) || cases.iter().any(|case| fields_contain(&case.fields))
-        }
-        StructuralTypeShape::Sum { cases } => cases.iter().any(|case| fields_contain(&case.fields)),
-        StructuralTypeShape::TypeParameter | StructuralTypeShape::BorrowingOpaque { .. } => true,
-        _ => false,
-    };
-    active.pop();
-    contains
-}
-
-fn compute_slot_inventory_template(
-    kind: DescriptorSlotKind,
-    scope: DescriptorStorageScope,
-    types: &crate::descriptor_lifetimes::locations::StructuralTypeIndex<'_>,
+    types: impl crate::StructuralDeclarations<'a>,
     structural_type: StructuralTypeId,
 ) -> Option<crate::descriptor_lifetimes::locations::SlotInventoryTemplate> {
-    fn walk(
+    fn walk<'a>(
         kind: DescriptorSlotKind,
         scope: DescriptorStorageScope,
-        types: &crate::descriptor_lifetimes::locations::StructuralTypeIndex<'_>,
+        types: impl crate::StructuralDeclarations<'a>,
         ty: StructuralTypeId,
         path: Vec<DescriptorPathSegment>,
         active: &mut Vec<StructuralTypeId>,
@@ -1213,7 +978,7 @@ fn compute_slot_inventory_template(
             {
                 let mut child = path.clone();
                 child.push(DescriptorPathSegment::Referent);
-                if active.contains(referent) || types.find(*referent).is_none() {
+                if active.contains(referent) || types.find_declaration(*referent).is_none() {
                     result
                         .unknown_contents
                         .push((child, UnknownContentsKind::Referent));
@@ -1229,21 +994,28 @@ fn compute_slot_inventory_template(
                     )?;
                 }
             }
-            terminal_psi::record_or_mixed_shape_pattern!(fields) => {
-                for field in fields.iter().filter(|field| !field.relevance.is_erased()) {
+            StructuralTypeShape::Record { .. }
+            | StructuralTypeShape::Mixed { .. }
+            | StructuralTypeShape::Sum { .. }
+            | StructuralTypeShape::TargetSum { .. } => {
+                for (case, field) in declaration.shape.fields_with_case() {
+                    if field.relevance.is_erased() {
+                        continue;
+                    }
                     let mut child = path.clone();
+                    if let Some(case) = case {
+                        child.push(DescriptorPathSegment::Case(case.id));
+                    }
                     child.push(DescriptorPathSegment::Field(field.id));
-                    match field.field_type {
-                        terminal_psi::StructuralFieldType::Structural(ty) => {
-                            walk(kind, scope, types, ty, child, active, result)?
-                        }
-                        _ if kind.is_view_field_slot(&field.field_type) => result.slots.push(child),
-                        _ => {}
+                    if let Some(member) = field.field_type.as_structural() {
+                        walk(kind, scope, types.clone(), member, child, active, result)?;
+                    } else if kind.is_view_field_slot(&field.field_type) {
+                        result.slots.push(child);
                     }
                 }
             }
             StructuralTypeShape::FixedArray { element, length } => {
-                if !may_contain_descriptor_indexed(kind, scope, types, *element, &mut Vec::new()) {
+                if !may_contain_descriptor(kind, scope, types.clone(), *element, &mut Vec::new()) {
                     active.pop();
                     return Some(());
                 }
@@ -1265,32 +1037,15 @@ fn compute_slot_inventory_template(
                 for index in 0..length {
                     let mut child = path.clone();
                     child.push(DescriptorPathSegment::FixedIndex(index));
-                    walk(kind, scope, types, *element, child, active, result)?;
+                    walk(kind, scope, types.clone(), *element, child, active, result)?;
                 }
             }
-            _ => {}
-        }
-        if let terminal_psi::sum_or_mixed_shape_pattern!(cases) = &declaration.shape {
-            for case in cases {
-                for field in case
-                    .fields
-                    .iter()
-                    .filter(|field| !field.relevance.is_erased())
-                {
-                    let mut child = path.clone();
-                    child.extend([
-                        DescriptorPathSegment::Case(case.id),
-                        DescriptorPathSegment::Field(field.id),
-                    ]);
-                    match field.field_type {
-                        terminal_psi::StructuralFieldType::Structural(ty) => {
-                            walk(kind, scope, types, ty, child, active, result)?
-                        }
-                        _ if kind.is_view_field_slot(&field.field_type) => result.slots.push(child),
-                        _ => {}
-                    }
-                }
-            }
+            StructuralTypeShape::Reference { .. }
+            | StructuralTypeShape::Opaque
+            | StructuralTypeShape::ElementView { .. }
+            | StructuralTypeShape::ByteSequence(_)
+            | StructuralTypeShape::AtomicCell(_)
+            | StructuralTypeShape::PrimitiveScalar(_) => {}
         }
         active.pop();
         Some(())
@@ -1312,6 +1067,16 @@ fn compute_slot_inventory_template(
         &mut Vec::new(),
         &mut result,
     )?;
+    Some(result)
+}
+
+fn compute_slot_inventory_template(
+    kind: DescriptorSlotKind,
+    scope: DescriptorStorageScope,
+    types: &crate::descriptor_lifetimes::locations::StructuralTypeIndex<'_>,
+    structural_type: StructuralTypeId,
+) -> Option<crate::descriptor_lifetimes::locations::SlotInventoryTemplate> {
+    let mut result = slot_paths(kind, scope, types, structural_type)?;
     // Build the pre-sorted, deduplicated non-empty entry list once per type
     // template. Preserve last-write-wins semantics across `unknown_contents`
     // followed by `slots`, matching `DescriptorDataflow::initial`'s sequential order.
@@ -1498,28 +1263,11 @@ impl DescriptorSlotKind {
         types: &crate::descriptor_lifetimes::locations::StructuralTypeIndex<'_>,
         ty: StructuralTypeId,
     ) -> bool {
-        match self {
-            Self::Views => types
-                .unique(ty)
-                .is_some_and(|declaration| declaration.shape.is_view_descriptor()),
-            Self::AccessOrigins => types.find(ty).is_some_and(|declaration| {
-                matches!(
-                    declaration.shape,
-                    StructuralTypeShape::Reference { .. }
-                        | StructuralTypeShape::Record {
-                            storage: terminal_psi::StructuralRecordStorage::AccessView(_)
-                                | terminal_psi::StructuralRecordStorage::Accessor(_),
-                            ..
-                        }
-                )
-            }),
-            Self::References => types.find(ty).is_some_and(|declaration| {
-                matches!(declaration.shape, StructuralTypeShape::Reference { .. })
-            }),
-            Self::BorrowedStorage => types.find(ty).is_some_and(|declaration| {
-                declaration.shape.is_borrowed_descriptor() || declaration.has_erased_lifetimes
-            }),
-        }
+        let declaration = match self {
+            Self::Views => types.unique(ty),
+            Self::AccessOrigins | Self::References | Self::BorrowedStorage => types.find(ty),
+        };
+        declaration.is_some_and(|declaration| self.is_slot_declaration(declaration))
     }
 
     pub(crate) fn parameter_is_incoming_slot_indexed(
@@ -1565,7 +1313,7 @@ impl DescriptorSlotKind {
             .is_some_and(|template| {
                 !template.slots.is_empty() || !template.unknown_contents.is_empty()
             })
-            || case_flow::contains_case(types, structural_type, &mut Vec::new(), &mut Vec::new())
+            || case_flow::contains_case(types, structural_type)
     }
 
     pub fn inventory_indexed(
@@ -1897,13 +1645,7 @@ impl DescriptorSlotKind {
                     matches!(prefix.shape, StructuralTypeShape::ElementView { .. })
                 })
         });
-        indirect_contents_contain_slot_indexed(
-            self,
-            types,
-            selected.id,
-            behind_view,
-            &mut Vec::new(),
-        )
+        indirect_contents_contain_slot(self, types, selected.id, behind_view, &mut Vec::new())
     }
 
     pub(crate) fn writable_slots_indexed(
