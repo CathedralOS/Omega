@@ -1,7 +1,12 @@
-// Unified entrypoints for `omega_arena` across slab allocation, handles,
-// hierarchy/id tables, paged/retained/rooted/slot storage, and hash/interner tables.
+// Package entry point for `omega_arena` (`source/foundation/arena`).
+//
+// Directory map:
+// - `arena_slab.omg` — contiguous slab allocation
+// - `handles/`       — typed handles, handle sets, hierarchy, and dense ID tables
+// - `storage/`       — paged, retained, rooted, and slot arena storage
+// - `tables/`        — index hasher, interners, normalized sets, and ordered roots
 
-use {wire}/wire_entrypoints.omg as we;
+use {wire}/wire.omg as we;
 use arena_slab.omg as slab;
 use handles/handle_set.omg as hs;
 use handles/handles.omg as h;
@@ -18,7 +23,7 @@ use tables/interners.omg as itxt;
 use tables/normalized_set.omg as ns;
 use tables/ordered_roots.omg as ord;
 
-// 0. {wire}/wire_entrypoints.omg
+// 0. {wire}/wire.omg
 public machine arena_wire_accessor_kind_is_valid(
     accessor_kind: u8
 ) -> bool {

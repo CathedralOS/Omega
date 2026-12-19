@@ -1,4 +1,17 @@
+// Package entry point for `omega_bignum` (`source/foundation/bignum`).
+//
+// Directory map:
+// - `bignum.omg`       — `BigInt`, `BigRational`, exact arithmetic, and package facade
+// - `bignum_ops.omg`   — bitwise and shift operations
+// - `bignum_spill.omg` — overflow spill pool storage
+// - `bignum_text.omg`  — decimal text parsing and formatting
+// - `float_bits.omg`   — IEEE-754 f32/f64 bit inspection helpers
+
 use {omega}/language/core/numeric/numeric_policy.omg;
+use bignum_ops.omg as bo;
+use bignum_spill.omg as bs;
+use bignum_text.omg as bt;
+use float_bits.omg as fb;
 /*
 Mechanism (Notes Last Updated: 2026-12-01)
 
@@ -3683,4 +3696,48 @@ public machine ef_to_f64_bits(
             ),
         _ -> br_to_f64_bits(value.val, rounding)
     }
+}
+
+public machine bignum_clz64(
+    x: u64
+) -> u64
+    ensures result <= 64u64
+{
+    clz64(x)
+}
+
+public machine bignum_zero(
+) -> BigInt {
+    bi_zero()
+}
+
+public machine bignum_shr_bits(
+    a: BigInt,
+    bits: u64
+) -> BigInt {
+    |bo|::bi_shr_bits(a, bits)
+}
+
+public machine bignum_spill_pool_reset(
+    pool: @mutable |bs|::BigIntSpillPool
+) {
+    |bs|::spill_pool_reset(pool);
+}
+
+public machine bignum_from_decimal(
+    text: @[u8]
+) -> BigInt {
+    |bt|::bi_from_decimal(text)
+}
+
+public machine bignum_f32_is_nan_bits(
+    bits: u32
+) -> bool {
+    |fb|::f32_is_nan_bits(bits)
+}
+
+public machine bignum_f64_is_nan_bits(
+    bits: u64
+) -> bool {
+    |fb|::f64_is_nan_bits(bits)
 }

@@ -5,7 +5,7 @@
 // validation, canonical renumbering, generation remapping, and multi-frame budgets.
 
 use limits.omg as lim;
-use record_storage_entrypoints.omg as entrypoints;
+use record_storage.omg as entrypoints;
 use writer.omg as wr;
 use reader.omg as rd;
 use values.omg as val;

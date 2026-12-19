@@ -14,7 +14,7 @@ use hashes/blake3.omg as b3;
 use record_views.omg as rv;
 use tagged_vocabulary.omg as tv;
 use error_display.omg as ed;
-use wire_entrypoints.omg as we;
+use wire.omg as we;
 
 public data WireTestBufs {
     buf: [u8; 640];
