@@ -248,7 +248,33 @@ impl Prover<'_> {
                 premise,
                 conclusion,
             } if **conclusion == Proposition::Falsehood => premise.as_ref(),
-            other => other,
+            other @ Proposition::Truth
+            | other @ Proposition::Falsehood
+            | other @ Proposition::Atom(_)
+            | other @ Proposition::CpuSupports(_)
+            | other @ Proposition::Equal(..)
+            | other @ Proposition::LessThan(..)
+            | other @ Proposition::LessOrEqual(..)
+            | other @ Proposition::IntegerMathEqual(..)
+            | other @ Proposition::IntegerMathLessThan(..)
+            | other @ Proposition::IntegerMathLessOrEqual(..)
+            | other @ Proposition::IeeeFloatComparison { .. }
+            | other @ Proposition::ScalarIeeeFloatComparison { .. }
+            | other @ Proposition::StructuralCaseMembership { .. }
+            | other @ Proposition::Conjunction(_)
+            | other @ Proposition::Disjunction(_)
+            | other @ Proposition::Implication { .. }
+            | other @ Proposition::ContentConservation(_)
+            | other @ Proposition::FloatIntegerConversion(_)
+            | other @ Proposition::IeeeFloatIntegerExact { .. }
+            | other @ Proposition::IntegerIeeeFloatExact { .. }
+            | other @ Proposition::DeclarationIdentity(_)
+            | other @ Proposition::IsMere(_)
+            | other @ Proposition::Squash(_)
+            | other @ Proposition::Boxed(_)
+            | other @ Proposition::Universal { .. }
+            | other @ Proposition::PortWritten { .. }
+            | other @ Proposition::ModelSpecificWritten { .. } => other,
         };
         let Proposition::ScalarIeeeFloatComparison { left, right, .. } = comparison else {
             return None;

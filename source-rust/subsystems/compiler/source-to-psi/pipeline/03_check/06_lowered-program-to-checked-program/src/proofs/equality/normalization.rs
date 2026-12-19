@@ -72,7 +72,9 @@ impl Definitions {
                     has_abbreviation = true;
                     Definition::Abbreviation
                 }
-                _ => Definition::Opaque,
+                proof_admission::DeclarationKind::Ordinary
+                | proof_admission::DeclarationKind::Inductive { .. }
+                | proof_admission::DeclarationKind::Constructor { .. } => Definition::Opaque,
             })
             .collect();
         Self(
@@ -145,7 +147,19 @@ impl Definitions {
                 .enumerate()
                 .filter_map(|(entry, described)| match &described.kind {
                     SignatureEntryKind::Data { shape, .. } => Some((entry as u32, shape.clone())),
-                    _ => None,
+                    SignatureEntryKind::Record { .. }
+                    | SignatureEntryKind::Boolean
+                    | SignatureEntryKind::TypeParameter { .. }
+                    | SignatureEntryKind::FunctionType
+                    | SignatureEntryKind::GenericData { .. }
+                    | SignatureEntryKind::Constructor { .. }
+                    | SignatureEntryKind::Encoding { .. }
+                    | SignatureEntryKind::Function { .. }
+                    | SignatureEntryKind::Statement { .. }
+                    | SignatureEntryKind::BodyGuarantee { .. }
+                    | SignatureEntryKind::Proof { .. }
+                    | SignatureEntryKind::Scheme
+                    | SignatureEntryKind::Quotient { .. } => None,
                 })
                 .collect(),
             std::cell::Cell::new(false),
@@ -192,7 +206,11 @@ impl Definitions {
             } if *of == data && *arity as usize == arguments.len() => {
                 Some((*case as usize, arguments))
             }
-            _ => None,
+            Definition::Opaque
+            | Definition::Constructor { .. }
+            | Definition::Recursion { .. }
+            | Definition::Abbreviation
+            | Definition::KernelEncoding => None,
         }
     }
 
@@ -454,7 +472,31 @@ pub(crate) fn normal(
         Term::Constant { declaration, .. } => definitions
             .recursion(arena, declaration, &arguments)
             .map(|(entry, cases)| (entry, cases.branches.len(), cases.subject, cases.arity)),
-        _ => None,
+        Term::Dummy
+        | Term::Variable(_)
+        | Term::Sort(_)
+        | Term::Pi { .. }
+        | Term::Lambda { .. }
+        | Term::Apply { .. }
+        | Term::Sigma { .. }
+        | Term::Pair { .. }
+        | Term::Fst { .. }
+        | Term::Snd { .. }
+        | Term::Two
+        | Term::TwoZero
+        | Term::TwoOne
+        | Term::CaseTwo { .. }
+        | Term::Id { .. }
+        | Term::Refl { .. }
+        | Term::IdElim { .. }
+        | Term::Empty
+        | Term::EmptyElim { .. }
+        | Term::Squash { .. }
+        | Term::SquashIntro { .. }
+        | Term::SquashElim { .. }
+        | Term::Box { .. }
+        | Term::BoxIntro { .. }
+        | Term::BoxElim { .. } => None,
     };
     let (function, arguments) = match recursion {
         Some((entry, count, subject, arity)) if arguments.len() - count > arity as usize => {
@@ -534,7 +576,9 @@ pub(crate) fn normal(
                         body,
                     })
                 }
-                _ => arena.insert(Term::Apply {
+                proof_admission::PlainField::Recursive
+                | proof_admission::PlainField::Member(_)
+                | proof_admission::PlainField::Payload(_) => arena.insert(Term::Apply {
                     function: recursor,
                     argument: field,
                 }),
@@ -558,7 +602,32 @@ pub(crate) fn normal(
     if !arguments.is_empty() {
         let function = match arena.get(function) {
             Term::Constant { .. } | Term::Variable(_) => function,
-            _ => normal_children(arena, context, definitions, function, conversion)?,
+            Term::Dummy
+            | Term::Sort(_)
+            | Term::Pi { .. }
+            | Term::Lambda { .. }
+            | Term::Apply { .. }
+            | Term::Sigma { .. }
+            | Term::Pair { .. }
+            | Term::Fst { .. }
+            | Term::Snd { .. }
+            | Term::Two
+            | Term::TwoZero
+            | Term::TwoOne
+            | Term::CaseTwo { .. }
+            | Term::Id { .. }
+            | Term::Refl { .. }
+            | Term::IdElim { .. }
+            | Term::Empty
+            | Term::EmptyElim { .. }
+            | Term::Squash { .. }
+            | Term::SquashIntro { .. }
+            | Term::SquashElim { .. }
+            | Term::Box { .. }
+            | Term::BoxIntro { .. }
+            | Term::BoxElim { .. } => {
+                normal_children(arena, context, definitions, function, conversion)?
+            }
         };
         let mut operands = Vec::with_capacity(arguments.len());
         for &argument in &arguments {

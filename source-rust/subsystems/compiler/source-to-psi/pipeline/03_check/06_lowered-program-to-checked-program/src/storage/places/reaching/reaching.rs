@@ -98,7 +98,22 @@ impl Reached {
     pub(super) fn within(self, depth: usize) -> Self {
         match self {
             Self::Established(established) => Self::Established(established.min(depth)),
-            reached => reached,
+            reached @ Self::Input(_)
+            | reached @ Self::InputProjection(_)
+            | reached @ Self::Cycle
+            | reached @ Self::Value(_)
+            | reached @ Self::ErasedTerm(_)
+            | reached @ Self::Zero(_)
+            | reached @ Self::Extent(_)
+            | reached @ Self::BytePredicate(_)
+            | reached @ Self::Case(_)
+            | reached @ Self::ExcludedCase
+            | reached @ Self::NamedCase { .. }
+            | reached @ Self::Unknown
+            | reached @ Self::Unestablished
+            | reached @ Self::Open
+            | reached @ Self::PossiblyOpen
+            | reached @ Self::Closed => reached,
         }
     }
 
@@ -121,14 +136,42 @@ impl Reached {
     pub(super) fn without_identity(self) -> Self {
         match self {
             Self::Cycle | Self::Unestablished => self,
-            _ => Self::Unknown,
+            Self::Input(_)
+            | Self::InputProjection(_)
+            | Self::Value(_)
+            | Self::ErasedTerm(_)
+            | Self::Zero(_)
+            | Self::Extent(_)
+            | Self::BytePredicate(_)
+            | Self::Case(_)
+            | Self::ExcludedCase
+            | Self::Established(_)
+            | Self::NamedCase { .. }
+            | Self::Unknown
+            | Self::Open
+            | Self::PossiblyOpen
+            | Self::Closed => Self::Unknown,
         }
     }
 
     pub(super) fn established_without_identity(self, depth: usize) -> Self {
         match self {
             Self::Cycle | Self::Unestablished => self,
-            _ => Self::Established(depth),
+            Self::Input(_)
+            | Self::InputProjection(_)
+            | Self::Value(_)
+            | Self::ErasedTerm(_)
+            | Self::Zero(_)
+            | Self::Extent(_)
+            | Self::BytePredicate(_)
+            | Self::Case(_)
+            | Self::ExcludedCase
+            | Self::Established(_)
+            | Self::NamedCase { .. }
+            | Self::Unknown
+            | Self::Open
+            | Self::PossiblyOpen
+            | Self::Closed => Self::Established(depth),
         }
     }
 }
@@ -301,7 +344,7 @@ impl BoundaryDepth {
     pub(super) fn within(self, limit: usize) -> Self {
         match self {
             Self::Established(depth) => Self::Established(depth.min(limit)),
-            other => other,
+            other @ Self::Cycle | other @ Self::Local => other,
         }
     }
 
@@ -364,7 +407,7 @@ impl Supply {
                     IdentityLoss::Established(established) => {
                         IdentityLoss::Established(established.min(limit))
                     }
-                    other => other,
+                    other @ IdentityLoss::None | other @ IdentityLoss::Unknown => other,
                 },
             },
         }
@@ -960,7 +1003,22 @@ impl Reaching {
                     {
                         BoundaryDepth::Established(depth)
                     }
-                    _ => BoundaryDepth::Local,
+                    Reached::Input(_)
+                    | Reached::InputProjection(_)
+                    | Reached::Value(_)
+                    | Reached::ErasedTerm(_)
+                    | Reached::Zero(_)
+                    | Reached::Extent(_)
+                    | Reached::BytePredicate(_)
+                    | Reached::Case(_)
+                    | Reached::ExcludedCase
+                    | Reached::Established(_)
+                    | Reached::NamedCase { .. }
+                    | Reached::Unknown
+                    | Reached::Unestablished
+                    | Reached::Open
+                    | Reached::PossiblyOpen
+                    | Reached::Closed => BoundaryDepth::Local,
                 };
                 let equation = &mut self.equations[destination];
                 equation.seed =

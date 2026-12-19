@@ -57,7 +57,33 @@ fn goal_violating_endpoint(goal: &Proposition) -> Option<(ValueId, ScalarTerm)> 
         | Proposition::LessThan(literal, subject @ ScalarTerm::Value { .. }) => {
             (subject, literal, None)
         }
-        _ => return None,
+        Proposition::Truth
+        | Proposition::Falsehood
+        | Proposition::Atom(_)
+        | Proposition::CpuSupports(_)
+        | Proposition::Equal(..)
+        | Proposition::LessThan(..)
+        | Proposition::LessOrEqual(..)
+        | Proposition::IntegerMathEqual(..)
+        | Proposition::IntegerMathLessThan(..)
+        | Proposition::IntegerMathLessOrEqual(..)
+        | Proposition::IeeeFloatComparison { .. }
+        | Proposition::ScalarIeeeFloatComparison { .. }
+        | Proposition::StructuralCaseMembership { .. }
+        | Proposition::Conjunction(_)
+        | Proposition::Disjunction(_)
+        | Proposition::Implication { .. }
+        | Proposition::ContentConservation(_)
+        | Proposition::FloatIntegerConversion(_)
+        | Proposition::IeeeFloatIntegerExact { .. }
+        | Proposition::IntegerIeeeFloatExact { .. }
+        | Proposition::DeclarationIdentity(_)
+        | Proposition::IsMere(_)
+        | Proposition::Squash(_)
+        | Proposition::Boxed(_)
+        | Proposition::Universal { .. }
+        | Proposition::PortWritten { .. }
+        | Proposition::ModelSpecificWritten { .. } => return None,
     };
     let ScalarTerm::Value {
         id,
@@ -90,7 +116,22 @@ fn is_uninterpretable_top_level_premise(proposition: &Proposition) -> bool {
         | Proposition::Disjunction(_)
         | Proposition::Implication { .. } => false,
         Proposition::Conjunction(parts) => parts.iter().any(is_uninterpretable_top_level_premise),
-        _ => true,
+        Proposition::Atom(_)
+        | Proposition::CpuSupports(_)
+        | Proposition::IeeeFloatComparison { .. }
+        | Proposition::ScalarIeeeFloatComparison { .. }
+        | Proposition::StructuralCaseMembership { .. }
+        | Proposition::ContentConservation(_)
+        | Proposition::FloatIntegerConversion(_)
+        | Proposition::IeeeFloatIntegerExact { .. }
+        | Proposition::IntegerIeeeFloatExact { .. }
+        | Proposition::DeclarationIdentity(_)
+        | Proposition::IsMere(_)
+        | Proposition::Squash(_)
+        | Proposition::Boxed(_)
+        | Proposition::Universal { .. }
+        | Proposition::PortWritten { .. }
+        | Proposition::ModelSpecificWritten { .. } => true,
     }
 }
 
@@ -1147,7 +1188,7 @@ impl Prover<'_> {
                     }
                     Interval::carrier_endpoint(integer, upper)?.scalar(integer)
                 }
-                _ => None,
+                ScalarType::Integer(_) | ScalarType::IeeeFloat(_) | ScalarType::Callable(_) => None,
             }
         };
         let mut values = prep.base_values.clone();

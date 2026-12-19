@@ -191,7 +191,9 @@ fn infer<'a>(
                 .enumerate()
                 .filter_map(|(pos, parameter)| match parameter.scalar_type {
                     ScalarType::Integer(integer) => Some((pos, parameter.id, integer)),
-                    _ => None,
+                    ScalarType::Boolean | ScalarType::IeeeFloat(_) | ScalarType::Callable(_) => {
+                        None
+                    }
                 })
                 .collect();
             if !int_params.is_empty() {
@@ -471,7 +473,30 @@ pub(crate) fn fit_inferred_predicate(
             }
             Proposition::Truth => {}
             Proposition::Disjunction(_) => disjunctions.push(part),
-            _ => common.push(part),
+            Proposition::Falsehood
+            | Proposition::Atom(_)
+            | Proposition::CpuSupports(_)
+            | Proposition::Equal(..)
+            | Proposition::LessThan(..)
+            | Proposition::LessOrEqual(..)
+            | Proposition::IntegerMathEqual(..)
+            | Proposition::IntegerMathLessThan(..)
+            | Proposition::IntegerMathLessOrEqual(..)
+            | Proposition::IeeeFloatComparison { .. }
+            | Proposition::ScalarIeeeFloatComparison { .. }
+            | Proposition::StructuralCaseMembership { .. }
+            | Proposition::Implication { .. }
+            | Proposition::ContentConservation(_)
+            | Proposition::FloatIntegerConversion(_)
+            | Proposition::IeeeFloatIntegerExact { .. }
+            | Proposition::IntegerIeeeFloatExact { .. }
+            | Proposition::DeclarationIdentity(_)
+            | Proposition::IsMere(_)
+            | Proposition::Squash(_)
+            | Proposition::Boxed(_)
+            | Proposition::Universal { .. }
+            | Proposition::PortWritten { .. }
+            | Proposition::ModelSpecificWritten { .. } => common.push(part),
         }
     }
     // Include two sentinel nodes for the outer `Conjunction` wrapper(s).
@@ -530,7 +555,7 @@ fn propagate_edge_view_root(source_root: ViewRoot, edge_exact: bool) -> ViewRoot
             place,
             exact: exact && edge_exact,
         },
-        other => other,
+        other @ ViewRoot::Unknown | other @ ViewRoot::None => other,
     }
 }
 
@@ -696,7 +721,127 @@ impl ForwardedViewRoots {
                     | terminal_psi::OperationKind::ElementViewSubslice { source, .. } => {
                         Some(source.path.is_empty().then_some((source.place, false)))
                     }
-                    _ => None,
+                    terminal_psi::OperationKind::CpuSupports { .. }
+                    | terminal_psi::OperationKind::ActivateTaskRegister { .. }
+                    | terminal_psi::OperationKind::PackedIntegerUnary { .. }
+                    | terminal_psi::OperationKind::PackedIntegerBinary { .. }
+                    | terminal_psi::OperationKind::PackedIntegerTernary { .. }
+                    | terminal_psi::OperationKind::PackedFloatUnary { .. }
+                    | terminal_psi::OperationKind::PackedFloatBinary { .. }
+                    | terminal_psi::OperationKind::PackedFloatTernary { .. }
+                    | terminal_psi::OperationKind::ReadTaskRegister { .. }
+                    | terminal_psi::OperationKind::ReloadSegmentDescriptors { .. }
+                    | terminal_psi::OperationKind::ReadSegmentSelector { .. }
+                    | terminal_psi::OperationKind::ReadScalarApplication { .. }
+                    | terminal_psi::OperationKind::EstablishNativeCodeLayout { .. }
+                    | terminal_psi::OperationKind::MachineAddress { .. }
+                    | terminal_psi::OperationKind::BorrowAt { .. }
+                    | terminal_psi::OperationKind::UpgradeMutability { .. }
+                    | terminal_psi::OperationKind::StorageAddress { .. }
+                    | terminal_psi::OperationKind::StorageAlignment { .. }
+                    | terminal_psi::OperationKind::FixedArrayLength { .. }
+                    | terminal_psi::OperationKind::GlobalDescriptorTable { .. }
+                    | terminal_psi::OperationKind::FxState { .. }
+                    | terminal_psi::OperationKind::EstablishAccessReference { .. }
+                    | terminal_psi::OperationKind::EstablishReference { .. }
+                    | terminal_psi::OperationKind::ReleaseReference { .. }
+                    | terminal_psi::OperationKind::EstablishScalarArray { .. }
+                    | terminal_psi::OperationKind::EstablishActivationClaim { .. }
+                    | terminal_psi::OperationKind::ReleaseActivationClaim { .. }
+                    | terminal_psi::OperationKind::SplitActivationClaim { .. }
+                    | terminal_psi::OperationKind::MergeActivationClaim { .. }
+                    | terminal_psi::OperationKind::EstablishStructuralArray { .. }
+                    | terminal_psi::OperationKind::EstablishZeroedStructural { .. }
+                    | terminal_psi::OperationKind::EstablishStructuralLocal { .. }
+                    | terminal_psi::OperationKind::EstablishPrimitiveLocal { .. }
+                    | terminal_psi::OperationKind::PrimitiveScalarRead { .. }
+                    | terminal_psi::OperationKind::StructuralByteSequenceFieldLength { .. }
+                    | terminal_psi::OperationKind::StructuralByteSequenceFieldByteStore {
+                        ..
+                    }
+                    | terminal_psi::OperationKind::WriteOnlyPrimitiveStore { .. }
+                    | terminal_psi::OperationKind::ByteSequenceStore { .. }
+                    | terminal_psi::OperationKind::StructuralByteSequenceFieldStore { .. }
+                    | terminal_psi::OperationKind::StructuralByteViewFieldStore { .. }
+                    | terminal_psi::OperationKind::StructuralByteSequenceFieldRead { .. }
+                    | terminal_psi::OperationKind::StructuralScalarFieldStore { .. }
+                    | terminal_psi::OperationKind::MoveStructuralField { .. }
+                    | terminal_psi::OperationKind::StoreStructuralField { .. }
+                    | terminal_psi::OperationKind::EstablishScalarCase { .. }
+                    | terminal_psi::OperationKind::EstablishStructuralCase { .. }
+                    | terminal_psi::OperationKind::StructuralCaseMembership { .. }
+                    | terminal_psi::OperationKind::MoveStructuralValue { .. }
+                    | terminal_psi::OperationKind::DecomposeStructuralValue { .. }
+                    | terminal_psi::OperationKind::TransformContent { .. }
+                    | terminal_psi::OperationKind::StructuralCaseLeafCopy { .. }
+                    | terminal_psi::OperationKind::EstablishByteSequenceConcatenation { .. }
+                    | terminal_psi::OperationKind::EstablishByteSequenceLiteral { .. }
+                    | terminal_psi::OperationKind::ByteSequenceLength { .. }
+                    | terminal_psi::OperationKind::ByteSequenceRead { .. }
+                    | terminal_psi::OperationKind::ByteSequenceWrite { .. }
+                    | terminal_psi::OperationKind::ByteSequencePredicate { .. }
+                    | terminal_psi::OperationKind::ByteSequenceEqual { .. }
+                    | terminal_psi::OperationKind::EstablishElementView { .. }
+                    | terminal_psi::OperationKind::EstablishMutableElementView { .. }
+                    | terminal_psi::OperationKind::ElementViewLength { .. }
+                    | terminal_psi::OperationKind::ElementViewRead { .. }
+                    | terminal_psi::OperationKind::ElementViewFixedArray { .. }
+                    | terminal_psi::OperationKind::ElementViewWrite { .. }
+                    | terminal_psi::OperationKind::EstablishTrivialAffineLocal { .. }
+                    | terminal_psi::OperationKind::EstablishRecord { .. }
+                    | terminal_psi::OperationKind::SelectMachine { .. }
+                    | terminal_psi::OperationKind::CallMachine { .. }
+                    | terminal_psi::OperationKind::Call { .. }
+                    | terminal_psi::OperationKind::CallUnit { .. }
+                    | terminal_psi::OperationKind::CallStructuralScalar { .. }
+                    | terminal_psi::OperationKind::CallStructural { .. }
+                    | terminal_psi::OperationKind::CallStructuralWithScalarArguments { .. }
+                    | terminal_psi::OperationKind::BoundaryCall { .. }
+                    | terminal_psi::OperationKind::PortWrite { .. }
+                    | terminal_psi::OperationKind::RegisterAccess { .. }
+                    | terminal_psi::OperationKind::IntegerConstant { .. }
+                    | terminal_psi::OperationKind::BooleanConstant { .. }
+                    | terminal_psi::OperationKind::IeeeFloatConstant { .. }
+                    | terminal_psi::OperationKind::FloatResultPolicy { .. }
+                    | terminal_psi::OperationKind::IeeeFloatCompare { .. }
+                    | terminal_psi::OperationKind::ScalarRepresentationView { .. }
+                    | terminal_psi::OperationKind::NearestIeeeFloatFusedMultiplyAdd { .. }
+                    | terminal_psi::OperationKind::BooleanStructuralField { .. }
+                    | terminal_psi::OperationKind::ScalarStructuralField { .. }
+                    | terminal_psi::OperationKind::BooleanNot { .. }
+                    | terminal_psi::OperationKind::BooleanEqual { .. }
+                    | terminal_psi::OperationKind::IntegerEqual { .. }
+                    | terminal_psi::OperationKind::IntegerLessThan { .. }
+                    | terminal_psi::OperationKind::IntegerLessOrEqual { .. }
+                    | terminal_psi::OperationKind::IntegerBitwiseNot { .. }
+                    | terminal_psi::OperationKind::IntegerBitOp { .. }
+                    | terminal_psi::OperationKind::IntegerWiden { .. }
+                    | terminal_psi::OperationKind::IntegerExactCast { .. }
+                    | terminal_psi::OperationKind::IntegerBitwiseAnd { .. }
+                    | terminal_psi::OperationKind::IntegerBitwiseOr { .. }
+                    | terminal_psi::OperationKind::IntegerBitwiseXor { .. }
+                    | terminal_psi::OperationKind::WrappingIntegerShiftLeft { .. }
+                    | terminal_psi::OperationKind::WrappingIntegerShiftRight { .. }
+                    | terminal_psi::OperationKind::ExactIntegerShiftLeft { .. }
+                    | terminal_psi::OperationKind::ExactIntegerShiftRight { .. }
+                    | terminal_psi::OperationKind::ExactIntegerAdd { .. }
+                    | terminal_psi::OperationKind::ExactIntegerSubtract { .. }
+                    | terminal_psi::OperationKind::ExactIntegerMultiply { .. }
+                    | terminal_psi::OperationKind::ExactIntegerDivide { .. }
+                    | terminal_psi::OperationKind::ExactIntegerRemainder { .. }
+                    | terminal_psi::OperationKind::WrappingIntegerDivide { .. }
+                    | terminal_psi::OperationKind::WrappingIntegerRemainder { .. }
+                    | terminal_psi::OperationKind::SaturatingIntegerDivide { .. }
+                    | terminal_psi::OperationKind::SaturatingIntegerRemainder { .. }
+                    | terminal_psi::OperationKind::WrappingIntegerAdd { .. }
+                    | terminal_psi::OperationKind::SaturatingIntegerAdd { .. }
+                    | terminal_psi::OperationKind::WrappingIntegerSubtract { .. }
+                    | terminal_psi::OperationKind::SaturatingIntegerSubtract { .. }
+                    | terminal_psi::OperationKind::WrappingIntegerMultiply { .. }
+                    | terminal_psi::OperationKind::SaturatingIntegerMultiply { .. }
+                    | terminal_psi::OperationKind::TrappingInteger { .. }
+                    | terminal_psi::OperationKind::AtomicAccess { .. }
+                    | terminal_psi::OperationKind::AtomicFence { .. } => None,
                 };
                 if let Some(edge) = incoming
                     && let Some(result) = operation.result.as_structural()
@@ -768,7 +913,14 @@ impl ForwardedViewRoots {
                         record(case.target, &[]);
                     }
                 }
-                _ => {}
+                terminal_psi::Terminator::EliminateEmpty { .. }
+                | terminal_psi::Terminator::InvokeNoNormal { .. }
+                | terminal_psi::Terminator::ExternalCompletion { .. }
+                | terminal_psi::Terminator::Return { .. }
+                | terminal_psi::Terminator::ReturnUnit { .. }
+                | terminal_psi::Terminator::ReturnStructural { .. }
+                | terminal_psi::Terminator::Crash { .. }
+                | terminal_psi::Terminator::PrivilegeExit { .. } => {}
             }
         }
         // Optimistic fixpoint via O(P + E) CSR worklist: a parameter keeps the
@@ -844,7 +996,146 @@ impl ForwardedViewRoots {
                                 let result = operation.result.as_scalar()?;
                                 Some(ScalarTerm::value(result.id, result.scalar_type))
                             }
-                            _ => None,
+                            terminal_psi::OperationKind::CpuSupports { .. }
+                            | terminal_psi::OperationKind::ActivateTaskRegister { .. }
+                            | terminal_psi::OperationKind::PackedIntegerUnary { .. }
+                            | terminal_psi::OperationKind::PackedIntegerBinary { .. }
+                            | terminal_psi::OperationKind::PackedIntegerTernary { .. }
+                            | terminal_psi::OperationKind::PackedFloatUnary { .. }
+                            | terminal_psi::OperationKind::PackedFloatBinary { .. }
+                            | terminal_psi::OperationKind::PackedFloatTernary { .. }
+                            | terminal_psi::OperationKind::ReadTaskRegister { .. }
+                            | terminal_psi::OperationKind::ReloadSegmentDescriptors { .. }
+                            | terminal_psi::OperationKind::ReadSegmentSelector { .. }
+                            | terminal_psi::OperationKind::ReadScalarApplication { .. }
+                            | terminal_psi::OperationKind::EstablishNativeCodeLayout { .. }
+                            | terminal_psi::OperationKind::MachineAddress { .. }
+                            | terminal_psi::OperationKind::BorrowAt { .. }
+                            | terminal_psi::OperationKind::UpgradeMutability { .. }
+                            | terminal_psi::OperationKind::StorageAddress { .. }
+                            | terminal_psi::OperationKind::StorageAlignment { .. }
+                            | terminal_psi::OperationKind::FixedArrayLength { .. }
+                            | terminal_psi::OperationKind::GlobalDescriptorTable { .. }
+                            | terminal_psi::OperationKind::FxState { .. }
+                            | terminal_psi::OperationKind::EstablishAccessReference { .. }
+                            | terminal_psi::OperationKind::EstablishReference { .. }
+                            | terminal_psi::OperationKind::ReleaseReference { .. }
+                            | terminal_psi::OperationKind::EstablishScalarArray { .. }
+                            | terminal_psi::OperationKind::EstablishActivationClaim { .. }
+                            | terminal_psi::OperationKind::ReleaseActivationClaim { .. }
+                            | terminal_psi::OperationKind::SplitActivationClaim { .. }
+                            | terminal_psi::OperationKind::MergeActivationClaim { .. }
+                            | terminal_psi::OperationKind::EstablishStructuralArray { .. }
+                            | terminal_psi::OperationKind::EstablishZeroedStructural { .. }
+                            | terminal_psi::OperationKind::EstablishStructuralLocal { .. }
+                            | terminal_psi::OperationKind::EstablishPrimitiveLocal { .. }
+                            | terminal_psi::OperationKind::PrimitiveScalarRead { .. }
+                            | terminal_psi::OperationKind::StructuralByteSequenceFieldLength {
+                                ..
+                            }
+                            | terminal_psi::OperationKind::StructuralByteSequenceFieldByteStore {
+                                ..
+                            }
+                            | terminal_psi::OperationKind::WriteOnlyPrimitiveStore { .. }
+                            | terminal_psi::OperationKind::ByteSequenceStore { .. }
+                            | terminal_psi::OperationKind::StructuralByteSequenceFieldStore {
+                                ..
+                            }
+                            | terminal_psi::OperationKind::StructuralByteViewFieldStore {
+                                ..
+                            }
+                            | terminal_psi::OperationKind::StructuralByteSequenceFieldRead {
+                                ..
+                            }
+                            | terminal_psi::OperationKind::StructuralScalarFieldStore { .. }
+                            | terminal_psi::OperationKind::MoveStructuralField { .. }
+                            | terminal_psi::OperationKind::StoreStructuralField { .. }
+                            | terminal_psi::OperationKind::EstablishScalarCase { .. }
+                            | terminal_psi::OperationKind::EstablishStructuralCase { .. }
+                            | terminal_psi::OperationKind::StructuralCaseMembership { .. }
+                            | terminal_psi::OperationKind::MoveStructuralValue { .. }
+                            | terminal_psi::OperationKind::DecomposeStructuralValue { .. }
+                            | terminal_psi::OperationKind::TransformContent { .. }
+                            | terminal_psi::OperationKind::StructuralLeafCopy { .. }
+                            | terminal_psi::OperationKind::StructuralCaseLeafCopy { .. }
+                            | terminal_psi::OperationKind::EstablishByteSequenceConcatenation {
+                                ..
+                            }
+                            | terminal_psi::OperationKind::EstablishByteSequenceLiteral {
+                                ..
+                            }
+                            | terminal_psi::OperationKind::ByteSequenceLength { .. }
+                            | terminal_psi::OperationKind::ByteSequenceRead { .. }
+                            | terminal_psi::OperationKind::ByteSequenceWrite { .. }
+                            | terminal_psi::OperationKind::ByteSequenceSubslice { .. }
+                            | terminal_psi::OperationKind::ByteSequencePredicate { .. }
+                            | terminal_psi::OperationKind::ByteSequenceEqual { .. }
+                            | terminal_psi::OperationKind::EstablishElementView { .. }
+                            | terminal_psi::OperationKind::EstablishMutableElementView { .. }
+                            | terminal_psi::OperationKind::ElementViewLength { .. }
+                            | terminal_psi::OperationKind::ElementViewRead { .. }
+                            | terminal_psi::OperationKind::ElementViewSubslice { .. }
+                            | terminal_psi::OperationKind::ElementViewFixedArray { .. }
+                            | terminal_psi::OperationKind::ElementViewWrite { .. }
+                            | terminal_psi::OperationKind::EstablishTrivialAffineLocal { .. }
+                            | terminal_psi::OperationKind::EstablishRecord { .. }
+                            | terminal_psi::OperationKind::SelectMachine { .. }
+                            | terminal_psi::OperationKind::CallMachine { .. }
+                            | terminal_psi::OperationKind::Call { .. }
+                            | terminal_psi::OperationKind::CallUnit { .. }
+                            | terminal_psi::OperationKind::CallStructuralScalar { .. }
+                            | terminal_psi::OperationKind::CallStructural { .. }
+                            | terminal_psi::OperationKind::CallStructuralWithScalarArguments {
+                                ..
+                            }
+                            | terminal_psi::OperationKind::BoundaryCall { .. }
+                            | terminal_psi::OperationKind::PortWrite { .. }
+                            | terminal_psi::OperationKind::RegisterAccess { .. }
+                            | terminal_psi::OperationKind::IntegerConstant { .. }
+                            | terminal_psi::OperationKind::BooleanConstant { .. }
+                            | terminal_psi::OperationKind::IeeeFloatConstant { .. }
+                            | terminal_psi::OperationKind::FloatResultPolicy { .. }
+                            | terminal_psi::OperationKind::IeeeFloatCompare { .. }
+                            | terminal_psi::OperationKind::ScalarRepresentationView { .. }
+                            | terminal_psi::OperationKind::NearestIeeeFloatFusedMultiplyAdd {
+                                ..
+                            }
+                            | terminal_psi::OperationKind::BooleanStructuralField { .. }
+                            | terminal_psi::OperationKind::ScalarStructuralField { .. }
+                            | terminal_psi::OperationKind::BooleanNot { .. }
+                            | terminal_psi::OperationKind::BooleanEqual { .. }
+                            | terminal_psi::OperationKind::IntegerEqual { .. }
+                            | terminal_psi::OperationKind::IntegerLessThan { .. }
+                            | terminal_psi::OperationKind::IntegerLessOrEqual { .. }
+                            | terminal_psi::OperationKind::IntegerBitwiseNot { .. }
+                            | terminal_psi::OperationKind::IntegerBitOp { .. }
+                            | terminal_psi::OperationKind::IntegerWiden { .. }
+                            | terminal_psi::OperationKind::IntegerExactCast { .. }
+                            | terminal_psi::OperationKind::IntegerBitwiseAnd { .. }
+                            | terminal_psi::OperationKind::IntegerBitwiseOr { .. }
+                            | terminal_psi::OperationKind::IntegerBitwiseXor { .. }
+                            | terminal_psi::OperationKind::WrappingIntegerShiftLeft { .. }
+                            | terminal_psi::OperationKind::WrappingIntegerShiftRight { .. }
+                            | terminal_psi::OperationKind::ExactIntegerShiftLeft { .. }
+                            | terminal_psi::OperationKind::ExactIntegerShiftRight { .. }
+                            | terminal_psi::OperationKind::ExactIntegerAdd { .. }
+                            | terminal_psi::OperationKind::ExactIntegerSubtract { .. }
+                            | terminal_psi::OperationKind::ExactIntegerMultiply { .. }
+                            | terminal_psi::OperationKind::ExactIntegerDivide { .. }
+                            | terminal_psi::OperationKind::ExactIntegerRemainder { .. }
+                            | terminal_psi::OperationKind::WrappingIntegerDivide { .. }
+                            | terminal_psi::OperationKind::WrappingIntegerRemainder { .. }
+                            | terminal_psi::OperationKind::SaturatingIntegerDivide { .. }
+                            | terminal_psi::OperationKind::SaturatingIntegerRemainder { .. }
+                            | terminal_psi::OperationKind::WrappingIntegerAdd { .. }
+                            | terminal_psi::OperationKind::SaturatingIntegerAdd { .. }
+                            | terminal_psi::OperationKind::WrappingIntegerSubtract { .. }
+                            | terminal_psi::OperationKind::SaturatingIntegerSubtract { .. }
+                            | terminal_psi::OperationKind::WrappingIntegerMultiply { .. }
+                            | terminal_psi::OperationKind::SaturatingIntegerMultiply { .. }
+                            | terminal_psi::OperationKind::TrappingInteger { .. }
+                            | terminal_psi::OperationKind::AtomicAccess { .. }
+                            | terminal_psi::OperationKind::AtomicFence { .. } => None,
                         })
                 })
         };
@@ -866,7 +1157,7 @@ impl ForwardedViewRoots {
                             Proposition::LessOrEqual(left, right)
                         })
                     }
-                    _ => None,
+                    ViewRoot::Unknown | ViewRoot::Formal { .. } | ViewRoot::None => None,
                 }
             })
             .collect()
@@ -1038,7 +1329,129 @@ impl MonotoneInputBounds {
                             diff_bound[at] = diff_bound[left_at];
                         }
                     }
-                    _ => {}
+                    terminal_psi::OperationKind::CpuSupports { .. }
+                    | terminal_psi::OperationKind::ActivateTaskRegister { .. }
+                    | terminal_psi::OperationKind::PackedIntegerUnary { .. }
+                    | terminal_psi::OperationKind::PackedIntegerBinary { .. }
+                    | terminal_psi::OperationKind::PackedIntegerTernary { .. }
+                    | terminal_psi::OperationKind::PackedFloatUnary { .. }
+                    | terminal_psi::OperationKind::PackedFloatBinary { .. }
+                    | terminal_psi::OperationKind::PackedFloatTernary { .. }
+                    | terminal_psi::OperationKind::ReadTaskRegister { .. }
+                    | terminal_psi::OperationKind::ReloadSegmentDescriptors { .. }
+                    | terminal_psi::OperationKind::ReadSegmentSelector { .. }
+                    | terminal_psi::OperationKind::ReadScalarApplication { .. }
+                    | terminal_psi::OperationKind::EstablishNativeCodeLayout { .. }
+                    | terminal_psi::OperationKind::MachineAddress { .. }
+                    | terminal_psi::OperationKind::BorrowAt { .. }
+                    | terminal_psi::OperationKind::UpgradeMutability { .. }
+                    | terminal_psi::OperationKind::StorageAddress { .. }
+                    | terminal_psi::OperationKind::StorageAlignment { .. }
+                    | terminal_psi::OperationKind::FixedArrayLength { .. }
+                    | terminal_psi::OperationKind::GlobalDescriptorTable { .. }
+                    | terminal_psi::OperationKind::FxState { .. }
+                    | terminal_psi::OperationKind::EstablishAccessReference { .. }
+                    | terminal_psi::OperationKind::EstablishReference { .. }
+                    | terminal_psi::OperationKind::ReleaseReference { .. }
+                    | terminal_psi::OperationKind::EstablishScalarArray { .. }
+                    | terminal_psi::OperationKind::EstablishActivationClaim { .. }
+                    | terminal_psi::OperationKind::ReleaseActivationClaim { .. }
+                    | terminal_psi::OperationKind::SplitActivationClaim { .. }
+                    | terminal_psi::OperationKind::MergeActivationClaim { .. }
+                    | terminal_psi::OperationKind::EstablishStructuralArray { .. }
+                    | terminal_psi::OperationKind::EstablishZeroedStructural { .. }
+                    | terminal_psi::OperationKind::EstablishStructuralLocal { .. }
+                    | terminal_psi::OperationKind::EstablishPrimitiveLocal { .. }
+                    | terminal_psi::OperationKind::PrimitiveScalarRead { .. }
+                    | terminal_psi::OperationKind::StructuralByteSequenceFieldLength { .. }
+                    | terminal_psi::OperationKind::StructuralByteSequenceFieldByteStore {
+                        ..
+                    }
+                    | terminal_psi::OperationKind::WriteOnlyPrimitiveStore { .. }
+                    | terminal_psi::OperationKind::ByteSequenceStore { .. }
+                    | terminal_psi::OperationKind::StructuralByteSequenceFieldStore { .. }
+                    | terminal_psi::OperationKind::StructuralByteViewFieldStore { .. }
+                    | terminal_psi::OperationKind::StructuralByteSequenceFieldRead { .. }
+                    | terminal_psi::OperationKind::StructuralScalarFieldStore { .. }
+                    | terminal_psi::OperationKind::MoveStructuralField { .. }
+                    | terminal_psi::OperationKind::StoreStructuralField { .. }
+                    | terminal_psi::OperationKind::EstablishScalarCase { .. }
+                    | terminal_psi::OperationKind::EstablishStructuralCase { .. }
+                    | terminal_psi::OperationKind::StructuralCaseMembership { .. }
+                    | terminal_psi::OperationKind::MoveStructuralValue { .. }
+                    | terminal_psi::OperationKind::DecomposeStructuralValue { .. }
+                    | terminal_psi::OperationKind::TransformContent { .. }
+                    | terminal_psi::OperationKind::StructuralLeafCopy { .. }
+                    | terminal_psi::OperationKind::StructuralCaseLeafCopy { .. }
+                    | terminal_psi::OperationKind::EstablishByteSequenceConcatenation { .. }
+                    | terminal_psi::OperationKind::EstablishByteSequenceLiteral { .. }
+                    | terminal_psi::OperationKind::ByteSequenceLength { .. }
+                    | terminal_psi::OperationKind::ByteSequenceRead { .. }
+                    | terminal_psi::OperationKind::ByteSequenceWrite { .. }
+                    | terminal_psi::OperationKind::ByteSequenceSubslice { .. }
+                    | terminal_psi::OperationKind::ByteSequencePredicate { .. }
+                    | terminal_psi::OperationKind::ByteSequenceEqual { .. }
+                    | terminal_psi::OperationKind::EstablishElementView { .. }
+                    | terminal_psi::OperationKind::EstablishMutableElementView { .. }
+                    | terminal_psi::OperationKind::ElementViewLength { .. }
+                    | terminal_psi::OperationKind::ElementViewRead { .. }
+                    | terminal_psi::OperationKind::ElementViewSubslice { .. }
+                    | terminal_psi::OperationKind::ElementViewFixedArray { .. }
+                    | terminal_psi::OperationKind::ElementViewWrite { .. }
+                    | terminal_psi::OperationKind::EstablishTrivialAffineLocal { .. }
+                    | terminal_psi::OperationKind::EstablishRecord { .. }
+                    | terminal_psi::OperationKind::SelectMachine { .. }
+                    | terminal_psi::OperationKind::CallMachine { .. }
+                    | terminal_psi::OperationKind::Call { .. }
+                    | terminal_psi::OperationKind::CallUnit { .. }
+                    | terminal_psi::OperationKind::CallStructuralScalar { .. }
+                    | terminal_psi::OperationKind::CallStructural { .. }
+                    | terminal_psi::OperationKind::CallStructuralWithScalarArguments { .. }
+                    | terminal_psi::OperationKind::BoundaryCall { .. }
+                    | terminal_psi::OperationKind::PortWrite { .. }
+                    | terminal_psi::OperationKind::RegisterAccess { .. }
+                    | terminal_psi::OperationKind::BooleanConstant { .. }
+                    | terminal_psi::OperationKind::IeeeFloatConstant { .. }
+                    | terminal_psi::OperationKind::FloatResultPolicy { .. }
+                    | terminal_psi::OperationKind::IeeeFloatCompare { .. }
+                    | terminal_psi::OperationKind::ScalarRepresentationView { .. }
+                    | terminal_psi::OperationKind::NearestIeeeFloatFusedMultiplyAdd { .. }
+                    | terminal_psi::OperationKind::BooleanStructuralField { .. }
+                    | terminal_psi::OperationKind::ScalarStructuralField { .. }
+                    | terminal_psi::OperationKind::BooleanNot { .. }
+                    | terminal_psi::OperationKind::BooleanEqual { .. }
+                    | terminal_psi::OperationKind::IntegerEqual { .. }
+                    | terminal_psi::OperationKind::IntegerLessThan { .. }
+                    | terminal_psi::OperationKind::IntegerLessOrEqual { .. }
+                    | terminal_psi::OperationKind::IntegerBitwiseNot { .. }
+                    | terminal_psi::OperationKind::IntegerBitOp { .. }
+                    | terminal_psi::OperationKind::IntegerWiden { .. }
+                    | terminal_psi::OperationKind::IntegerExactCast { .. }
+                    | terminal_psi::OperationKind::IntegerBitwiseAnd { .. }
+                    | terminal_psi::OperationKind::IntegerBitwiseOr { .. }
+                    | terminal_psi::OperationKind::IntegerBitwiseXor { .. }
+                    | terminal_psi::OperationKind::WrappingIntegerShiftLeft { .. }
+                    | terminal_psi::OperationKind::WrappingIntegerShiftRight { .. }
+                    | terminal_psi::OperationKind::ExactIntegerShiftLeft { .. }
+                    | terminal_psi::OperationKind::ExactIntegerShiftRight { .. }
+                    | terminal_psi::OperationKind::ExactIntegerAdd { .. }
+                    | terminal_psi::OperationKind::ExactIntegerSubtract { .. }
+                    | terminal_psi::OperationKind::ExactIntegerMultiply { .. }
+                    | terminal_psi::OperationKind::ExactIntegerDivide { .. }
+                    | terminal_psi::OperationKind::ExactIntegerRemainder { .. }
+                    | terminal_psi::OperationKind::WrappingIntegerDivide { .. }
+                    | terminal_psi::OperationKind::WrappingIntegerRemainder { .. }
+                    | terminal_psi::OperationKind::SaturatingIntegerDivide { .. }
+                    | terminal_psi::OperationKind::SaturatingIntegerRemainder { .. }
+                    | terminal_psi::OperationKind::WrappingIntegerAdd { .. }
+                    | terminal_psi::OperationKind::SaturatingIntegerAdd { .. }
+                    | terminal_psi::OperationKind::WrappingIntegerSubtract { .. }
+                    | terminal_psi::OperationKind::SaturatingIntegerSubtract { .. }
+                    | terminal_psi::OperationKind::WrappingIntegerMultiply { .. }
+                    | terminal_psi::OperationKind::SaturatingIntegerMultiply { .. }
+                    | terminal_psi::OperationKind::TrappingInteger { .. }
+                    | terminal_psi::OperationKind::AtomicAccess { .. }
+                    | terminal_psi::OperationKind::AtomicFence { .. } => {}
                 }
             }
         }
@@ -1091,7 +1504,14 @@ impl MonotoneInputBounds {
                         record(case.target, &[]);
                     }
                 }
-                _ => {}
+                terminal_psi::Terminator::EliminateEmpty { .. }
+                | terminal_psi::Terminator::InvokeNoNormal { .. }
+                | terminal_psi::Terminator::ExternalCompletion { .. }
+                | terminal_psi::Terminator::Return { .. }
+                | terminal_psi::Terminator::ReturnUnit { .. }
+                | terminal_psi::Terminator::ReturnStructural { .. }
+                | terminal_psi::Terminator::Crash { .. }
+                | terminal_psi::Terminator::PrivilegeExit { .. } => {}
             }
         }
 
@@ -1327,7 +1747,128 @@ impl MonotoneInputBounds {
                             _ => None,
                         }
                     }
-                    _ => None,
+                    terminal_psi::OperationKind::CpuSupports { .. }
+                    | terminal_psi::OperationKind::ActivateTaskRegister { .. }
+                    | terminal_psi::OperationKind::PackedIntegerUnary { .. }
+                    | terminal_psi::OperationKind::PackedIntegerBinary { .. }
+                    | terminal_psi::OperationKind::PackedIntegerTernary { .. }
+                    | terminal_psi::OperationKind::PackedFloatUnary { .. }
+                    | terminal_psi::OperationKind::PackedFloatBinary { .. }
+                    | terminal_psi::OperationKind::PackedFloatTernary { .. }
+                    | terminal_psi::OperationKind::ReadTaskRegister { .. }
+                    | terminal_psi::OperationKind::ReloadSegmentDescriptors { .. }
+                    | terminal_psi::OperationKind::ReadSegmentSelector { .. }
+                    | terminal_psi::OperationKind::ReadScalarApplication { .. }
+                    | terminal_psi::OperationKind::EstablishNativeCodeLayout { .. }
+                    | terminal_psi::OperationKind::MachineAddress { .. }
+                    | terminal_psi::OperationKind::BorrowAt { .. }
+                    | terminal_psi::OperationKind::UpgradeMutability { .. }
+                    | terminal_psi::OperationKind::StorageAddress { .. }
+                    | terminal_psi::OperationKind::StorageAlignment { .. }
+                    | terminal_psi::OperationKind::FixedArrayLength { .. }
+                    | terminal_psi::OperationKind::GlobalDescriptorTable { .. }
+                    | terminal_psi::OperationKind::FxState { .. }
+                    | terminal_psi::OperationKind::EstablishAccessReference { .. }
+                    | terminal_psi::OperationKind::EstablishReference { .. }
+                    | terminal_psi::OperationKind::ReleaseReference { .. }
+                    | terminal_psi::OperationKind::EstablishScalarArray { .. }
+                    | terminal_psi::OperationKind::EstablishActivationClaim { .. }
+                    | terminal_psi::OperationKind::ReleaseActivationClaim { .. }
+                    | terminal_psi::OperationKind::SplitActivationClaim { .. }
+                    | terminal_psi::OperationKind::MergeActivationClaim { .. }
+                    | terminal_psi::OperationKind::EstablishStructuralArray { .. }
+                    | terminal_psi::OperationKind::EstablishZeroedStructural { .. }
+                    | terminal_psi::OperationKind::EstablishStructuralLocal { .. }
+                    | terminal_psi::OperationKind::EstablishPrimitiveLocal { .. }
+                    | terminal_psi::OperationKind::PrimitiveScalarRead { .. }
+                    | terminal_psi::OperationKind::StructuralByteSequenceFieldLength { .. }
+                    | terminal_psi::OperationKind::StructuralByteSequenceFieldByteStore {
+                        ..
+                    }
+                    | terminal_psi::OperationKind::WriteOnlyPrimitiveStore { .. }
+                    | terminal_psi::OperationKind::ByteSequenceStore { .. }
+                    | terminal_psi::OperationKind::StructuralByteSequenceFieldStore { .. }
+                    | terminal_psi::OperationKind::StructuralByteViewFieldStore { .. }
+                    | terminal_psi::OperationKind::StructuralByteSequenceFieldRead { .. }
+                    | terminal_psi::OperationKind::StructuralScalarFieldStore { .. }
+                    | terminal_psi::OperationKind::MoveStructuralField { .. }
+                    | terminal_psi::OperationKind::StoreStructuralField { .. }
+                    | terminal_psi::OperationKind::EstablishScalarCase { .. }
+                    | terminal_psi::OperationKind::EstablishStructuralCase { .. }
+                    | terminal_psi::OperationKind::StructuralCaseMembership { .. }
+                    | terminal_psi::OperationKind::MoveStructuralValue { .. }
+                    | terminal_psi::OperationKind::DecomposeStructuralValue { .. }
+                    | terminal_psi::OperationKind::TransformContent { .. }
+                    | terminal_psi::OperationKind::StructuralLeafCopy { .. }
+                    | terminal_psi::OperationKind::StructuralCaseLeafCopy { .. }
+                    | terminal_psi::OperationKind::EstablishByteSequenceConcatenation { .. }
+                    | terminal_psi::OperationKind::EstablishByteSequenceLiteral { .. }
+                    | terminal_psi::OperationKind::ByteSequenceLength { .. }
+                    | terminal_psi::OperationKind::ByteSequenceRead { .. }
+                    | terminal_psi::OperationKind::ByteSequenceWrite { .. }
+                    | terminal_psi::OperationKind::ByteSequenceSubslice { .. }
+                    | terminal_psi::OperationKind::ByteSequencePredicate { .. }
+                    | terminal_psi::OperationKind::ByteSequenceEqual { .. }
+                    | terminal_psi::OperationKind::EstablishElementView { .. }
+                    | terminal_psi::OperationKind::EstablishMutableElementView { .. }
+                    | terminal_psi::OperationKind::ElementViewLength { .. }
+                    | terminal_psi::OperationKind::ElementViewRead { .. }
+                    | terminal_psi::OperationKind::ElementViewSubslice { .. }
+                    | terminal_psi::OperationKind::ElementViewFixedArray { .. }
+                    | terminal_psi::OperationKind::ElementViewWrite { .. }
+                    | terminal_psi::OperationKind::EstablishTrivialAffineLocal { .. }
+                    | terminal_psi::OperationKind::EstablishRecord { .. }
+                    | terminal_psi::OperationKind::SelectMachine { .. }
+                    | terminal_psi::OperationKind::CallMachine { .. }
+                    | terminal_psi::OperationKind::Call { .. }
+                    | terminal_psi::OperationKind::CallUnit { .. }
+                    | terminal_psi::OperationKind::CallStructuralScalar { .. }
+                    | terminal_psi::OperationKind::CallStructural { .. }
+                    | terminal_psi::OperationKind::CallStructuralWithScalarArguments { .. }
+                    | terminal_psi::OperationKind::BoundaryCall { .. }
+                    | terminal_psi::OperationKind::PortWrite { .. }
+                    | terminal_psi::OperationKind::RegisterAccess { .. }
+                    | terminal_psi::OperationKind::IntegerConstant { .. }
+                    | terminal_psi::OperationKind::BooleanConstant { .. }
+                    | terminal_psi::OperationKind::IeeeFloatConstant { .. }
+                    | terminal_psi::OperationKind::FloatResultPolicy { .. }
+                    | terminal_psi::OperationKind::IeeeFloatCompare { .. }
+                    | terminal_psi::OperationKind::ScalarRepresentationView { .. }
+                    | terminal_psi::OperationKind::NearestIeeeFloatFusedMultiplyAdd { .. }
+                    | terminal_psi::OperationKind::BooleanStructuralField { .. }
+                    | terminal_psi::OperationKind::ScalarStructuralField { .. }
+                    | terminal_psi::OperationKind::BooleanNot { .. }
+                    | terminal_psi::OperationKind::BooleanEqual { .. }
+                    | terminal_psi::OperationKind::IntegerEqual { .. }
+                    | terminal_psi::OperationKind::IntegerLessThan { .. }
+                    | terminal_psi::OperationKind::IntegerLessOrEqual { .. }
+                    | terminal_psi::OperationKind::IntegerBitwiseNot { .. }
+                    | terminal_psi::OperationKind::IntegerBitOp { .. }
+                    | terminal_psi::OperationKind::IntegerWiden { .. }
+                    | terminal_psi::OperationKind::IntegerExactCast { .. }
+                    | terminal_psi::OperationKind::IntegerBitwiseAnd { .. }
+                    | terminal_psi::OperationKind::IntegerBitwiseOr { .. }
+                    | terminal_psi::OperationKind::IntegerBitwiseXor { .. }
+                    | terminal_psi::OperationKind::WrappingIntegerShiftLeft { .. }
+                    | terminal_psi::OperationKind::WrappingIntegerShiftRight { .. }
+                    | terminal_psi::OperationKind::ExactIntegerShiftLeft { .. }
+                    | terminal_psi::OperationKind::ExactIntegerShiftRight { .. }
+                    | terminal_psi::OperationKind::ExactIntegerMultiply { .. }
+                    | terminal_psi::OperationKind::ExactIntegerDivide { .. }
+                    | terminal_psi::OperationKind::ExactIntegerRemainder { .. }
+                    | terminal_psi::OperationKind::WrappingIntegerDivide { .. }
+                    | terminal_psi::OperationKind::WrappingIntegerRemainder { .. }
+                    | terminal_psi::OperationKind::SaturatingIntegerDivide { .. }
+                    | terminal_psi::OperationKind::SaturatingIntegerRemainder { .. }
+                    | terminal_psi::OperationKind::WrappingIntegerAdd { .. }
+                    | terminal_psi::OperationKind::SaturatingIntegerAdd { .. }
+                    | terminal_psi::OperationKind::WrappingIntegerSubtract { .. }
+                    | terminal_psi::OperationKind::SaturatingIntegerSubtract { .. }
+                    | terminal_psi::OperationKind::WrappingIntegerMultiply { .. }
+                    | terminal_psi::OperationKind::SaturatingIntegerMultiply { .. }
+                    | terminal_psi::OperationKind::TrappingInteger { .. }
+                    | terminal_psi::OperationKind::AtomicAccess { .. }
+                    | terminal_psi::OperationKind::AtomicFence { .. } => None,
                 };
                 if let Some(kind) = kind {
                     monotone_ops.push(MonotoneOp {
@@ -1575,7 +2116,16 @@ fn recurrence_input_invariant(
                     || succ.arguments.get(pos) == Some(&param.id)
                     || succ.arguments.get(pos) == Some(&entry_arg)
             }),
-            _ => true,
+            terminal_psi::Terminator::EliminateEmpty { .. }
+            | terminal_psi::Terminator::InvokeNoNormal { .. }
+            | terminal_psi::Terminator::ExternalCompletion { .. }
+            | terminal_psi::Terminator::Jump { .. }
+            | terminal_psi::Terminator::StructuralCase { .. }
+            | terminal_psi::Terminator::Return { .. }
+            | terminal_psi::Terminator::ReturnUnit { .. }
+            | terminal_psi::Terminator::ReturnStructural { .. }
+            | terminal_psi::Terminator::Crash { .. }
+            | terminal_psi::Terminator::PrivilegeExit { .. } => true,
         });
         if forwarded_everywhere && param.id != entry_arg {
             candidates.push(Proposition::Equal(
@@ -1594,7 +2144,32 @@ fn recurrence_input_invariant(
         {
             let terms = match premise.as_ref() {
                 Proposition::Conjunction(terms) => terms.as_slice(),
-                term => std::slice::from_ref(term),
+                term @ Proposition::Truth
+                | term @ Proposition::Falsehood
+                | term @ Proposition::Atom(_)
+                | term @ Proposition::CpuSupports(_)
+                | term @ Proposition::Equal(..)
+                | term @ Proposition::LessThan(..)
+                | term @ Proposition::LessOrEqual(..)
+                | term @ Proposition::IntegerMathEqual(..)
+                | term @ Proposition::IntegerMathLessThan(..)
+                | term @ Proposition::IntegerMathLessOrEqual(..)
+                | term @ Proposition::IeeeFloatComparison { .. }
+                | term @ Proposition::ScalarIeeeFloatComparison { .. }
+                | term @ Proposition::StructuralCaseMembership { .. }
+                | term @ Proposition::Disjunction(_)
+                | term @ Proposition::Implication { .. }
+                | term @ Proposition::ContentConservation(_)
+                | term @ Proposition::FloatIntegerConversion(_)
+                | term @ Proposition::IeeeFloatIntegerExact { .. }
+                | term @ Proposition::IntegerIeeeFloatExact { .. }
+                | term @ Proposition::DeclarationIdentity(_)
+                | term @ Proposition::IsMere(_)
+                | term @ Proposition::Squash(_)
+                | term @ Proposition::Boxed(_)
+                | term @ Proposition::Universal { .. }
+                | term @ Proposition::PortWritten { .. }
+                | term @ Proposition::ModelSpecificWritten { .. } => std::slice::from_ref(term),
             };
             if !terms
                 .iter()
@@ -1625,7 +2200,41 @@ fn recurrence_input_invariant(
                         pending.push(left);
                         pending.push(right);
                     }
-                    _ => {
+                    ScalarTerm::DeclarationApplication { .. }
+                    | ScalarTerm::Application { .. }
+                    | ScalarTerm::StructuralRead { .. }
+                    | ScalarTerm::IeeeFloatLiteral(_)
+                    | ScalarTerm::BooleanField { .. }
+                    | ScalarTerm::IntegerField { .. }
+                    | ScalarTerm::IeeeFloatField { .. }
+                    | ScalarTerm::ViewExtent { .. }
+                    | ScalarTerm::Boolean(_)
+                    | ScalarTerm::BooleanNot { .. }
+                    | ScalarTerm::BooleanEqual { .. }
+                    | ScalarTerm::IntegerEqual { .. }
+                    | ScalarTerm::IntegerLessThan { .. }
+                    | ScalarTerm::IntegerLessOrEqual { .. }
+                    | ScalarTerm::IntegerBitwiseAnd { .. }
+                    | ScalarTerm::IntegerBitwiseNot { .. }
+                    | ScalarTerm::IntegerWiden { .. }
+                    | ScalarTerm::IntegerExactCast { .. }
+                    | ScalarTerm::IntegerBitwiseOr { .. }
+                    | ScalarTerm::IntegerBitwiseXor { .. }
+                    | ScalarTerm::WrappingIntegerShiftLeft { .. }
+                    | ScalarTerm::WrappingIntegerShiftRight { .. }
+                    | ScalarTerm::ExactIntegerShiftLeft { .. }
+                    | ScalarTerm::ExactIntegerShiftRight { .. }
+                    | ScalarTerm::ExactIntegerDivide { .. }
+                    | ScalarTerm::ExactIntegerRemainder { .. }
+                    | ScalarTerm::WrappingIntegerDivide { .. }
+                    | ScalarTerm::WrappingIntegerRemainder { .. }
+                    | ScalarTerm::SaturatingIntegerDivide { .. }
+                    | ScalarTerm::SaturatingIntegerRemainder { .. }
+                    | ScalarTerm::SaturatingIntegerAdd { .. }
+                    | ScalarTerm::SaturatingIntegerSubtract { .. }
+                    | ScalarTerm::SaturatingIntegerMultiply { .. }
+                    | ScalarTerm::ByteSequencePredicate { .. }
+                    | ScalarTerm::IeeeFloatBits { .. } => {
                         closed = false;
                         break;
                     }

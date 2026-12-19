@@ -103,7 +103,31 @@ pub(super) fn pointwise(
                     function,
                     scrutinee,
                 }),
-                _ => {
+                Term::Dummy
+                | Term::Variable(_)
+                | Term::Sort(_)
+                | Term::Pi { .. }
+                | Term::Lambda { .. }
+                | Term::Apply { .. }
+                | Term::Sigma { .. }
+                | Term::Pair { .. }
+                | Term::Fst { .. }
+                | Term::Snd { .. }
+                | Term::Two
+                | Term::TwoZero
+                | Term::TwoOne
+                | Term::CaseTwo { .. }
+                | Term::Id { .. }
+                | Term::Refl { .. }
+                | Term::IdElim { .. }
+                | Term::Empty
+                | Term::EmptyElim { .. }
+                | Term::SquashIntro { .. }
+                | Term::SquashElim { .. }
+                | Term::Box { .. }
+                | Term::BoxIntro { .. }
+                | Term::BoxElim { .. }
+                | Term::Constant { .. } => {
                     let motive = arena.insert(Term::Lambda {
                         domain: found,
                         body: lifted,
@@ -143,7 +167,30 @@ pub(super) fn pointwise(
             return Ok(arena.insert(Term::Lambda { domain, body }));
         }
         _ if at.binders == 0 => {}
-        _ => return Err(SearchError::NoProof),
+        Term::Dummy
+        | Term::Variable(_)
+        | Term::Sort(_)
+        | Term::Pi { .. }
+        | Term::Lambda { .. }
+        | Term::Apply { .. }
+        | Term::Sigma { .. }
+        | Term::Pair { .. }
+        | Term::Fst { .. }
+        | Term::Snd { .. }
+        | Term::Two
+        | Term::TwoZero
+        | Term::TwoOne
+        | Term::CaseTwo { .. }
+        | Term::Id { .. }
+        | Term::Refl { .. }
+        | Term::IdElim { .. }
+        | Term::Empty
+        | Term::EmptyElim { .. }
+        | Term::SquashIntro { .. }
+        | Term::SquashElim { .. }
+        | Term::BoxIntro { .. }
+        | Term::BoxElim { .. }
+        | Term::Constant { .. } => return Err(SearchError::NoProof),
     }
     // Every binder is introduced: apply the row to a proof of each premise.
     let mut row = at.row;
@@ -616,7 +663,28 @@ pub(super) fn render(
             render(arena, entries, left, names),
             render(arena, entries, right, names)
         ),
-        _ => "?".to_owned(),
+        Term::Dummy
+        | Term::Sort(_)
+        | Term::Pi { .. }
+        | Term::Lambda { .. }
+        | Term::Sigma { .. }
+        | Term::Pair { .. }
+        | Term::Fst { .. }
+        | Term::Snd { .. }
+        | Term::Two
+        | Term::TwoZero
+        | Term::TwoOne
+        | Term::CaseTwo { .. }
+        | Term::Refl { .. }
+        | Term::IdElim { .. }
+        | Term::Empty
+        | Term::EmptyElim { .. }
+        | Term::Squash { .. }
+        | Term::SquashIntro { .. }
+        | Term::SquashElim { .. }
+        | Term::Box { .. }
+        | Term::BoxIntro { .. }
+        | Term::BoxElim { .. } => "?".to_owned(),
     }
 }
 

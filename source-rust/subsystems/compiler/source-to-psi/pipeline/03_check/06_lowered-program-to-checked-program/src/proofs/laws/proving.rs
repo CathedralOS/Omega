@@ -799,7 +799,9 @@ impl Proving<'_> {
                     let rest = shape.field(self.arena, case, 0, rest);
                     self.guard(inner, order, ranked, rest, data, script, reported)?
                 }
-                _ => self.case(inner, script, reported)?,
+                Split::Cases | Split::Induction | Split::Fuel { .. } | Split::Guard => {
+                    self.case(inner, script, reported)?
+                }
             };
             for &domain in bound_again.iter().rev() {
                 branch = self.arena.insert(Term::Lambda {

@@ -293,7 +293,9 @@ impl Carry<'_> {
             semantic_vocabulary::InvocationSite::Operation(operation) => {
                 crate::operation_result(lowered, operation)
             }
-            _ => None,
+            semantic_vocabulary::InvocationSite::ExternalCompletion(_)
+            | semantic_vocabulary::InvocationSite::InvokeNoNormal(_)
+            | semantic_vocabulary::InvocationSite::Cleanup { .. } => None,
         };
         Ok(Witness {
             tables,
@@ -361,7 +363,20 @@ impl Carry<'_> {
                 let kind = *kind;
                 Box::new(move |other| *other == kind)
             }
-            _ => {
+            ObligationKind::Claim { .. }
+            | ObligationKind::Loan { .. }
+            | ObligationKind::RestorationWindow { .. }
+            | ObligationKind::DomainDebt { .. }
+            | ObligationKind::EstablishmentDebt { .. }
+            | ObligationKind::ExecutableMembership { .. }
+            | ObligationKind::IrrefutableCase { .. }
+            | ObligationKind::IntegerWidthPositive { .. }
+            | ObligationKind::TheoremRequirement { .. }
+            | ObligationKind::ArrivalInvariant { .. }
+            | ObligationKind::PublishedGuarantee { .. }
+            | ObligationKind::CrashCoverage { .. }
+            | ObligationKind::WellFoundedness { .. }
+            | ObligationKind::RankComparison { .. } => {
                 return Err(self.refuse(
                     RefusalReason::ForeignIdentity,
                     concerns,
@@ -540,7 +555,9 @@ impl Carry<'_> {
             semantic_vocabulary::InvocationSite::Operation(operation) => {
                 crate::operation_result(self.lowered, operation)
             }
-            _ => None,
+            semantic_vocabulary::InvocationSite::ExternalCompletion(_)
+            | semantic_vocabulary::InvocationSite::InvokeNoNormal(_)
+            | semantic_vocabulary::InvocationSite::Cleanup { .. } => None,
         };
         Ok((crate::scalar_actuals(&row.actuals), result))
     }

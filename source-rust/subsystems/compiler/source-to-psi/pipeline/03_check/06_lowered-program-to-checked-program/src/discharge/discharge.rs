@@ -438,7 +438,25 @@ impl Discharge {
                             evidence,
                         });
                     }
-                    _ => continue,
+                    ObligationKind::Claim { .. }
+                    | ObligationKind::Loan { .. }
+                    | ObligationKind::RestorationWindow { .. }
+                    | ObligationKind::DomainDebt { .. }
+                    | ObligationKind::EstablishmentDebt { .. }
+                    | ObligationKind::ExecutableMembership { .. }
+                    | ObligationKind::IrrefutableCase { .. }
+                    | ObligationKind::IntegerWidthPositive { .. }
+                    | ObligationKind::RecordIndexCompatibility { .. }
+                    | ObligationKind::TheoremRequirement { .. }
+                    | ObligationKind::CallRequirement { .. }
+                    | ObligationKind::AssemblyInstructionContract { .. }
+                    | ObligationKind::DataDomain { .. }
+                    | ObligationKind::ArrivalInvariant { .. }
+                    | ObligationKind::NormalGuarantee { .. }
+                    | ObligationKind::PublishedGuarantee { .. }
+                    | ObligationKind::CrashCoverage { .. }
+                    | ObligationKind::WellFoundedness { .. }
+                    | ObligationKind::RankComparison { .. } => continue,
                 }
             }
         }
@@ -660,7 +678,25 @@ fn build_machine_seals(
                     evidence: *evidence,
                 });
             }
-            _ => continue,
+            ObligationKind::Claim { .. }
+            | ObligationKind::Loan { .. }
+            | ObligationKind::RestorationWindow { .. }
+            | ObligationKind::DomainDebt { .. }
+            | ObligationKind::EstablishmentDebt { .. }
+            | ObligationKind::ExecutableMembership { .. }
+            | ObligationKind::IrrefutableCase { .. }
+            | ObligationKind::IntegerWidthPositive { .. }
+            | ObligationKind::RecordIndexCompatibility { .. }
+            | ObligationKind::TheoremRequirement { .. }
+            | ObligationKind::CallRequirement { .. }
+            | ObligationKind::AssemblyInstructionContract { .. }
+            | ObligationKind::DataDomain { .. }
+            | ObligationKind::ArrivalInvariant { .. }
+            | ObligationKind::NormalGuarantee { .. }
+            | ObligationKind::PublishedGuarantee { .. }
+            | ObligationKind::CrashCoverage { .. }
+            | ObligationKind::WellFoundedness { .. }
+            | ObligationKind::RankComparison { .. } => continue,
         }
     }
 

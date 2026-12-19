@@ -457,7 +457,27 @@ pub(super) fn conclude(
                         .and_then(|text| text.source)
                         .map(SourceOrigin::Authored)
                 }
-                _ => None,
+                ObligationKind::Claim { .. }
+                | ObligationKind::Loan { .. }
+                | ObligationKind::RestorationWindow { .. }
+                | ObligationKind::DomainDebt { .. }
+                | ObligationKind::EstablishmentDebt { .. }
+                | ObligationKind::ExecutableMembership { .. }
+                | ObligationKind::IrrefutableCase { .. }
+                | ObligationKind::IntegerWidthPositive { .. }
+                | ObligationKind::RecordIndexCompatibility { .. }
+                | ObligationKind::TheoremRequirement { .. }
+                | ObligationKind::CallRequirement { .. }
+                | ObligationKind::CollectionRequirement { .. }
+                | ObligationKind::OperationSafety { .. }
+                | ObligationKind::AssemblyInstructionContract { .. }
+                | ObligationKind::DataDomain { .. }
+                | ObligationKind::ArrivalInvariant { .. }
+                | ObligationKind::NormalGuarantee { .. }
+                | ObligationKind::PublishedGuarantee { .. }
+                | ObligationKind::CrashCoverage { .. }
+                | ObligationKind::WellFoundedness { .. }
+                | ObligationKind::RankComparison { .. } => None,
             };
             let detail = match result
                 .counterexamples
@@ -572,7 +592,13 @@ pub(super) fn conclude(
                     machine,
                     conflict.at,
                 )?,
-                at => source_of(sources, machine, at)?,
+                at @ Construct::Machine
+                | at @ Construct::Block(_)
+                | at @ Construct::Operation(_)
+                | at @ Construct::Edge(_)
+                | at @ Construct::Value(_)
+                | at @ Construct::Place(_)
+                | at @ Construct::Invocation(_) => source_of(sources, machine, at)?,
             };
             conflicts.push(ConflictingUse {
                 machine,

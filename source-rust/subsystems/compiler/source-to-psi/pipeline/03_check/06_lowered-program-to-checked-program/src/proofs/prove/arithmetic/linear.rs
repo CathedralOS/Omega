@@ -235,7 +235,10 @@ impl Form {
                     self.add_atom(id, factor)?;
                 }
             }
-            _ => {
+            IntegerMathTerm::MathValue { .. }
+            | IntegerMathTerm::ShiftLeft { .. }
+            | IntegerMathTerm::Quotient(..)
+            | IntegerMathTerm::Remainder(..) => {
                 let id = interner.intern(term);
                 self.add_atom(id, factor)?;
             }
@@ -329,7 +332,49 @@ impl Form {
                 });
                 Some(Self::atom_id(atom))
             }
-            _ => None,
+            ScalarTerm::DeclarationApplication { .. }
+            | ScalarTerm::Application { .. }
+            | ScalarTerm::StructuralRead { .. }
+            | ScalarTerm::IeeeFloatLiteral(_)
+            | ScalarTerm::Value { .. }
+            | ScalarTerm::BooleanField { .. }
+            | ScalarTerm::IntegerField { .. }
+            | ScalarTerm::IeeeFloatField { .. }
+            | ScalarTerm::ViewExtent { .. }
+            | ScalarTerm::Boolean(_)
+            | ScalarTerm::BooleanNot { .. }
+            | ScalarTerm::BooleanEqual { .. }
+            | ScalarTerm::IntegerEqual { .. }
+            | ScalarTerm::IntegerLessThan { .. }
+            | ScalarTerm::IntegerLessOrEqual { .. }
+            | ScalarTerm::IntegerBitwiseAnd { .. }
+            | ScalarTerm::IntegerBitwiseNot { .. }
+            | ScalarTerm::IntegerWiden { .. }
+            | ScalarTerm::IntegerExactCast { .. }
+            | ScalarTerm::IntegerBitwiseOr { .. }
+            | ScalarTerm::IntegerBitwiseXor { .. }
+            | ScalarTerm::WrappingIntegerShiftLeft { .. }
+            | ScalarTerm::WrappingIntegerShiftRight { .. }
+            | ScalarTerm::ExactIntegerShiftLeft { .. }
+            | ScalarTerm::ExactIntegerShiftRight { .. }
+            | ScalarTerm::ExactIntegerAdd { .. }
+            | ScalarTerm::ExactIntegerSubtract { .. }
+            | ScalarTerm::ExactIntegerMultiply { .. }
+            | ScalarTerm::ExactIntegerDivide { .. }
+            | ScalarTerm::ExactIntegerRemainder { .. }
+            | ScalarTerm::WrappingIntegerDivide { .. }
+            | ScalarTerm::WrappingIntegerRemainder { .. }
+            | ScalarTerm::SaturatingIntegerDivide { .. }
+            | ScalarTerm::SaturatingIntegerRemainder { .. }
+            | ScalarTerm::WrappingIntegerAdd { .. }
+            | ScalarTerm::SaturatingIntegerAdd { .. }
+            | ScalarTerm::WrappingIntegerSubtract { .. }
+            | ScalarTerm::SaturatingIntegerSubtract { .. }
+            | ScalarTerm::WrappingIntegerMultiply { .. }
+            | ScalarTerm::SaturatingIntegerMultiply { .. }
+            | ScalarTerm::ByteSequencePredicate { .. }
+            | ScalarTerm::WideInteger { .. }
+            | ScalarTerm::IeeeFloatBits { .. } => None,
         }
     }
 
@@ -417,7 +462,49 @@ impl Form {
                 })?;
                 Some(Self::atom_id(atom))
             }
-            _ => None,
+            ScalarTerm::DeclarationApplication { .. }
+            | ScalarTerm::Application { .. }
+            | ScalarTerm::StructuralRead { .. }
+            | ScalarTerm::IeeeFloatLiteral(_)
+            | ScalarTerm::Value { .. }
+            | ScalarTerm::BooleanField { .. }
+            | ScalarTerm::IntegerField { .. }
+            | ScalarTerm::IeeeFloatField { .. }
+            | ScalarTerm::ViewExtent { .. }
+            | ScalarTerm::Boolean(_)
+            | ScalarTerm::BooleanNot { .. }
+            | ScalarTerm::BooleanEqual { .. }
+            | ScalarTerm::IntegerEqual { .. }
+            | ScalarTerm::IntegerLessThan { .. }
+            | ScalarTerm::IntegerLessOrEqual { .. }
+            | ScalarTerm::IntegerBitwiseAnd { .. }
+            | ScalarTerm::IntegerBitwiseNot { .. }
+            | ScalarTerm::IntegerWiden { .. }
+            | ScalarTerm::IntegerExactCast { .. }
+            | ScalarTerm::IntegerBitwiseOr { .. }
+            | ScalarTerm::IntegerBitwiseXor { .. }
+            | ScalarTerm::WrappingIntegerShiftLeft { .. }
+            | ScalarTerm::WrappingIntegerShiftRight { .. }
+            | ScalarTerm::ExactIntegerShiftLeft { .. }
+            | ScalarTerm::ExactIntegerShiftRight { .. }
+            | ScalarTerm::ExactIntegerAdd { .. }
+            | ScalarTerm::ExactIntegerSubtract { .. }
+            | ScalarTerm::ExactIntegerMultiply { .. }
+            | ScalarTerm::ExactIntegerDivide { .. }
+            | ScalarTerm::ExactIntegerRemainder { .. }
+            | ScalarTerm::WrappingIntegerDivide { .. }
+            | ScalarTerm::WrappingIntegerRemainder { .. }
+            | ScalarTerm::SaturatingIntegerDivide { .. }
+            | ScalarTerm::SaturatingIntegerRemainder { .. }
+            | ScalarTerm::WrappingIntegerAdd { .. }
+            | ScalarTerm::SaturatingIntegerAdd { .. }
+            | ScalarTerm::WrappingIntegerSubtract { .. }
+            | ScalarTerm::SaturatingIntegerSubtract { .. }
+            | ScalarTerm::WrappingIntegerMultiply { .. }
+            | ScalarTerm::SaturatingIntegerMultiply { .. }
+            | ScalarTerm::ByteSequencePredicate { .. }
+            | ScalarTerm::WideInteger { .. }
+            | ScalarTerm::IeeeFloatBits { .. } => None,
         }
     }
 
@@ -474,7 +561,49 @@ impl Form {
                 scalar_type: ScalarType::Integer(source_type),
                 ..
             } => exact_ring(source_type) || source_type.is_address(),
-            _ => false,
+            ScalarTerm::DeclarationApplication { .. }
+            | ScalarTerm::Application { .. }
+            | ScalarTerm::StructuralRead { .. }
+            | ScalarTerm::IeeeFloatLiteral(_)
+            | ScalarTerm::Value { .. }
+            | ScalarTerm::BooleanField { .. }
+            | ScalarTerm::IntegerField { .. }
+            | ScalarTerm::IeeeFloatField { .. }
+            | ScalarTerm::ViewExtent { .. }
+            | ScalarTerm::Boolean(_)
+            | ScalarTerm::BooleanNot { .. }
+            | ScalarTerm::BooleanEqual { .. }
+            | ScalarTerm::IntegerEqual { .. }
+            | ScalarTerm::IntegerLessThan { .. }
+            | ScalarTerm::IntegerLessOrEqual { .. }
+            | ScalarTerm::IntegerBitwiseAnd { .. }
+            | ScalarTerm::IntegerBitwiseNot { .. }
+            | ScalarTerm::IntegerWiden { .. }
+            | ScalarTerm::IntegerExactCast { .. }
+            | ScalarTerm::IntegerBitwiseOr { .. }
+            | ScalarTerm::IntegerBitwiseXor { .. }
+            | ScalarTerm::WrappingIntegerShiftLeft { .. }
+            | ScalarTerm::WrappingIntegerShiftRight { .. }
+            | ScalarTerm::ExactIntegerShiftLeft { .. }
+            | ScalarTerm::ExactIntegerShiftRight { .. }
+            | ScalarTerm::ExactIntegerAdd { .. }
+            | ScalarTerm::ExactIntegerSubtract { .. }
+            | ScalarTerm::ExactIntegerMultiply { .. }
+            | ScalarTerm::ExactIntegerDivide { .. }
+            | ScalarTerm::ExactIntegerRemainder { .. }
+            | ScalarTerm::WrappingIntegerDivide { .. }
+            | ScalarTerm::WrappingIntegerRemainder { .. }
+            | ScalarTerm::SaturatingIntegerDivide { .. }
+            | ScalarTerm::SaturatingIntegerRemainder { .. }
+            | ScalarTerm::WrappingIntegerAdd { .. }
+            | ScalarTerm::SaturatingIntegerAdd { .. }
+            | ScalarTerm::WrappingIntegerSubtract { .. }
+            | ScalarTerm::SaturatingIntegerSubtract { .. }
+            | ScalarTerm::WrappingIntegerMultiply { .. }
+            | ScalarTerm::SaturatingIntegerMultiply { .. }
+            | ScalarTerm::ByteSequencePredicate { .. }
+            | ScalarTerm::WideInteger { .. }
+            | ScalarTerm::IeeeFloatBits { .. } => false,
         }
     }
 
@@ -782,12 +911,76 @@ impl CachedLinearSystem {
             Proposition::LessOrEqual(l, r)
             | Proposition::LessThan(l, r)
             | Proposition::Equal(l, r) => (l, r),
-            _ => return false,
+            Proposition::Truth
+            | Proposition::Falsehood
+            | Proposition::Atom(_)
+            | Proposition::CpuSupports(_)
+            | Proposition::IntegerMathEqual(..)
+            | Proposition::IntegerMathLessThan(..)
+            | Proposition::IntegerMathLessOrEqual(..)
+            | Proposition::IeeeFloatComparison { .. }
+            | Proposition::ScalarIeeeFloatComparison { .. }
+            | Proposition::StructuralCaseMembership { .. }
+            | Proposition::Conjunction(_)
+            | Proposition::Disjunction(_)
+            | Proposition::Implication { .. }
+            | Proposition::ContentConservation(_)
+            | Proposition::FloatIntegerConversion(_)
+            | Proposition::IeeeFloatIntegerExact { .. }
+            | Proposition::IntegerIeeeFloatExact { .. }
+            | Proposition::DeclarationIdentity(_)
+            | Proposition::IsMere(_)
+            | Proposition::Squash(_)
+            | Proposition::Boxed(_)
+            | Proposition::Universal { .. }
+            | Proposition::PortWritten { .. }
+            | Proposition::ModelSpecificWritten { .. } => return false,
         };
         let unaffected = |term: &ScalarTerm| match term {
             ScalarTerm::Value { id, .. } => self.equality_value_ids.binary_search(id).is_err(),
             ScalarTerm::Integer { .. } => true,
-            _ => false,
+            ScalarTerm::DeclarationApplication { .. }
+            | ScalarTerm::Application { .. }
+            | ScalarTerm::StructuralRead { .. }
+            | ScalarTerm::IeeeFloatLiteral(_)
+            | ScalarTerm::BooleanField { .. }
+            | ScalarTerm::IntegerField { .. }
+            | ScalarTerm::IeeeFloatField { .. }
+            | ScalarTerm::ViewExtent { .. }
+            | ScalarTerm::Boolean(_)
+            | ScalarTerm::BooleanNot { .. }
+            | ScalarTerm::BooleanEqual { .. }
+            | ScalarTerm::IntegerEqual { .. }
+            | ScalarTerm::IntegerLessThan { .. }
+            | ScalarTerm::IntegerLessOrEqual { .. }
+            | ScalarTerm::IntegerBitwiseAnd { .. }
+            | ScalarTerm::IntegerBitwiseNot { .. }
+            | ScalarTerm::IntegerWiden { .. }
+            | ScalarTerm::IntegerExactCast { .. }
+            | ScalarTerm::IntegerBitwiseOr { .. }
+            | ScalarTerm::IntegerBitwiseXor { .. }
+            | ScalarTerm::WrappingIntegerShiftLeft { .. }
+            | ScalarTerm::WrappingIntegerShiftRight { .. }
+            | ScalarTerm::ExactIntegerShiftLeft { .. }
+            | ScalarTerm::ExactIntegerShiftRight { .. }
+            | ScalarTerm::ExactIntegerAdd { .. }
+            | ScalarTerm::ExactIntegerSubtract { .. }
+            | ScalarTerm::ExactIntegerMultiply { .. }
+            | ScalarTerm::ExactIntegerDivide { .. }
+            | ScalarTerm::ExactIntegerRemainder { .. }
+            | ScalarTerm::WrappingIntegerDivide { .. }
+            | ScalarTerm::WrappingIntegerRemainder { .. }
+            | ScalarTerm::SaturatingIntegerDivide { .. }
+            | ScalarTerm::SaturatingIntegerRemainder { .. }
+            | ScalarTerm::WrappingIntegerAdd { .. }
+            | ScalarTerm::SaturatingIntegerAdd { .. }
+            | ScalarTerm::WrappingIntegerSubtract { .. }
+            | ScalarTerm::SaturatingIntegerSubtract { .. }
+            | ScalarTerm::WrappingIntegerMultiply { .. }
+            | ScalarTerm::SaturatingIntegerMultiply { .. }
+            | ScalarTerm::ByteSequencePredicate { .. }
+            | ScalarTerm::WideInteger { .. }
+            | ScalarTerm::IeeeFloatBits { .. } => false,
         };
         unaffected(left) && unaffected(right)
     }
@@ -899,7 +1092,32 @@ impl CachedLinearSystem {
                 )
             }
             Proposition::IntegerMathEqual(left, right) => (left.clone(), right.clone()),
-            _ => return None,
+            Proposition::Truth
+            | Proposition::Falsehood
+            | Proposition::Atom(_)
+            | Proposition::CpuSupports(_)
+            | Proposition::Equal(..)
+            | Proposition::LessThan(..)
+            | Proposition::LessOrEqual(..)
+            | Proposition::IntegerMathLessThan(..)
+            | Proposition::IntegerMathLessOrEqual(..)
+            | Proposition::IeeeFloatComparison { .. }
+            | Proposition::ScalarIeeeFloatComparison { .. }
+            | Proposition::StructuralCaseMembership { .. }
+            | Proposition::Conjunction(_)
+            | Proposition::Disjunction(_)
+            | Proposition::Implication { .. }
+            | Proposition::ContentConservation(_)
+            | Proposition::FloatIntegerConversion(_)
+            | Proposition::IeeeFloatIntegerExact { .. }
+            | Proposition::IntegerIeeeFloatExact { .. }
+            | Proposition::DeclarationIdentity(_)
+            | Proposition::IsMere(_)
+            | Proposition::Squash(_)
+            | Proposition::Boxed(_)
+            | Proposition::Universal { .. }
+            | Proposition::PortWritten { .. }
+            | Proposition::ModelSpecificWritten { .. } => return None,
         };
         let target = self.difference_form(&left, &right)?;
         if target.is_zero() {
@@ -959,7 +1177,31 @@ impl CachedLinearSystem {
             }
             Proposition::IntegerMathLessOrEqual(left, right)
             | Proposition::IntegerMathLessThan(left, right) => (left.clone(), right.clone()),
-            _ => return None,
+            Proposition::Truth
+            | Proposition::Falsehood
+            | Proposition::Atom(_)
+            | Proposition::CpuSupports(_)
+            | Proposition::Equal(..)
+            | Proposition::LessThan(..)
+            | Proposition::LessOrEqual(..)
+            | Proposition::IntegerMathEqual(..)
+            | Proposition::IeeeFloatComparison { .. }
+            | Proposition::ScalarIeeeFloatComparison { .. }
+            | Proposition::StructuralCaseMembership { .. }
+            | Proposition::Conjunction(_)
+            | Proposition::Disjunction(_)
+            | Proposition::Implication { .. }
+            | Proposition::ContentConservation(_)
+            | Proposition::FloatIntegerConversion(_)
+            | Proposition::IeeeFloatIntegerExact { .. }
+            | Proposition::IntegerIeeeFloatExact { .. }
+            | Proposition::DeclarationIdentity(_)
+            | Proposition::IsMere(_)
+            | Proposition::Squash(_)
+            | Proposition::Boxed(_)
+            | Proposition::Universal { .. }
+            | Proposition::PortWritten { .. }
+            | Proposition::ModelSpecificWritten { .. } => return None,
         };
         let target = self.difference_form(&left, &right)?;
         let (coefficients, residual) = self.reduce_target(target)?;
@@ -1215,7 +1457,13 @@ impl Prover<'_> {
                             }
                         }
                     }
-                    _ => {}
+                    IntegerMathTerm::IntegerLiteral(_)
+                    | IntegerMathTerm::MathValue { .. }
+                    | IntegerMathTerm::Embed(_)
+                    | IntegerMathTerm::Subtract(..)
+                    | IntegerMathTerm::ShiftLeft { .. }
+                    | IntegerMathTerm::Quotient(..)
+                    | IntegerMathTerm::Remainder(..) => {}
                 }
             }
             if !changed && !translated {
@@ -1231,7 +1479,15 @@ impl Prover<'_> {
                             IntegerMathTerm::Add(a, b) if b.as_ref() == &terms[side] => {
                                 Some(a.as_ref().clone())
                             }
-                            _ => None,
+                            IntegerMathTerm::IntegerLiteral(_)
+                            | IntegerMathTerm::MathValue { .. }
+                            | IntegerMathTerm::Embed(_)
+                            | IntegerMathTerm::Add(..)
+                            | IntegerMathTerm::Subtract(..)
+                            | IntegerMathTerm::Multiply(..)
+                            | IntegerMathTerm::ShiftLeft { .. }
+                            | IntegerMathTerm::Quotient(..)
+                            | IntegerMathTerm::Remainder(..) => None,
                         };
                         check(&eq.left).or_else(|| check(&eq.right))
                     }) {
@@ -1322,7 +1578,14 @@ impl Prover<'_> {
                                             &equation.left
                                         }
                                     }
-                                    _ => return None,
+                                    IntegerMathTerm::IntegerLiteral(_)
+                                    | IntegerMathTerm::MathValue { .. }
+                                    | IntegerMathTerm::Embed(_)
+                                    | IntegerMathTerm::Subtract(..)
+                                    | IntegerMathTerm::Multiply(..)
+                                    | IntegerMathTerm::ShiftLeft { .. }
+                                    | IntegerMathTerm::Quotient(..)
+                                    | IntegerMathTerm::Remainder(..) => return None,
                                 };
                                 (new_op.clone(), s_hi.clone())
                             }
@@ -1341,7 +1604,14 @@ impl Prover<'_> {
                                             &equation.left
                                         }
                                     }
-                                    _ => return None,
+                                    IntegerMathTerm::IntegerLiteral(_)
+                                    | IntegerMathTerm::MathValue { .. }
+                                    | IntegerMathTerm::Embed(_)
+                                    | IntegerMathTerm::Subtract(..)
+                                    | IntegerMathTerm::Multiply(..)
+                                    | IntegerMathTerm::ShiftLeft { .. }
+                                    | IntegerMathTerm::Quotient(..)
+                                    | IntegerMathTerm::Remainder(..) => return None,
                                 };
                                 (s_lo.clone(), new_op.clone())
                             }
@@ -1355,7 +1625,14 @@ impl Prover<'_> {
                                 b.as_ref().clone()
                             }
                             IntegerMathTerm::Add(a, _) => a.as_ref().clone(),
-                            _ => return None,
+                            IntegerMathTerm::IntegerLiteral(_)
+                            | IntegerMathTerm::MathValue { .. }
+                            | IntegerMathTerm::Embed(_)
+                            | IntegerMathTerm::Subtract(..)
+                            | IntegerMathTerm::Multiply(..)
+                            | IntegerMathTerm::ShiftLeft { .. }
+                            | IntegerMathTerm::Quotient(..)
+                            | IntegerMathTerm::Remainder(..) => return None,
                         };
                         let sub_goal = match endpoint {
                             0 => Proposition::IntegerMathLessOrEqual(old_op, rel_hi),
@@ -1444,7 +1721,31 @@ impl Prover<'_> {
             match fact.proposition() {
                 Proposition::IntegerMathEqual(..) => has_math = true,
                 Proposition::Equal(..) => {}
-                _ => continue,
+                Proposition::Truth
+                | Proposition::Falsehood
+                | Proposition::Atom(_)
+                | Proposition::CpuSupports(_)
+                | Proposition::LessThan(..)
+                | Proposition::LessOrEqual(..)
+                | Proposition::IntegerMathLessThan(..)
+                | Proposition::IntegerMathLessOrEqual(..)
+                | Proposition::IeeeFloatComparison { .. }
+                | Proposition::ScalarIeeeFloatComparison { .. }
+                | Proposition::StructuralCaseMembership { .. }
+                | Proposition::Conjunction(_)
+                | Proposition::Disjunction(_)
+                | Proposition::Implication { .. }
+                | Proposition::ContentConservation(_)
+                | Proposition::FloatIntegerConversion(_)
+                | Proposition::IeeeFloatIntegerExact { .. }
+                | Proposition::IntegerIeeeFloatExact { .. }
+                | Proposition::DeclarationIdentity(_)
+                | Proposition::IsMere(_)
+                | Proposition::Squash(_)
+                | Proposition::Boxed(_)
+                | Proposition::Universal { .. }
+                | Proposition::PortWritten { .. }
+                | Proposition::ModelSpecificWritten { .. } => continue,
             }
             count += 1;
             if count > MAX_EQUATIONS {
@@ -1574,7 +1875,32 @@ impl Prover<'_> {
                     },
                 )
             }
-            _ => node(
+            Proposition::Truth
+            | Proposition::Falsehood
+            | Proposition::Atom(_)
+            | Proposition::CpuSupports(_)
+            | Proposition::LessThan(..)
+            | Proposition::LessOrEqual(..)
+            | Proposition::IntegerMathEqual(..)
+            | Proposition::IntegerMathLessThan(..)
+            | Proposition::IntegerMathLessOrEqual(..)
+            | Proposition::IeeeFloatComparison { .. }
+            | Proposition::ScalarIeeeFloatComparison { .. }
+            | Proposition::StructuralCaseMembership { .. }
+            | Proposition::Conjunction(_)
+            | Proposition::Disjunction(_)
+            | Proposition::Implication { .. }
+            | Proposition::ContentConservation(_)
+            | Proposition::FloatIntegerConversion(_)
+            | Proposition::IeeeFloatIntegerExact { .. }
+            | Proposition::IntegerIeeeFloatExact { .. }
+            | Proposition::DeclarationIdentity(_)
+            | Proposition::IsMere(_)
+            | Proposition::Squash(_)
+            | Proposition::Boxed(_)
+            | Proposition::Universal { .. }
+            | Proposition::PortWritten { .. }
+            | Proposition::ModelSpecificWritten { .. } => node(
                 transported.clone(),
                 ProofRule::IntegerOrderAntisymmetry {
                     forward: Arc::new(forward),
@@ -1608,7 +1934,29 @@ impl Prover<'_> {
         let strict = match goal {
             Proposition::LessOrEqual(..) | Proposition::IntegerMathLessOrEqual(..) => false,
             Proposition::LessThan(..) | Proposition::IntegerMathLessThan(..) => true,
-            _ => return None,
+            Proposition::Truth
+            | Proposition::Falsehood
+            | Proposition::Atom(_)
+            | Proposition::CpuSupports(_)
+            | Proposition::Equal(..)
+            | Proposition::IntegerMathEqual(..)
+            | Proposition::IeeeFloatComparison { .. }
+            | Proposition::ScalarIeeeFloatComparison { .. }
+            | Proposition::StructuralCaseMembership { .. }
+            | Proposition::Conjunction(_)
+            | Proposition::Disjunction(_)
+            | Proposition::Implication { .. }
+            | Proposition::ContentConservation(_)
+            | Proposition::FloatIntegerConversion(_)
+            | Proposition::IeeeFloatIntegerExact { .. }
+            | Proposition::IntegerIeeeFloatExact { .. }
+            | Proposition::DeclarationIdentity(_)
+            | Proposition::IsMere(_)
+            | Proposition::Squash(_)
+            | Proposition::Boxed(_)
+            | Proposition::Universal { .. }
+            | Proposition::PortWritten { .. }
+            | Proposition::ModelSpecificWritten { .. } => return None,
         };
         let Some((transported, left, right, selected, values)) = (|| {
             let system = self.linear_system()?;
@@ -1638,7 +1986,33 @@ impl Prover<'_> {
                             {
                                 Some((index, prem_right.clone(), 1))
                             }
-                            _ => None,
+                            Proposition::Truth
+                            | Proposition::Falsehood
+                            | Proposition::Atom(_)
+                            | Proposition::CpuSupports(_)
+                            | Proposition::Equal(..)
+                            | Proposition::LessThan(..)
+                            | Proposition::LessOrEqual(..)
+                            | Proposition::IntegerMathEqual(..)
+                            | Proposition::IntegerMathLessThan(..)
+                            | Proposition::IntegerMathLessOrEqual(..)
+                            | Proposition::IeeeFloatComparison { .. }
+                            | Proposition::ScalarIeeeFloatComparison { .. }
+                            | Proposition::StructuralCaseMembership { .. }
+                            | Proposition::Conjunction(_)
+                            | Proposition::Disjunction(_)
+                            | Proposition::Implication { .. }
+                            | Proposition::ContentConservation(_)
+                            | Proposition::FloatIntegerConversion(_)
+                            | Proposition::IeeeFloatIntegerExact { .. }
+                            | Proposition::IntegerIeeeFloatExact { .. }
+                            | Proposition::DeclarationIdentity(_)
+                            | Proposition::IsMere(_)
+                            | Proposition::Squash(_)
+                            | Proposition::Boxed(_)
+                            | Proposition::Universal { .. }
+                            | Proposition::PortWritten { .. }
+                            | Proposition::ModelSpecificWritten { .. } => None,
                         })
                         .collect();
                     for (index, prem_term, endpoint) in candidates {
@@ -1683,7 +2057,31 @@ impl Prover<'_> {
                     self.assumptions.len(),
                 )
             }
-            _ => proof,
+            Proposition::Truth
+            | Proposition::Falsehood
+            | Proposition::Atom(_)
+            | Proposition::CpuSupports(_)
+            | Proposition::Equal(..)
+            | Proposition::IntegerMathEqual(..)
+            | Proposition::IntegerMathLessThan(..)
+            | Proposition::IntegerMathLessOrEqual(..)
+            | Proposition::IeeeFloatComparison { .. }
+            | Proposition::ScalarIeeeFloatComparison { .. }
+            | Proposition::StructuralCaseMembership { .. }
+            | Proposition::Conjunction(_)
+            | Proposition::Disjunction(_)
+            | Proposition::Implication { .. }
+            | Proposition::ContentConservation(_)
+            | Proposition::FloatIntegerConversion(_)
+            | Proposition::IeeeFloatIntegerExact { .. }
+            | Proposition::IntegerIeeeFloatExact { .. }
+            | Proposition::DeclarationIdentity(_)
+            | Proposition::IsMere(_)
+            | Proposition::Squash(_)
+            | Proposition::Boxed(_)
+            | Proposition::Universal { .. }
+            | Proposition::PortWritten { .. }
+            | Proposition::ModelSpecificWritten { .. } => proof,
         };
         if &transported == goal {
             return Some(proof);
@@ -1788,7 +2186,31 @@ impl Prover<'_> {
                         lifted = proof_admission::lift_fixed_integer_relation(stated)?;
                         &lifted
                     }
-                    _ => return None,
+                    Proposition::Truth
+                    | Proposition::Falsehood
+                    | Proposition::Atom(_)
+                    | Proposition::CpuSupports(_)
+                    | Proposition::LessThan(..)
+                    | Proposition::LessOrEqual(..)
+                    | Proposition::IntegerMathLessThan(..)
+                    | Proposition::IntegerMathLessOrEqual(..)
+                    | Proposition::IeeeFloatComparison { .. }
+                    | Proposition::ScalarIeeeFloatComparison { .. }
+                    | Proposition::StructuralCaseMembership { .. }
+                    | Proposition::Conjunction(_)
+                    | Proposition::Disjunction(_)
+                    | Proposition::Implication { .. }
+                    | Proposition::ContentConservation(_)
+                    | Proposition::FloatIntegerConversion(_)
+                    | Proposition::IeeeFloatIntegerExact { .. }
+                    | Proposition::IntegerIeeeFloatExact { .. }
+                    | Proposition::DeclarationIdentity(_)
+                    | Proposition::IsMere(_)
+                    | Proposition::Squash(_)
+                    | Proposition::Boxed(_)
+                    | Proposition::Universal { .. }
+                    | Proposition::PortWritten { .. }
+                    | Proposition::ModelSpecificWritten { .. } => return None,
                 };
                 let mut denoted_prop = denoted(self.context, mathematical)?;
                 match &mut denoted_prop {
@@ -1802,7 +2224,33 @@ impl Prover<'_> {
                             fact,
                         })
                     }
-                    _ => None,
+                    Proposition::Truth
+                    | Proposition::Falsehood
+                    | Proposition::Atom(_)
+                    | Proposition::CpuSupports(_)
+                    | Proposition::Equal(..)
+                    | Proposition::LessThan(..)
+                    | Proposition::LessOrEqual(..)
+                    | Proposition::IntegerMathEqual(..)
+                    | Proposition::IntegerMathLessThan(..)
+                    | Proposition::IntegerMathLessOrEqual(..)
+                    | Proposition::IeeeFloatComparison { .. }
+                    | Proposition::ScalarIeeeFloatComparison { .. }
+                    | Proposition::StructuralCaseMembership { .. }
+                    | Proposition::Conjunction(_)
+                    | Proposition::Disjunction(_)
+                    | Proposition::Implication { .. }
+                    | Proposition::ContentConservation(_)
+                    | Proposition::FloatIntegerConversion(_)
+                    | Proposition::IeeeFloatIntegerExact { .. }
+                    | Proposition::IntegerIeeeFloatExact { .. }
+                    | Proposition::DeclarationIdentity(_)
+                    | Proposition::IsMere(_)
+                    | Proposition::Squash(_)
+                    | Proposition::Boxed(_)
+                    | Proposition::Universal { .. }
+                    | Proposition::PortWritten { .. }
+                    | Proposition::ModelSpecificWritten { .. } => None,
                 }
             })
             .collect()
@@ -1984,7 +2432,32 @@ impl Prover<'_> {
                     (lifted, None)
                 }
                 Proposition::IntegerMathLessOrEqual(..) => (prop.clone(), None),
-                _ => continue,
+                Proposition::Truth
+                | Proposition::Falsehood
+                | Proposition::Atom(_)
+                | Proposition::CpuSupports(_)
+                | Proposition::Equal(..)
+                | Proposition::LessThan(..)
+                | Proposition::LessOrEqual(..)
+                | Proposition::IntegerMathEqual(..)
+                | Proposition::IntegerMathLessThan(..)
+                | Proposition::IeeeFloatComparison { .. }
+                | Proposition::ScalarIeeeFloatComparison { .. }
+                | Proposition::StructuralCaseMembership { .. }
+                | Proposition::Conjunction(_)
+                | Proposition::Disjunction(_)
+                | Proposition::Implication { .. }
+                | Proposition::ContentConservation(_)
+                | Proposition::FloatIntegerConversion(_)
+                | Proposition::IeeeFloatIntegerExact { .. }
+                | Proposition::IntegerIeeeFloatExact { .. }
+                | Proposition::DeclarationIdentity(_)
+                | Proposition::IsMere(_)
+                | Proposition::Squash(_)
+                | Proposition::Boxed(_)
+                | Proposition::Universal { .. }
+                | Proposition::PortWritten { .. }
+                | Proposition::ModelSpecificWritten { .. } => continue,
             };
             let Some(prem_den) = denoted(self.context, &prem_math) else {
                 continue;
@@ -2033,7 +2506,32 @@ impl Prover<'_> {
                 &lifted
             }
             Proposition::IntegerMathLessOrEqual(..) => goal,
-            _ => return None,
+            Proposition::Truth
+            | Proposition::Falsehood
+            | Proposition::Atom(_)
+            | Proposition::CpuSupports(_)
+            | Proposition::Equal(..)
+            | Proposition::LessThan(..)
+            | Proposition::LessOrEqual(..)
+            | Proposition::IntegerMathEqual(..)
+            | Proposition::IntegerMathLessThan(..)
+            | Proposition::IeeeFloatComparison { .. }
+            | Proposition::ScalarIeeeFloatComparison { .. }
+            | Proposition::StructuralCaseMembership { .. }
+            | Proposition::Conjunction(_)
+            | Proposition::Disjunction(_)
+            | Proposition::Implication { .. }
+            | Proposition::ContentConservation(_)
+            | Proposition::FloatIntegerConversion(_)
+            | Proposition::IeeeFloatIntegerExact { .. }
+            | Proposition::IntegerIeeeFloatExact { .. }
+            | Proposition::DeclarationIdentity(_)
+            | Proposition::IsMere(_)
+            | Proposition::Squash(_)
+            | Proposition::Boxed(_)
+            | Proposition::Universal { .. }
+            | Proposition::PortWritten { .. }
+            | Proposition::ModelSpecificWritten { .. } => return None,
         };
         let Proposition::IntegerMathLessOrEqual(left, IntegerMathTerm::Subtract(end, offset)) =
             mathematical
@@ -2081,7 +2579,32 @@ impl Prover<'_> {
                     proof_admission::lift_fixed_integer_relation(&transported_goal)?
                 }
                 Proposition::IntegerMathLessOrEqual(..) => transported_goal.clone(),
-                _ => return None,
+                Proposition::Truth
+                | Proposition::Falsehood
+                | Proposition::Atom(_)
+                | Proposition::CpuSupports(_)
+                | Proposition::Equal(..)
+                | Proposition::LessThan(..)
+                | Proposition::LessOrEqual(..)
+                | Proposition::IntegerMathEqual(..)
+                | Proposition::IntegerMathLessThan(..)
+                | Proposition::IeeeFloatComparison { .. }
+                | Proposition::ScalarIeeeFloatComparison { .. }
+                | Proposition::StructuralCaseMembership { .. }
+                | Proposition::Conjunction(_)
+                | Proposition::Disjunction(_)
+                | Proposition::Implication { .. }
+                | Proposition::ContentConservation(_)
+                | Proposition::FloatIntegerConversion(_)
+                | Proposition::IeeeFloatIntegerExact { .. }
+                | Proposition::IntegerIeeeFloatExact { .. }
+                | Proposition::DeclarationIdentity(_)
+                | Proposition::IsMere(_)
+                | Proposition::Squash(_)
+                | Proposition::Boxed(_)
+                | Proposition::Universal { .. }
+                | Proposition::PortWritten { .. }
+                | Proposition::ModelSpecificWritten { .. } => return None,
             };
             let Proposition::IntegerMathLessOrEqual(goal_l, goal_r) = &goal_math else {
                 return None;

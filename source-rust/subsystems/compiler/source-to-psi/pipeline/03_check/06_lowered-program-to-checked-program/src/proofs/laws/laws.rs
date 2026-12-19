@@ -158,7 +158,13 @@ fn judge_laws(
                 cases,
             ),
             LawProof::Integers => prove_integers(&mut arena, &declarations, &extras, law),
-            _ => prove_law(
+            LawProof::Direct(_)
+            | LawProof::UnderPremises { .. }
+            | LawProof::AppliedCases { .. }
+            | LawProof::Cases { .. }
+            | LawProof::Fuel { .. }
+            | LawProof::Assumed
+            | LawProof::Pointwise { .. } => prove_law(
                 &mut arena,
                 &checked_signature,
                 &declarations,
@@ -200,7 +206,7 @@ fn judge_laws(
                         LawProof::Family { cases, .. } => {
                             cases.get(case).and_then(|case| case.source)
                         }
-                        _ => judgment::script(law, case).and_then(|script| script.source),
+                        LawProof::Direct(_) | LawProof::UnderPremises { .. } | LawProof::AppliedCases { .. } | LawProof::Cases { .. } | LawProof::Fuel { .. } | LawProof::Integers | LawProof::Assumed | LawProof::Pointwise { .. } => judgment::script(law, case).and_then(|script| script.source),
                     })
                     .or(law.source),
                 cause,

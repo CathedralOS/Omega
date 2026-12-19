@@ -15,7 +15,49 @@ fn atomic_from_term(term: &ScalarTerm) -> Option<AtomicScalar> {
         ScalarTerm::Integer { scalar_type, value } if scalar_type.bits().is_some() => {
             Some(AtomicScalar::Int(*scalar_type, *value))
         }
-        _ => None,
+        ScalarTerm::DeclarationApplication { .. }
+        | ScalarTerm::Application { .. }
+        | ScalarTerm::StructuralRead { .. }
+        | ScalarTerm::IeeeFloatLiteral(_)
+        | ScalarTerm::Value { .. }
+        | ScalarTerm::BooleanField { .. }
+        | ScalarTerm::IntegerField { .. }
+        | ScalarTerm::IeeeFloatField { .. }
+        | ScalarTerm::ViewExtent { .. }
+        | ScalarTerm::BooleanNot { .. }
+        | ScalarTerm::BooleanEqual { .. }
+        | ScalarTerm::IntegerEqual { .. }
+        | ScalarTerm::IntegerLessThan { .. }
+        | ScalarTerm::IntegerLessOrEqual { .. }
+        | ScalarTerm::IntegerBitwiseAnd { .. }
+        | ScalarTerm::IntegerBitwiseNot { .. }
+        | ScalarTerm::IntegerWiden { .. }
+        | ScalarTerm::IntegerExactCast { .. }
+        | ScalarTerm::IntegerBitwiseOr { .. }
+        | ScalarTerm::IntegerBitwiseXor { .. }
+        | ScalarTerm::WrappingIntegerShiftLeft { .. }
+        | ScalarTerm::WrappingIntegerShiftRight { .. }
+        | ScalarTerm::ExactIntegerShiftLeft { .. }
+        | ScalarTerm::ExactIntegerShiftRight { .. }
+        | ScalarTerm::ExactIntegerAdd { .. }
+        | ScalarTerm::ExactIntegerSubtract { .. }
+        | ScalarTerm::ExactIntegerMultiply { .. }
+        | ScalarTerm::ExactIntegerDivide { .. }
+        | ScalarTerm::ExactIntegerRemainder { .. }
+        | ScalarTerm::WrappingIntegerDivide { .. }
+        | ScalarTerm::WrappingIntegerRemainder { .. }
+        | ScalarTerm::SaturatingIntegerDivide { .. }
+        | ScalarTerm::SaturatingIntegerRemainder { .. }
+        | ScalarTerm::Integer { .. }
+        | ScalarTerm::WrappingIntegerAdd { .. }
+        | ScalarTerm::SaturatingIntegerAdd { .. }
+        | ScalarTerm::WrappingIntegerSubtract { .. }
+        | ScalarTerm::SaturatingIntegerSubtract { .. }
+        | ScalarTerm::WrappingIntegerMultiply { .. }
+        | ScalarTerm::SaturatingIntegerMultiply { .. }
+        | ScalarTerm::ByteSequencePredicate { .. }
+        | ScalarTerm::WideInteger { .. }
+        | ScalarTerm::IeeeFloatBits { .. } => None,
     }
 }
 
@@ -136,7 +178,48 @@ fn eval_atomic_scalar<V: ScalarLookup>(term: &ScalarTerm, values: &V) -> Option<
             Some(AtomicScalar::Int(*scalar_type, *value))
         }
         ScalarTerm::Value { id, scalar_type } => values.get_atomic(*id, *scalar_type),
-        _ => None,
+        ScalarTerm::DeclarationApplication { .. }
+        | ScalarTerm::Application { .. }
+        | ScalarTerm::StructuralRead { .. }
+        | ScalarTerm::IeeeFloatLiteral(_)
+        | ScalarTerm::BooleanField { .. }
+        | ScalarTerm::IntegerField { .. }
+        | ScalarTerm::IeeeFloatField { .. }
+        | ScalarTerm::ViewExtent { .. }
+        | ScalarTerm::BooleanNot { .. }
+        | ScalarTerm::BooleanEqual { .. }
+        | ScalarTerm::IntegerEqual { .. }
+        | ScalarTerm::IntegerLessThan { .. }
+        | ScalarTerm::IntegerLessOrEqual { .. }
+        | ScalarTerm::IntegerBitwiseAnd { .. }
+        | ScalarTerm::IntegerBitwiseNot { .. }
+        | ScalarTerm::IntegerWiden { .. }
+        | ScalarTerm::IntegerExactCast { .. }
+        | ScalarTerm::IntegerBitwiseOr { .. }
+        | ScalarTerm::IntegerBitwiseXor { .. }
+        | ScalarTerm::WrappingIntegerShiftLeft { .. }
+        | ScalarTerm::WrappingIntegerShiftRight { .. }
+        | ScalarTerm::ExactIntegerShiftLeft { .. }
+        | ScalarTerm::ExactIntegerShiftRight { .. }
+        | ScalarTerm::ExactIntegerAdd { .. }
+        | ScalarTerm::ExactIntegerSubtract { .. }
+        | ScalarTerm::ExactIntegerMultiply { .. }
+        | ScalarTerm::ExactIntegerDivide { .. }
+        | ScalarTerm::ExactIntegerRemainder { .. }
+        | ScalarTerm::WrappingIntegerDivide { .. }
+        | ScalarTerm::WrappingIntegerRemainder { .. }
+        | ScalarTerm::SaturatingIntegerDivide { .. }
+        | ScalarTerm::SaturatingIntegerRemainder { .. }
+        | ScalarTerm::Integer { .. }
+        | ScalarTerm::WrappingIntegerAdd { .. }
+        | ScalarTerm::SaturatingIntegerAdd { .. }
+        | ScalarTerm::WrappingIntegerSubtract { .. }
+        | ScalarTerm::SaturatingIntegerSubtract { .. }
+        | ScalarTerm::WrappingIntegerMultiply { .. }
+        | ScalarTerm::SaturatingIntegerMultiply { .. }
+        | ScalarTerm::ByteSequencePredicate { .. }
+        | ScalarTerm::WideInteger { .. }
+        | ScalarTerm::IeeeFloatBits { .. } => None,
     }
 }
 
@@ -197,7 +280,47 @@ fn eval_atomic_fast<V: ScalarLookup>(
                 ScalarTerm::IntegerEqual { .. } => ord == Ordering::Equal,
                 ScalarTerm::IntegerLessThan { .. } => ord == Ordering::Less,
                 ScalarTerm::IntegerLessOrEqual { .. } => ord != Ordering::Greater,
-                _ => unreachable!(),
+                ScalarTerm::DeclarationApplication { .. }
+                | ScalarTerm::Application { .. }
+                | ScalarTerm::StructuralRead { .. }
+                | ScalarTerm::IeeeFloatLiteral(_)
+                | ScalarTerm::Value { .. }
+                | ScalarTerm::BooleanField { .. }
+                | ScalarTerm::IntegerField { .. }
+                | ScalarTerm::IeeeFloatField { .. }
+                | ScalarTerm::ViewExtent { .. }
+                | ScalarTerm::Boolean(_)
+                | ScalarTerm::BooleanNot { .. }
+                | ScalarTerm::BooleanEqual { .. }
+                | ScalarTerm::IntegerBitwiseAnd { .. }
+                | ScalarTerm::IntegerBitwiseNot { .. }
+                | ScalarTerm::IntegerWiden { .. }
+                | ScalarTerm::IntegerExactCast { .. }
+                | ScalarTerm::IntegerBitwiseOr { .. }
+                | ScalarTerm::IntegerBitwiseXor { .. }
+                | ScalarTerm::WrappingIntegerShiftLeft { .. }
+                | ScalarTerm::WrappingIntegerShiftRight { .. }
+                | ScalarTerm::ExactIntegerShiftLeft { .. }
+                | ScalarTerm::ExactIntegerShiftRight { .. }
+                | ScalarTerm::ExactIntegerAdd { .. }
+                | ScalarTerm::ExactIntegerSubtract { .. }
+                | ScalarTerm::ExactIntegerMultiply { .. }
+                | ScalarTerm::ExactIntegerDivide { .. }
+                | ScalarTerm::ExactIntegerRemainder { .. }
+                | ScalarTerm::WrappingIntegerDivide { .. }
+                | ScalarTerm::WrappingIntegerRemainder { .. }
+                | ScalarTerm::SaturatingIntegerDivide { .. }
+                | ScalarTerm::SaturatingIntegerRemainder { .. }
+                | ScalarTerm::Integer { .. }
+                | ScalarTerm::WrappingIntegerAdd { .. }
+                | ScalarTerm::SaturatingIntegerAdd { .. }
+                | ScalarTerm::WrappingIntegerSubtract { .. }
+                | ScalarTerm::SaturatingIntegerSubtract { .. }
+                | ScalarTerm::WrappingIntegerMultiply { .. }
+                | ScalarTerm::SaturatingIntegerMultiply { .. }
+                | ScalarTerm::ByteSequencePredicate { .. }
+                | ScalarTerm::WideInteger { .. }
+                | ScalarTerm::IeeeFloatBits { .. } => unreachable!(),
             };
             Some(AtomicScalar::Bool(result))
         }
@@ -319,7 +442,40 @@ fn eval_atomic_fast<V: ScalarLookup>(
                 .admits(res)
                 .then_some(AtomicScalar::Int(*scalar_type, res))
         }
-        _ => None,
+        ScalarTerm::DeclarationApplication { .. }
+        | ScalarTerm::Application { .. }
+        | ScalarTerm::StructuralRead { .. }
+        | ScalarTerm::IeeeFloatLiteral(_)
+        | ScalarTerm::Value { .. }
+        | ScalarTerm::BooleanField { .. }
+        | ScalarTerm::IntegerField { .. }
+        | ScalarTerm::IeeeFloatField { .. }
+        | ScalarTerm::ViewExtent { .. }
+        | ScalarTerm::Boolean(_)
+        | ScalarTerm::IntegerBitwiseNot { .. }
+        | ScalarTerm::IntegerWiden { .. }
+        | ScalarTerm::IntegerExactCast { .. }
+        | ScalarTerm::WrappingIntegerShiftLeft { .. }
+        | ScalarTerm::WrappingIntegerShiftRight { .. }
+        | ScalarTerm::ExactIntegerShiftLeft { .. }
+        | ScalarTerm::ExactIntegerShiftRight { .. }
+        | ScalarTerm::ExactIntegerMultiply { .. }
+        | ScalarTerm::ExactIntegerDivide { .. }
+        | ScalarTerm::ExactIntegerRemainder { .. }
+        | ScalarTerm::WrappingIntegerDivide { .. }
+        | ScalarTerm::WrappingIntegerRemainder { .. }
+        | ScalarTerm::SaturatingIntegerDivide { .. }
+        | ScalarTerm::SaturatingIntegerRemainder { .. }
+        | ScalarTerm::Integer { .. }
+        | ScalarTerm::WrappingIntegerAdd { .. }
+        | ScalarTerm::SaturatingIntegerAdd { .. }
+        | ScalarTerm::WrappingIntegerSubtract { .. }
+        | ScalarTerm::SaturatingIntegerSubtract { .. }
+        | ScalarTerm::WrappingIntegerMultiply { .. }
+        | ScalarTerm::SaturatingIntegerMultiply { .. }
+        | ScalarTerm::ByteSequencePredicate { .. }
+        | ScalarTerm::WideInteger { .. }
+        | ScalarTerm::IeeeFloatBits { .. } => None,
     }
 }
 
@@ -511,7 +667,25 @@ pub(super) fn eval_prop_fast<V: ScalarLookup>(
             }
             known_predicate_with_literals(prop, |id| values.get_owned(id))
         }
-        _ => {
+        Proposition::Atom(_)
+        | Proposition::CpuSupports(_)
+        | Proposition::IntegerMathEqual(..)
+        | Proposition::IntegerMathLessThan(..)
+        | Proposition::IntegerMathLessOrEqual(..)
+        | Proposition::IeeeFloatComparison { .. }
+        | Proposition::ScalarIeeeFloatComparison { .. }
+        | Proposition::StructuralCaseMembership { .. }
+        | Proposition::ContentConservation(_)
+        | Proposition::FloatIntegerConversion(_)
+        | Proposition::IeeeFloatIntegerExact { .. }
+        | Proposition::IntegerIeeeFloatExact { .. }
+        | Proposition::DeclarationIdentity(_)
+        | Proposition::IsMere(_)
+        | Proposition::Squash(_)
+        | Proposition::Boxed(_)
+        | Proposition::Universal { .. }
+        | Proposition::PortWritten { .. }
+        | Proposition::ModelSpecificWritten { .. } => {
             let lookup_owned = |id: ValueId| values.get_owned(id);
             if !has_structural_reads || !proposition_has_structural_read(prop) {
                 return known_predicate_with_literals(prop, lookup_owned);

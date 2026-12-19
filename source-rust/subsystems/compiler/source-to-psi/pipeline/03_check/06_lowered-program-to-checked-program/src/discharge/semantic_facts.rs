@@ -148,7 +148,19 @@ fn resolve_evidence_kind(
             .ok()?;
             Some(SupportingEvidenceKind::KernelProofDigest(digest))
         }
-        _ => Some(SupportingEvidenceKind::CheckedObligationVerdict(
+        Discharged::RetainedMembership
+        | Discharged::Identity(_)
+        | Discharged::SpecializedIndex(_)
+        | Discharged::Identities(_)
+        | Discharged::ConservedContent(_)
+        | Discharged::Law(_)
+        | Discharged::TargetCondition(_)
+        | Discharged::EveryExit(_)
+        | Discharged::Window(_)
+        | Discharged::Preserved
+        | Discharged::Lent
+        | Discharged::FiniteIntegerRanking(_)
+        | Discharged::Verified => Some(SupportingEvidenceKind::CheckedObligationVerdict(
             obligation.get(),
         )),
     }
@@ -318,7 +330,19 @@ fn classify_obligation(
                         },
                     ),
                 )),
-                _ => Some((
+                Discharged::RetainedMembership
+                | Discharged::Identity(_)
+                | Discharged::SpecializedIndex(_)
+                | Discharged::Identities(_)
+                | Discharged::MixedConjunction(_)
+                | Discharged::ConservedContent(_)
+                | Discharged::ProofEvidence(_)
+                | Discharged::Law(_)
+                | Discharged::TargetCondition(_)
+                | Discharged::EveryExit(_)
+                | Discharged::Lent
+                | Discharged::FiniteIntegerRanking(_)
+                | Discharged::Verified => Some((
                     FactFamily::DataDomainInvariantWindow,
                     subject,
                     FactValidityScope::PostOperation(operation.get()),
@@ -335,7 +359,20 @@ fn classify_obligation(
         ObligationKind::NormalGuarantee { exit, .. } => {
             let family = match discharged {
                 Discharged::ConservedContent(_) => FactFamily::OwnershipCleanup,
-                _ => FactFamily::RelationalOrderEquality,
+                Discharged::RetainedMembership
+                | Discharged::Identity(_)
+                | Discharged::SpecializedIndex(_)
+                | Discharged::Identities(_)
+                | Discharged::MixedConjunction(_)
+                | Discharged::ProofEvidence(_)
+                | Discharged::Law(_)
+                | Discharged::TargetCondition(_)
+                | Discharged::EveryExit(_)
+                | Discharged::Window(_)
+                | Discharged::Preserved
+                | Discharged::Lent
+                | Discharged::FiniteIntegerRanking(_)
+                | Discharged::Verified => FactFamily::RelationalOrderEquality,
             };
             Some((
                 family,

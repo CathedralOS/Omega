@@ -362,7 +362,14 @@ fn backing_index_selector(
         Segment::RuntimeIndex { selector } => Some(
             terminal_semantics::plain_affine::IndexSelector::Runtime(*selector),
         ),
-        _ => None,
+        Segment::Field(_)
+        | Segment::Case(_)
+        | Segment::FixedRange { .. }
+        | Segment::Extent
+        | Segment::RepresentationView { .. }
+        | Segment::Referent
+        | Segment::AnyElement
+        | Segment::UnknownContents => None,
     }
 }
 

@@ -54,7 +54,12 @@ pub(in crate::proofs::prove) fn mentions_parameter_width(
             true
         }
         IntegerMathTerm::IntegerLiteral(_) => false,
-        _ => term
+        IntegerMathTerm::Add(..)
+        | IntegerMathTerm::Subtract(..)
+        | IntegerMathTerm::Multiply(..)
+        | IntegerMathTerm::ShiftLeft { .. }
+        | IntegerMathTerm::Quotient(..)
+        | IntegerMathTerm::Remainder(..) => term
             .operands()
             .into_iter()
             .any(|operand| mentions_parameter_width(operand, width)),
@@ -69,7 +74,15 @@ fn width_exponent(count: &IntegerMathTerm) -> Option<ValueId> {
         {
             Some(*value)
         }
-        _ => None,
+        IntegerMathTerm::IntegerLiteral(_)
+        | IntegerMathTerm::MathValue { .. }
+        | IntegerMathTerm::Embed(_)
+        | IntegerMathTerm::Add(..)
+        | IntegerMathTerm::Subtract(..)
+        | IntegerMathTerm::Multiply(..)
+        | IntegerMathTerm::ShiftLeft { .. }
+        | IntegerMathTerm::Quotient(..)
+        | IntegerMathTerm::Remainder(..) => None,
     };
     match count {
         IntegerMathTerm::Subtract(width, one)
@@ -77,7 +90,15 @@ fn width_exponent(count: &IntegerMathTerm) -> Option<ValueId> {
         {
             binder(width)
         }
-        count => binder(count),
+        count @ IntegerMathTerm::IntegerLiteral(_)
+        | count @ IntegerMathTerm::MathValue { .. }
+        | count @ IntegerMathTerm::Embed(_)
+        | count @ IntegerMathTerm::Add(..)
+        | count @ IntegerMathTerm::Subtract(..)
+        | count @ IntegerMathTerm::Multiply(..)
+        | count @ IntegerMathTerm::ShiftLeft { .. }
+        | count @ IntegerMathTerm::Quotient(..)
+        | count @ IntegerMathTerm::Remainder(..) => binder(count),
     }
 }
 
@@ -116,7 +137,15 @@ fn expression(term: &IntegerMathTerm) -> Option<WidthExpression<'_>> {
             Some(WidthExpression::Subtract(left.as_ref(), right.as_ref()))
         }
         term if leaf(term) => Some(WidthExpression::Leaf(term)),
-        _ => None,
+        IntegerMathTerm::IntegerLiteral(_)
+        | IntegerMathTerm::MathValue { .. }
+        | IntegerMathTerm::Embed(_)
+        | IntegerMathTerm::Add(..)
+        | IntegerMathTerm::Subtract(..)
+        | IntegerMathTerm::Multiply(..)
+        | IntegerMathTerm::ShiftLeft { .. }
+        | IntegerMathTerm::Quotient(..)
+        | IntegerMathTerm::Remainder(..) => None,
     }
 }
 
@@ -154,7 +183,15 @@ fn exponents(term: &IntegerMathTerm, found: &mut Vec<IntegerMathTerm>) {
                 found.push(count.as_ref().clone());
             }
         }
-        _ => {
+        IntegerMathTerm::IntegerLiteral(_)
+        | IntegerMathTerm::MathValue { .. }
+        | IntegerMathTerm::Embed(_)
+        | IntegerMathTerm::Add(..)
+        | IntegerMathTerm::Subtract(..)
+        | IntegerMathTerm::Multiply(..)
+        | IntegerMathTerm::ShiftLeft { .. }
+        | IntegerMathTerm::Quotient(..)
+        | IntegerMathTerm::Remainder(..) => {
             for operand in term.operands() {
                 exponents(operand, found);
             }
@@ -301,7 +338,13 @@ impl Prover<'_> {
                 let subject = ScalarTerm::value(*value, ScalarType::Integer(*source_type));
                 bounds.extend(self.value_bounds(&subject, *source_type, direction, 2));
             }
-            _ => {}
+            IntegerMathTerm::Embed(_)
+            | IntegerMathTerm::Add(..)
+            | IntegerMathTerm::Subtract(..)
+            | IntegerMathTerm::Multiply(..)
+            | IntegerMathTerm::ShiftLeft { .. }
+            | IntegerMathTerm::Quotient(..)
+            | IntegerMathTerm::Remainder(..) => {}
         }
         bounds
     }
@@ -348,7 +391,33 @@ impl Prover<'_> {
                         Direction::Lower => high == subject,
                     }
                 }
-                _ => false,
+                Proposition::Truth
+                | Proposition::Falsehood
+                | Proposition::Atom(_)
+                | Proposition::CpuSupports(_)
+                | Proposition::Equal(..)
+                | Proposition::LessThan(..)
+                | Proposition::LessOrEqual(..)
+                | Proposition::IntegerMathEqual(..)
+                | Proposition::IntegerMathLessThan(..)
+                | Proposition::IntegerMathLessOrEqual(..)
+                | Proposition::IeeeFloatComparison { .. }
+                | Proposition::ScalarIeeeFloatComparison { .. }
+                | Proposition::StructuralCaseMembership { .. }
+                | Proposition::Conjunction(_)
+                | Proposition::Disjunction(_)
+                | Proposition::Implication { .. }
+                | Proposition::ContentConservation(_)
+                | Proposition::FloatIntegerConversion(_)
+                | Proposition::IeeeFloatIntegerExact { .. }
+                | Proposition::IntegerIeeeFloatExact { .. }
+                | Proposition::DeclarationIdentity(_)
+                | Proposition::IsMere(_)
+                | Proposition::Squash(_)
+                | Proposition::Boxed(_)
+                | Proposition::Universal { .. }
+                | Proposition::PortWritten { .. }
+                | Proposition::ModelSpecificWritten { .. } => false,
             };
             if !relevant {
                 continue;
@@ -415,7 +484,7 @@ impl Prover<'_> {
                     let other = match direction {
                         Direction::Upper if low == subject => high,
                         Direction::Lower if high == subject => low,
-                        _ => continue,
+                        Direction::Upper | Direction::Lower => continue,
                     };
                     let other_bounds: Vec<(IntegerMathTerm, ProofNode)> = match other {
                         ScalarTerm::Value { id: other_id, .. } => {
@@ -505,7 +574,48 @@ impl Prover<'_> {
                             }
                             continue;
                         }
-                        _ => continue,
+                        ScalarTerm::DeclarationApplication { .. }
+                        | ScalarTerm::Application { .. }
+                        | ScalarTerm::StructuralRead { .. }
+                        | ScalarTerm::IeeeFloatLiteral(_)
+                        | ScalarTerm::BooleanField { .. }
+                        | ScalarTerm::IntegerField { .. }
+                        | ScalarTerm::IeeeFloatField { .. }
+                        | ScalarTerm::ViewExtent { .. }
+                        | ScalarTerm::Boolean(_)
+                        | ScalarTerm::BooleanNot { .. }
+                        | ScalarTerm::BooleanEqual { .. }
+                        | ScalarTerm::IntegerEqual { .. }
+                        | ScalarTerm::IntegerLessThan { .. }
+                        | ScalarTerm::IntegerLessOrEqual { .. }
+                        | ScalarTerm::IntegerBitwiseAnd { .. }
+                        | ScalarTerm::IntegerBitwiseNot { .. }
+                        | ScalarTerm::IntegerWiden { .. }
+                        | ScalarTerm::IntegerExactCast { .. }
+                        | ScalarTerm::IntegerBitwiseOr { .. }
+                        | ScalarTerm::IntegerBitwiseXor { .. }
+                        | ScalarTerm::WrappingIntegerShiftLeft { .. }
+                        | ScalarTerm::WrappingIntegerShiftRight { .. }
+                        | ScalarTerm::ExactIntegerShiftLeft { .. }
+                        | ScalarTerm::ExactIntegerShiftRight { .. }
+                        | ScalarTerm::ExactIntegerAdd { .. }
+                        | ScalarTerm::ExactIntegerSubtract { .. }
+                        | ScalarTerm::ExactIntegerMultiply { .. }
+                        | ScalarTerm::ExactIntegerDivide { .. }
+                        | ScalarTerm::ExactIntegerRemainder { .. }
+                        | ScalarTerm::WrappingIntegerDivide { .. }
+                        | ScalarTerm::WrappingIntegerRemainder { .. }
+                        | ScalarTerm::SaturatingIntegerDivide { .. }
+                        | ScalarTerm::SaturatingIntegerRemainder { .. }
+                        | ScalarTerm::WrappingIntegerAdd { .. }
+                        | ScalarTerm::SaturatingIntegerAdd { .. }
+                        | ScalarTerm::WrappingIntegerSubtract { .. }
+                        | ScalarTerm::SaturatingIntegerSubtract { .. }
+                        | ScalarTerm::WrappingIntegerMultiply { .. }
+                        | ScalarTerm::SaturatingIntegerMultiply { .. }
+                        | ScalarTerm::ByteSequencePredicate { .. }
+                        | ScalarTerm::WideInteger { .. }
+                        | ScalarTerm::IeeeFloatBits { .. } => continue,
                     };
                     let relation = self.facts[index].proof(&self.facts);
                     for (other_value, endpoint) in other_bounds {
@@ -531,7 +641,7 @@ impl Prover<'_> {
                     let other = match direction {
                         Direction::Upper if low == &value => high,
                         Direction::Lower if high == &value => low,
-                        _ => continue,
+                        Direction::Upper | Direction::Lower => continue,
                     };
                     let other_bounds: Vec<ProofNode> = match other {
                         IntegerMathTerm::IntegerLiteral(_) => self
@@ -552,7 +662,13 @@ impl Prover<'_> {
                                     .collect()
                             }
                         }
-                        _ => continue,
+                        IntegerMathTerm::Embed(_)
+                        | IntegerMathTerm::Add(..)
+                        | IntegerMathTerm::Subtract(..)
+                        | IntegerMathTerm::Multiply(..)
+                        | IntegerMathTerm::ShiftLeft { .. }
+                        | IntegerMathTerm::Quotient(..)
+                        | IntegerMathTerm::Remainder(..) => continue,
                     };
                     let relation = self.facts[index].proof(&self.facts);
                     for endpoint in other_bounds {
@@ -568,7 +684,33 @@ impl Prover<'_> {
                         }
                     }
                 }
-                _ => {}
+                Proposition::Truth
+                | Proposition::Falsehood
+                | Proposition::Atom(_)
+                | Proposition::CpuSupports(_)
+                | Proposition::Equal(..)
+                | Proposition::LessThan(..)
+                | Proposition::LessOrEqual(..)
+                | Proposition::IntegerMathEqual(..)
+                | Proposition::IntegerMathLessThan(..)
+                | Proposition::IntegerMathLessOrEqual(..)
+                | Proposition::IeeeFloatComparison { .. }
+                | Proposition::ScalarIeeeFloatComparison { .. }
+                | Proposition::StructuralCaseMembership { .. }
+                | Proposition::Conjunction(_)
+                | Proposition::Disjunction(_)
+                | Proposition::Implication { .. }
+                | Proposition::ContentConservation(_)
+                | Proposition::FloatIntegerConversion(_)
+                | Proposition::IeeeFloatIntegerExact { .. }
+                | Proposition::IntegerIeeeFloatExact { .. }
+                | Proposition::DeclarationIdentity(_)
+                | Proposition::IsMere(_)
+                | Proposition::Squash(_)
+                | Proposition::Boxed(_)
+                | Proposition::Universal { .. }
+                | Proposition::PortWritten { .. }
+                | Proposition::ModelSpecificWritten { .. } => {}
             }
         }
         bounds
@@ -724,7 +866,31 @@ impl Prover<'_> {
         let (left, right) = match &proof.conclusion {
             Proposition::IntegerMathLessOrEqual(..) => return Some(proof),
             Proposition::LessOrEqual(left, right) => (left.clone(), right.clone()),
-            _ => return None,
+            Proposition::Truth
+            | Proposition::Falsehood
+            | Proposition::Atom(_)
+            | Proposition::CpuSupports(_)
+            | Proposition::Equal(..)
+            | Proposition::LessThan(..)
+            | Proposition::IntegerMathEqual(..)
+            | Proposition::IntegerMathLessThan(..)
+            | Proposition::IeeeFloatComparison { .. }
+            | Proposition::ScalarIeeeFloatComparison { .. }
+            | Proposition::StructuralCaseMembership { .. }
+            | Proposition::Conjunction(_)
+            | Proposition::Disjunction(_)
+            | Proposition::Implication { .. }
+            | Proposition::ContentConservation(_)
+            | Proposition::FloatIntegerConversion(_)
+            | Proposition::IeeeFloatIntegerExact { .. }
+            | Proposition::IntegerIeeeFloatExact { .. }
+            | Proposition::DeclarationIdentity(_)
+            | Proposition::IsMere(_)
+            | Proposition::Squash(_)
+            | Proposition::Boxed(_)
+            | Proposition::Universal { .. }
+            | Proposition::PortWritten { .. }
+            | Proposition::ModelSpecificWritten { .. } => return None,
         };
         let reflexive = self.closed(Proposition::LessOrEqual(right.clone(), right.clone()))?;
         Some(node(
@@ -872,7 +1038,14 @@ impl Prover<'_> {
             {
                 (width.as_ref(), true)
             }
-            _ => return None,
+            IntegerMathTerm::IntegerLiteral(_)
+            | IntegerMathTerm::Embed(_)
+            | IntegerMathTerm::Add(..)
+            | IntegerMathTerm::Subtract(..)
+            | IntegerMathTerm::Multiply(..)
+            | IntegerMathTerm::ShiftLeft { .. }
+            | IntegerMathTerm::Quotient(..)
+            | IntegerMathTerm::Remainder(..) => return None,
         };
         let IntegerMathTerm::MathValue { value, .. } = width else {
             return None;

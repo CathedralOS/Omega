@@ -205,7 +205,11 @@ impl<'a> Storage<'a> {
                         }) && bound_at_entry(),
                         Some(block),
                     ),
-                    _ => (false, None),
+                    StructuralPlaceKind::Result
+                    | StructuralPlaceKind::OperationResult { .. }
+                    | StructuralPlaceKind::ByteSequenceLiteral { .. }
+                    | StructuralPlaceKind::ProviderAttachment { .. }
+                    | StructuralPlaceKind::TrivialAffineLocal { .. } => (false, None),
                 },
                 Some(call) => {
                     self.call_content_boundary(tables, call, &leaf, concerns)?;
@@ -278,7 +282,11 @@ impl<'a> Storage<'a> {
                 terminal_psi::sum_or_mixed_shape_pattern!(cases)
                     if cases.iter().any(|declared| declared.id == case)
             ),
-            _ => false,
+            Shape::ArrayWindow { .. }
+            | Shape::Scalar(_)
+            | Shape::Atomic(_)
+            | Shape::View
+            | Shape::Payload(_) => false,
         };
         if !supported || !declared || scalar_type != ScalarType::Boolean {
             return Err(self.foreign(
@@ -310,7 +318,12 @@ impl<'a> Storage<'a> {
                 let leaf = lineage(self.machine, &tables.places, place)?;
                 match self.root_kind(leaf.root, concerns)? {
                     StructuralPlaceKind::BlockParameter { block, .. } => Ok(Some(block)),
-                    _ => Ok(None),
+                    StructuralPlaceKind::Parameter { .. }
+                    | StructuralPlaceKind::Result
+                    | StructuralPlaceKind::OperationResult { .. }
+                    | StructuralPlaceKind::ByteSequenceLiteral { .. }
+                    | StructuralPlaceKind::ProviderAttachment { .. }
+                    | StructuralPlaceKind::TrivialAffineLocal { .. } => Ok(None),
                 }
             }
             _ => Ok(None),
@@ -519,7 +532,11 @@ impl<'a> Storage<'a> {
                 StructuralPlaceKind::BlockParameter { block, .. } => {
                     (block, self.block(block)?.structural_parameters.as_slice())
                 }
-                _ => continue,
+                StructuralPlaceKind::Result
+                | StructuralPlaceKind::OperationResult { .. }
+                | StructuralPlaceKind::ByteSequenceLiteral { .. }
+                | StructuralPlaceKind::ProviderAttachment { .. }
+                | StructuralPlaceKind::TrivialAffineLocal { .. } => continue,
             };
             if terminal_psi::StructuralParameterDeclaration::find_by_place(formals, leaf.root)
                 .is_none()
@@ -727,7 +744,18 @@ impl<'a> Storage<'a> {
                 self.push_formal_clause_owners(block, place, *referent, concerns, owners, visited)?;
                 place.segments.pop();
             }
-            _ => {}
+            StructuralTypeShape::Opaque
+            | StructuralTypeShape::BorrowingOpaque { .. }
+            | StructuralTypeShape::Reference { .. }
+            | StructuralTypeShape::PrimitiveScalar(_)
+            | StructuralTypeShape::ByteSequence(_)
+            | StructuralTypeShape::ElementView { .. }
+            | StructuralTypeShape::FixedArray { .. }
+            | StructuralTypeShape::Sum { .. }
+            | StructuralTypeShape::Mixed { .. }
+            | StructuralTypeShape::TargetSum { .. }
+            | StructuralTypeShape::AtomicCell(_)
+            | StructuralTypeShape::TypeParameter => {}
         }
         visited.pop();
         Ok(())
@@ -923,7 +951,9 @@ impl crate::Bindings for EntryOwner<'_, '_> {
                 .module
                 .structural_type(ty)
                 .is_some_and(|ty| ty.shape.is_shared_readable_byte_view()),
-            _ => false,
+            Shape::ArrayWindow { .. } | Shape::Scalar(_) | Shape::Atomic(_) | Shape::Payload(_) => {
+                false
+            }
         };
         if !readable || !shared_view {
             return Err(crate::Unbound::Unproved(

@@ -248,7 +248,7 @@ pub(crate) fn prepare_contract_checking_collecting<'source>(
                         machine,
                         format!("invalid declared scalar qualifications: {detail}"),
                     ),
-                    other => (
+                    other @ ScalarQualificationError::MalformedStructuralFoundation(_) | other @ ScalarQualificationError::MalformedProposition(_) | other @ ScalarQualificationError::MalformedScalarReturnFoundation { .. } => (
                         fallback(),
                         format!("invalid declared scalar qualifications: {other:?}"),
                     ),

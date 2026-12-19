@@ -539,7 +539,9 @@ impl<'a> Storage<'a> {
                             semantic_vocabulary::InvocationSite::Operation(operation) => {
                                 Some((operation, id, row))
                             }
-                            _ => None,
+                            semantic_vocabulary::InvocationSite::ExternalCompletion(_)
+                            | semantic_vocabulary::InvocationSite::InvokeNoNormal(_)
+                            | semantic_vocabulary::InvocationSite::Cleanup { .. } => None,
                         })
                         .collect::<Vec<_>>();
                     if rows.len() > 1 && !rows.is_sorted_by_key(|(operation, _, _)| *operation) {
@@ -614,7 +616,10 @@ impl<'a> Storage<'a> {
                     Shape::Typed(ty) => {
                         DescriptorSlotKind::BorrowedStorage.is_slot_indexed(self.type_index, ty)
                     }
-                    _ => false,
+                    Shape::ArrayWindow { .. }
+                    | Shape::Scalar(_)
+                    | Shape::Atomic(_)
+                    | Shape::Payload(_) => false,
                 };
                 // A fresh input borrow exposes its address only within this call.
                 // References already stored inside its value retain their ordinary effects.

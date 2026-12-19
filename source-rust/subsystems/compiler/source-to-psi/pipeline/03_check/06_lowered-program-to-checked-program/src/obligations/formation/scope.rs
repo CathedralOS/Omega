@@ -561,7 +561,15 @@ impl Scope<'_, '_> {
                     RefusalReason::Unproved(
                         terminal_check_tables::UnprovedCause::NoRuleForGoalForm,
                     ) => RefusalReason::Unsupported,
-                    _ => RefusalReason::Violation,
+                    RefusalReason::Unsupported
+                    | RefusalReason::Unproved(_)
+                    | RefusalReason::Unestablished
+                    | RefusalReason::NotConserved
+                    | RefusalReason::Conflict
+                    | RefusalReason::ConflictingLoan(_)
+                    | RefusalReason::ForeignIdentity
+                    | RefusalReason::Violation
+                    | RefusalReason::ExceededCeiling(_) => RefusalReason::Violation,
                 };
                 crate::refusal(
                     reason,
@@ -653,7 +661,9 @@ impl Scope<'_, '_> {
             ScalarType::Integer(integer) => {
                 Ok(ScalarType::Integer(self.remap_integer_type(integer)?))
             }
-            other => Ok(other),
+            other @ ScalarType::Boolean
+            | other @ ScalarType::IeeeFloat(_)
+            | other @ ScalarType::Callable(_) => Ok(other),
         }
     }
 }

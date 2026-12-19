@@ -625,7 +625,29 @@ impl Prover<'_> {
                     return None;
                 }
             }
-            _ => return None,
+            Proposition::Truth
+            | Proposition::Falsehood
+            | Proposition::Atom(_)
+            | Proposition::CpuSupports(_)
+            | Proposition::Equal(..)
+            | Proposition::IntegerMathEqual(..)
+            | Proposition::IeeeFloatComparison { .. }
+            | Proposition::ScalarIeeeFloatComparison { .. }
+            | Proposition::StructuralCaseMembership { .. }
+            | Proposition::Conjunction(_)
+            | Proposition::Disjunction(_)
+            | Proposition::Implication { .. }
+            | Proposition::ContentConservation(_)
+            | Proposition::FloatIntegerConversion(_)
+            | Proposition::IeeeFloatIntegerExact { .. }
+            | Proposition::IntegerIeeeFloatExact { .. }
+            | Proposition::DeclarationIdentity(_)
+            | Proposition::IsMere(_)
+            | Proposition::Squash(_)
+            | Proposition::Boxed(_)
+            | Proposition::Universal { .. }
+            | Proposition::PortWritten { .. }
+            | Proposition::ModelSpecificWritten { .. } => return None,
         }
         let edge = self.order_edge(goal)?;
         let result = self.meet_at_zero_search(&edge, false);
@@ -658,11 +680,14 @@ impl Prover<'_> {
         let (distance, selected) = match direction {
             Direction::Upper => match forward_search(graph, subject, None, false, true) {
                 ForwardOutcome::Done { zero: Some(pair) } => pair,
-                _ => return None,
+                ForwardOutcome::Hit(_)
+                | ForwardOutcome::Cycle(_)
+                | ForwardOutcome::NeedsOffsets
+                | ForwardOutcome::Done { .. } => return None,
             },
             Direction::Lower => match backward_search(graph, subject, true) {
                 BackwardOutcome::Done { zero: Some(pair) } => pair,
-                _ => return None,
+                BackwardOutcome::Cycle(_) | BackwardOutcome::Done { .. } => return None,
             },
         };
         let endpoint = match direction {
@@ -1425,7 +1450,31 @@ pub(in crate::proofs::prove) fn math_order(
     match proposition {
         Proposition::IntegerMathLessThan(left, right) => Some((true, left, right)),
         Proposition::IntegerMathLessOrEqual(left, right) => Some((false, left, right)),
-        _ => None,
+        Proposition::Truth
+        | Proposition::Falsehood
+        | Proposition::Atom(_)
+        | Proposition::CpuSupports(_)
+        | Proposition::Equal(..)
+        | Proposition::LessThan(..)
+        | Proposition::LessOrEqual(..)
+        | Proposition::IntegerMathEqual(..)
+        | Proposition::IeeeFloatComparison { .. }
+        | Proposition::ScalarIeeeFloatComparison { .. }
+        | Proposition::StructuralCaseMembership { .. }
+        | Proposition::Conjunction(_)
+        | Proposition::Disjunction(_)
+        | Proposition::Implication { .. }
+        | Proposition::ContentConservation(_)
+        | Proposition::FloatIntegerConversion(_)
+        | Proposition::IeeeFloatIntegerExact { .. }
+        | Proposition::IntegerIeeeFloatExact { .. }
+        | Proposition::DeclarationIdentity(_)
+        | Proposition::IsMere(_)
+        | Proposition::Squash(_)
+        | Proposition::Boxed(_)
+        | Proposition::Universal { .. }
+        | Proposition::PortWritten { .. }
+        | Proposition::ModelSpecificWritten { .. } => None,
     }
 }
 

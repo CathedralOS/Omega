@@ -208,7 +208,8 @@ fn judge_publication_inner<Input: CompilationForPublication>(
             terminal_check_tables::compilation::TerminalCompilation::Prepared(prepared) => {
                 prepared.closure.as_ref().ok().cloned()
             }
-            _ => None,
+            terminal_check_tables::compilation::TerminalCompilation::FormationFailures(_)
+            | terminal_check_tables::compilation::TerminalCompilation::FormationDefect(_) => None,
         }
     } else {
         None
@@ -530,7 +531,10 @@ fn incomplete_diagnostic(entry: &crate::UnprovedObligation) -> Diagnostic {
         UnprovedCause::IndexExpansionTermsExhausted { .. } => {
             "the attempted expansion exceeds the summand allowance"
         }
-        _ => "the checker could not judge it either way",
+        UnprovedCause::NoDerivation
+        | UnprovedCause::NoRuleForGoalForm
+        | UnprovedCause::KernelRefused
+        | UnprovedCause::ReturnDoesNotEstablish => "the checker could not judge it either way",
     };
     diagnostic.message = format!("not supported yet: {}; {note}", diagnostic.message);
     let row = match entry.source {
@@ -563,7 +567,10 @@ fn goal_form_provision(
             CoverageForm::ProofIndexExpansionTerms,
             CoverageForm::ProofIndexExpansionTerms.requested_at(obligation, limit, requested),
         ),
-        _ => return diagnostic,
+        UnprovedCause::NoDerivation
+        | UnprovedCause::BudgetExhausted
+        | UnprovedCause::KernelRefused
+        | UnprovedCause::ReturnDoesNotEstablish => return diagnostic,
     };
     Diagnostic {
         message: format!(

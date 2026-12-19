@@ -27,7 +27,16 @@ pub(super) fn arrival(terminator: &Terminator, edge: EdgeId) -> Option<(BlockId,
             when_false,
             ..
         } => successor(when_true, edge).or_else(|| successor(when_false, edge)),
-        _ => None,
+        Terminator::EliminateEmpty { .. }
+        | Terminator::InvokeNoNormal { .. }
+        | Terminator::ExternalCompletion { .. }
+        | Terminator::Jump { .. }
+        | Terminator::StructuralCase { .. }
+        | Terminator::Return { .. }
+        | Terminator::ReturnUnit { .. }
+        | Terminator::ReturnStructural { .. }
+        | Terminator::Crash { .. }
+        | Terminator::PrivilegeExit { .. } => None,
     }
 }
 
@@ -175,7 +184,26 @@ fn contains_structural_proposition(proposition: &Proposition) -> bool {
         | Proposition::IeeeFloatComparison { .. }
         | Proposition::StructuralCaseMembership { .. }
         | Proposition::ContentConservation(_) => true,
-        _ => false,
+        Proposition::Truth
+        | Proposition::Falsehood
+        | Proposition::CpuSupports(_)
+        | Proposition::Equal(..)
+        | Proposition::LessThan(..)
+        | Proposition::LessOrEqual(..)
+        | Proposition::IntegerMathEqual(..)
+        | Proposition::IntegerMathLessThan(..)
+        | Proposition::IntegerMathLessOrEqual(..)
+        | Proposition::ScalarIeeeFloatComparison { .. }
+        | Proposition::FloatIntegerConversion(_)
+        | Proposition::IeeeFloatIntegerExact { .. }
+        | Proposition::IntegerIeeeFloatExact { .. }
+        | Proposition::DeclarationIdentity(_)
+        | Proposition::IsMere(_)
+        | Proposition::Squash(_)
+        | Proposition::Boxed(_)
+        | Proposition::Universal { .. }
+        | Proposition::PortWritten { .. }
+        | Proposition::ModelSpecificWritten { .. } => false,
     }
 }
 
@@ -252,7 +280,12 @@ fn available_place(
             };
             (owner.structural_parameters.as_slice(), position)
         }
-        _ => return false,
+        StructuralPlaceKind::BlockParameter { .. }
+        | StructuralPlaceKind::Result
+        | StructuralPlaceKind::OperationResult { .. }
+        | StructuralPlaceKind::ByteSequenceLiteral { .. }
+        | StructuralPlaceKind::ProviderAttachment { .. }
+        | StructuralPlaceKind::TrivialAffineLocal { .. } => return false,
     };
     usize::try_from(position)
         .ok()
@@ -383,7 +416,33 @@ pub(crate) fn connective(mut parts: Vec<Proposition>, conjunction: bool) -> Prop
             Proposition::Disjunction(nested) if !conjunction => {
                 pending.extend(std::mem::take(nested));
             }
-            _ => flat.push(part),
+            Proposition::Truth
+            | Proposition::Falsehood
+            | Proposition::Atom(_)
+            | Proposition::CpuSupports(_)
+            | Proposition::Equal(..)
+            | Proposition::LessThan(..)
+            | Proposition::LessOrEqual(..)
+            | Proposition::IntegerMathEqual(..)
+            | Proposition::IntegerMathLessThan(..)
+            | Proposition::IntegerMathLessOrEqual(..)
+            | Proposition::IeeeFloatComparison { .. }
+            | Proposition::ScalarIeeeFloatComparison { .. }
+            | Proposition::StructuralCaseMembership { .. }
+            | Proposition::Conjunction(_)
+            | Proposition::Disjunction(_)
+            | Proposition::Implication { .. }
+            | Proposition::ContentConservation(_)
+            | Proposition::FloatIntegerConversion(_)
+            | Proposition::IeeeFloatIntegerExact { .. }
+            | Proposition::IntegerIeeeFloatExact { .. }
+            | Proposition::DeclarationIdentity(_)
+            | Proposition::IsMere(_)
+            | Proposition::Squash(_)
+            | Proposition::Boxed(_)
+            | Proposition::Universal { .. }
+            | Proposition::PortWritten { .. }
+            | Proposition::ModelSpecificWritten { .. } => flat.push(part),
         }
     }
     if flat.len() > 1 {
@@ -443,7 +502,33 @@ pub(crate) fn joined_predicate(arrivals: Vec<Proposition>) -> Proposition {
     let mut joined = connective(arrivals, false);
     let arms = match &mut joined {
         Proposition::Disjunction(arms) if arms.len() >= 2 => std::mem::take(arms),
-        _ => return joined,
+        Proposition::Truth
+        | Proposition::Falsehood
+        | Proposition::Atom(_)
+        | Proposition::CpuSupports(_)
+        | Proposition::Equal(..)
+        | Proposition::LessThan(..)
+        | Proposition::LessOrEqual(..)
+        | Proposition::IntegerMathEqual(..)
+        | Proposition::IntegerMathLessThan(..)
+        | Proposition::IntegerMathLessOrEqual(..)
+        | Proposition::IeeeFloatComparison { .. }
+        | Proposition::ScalarIeeeFloatComparison { .. }
+        | Proposition::StructuralCaseMembership { .. }
+        | Proposition::Conjunction(_)
+        | Proposition::Disjunction(_)
+        | Proposition::Implication { .. }
+        | Proposition::ContentConservation(_)
+        | Proposition::FloatIntegerConversion(_)
+        | Proposition::IeeeFloatIntegerExact { .. }
+        | Proposition::IntegerIeeeFloatExact { .. }
+        | Proposition::DeclarationIdentity(_)
+        | Proposition::IsMere(_)
+        | Proposition::Squash(_)
+        | Proposition::Boxed(_)
+        | Proposition::Universal { .. }
+        | Proposition::PortWritten { .. }
+        | Proposition::ModelSpecificWritten { .. } => return joined,
     };
     fn conjuncts<'a>(predicate: &'a Proposition, leaves: &mut Vec<&'a Proposition>) {
         match predicate {
@@ -452,7 +537,32 @@ pub(crate) fn joined_predicate(arrivals: Vec<Proposition>) -> Proposition {
                     conjuncts(part, leaves);
                 }
             }
-            leaf => leaves.push(leaf),
+            leaf @ Proposition::Truth
+            | leaf @ Proposition::Falsehood
+            | leaf @ Proposition::Atom(_)
+            | leaf @ Proposition::CpuSupports(_)
+            | leaf @ Proposition::Equal(..)
+            | leaf @ Proposition::LessThan(..)
+            | leaf @ Proposition::LessOrEqual(..)
+            | leaf @ Proposition::IntegerMathEqual(..)
+            | leaf @ Proposition::IntegerMathLessThan(..)
+            | leaf @ Proposition::IntegerMathLessOrEqual(..)
+            | leaf @ Proposition::IeeeFloatComparison { .. }
+            | leaf @ Proposition::ScalarIeeeFloatComparison { .. }
+            | leaf @ Proposition::StructuralCaseMembership { .. }
+            | leaf @ Proposition::Disjunction(_)
+            | leaf @ Proposition::Implication { .. }
+            | leaf @ Proposition::ContentConservation(_)
+            | leaf @ Proposition::FloatIntegerConversion(_)
+            | leaf @ Proposition::IeeeFloatIntegerExact { .. }
+            | leaf @ Proposition::IntegerIeeeFloatExact { .. }
+            | leaf @ Proposition::DeclarationIdentity(_)
+            | leaf @ Proposition::IsMere(_)
+            | leaf @ Proposition::Squash(_)
+            | leaf @ Proposition::Boxed(_)
+            | leaf @ Proposition::Universal { .. }
+            | leaf @ Proposition::PortWritten { .. }
+            | leaf @ Proposition::ModelSpecificWritten { .. } => leaves.push(leaf),
         }
     }
 
@@ -465,7 +575,32 @@ pub(crate) fn joined_predicate(arrivals: Vec<Proposition>) -> Proposition {
                     .collect(),
                 true,
             ),
-            _ => {
+            Proposition::Truth
+            | Proposition::Falsehood
+            | Proposition::Atom(_)
+            | Proposition::CpuSupports(_)
+            | Proposition::Equal(..)
+            | Proposition::LessThan(..)
+            | Proposition::LessOrEqual(..)
+            | Proposition::IntegerMathEqual(..)
+            | Proposition::IntegerMathLessThan(..)
+            | Proposition::IntegerMathLessOrEqual(..)
+            | Proposition::IeeeFloatComparison { .. }
+            | Proposition::ScalarIeeeFloatComparison { .. }
+            | Proposition::StructuralCaseMembership { .. }
+            | Proposition::Disjunction(_)
+            | Proposition::Implication { .. }
+            | Proposition::ContentConservation(_)
+            | Proposition::FloatIntegerConversion(_)
+            | Proposition::IeeeFloatIntegerExact { .. }
+            | Proposition::IntegerIeeeFloatExact { .. }
+            | Proposition::DeclarationIdentity(_)
+            | Proposition::IsMere(_)
+            | Proposition::Squash(_)
+            | Proposition::Boxed(_)
+            | Proposition::Universal { .. }
+            | Proposition::PortWritten { .. }
+            | Proposition::ModelSpecificWritten { .. } => {
                 if common.binary_search(&predicate).is_ok() {
                     Proposition::Truth
                 } else {
@@ -514,7 +649,33 @@ pub(crate) fn project(
             parts.iter().map(|part| project(part, atom)).collect(),
             matches!(proposition, Proposition::Conjunction(_)),
         ),
-        other => atom(other).unwrap_or(Proposition::Truth),
+        other @ Proposition::Truth
+        | other @ Proposition::Falsehood
+        | other @ Proposition::Atom(_)
+        | other @ Proposition::CpuSupports(_)
+        | other @ Proposition::Equal(..)
+        | other @ Proposition::LessThan(..)
+        | other @ Proposition::LessOrEqual(..)
+        | other @ Proposition::IntegerMathEqual(..)
+        | other @ Proposition::IntegerMathLessThan(..)
+        | other @ Proposition::IntegerMathLessOrEqual(..)
+        | other @ Proposition::IeeeFloatComparison { .. }
+        | other @ Proposition::ScalarIeeeFloatComparison { .. }
+        | other @ Proposition::StructuralCaseMembership { .. }
+        | other @ Proposition::Implication { .. }
+        | other @ Proposition::ContentConservation(_)
+        | other @ Proposition::FloatIntegerConversion(_)
+        | other @ Proposition::IeeeFloatIntegerExact { .. }
+        | other @ Proposition::IntegerIeeeFloatExact { .. }
+        | other @ Proposition::DeclarationIdentity(_)
+        | other @ Proposition::IsMere(_)
+        | other @ Proposition::Squash(_)
+        | other @ Proposition::Boxed(_)
+        | other @ Proposition::Universal { .. }
+        | other @ Proposition::PortWritten { .. }
+        | other @ Proposition::ModelSpecificWritten { .. } => {
+            atom(other).unwrap_or(Proposition::Truth)
+        }
     }
 }
 

@@ -181,7 +181,15 @@ impl OriginAtom {
         for segment in &region.place.segments {
             let step_capture = match segment {
                 Segment::RuntimeIndex { .. } => capture_iter.next().flatten().or(captured_at),
-                _ => None,
+                Segment::Field(_)
+                | Segment::Case(_)
+                | Segment::FixedIndex(_)
+                | Segment::FixedRange { .. }
+                | Segment::Extent
+                | Segment::RepresentationView { .. }
+                | Segment::Referent
+                | Segment::AnyElement
+                | Segment::UnknownContents => None,
             };
             path.push(OriginStep::from_segment(segment, step_capture));
         }

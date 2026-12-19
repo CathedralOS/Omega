@@ -291,7 +291,15 @@ pub(super) fn order(arena: &TermArena, left: TermHandle, right: TermHandle) -> s
         Term::TwoOne => 17,
         Term::CaseTwo { .. } => 18,
         Term::Sort(_) => 19,
-        _ => 20,
+        Term::Dummy
+        | Term::Empty
+        | Term::EmptyElim { .. }
+        | Term::Squash { .. }
+        | Term::SquashIntro { .. }
+        | Term::SquashElim { .. }
+        | Term::Box { .. }
+        | Term::BoxIntro { .. }
+        | Term::BoxElim { .. } => 20,
     };
     let (a, b) = (arena.get(left), arena.get(right));
     let by_shape = rank(&a).cmp(&rank(&b)).then_with(|| match (&a, &b) {

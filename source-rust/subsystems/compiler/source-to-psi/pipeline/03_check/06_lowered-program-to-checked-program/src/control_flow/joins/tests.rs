@@ -257,7 +257,12 @@ fn structural_only_join_snapshots_keep_every_distinct_arrival() {
                 );
                 guarantee_refused = true;
             }
-            other => panic!("an unserved or malformed program is not the twin: {other:?}"),
+            other @ crate::RouteVerdict::Incomplete(_)
+            | other @ crate::RouteVerdict::FallBack(_)
+            | other @ crate::RouteVerdict::Laws(_)
+            | other @ crate::RouteVerdict::UnprovedLaws(_) => {
+                panic!("an unserved or malformed program is not the twin: {other:?}")
+            }
         }
     }
     assert!(guarantee_refused, "both real arrivals must remain possible");
@@ -489,7 +494,34 @@ fn connective_flattens_nested_connectives_and_bounds_chained_joins() {
                 "flattened conjunction must not retain nested conjunctions"
             );
         }
-        other => panic!("expected flat conjunction, got {other:?}"),
+        other @ Proposition::Truth
+        | other @ Proposition::Falsehood
+        | other @ Proposition::Atom(_)
+        | other @ Proposition::CpuSupports(_)
+        | other @ Proposition::Equal(..)
+        | other @ Proposition::LessThan(..)
+        | other @ Proposition::LessOrEqual(..)
+        | other @ Proposition::IntegerMathEqual(..)
+        | other @ Proposition::IntegerMathLessThan(..)
+        | other @ Proposition::IntegerMathLessOrEqual(..)
+        | other @ Proposition::IeeeFloatComparison { .. }
+        | other @ Proposition::ScalarIeeeFloatComparison { .. }
+        | other @ Proposition::StructuralCaseMembership { .. }
+        | other @ Proposition::Disjunction(_)
+        | other @ Proposition::Implication { .. }
+        | other @ Proposition::ContentConservation(_)
+        | other @ Proposition::FloatIntegerConversion(_)
+        | other @ Proposition::IeeeFloatIntegerExact { .. }
+        | other @ Proposition::IntegerIeeeFloatExact { .. }
+        | other @ Proposition::DeclarationIdentity(_)
+        | other @ Proposition::IsMere(_)
+        | other @ Proposition::Squash(_)
+        | other @ Proposition::Boxed(_)
+        | other @ Proposition::Universal { .. }
+        | other @ Proposition::PortWritten { .. }
+        | other @ Proposition::ModelSpecificWritten { .. } => {
+            panic!("expected flat conjunction, got {other:?}")
+        }
     }
     assert!(
         proof_admission::check_predicate_evaluation_size(std::iter::once(&chained)).is_ok(),

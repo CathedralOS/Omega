@@ -184,7 +184,8 @@ pub(crate) fn check_envelope(
                     }
                 }
             }
-            _ => {}
+            terminal_psi::TerminalCallableInvocation::Service(_)
+            | terminal_psi::TerminalCallableInvocation::ProjectedParameter { .. } => {}
         }
     }
     if let terminal_psi::TerminalCallableTermination::Terminates { premises } =
@@ -1561,7 +1562,25 @@ fn rename_binders_with_lookup(
             rename_binders_with_lookup(premise, lookup);
             rename_binders_with_lookup(conclusion, lookup);
         }
-        _ => {}
+        Proposition::Truth
+        | Proposition::Falsehood
+        | Proposition::Atom(_)
+        | Proposition::CpuSupports(_)
+        | Proposition::Equal(..)
+        | Proposition::LessThan(..)
+        | Proposition::LessOrEqual(..)
+        | Proposition::IntegerMathEqual(..)
+        | Proposition::IntegerMathLessThan(..)
+        | Proposition::IntegerMathLessOrEqual(..)
+        | Proposition::IeeeFloatComparison { .. }
+        | Proposition::ScalarIeeeFloatComparison { .. }
+        | Proposition::StructuralCaseMembership { .. }
+        | Proposition::ContentConservation(_)
+        | Proposition::FloatIntegerConversion(_)
+        | Proposition::IeeeFloatIntegerExact { .. }
+        | Proposition::IntegerIeeeFloatExact { .. }
+        | Proposition::PortWritten { .. }
+        | Proposition::ModelSpecificWritten { .. } => {}
     }
 }
 

@@ -53,7 +53,31 @@ pub(super) fn prove_family(
     let integer = positions.map(|positions| constant(arena, positions.vocabulary.carrier));
     let over_data = |arena: &TermArena, proposition: TermHandle| match arena.get(proposition) {
         Term::Id { ty, .. } => integer.is_none_or(|integer| !arena.structurally_equal(ty, integer)),
-        _ => false,
+        Term::Dummy
+        | Term::Variable(_)
+        | Term::Sort(_)
+        | Term::Pi { .. }
+        | Term::Lambda { .. }
+        | Term::Apply { .. }
+        | Term::Sigma { .. }
+        | Term::Pair { .. }
+        | Term::Fst { .. }
+        | Term::Snd { .. }
+        | Term::Two
+        | Term::TwoZero
+        | Term::TwoOne
+        | Term::CaseTwo { .. }
+        | Term::Refl { .. }
+        | Term::IdElim { .. }
+        | Term::Empty
+        | Term::EmptyElim { .. }
+        | Term::Squash { .. }
+        | Term::SquashIntro { .. }
+        | Term::SquashElim { .. }
+        | Term::Box { .. }
+        | Term::BoxIntro { .. }
+        | Term::BoxElim { .. }
+        | Term::Constant { .. } => false,
     };
     let checked = checked_signature.prefix(law.statement as usize);
     let definitions = Definitions::of_signature(&entries[..law.statement as usize]);
@@ -543,7 +567,29 @@ pub(super) fn arrow_binders(
                 found += 1;
                 codomain
             }
-            _ => break,
+            Term::Dummy
+            | Term::Variable(_)
+            | Term::Sort(_)
+            | Term::Lambda { .. }
+            | Term::Apply { .. }
+            | Term::Sigma { .. }
+            | Term::Pair { .. }
+            | Term::Fst { .. }
+            | Term::Snd { .. }
+            | Term::Two
+            | Term::TwoZero
+            | Term::TwoOne
+            | Term::CaseTwo { .. }
+            | Term::Id { .. }
+            | Term::Refl { .. }
+            | Term::IdElim { .. }
+            | Term::Empty
+            | Term::EmptyElim { .. }
+            | Term::SquashIntro { .. }
+            | Term::SquashElim { .. }
+            | Term::BoxIntro { .. }
+            | Term::BoxElim { .. }
+            | Term::Constant { .. } => break,
         };
     }
     Ok(found)

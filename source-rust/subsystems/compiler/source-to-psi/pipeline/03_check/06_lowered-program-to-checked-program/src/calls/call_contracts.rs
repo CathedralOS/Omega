@@ -774,7 +774,8 @@ fn byte_run_returns_memberships(
                     declaration,
                     machine_identity,
                 } => declaration.identity() == issuer && *machine_identity == identity,
-                _ => false,
+                terminal_psi::StructuralEstablishmentRoute::CheckedRequirement { .. }
+                | terminal_psi::StructuralEstablishmentRoute::BoundaryRequirement { .. } => false,
             })
         });
         unconditional
@@ -863,7 +864,8 @@ fn empty_release_returns_memberships(
                     declaration,
                     machine_identity,
                 } => declaration.identity() == issuer && *machine_identity == identity,
-                _ => false,
+                terminal_psi::StructuralEstablishmentRoute::CheckedRequirement { .. }
+                | terminal_psi::StructuralEstablishmentRoute::BoundaryRequirement { .. } => false,
             })
         });
         // The closure includes the domain being issued. The issuer discharges

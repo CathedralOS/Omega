@@ -283,7 +283,16 @@ impl<'a> ParameterExtentClassifier<'a> {
                     self.pending.push(*element)
                 }
                 Shape::Reference { referent, .. } => self.pending.push(*referent),
-                shape => {
+                shape @ Shape::Opaque
+                | shape @ Shape::BorrowingOpaque { .. }
+                | shape @ Shape::PrimitiveScalar(_)
+                | shape @ Shape::ByteSequence(_)
+                | shape @ Shape::Record { .. }
+                | shape @ Shape::Sum { .. }
+                | shape @ Shape::Mixed { .. }
+                | shape @ Shape::TargetSum { .. }
+                | shape @ Shape::AtomicCell(_)
+                | shape @ Shape::TypeParameter => {
                     for (_, field) in shape.fields_with_case() {
                         self.pending.extend(field.inline_carrier);
                         self.pending.extend(field.field_type.as_structural());
@@ -650,7 +659,22 @@ impl OwedKey {
             ObligationKind::RankComparison { component, edge } => {
                 Some(Self::RankComparison { component, edge })
             }
-            _ => None,
+            ObligationKind::Claim { .. }
+            | ObligationKind::Loan { .. }
+            | ObligationKind::RestorationWindow { .. }
+            | ObligationKind::DomainDebt { .. }
+            | ObligationKind::EstablishmentDebt { .. }
+            | ObligationKind::ExecutableMembership { .. }
+            | ObligationKind::IrrefutableCase { .. }
+            | ObligationKind::IntegerWidthPositive { .. }
+            | ObligationKind::RecordIndexCompatibility { .. }
+            | ObligationKind::TheoremRequirement { .. }
+            | ObligationKind::CallRequirement { .. }
+            | ObligationKind::CollectionRequirement { .. }
+            | ObligationKind::OperationSafety { .. }
+            | ObligationKind::DataDomain { .. }
+            | ObligationKind::NormalGuarantee { .. }
+            | ObligationKind::PublishedGuarantee { .. } => None,
         }
     }
 }

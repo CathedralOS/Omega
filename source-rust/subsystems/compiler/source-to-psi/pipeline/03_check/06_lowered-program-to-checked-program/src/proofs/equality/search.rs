@@ -204,7 +204,29 @@ pub(crate) fn prove_licensed(
         Term::Squash { ty } => {
             return squashed(env, head, ty, citations, licenses, search_steps);
         }
-        _ => {}
+        Term::Dummy
+        | Term::Variable(_)
+        | Term::Sort(_)
+        | Term::Lambda { .. }
+        | Term::Apply { .. }
+        | Term::Sigma { .. }
+        | Term::Pair { .. }
+        | Term::Fst { .. }
+        | Term::Snd { .. }
+        | Term::Two
+        | Term::TwoZero
+        | Term::TwoOne
+        | Term::CaseTwo { .. }
+        | Term::Id { .. }
+        | Term::Refl { .. }
+        | Term::IdElim { .. }
+        | Term::Empty
+        | Term::EmptyElim { .. }
+        | Term::SquashIntro { .. }
+        | Term::SquashElim { .. }
+        | Term::BoxIntro { .. }
+        | Term::BoxElim { .. }
+        | Term::Constant { .. } => {}
     }
     if env.definitions.abbreviates() {
         env.definitions.2.set(true);
@@ -285,7 +307,31 @@ pub(super) fn squashed(
             function,
             scrutinee,
         }),
-        _ => {
+        Term::Dummy
+        | Term::Variable(_)
+        | Term::Sort(_)
+        | Term::Pi { .. }
+        | Term::Lambda { .. }
+        | Term::Apply { .. }
+        | Term::Sigma { .. }
+        | Term::Pair { .. }
+        | Term::Fst { .. }
+        | Term::Snd { .. }
+        | Term::Two
+        | Term::TwoZero
+        | Term::TwoOne
+        | Term::CaseTwo { .. }
+        | Term::Id { .. }
+        | Term::Refl { .. }
+        | Term::IdElim { .. }
+        | Term::Empty
+        | Term::EmptyElim { .. }
+        | Term::SquashIntro { .. }
+        | Term::SquashElim { .. }
+        | Term::Box { .. }
+        | Term::BoxIntro { .. }
+        | Term::BoxElim { .. }
+        | Term::Constant { .. } => {
             let motive = env.arena.insert(Term::Lambda {
                 domain: ty,
                 body: lifted,
@@ -333,7 +379,31 @@ pub(super) fn prove_as(
     // the equality at each value of its domain the goal names.
     let (stated_left, stated_right) = match env.arena.get(goal) {
         Term::Id { left, right, .. } => (left, right),
-        _ => unreachable!("the goal is an Identity"),
+        Term::Dummy
+        | Term::Variable(_)
+        | Term::Sort(_)
+        | Term::Pi { .. }
+        | Term::Lambda { .. }
+        | Term::Apply { .. }
+        | Term::Sigma { .. }
+        | Term::Pair { .. }
+        | Term::Fst { .. }
+        | Term::Snd { .. }
+        | Term::Two
+        | Term::TwoZero
+        | Term::TwoOne
+        | Term::CaseTwo { .. }
+        | Term::Refl { .. }
+        | Term::IdElim { .. }
+        | Term::Empty
+        | Term::EmptyElim { .. }
+        | Term::Squash { .. }
+        | Term::SquashIntro { .. }
+        | Term::SquashElim { .. }
+        | Term::Box { .. }
+        | Term::BoxIntro { .. }
+        | Term::BoxElim { .. }
+        | Term::Constant { .. } => unreachable!("the goal is an Identity"),
     };
     let instantiated = instances(
         env.arena,

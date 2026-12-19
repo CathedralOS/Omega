@@ -69,7 +69,22 @@ impl<'a> Storage<'a> {
                     {
                         BoundaryDepth::Established(depth)
                     }
-                    _ => BoundaryDepth::Local,
+                    Reached::Input(_)
+                    | Reached::InputProjection(_)
+                    | Reached::Value(_)
+                    | Reached::ErasedTerm(_)
+                    | Reached::Zero(_)
+                    | Reached::Extent(_)
+                    | Reached::BytePredicate(_)
+                    | Reached::Case(_)
+                    | Reached::ExcludedCase
+                    | Reached::Established(_)
+                    | Reached::NamedCase { .. }
+                    | Reached::Unknown
+                    | Reached::Unestablished
+                    | Reached::Open
+                    | Reached::PossiblyOpen
+                    | Reached::Closed => BoundaryDepth::Local,
                 };
                 let normalized = if trace.initialization != Initialization::NotAsked {
                     reached.without_identity()
@@ -79,7 +94,22 @@ impl<'a> Storage<'a> {
                 return Ok(match normalized {
                     Reached::Cycle if matches!(asked, Asked::Window { .. }) => Reached::Unknown,
                     Reached::Cycle => Reached::Unestablished,
-                    reached => reached,
+                    reached @ Reached::Input(_)
+                    | reached @ Reached::InputProjection(_)
+                    | reached @ Reached::Value(_)
+                    | reached @ Reached::ErasedTerm(_)
+                    | reached @ Reached::Zero(_)
+                    | reached @ Reached::Extent(_)
+                    | reached @ Reached::BytePredicate(_)
+                    | reached @ Reached::Case(_)
+                    | reached @ Reached::ExcludedCase
+                    | reached @ Reached::Established(_)
+                    | reached @ Reached::NamedCase { .. }
+                    | reached @ Reached::Unknown
+                    | reached @ Reached::Unestablished
+                    | reached @ Reached::Open
+                    | reached @ Reached::PossiblyOpen
+                    | reached @ Reached::Closed => reached,
                 });
             }
             Supply::Boundary { value, depth } => {
@@ -111,7 +141,21 @@ impl<'a> Storage<'a> {
                 Reached::Extent(producer) if !self.current_extent(producer, trace)? => {
                     Reached::Value(fallback.value)
                 }
-                other => other,
+                other @ Reached::Input(_)
+                | other @ Reached::InputProjection(_)
+                | other @ Reached::Cycle
+                | other @ Reached::Value(_)
+                | other @ Reached::ErasedTerm(_)
+                | other @ Reached::Zero(_)
+                | other @ Reached::Extent(_)
+                | other @ Reached::BytePredicate(_)
+                | other @ Reached::Case(_)
+                | other @ Reached::ExcludedCase
+                | other @ Reached::NamedCase { .. }
+                | other @ Reached::Unestablished
+                | other @ Reached::Open
+                | other @ Reached::PossiblyOpen
+                | other @ Reached::Closed => other,
             };
             trace.equations[fallback.destination].seed =
                 trace.equations[fallback.destination].seed.merge(arrival);
@@ -156,7 +200,22 @@ impl<'a> Storage<'a> {
         Ok(match solved.within(depth) {
             Reached::Cycle if matches!(asked, Asked::Window { .. }) => Reached::Unknown,
             Reached::Cycle => Reached::Unestablished,
-            reached => reached,
+            reached @ Reached::Input(_)
+            | reached @ Reached::InputProjection(_)
+            | reached @ Reached::Value(_)
+            | reached @ Reached::ErasedTerm(_)
+            | reached @ Reached::Zero(_)
+            | reached @ Reached::Extent(_)
+            | reached @ Reached::BytePredicate(_)
+            | reached @ Reached::Case(_)
+            | reached @ Reached::ExcludedCase
+            | reached @ Reached::Established(_)
+            | reached @ Reached::NamedCase { .. }
+            | reached @ Reached::Unknown
+            | reached @ Reached::Unestablished
+            | reached @ Reached::Open
+            | reached @ Reached::PossiblyOpen
+            | reached @ Reached::Closed => reached,
         })
     }
 
@@ -289,7 +348,16 @@ impl<'a> Storage<'a> {
                         StructuralFieldType::Structural(nested)
                             if self
                                 .provider_value_type(nested, concerns, true, visited, plain)? => {}
-                        _ => return Ok(false),
+                        StructuralFieldType::Scalar(_)
+                        | StructuralFieldType::Atomic(_)
+                        | StructuralFieldType::AtomicBoundedInteger(_)
+                        | StructuralFieldType::BoundedInteger(_)
+                        | StructuralFieldType::RefinedScalar(_)
+                        | StructuralFieldType::IeeeFloat(_)
+                        | StructuralFieldType::ByteSequence(_)
+                        | StructuralFieldType::PredicateByteSequence { .. }
+                        | StructuralFieldType::Structural(_)
+                        | StructuralFieldType::Erased { .. } => return Ok(false),
                     }
                 }
             }
@@ -298,7 +366,17 @@ impl<'a> Storage<'a> {
                     return Ok(false);
                 }
             }
-            _ => return Ok(false),
+            StructuralTypeShape::Opaque
+            | StructuralTypeShape::BorrowingOpaque { .. }
+            | StructuralTypeShape::Reference { .. }
+            | StructuralTypeShape::PrimitiveScalar(_)
+            | StructuralTypeShape::ByteSequence(_)
+            | StructuralTypeShape::ElementView { .. }
+            | StructuralTypeShape::Sum { .. }
+            | StructuralTypeShape::Mixed { .. }
+            | StructuralTypeShape::TargetSum { .. }
+            | StructuralTypeShape::AtomicCell(_)
+            | StructuralTypeShape::TypeParameter => return Ok(false),
         }
         plain.insert(slot);
         Ok(true)
@@ -329,7 +407,13 @@ impl<'a> Storage<'a> {
                             return Ok(position + 1 == tail.len());
                         }
                         StructuralFieldType::Structural(nested) => nested,
-                        _ => return Ok(false),
+                        StructuralFieldType::Atomic(_)
+                        | StructuralFieldType::AtomicBoundedInteger(_)
+                        | StructuralFieldType::BoundedInteger(_)
+                        | StructuralFieldType::RefinedScalar(_)
+                        | StructuralFieldType::ByteSequence(_)
+                        | StructuralFieldType::PredicateByteSequence { .. }
+                        | StructuralFieldType::Erased { .. } => return Ok(false),
                     }
                 }
                 (
@@ -347,7 +431,18 @@ impl<'a> Storage<'a> {
                     access: StructuralAccess::SharedBorrow,
                     ..
                 } => stored_reference(),
-                _ => false,
+                StructuralTypeShape::Opaque
+                | StructuralTypeShape::BorrowingOpaque { .. }
+                | StructuralTypeShape::Reference { .. }
+                | StructuralTypeShape::ByteSequence(_)
+                | StructuralTypeShape::ElementView { .. }
+                | StructuralTypeShape::Record { .. }
+                | StructuralTypeShape::FixedArray { .. }
+                | StructuralTypeShape::Sum { .. }
+                | StructuralTypeShape::Mixed { .. }
+                | StructuralTypeShape::TargetSum { .. }
+                | StructuralTypeShape::AtomicCell(_)
+                | StructuralTypeShape::TypeParameter => false,
             })
     }
 
@@ -422,7 +517,17 @@ impl<'a> Storage<'a> {
                                     &mut plain,
                                 )?
                             }
-                            _ => false,
+                            StructuralTypeShape::Opaque
+                            | StructuralTypeShape::BorrowingOpaque { .. }
+                            | StructuralTypeShape::Reference { .. }
+                            | StructuralTypeShape::ByteSequence(_)
+                            | StructuralTypeShape::ElementView { .. }
+                            | StructuralTypeShape::Record { .. }
+                            | StructuralTypeShape::FixedArray { .. }
+                            | StructuralTypeShape::Sum { .. }
+                            | StructuralTypeShape::Mixed { .. }
+                            | StructuralTypeShape::TargetSum { .. }
+                            | StructuralTypeShape::TypeParameter => false,
                         }
                 }
                 loans::ExternalReferent::Provider => {
@@ -488,7 +593,10 @@ impl<'a> Storage<'a> {
                         edge,
                         action_ordinal,
                     } => Some((point, edge, action_ordinal)),
-                    _ => None,
+                    ProgramPoint::BlockEntry(_)
+                    | ProgramPoint::AfterOperation(_)
+                    | ProgramPoint::Edge(_)
+                    | ProgramPoint::AfterCleanup { .. } => None,
                 });
                 if let Some((point, edge, ordinal)) = cleanup
                     && self.graph.locate(point)? == (block, up_to)
@@ -684,7 +792,10 @@ impl<'a> Storage<'a> {
                 )?;
                 Ok(!missing)
             }
-            _ => Ok(false),
+            Stored::Vacated
+            | Stored::MayChange(_)
+            | Stored::ViewPayload
+            | Stored::UnknownPayloadWrite { .. } => Ok(false),
         }
     }
 

@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+#![deny(clippy::wildcard_enum_match_arm)]
 
 // Stage 06 is the compiler's single checking verdict: we discharge every proof,
 // ownership, reach, and termination obligation minted by lowering

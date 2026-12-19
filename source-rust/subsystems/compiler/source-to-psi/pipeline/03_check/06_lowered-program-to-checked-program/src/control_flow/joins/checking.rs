@@ -749,12 +749,37 @@ pub(super) fn direct_arrival_fallback(
     required: &Proposition,
 ) -> Option<Proposition> {
     use super::scope::connective;
-    use Proposition::{Conjunction, Disjunction};
+    use Proposition::*;
 
     fn conjuncts(p: &Proposition) -> &[Proposition] {
         match p {
             Conjunction(parts) => parts,
-            _ => std::slice::from_ref(p),
+            Truth
+            | Falsehood
+            | Atom(_)
+            | CpuSupports(_)
+            | Equal(..)
+            | LessThan(..)
+            | LessOrEqual(..)
+            | IntegerMathEqual(..)
+            | IntegerMathLessThan(..)
+            | IntegerMathLessOrEqual(..)
+            | IeeeFloatComparison { .. }
+            | ScalarIeeeFloatComparison { .. }
+            | StructuralCaseMembership { .. }
+            | Disjunction(_)
+            | Implication { .. }
+            | ContentConservation(_)
+            | FloatIntegerConversion(_)
+            | IeeeFloatIntegerExact { .. }
+            | IntegerIeeeFloatExact { .. }
+            | DeclarationIdentity(_)
+            | IsMere(_)
+            | Squash(_)
+            | Boxed(_)
+            | Universal { .. }
+            | PortWritten { .. }
+            | ModelSpecificWritten { .. } => std::slice::from_ref(p),
         }
     }
 
@@ -808,7 +833,33 @@ pub(super) fn direct_arrival_fallback(
                     Proposition::Equal(*left.clone(), *right.clone()),
                 ]))
             }
-            _ => None,
+            Proposition::Truth
+            | Proposition::Falsehood
+            | Proposition::Atom(_)
+            | Proposition::CpuSupports(_)
+            | Proposition::Equal(..)
+            | Proposition::LessThan(..)
+            | Proposition::LessOrEqual(..)
+            | Proposition::IntegerMathEqual(..)
+            | Proposition::IntegerMathLessThan(..)
+            | Proposition::IntegerMathLessOrEqual(..)
+            | Proposition::IeeeFloatComparison { .. }
+            | Proposition::ScalarIeeeFloatComparison { .. }
+            | Proposition::StructuralCaseMembership { .. }
+            | Proposition::Conjunction(_)
+            | Proposition::Disjunction(_)
+            | Proposition::Implication { .. }
+            | Proposition::ContentConservation(_)
+            | Proposition::FloatIntegerConversion(_)
+            | Proposition::IeeeFloatIntegerExact { .. }
+            | Proposition::IntegerIeeeFloatExact { .. }
+            | Proposition::DeclarationIdentity(_)
+            | Proposition::IsMere(_)
+            | Proposition::Squash(_)
+            | Proposition::Boxed(_)
+            | Proposition::Universal { .. }
+            | Proposition::PortWritten { .. }
+            | Proposition::ModelSpecificWritten { .. } => None,
         });
         return (choices != *current && choices != Proposition::Truth).then_some(choices);
     }

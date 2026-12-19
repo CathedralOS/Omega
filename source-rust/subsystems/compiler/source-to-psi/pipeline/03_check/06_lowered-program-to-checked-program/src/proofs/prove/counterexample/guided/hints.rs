@@ -34,7 +34,46 @@ impl Prover<'_> {
                 let rhs = self.definition_rhs(*id)?;
                 self.resolve_const_scalar(rhs, forced, depth - 1)
             }
-            _ => None,
+            ScalarTerm::DeclarationApplication { .. }
+            | ScalarTerm::Application { .. }
+            | ScalarTerm::StructuralRead { .. }
+            | ScalarTerm::IeeeFloatLiteral(_)
+            | ScalarTerm::BooleanField { .. }
+            | ScalarTerm::IntegerField { .. }
+            | ScalarTerm::IeeeFloatField { .. }
+            | ScalarTerm::ViewExtent { .. }
+            | ScalarTerm::BooleanNot { .. }
+            | ScalarTerm::BooleanEqual { .. }
+            | ScalarTerm::IntegerEqual { .. }
+            | ScalarTerm::IntegerLessThan { .. }
+            | ScalarTerm::IntegerLessOrEqual { .. }
+            | ScalarTerm::IntegerBitwiseAnd { .. }
+            | ScalarTerm::IntegerBitwiseNot { .. }
+            | ScalarTerm::IntegerWiden { .. }
+            | ScalarTerm::IntegerExactCast { .. }
+            | ScalarTerm::IntegerBitwiseOr { .. }
+            | ScalarTerm::IntegerBitwiseXor { .. }
+            | ScalarTerm::WrappingIntegerShiftLeft { .. }
+            | ScalarTerm::WrappingIntegerShiftRight { .. }
+            | ScalarTerm::ExactIntegerShiftLeft { .. }
+            | ScalarTerm::ExactIntegerShiftRight { .. }
+            | ScalarTerm::ExactIntegerAdd { .. }
+            | ScalarTerm::ExactIntegerSubtract { .. }
+            | ScalarTerm::ExactIntegerMultiply { .. }
+            | ScalarTerm::ExactIntegerDivide { .. }
+            | ScalarTerm::ExactIntegerRemainder { .. }
+            | ScalarTerm::WrappingIntegerDivide { .. }
+            | ScalarTerm::WrappingIntegerRemainder { .. }
+            | ScalarTerm::SaturatingIntegerDivide { .. }
+            | ScalarTerm::SaturatingIntegerRemainder { .. }
+            | ScalarTerm::WrappingIntegerAdd { .. }
+            | ScalarTerm::SaturatingIntegerAdd { .. }
+            | ScalarTerm::WrappingIntegerSubtract { .. }
+            | ScalarTerm::SaturatingIntegerSubtract { .. }
+            | ScalarTerm::WrappingIntegerMultiply { .. }
+            | ScalarTerm::SaturatingIntegerMultiply { .. }
+            | ScalarTerm::ByteSequencePredicate { .. }
+            | ScalarTerm::IeeeFloatBits { .. } => None,
         }
     }
 
@@ -140,7 +179,48 @@ impl Prover<'_> {
                 }
                 Some((id, base_ty, total_shift, base_mask >> shift))
             }
-            _ => None,
+            ScalarTerm::DeclarationApplication { .. }
+            | ScalarTerm::Application { .. }
+            | ScalarTerm::StructuralRead { .. }
+            | ScalarTerm::IeeeFloatLiteral(_)
+            | ScalarTerm::Value { .. }
+            | ScalarTerm::BooleanField { .. }
+            | ScalarTerm::IntegerField { .. }
+            | ScalarTerm::IeeeFloatField { .. }
+            | ScalarTerm::ViewExtent { .. }
+            | ScalarTerm::Boolean(_)
+            | ScalarTerm::BooleanNot { .. }
+            | ScalarTerm::BooleanEqual { .. }
+            | ScalarTerm::IntegerEqual { .. }
+            | ScalarTerm::IntegerLessThan { .. }
+            | ScalarTerm::IntegerLessOrEqual { .. }
+            | ScalarTerm::IntegerBitwiseNot { .. }
+            | ScalarTerm::IntegerWiden { .. }
+            | ScalarTerm::IntegerExactCast { .. }
+            | ScalarTerm::IntegerBitwiseOr { .. }
+            | ScalarTerm::IntegerBitwiseXor { .. }
+            | ScalarTerm::WrappingIntegerShiftLeft { .. }
+            | ScalarTerm::WrappingIntegerShiftRight { .. }
+            | ScalarTerm::ExactIntegerShiftLeft { .. }
+            | ScalarTerm::ExactIntegerAdd { .. }
+            | ScalarTerm::ExactIntegerSubtract { .. }
+            | ScalarTerm::ExactIntegerMultiply { .. }
+            | ScalarTerm::ExactIntegerDivide { .. }
+            | ScalarTerm::ExactIntegerRemainder { .. }
+            | ScalarTerm::WrappingIntegerDivide { .. }
+            | ScalarTerm::WrappingIntegerRemainder { .. }
+            | ScalarTerm::SaturatingIntegerDivide { .. }
+            | ScalarTerm::SaturatingIntegerRemainder { .. }
+            | ScalarTerm::Integer { .. }
+            | ScalarTerm::WrappingIntegerAdd { .. }
+            | ScalarTerm::SaturatingIntegerAdd { .. }
+            | ScalarTerm::WrappingIntegerSubtract { .. }
+            | ScalarTerm::SaturatingIntegerSubtract { .. }
+            | ScalarTerm::WrappingIntegerMultiply { .. }
+            | ScalarTerm::SaturatingIntegerMultiply { .. }
+            | ScalarTerm::ByteSequencePredicate { .. }
+            | ScalarTerm::WideInteger { .. }
+            | ScalarTerm::IeeeFloatBits { .. } => None,
         }
     }
 
@@ -265,7 +345,44 @@ impl Prover<'_> {
                     )
                 }
             }
-            _ => true,
+            ScalarTerm::DeclarationApplication { .. }
+            | ScalarTerm::Application { .. }
+            | ScalarTerm::StructuralRead { .. }
+            | ScalarTerm::IeeeFloatLiteral(_)
+            | ScalarTerm::Value { .. }
+            | ScalarTerm::BooleanField { .. }
+            | ScalarTerm::IntegerField { .. }
+            | ScalarTerm::IeeeFloatField { .. }
+            | ScalarTerm::ViewExtent { .. }
+            | ScalarTerm::IntegerBitwiseAnd { .. }
+            | ScalarTerm::IntegerBitwiseNot { .. }
+            | ScalarTerm::IntegerWiden { .. }
+            | ScalarTerm::IntegerExactCast { .. }
+            | ScalarTerm::IntegerBitwiseOr { .. }
+            | ScalarTerm::IntegerBitwiseXor { .. }
+            | ScalarTerm::WrappingIntegerShiftLeft { .. }
+            | ScalarTerm::WrappingIntegerShiftRight { .. }
+            | ScalarTerm::ExactIntegerShiftLeft { .. }
+            | ScalarTerm::ExactIntegerShiftRight { .. }
+            | ScalarTerm::ExactIntegerAdd { .. }
+            | ScalarTerm::ExactIntegerSubtract { .. }
+            | ScalarTerm::ExactIntegerMultiply { .. }
+            | ScalarTerm::ExactIntegerDivide { .. }
+            | ScalarTerm::ExactIntegerRemainder { .. }
+            | ScalarTerm::WrappingIntegerDivide { .. }
+            | ScalarTerm::WrappingIntegerRemainder { .. }
+            | ScalarTerm::SaturatingIntegerDivide { .. }
+            | ScalarTerm::SaturatingIntegerRemainder { .. }
+            | ScalarTerm::Integer { .. }
+            | ScalarTerm::WrappingIntegerAdd { .. }
+            | ScalarTerm::SaturatingIntegerAdd { .. }
+            | ScalarTerm::WrappingIntegerSubtract { .. }
+            | ScalarTerm::SaturatingIntegerSubtract { .. }
+            | ScalarTerm::WrappingIntegerMultiply { .. }
+            | ScalarTerm::SaturatingIntegerMultiply { .. }
+            | ScalarTerm::ByteSequencePredicate { .. }
+            | ScalarTerm::WideInteger { .. }
+            | ScalarTerm::IeeeFloatBits { .. } => true,
         }
     }
 
@@ -302,7 +419,48 @@ impl Prover<'_> {
                 };
                 Some((self.unwrap_value_alias(*a), self.unwrap_value_alias(*b)))
             }
-            _ => None,
+            ScalarTerm::DeclarationApplication { .. }
+            | ScalarTerm::Application { .. }
+            | ScalarTerm::StructuralRead { .. }
+            | ScalarTerm::IeeeFloatLiteral(_)
+            | ScalarTerm::BooleanField { .. }
+            | ScalarTerm::IntegerField { .. }
+            | ScalarTerm::IeeeFloatField { .. }
+            | ScalarTerm::ViewExtent { .. }
+            | ScalarTerm::Boolean(_)
+            | ScalarTerm::BooleanNot { .. }
+            | ScalarTerm::BooleanEqual { .. }
+            | ScalarTerm::IntegerEqual { .. }
+            | ScalarTerm::IntegerLessThan { .. }
+            | ScalarTerm::IntegerLessOrEqual { .. }
+            | ScalarTerm::IntegerBitwiseNot { .. }
+            | ScalarTerm::IntegerWiden { .. }
+            | ScalarTerm::IntegerExactCast { .. }
+            | ScalarTerm::IntegerBitwiseOr { .. }
+            | ScalarTerm::IntegerBitwiseXor { .. }
+            | ScalarTerm::WrappingIntegerShiftLeft { .. }
+            | ScalarTerm::WrappingIntegerShiftRight { .. }
+            | ScalarTerm::ExactIntegerShiftLeft { .. }
+            | ScalarTerm::ExactIntegerShiftRight { .. }
+            | ScalarTerm::ExactIntegerAdd { .. }
+            | ScalarTerm::ExactIntegerSubtract { .. }
+            | ScalarTerm::ExactIntegerMultiply { .. }
+            | ScalarTerm::ExactIntegerDivide { .. }
+            | ScalarTerm::ExactIntegerRemainder { .. }
+            | ScalarTerm::WrappingIntegerDivide { .. }
+            | ScalarTerm::WrappingIntegerRemainder { .. }
+            | ScalarTerm::SaturatingIntegerDivide { .. }
+            | ScalarTerm::SaturatingIntegerRemainder { .. }
+            | ScalarTerm::Integer { .. }
+            | ScalarTerm::WrappingIntegerAdd { .. }
+            | ScalarTerm::SaturatingIntegerAdd { .. }
+            | ScalarTerm::WrappingIntegerSubtract { .. }
+            | ScalarTerm::SaturatingIntegerSubtract { .. }
+            | ScalarTerm::WrappingIntegerMultiply { .. }
+            | ScalarTerm::SaturatingIntegerMultiply { .. }
+            | ScalarTerm::ByteSequencePredicate { .. }
+            | ScalarTerm::WideInteger { .. }
+            | ScalarTerm::IeeeFloatBits { .. } => None,
         }
     }
 
@@ -442,7 +600,49 @@ impl Prover<'_> {
                 }
                 None
             }
-            _ => None,
+            ScalarTerm::DeclarationApplication { .. }
+            | ScalarTerm::Application { .. }
+            | ScalarTerm::StructuralRead { .. }
+            | ScalarTerm::IeeeFloatLiteral(_)
+            | ScalarTerm::BooleanField { .. }
+            | ScalarTerm::IntegerField { .. }
+            | ScalarTerm::IeeeFloatField { .. }
+            | ScalarTerm::ViewExtent { .. }
+            | ScalarTerm::Boolean(_)
+            | ScalarTerm::BooleanNot { .. }
+            | ScalarTerm::BooleanEqual { .. }
+            | ScalarTerm::IntegerEqual { .. }
+            | ScalarTerm::IntegerLessThan { .. }
+            | ScalarTerm::IntegerLessOrEqual { .. }
+            | ScalarTerm::IntegerBitwiseAnd { .. }
+            | ScalarTerm::IntegerBitwiseNot { .. }
+            | ScalarTerm::IntegerWiden { .. }
+            | ScalarTerm::IntegerExactCast { .. }
+            | ScalarTerm::IntegerBitwiseOr { .. }
+            | ScalarTerm::IntegerBitwiseXor { .. }
+            | ScalarTerm::WrappingIntegerShiftLeft { .. }
+            | ScalarTerm::WrappingIntegerShiftRight { .. }
+            | ScalarTerm::ExactIntegerShiftLeft { .. }
+            | ScalarTerm::ExactIntegerShiftRight { .. }
+            | ScalarTerm::ExactIntegerAdd { .. }
+            | ScalarTerm::ExactIntegerSubtract { .. }
+            | ScalarTerm::ExactIntegerMultiply { .. }
+            | ScalarTerm::ExactIntegerDivide { .. }
+            | ScalarTerm::ExactIntegerRemainder { .. }
+            | ScalarTerm::WrappingIntegerDivide { .. }
+            | ScalarTerm::WrappingIntegerRemainder { .. }
+            | ScalarTerm::SaturatingIntegerDivide { .. }
+            | ScalarTerm::SaturatingIntegerRemainder { .. }
+            | ScalarTerm::Integer { .. }
+            | ScalarTerm::WrappingIntegerAdd { .. }
+            | ScalarTerm::SaturatingIntegerAdd { .. }
+            | ScalarTerm::WrappingIntegerSubtract { .. }
+            | ScalarTerm::SaturatingIntegerSubtract { .. }
+            | ScalarTerm::WrappingIntegerMultiply { .. }
+            | ScalarTerm::SaturatingIntegerMultiply { .. }
+            | ScalarTerm::ByteSequencePredicate { .. }
+            | ScalarTerm::WideInteger { .. }
+            | ScalarTerm::IeeeFloatBits { .. } => None,
         }
     }
 
@@ -507,7 +707,49 @@ impl Prover<'_> {
             if !is_signed_integer(integer) {
                 let expanded_right = match right {
                     ScalarTerm::Value { id, .. } => self.definition_rhs(*id).unwrap_or(right),
-                    other => other,
+                    other @ ScalarTerm::DeclarationApplication { .. }
+                    | other @ ScalarTerm::Application { .. }
+                    | other @ ScalarTerm::StructuralRead { .. }
+                    | other @ ScalarTerm::IeeeFloatLiteral(_)
+                    | other @ ScalarTerm::BooleanField { .. }
+                    | other @ ScalarTerm::IntegerField { .. }
+                    | other @ ScalarTerm::IeeeFloatField { .. }
+                    | other @ ScalarTerm::ViewExtent { .. }
+                    | other @ ScalarTerm::Boolean(_)
+                    | other @ ScalarTerm::BooleanNot { .. }
+                    | other @ ScalarTerm::BooleanEqual { .. }
+                    | other @ ScalarTerm::IntegerEqual { .. }
+                    | other @ ScalarTerm::IntegerLessThan { .. }
+                    | other @ ScalarTerm::IntegerLessOrEqual { .. }
+                    | other @ ScalarTerm::IntegerBitwiseAnd { .. }
+                    | other @ ScalarTerm::IntegerBitwiseNot { .. }
+                    | other @ ScalarTerm::IntegerWiden { .. }
+                    | other @ ScalarTerm::IntegerExactCast { .. }
+                    | other @ ScalarTerm::IntegerBitwiseOr { .. }
+                    | other @ ScalarTerm::IntegerBitwiseXor { .. }
+                    | other @ ScalarTerm::WrappingIntegerShiftLeft { .. }
+                    | other @ ScalarTerm::WrappingIntegerShiftRight { .. }
+                    | other @ ScalarTerm::ExactIntegerShiftLeft { .. }
+                    | other @ ScalarTerm::ExactIntegerShiftRight { .. }
+                    | other @ ScalarTerm::ExactIntegerAdd { .. }
+                    | other @ ScalarTerm::ExactIntegerSubtract { .. }
+                    | other @ ScalarTerm::ExactIntegerMultiply { .. }
+                    | other @ ScalarTerm::ExactIntegerDivide { .. }
+                    | other @ ScalarTerm::ExactIntegerRemainder { .. }
+                    | other @ ScalarTerm::WrappingIntegerDivide { .. }
+                    | other @ ScalarTerm::WrappingIntegerRemainder { .. }
+                    | other @ ScalarTerm::SaturatingIntegerDivide { .. }
+                    | other @ ScalarTerm::SaturatingIntegerRemainder { .. }
+                    | other @ ScalarTerm::Integer { .. }
+                    | other @ ScalarTerm::WrappingIntegerAdd { .. }
+                    | other @ ScalarTerm::SaturatingIntegerAdd { .. }
+                    | other @ ScalarTerm::WrappingIntegerSubtract { .. }
+                    | other @ ScalarTerm::SaturatingIntegerSubtract { .. }
+                    | other @ ScalarTerm::WrappingIntegerMultiply { .. }
+                    | other @ ScalarTerm::SaturatingIntegerMultiply { .. }
+                    | other @ ScalarTerm::ByteSequencePredicate { .. }
+                    | other @ ScalarTerm::WideInteger { .. }
+                    | other @ ScalarTerm::IeeeFloatBits { .. } => other,
                 };
                 if let ScalarTerm::ExactIntegerSubtract {
                     scalar_type,
@@ -569,7 +811,49 @@ impl Prover<'_> {
         if !is_signed_integer(integer) {
             let expanded_right = match right {
                 ScalarTerm::Value { id, .. } => self.definition_rhs(*id).unwrap_or(right),
-                other => other,
+                other @ ScalarTerm::DeclarationApplication { .. }
+                | other @ ScalarTerm::Application { .. }
+                | other @ ScalarTerm::StructuralRead { .. }
+                | other @ ScalarTerm::IeeeFloatLiteral(_)
+                | other @ ScalarTerm::BooleanField { .. }
+                | other @ ScalarTerm::IntegerField { .. }
+                | other @ ScalarTerm::IeeeFloatField { .. }
+                | other @ ScalarTerm::ViewExtent { .. }
+                | other @ ScalarTerm::Boolean(_)
+                | other @ ScalarTerm::BooleanNot { .. }
+                | other @ ScalarTerm::BooleanEqual { .. }
+                | other @ ScalarTerm::IntegerEqual { .. }
+                | other @ ScalarTerm::IntegerLessThan { .. }
+                | other @ ScalarTerm::IntegerLessOrEqual { .. }
+                | other @ ScalarTerm::IntegerBitwiseAnd { .. }
+                | other @ ScalarTerm::IntegerBitwiseNot { .. }
+                | other @ ScalarTerm::IntegerWiden { .. }
+                | other @ ScalarTerm::IntegerExactCast { .. }
+                | other @ ScalarTerm::IntegerBitwiseOr { .. }
+                | other @ ScalarTerm::IntegerBitwiseXor { .. }
+                | other @ ScalarTerm::WrappingIntegerShiftLeft { .. }
+                | other @ ScalarTerm::WrappingIntegerShiftRight { .. }
+                | other @ ScalarTerm::ExactIntegerShiftLeft { .. }
+                | other @ ScalarTerm::ExactIntegerShiftRight { .. }
+                | other @ ScalarTerm::ExactIntegerAdd { .. }
+                | other @ ScalarTerm::ExactIntegerSubtract { .. }
+                | other @ ScalarTerm::ExactIntegerMultiply { .. }
+                | other @ ScalarTerm::ExactIntegerDivide { .. }
+                | other @ ScalarTerm::ExactIntegerRemainder { .. }
+                | other @ ScalarTerm::WrappingIntegerDivide { .. }
+                | other @ ScalarTerm::WrappingIntegerRemainder { .. }
+                | other @ ScalarTerm::SaturatingIntegerDivide { .. }
+                | other @ ScalarTerm::SaturatingIntegerRemainder { .. }
+                | other @ ScalarTerm::Integer { .. }
+                | other @ ScalarTerm::WrappingIntegerAdd { .. }
+                | other @ ScalarTerm::SaturatingIntegerAdd { .. }
+                | other @ ScalarTerm::WrappingIntegerSubtract { .. }
+                | other @ ScalarTerm::SaturatingIntegerSubtract { .. }
+                | other @ ScalarTerm::WrappingIntegerMultiply { .. }
+                | other @ ScalarTerm::SaturatingIntegerMultiply { .. }
+                | other @ ScalarTerm::ByteSequencePredicate { .. }
+                | other @ ScalarTerm::WideInteger { .. }
+                | other @ ScalarTerm::IeeeFloatBits { .. } => other,
             };
             if let ScalarTerm::ExactIntegerSubtract {
                 scalar_type,
@@ -598,7 +882,49 @@ impl Prover<'_> {
         if strict && !is_signed_integer(integer) {
             let expanded_left = match left {
                 ScalarTerm::Value { id, .. } => self.definition_rhs(*id).unwrap_or(left),
-                other => other,
+                other @ ScalarTerm::DeclarationApplication { .. }
+                | other @ ScalarTerm::Application { .. }
+                | other @ ScalarTerm::StructuralRead { .. }
+                | other @ ScalarTerm::IeeeFloatLiteral(_)
+                | other @ ScalarTerm::BooleanField { .. }
+                | other @ ScalarTerm::IntegerField { .. }
+                | other @ ScalarTerm::IeeeFloatField { .. }
+                | other @ ScalarTerm::ViewExtent { .. }
+                | other @ ScalarTerm::Boolean(_)
+                | other @ ScalarTerm::BooleanNot { .. }
+                | other @ ScalarTerm::BooleanEqual { .. }
+                | other @ ScalarTerm::IntegerEqual { .. }
+                | other @ ScalarTerm::IntegerLessThan { .. }
+                | other @ ScalarTerm::IntegerLessOrEqual { .. }
+                | other @ ScalarTerm::IntegerBitwiseAnd { .. }
+                | other @ ScalarTerm::IntegerBitwiseNot { .. }
+                | other @ ScalarTerm::IntegerWiden { .. }
+                | other @ ScalarTerm::IntegerExactCast { .. }
+                | other @ ScalarTerm::IntegerBitwiseOr { .. }
+                | other @ ScalarTerm::IntegerBitwiseXor { .. }
+                | other @ ScalarTerm::WrappingIntegerShiftLeft { .. }
+                | other @ ScalarTerm::WrappingIntegerShiftRight { .. }
+                | other @ ScalarTerm::ExactIntegerShiftLeft { .. }
+                | other @ ScalarTerm::ExactIntegerShiftRight { .. }
+                | other @ ScalarTerm::ExactIntegerAdd { .. }
+                | other @ ScalarTerm::ExactIntegerSubtract { .. }
+                | other @ ScalarTerm::ExactIntegerMultiply { .. }
+                | other @ ScalarTerm::ExactIntegerDivide { .. }
+                | other @ ScalarTerm::ExactIntegerRemainder { .. }
+                | other @ ScalarTerm::WrappingIntegerDivide { .. }
+                | other @ ScalarTerm::WrappingIntegerRemainder { .. }
+                | other @ ScalarTerm::SaturatingIntegerDivide { .. }
+                | other @ ScalarTerm::SaturatingIntegerRemainder { .. }
+                | other @ ScalarTerm::Integer { .. }
+                | other @ ScalarTerm::WrappingIntegerAdd { .. }
+                | other @ ScalarTerm::SaturatingIntegerAdd { .. }
+                | other @ ScalarTerm::WrappingIntegerSubtract { .. }
+                | other @ ScalarTerm::SaturatingIntegerSubtract { .. }
+                | other @ ScalarTerm::WrappingIntegerMultiply { .. }
+                | other @ ScalarTerm::SaturatingIntegerMultiply { .. }
+                | other @ ScalarTerm::ByteSequencePredicate { .. }
+                | other @ ScalarTerm::WideInteger { .. }
+                | other @ ScalarTerm::IeeeFloatBits { .. } => other,
             };
             if let ScalarTerm::ExactIntegerSubtract {
                 scalar_type,
@@ -631,7 +957,49 @@ impl Prover<'_> {
         {
             let expanded_left = match left {
                 ScalarTerm::Value { id, .. } => self.definition_rhs(*id).unwrap_or(left),
-                other => other,
+                other @ ScalarTerm::DeclarationApplication { .. }
+                | other @ ScalarTerm::Application { .. }
+                | other @ ScalarTerm::StructuralRead { .. }
+                | other @ ScalarTerm::IeeeFloatLiteral(_)
+                | other @ ScalarTerm::BooleanField { .. }
+                | other @ ScalarTerm::IntegerField { .. }
+                | other @ ScalarTerm::IeeeFloatField { .. }
+                | other @ ScalarTerm::ViewExtent { .. }
+                | other @ ScalarTerm::Boolean(_)
+                | other @ ScalarTerm::BooleanNot { .. }
+                | other @ ScalarTerm::BooleanEqual { .. }
+                | other @ ScalarTerm::IntegerEqual { .. }
+                | other @ ScalarTerm::IntegerLessThan { .. }
+                | other @ ScalarTerm::IntegerLessOrEqual { .. }
+                | other @ ScalarTerm::IntegerBitwiseAnd { .. }
+                | other @ ScalarTerm::IntegerBitwiseNot { .. }
+                | other @ ScalarTerm::IntegerWiden { .. }
+                | other @ ScalarTerm::IntegerExactCast { .. }
+                | other @ ScalarTerm::IntegerBitwiseOr { .. }
+                | other @ ScalarTerm::IntegerBitwiseXor { .. }
+                | other @ ScalarTerm::WrappingIntegerShiftLeft { .. }
+                | other @ ScalarTerm::WrappingIntegerShiftRight { .. }
+                | other @ ScalarTerm::ExactIntegerShiftLeft { .. }
+                | other @ ScalarTerm::ExactIntegerShiftRight { .. }
+                | other @ ScalarTerm::ExactIntegerAdd { .. }
+                | other @ ScalarTerm::ExactIntegerSubtract { .. }
+                | other @ ScalarTerm::ExactIntegerMultiply { .. }
+                | other @ ScalarTerm::ExactIntegerDivide { .. }
+                | other @ ScalarTerm::ExactIntegerRemainder { .. }
+                | other @ ScalarTerm::WrappingIntegerDivide { .. }
+                | other @ ScalarTerm::WrappingIntegerRemainder { .. }
+                | other @ ScalarTerm::SaturatingIntegerDivide { .. }
+                | other @ ScalarTerm::SaturatingIntegerRemainder { .. }
+                | other @ ScalarTerm::Integer { .. }
+                | other @ ScalarTerm::WrappingIntegerAdd { .. }
+                | other @ ScalarTerm::SaturatingIntegerAdd { .. }
+                | other @ ScalarTerm::WrappingIntegerSubtract { .. }
+                | other @ ScalarTerm::SaturatingIntegerSubtract { .. }
+                | other @ ScalarTerm::WrappingIntegerMultiply { .. }
+                | other @ ScalarTerm::SaturatingIntegerMultiply { .. }
+                | other @ ScalarTerm::ByteSequencePredicate { .. }
+                | other @ ScalarTerm::WideInteger { .. }
+                | other @ ScalarTerm::IeeeFloatBits { .. } => other,
             };
             if let ScalarTerm::ExactIntegerAdd {
                 scalar_type,
@@ -970,9 +1338,51 @@ impl Prover<'_> {
                     }
                     true
                 }
-                _ => true,
+                Proposition::Truth
+                | Proposition::Falsehood
+                | Proposition::Atom(_)
+                | Proposition::CpuSupports(_)
+                | Proposition::IntegerMathEqual(..)
+                | Proposition::IntegerMathLessThan(..)
+                | Proposition::IntegerMathLessOrEqual(..)
+                | Proposition::IeeeFloatComparison { .. }
+                | Proposition::ScalarIeeeFloatComparison { .. }
+                | Proposition::StructuralCaseMembership { .. }
+                | Proposition::Conjunction(_)
+                | Proposition::Disjunction(_)
+                | Proposition::Implication { .. }
+                | Proposition::ContentConservation(_)
+                | Proposition::FloatIntegerConversion(_)
+                | Proposition::IeeeFloatIntegerExact { .. }
+                | Proposition::IntegerIeeeFloatExact { .. }
+                | Proposition::DeclarationIdentity(_)
+                | Proposition::IsMere(_)
+                | Proposition::Squash(_)
+                | Proposition::Boxed(_)
+                | Proposition::Universal { .. }
+                | Proposition::PortWritten { .. }
+                | Proposition::ModelSpecificWritten { .. } => true,
             },
-            _ => true,
+            Proposition::Atom(_)
+            | Proposition::CpuSupports(_)
+            | Proposition::IntegerMathEqual(..)
+            | Proposition::IntegerMathLessThan(..)
+            | Proposition::IntegerMathLessOrEqual(..)
+            | Proposition::IeeeFloatComparison { .. }
+            | Proposition::ScalarIeeeFloatComparison { .. }
+            | Proposition::StructuralCaseMembership { .. }
+            | Proposition::Implication { .. }
+            | Proposition::ContentConservation(_)
+            | Proposition::FloatIntegerConversion(_)
+            | Proposition::IeeeFloatIntegerExact { .. }
+            | Proposition::IntegerIeeeFloatExact { .. }
+            | Proposition::DeclarationIdentity(_)
+            | Proposition::IsMere(_)
+            | Proposition::Squash(_)
+            | Proposition::Boxed(_)
+            | Proposition::Universal { .. }
+            | Proposition::PortWritten { .. }
+            | Proposition::ModelSpecificWritten { .. } => true,
         }
     }
 
@@ -1022,12 +1432,32 @@ impl Prover<'_> {
                 ScalarType::Integer(integer) => {
                     self.collect_integer_equality_hint(integer, left, right, false, hints, 8)
                 }
-                _ => true,
+                ScalarType::IeeeFloat(_) | ScalarType::Callable(_) => true,
             },
             Proposition::Disjunction(parts) => parts
                 .iter()
                 .all(|part| self.collect_negated_goal_hints(part, hints)),
-            _ => true,
+            Proposition::Atom(_)
+            | Proposition::CpuSupports(_)
+            | Proposition::IntegerMathEqual(..)
+            | Proposition::IntegerMathLessThan(..)
+            | Proposition::IntegerMathLessOrEqual(..)
+            | Proposition::IeeeFloatComparison { .. }
+            | Proposition::ScalarIeeeFloatComparison { .. }
+            | Proposition::StructuralCaseMembership { .. }
+            | Proposition::Conjunction(_)
+            | Proposition::Implication { .. }
+            | Proposition::ContentConservation(_)
+            | Proposition::FloatIntegerConversion(_)
+            | Proposition::IeeeFloatIntegerExact { .. }
+            | Proposition::IntegerIeeeFloatExact { .. }
+            | Proposition::DeclarationIdentity(_)
+            | Proposition::IsMere(_)
+            | Proposition::Squash(_)
+            | Proposition::Boxed(_)
+            | Proposition::Universal { .. }
+            | Proposition::PortWritten { .. }
+            | Proposition::ModelSpecificWritten { .. } => true,
         }
     }
 

@@ -74,7 +74,49 @@ impl Endpoint {
                     offset,
                 })
             }
-            term => Self::math(&Term::embed(term.clone())?),
+            term @ semantic_vocabulary::ScalarTerm::DeclarationApplication { .. }
+            | term @ semantic_vocabulary::ScalarTerm::Application { .. }
+            | term @ semantic_vocabulary::ScalarTerm::StructuralRead { .. }
+            | term @ semantic_vocabulary::ScalarTerm::IeeeFloatLiteral(_)
+            | term @ semantic_vocabulary::ScalarTerm::BooleanField { .. }
+            | term @ semantic_vocabulary::ScalarTerm::IntegerField { .. }
+            | term @ semantic_vocabulary::ScalarTerm::IeeeFloatField { .. }
+            | term @ semantic_vocabulary::ScalarTerm::ViewExtent { .. }
+            | term @ semantic_vocabulary::ScalarTerm::Boolean(_)
+            | term @ semantic_vocabulary::ScalarTerm::BooleanNot { .. }
+            | term @ semantic_vocabulary::ScalarTerm::BooleanEqual { .. }
+            | term @ semantic_vocabulary::ScalarTerm::IntegerEqual { .. }
+            | term @ semantic_vocabulary::ScalarTerm::IntegerLessThan { .. }
+            | term @ semantic_vocabulary::ScalarTerm::IntegerLessOrEqual { .. }
+            | term @ semantic_vocabulary::ScalarTerm::IntegerBitwiseAnd { .. }
+            | term @ semantic_vocabulary::ScalarTerm::IntegerBitwiseNot { .. }
+            | term @ semantic_vocabulary::ScalarTerm::IntegerWiden { .. }
+            | term @ semantic_vocabulary::ScalarTerm::IntegerExactCast { .. }
+            | term @ semantic_vocabulary::ScalarTerm::IntegerBitwiseOr { .. }
+            | term @ semantic_vocabulary::ScalarTerm::IntegerBitwiseXor { .. }
+            | term @ semantic_vocabulary::ScalarTerm::WrappingIntegerShiftLeft { .. }
+            | term @ semantic_vocabulary::ScalarTerm::WrappingIntegerShiftRight { .. }
+            | term @ semantic_vocabulary::ScalarTerm::ExactIntegerShiftLeft { .. }
+            | term @ semantic_vocabulary::ScalarTerm::ExactIntegerShiftRight { .. }
+            | term @ semantic_vocabulary::ScalarTerm::ExactIntegerAdd { .. }
+            | term @ semantic_vocabulary::ScalarTerm::ExactIntegerSubtract { .. }
+            | term @ semantic_vocabulary::ScalarTerm::ExactIntegerMultiply { .. }
+            | term @ semantic_vocabulary::ScalarTerm::ExactIntegerDivide { .. }
+            | term @ semantic_vocabulary::ScalarTerm::ExactIntegerRemainder { .. }
+            | term @ semantic_vocabulary::ScalarTerm::WrappingIntegerDivide { .. }
+            | term @ semantic_vocabulary::ScalarTerm::WrappingIntegerRemainder { .. }
+            | term @ semantic_vocabulary::ScalarTerm::SaturatingIntegerDivide { .. }
+            | term @ semantic_vocabulary::ScalarTerm::SaturatingIntegerRemainder { .. }
+            | term @ semantic_vocabulary::ScalarTerm::WrappingIntegerAdd { .. }
+            | term @ semantic_vocabulary::ScalarTerm::SaturatingIntegerAdd { .. }
+            | term @ semantic_vocabulary::ScalarTerm::WrappingIntegerSubtract { .. }
+            | term @ semantic_vocabulary::ScalarTerm::SaturatingIntegerSubtract { .. }
+            | term @ semantic_vocabulary::ScalarTerm::WrappingIntegerMultiply { .. }
+            | term @ semantic_vocabulary::ScalarTerm::SaturatingIntegerMultiply { .. }
+            | term @ semantic_vocabulary::ScalarTerm::ByteSequencePredicate { .. }
+            | term @ semantic_vocabulary::ScalarTerm::IeeeFloatBits { .. } => {
+                Self::math(&Term::embed(term.clone())?)
+            }
         }
     }
 }
@@ -101,7 +143,27 @@ impl Edge {
             Proposition::LessOrEqual(l, r) => {
                 (Endpoint::scalar(l)?, Endpoint::scalar(r)?, LessOrEqual)
             }
-            _ => return None,
+            Proposition::Truth
+            | Proposition::Falsehood
+            | Proposition::Atom(_)
+            | Proposition::CpuSupports(_)
+            | Proposition::IeeeFloatComparison { .. }
+            | Proposition::ScalarIeeeFloatComparison { .. }
+            | Proposition::StructuralCaseMembership { .. }
+            | Proposition::Conjunction(_)
+            | Proposition::Disjunction(_)
+            | Proposition::Implication { .. }
+            | Proposition::ContentConservation(_)
+            | Proposition::FloatIntegerConversion(_)
+            | Proposition::IeeeFloatIntegerExact { .. }
+            | Proposition::IntegerIeeeFloatExact { .. }
+            | Proposition::DeclarationIdentity(_)
+            | Proposition::IsMere(_)
+            | Proposition::Squash(_)
+            | Proposition::Boxed(_)
+            | Proposition::Universal { .. }
+            | Proposition::PortWritten { .. }
+            | Proposition::ModelSpecificWritten { .. } => return None,
         };
         Some(Self {
             left,
@@ -125,7 +187,7 @@ impl Edge {
             std::cmp::Ordering::Less if self.relation == Relation::Equal => {
                 Some(self.right.subject)
             }
-            _ => None,
+            std::cmp::Ordering::Less | std::cmp::Ordering::Equal => None,
         }
     }
 

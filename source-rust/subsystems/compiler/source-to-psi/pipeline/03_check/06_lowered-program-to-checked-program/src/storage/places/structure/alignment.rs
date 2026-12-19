@@ -48,7 +48,12 @@ impl<'a> Storage<'a> {
                     Segment::Case(case) => Some(Static::Case(*case)),
                     Segment::FixedIndex(index) => Some(Static::FixedIndex(*index)),
                     Segment::Referent => Some(Static::Referent),
-                    _ => None,
+                    Segment::FixedRange { .. }
+                    | Segment::RuntimeIndex { .. }
+                    | Segment::Extent
+                    | Segment::RepresentationView { .. }
+                    | Segment::AnyElement
+                    | Segment::UnknownContents => None,
                 })
                 .collect::<Option<Vec<_>>>()
                 && let Ok(root_type) = self.root_type(backed_place.root, concerns)
@@ -142,7 +147,7 @@ impl<'a> Storage<'a> {
                 self.declaration(formal.structural_type, concerns).map_err(crate::Unbound::Refused)?.shape,
                 StructuralTypeShape::PrimitiveScalar(carrier) if carrier == current
             ),
-            _ => false,
+            Shape::ArrayWindow { .. } | Shape::Atomic(_) | Shape::View | Shape::Payload(_) => false,
         };
         if !same_type {
             return Err(crate::Unbound::Unproved(
@@ -205,7 +210,7 @@ impl<'a> Storage<'a> {
             .map(|step| match step {
                 Projection::Static(step) => Some(*step),
                 Projection::Referent => Some(Static::Referent),
-                _ => None,
+                Projection::Extent | Projection::Alignment | Projection::Index(_) => None,
             })
             .collect::<Option<Vec<_>>>()?;
         terminal_semantics::canonical_structural_storage_path(self.type_index, root, &steps)
@@ -269,7 +274,11 @@ impl<'a> Storage<'a> {
             StructuralPlaceKind::BlockParameter { block, .. } if !self.graph.in_cycle(block)? => {
                 (None, None)
             }
-            _ => return Ok(None),
+            StructuralPlaceKind::BlockParameter { .. }
+            | StructuralPlaceKind::Result
+            | StructuralPlaceKind::ByteSequenceLiteral { .. }
+            | StructuralPlaceKind::ProviderAttachment { .. }
+            | StructuralPlaceKind::TrivialAffineLocal { .. } => return Ok(None),
         };
 
         let mut observed = Vec::with_capacity(actual.segments.len() + path.len() + 1);
@@ -286,7 +295,11 @@ impl<'a> Storage<'a> {
                         .scalar_type;
                     Projection::Index(Box::new(ScalarTerm::value(selector, scalar_type)))
                 }
-                _ => return Ok(None),
+                Segment::FixedRange { .. }
+                | Segment::Extent
+                | Segment::RepresentationView { .. }
+                | Segment::AnyElement
+                | Segment::UnknownContents => return Ok(None),
             });
         }
         observed.extend_from_slice(path);

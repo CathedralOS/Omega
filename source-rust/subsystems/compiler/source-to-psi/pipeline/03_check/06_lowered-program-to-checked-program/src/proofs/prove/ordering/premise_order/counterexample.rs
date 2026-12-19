@@ -180,7 +180,44 @@ fn parse_scalar_term(term: &ScalarTerm) -> Option<OrderTerm> {
                 offset: left.offset.sub(&right.offset),
             })
         }
-        _ => None,
+        semantic_vocabulary::ScalarTerm::DeclarationApplication { .. }
+        | semantic_vocabulary::ScalarTerm::Application { .. }
+        | semantic_vocabulary::ScalarTerm::IeeeFloatLiteral(_)
+        | semantic_vocabulary::ScalarTerm::BooleanField { .. }
+        | semantic_vocabulary::ScalarTerm::IntegerField { .. }
+        | semantic_vocabulary::ScalarTerm::IeeeFloatField { .. }
+        | semantic_vocabulary::ScalarTerm::ViewExtent { .. }
+        | semantic_vocabulary::ScalarTerm::Boolean(_)
+        | semantic_vocabulary::ScalarTerm::BooleanNot { .. }
+        | semantic_vocabulary::ScalarTerm::BooleanEqual { .. }
+        | semantic_vocabulary::ScalarTerm::IntegerEqual { .. }
+        | semantic_vocabulary::ScalarTerm::IntegerLessThan { .. }
+        | semantic_vocabulary::ScalarTerm::IntegerLessOrEqual { .. }
+        | semantic_vocabulary::ScalarTerm::IntegerBitwiseAnd { .. }
+        | semantic_vocabulary::ScalarTerm::IntegerBitwiseNot { .. }
+        | semantic_vocabulary::ScalarTerm::IntegerWiden { .. }
+        | semantic_vocabulary::ScalarTerm::IntegerExactCast { .. }
+        | semantic_vocabulary::ScalarTerm::IntegerBitwiseOr { .. }
+        | semantic_vocabulary::ScalarTerm::IntegerBitwiseXor { .. }
+        | semantic_vocabulary::ScalarTerm::WrappingIntegerShiftLeft { .. }
+        | semantic_vocabulary::ScalarTerm::WrappingIntegerShiftRight { .. }
+        | semantic_vocabulary::ScalarTerm::ExactIntegerShiftLeft { .. }
+        | semantic_vocabulary::ScalarTerm::ExactIntegerShiftRight { .. }
+        | semantic_vocabulary::ScalarTerm::ExactIntegerMultiply { .. }
+        | semantic_vocabulary::ScalarTerm::ExactIntegerDivide { .. }
+        | semantic_vocabulary::ScalarTerm::ExactIntegerRemainder { .. }
+        | semantic_vocabulary::ScalarTerm::WrappingIntegerDivide { .. }
+        | semantic_vocabulary::ScalarTerm::WrappingIntegerRemainder { .. }
+        | semantic_vocabulary::ScalarTerm::SaturatingIntegerDivide { .. }
+        | semantic_vocabulary::ScalarTerm::SaturatingIntegerRemainder { .. }
+        | semantic_vocabulary::ScalarTerm::WrappingIntegerAdd { .. }
+        | semantic_vocabulary::ScalarTerm::SaturatingIntegerAdd { .. }
+        | semantic_vocabulary::ScalarTerm::WrappingIntegerSubtract { .. }
+        | semantic_vocabulary::ScalarTerm::SaturatingIntegerSubtract { .. }
+        | semantic_vocabulary::ScalarTerm::WrappingIntegerMultiply { .. }
+        | semantic_vocabulary::ScalarTerm::SaturatingIntegerMultiply { .. }
+        | semantic_vocabulary::ScalarTerm::ByteSequencePredicate { .. }
+        | semantic_vocabulary::ScalarTerm::IeeeFloatBits { .. } => None,
     }
 }
 
@@ -241,7 +278,27 @@ fn parse_atom(proposition: &Proposition, allow_not_equal: bool) -> Option<OrderA
                 _ => None,
             }
         }
-        _ => None,
+        Proposition::Truth
+        | Proposition::Falsehood
+        | Proposition::Atom(_)
+        | Proposition::CpuSupports(_)
+        | Proposition::IeeeFloatComparison { .. }
+        | Proposition::ScalarIeeeFloatComparison { .. }
+        | Proposition::StructuralCaseMembership { .. }
+        | Proposition::Conjunction(_)
+        | Proposition::Disjunction(_)
+        | Proposition::Implication { .. }
+        | Proposition::ContentConservation(_)
+        | Proposition::FloatIntegerConversion(_)
+        | Proposition::IeeeFloatIntegerExact { .. }
+        | Proposition::IntegerIeeeFloatExact { .. }
+        | Proposition::DeclarationIdentity(_)
+        | Proposition::IsMere(_)
+        | Proposition::Squash(_)
+        | Proposition::Boxed(_)
+        | Proposition::Universal { .. }
+        | Proposition::PortWritten { .. }
+        | Proposition::ModelSpecificWritten { .. } => None,
     }
 }
 
@@ -273,7 +330,30 @@ pub(in crate::proofs::prove) fn floor_allows_closed_comparison(goal: &Propositio
             premise,
             conclusion,
         } if **conclusion == Proposition::Falsehood => floor_allows_closed_comparison(premise),
-        _ => true,
+        Proposition::Truth
+        | Proposition::Falsehood
+        | Proposition::Atom(_)
+        | Proposition::CpuSupports(_)
+        | Proposition::Equal(..)
+        | Proposition::LessThan(..)
+        | Proposition::LessOrEqual(..)
+        | Proposition::IeeeFloatComparison { .. }
+        | Proposition::ScalarIeeeFloatComparison { .. }
+        | Proposition::StructuralCaseMembership { .. }
+        | Proposition::Conjunction(_)
+        | Proposition::Disjunction(_)
+        | Proposition::Implication { .. }
+        | Proposition::ContentConservation(_)
+        | Proposition::FloatIntegerConversion(_)
+        | Proposition::IeeeFloatIntegerExact { .. }
+        | Proposition::IntegerIeeeFloatExact { .. }
+        | Proposition::DeclarationIdentity(_)
+        | Proposition::IsMere(_)
+        | Proposition::Squash(_)
+        | Proposition::Boxed(_)
+        | Proposition::Universal { .. }
+        | Proposition::PortWritten { .. }
+        | Proposition::ModelSpecificWritten { .. } => true,
     }
 }
 
@@ -524,7 +604,41 @@ fn eval_scalar_as_math(
         ScalarTerm::IntegerExactCast { operand, .. } | ScalarTerm::IntegerWiden { operand, .. } => {
             eval_scalar_as_math(operand, lookup_value, lookup_read)
         }
-        _ => None,
+        semantic_vocabulary::ScalarTerm::DeclarationApplication { .. }
+        | semantic_vocabulary::ScalarTerm::Application { .. }
+        | semantic_vocabulary::ScalarTerm::IeeeFloatLiteral(_)
+        | semantic_vocabulary::ScalarTerm::BooleanField { .. }
+        | semantic_vocabulary::ScalarTerm::IntegerField { .. }
+        | semantic_vocabulary::ScalarTerm::IeeeFloatField { .. }
+        | semantic_vocabulary::ScalarTerm::ViewExtent { .. }
+        | semantic_vocabulary::ScalarTerm::Boolean(_)
+        | semantic_vocabulary::ScalarTerm::BooleanNot { .. }
+        | semantic_vocabulary::ScalarTerm::BooleanEqual { .. }
+        | semantic_vocabulary::ScalarTerm::IntegerEqual { .. }
+        | semantic_vocabulary::ScalarTerm::IntegerLessThan { .. }
+        | semantic_vocabulary::ScalarTerm::IntegerLessOrEqual { .. }
+        | semantic_vocabulary::ScalarTerm::IntegerBitwiseAnd { .. }
+        | semantic_vocabulary::ScalarTerm::IntegerBitwiseNot { .. }
+        | semantic_vocabulary::ScalarTerm::IntegerBitwiseOr { .. }
+        | semantic_vocabulary::ScalarTerm::IntegerBitwiseXor { .. }
+        | semantic_vocabulary::ScalarTerm::WrappingIntegerShiftLeft { .. }
+        | semantic_vocabulary::ScalarTerm::WrappingIntegerShiftRight { .. }
+        | semantic_vocabulary::ScalarTerm::ExactIntegerShiftLeft { .. }
+        | semantic_vocabulary::ScalarTerm::ExactIntegerShiftRight { .. }
+        | semantic_vocabulary::ScalarTerm::ExactIntegerDivide { .. }
+        | semantic_vocabulary::ScalarTerm::ExactIntegerRemainder { .. }
+        | semantic_vocabulary::ScalarTerm::WrappingIntegerDivide { .. }
+        | semantic_vocabulary::ScalarTerm::WrappingIntegerRemainder { .. }
+        | semantic_vocabulary::ScalarTerm::SaturatingIntegerDivide { .. }
+        | semantic_vocabulary::ScalarTerm::SaturatingIntegerRemainder { .. }
+        | semantic_vocabulary::ScalarTerm::WrappingIntegerAdd { .. }
+        | semantic_vocabulary::ScalarTerm::SaturatingIntegerAdd { .. }
+        | semantic_vocabulary::ScalarTerm::WrappingIntegerSubtract { .. }
+        | semantic_vocabulary::ScalarTerm::SaturatingIntegerSubtract { .. }
+        | semantic_vocabulary::ScalarTerm::WrappingIntegerMultiply { .. }
+        | semantic_vocabulary::ScalarTerm::SaturatingIntegerMultiply { .. }
+        | semantic_vocabulary::ScalarTerm::ByteSequencePredicate { .. }
+        | semantic_vocabulary::ScalarTerm::IeeeFloatBits { .. } => None,
     }
 }
 
@@ -615,7 +729,27 @@ fn eval_proposition(
             }
             known_predicate_with(proposition, lookup_scalar)
         }
-        _ => known_predicate_with(proposition, lookup_scalar),
+        Proposition::Atom(_)
+        | Proposition::CpuSupports(_)
+        | Proposition::Equal(..)
+        | Proposition::LessThan(..)
+        | Proposition::LessOrEqual(..)
+        | Proposition::IeeeFloatComparison { .. }
+        | Proposition::ScalarIeeeFloatComparison { .. }
+        | Proposition::StructuralCaseMembership { .. }
+        | Proposition::ContentConservation(_)
+        | Proposition::FloatIntegerConversion(_)
+        | Proposition::IeeeFloatIntegerExact { .. }
+        | Proposition::IntegerIeeeFloatExact { .. }
+        | Proposition::DeclarationIdentity(_)
+        | Proposition::IsMere(_)
+        | Proposition::Squash(_)
+        | Proposition::Boxed(_)
+        | Proposition::Universal { .. }
+        | Proposition::PortWritten { .. }
+        | Proposition::ModelSpecificWritten { .. } => {
+            known_predicate_with(proposition, lookup_scalar)
+        }
     }
 }
 
@@ -649,7 +783,32 @@ fn flatten_conjunction<'a>(proposition: &'a Proposition, out: &mut Vec<&'a Propo
                 flatten_conjunction(part, out);
             }
         }
-        other => out.push(other),
+        other @ Proposition::Truth
+        | other @ Proposition::Falsehood
+        | other @ Proposition::Atom(_)
+        | other @ Proposition::CpuSupports(_)
+        | other @ Proposition::Equal(..)
+        | other @ Proposition::LessThan(..)
+        | other @ Proposition::LessOrEqual(..)
+        | other @ Proposition::IntegerMathEqual(..)
+        | other @ Proposition::IntegerMathLessThan(..)
+        | other @ Proposition::IntegerMathLessOrEqual(..)
+        | other @ Proposition::IeeeFloatComparison { .. }
+        | other @ Proposition::ScalarIeeeFloatComparison { .. }
+        | other @ Proposition::StructuralCaseMembership { .. }
+        | other @ Proposition::Disjunction(_)
+        | other @ Proposition::Implication { .. }
+        | other @ Proposition::ContentConservation(_)
+        | other @ Proposition::FloatIntegerConversion(_)
+        | other @ Proposition::IeeeFloatIntegerExact { .. }
+        | other @ Proposition::IntegerIeeeFloatExact { .. }
+        | other @ Proposition::DeclarationIdentity(_)
+        | other @ Proposition::IsMere(_)
+        | other @ Proposition::Squash(_)
+        | other @ Proposition::Boxed(_)
+        | other @ Proposition::Universal { .. }
+        | other @ Proposition::PortWritten { .. }
+        | other @ Proposition::ModelSpecificWritten { .. } => out.push(other),
     }
 }
 
