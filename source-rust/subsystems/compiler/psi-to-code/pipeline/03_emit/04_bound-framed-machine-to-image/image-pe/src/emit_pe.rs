@@ -104,12 +104,27 @@ pub use unwind_records::{PeFunctionFrame, read_pe_function_frames};
 
 use constants::{IMAGE_BASE, TEXT_RVA};
 use headers::{PeHeaderInput, write_dos_header, write_pe_headers, write_section_header};
-use image::align_to;
 use imports::{
     PeIsa, build_import_table, install_import_thunks, patch_import_thunks,
     validate_import_thunk_footprints_in_bytes,
 };
 use sections::{plan_pe_sections, rdata_rva_after_text};
+
+fn pe_layout_overflow(what: &str) -> Diagnostic {
+    Diagnostic::error(format!("PE `{what}` layout overflows"))
+        .with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed)
+}
+
+fn checked_align_4(offset: usize, what: &str) -> Result<usize, Diagnostic> {
+    offset
+        .checked_next_multiple_of(4)
+        .ok_or_else(|| pe_layout_overflow(what))
+}
+
+fn checked_offset_add(base: usize, delta: usize, what: &str) -> Result<usize, Diagnostic> {
+    base.checked_add(delta)
+        .ok_or_else(|| pe_layout_overflow(what))
+}
 
 pub(crate) enum PeImageKind {
     Executable {
@@ -142,19 +157,19 @@ pub(crate) fn emit_pe(
     let isa = PeIsa::of(image.target)?;
     let import_thunks = install_import_thunks(&mut image, subsystem)?;
     let rdata_rva = rdata_rva_after_text(&image)?;
-    let import_table = build_import_table(&import_thunks, rdata_rva);
+    let import_table = build_import_table(&import_thunks, rdata_rva)?;
     let mut rdata_cursor = import_table.bytes.len();
     let mut export_chunk: Option<(usize, Vec<u8>)> = None;
     let mut data_export_patches: Vec<(usize, u32)> = Vec::new();
     let (export_directory_rva, export_directory_size) = match &kind {
         PeImageKind::Executable { .. } => (0, 0),
         PeImageKind::SharedComponent { exports } => {
-            let aligned = align_to(rdata_cursor, 4);
+            let aligned = checked_align_4(rdata_cursor, ".rdata export directory")?;
             let directory_rva = shared_component::directory_rva_of(rdata_rva, aligned)?;
             let export_bytes =
                 shared_component::export_directory_bytes(&image, exports, directory_rva)?;
             let size = export_bytes.len();
-            rdata_cursor = aligned + size;
+            rdata_cursor = checked_offset_add(aligned, size, ".rdata export directory")?;
             export_chunk = Some((aligned, export_bytes));
             (directory_rva, size)
         }
@@ -162,7 +177,7 @@ pub(crate) fn emit_pe(
             library_name,
             exports,
         } => {
-            let aligned = align_to(rdata_cursor, 4);
+            let aligned = checked_align_4(rdata_cursor, ".rdata export directory")?;
             let directory_rva = shared_component::directory_rva_of(rdata_rva, aligned)?;
             let (export_bytes, patches) = shared_component::foreign_export_directory_bytes(
                 &image,
@@ -172,15 +187,17 @@ pub(crate) fn emit_pe(
             )?;
             data_export_patches.reserve(patches.len());
             for (local_offset, sym_offset) in patches {
-                data_export_patches.push((aligned + local_offset, sym_offset));
+                let patch_offset =
+                    checked_offset_add(aligned, local_offset, ".rdata export patch")?;
+                data_export_patches.push((patch_offset, sym_offset));
             }
             let size = export_bytes.len();
-            rdata_cursor = aligned + size;
+            rdata_cursor = checked_offset_add(aligned, size, ".rdata export directory")?;
             export_chunk = Some((aligned, export_bytes));
             (directory_rva, size)
         }
     };
-    let unwind_offset = align_to(rdata_cursor, 4);
+    let unwind_offset = checked_align_4(rdata_cursor, ".rdata unwind directory")?;
     let unwind = unwind::build_unwind_tables(
         &image,
         isa,
@@ -189,9 +206,15 @@ pub(crate) fn emit_pe(
     let (exception_directory_rva, exception_directory_size) = if unwind.is_empty() {
         (0, 0)
     } else {
-        rdata_cursor = unwind_offset + unwind.bytes.len();
+        rdata_cursor =
+            checked_offset_add(unwind_offset, unwind.bytes.len(), ".rdata unwind tables")?;
+        let directory_offset = checked_offset_add(
+            unwind_offset,
+            unwind.directory_offset,
+            ".rdata exception directory",
+        )?;
         (
-            shared_component::directory_rva_of(rdata_rva, unwind_offset + unwind.directory_offset)?,
+            shared_component::directory_rva_of(rdata_rva, directory_offset)?,
             unwind.directory_size,
         )
     };
@@ -246,7 +269,12 @@ pub(crate) fn emit_pe(
         (0, 0)
     };
 
-    let file_size = sections.reloc_raw + sections.reloc_raw_size;
+    let file_size = checked_offset_add(sections.reloc_raw, sections.reloc_raw_size, "image file")?;
+    let size_of_initialized_data = checked_offset_add(
+        sections.rdata_raw_size,
+        sections.data_raw_size,
+        "initialized data",
+    )?;
     let mut output = OutputBuffer::with_capacity(
         file_size,
         image.relocation_table.relocations.len() + data_export_patches.len(),
@@ -259,7 +287,7 @@ pub(crate) fn emit_pe(
             section_count: sections.section_count,
             entry_rva,
             size_of_code: sections.text_raw_size,
-            size_of_initialized_data: sections.rdata_raw_size + sections.data_raw_size,
+            size_of_initialized_data,
             size_of_image: sections.size_of_image,
             size_of_headers: sections.headers_size,
             import_directory_rva: import_table.import_directory_rva,
@@ -282,7 +310,7 @@ pub(crate) fn emit_pe(
             exception_directory_rva,
             exception_directory_size,
         },
-    );
+    )?;
     write_section_header(
         &mut output,
         ".text",
@@ -291,7 +319,7 @@ pub(crate) fn emit_pe(
         sections.text_raw_size,
         sections.text_raw,
         0x6000_0020,
-    );
+    )?;
     if sections.has_rdata {
         write_section_header(
             &mut output,
@@ -301,7 +329,7 @@ pub(crate) fn emit_pe(
             sections.rdata_raw_size,
             sections.rdata_raw,
             0x4000_0040,
-        );
+        )?;
     }
     if sections.has_data {
         write_section_header(
@@ -312,7 +340,7 @@ pub(crate) fn emit_pe(
             sections.data_raw_size,
             sections.data_raw,
             0xc000_0040,
-        );
+        )?;
     }
     if sections.has_reloc {
         write_section_header(
@@ -323,7 +351,7 @@ pub(crate) fn emit_pe(
             sections.reloc_raw_size,
             sections.reloc_raw,
             0x4200_0040,
-        );
+        )?;
     }
     if sections.has_bss {
         write_section_header(
@@ -334,7 +362,7 @@ pub(crate) fn emit_pe(
             0,
             0,
             0xc000_0080,
-        );
+        )?;
     }
 
     output.pad_to(sections.text_raw);
@@ -373,7 +401,8 @@ pub(crate) fn emit_pe(
             Diagnostic::error("PE data export RVA overflows")
                 .with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed)
         })?;
-        output.record_u32_patch(sections.rdata_raw + patch_off, rva)?;
+        let file_offset = checked_offset_add(sections.rdata_raw, patch_off, ".rdata export patch")?;
+        output.record_u32_patch(file_offset, rva)?;
     }
     output.record_final_image_relocations(
         &image,
