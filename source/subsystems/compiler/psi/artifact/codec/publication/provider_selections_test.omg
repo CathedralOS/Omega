@@ -336,7 +336,7 @@ machine checked_selection(
     // Reuse this two-method surface. The first boundary and the second
     // machine agree on one premise and two ordered guarantees. Only the
     // implementation carries obligation IDs (11 and 17).
-    mutable extended: [u8; 16470];
+    mutable extended: [u8; 16518];
     check(bytes.length <= 16384 && |codec_bytes|::write_bytes(@mutable extended[..], 0, bytes).ok);
     mutable clauses: [u8; 66];
     clauses[0] = 1;
@@ -374,6 +374,36 @@ machine checked_selection(
     tables.machines[1].contract.requires_count = 1;
     tables.machines[1].contract.ensures_count = 2;
     check(|install|::install(@extended[..], linux, @ids[..], @counts, tables, @mutable bodies[..]));
+    // One fixed service, independently declared at each layer.
+    extended[16470] = 1;
+    extended[16474] = 9;
+    extended[16482] = 1;
+    extended[16486] = 9;
+    extended[16494] = 1;
+    extended[16498] = 9;
+    extended[16506] = 1;
+    extended[16510] = 9;
+    tables.boundary_machines[0].fixed_reach_start = 16470;
+    tables.boundary_machines[0].fixed_reach_count = 1;
+    tables.boundary_machines[0].ceiling_start = 16482;
+    tables.boundary_machines[0].ceiling_count = 1;
+    tables.provider_candidates[0].realized_service_ceiling_start = 16494;
+    tables.provider_candidates[0].realized_service_ceiling_count = 1;
+    tables.machines[1].contract.published_service_ceiling_start = 16506;
+    tables.machines[1].contract.published_service_ceiling_count = 1;
+    check(|install|::install(@extended[..], linux, @ids[..], @counts, tables, @mutable bodies[..]));
+    extended[16486] = 8;
+    check(!|install|::install(@extended[..], linux, @ids[..], @counts, tables, @mutable bodies[..]));
+    extended[16486] = 9;
+    extended[16498] = 8;
+    check(!|install|::install(@extended[..], linux, @ids[..], @counts, tables, @mutable bodies[..]));
+    extended[16498] = 9;
+    extended[16510] = 8;
+    check(!|install|::install(@extended[..], linux, @ids[..], @counts, tables, @mutable bodies[..]));
+    tables.boundary_machines[0].fixed_reach_count = 0;
+    tables.boundary_machines[0].ceiling_count = 0;
+    tables.provider_candidates[0].realized_service_ceiling_count = 0;
+    tables.machines[1].contract.published_service_ceiling_count = 0;
     // Both sides promise Abort. The second method is still total.
     check(|codec_bytes|::write_bytes(@mutable extended[..], 16450, "\x01\0\0\0\x02\x01\0\0\0\0\x01\0\0\0\x02\x01\0\0\0\0").ok);
     tables.boundary_machines[0].has_crash_routes = true;

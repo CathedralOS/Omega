@@ -398,12 +398,43 @@ machine local_body(
         body.parameter_order_start,
         boundary.parameter_count +| 4
     ) && scalar_contract(bytes, boundary, body) && !boundary.has_attachment && !boundary.has_numeric_intrinsic && !body.has_result_lifetimes && !body.declared_must_crash
-        && row.declaration_application == row.receiving_application && row.required_domain_count == 0 && row.receiving_region_count == 0 && row.realized_service_ceiling_count == 0
-        && boundary.has_declaration && boundary.identity == row.requirement_identity && boundary.role == |calling|::BOUNDARY_ROLE_CALLABLE && boundary.requirement_kind == |calling|::BOUNDARY_REQUIREMENT_TRAIT
+        && row.declaration_application == row.receiving_application && row.required_domain_count == 0 && row.receiving_region_count == 0 && same_reach(
+        bytes,
+        row,
+        boundary,
+        body
+    ) && boundary.has_declaration && boundary.identity == row.requirement_identity && boundary.role == |calling|::BOUNDARY_ROLE_CALLABLE && boundary.requirement_kind == |calling|::BOUNDARY_REQUIREMENT_TRAIT
         && boundary.completion == |calling|::BOUNDARY_COMPLETION_NORMAL_RETURN && !boundary.declaration_suspends && !boundary.declaration_blocks
         && boundary.result_lifetime_count == 0 && (!boundary.unconditional_termination || body.termination == |contracts|::TERMINATION_TERMINATES)
-        && body.membership_requires_count == 0 && body.membership_ensures_count == 0 && body.published_service_ceiling_count == 0 && body.published_synchronous_entry_count == 0
-        && !body.published_may_suspend && !body.published_may_block
+        && body.membership_requires_count == 0 && body.membership_ensures_count == 0 && !body.published_may_suspend && !body.published_may_block
+}
+
+// A fused provider can use an exact fixed reach. The candidate names the
+// body's published ceiling. The boundary separately publishes its own
+// ceiling and the fixed part of its contract. These lists are canonical.
+machine same_reach(
+    bytes: @[u8],
+    row: |providers|::ProviderCandidateRow,
+    boundary: |calling|::BoundaryMachineRow,
+    body: |contracts|::MachineContractSummary
+) -> bool {
+    let count: u64 = boundary.fixed_reach_count;
+    transition {
+        boundary.synchronous_count != 0 || body.published_synchronous_entry_count != 0 -> false,
+        count != boundary.ceiling_count || count != row.realized_service_ceiling_count || count != body.published_service_ceiling_count -> false,
+        count == 0 -> true,
+        boundary.service_reach_is_installation_bound || count > bytes.length / 8 -> false,
+        _ -> {
+            let size: u64 = 4 +| (count *| 8);
+            let fixed: u64 = boundary.fixed_reach_start;
+            |wire|::spans_equal_loop(bytes, fixed, boundary.ceiling_start, size) && |wire|::spans_equal_loop(
+                bytes,
+                fixed,
+                row.realized_service_ceiling_start,
+                size
+            ) && |wire|::spans_equal_loop(bytes, fixed, body.published_service_ceiling_start, size)
+        }
+    }
 }
 
 // Match the ordered input and normal-return predicates before a

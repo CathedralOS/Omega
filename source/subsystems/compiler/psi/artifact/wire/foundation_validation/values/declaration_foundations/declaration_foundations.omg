@@ -942,46 +942,45 @@ machine validate_boundary_tail(
     sync_entries: @[u64]
 ) -> u32 {
     let ceil_code: u32 = require_known_services_slice(services, pub_ceilings, boundary.pub_ceil_start, boundary.pub_ceil_count);
-    match ceil_code == OK {
-        false -> ceil_code,
-        true -> {
-            let fixed_code: u32 = require_known_services_slice(services, fixed_reaches, boundary.fixed_reach_start, boundary.fixed_reach_count);
-            match fixed_code == OK {
-                false -> fixed_code,
-                true -> {
-                    let install_ok: bool = match boundary.service_reach_is_installation_bound {
-                        false -> true,
-                        true ->
-                            match boundary.kind == BOUNDARY_KIND_TRAIT {
-                                false -> false,
-                                true -> boundary.fixed_reach_count == 0u64
-                            }
-                    };
-                    match install_ok {
-                        false -> ERR_BOUNDARY_INSTALL_BOUND_KIND,
-                        true -> {
-                            let sync_code: u32 = require_known_services_slice(services, sync_entries, boundary.sync_entry_start, boundary.sync_entry_count);
-                            match sync_code == OK {
-                                false -> sync_code,
-                                true ->
-                                    match boundary.has_owning_service {
-                                        false -> OK,
-                                        true ->
-                                            match boundary.kind == BOUNDARY_KIND_TRAIT {
-                                                false -> ERR_BOUNDARY_NON_TRAIT_OWNER,
-                                                true ->
-                                                    match has_service(services, boundary.owning_service, 0u64) {
-                                                        false -> ERR_UNKNOWN_SERVICE,
-                                                        true -> OK
-                                                    }
-                                            }
-                                    }
-                            }
-                        }
+    transition {
+        ceil_code != OK -> ceil_code,
+        _ -> {
+            let fixed: u32 = require_known_services_slice(services, fixed_reaches, boundary.fixed_reach_start, boundary.fixed_reach_count);
+            transition {
+                fixed != OK -> fixed,
+                !valid_installation_reach(boundary.kind, boundary.service_reach_is_installation_bound, boundary.fixed_reach_count) ->
+                    ERR_BOUNDARY_INSTALL_BOUND_KIND,
+                _ -> {
+                    let sync: u32 = require_known_services_slice(services, sync_entries, boundary.sync_entry_start, boundary.sync_entry_count);
+                    match sync == OK {
+                        false -> sync,
+                        true -> validate_service_owner(services, boundary.kind, boundary.has_owning_service, boundary.owning_service)
                     }
                 }
             }
         }
+    }
+}
+
+public machine valid_installation_reach(
+    kind: u8,
+    installation_bound: bool,
+    fixed_count: u64
+) -> bool {
+    !installation_bound || (kind == BOUNDARY_KIND_TRAIT && fixed_count == 0)
+}
+
+public machine validate_service_owner(
+    services: @[|svc|::ServiceDeclarationRow],
+    kind: u8,
+    present: bool,
+    owner: u64
+) -> u32 {
+    transition {
+        !present -> OK,
+        kind != BOUNDARY_KIND_TRAIT -> ERR_BOUNDARY_NON_TRAIT_OWNER,
+        !has_service(services, owner, 0) -> ERR_UNKNOWN_SERVICE,
+        _ -> OK
     }
 }
 

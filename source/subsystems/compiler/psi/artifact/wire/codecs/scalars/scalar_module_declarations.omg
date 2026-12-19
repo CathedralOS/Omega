@@ -642,7 +642,7 @@ public machine boundary_declarations(
             row >= rows.length || slots[slot].owner_id != slot + 1 -> false,
             rows[row].boundary_id != slots[slot].owner_id || !rows[row].has_declaration -> false,
             !known(rows[row].identity, names) || !known(rows[row].owner, names) -> false,
-            slots[slot].envelope.service_reach_count != 0 || slots[slot].envelope.invocation_count != 0 -> false,
+            slots[slot].envelope.service_reach_count != rows[row].ceiling_count || slots[slot].envelope.invocation_count != 0 -> false,
             _ -> walk(rows, slots, names, row + 1, slot + 1)
         }
     }
@@ -705,6 +705,8 @@ public machine bind_program_graph(
         first_table > p.offset || p.offset >= tables.proof_scope_end || tables.proof_scope_end > bytes.length -> false,
         counts.boundary_machine_count > tables.boundary_machines.length || counts.boundary_envelope_count > tables.boundary_envelopes.length -> false,
         !boundary_declarations(@tables.boundary_machines[..counts.boundary_machine_count], @tables.boundary_envelopes[..counts.boundary_envelope_count], identities.length) ->
+            false,
+        bodies.length != 0 && !|access|::closed_boundary_envelopes(bytes, @tables.boundary_machines[..counts.boundary_machine_count], @tables.boundary_envelopes[..counts.boundary_envelope_count]) ->
             false,
         local_records && root == 0 && !natural_layouts(bytes, tables, counts, false) -> false,
         !decode_declaration_graph(@bytes[0..tables.proof_scope_end], @mutable p, identities, parameters, @tables.boundary_machines[..counts.boundary_machine_count], graph) ->

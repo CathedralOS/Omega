@@ -3588,8 +3588,8 @@ public data ContractSpans [copy] {
     services: u64;
 }
 
-// The checked envelope owns the service list. Neither the declaration
-// nor the published ceiling may introduce another service.
+// Rust checks an authored list only when present. An inferred reach
+// still has to match the envelope at the mandatory published list.
 machine service_ceiling(
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor,
@@ -3603,7 +3603,7 @@ machine service_ceiling(
     mutable expected: |cursor|::Cursor = |cursor|::Cursor { offset: start };
     transition {
         !tag.ok || tag.value > 1 -> false,
-        tag.value == 0 -> start == 0,
+        tag.value == 0 -> true,
         start == 0 -> count_is(bytes, pos, 0),
         _ -> {
             let count: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, @mutable expected);
