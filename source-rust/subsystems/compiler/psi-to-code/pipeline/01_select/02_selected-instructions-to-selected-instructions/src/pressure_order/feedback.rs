@@ -21,6 +21,7 @@ pub(super) fn extent(function: &SelectedFunction) -> Option<u64> {
         || function.calls.is_empty()
         || function.calls.len() > 8
         || !function.memory_accesses.is_empty()
+        || !function.outgoing_arguments.is_empty()
         || !function.normalized_foreign_calls.is_empty()
         || !function.boundary_settlements.is_empty()
         || !function.ids_are_positions()
@@ -212,6 +213,9 @@ fn private_chain(
         if row.kind == Kind::BitwiseXorI64 {
             let result = row.operands[2].virtual_register;
             if mentions[result.0 as usize] != 2
+                || function.virtual_registers[result.0 as usize]
+                    .definition_site
+                    .is_some()
                 || !matches!(function.virtual_registers[result.0 as usize].origin,
                     VirtualRegisterOrigin::InstructionScratch {instruction,..} if instruction == row.id)
             {
