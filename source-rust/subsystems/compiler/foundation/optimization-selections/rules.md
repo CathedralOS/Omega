@@ -5,24 +5,26 @@ vocabulary and the Omega catalog. Qualification saves the same comparison in
 `optimization-inventory.json`. It checks selection metadata only. It gives no
 credit for execution, semantic preservation, or optimality.
 The [optimization contract](../../../../../wiki/spec/build/optimizations.md#release-rollback-and-promotion)
-defines selection and promotion. All names are experimental. An empty
-selection runs no optional optimization passes (including graph extraction,
-loop fusion, auto-vectorization, PGO block layout, and post-allocation
-peepholes). See the
+defines selection and promotion. Rules marked `Default` are enabled by default
+in `BuildPlan.optimizations` (owner ruling, 2026-12-18); rules marked
+`Experimental` remain opt-in. An empty selection (via
+`Optimizations::disable_all` or `--disable-optimization`) runs no optional
+optimization passes (including graph extraction, loop fusion,
+auto-vectorization, PGO block layout, and post-allocation peepholes). See the
 [native search inventory](../../psi-to-code/optimization_inventory.md).
-There is no debug/release bundle and no `O1`, `O2`, or `O3` alias.
+There is no debug/release bundle and no `O0`, `O1`, `O2`, or `O3` alias.
 
 ## Exact rule inventory
 
 <!-- exact-rule-inventory:start -->
 | Exact rule | Phase | Applicability | Status | Rollback | Owner review |
 | --- | --- | --- | --- | --- | --- |
-| `ControlFlowCleanup` | Psi | Target-independent | Experimental | `--disable-optimization ControlFlowCleanup` | Required |
-| `SparseConditionalConstantPropagation` | Psi | Target-independent | Experimental | `--disable-optimization SparseConditionalConstantPropagation` | Required |
-| `CopyPropagation` | Psi | Target-independent | Experimental | `--disable-optimization CopyPropagation` | Required |
-| `GlobalValueNumbering` | Psi | Target-independent | Experimental | `--disable-optimization GlobalValueNumbering` | Required |
-| `DeadPureScalarElimination` | Psi | Target-independent | Experimental | `--disable-optimization DeadPureScalarElimination` | Required |
-| `ProofCheckElision` | Psi | Target-independent | Experimental | `--disable-optimization ProofCheckElision` | Required |
+| `ControlFlowCleanup` | Psi | Target-independent | Default | `--disable-optimization ControlFlowCleanup` | Required |
+| `SparseConditionalConstantPropagation` | Psi | Target-independent | Default | `--disable-optimization SparseConditionalConstantPropagation` | Required |
+| `CopyPropagation` | Psi | Target-independent | Default | `--disable-optimization CopyPropagation` | Required |
+| `GlobalValueNumbering` | Psi | Target-independent | Default | `--disable-optimization GlobalValueNumbering` | Required |
+| `DeadPureScalarElimination` | Psi | Target-independent | Default | `--disable-optimization DeadPureScalarElimination` | Required |
+| `ProofCheckElision` | Psi | Target-independent | Default | `--disable-optimization ProofCheckElision` | Required |
 | `SelectedIncomingU12ExactAddImmediate` | SelectedLowering | Target-independent | Experimental | `--disable-optimization SelectedIncomingU12ExactAddImmediate` | Required |
 | `X86RelaxConditionalBranchesToRel8` | FunctionRelativeLayout | x86-64 | Experimental | `--disable-optimization X86RelaxConditionalBranchesToRel8` | Required |
 | `SelectedIncomingU12ExactSubtractImmediate` | SelectedLowering | Target-independent | Experimental | `--disable-optimization SelectedIncomingU12ExactSubtractImmediate` | Required |
@@ -50,8 +52,8 @@ There is no debug/release bundle and no `O1`, `O2`, or `O3` alias.
 | `SelectedIncomingSaturatingAddUpperBoundMaterialization` | SelectedLowering | Target-independent | Experimental | `--disable-optimization SelectedIncomingSaturatingAddUpperBoundMaterialization` | Required |
 | `SelectedIncomingWrappingRemainderMinusOneZeroMaterialization` | SelectedLowering | Target-independent | Experimental | `--disable-optimization SelectedIncomingWrappingRemainderMinusOneZeroMaterialization` | Required |
 | `SelectedIncomingSaturatingSubtractUpperBoundSubtrahendZeroMaterialization` | SelectedLowering | Target-independent | Experimental | `--disable-optimization SelectedIncomingSaturatingSubtractUpperBoundSubtrahendZeroMaterialization` | Required |
-| `StateSpecialization` | Psi | Target-independent | Experimental | `--disable-optimization StateSpecialization` | Required |
-| `RepresentationSpecialization` | Psi | Target-independent | Experimental | `--disable-optimization RepresentationSpecialization` | Required |
+| `StateSpecialization` | Psi | Target-independent | Default | `--disable-optimization StateSpecialization` | Required |
+| `RepresentationSpecialization` | Psi | Target-independent | Default | `--disable-optimization RepresentationSpecialization` | Required |
 | `SelectedSameBlockCopyI64Removal` | PreAllocation | Target-independent | Experimental | `--disable-optimization SelectedSameBlockCopyI64Removal` | Required |
 | `SelectedRedundantExtensionRemoval` | PreAllocation | Target-independent | Experimental | `--disable-optimization SelectedRedundantExtensionRemoval` | Required |
 | `SelectedAddressOffsetFold` | PreAllocation | Target-independent | Experimental | `--disable-optimization SelectedAddressOffsetFold` | Required |
@@ -60,13 +62,13 @@ There is no debug/release bundle and no `O1`, `O2`, or `O3` alias.
 | `SelectedDeadCompareRemoval` | PreAllocation | Target-independent | Experimental | `--disable-optimization SelectedDeadCompareRemoval` | Required |
 | `SelectedRedundantCompareRemoval` | PreAllocation | Target-independent | Experimental | `--disable-optimization SelectedRedundantCompareRemoval` | Required |
 | `SelectedEquivalentCompareRemoval` | PreAllocation | Target-independent | Experimental | `--disable-optimization SelectedEquivalentCompareRemoval` | Required |
-| `LoopInvariantScalarMotion` | Psi | Target-independent | Experimental | `--disable-optimization LoopInvariantScalarMotion` | Required |
+| `LoopInvariantScalarMotion` | Psi | Target-independent | Default | `--disable-optimization LoopInvariantScalarMotion` | Required |
 | `SelectedCopiedCallOperandFold` | PreAllocation | Target-independent | Experimental | `--disable-optimization SelectedCopiedCallOperandFold` | Required |
 | `SelectedStoredLoadForwarding` | PreAllocation | Target-independent | Experimental | `--disable-optimization SelectedStoredLoadForwarding` | Required |
-| `UnsignedPowerOfTwoRemainderMask` | TargetOperations | Target-independent | Experimental | `--disable-optimization UnsignedPowerOfTwoRemainderMask` | Required |
+| `UnsignedPowerOfTwoRemainderMask` | TargetOperations | Target-independent | Default | `--disable-optimization UnsignedPowerOfTwoRemainderMask` | Required |
 | `X86ScaledIndexedLoad` | TargetOperations | x86-64 | Experimental | `--disable-optimization X86ScaledIndexedLoad` | Required |
-| `SelectedAcyclicCallInlining` | SelectedLowering | Target-independent | Experimental | `--disable-optimization SelectedAcyclicCallInlining` | Required |
-| `SelectedPackedVectorPromotion` | SelectedLowering | Target-independent | Experimental | `--disable-optimization SelectedPackedVectorPromotion` | Required |
+| `SelectedAcyclicCallInlining` | SelectedLowering | Target-independent | Default | `--disable-optimization SelectedAcyclicCallInlining` | Required |
+| `SelectedPackedVectorPromotion` | SelectedLowering | Target-independent | Default | `--disable-optimization SelectedPackedVectorPromotion` | Required |
 | `X86ThreadDirectBranches` | FunctionRelativeLayout | x86-64 | Experimental | `--disable-optimization X86ThreadDirectBranches` | Required |
 | `X86ElideFallthroughJumps` | FunctionRelativeLayout | x86-64 | Experimental | `--disable-optimization X86ElideFallthroughJumps` | Required |
 | `SelectedReductionReassociation` | SelectedLowering | Target-independent | Experimental | `--disable-optimization SelectedReductionReassociation` | Required |
@@ -74,25 +76,25 @@ There is no debug/release bundle and no `O1`, `O2`, or `O3` alias.
 | `AdvancedSpillRecovery` | AllocationRecovery | Target-independent | Experimental | `--disable-optimization AdvancedSpillRecovery` | Required |
 | `RematerializationAlternatives` | AllocationRecovery | Target-independent | Experimental | `--disable-optimization RematerializationAlternatives` | Required |
 | `SimultaneousObstructionCoverage` | AllocationRecovery | Target-independent | Experimental | `--disable-optimization SimultaneousObstructionCoverage` | Required |
-| `SelectedBoundedExactExtraction` | SelectedLowering | x86-64 and AArch64 | Experimental | `--disable-optimization SelectedBoundedExactExtraction` | Required |
-| `SelectedPlacementRevisiting` | SelectedLowering | x86-64 and AArch64 | Experimental | `--disable-optimization SelectedPlacementRevisiting` | Required |
+| `SelectedBoundedExactExtraction` | SelectedLowering | x86-64 and AArch64 | Default | `--disable-optimization SelectedBoundedExactExtraction` | Required |
+| `SelectedPlacementRevisiting` | SelectedLowering | x86-64 and AArch64 | Default | `--disable-optimization SelectedPlacementRevisiting` | Required |
 | `SelectedExtendedSearchBudget` | SelectedLowering | x86-64 and AArch64 | Experimental | `--disable-optimization SelectedExtendedSearchBudget` | Required |
 | `SelectedRegionLookback` | SelectedLowering | x86-64 and AArch64 | Experimental | `--disable-optimization SelectedRegionLookback` | Required |
-| `LoopFusion` | TargetOperations | Target-independent | Experimental | `--disable-optimization LoopFusion` | Required |
-| `AutoVectorize` | TargetOperations | Target-independent | Experimental | `--disable-optimization AutoVectorize` | Required |
-| `PgoBlockLayout` | FunctionRelativeLayout | Target-independent | Experimental | `--disable-optimization PgoBlockLayout` | Required |
-| `PostAllocPeephole` | FunctionRelativeLayout | Target-independent | Experimental | `--disable-optimization PostAllocPeephole` | Required |
-| `SelectedScalarCleanup` | SelectedLowering | Target-independent | Experimental | `--disable-optimization SelectedScalarCleanup` | Required |
-| `LoopLengthHoisting` | TargetOperations | Target-independent | Experimental | `--disable-optimization LoopLengthHoisting` | Required |
-| `InvariantBlockParameterElimination` | TargetOperations | Target-independent | Experimental | `--disable-optimization InvariantBlockParameterElimination` | Required |
-| `TargetTailCallOptimization` | TargetOperations | Target-independent | Experimental | `--disable-optimization TargetTailCallOptimization` | Required |
-| `TargetInstructionFusion` | TargetOperations | Target-independent | Experimental | `--disable-optimization TargetInstructionFusion` | Required |
-| `TargetScalarCleanup` | TargetOperations | Target-independent | Experimental | `--disable-optimization TargetScalarCleanup` | Required |
-| `WasmPostLoweringOptimizations` | TargetOperations | Target-independent | Experimental | `--disable-optimization WasmPostLoweringOptimizations` | Required |
+| `LoopFusion` | TargetOperations | Target-independent | Default | `--disable-optimization LoopFusion` | Required |
+| `AutoVectorize` | TargetOperations | Target-independent | Default | `--disable-optimization AutoVectorize` | Required |
+| `PgoBlockLayout` | FunctionRelativeLayout | Target-independent | Default | `--disable-optimization PgoBlockLayout` | Required |
+| `PostAllocPeephole` | FunctionRelativeLayout | Target-independent | Default | `--disable-optimization PostAllocPeephole` | Required |
+| `SelectedScalarCleanup` | SelectedLowering | Target-independent | Default | `--disable-optimization SelectedScalarCleanup` | Required |
+| `LoopLengthHoisting` | TargetOperations | Target-independent | Default | `--disable-optimization LoopLengthHoisting` | Required |
+| `InvariantBlockParameterElimination` | TargetOperations | Target-independent | Default | `--disable-optimization InvariantBlockParameterElimination` | Required |
+| `TargetTailCallOptimization` | TargetOperations | Target-independent | Default | `--disable-optimization TargetTailCallOptimization` | Required |
+| `TargetInstructionFusion` | TargetOperations | Target-independent | Default | `--disable-optimization TargetInstructionFusion` | Required |
+| `TargetScalarCleanup` | TargetOperations | Target-independent | Default | `--disable-optimization TargetScalarCleanup` | Required |
+| `WasmPostLoweringOptimizations` | TargetOperations | Target-independent | Default | `--disable-optimization WasmPostLoweringOptimizations` | Required |
 | `InterproceduralRegisterAllocation` | AllocationRecovery | Target-independent | Experimental | `--disable-optimization InterproceduralRegisterAllocation` | Required |
-| `ColdCallLiveRangeSplitting` | AllocationRecovery | Target-independent | Experimental | `--disable-optimization ColdCallLiveRangeSplitting` | Required |
-| `PostColoringCoalescing` | AllocationRecovery | Target-independent | Experimental | `--disable-optimization PostColoringCoalescing` | Required |
-| `TailCallTrampolineBypass` | FunctionRelativeLayout | Target-independent | Experimental | `--disable-optimization TailCallTrampolineBypass` | Required |
+| `ColdCallLiveRangeSplitting` | AllocationRecovery | Target-independent | Default | `--disable-optimization ColdCallLiveRangeSplitting` | Required |
+| `PostColoringCoalescing` | AllocationRecovery | Target-independent | Default | `--disable-optimization PostColoringCoalescing` | Required |
+| `TailCallTrampolineBypass` | FunctionRelativeLayout | Target-independent | Default | `--disable-optimization TailCallTrampolineBypass` | Required |
 <!-- exact-rule-inventory:end -->
 
 Rows follow numeric tag order. Every entry in the selection vocabulary has an

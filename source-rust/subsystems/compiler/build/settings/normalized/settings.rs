@@ -119,7 +119,7 @@ impl Default for EvaluatedBuildSettings {
             application_intent: Some(HostedApplicationIntent::Console),
             application_identifier: None,
             subsystem: 3,
-            optimizations: OptimizationSelections::default(),
+            optimizations: OptimizationSelections::default_enabled(),
             x86_deployment_claim: X86DeploymentClaim::Baseline,
             cpu_features: Vec::new(),
             elf_interpreters: ElfInterpreterSelections::default(),

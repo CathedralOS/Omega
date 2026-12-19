@@ -84,6 +84,71 @@ macro_rules! optimization_vocabulary {
         impl Optimization {
             pub const ALL: [Self; $count] = [$(Self::$variant),+];
 
+            /// Proven-sound, target-independent, composable optimization passes
+            /// enabled by default in `BuildPlan.optimizations` (owner ruling,
+            /// 2026-12-18). Users opt out per pass via `Optimizations::disable`
+            /// or turn every pass off via `Optimizations::disable_all`.
+            ///
+            /// Explicitly excluded from defaults:
+            /// - `InterproceduralRegisterAllocation`: disabled by default due to
+            ///   a known frame-1 miscompile on `omega-prism` H.264
+            ///   (`omega_stage3_a2a`).
+            /// - x86-64-only rules (`X86*`): rejected on AArch64/Wasm targets.
+            /// - Exclusive legacy recovery rules (`SharedEntryFixedViewCopy*`,
+            ///   `ActiveResidentImmediateU64*`): incompatible with runtime
+            ///   recovery (`ColdCallLiveRangeSplitting`, `PostColoringCoalescing`).
+            /// - `PreAllocation` and frontier/budget search rules: remain opt-in.
+            pub const DEFAULT_ENABLED: &'static [Self] = &[
+                // Psi phase (target-independent, re-checked by Stage 06 checker).
+                Self::ControlFlowCleanup,
+                Self::SparseConditionalConstantPropagation,
+                Self::CopyPropagation,
+                Self::GlobalValueNumbering,
+                Self::DeadPureScalarElimination,
+                Self::ProofCheckElision,
+                Self::StateSpecialization,
+                Self::RepresentationSpecialization,
+                Self::LoopInvariantScalarMotion,
+                // TargetOperations phase (target-independent).
+                Self::UnsignedPowerOfTwoRemainderMask,
+                Self::LoopFusion,
+                Self::AutoVectorize,
+                Self::LoopLengthHoisting,
+                Self::InvariantBlockParameterElimination,
+                Self::TargetTailCallOptimization,
+                Self::TargetInstructionFusion,
+                Self::TargetScalarCleanup,
+                Self::WasmPostLoweringOptimizations,
+                // SelectedLowering phase (x86-64/AArch64; Wasm skips Stage 06).
+                Self::SelectedAcyclicCallInlining,
+                Self::SelectedPackedVectorPromotion,
+                Self::SelectedBoundedExactExtraction,
+                Self::SelectedPlacementRevisiting,
+                Self::SelectedScalarCleanup,
+                // AllocationRecovery phase (IPRA intentionally omitted; see above).
+                Self::ColdCallLiveRangeSplitting,
+                Self::PostColoringCoalescing,
+                // FunctionRelativeLayout phase (target-independent).
+                Self::PgoBlockLayout,
+                Self::PostAllocPeephole,
+                Self::TailCallTrampolineBypass,
+            ];
+
+            const DEFAULT_ENABLED_MASK: u128 = {
+                let mut mask = 0u128;
+                let mut index = 0;
+                while index < Self::DEFAULT_ENABLED.len() {
+                    mask |= Self::DEFAULT_ENABLED[index].bit();
+                    index += 1;
+                }
+                mask
+            };
+
+            #[inline]
+            pub const fn is_default_enabled(self) -> bool {
+                (Self::DEFAULT_ENABLED_MASK & self.bit()) != 0
+            }
+
             const PHASE_MASKS: [u128; 8] = {
                 assert!($count <= 127, "Optimization bitmask fits in u128");
                 let mut masks = [0u128; 8];
@@ -372,6 +437,12 @@ impl OptimizationPhaseSelections {
 }
 
 impl OptimizationSelections {
+    /// Returns the canonical set of proven-sound optimization passes enabled by
+    /// default in `BuildPlan.optimizations` (see `Optimization::DEFAULT_ENABLED`).
+    pub fn default_enabled() -> Self {
+        Self::from_mask(Optimization::DEFAULT_ENABLED_MASK)
+    }
+
     pub(crate) fn from_mask(mask: u128) -> Self {
         let mut result = Self {
             mask,

@@ -306,3 +306,35 @@ fn partition_subtract_splits_overlap_and_remainder_in_catalog_order() {
     assert_eq!(all_disabled, selected);
     assert!(empty_effective.is_empty());
 }
+
+#[test]
+fn default_enabled_includes_proven_suite_and_excludes_ipra_and_target_specific_rules() {
+    let defaults = OptimizationSelections::default_enabled();
+    assert!(!defaults.is_empty());
+    assert_eq!(
+        defaults.as_slice().len(),
+        Optimization::DEFAULT_ENABLED.len()
+    );
+    for &optimization in Optimization::DEFAULT_ENABLED {
+        assert!(optimization.is_default_enabled(), "{optimization:?}");
+        assert!(defaults.contains(optimization), "{optimization:?}");
+    }
+    // Owner ruling (2026-12-18): IPRA remains disabled by default.
+    assert!(!Optimization::InterproceduralRegisterAllocation.is_default_enabled());
+    assert!(!defaults.contains(Optimization::InterproceduralRegisterAllocation));
+    // Target-specific x86-64 rules and mutually exclusive legacy recovery rules stay opt-in.
+    for excluded in [
+        Optimization::X86RelaxConditionalBranchesToRel8,
+        Optimization::X86SelectXorZeroI64Materialization,
+        Optimization::X86ScaledIndexedLoad,
+        Optimization::X86ThreadDirectBranches,
+        Optimization::X86ElideFallthroughJumps,
+        Optimization::SharedEntryFixedViewCopyAfterCompareBeforeBranch,
+        Optimization::ActiveResidentImmediateU64MultiUseRematerialization,
+    ] {
+        assert!(!excluded.is_default_enabled(), "{excluded:?}");
+        assert!(!defaults.contains(excluded), "{excluded:?}");
+    }
+    // `OptimizationSelections::default()` remains the empty set for identity phases and overlays.
+    assert!(OptimizationSelections::default().is_empty());
+}
