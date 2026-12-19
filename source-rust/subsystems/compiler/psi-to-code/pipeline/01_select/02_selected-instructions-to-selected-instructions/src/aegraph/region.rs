@@ -1242,11 +1242,25 @@ pub(super) fn optimize_pure_region(
                     }
                 }
             }
-            if let Some((_position, kind)) = preferred {
+            if let Some((position, kind)) = preferred {
                 inst.kind = kind;
+                let source_provenance = &region[position].provenance;
+                if let Some(inlined_machine) = source_provenance.inlined_machine() {
+                    inst.provenance.set_inlined_machine(inlined_machine);
+                    inst.provenance
+                        .set_inlined_call_chain(source_provenance.inlined_call_chain().to_vec());
+                } else if inst.provenance.inlined_machine().is_some()
+                    || !inst.provenance.inlined_call_chain().is_empty()
+                {
+                    let inlined_obligations = inst.provenance.inlined_obligations().to_vec();
+                    let mut cleared =
+                        SelectedInstructionProvenance::from_data(inst.provenance.as_data().clone());
+                    cleared.extend_inlined_obligations(inlined_obligations);
+                    inst.provenance = cleared;
+                }
                 #[cfg(feature = "dag-bytes")]
                 if let Some(capture) = capture.as_deref_mut() {
-                    capture.transport(_position);
+                    capture.transport(position);
                 }
             }
         }

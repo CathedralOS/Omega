@@ -1392,3 +1392,97 @@ fn graph_uses_the_guard_only_in_its_own_successor() {
         assert_eq!(kinds(2), [Kind::ZeroExtendU8, Kind::BitwiseNotI64]);
     }
 }
+
+#[test]
+fn inlined_exact_add_preserves_inlined_machine_and_call_chain_across_aegraph_rewrite() {
+    use selected_instructions::{InlinedCalleeRecord, SelectedInstructionKind as Kind};
+    use semantic_vocabulary::{MachineId, ObligationId, OperationId};
+
+    let target = NativeTarget::linux_arm64();
+    let environment = baseline_target_register_environment(target).unwrap();
+    let keys = environment.selected_keys();
+    let rows = EmitRows::resolve(&environment, &keys, target.architecture).unwrap();
+
+    let caller_machine = MachineId::new(1).expect("caller machine");
+    let callee_machine = MachineId::new(7).expect("callee machine");
+    let call_record = InlinedCalleeRecord {
+        caller: caller_machine,
+        callee: callee_machine,
+        call_operation: OperationId::new(3).expect("call operation"),
+    };
+    let obligation = ObligationId::new(6).expect("obligation");
+    let accepted_fact = optimization_core::AcceptedObligationFactIdentity::from_bytes([0x66; 32]);
+
+    let literal = rows
+        .build_instruction(
+            ENode::Const(5),
+            VirtualRegisterId(1),
+            SelectedInstructionId(0),
+            SelectedInstructionProvenance::default(),
+            |_| None,
+        )
+        .unwrap();
+    let mut inlined_provenance = SelectedInstructionProvenance::default();
+    inlined_provenance.set_inlined_machine(callee_machine);
+    inlined_provenance.set_inlined_call_chain(vec![call_record]);
+    let mut exact_add = rows
+        .build_instruction(
+            ENode::Add(EClassId(0), EClassId(1)),
+            VirtualRegisterId(2),
+            SelectedInstructionId(1),
+            inlined_provenance,
+            |child| Some(VirtualRegisterId(child.0)),
+        )
+        .unwrap();
+    exact_add.kind = Kind::ExactAddI64 {
+        obligation,
+        accepted_fact,
+    };
+    let live_out = rows
+        .build_instruction(
+            ENode::Not(EClassId(2)),
+            VirtualRegisterId(3),
+            SelectedInstructionId(2),
+            SelectedInstructionProvenance::default(),
+            |child| Some(VirtualRegisterId(child.0)),
+        )
+        .unwrap();
+
+    let (mut function, environment, keys, class) = tests::build_single_block_fn(
+        target,
+        1,
+        3,
+        vec![literal, exact_add, live_out],
+        VirtualRegisterId(3),
+    );
+    optimize_function_aegraph(&mut function, &environment, &keys, class, None);
+    selected_instructions::verify_selected_function_invariants(&function).unwrap();
+
+    let exact_instruction = function.blocks[0]
+        .instructions
+        .iter()
+        .find(|instruction| {
+            matches!(
+                instruction.kind,
+                Kind::ExactAddI64 {
+                    obligation: found_obligation,
+                    accepted_fact: found_fact,
+                } | Kind::ExactAddI64Immediate {
+                    obligation: found_obligation,
+                    accepted_fact: found_fact,
+                    ..
+                } if found_obligation == obligation && found_fact == accepted_fact
+            )
+        })
+        .expect("expected exact add instruction to survive aegraph rewrite");
+    assert_eq!(
+        exact_instruction.provenance.inlined_machine(),
+        Some(callee_machine),
+        "aegraph rewrite dropped inlined_machine on transported exact add"
+    );
+    assert_eq!(
+        exact_instruction.provenance.inlined_call_chain(),
+        &[call_record],
+        "aegraph rewrite dropped inlined_call_chain on transported exact add"
+    );
+}

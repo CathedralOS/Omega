@@ -172,8 +172,8 @@ fn host_out_stream_parts(
         TargetProfile::MacosX64 | TargetProfile::MacosArm64 => (
             "",
             "",
-            "machine write(fd: i32, byte: @u8, count: u32) -> i32 reaches |process_authority|::StandardOutput;",
-            "let written: i32 = OutStream::write(1i32, @ascii, 1u32);",
+            "machine write(fd: i32, byte: @u8, count: u64) -> i64 reaches |process_authority|::StandardOutput;",
+            "let written: i64 = OutStream::write(1i32, @ascii, 1u64);",
             r#"|native|::ForeignBinding::DllImport { import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_write" } }"#,
         ),
         other => panic!("unsupported host target for crypto suite: {other:?}"),

@@ -176,7 +176,7 @@ use {system}/console.omg;
 public data PackedLe<Value> = |layout|::LayoutStorage<Value, PackedLePolicy<Value>>;
 public data PackedBe<Value> = |layout|::LayoutStorage<Value, PackedBePolicy<Value>>;
 
-public PackedLePolicy<Value> satisfies |layout|::FixedLayout<Value> {
+public PackedLePolicy<Value> satisfies |layout|::Layout<Value> {
     public machine plan(
         schema: |layout|::Schema,
         target: |layout|::LayoutTarget
@@ -187,7 +187,7 @@ public PackedLePolicy<Value> satisfies |layout|::FixedLayout<Value> {
     }
 }
 
-public PackedBePolicy<Value> satisfies |layout|::FixedLayout<Value> {
+public PackedBePolicy<Value> satisfies |layout|::Layout<Value> {
     public machine plan(
         schema: |layout|::Schema,
         target: |layout|::LayoutTarget
@@ -405,7 +405,7 @@ data OddOffsetsRecord [copy] {{
     at_thirteen: u64;
 }}
 
-OddOffsetsPolicy satisfies |layout|::FixedLayout<OddOffsetsRecord> {{
+OddOffsetsPolicy satisfies |layout|::Layout<OddOffsetsRecord> {{
     machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan
         reaches none
     {{
@@ -707,7 +707,7 @@ data GappedRecord [copy] {{
     medium_value: u32;
 }}
 
-GappedPolicy satisfies |layout|::FixedLayout<GappedRecord> {{
+GappedPolicy satisfies |layout|::Layout<GappedRecord> {{
     machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan
         reaches none
     {{
@@ -1245,7 +1245,7 @@ fn layout_and_byte_view_negative_controls() {
     // 1. Overlapping fields in FixedLayout must be refused.
     let overlapping = r#"use {omega}/language/core/memory/layout.omg;
 data Pair [copy] { first: u32; second: u32; }
-OverlapPolicy satisfies |layout|::FixedLayout<Pair> {
+OverlapPolicy satisfies |layout|::Layout<Pair> {
     machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
         mutable entries: [|layout|::FieldEntry; 64];
         entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 0 } };
@@ -1263,7 +1263,7 @@ public machine main() {
     // 2. Unaligned direct `FieldPlan::At` for u32 at offset 1 must be refused.
     let unaligned_at = r#"use {omega}/language/core/memory/layout.omg;
 data Single [copy] { value: u32; }
-UnalignedAtPolicy satisfies |layout|::FixedLayout<Single> {
+UnalignedAtPolicy satisfies |layout|::Layout<Single> {
     machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
         mutable entries: [|layout|::FieldEntry; 64];
         entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 1 } };
@@ -1280,7 +1280,7 @@ public machine main() {
     // 3. Out-of-bounds field offset exceeding size_fixed must be refused.
     let out_of_bounds_field = r#"use {omega}/language/core/memory/layout.omg;
 data Single [copy] { value: u64; }
-TooSmallPolicy satisfies |layout|::FixedLayout<Single> {
+TooSmallPolicy satisfies |layout|::Layout<Single> {
     machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
         mutable entries: [|layout|::FieldEntry; 64];
         entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 8 } };
@@ -1297,7 +1297,7 @@ public machine main() {
     // 4. Non-power-of-two alignment (3) must be refused.
     let bad_alignment = r#"use {omega}/language/core/memory/layout.omg;
 data Single [copy] { value: u32; }
-BadAlignPolicy satisfies |layout|::FixedLayout<Single> {
+BadAlignPolicy satisfies |layout|::Layout<Single> {
     machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
         mutable entries: [|layout|::FieldEntry; 64];
         entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 0 } };
@@ -1333,7 +1333,7 @@ public machine main() {
     // 7. Viewing a gapped fragmented FixedLayout record as raw bytes @[u8; 4] must be refused.
     let gapped_byte_recast = r#"use {omega}/language/core/memory/layout.omg;
 data Single [copy] { value: u16; }
-GappedSinglePolicy satisfies |layout|::FixedLayout<Single> {
+GappedSinglePolicy satisfies |layout|::Layout<Single> {
     machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
         mutable entries: [|layout|::FieldEntry; 64];
         entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::Bits { container: 1, container_width: 8, destination_lsb: 0, source_lsb: 0, width: 8 } };
