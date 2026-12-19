@@ -3387,3 +3387,55 @@ public machine test_out_of_range_field_primitive_and_byte_array_indices_rejected
         0u64
     ) == |avi|::INIT_STATUS_ZERO_INITIALIZED_INVALID);
 }
+
+public machine test_entry_scratch_retains_capacity_without_leaves_or_establishments()
+    satisfies InterpreterEmbeddingBoundaryInputsTests::run
+    crashes? Trap
+{
+    let leaf_bytes: u64 = 64u64;
+    let max_idle: u64 = |sc|::entry_scratch_max_idle_leaves(leaf_bytes);
+    require_true(max_idle == 131072u64);
+    require_true(|sc|::entry_scratch_max_idle_leaves(0u64) == 0u64);
+
+    // 1. Mirrors `#21667` Rust `entry_scratch_retains_capacity_without_leaves_or_establishments`:
+    //    outer allocates buffer 77, mutates flags + leaf_count; nested acquire sees an empty slot;
+    //    dropping nested (empty) then outer returns buffer 77; next acquire reuses 77 with fresh flags.
+    mutable slot: |sc|::EntryScratchSlot = |sc|::entry_scratch_slot_empty();
+    mutable outer: |sc|::EntryDescriptionHeader = |bie|::bi_entry_scratch_acquire(@mutable slot);
+    require_true(outer.buffer_id == 0u64 && outer.leaf_count == 0u64);
+    outer.buffer_id = 77u64;
+    outer.capacity_leaves = 128u64;
+    outer.leaf_count = 1u64;
+    outer.requires_erased_establishment = true;
+    outer.requires_atomic_storage = true;
+
+    mutable nested: |sc|::EntryDescriptionHeader = |bie|::bi_entry_scratch_acquire(@mutable slot);
+    require_true(nested.buffer_id == 0u64 && nested.leaf_count == 0u64 && outer.leaf_count == 1u64);
+    require_true(!|bie|::bi_entry_scratch_release(@mutable slot, @mutable nested, leaf_bytes));
+    require_true(|bie|::bi_entry_scratch_release(@mutable slot, @mutable outer, leaf_bytes));
+    require_true(slot.has_buffer && slot.buffer_id == 77u64 && slot.capacity_leaves == 128u64);
+
+    mutable next: |sc|::EntryDescriptionHeader = |bie|::bi_entry_scratch_acquire(@mutable slot);
+    require_true(!slot.has_buffer);
+    require_true(next.buffer_id == 77u64 && next.capacity_leaves == 128u64);
+    require_true(next.leaf_count == 0u64 && !next.requires_erased_establishment && !next.requires_atomic_storage);
+
+    // 2. When a nested validation parks a larger buffer (256), releasing a smaller outer (128) keeps the larger idle buffer.
+    mutable big_nested: |sc|::EntryDescriptionHeader = |bie|::bi_entry_scratch_acquire(@mutable slot);
+    big_nested.buffer_id = 99u64;
+    big_nested.capacity_leaves = 256u64;
+    require_true(|bie|::bi_entry_scratch_release(@mutable slot, @mutable big_nested, leaf_bytes));
+    require_true(!|bie|::bi_entry_scratch_release(@mutable slot, @mutable next, leaf_bytes));
+    require_true(slot.has_buffer && slot.buffer_id == 99u64 && slot.capacity_leaves == 256u64);
+
+    // 3. Negative twin: buffer exceeding 8 MiB idle cap (131073 > max_idle = 131072) is dropped rather than retained.
+    mutable huge: |sc|::EntryDescriptionHeader = |sc|::EntryDescriptionHeader {
+        buffer_id: 555u64,
+        capacity_leaves: 131073u64,
+        leaf_count: 10u64,
+        requires_erased_establishment: true,
+        requires_atomic_storage: false
+    };
+    require_true(!|bie|::bi_entry_scratch_release(@mutable slot, @mutable huge, leaf_bytes));
+    require_true(slot.has_buffer && slot.buffer_id == 99u64 && huge.leaf_count == 0u64 && !huge.requires_erased_establishment);
+}
