@@ -3,7 +3,6 @@ use values.omg as val;
 use prepared_source.omg as ps;
 use constant_reads.omg as cr;
 use prepared_syntax_side_table.omg as pst;
-use prepared_source_entrypoints.omg as entry;
 
 public data PreparedTestBufs {
     prepared: |ps|::PreparedTypedTrees;
@@ -562,49 +561,49 @@ public machine test_wired_all_prepared_source_entrypoints(
         resolution_stratum: |cr|::STRATUM_BASE,
         toolchain_path_kind: |cr|::PATH_BUILD_PRELUDE
     };
-    require_ok(|entry|::prepared_source_is_immutable_toolchain_build_file(meta));
+    require_ok(|cr|::is_immutable_toolchain_build_file(meta));
 
     mutable roster: |ff|::FiniteFamilyRoster;
     roster.count = 2u64;
     roster.values[0u64] = 8u64;
     roster.values[1u64] = 16u64;
-    require_ok(|entry|::prepared_source_finite_family_is_valid(@roster));
-    require_ok(|entry|::prepared_source_finite_family_contains_raw(@roster, 16u64));
+    require_ok(|ps|::prepared_finite_family_is_valid(@roster));
+    require_ok(|ff|::contains (@roster, 16u64));
 
-    let cv_none: |pst|::ConstValue = |entry|::prepared_source_const_none();
+    let cv_none: |pst|::ConstValue = |pst|::const_none();
     require_ok(cv_none.kind == |pst|::CONST_NONE);
-    let cv_u: |pst|::ConstValue = |entry|::prepared_source_const_uint(42u64);
+    let cv_u: |pst|::ConstValue = |pst|::const_uint(42u64);
     require_ok(cv_u.kind == |pst|::CONST_UINT && cv_u.u64_val == 42u64);
 
     let sym: |val|::SymbolKey = |val|::SymbolKey { arena_index: 3u32, generation: 1u32 };
-    require_ok(|entry|::prepared_source_symbol_key_valid(sym));
-    require_ok(|entry|::prepared_source_symbol_key_eq(sym, sym));
+    require_ok(|val|::symbol_key_valid(sym));
+    require_ok(|val|::symbol_key_eq(sym, sym));
 
     // Specialization argument and conformance method symbol codecs (positive + negative twins).
-    let enc_const: u32 = |entry|::prepared_source_encode_spec_const_value(77u32);
-    let dec_const: |pst|::DecodedSpecArg = |entry|::prepared_source_decode_spec_const_value(enc_const);
+    let enc_const: u32 = |pst|::encode_spec_const_value(77u32);
+    let dec_const: |pst|::DecodedSpecArg = |pst|::decode_spec_const_value(enc_const);
     require_ok(dec_const.found && dec_const.value == 77u32);
-    require_ok(|entry|::prepared_source_encode_spec_const_value(0u32) == 0u32);
-    require_ok(!|entry|::prepared_source_decode_spec_const_value(77u32).found);
+    require_ok(|pst|::encode_spec_const_value(0u32) == 0u32);
+    require_ok(!|pst|::decode_spec_const_value(77u32).found);
 
-    let enc_sym: |pst|::DecodedSpecArg = |entry|::prepared_source_encode_spec_symbol(42u32);
+    let enc_sym: |pst|::DecodedSpecArg = |pst|::encode_spec_symbol(42u32);
     require_ok(enc_sym.found);
-    let dec_sym: |pst|::DecodedSpecArg = |entry|::prepared_source_decode_spec_symbol(enc_sym.value);
+    let dec_sym: |pst|::DecodedSpecArg = |pst|::decode_spec_symbol(enc_sym.value);
     require_ok(dec_sym.found && dec_sym.value == 42u32);
-    require_ok(!|entry|::prepared_source_encode_spec_symbol(0u32).found);
-    require_ok(!|entry|::prepared_source_decode_spec_symbol(enc_const).found);
+    require_ok(!|pst|::encode_spec_symbol(0u32).found);
+    require_ok(!|pst|::decode_spec_symbol(enc_const).found);
 
-    let enc_call: |pst|::DecodedSpecArg = |entry|::prepared_source_encode_spec_callable(15u32);
+    let enc_call: |pst|::DecodedSpecArg = |pst|::encode_spec_callable(15u32);
     require_ok(enc_call.found);
-    let dec_call: |pst|::DecodedSpecArg = |entry|::prepared_source_decode_spec_callable(enc_call.value);
+    let dec_call: |pst|::DecodedSpecArg = |pst|::decode_spec_callable(enc_call.value);
     require_ok(dec_call.found && dec_call.value == 15u32);
-    require_ok(!|entry|::prepared_source_encode_spec_callable(0u32).found);
-    require_ok(!|entry|::prepared_source_decode_spec_callable(enc_sym.value).found);
+    require_ok(!|pst|::encode_spec_callable(0u32).found);
+    require_ok(!|pst|::decode_spec_callable(enc_sym.value).found);
 
-    let enc_conf: u32 = |entry|::prepared_source_encode_conformance_method_symbol(1234u32, 9u32);
-    let dec_conf: |pst|::DecodedConformanceMethodSymbol = |entry|::prepared_source_decode_conformance_method_symbol(enc_conf);
+    let enc_conf: u32 = |pst|::encode_conformance_method_symbol(1234u32, 9u32);
+    let dec_conf: |pst|::DecodedConformanceMethodSymbol = |pst|::decode_conformance_method_symbol(enc_conf);
     require_ok(dec_conf.found && dec_conf.conformance_symbol_id == 1234u32 && dec_conf.member_index == 9u32);
-    require_ok(!|entry|::prepared_source_decode_conformance_method_symbol(1234u32).found);
+    require_ok(!|pst|::decode_conformance_method_symbol(1234u32).found);
 }
 
 machine fill_pure_literal_leaves(
@@ -696,14 +695,14 @@ public machine test_constant_reads_unbounded_scratch_exceeds_legacy_cap(
     require_ok(!|cr|::should_omit_constant_read(@read_desc, @exprs[..], @children[..]));
 
     // Negative twins: undersized stack (70 slots for 71 children) and undersized visited (71 bytes) fail closed.
-    require_ok(!|entry|::prepared_source_is_pure_literal_initializer_with_scratch(
+    require_ok(!|cr|::is_pure_literal_initializer_with_scratch(
         @exprs[..],
         @children[..],
         0u64,
         @mutable stack_scratch[0u64..70u64],
         @mutable visited_scratch[..]
     ));
-    require_ok(!|entry|::prepared_source_is_pure_literal_initializer_with_scratch(
+    require_ok(!|cr|::is_pure_literal_initializer_with_scratch(
         @exprs[..],
         @children[..],
         0u64,
@@ -713,38 +712,14 @@ public machine test_constant_reads_unbounded_scratch_exceeds_legacy_cap(
 
     // Positive run with dirty visited scratch poisoned to 1u8.
     poison_visited_scratch(@mutable visited_scratch[..], 0u64);
-    require_ok(|entry|::prepared_source_is_pure_literal_initializer_with_scratch(
-        @exprs[..],
-        @children[..],
-        0u64,
-        @mutable stack_scratch[..],
-        @mutable visited_scratch[..]
-    ));
+    require_ok(|cr|::is_pure_literal_initializer_with_scratch(@exprs[..], @children[..], 0u64, @mutable stack_scratch[..], @mutable visited_scratch[..]));
     poison_visited_scratch(@mutable visited_scratch[..], 0u64);
-    require_ok(|entry|::prepared_source_should_omit_constant_read_with_scratch(
-        @read_desc,
-        @exprs[..],
-        @children[..],
-        @mutable stack_scratch[..],
-        @mutable visited_scratch[..]
-    ));
+    require_ok(|cr|::should_omit_constant_read_with_scratch(@read_desc, @exprs[..], @children[..], @mutable stack_scratch[..], @mutable visited_scratch[..]));
 
     // Negative twin: impure leaf beyond index 64 (exprs[71]) rejected cleanly.
     exprs[71u64].kind = |cr|::EXPR_OTHER;
-    require_ok(!|entry|::prepared_source_is_pure_literal_initializer_with_scratch(
-        @exprs[..],
-        @children[..],
-        0u64,
-        @mutable stack_scratch[..],
-        @mutable visited_scratch[..]
-    ));
-    require_ok(!|entry|::prepared_source_should_omit_constant_read_with_scratch(
-        @read_desc,
-        @exprs[..],
-        @children[..],
-        @mutable stack_scratch[..],
-        @mutable visited_scratch[..]
-    ));
+    require_ok(!|cr|::is_pure_literal_initializer_with_scratch(@exprs[..], @children[..], 0u64, @mutable stack_scratch[..], @mutable visited_scratch[..]));
+    require_ok(!|cr|::should_omit_constant_read_with_scratch(@read_desc, @exprs[..], @children[..], @mutable stack_scratch[..], @mutable visited_scratch[..]));
 }
 
 machine fill_reverse_const_inputs(
@@ -862,7 +837,7 @@ public machine test_prepared_source_values_and_snapshot_unbounded_slices(
     require_ok(|ps|::prepared_new(issuer, @view, @values[..], @const_decls[..], @entries[..], @schemas[..], @mutable bufs.prepared) == |val|::PREP_ERR_CAPACITY_EXCEEDED);
 
     // Negative twins: undersized scratch/output slices fail closed.
-    require_ok(|entry|::prepared_source_resolve_constant_inputs_into(
+    require_ok(|val|::resolve_constant_inputs_into(
         @view,
         @values[..],
         @const_decls[..],
@@ -871,7 +846,7 @@ public machine test_prepared_source_values_and_snapshot_unbounded_slices(
         @mutable out_constants[..],
         @mutable resolved_summary
     ) == |val|::PREP_ERR_CAPACITY_EXCEEDED);
-    require_ok(|entry|::prepared_source_prepared_new_into(
+    require_ok(|ps|::prepared_new_into(
         issuer,
         @view,
         @values[..],
@@ -885,7 +860,7 @@ public machine test_prepared_source_values_and_snapshot_unbounded_slices(
         @mutable out_schemas[..],
         @mutable prepared_summary
     ) == |val|::PREP_ERR_CAPACITY_EXCEEDED);
-    require_ok(|entry|::prepared_source_prepared_new_into(
+    require_ok(|ps|::prepared_new_into(
         issuer,
         @view,
         @values[..],
@@ -901,7 +876,7 @@ public machine test_prepared_source_values_and_snapshot_unbounded_slices(
     ) == |val|::PREP_ERR_CAPACITY_EXCEEDED);
 
     // Positive: resolve_constant_inputs_into sorts and resolves all 72 constants.
-    let resolve_status: u8 = |entry|::prepared_source_resolve_constant_inputs_into(
+    let resolve_status: u8 = |val|::resolve_constant_inputs_into(
         @view,
         @values[..],
         @const_decls[..],
@@ -914,7 +889,7 @@ public machine test_prepared_source_values_and_snapshot_unbounded_slices(
     verify_sorted_constant_handles(@out_constants[..], 0u64, 72u64);
 
     // Positive: prepared_new_into populates all 72 constants, 40 entries, and 40 schemas.
-    let prepared_status: u8 = |entry|::prepared_source_prepared_new_into(
+    let prepared_status: u8 = |ps|::prepared_new_into(
         issuer,
         @view,
         @values[..],
@@ -935,14 +910,14 @@ public machine test_prepared_source_values_and_snapshot_unbounded_slices(
 
     // Positive + negative twins for prepared_entry_for_application_slice past legacy cap 32.
     let last_app: |ps|::EntryApplication = |ps|::entry_application_new(88u64, 40u32);
-    let found_last: |ps|::OptSymbolKey = |entry|::prepared_source_prepared_entry_for_application_slice(@out_entries[..], prepared_summary.entry_count, last_app);
+    let found_last: |ps|::OptSymbolKey = |ps|::prepared_entry_for_application_slice(@out_entries[..], prepared_summary.entry_count, last_app);
     require_ok(found_last.found && found_last.symbol.arena_index == 239u32);
     let absent_app: |ps|::EntryApplication = |ps|::entry_application_new(88u64, 41u32);
-    require_ok(!|entry|::prepared_source_prepared_entry_for_application_slice(@out_entries[..], prepared_summary.entry_count, absent_app).found);
-    require_ok(!|entry|::prepared_source_prepared_entry_for_application_slice(@out_entries[..], 41u64, last_app).found);
+    require_ok(!|ps|::prepared_entry_for_application_slice(@out_entries[..], prepared_summary.entry_count, absent_app).found);
+    require_ok(!|ps|::prepared_entry_for_application_slice(@out_entries[..], 41u64, last_app).found);
 
     // Negative twin: missing one of the 72 demanded constants fails closed.
-    require_ok(|entry|::prepared_source_resolve_constant_inputs_into(
+    require_ok(|val|::resolve_constant_inputs_into(
         @view,
         @values[..],
         @const_decls[0u64..71u64],

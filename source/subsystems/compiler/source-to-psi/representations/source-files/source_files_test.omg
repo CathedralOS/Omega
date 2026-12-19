@@ -3,7 +3,8 @@
 use {bundled_declarations}/bundled_declarations.omg as bd;
 use {source_admission}/custody.omg as cu;
 use source_files.omg as sf;
-use source_files_entrypoints.omg as sfe;
+use file_set.omg as fs;
+use project_pool.omg as pp;
 
 public data SourceFilesTestBufs {
     sources: |sf|::LoadedSources;
@@ -95,22 +96,22 @@ public machine test_wired_bundled_declarations_and_custody_entrypoints(
     let core_path: [u8; 20] = "proof/foundation.omg";
     let wrong_path: [u8; 9] = "other.omg";
     let wrong_src: [u8; 4] = "data";
-    require_true(|sfe|::recognize_bundled_foundation_source(@core_path[..], |bd|::foundation_bytes()));
-    require_true(!|sfe|::recognize_bundled_foundation_source(@core_path[..], @wrong_src[..]));
-    require_true(!|sfe|::recognize_bundled_foundation_source(@wrong_path[..], |bd|::foundation_bytes()));
+    require_true(|bd|::recognize_core_file(@core_path[..], |bd|::foundation_bytes(), |bd|::foundation_bytes()).found);
+    require_true(!|bd|::recognize_core_file(@core_path[..], @wrong_src[..], |bd|::foundation_bytes()).found);
+    require_true(!|bd|::recognize_core_file(@wrong_path[..], |bd|::foundation_bytes(), |bd|::foundation_bytes()).found);
 
     // 2. custody: toolchain origin classification & build prelude path check.
-    require_true(!|sfe|::custody_origin_is_toolchain(|cu|::SOURCE_ORIGIN_USER));
-    require_true(|sfe|::custody_origin_is_toolchain(|cu|::SOURCE_ORIGIN_TOOLCHAIN));
-    require_true(|sfe|::custody_origin_is_toolchain(|cu|::SOURCE_ORIGIN_TOOLCHAIN_LIBRARY));
-    require_true(!|sfe|::custody_origin_is_toolchain(99u8));
+    require_true(!|cu|::source_origin_is_toolchain(|cu|::SOURCE_ORIGIN_USER));
+    require_true(|cu|::source_origin_is_toolchain(|cu|::SOURCE_ORIGIN_TOOLCHAIN));
+    require_true(|cu|::source_origin_is_toolchain(|cu|::SOURCE_ORIGIN_TOOLCHAIN_LIBRARY));
+    require_true(!|cu|::source_origin_is_toolchain(99u8));
     let user_path: [u8; 12] = "src/main.omg";
-    require_true(!|sfe|::custody_is_build_prelude_path(@user_path[..]));
+    require_true(!|cu|::is_build_prelude_path(@user_path[..]));
 
     // 3. direct modules `file_set`, `project_pool`, `source_files` via facade.
-    require_true(|sfe|::sf_file_set_words_needed(0u64) == 0u64);
-    require_true(|sfe|::sf_file_set_words_needed(1024u64) > 0u64);
-    require_true(|sfe|::sf_pool_span_empty().len == 0u64);
-    require_true(|sfe|::sf_source_origin_is_toolchain(|sf|::SOURCE_ORIGIN_TOOLCHAIN));
-    require_true(!|sfe|::sf_source_origin_is_toolchain(|sf|::SOURCE_ORIGIN_USER));
+    require_true(|fs|::file_set_words_needed(0u64) == 0u64);
+    require_true(|fs|::file_set_words_needed(1024u64) > 0u64);
+    require_true(|pp|::pool_span_empty().len == 0u64);
+    require_true(|sf|::source_origin_is_toolchain(|sf|::SOURCE_ORIGIN_TOOLCHAIN));
+    require_true(!|sf|::source_origin_is_toolchain(|sf|::SOURCE_ORIGIN_USER));
 }

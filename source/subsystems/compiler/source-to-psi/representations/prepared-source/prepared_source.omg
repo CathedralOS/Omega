@@ -1,3 +1,12 @@
+// Prepared-source representation entry point (`prepared_source`).
+//
+// Directory map:
+// - `prepared_source.omg`: prepared typed-source snapshots, entry applications, and domain schemas
+// - `prepared_syntax_side_table.omg`: constant values and specialization argument side-tables
+// - `constant_reads.omg`: constant initializer and read-omission predicates
+// - `finite_family.omg`: finite family rosters and membership checks
+// - `values.omg`: symbol keys and constant-input resolution
+//
 // Prepared typed-source snapshot, entry applications, and domain schema registry.
 // Mirrors `source-rust/subsystems/compiler/source-to-psi/representations/prepared-source/lib.rs`
 // in the self-host Omega subset with zero heap allocations.
