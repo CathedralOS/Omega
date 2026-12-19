@@ -66,7 +66,7 @@ fn open_source_block(builder: &mut Builder<'_>) -> Result<BlockId, SelectedInstr
 }
 
 fn settle_preceding_operations(builder: &mut Builder<'_>) -> Result<(), SelectedInstructionError> {
-    if builder.pending_provenance.operations.is_empty() {
+    if builder.pending_provenance.is_empty() {
         return Ok(());
     }
     let instruction = super::super::SelectedInstructionId(

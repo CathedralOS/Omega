@@ -60,17 +60,27 @@ pub(super) fn thread_boolean_joins(
         {
             return false;
         }
-        let (j_term, when_true, when_false) = match &block.terminator {
+        let (j_term, when_true, when_false, expected_kind) = match &block.terminator {
             SelectedTerminator::ConditionalBranch {
                 instruction,
                 when_nonzero,
                 when_zero,
-            } => (instruction, when_nonzero, when_zero),
+            } => (
+                instruction,
+                when_nonzero,
+                when_zero,
+                SelectedInstructionKind::ConditionalBranchNonZero,
+            ),
             SelectedTerminator::ConditionalBranchZero {
                 instruction,
                 when_zero,
                 when_nonzero,
-            } => (instruction, when_nonzero, when_zero),
+            } => (
+                instruction,
+                when_nonzero,
+                when_zero,
+                SelectedInstructionKind::ConditionalBranchZero,
+            ),
             SelectedTerminator::EliminateEmpty { .. }
             | SelectedTerminator::InvokeNoNormal { .. }
             | SelectedTerminator::OperationInvokeNoNormal { .. }
@@ -88,7 +98,8 @@ pub(super) fn thread_boolean_joins(
             | SelectedTerminator::Return { .. }
             | SelectedTerminator::TailCall { .. } => return false,
         };
-        j_term.operands.is_empty()
+        j_term.kind == expected_kind
+            && j_term.operands.is_empty()
             && when_true.block != block.id
             && when_false.block != block.id
             && when_true.role == SelectedSuccessorRole::Semantic
@@ -264,17 +275,27 @@ pub(super) fn thread_boolean_joins(
         {
             continue;
         }
-        let (j_term, when_true, when_false) = match &block.terminator {
+        let (j_term, when_true, when_false, expected_kind) = match &block.terminator {
             SelectedTerminator::ConditionalBranch {
                 instruction,
                 when_nonzero,
                 when_zero,
-            } => (instruction, when_nonzero, when_zero),
+            } => (
+                instruction,
+                when_nonzero,
+                when_zero,
+                SelectedInstructionKind::ConditionalBranchNonZero,
+            ),
             SelectedTerminator::ConditionalBranchZero {
                 instruction,
                 when_zero,
                 when_nonzero,
-            } => (instruction, when_nonzero, when_zero),
+            } => (
+                instruction,
+                when_nonzero,
+                when_zero,
+                SelectedInstructionKind::ConditionalBranchZero,
+            ),
             SelectedTerminator::EliminateEmpty { .. }
             | SelectedTerminator::InvokeNoNormal { .. }
             | SelectedTerminator::OperationInvokeNoNormal { .. }
@@ -292,7 +313,8 @@ pub(super) fn thread_boolean_joins(
             | SelectedTerminator::Return { .. }
             | SelectedTerminator::TailCall { .. } => continue,
         };
-        if !j_term.operands.is_empty()
+        if j_term.kind != expected_kind
+            || !j_term.operands.is_empty()
             || !j_term.clobbers.is_empty()
             || j_term.provenance.has_any_obligations()
             || has_mem_access
@@ -318,6 +340,8 @@ pub(super) fn thread_boolean_joins(
             || cmp.operands[0].access != RegisterOperandAccess::Use
             || cmp.operands[0].fixed_view.is_some()
             || cmp.operands[0].tied_to.is_some()
+            || cmp.operands[0].early_clobber
+            || !cmp.implicit_uses.is_empty()
             || cmp.provenance.has_any_obligations()
             || has_mem_access
                 .get(cmp.id.0 as usize)
@@ -343,6 +367,8 @@ pub(super) fn thread_boolean_joins(
                 && inst.operands[1].fixed_view.is_none()
                 && inst.operands[0].tied_to.is_none()
                 && inst.operands[1].tied_to.is_none()
+                && !inst.operands[0].early_clobber
+                && !inst.operands[1].early_clobber
                 && inst.operands[1].virtual_register == cur
                 && inst.implicit_uses.is_empty()
                 && inst.implicit_defs.is_empty()
@@ -483,6 +509,8 @@ pub(super) fn thread_boolean_joins(
                 && prev.operands[1].fixed_view.is_none()
                 && prev.operands[0].tied_to.is_none()
                 && prev.operands[1].tied_to.is_none()
+                && !prev.operands[0].early_clobber
+                && !prev.operands[1].early_clobber
                 && prev.operands[1].virtual_register == cur_reg
                 && prev.implicit_uses.is_empty()
                 && prev.implicit_defs.is_empty()
@@ -528,6 +556,7 @@ pub(super) fn thread_boolean_joins(
                 || mat.operands[0].virtual_register != cur_reg
                 || mat.operands[0].fixed_view.is_some()
                 || mat.operands[0].tied_to.is_some()
+                || mat.operands[0].early_clobber
                 || !mat.implicit_uses.is_empty()
                 || !mat.implicit_defs.is_empty()
                 || !mat.clobbers.is_empty()
@@ -656,16 +685,23 @@ pub(super) fn fuse_materialized_boolean_branches(
         }
         let both_semantic = match &block.terminator {
             SelectedTerminator::ConditionalBranch {
+                instruction,
                 when_nonzero,
                 when_zero,
-                ..
-            }
-            | SelectedTerminator::ConditionalBranchZero {
-                when_zero,
-                when_nonzero,
-                ..
             } => {
-                when_nonzero.role == SelectedSuccessorRole::Semantic
+                instruction.kind == SelectedInstructionKind::ConditionalBranchNonZero
+                    && instruction.operands.is_empty()
+                    && when_nonzero.role == SelectedSuccessorRole::Semantic
+                    && when_zero.role == SelectedSuccessorRole::Semantic
+            }
+            SelectedTerminator::ConditionalBranchZero {
+                instruction,
+                when_zero,
+                when_nonzero,
+            } => {
+                instruction.kind == SelectedInstructionKind::ConditionalBranchZero
+                    && instruction.operands.is_empty()
+                    && when_nonzero.role == SelectedSuccessorRole::Semantic
                     && when_zero.role == SelectedSuccessorRole::Semantic
             }
             SelectedTerminator::EliminateEmpty { .. }
@@ -853,16 +889,35 @@ pub(super) fn fuse_materialized_boolean_branches(
         // and `OperationContinuation` forbids merging `work`/`edges` provenance onto the terminator.
         let both_semantic = match &block.terminator {
             SelectedTerminator::ConditionalBranch {
+                instruction,
                 when_nonzero,
                 when_zero,
-                ..
-            }
-            | SelectedTerminator::ConditionalBranchZero {
-                when_zero,
-                when_nonzero,
-                ..
             } => {
-                when_nonzero.role == SelectedSuccessorRole::Semantic
+                instruction.kind == SelectedInstructionKind::ConditionalBranchNonZero
+                    && instruction.operands.is_empty()
+                    && instruction.clobbers.is_empty()
+                    && !instruction.provenance.has_any_obligations()
+                    && !has_mem
+                        .get(instruction.id.0 as usize)
+                        .copied()
+                        .unwrap_or(false)
+                    && when_nonzero.role == SelectedSuccessorRole::Semantic
+                    && when_zero.role == SelectedSuccessorRole::Semantic
+            }
+            SelectedTerminator::ConditionalBranchZero {
+                instruction,
+                when_zero,
+                when_nonzero,
+            } => {
+                instruction.kind == SelectedInstructionKind::ConditionalBranchZero
+                    && instruction.operands.is_empty()
+                    && instruction.clobbers.is_empty()
+                    && !instruction.provenance.has_any_obligations()
+                    && !has_mem
+                        .get(instruction.id.0 as usize)
+                        .copied()
+                        .unwrap_or(false)
+                    && when_nonzero.role == SelectedSuccessorRole::Semantic
                     && when_zero.role == SelectedSuccessorRole::Semantic
             }
             SelectedTerminator::EliminateEmpty { .. }
@@ -894,6 +949,9 @@ pub(super) fn fuse_materialized_boolean_branches(
             || cmp_zero.operands[0].access != RegisterOperandAccess::Use
             || cmp_zero.operands[0].fixed_view.is_some()
             || cmp_zero.operands[0].tied_to.is_some()
+            || cmp_zero.operands[0].early_clobber
+            || !cmp_zero.implicit_uses.is_empty()
+            || cmp_zero.provenance.has_any_obligations()
             || origin_index.has_any(cmp_zero.id)
             || has_mem
                 .get(cmp_zero.id.0 as usize)
@@ -915,6 +973,8 @@ pub(super) fn fuse_materialized_boolean_branches(
                 && prev.operands[1].fixed_view.is_none()
                 && prev.operands[0].tied_to.is_none()
                 && prev.operands[1].tied_to.is_none()
+                && !prev.operands[0].early_clobber
+                && !prev.operands[1].early_clobber
                 && prev.operands[1].virtual_register == cur_reg
                 && prev.implicit_uses.is_empty()
                 && prev.implicit_defs.is_empty()
@@ -953,6 +1013,9 @@ pub(super) fn fuse_materialized_boolean_branches(
             || mat.operands[0].access != RegisterOperandAccess::Def
             || mat.operands[0].fixed_view.is_some()
             || mat.operands[0].tied_to.is_some()
+            || mat.operands[0].early_clobber
+            || !mat.implicit_defs.is_empty()
+            || !mat.clobbers.is_empty()
             || mat.operands[0].virtual_register != cur_reg
             || has_mem.get(mat.id.0 as usize).copied().unwrap_or(false)
         {
@@ -1014,6 +1077,9 @@ pub(super) fn fuse_materialized_boolean_branches(
                 }
                 let signed = mat_kind == SelectedInstructionKind::MaterializeBooleanI64LessOrEqual;
                 let cmp = &block.instructions[mat_idx - 1];
+                if has_mem.get(cmp.id.0 as usize).copied().unwrap_or(false) {
+                    continue;
+                }
                 #[allow(
                     clippy::wildcard_enum_match_arm,
                     reason = "subset dispatch over full 595+ variant SelectedInstructionKind ISA catalog"
@@ -1026,7 +1092,9 @@ pub(super) fn fuse_materialized_boolean_branches(
                             && cmp.operands[0].fixed_view.is_none()
                             && cmp.operands[1].fixed_view.is_none()
                             && cmp.operands[0].tied_to.is_none()
-                            && cmp.operands[1].tied_to.is_none() =>
+                            && cmp.operands[1].tied_to.is_none()
+                            && !cmp.operands[0].early_clobber
+                            && !cmp.operands[1].early_clobber =>
                     {
                         RewritePlan::SwapCompareAndBranch(if signed {
                             SelectedInstructionKind::ConditionalBranchI64GreaterOrEqual
@@ -1036,15 +1104,30 @@ pub(super) fn fuse_materialized_boolean_branches(
                     }
                     SelectedInstructionKind::CompareI64Immediate {
                         immediate: semantic_vocabulary::IntegerValue::Unsigned(k),
-                    } if k < 4095 => RewritePlan::BumpImmediateAndBranch(
-                        k + 1,
-                        if signed {
-                            SelectedInstructionKind::ConditionalBranchI64LessThan
-                        } else {
-                            SelectedInstructionKind::ConditionalBranchU64LessThan
-                        },
-                    ),
-                    SelectedInstructionKind::CompareI64Zero if !signed => {
+                    } if k < 4095
+                        && cmp.operands.len() == 1
+                        && cmp.operands[0].access == RegisterOperandAccess::Use
+                        && cmp.operands[0].fixed_view.is_none()
+                        && cmp.operands[0].tied_to.is_none()
+                        && !cmp.operands[0].early_clobber =>
+                    {
+                        RewritePlan::BumpImmediateAndBranch(
+                            k + 1,
+                            if signed {
+                                SelectedInstructionKind::ConditionalBranchI64LessThan
+                            } else {
+                                SelectedInstructionKind::ConditionalBranchU64LessThan
+                            },
+                        )
+                    }
+                    SelectedInstructionKind::CompareI64Zero
+                        if !signed
+                            && cmp.operands.len() == 1
+                            && cmp.operands[0].access == RegisterOperandAccess::Use
+                            && cmp.operands[0].fixed_view.is_none()
+                            && cmp.operands[0].tied_to.is_none()
+                            && !cmp.operands[0].early_clobber =>
+                    {
                         RewritePlan::Branch(SelectedInstructionKind::ConditionalBranchZero)
                     }
                     _ => continue,
@@ -1063,6 +1146,12 @@ pub(super) fn fuse_materialized_boolean_branches(
             }
         } else if mat_is_dead {
             remove_from = mat_idx;
+        }
+        if block.instructions[remove_from..]
+            .iter()
+            .any(|inst| inst.provenance.has_any_obligations())
+        {
+            continue;
         }
         let mut merged_term_prov = terminator_instruction(&block.terminator).provenance.clone();
         for inst in &block.instructions[remove_from..] {
