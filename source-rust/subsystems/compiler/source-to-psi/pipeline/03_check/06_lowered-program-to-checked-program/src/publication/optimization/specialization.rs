@@ -556,6 +556,15 @@ pub(super) fn apply(
     }
 
     let protected = protected_values(machine, tables, qualifications);
+    // In Mode::State, folding a comparison that guards a conditional branch
+    // erases the edge proposition before Pass 2 re-checks the machine. Keep
+    // those branch guards intact whenever the machine has proof obligations
+    // that may depend on that edge knowledge.
+    let branch_guards = if matches!(mode, Mode::State) && !tables.obligations.is_empty() {
+        conditional_guard_values(machine)
+    } else {
+        IdSet::default()
+    };
     for block in &mut machine.blocks {
         if block.assembly_exit.is_some() {
             continue;
@@ -572,6 +581,7 @@ pub(super) fn apply(
             if (literals.contains(left) && literals.contains(right))
                 || result.qualifications != ScalarQualificationSetId::ZERO
                 || protected.contains(result.id)
+                || branch_guards.contains(result.id)
                 || operation.static_reach_binding.is_some()
                 || operation.required_contract.is_some()
                 || operation.suspension_crossing.is_some()
@@ -587,4 +597,36 @@ pub(super) fn apply(
             }
         }
     }
+}
+
+fn conditional_guard_values(machine: &TerminalMachine) -> IdSet<ValueId> {
+    let mut guards = IdSet::default();
+    for block in &machine.blocks {
+        if let Terminator::Conditional { condition, .. } = block.terminator {
+            guards.insert(condition);
+        }
+    }
+    loop {
+        let mut changed = false;
+        for block in &machine.blocks {
+            for operation in block.operations.iter().rev() {
+                let Some(result) = operation.result.scalar_ref() else {
+                    continue;
+                };
+                if !guards.contains(result.id) {
+                    continue;
+                }
+                if let OperationKind::BooleanNot { operand } = operation.kind {
+                    changed |= guards.insert(operand);
+                } else if let OperationKind::BooleanEqual { left, right } = operation.kind {
+                    changed |= guards.insert(left);
+                    changed |= guards.insert(right);
+                }
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    guards
 }

@@ -5845,6 +5845,38 @@ public machine main(value: u64) crashes? Trap {
 }
 
 #[test]
+fn state_specialization_preserves_branch_guards_for_contract_proofs() {
+    use optimization::PsiOptimization;
+
+    // A three-arm literal match joins `ctx` in [0, 2]. StateSpecialization
+    // must not fold the `ctx <= 2u64` branch guard into `true`, or Pass 2
+    // loses the edge proposition needed to discharge `callee`'s requires clause.
+    let source = r#"
+public machine main(above: bool, left: bool, skip: bool) -> bool {
+    let ctx: u64 = match {
+        above && left -> 2u64,
+        above || left -> 1u64,
+        _ -> 0u64
+    };
+    let accepted: bool = ctx <= 2u64 && (skip || callee(ctx));
+    let more: bool = match !skip && ctx <= 2u64 {
+        true -> callee(ctx),
+        false -> false
+    };
+    accepted && more
+}
+
+machine callee(ctx: u64) -> bool
+requires ctx <= 2u64 {
+    ctx < 3u64
+}
+"#;
+    let passes = PsiOptimizationSelections::new([PsiOptimization::StateSpecialization])
+        .expect("valid state specialization pass");
+    let _ = publish_with_optimizations(source, passes);
+}
+
+#[test]
 fn stage_05_preserves_unoptimized_runtime_constants_and_boolean_comparisons() {
     use optimization::PsiOptimization;
     use terminal_psi::OperationKind;
