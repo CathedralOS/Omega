@@ -152,7 +152,7 @@ machine inventory_rows(
             }
         },
         !selected && records[index].header.shape.shape_tag == |types|::TAG_REFERENCE -> {
-            transition scalar_reference(records, index) {
+            transition local_reference(records, index, true) {
                 true -> inventory_rows(bytes, records, layouts, selected, layout_index, index + 1),
                 false -> false
             }
@@ -262,6 +262,9 @@ public data Place [copy] {
     // A reference has its own affine identity. Its scalar layout describes
     // the referent, with access fixed by the storage declaration.
     referent: u64;
+    // A saved record loan carries an address for later reborrowing.
+    // It has no scalar dereference or return representation.
+    record_loan: bool;
     access: u8;
     origin: u64;
     projection: |inputs|::Projection;
@@ -666,6 +669,7 @@ machine record_layout(
                         requirements: prior.requirements,
                         primitive: prior.primitive,
                         referent: prior.referent,
+                        record_loan: prior.record_loan,
                         access: prior.access,
                         first: prior.first,
                         extent: prior.extent,
@@ -778,9 +782,10 @@ machine record_index(
     }
 }
 
-machine scalar_reference(
+machine local_reference(
     records: @[|catalog|::StructuralRow],
-    index: u64
+    index: u64,
+    allow_record: bool
 ) -> bool {
     transition index < records.length {
         false -> false,
@@ -788,7 +793,8 @@ machine scalar_reference(
             let row: |catalog|::StructuralRow = records[index];
             let target: u64 = storage_index(records, row.target_type, 0);
             row.header.shape.shape_tag == |types|::TAG_REFERENCE && row.header.multiplicity == |tags|::MULTIPLICITY_AFFINE && plain_local(@row)
-                && |inputs|::borrowed(row.target_access) && target < index && records[target].header.shape.shape_tag == |types|::TAG_PRIMITIVE_SCALAR
+                && |inputs|::borrowed(row.target_access) && target < index && (records[target].header.shape.shape_tag == |types|::TAG_PRIMITIVE_SCALAR
+                || (allow_record && row.target_access == |tags|::ACCESS_WRITE_ONLY_BORROW && packed_record(@records[target])))
         }
     }
 }
@@ -800,7 +806,7 @@ public machine result_matches(
     multiplicity: u8
 ) -> bool {
     let row: u64 = storage_index(records, storage, 0);
-    row < records.length && (scalar_reference(records, row) || packed_record(@records[row]) || sum_storage(@records[row]) || plain_storage(
+    row < records.length && (local_reference(records, row, false) || packed_record(@records[row]) || sum_storage(@records[row]) || plain_storage(
         @records[row],
         |types|::TAG_FIXED_ARRAY,
         records[row].header.declaration_identity == 0
@@ -825,7 +831,8 @@ machine read_storage(
             place.referent = records[index].target_type;
             place.access = records[index].target_access;
             let target: u64 = storage_index(records, place.referent, 0);
-            scalar_reference(records, index) && target < records.length && read_slots(bytes, records, @records[target], locals, false, false)
+            place.record_loan = target < records.length && packed_record(@records[target]);
+            local_reference(records, index, true) && target < records.length && read_slots(bytes, records, @records[target], locals, place.record_loan, false)
         },
         sum_storage(@records[index]) -> {
             let row: |catalog|::StructuralRow = records[index];
@@ -2010,7 +2017,7 @@ public machine finish_reference(
             let home: Place = locals.slots[place - 1];
             transition {
                 home.referent == 0 || !home.live -> false,
-                returning && (home.projection.position != 0 || home.origin == 0 || home.origin > |sets|::CAPACITY) -> false,
+                returning && (home.record_loan || home.projection.position != 0 || home.origin == 0 || home.origin > |sets|::CAPACITY) -> false,
                 _ -> {
                     match returning {
                         true -> {
