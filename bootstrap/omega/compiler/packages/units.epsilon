@@ -5,6 +5,8 @@ data OmegaConstructionUnit {
     import_count: i32;
     machine_count: i32;
     state_count: i32;
+    state_base: i32;
+    state_len: i32;
     parameter_count: i32;
     root_parameters: i32;
     nested_parameters: i32;
@@ -56,6 +58,8 @@ data OmegaRetainedFile {
     case Vacant;
     case Indexed(syntax: OmegaParser);
     case Parsed(syntax: OmegaParser);
+    case Deferred(syntax: OmegaParser);
+    case DeferredParsed(syntax: OmegaParser);
 }
 
 // The source directory maps captured ordinals to this dense prefix of retained
@@ -77,6 +81,7 @@ data OmegaConstructionDirectory {
     // Root parameters have permanent argument homes across files. For larger
     // packages the remaining parameter slots describe only the loaded file.
     compact_parameters: i32;
+    deferred_count: i32;
     unit_root_parameters: i32;
     max_nested_parameters: i32;
     parameter_rows: [i32; 65536];
@@ -149,9 +154,10 @@ machine OmegaScalarCompiler::prepare_construction(@mutable self, source: @[u8], 
         transition true { true -> choose_mode(self.discover_product_demand(source)) }
     }
     machine choose_mode(preflight: OmegaUnitPreflight) {
-        // Size selects a probe only. Use the per-file result only when its
-        // measured row counts prove that a pooled syntax tree cannot fit.
-        transition (self.parser.sources.unit_count > 1) && (source.len >= 262144) {
+        // Multi-unit closures >= 32 KiB index per unit so dependency units
+        // defer uncalled free-machine bodies until demanded, avoiding both
+        // double-parsing and eager body parsing of unreached dependencies.
+        transition (self.parser.sources.unit_count > 1) && (source.len >= 32768) {
             true -> validate_probe(preflight)
             _ -> pooled(preflight)
         }
@@ -165,16 +171,22 @@ machine OmegaScalarCompiler::prepare_construction(@mutable self, source: @[u8], 
     machine probe(original: OmegaParser, selected: i32, preflight: OmegaUnitPreflight) {
         self.parser.streaming = 0;
         self.index_demanded_units(source, entry, preflight);
-        transition (self.construction.pooled_expressions > 16384) || (self.construction.pooled_members > 16384) {
-            true -> {}
-            _ -> restore(original, selected)
+        transition self.construction.active {
+            1 -> {}
+            _ -> probe_fallback(original, selected, preflight)
         }
     }
-    machine restore(original: OmegaParser, selected: i32) {
+    machine probe_fallback(original: OmegaParser, selected: i32, preflight: OmegaUnitPreflight) {
+        transition self.parser.status {
+            OmegaParserStatus::Incomplete -> restore(original, selected, preflight)
+            _ -> {}
+        }
+    }
+    machine restore(original: OmegaParser, selected: i32, preflight: OmegaUnitPreflight) {
         self.parser = original;
         self.selected_machine = selected;
         self.reset_construction_directory();
-        transition true { true -> pooled(OmegaUnitPreflight::Required) }
+        transition true { true -> pooled(preflight) }
     }
     machine pooled(preflight: OmegaUnitPreflight) {
         let parser: OmegaParser = self.parser;
@@ -206,6 +218,7 @@ machine OmegaScalarCompiler::reset_construction_directory(@mutable self) {
     self.construction.pooled_members = 0;
     self.construction.pooled_inline_count = 0;
     self.construction.active = 0;
+    self.construction.deferred_count = 0;
     self.construction.total.syntax_slot = -1;
     self.construction.total.import_count = 0;
     self.construction.bound_imports = 0;
@@ -264,6 +277,20 @@ machine OmegaScalarCompiler::index_demanded_units(@mutable self, source: @[u8], 
         }
     }
     machine declarations(unit: i32, eligible: i32) {
+        transition self.is_subject_unit(unit) {
+            0 -> parse_dep(unit, eligible)
+            _ -> parse_subject(unit, eligible)
+        }
+    }
+    machine parse_dep(unit: i32, eligible: i32) {
+        self.parse_construction_file_deferred(source, unit, preflight);
+        transition self.parser.status {
+            OmegaParserStatus::Complete -> index_unit(unit, eligible)
+            OmegaParserStatus::ResourceFailure -> stream_large_unit(unit)
+            _ -> {}
+        }
+    }
+    machine parse_subject(unit: i32, eligible: i32) {
         self.parse_construction_file(source, unit, preflight);
         transition self.parser.status {
             OmegaParserStatus::Complete -> index_unit(unit, eligible)
@@ -664,7 +691,23 @@ machine OmegaScalarCompiler::index_demanded_units(@mutable self, source: @[u8], 
     machine next(unit: i32) {
         let slot: i32 = self.construction.syntax.count;
         self.construction.units[unit].syntax_slot = slot;
+        self.construction.units[unit].state_base = self.construction.units[unit].state_count;
+        self.construction.units[unit].state_len = self.parser.machine_state_count;
+        transition self.is_subject_unit(unit) {
+            0 -> store_deferred(unit, slot)
+            _ -> store_indexed(unit, slot)
+        }
+    }
+    machine store_deferred(unit: i32, slot: i32) {
+        self.construction.syntax.entries[slot] = OmegaRetainedFile::Deferred(self.parser);
+        self.construction.deferred_count = self.construction.deferred_count + 1;
+        transition true { true -> advance_totals(unit, slot) }
+    }
+    machine store_indexed(unit: i32, slot: i32) {
         self.construction.syntax.entries[slot] = OmegaRetainedFile::Indexed(self.parser);
+        transition true { true -> advance_totals(unit, slot) }
+    }
+    machine advance_totals(unit: i32, slot: i32) {
         self.construction.syntax.count = slot + 1;
         self.construction.total.import_count = self.construction.total.import_count + self.parser.use_count;
         self.construction.total.machine_count = self.construction.total.machine_count + self.parser.machine_count;
@@ -717,7 +760,7 @@ machine OmegaScalarCompiler::index_demanded_units(@mutable self, source: @[u8], 
         // request for that file must go through the loader.
         self.parser.unit_index = -1;
         self.construction.active = 1;
-        self.construction.compact_parameters = self.construction.total.parameter_count > 16384;
+        self.construction.compact_parameters = (self.construction.total.parameter_count > 16384) || (self.construction.deferred_count > 0);
         self.parser.root_count = self.construction.total.machine_count + self.construction.total.data_count +
             self.construction.total.service_count + self.construction.total.const_count + self.construction.total.alias_count +
             self.construction.total.boundary_machine_count + self.construction.total.implementation_count;
@@ -751,7 +794,7 @@ machine OmegaScalarCompiler::index_demanded_units(@mutable self, source: @[u8], 
 // Machine/state/parameter ordinal ranges are disjoint across units. Checking
 // another file may use those rows' names, typed signatures or assigned labels.
 // All expression, type, statement and path rows belong to the current file.
-machine OmegaScalarCompiler::load_construction_unit(@mutable self, unit: i32) {
+machine OmegaScalarCompiler::load_construction_unit(@mutable self, source: @[u8], unit: i32, need_bodies: i32) {
     let slot: i32 = self.construction.units[unit].syntax_slot;
     transition (slot >= 0) && (slot < self.construction.syntax.count) {
         true -> file(slot)
@@ -759,13 +802,103 @@ machine OmegaScalarCompiler::load_construction_unit(@mutable self, unit: i32) {
     }
     machine file(slot: i32) {
         transition self.construction.syntax.entries[slot] {
-            OmegaRetainedFile::Indexed{syntax} -> link(syntax)
+            OmegaRetainedFile::Indexed{syntax} -> link(syntax, 0)
             OmegaRetainedFile::Parsed{syntax} -> restore(syntax)
+            OmegaRetainedFile::Deferred{syntax} -> deferred_file(syntax)
+            OmegaRetainedFile::DeferredParsed{syntax} -> deferred_parsed_file(syntax)
             OmegaRetainedFile::Vacant -> missing()
         }
     }
+    machine deferred_file(syntax: OmegaParser) {
+        transition need_bodies {
+            1 -> expand_deferred()
+            _ -> link(syntax, 1)
+        }
+    }
+    machine deferred_parsed_file(syntax: OmegaParser) {
+        transition need_bodies {
+            1 -> expand_deferred()
+            _ -> restore(syntax)
+        }
+    }
+    machine expand_deferred() {
+        let headers: OmegaParser = self.parser;
+        self.parser.reset_syntax();
+        self.parser.unit_index = unit;
+        self.parser.retain_unit_namespace(source, unit, self.parser.sources.units[unit].path);
+        transition self.parser.status {
+            OmegaParserStatus::Complete -> expand_parse(headers)
+            _ -> {}
+        }
+    }
+    machine expand_parse(headers: OmegaParser) {
+        self.parse_construction_file(source, unit, OmegaUnitPreflight::DemandedUnitsAccepted);
+        transition self.parser.status {
+            OmegaParserStatus::Complete -> expand_collect(headers)
+            _ -> {}
+        }
+    }
+    machine expand_collect(headers: OmegaParser) {
+        let first: OmegaConstructionUnit = self.construction.units[unit];
+        self.collect_inline_members(source, first.machine_count, first.implementation_count, 0, 0, 0);
+        let full_states: i32 = self.parser.machine_state_count;
+        transition full_states == first.state_len {
+            true -> expand_link(headers, self.parser)
+            _ -> expand_alloc_states(headers, full_states)
+        }
+    }
+    machine expand_alloc_states(headers: OmegaParser, full_states: i32) {
+        let new_base: i32 = self.construction.total.state_count;
+        transition new_base <= 32768 - full_states {
+            true -> expand_copy_states(headers, new_base, full_states, 0, 0)
+            _ -> missing()
+        }
+    }
+    machine expand_copy_states(headers: OmegaParser, new_base: i32, full_states: i32, row: i32, nested_params: i32) {
+        transition row < full_states {
+            true -> expand_copy_one(headers, new_base, full_states, row, nested_params, self.parser.machine_states[row])
+            _ -> expand_commit_states(headers, new_base, full_states, nested_params)
+        }
+    }
+    machine expand_copy_one(headers: OmegaParser, new_base: i32, full_states: i32, row: i32, nested_params: i32,
+        st: OmegaMachineStateSyntax) {
+        let g: i32 = new_base + row;
+        self.construction.states[g].first_parameter = st.first_parameter;
+        self.construction.states[g].syntax_parameter = st.first_parameter;
+        self.construction.states[g].parameter_count = st.parameter_count;
+        self.construction.states[g].block_bound = st.block_bound;
+        self.construction.states[g].may_diverge = st.may_diverge;
+        self.construction.states[g].name_start = st.name.start;
+        transition st.lexical_parent >= 0 {
+            true -> expand_copy_states(headers, new_base, full_states, row + 1, nested_params + st.parameter_count)
+            _ -> expand_copy_states(headers, new_base, full_states, row + 1, nested_params)
+        }
+    }
+    machine expand_commit_states(headers: OmegaParser, new_base: i32, full_states: i32, nested_params: i32) {
+        transition self.construction.total.root_parameters <= 65536 - nested_params {
+            true -> expand_apply_base(headers, new_base, full_states)
+            _ -> missing()
+        }
+    }
+    machine expand_apply_base(headers: OmegaParser, new_base: i32, full_states: i32) {
+        self.construction.total.state_count = new_base + full_states;
+        self.construction.units[unit].state_base = new_base;
+        self.construction.units[unit].state_len = full_states;
+        transition true { true -> expand_link(headers, self.parser) }
+    }
+    machine expand_link(headers: OmegaParser, full_syntax: OmegaParser) {
+        let first: OmegaConstructionUnit = self.construction.units[unit];
+        first.parameter_count = self.parameter_row_base(first.parameter_count);
+        self.parser = full_syntax;
+        self.parser.link_indexed_syntax(headers, full_syntax, first);
+        self.finish_construction_unit(unit);
+        transition self.parser.status {
+            OmegaParserStatus::Complete -> replace_indexed(0)
+            _ -> {}
+        }
+    }
     machine missing() { self.parser.status = OmegaParserStatus::InternalFailure; }
-    machine link(syntax: OmegaParser) {
+    machine link(syntax: OmegaParser, keep_deferred: i32) {
         let headers: OmegaParser = self.parser;
         let first: OmegaConstructionUnit = self.construction.units[unit];
         first.parameter_count = self.parameter_row_base(first.parameter_count);
@@ -773,11 +906,20 @@ machine OmegaScalarCompiler::load_construction_unit(@mutable self, unit: i32) {
         self.parser.link_indexed_syntax(headers, syntax, first);
         self.finish_construction_unit(unit);
         transition self.parser.status {
-            OmegaParserStatus::Complete -> replace_indexed()
+            OmegaParserStatus::Complete -> replace_indexed(keep_deferred)
             _ -> {}
         }
     }
-    machine replace_indexed() {
+    machine replace_indexed(keep_deferred: i32) {
+        transition keep_deferred {
+            1 -> store_deferred_parsed()
+            _ -> store_parsed()
+        }
+    }
+    machine store_deferred_parsed() {
+        self.construction.syntax.entries[self.construction.units[unit].syntax_slot] = OmegaRetainedFile::DeferredParsed(self.parser);
+    }
+    machine store_parsed() {
         self.construction.syntax.entries[self.construction.units[unit].syntax_slot] = OmegaRetainedFile::Parsed(self.parser);
     }
     machine restore(syntax: OmegaParser) {
@@ -788,7 +930,7 @@ machine OmegaScalarCompiler::load_construction_unit(@mutable self, unit: i32) {
         self.parser = active;
         self.construction.unit_first = self.construction.units[unit].machine_count;
         self.construction.unit_end = self.construction.units[unit + 1].machine_count;
-        self.construction.state_first = self.construction.units[unit].state_count;
+        self.construction.state_first = self.construction.units[unit].state_base;
         transition self.construction.compact_parameters {
             1 -> local_syntax(syntax)
             _ -> {}
@@ -798,7 +940,8 @@ machine OmegaScalarCompiler::load_construction_unit(@mutable self, unit: i32) {
     // permanent. Only nested slots can have changed owners between visits.
     machine local_syntax(syntax: OmegaParser) {
         self.parser.machine_parameters = syntax.machine_parameters;
-        transition self.construction.units[unit + 1].nested_parameters > self.construction.units[unit].nested_parameters {
+        transition (self.construction.units[unit + 1].nested_parameters > self.construction.units[unit].nested_parameters) ||
+            (self.construction.deferred_count > 0) {
             true -> state_row(0)
             _ -> {}
         }
@@ -838,9 +981,10 @@ machine OmegaScalarCompiler::finish_construction_unit(@mutable self, unit: i32) 
     let end: OmegaConstructionUnit = self.construction.units[unit + 1];
     self.construction.unit_first = first.machine_count;
     self.construction.unit_end = end.machine_count;
-    self.construction.state_first = first.state_count;
-    transition (self.parser.machine_count == end.machine_count) && (self.parser.machine_state_count == end.state_count - first.state_count) &&
-        (self.parser.machine_parameter_count == self.parameter_row_base(first.parameter_count) + end.parameter_count - first.parameter_count) && (self.parser.data_count == end.data_count) &&
+    self.construction.state_first = first.state_base;
+    transition (self.parser.machine_count == end.machine_count) && (self.parser.machine_state_count == first.state_len) &&
+        (((self.construction.compact_parameters == 1) && (self.parser.machine_parameter_count >= end.root_parameters - first.root_parameters)) ||
+         (self.parser.machine_parameter_count == self.parameter_row_base(first.parameter_count) + end.parameter_count - first.parameter_count)) && (self.parser.data_count == end.data_count) &&
         (self.parser.data_field_count == end.field_count) && (self.parser.data_case_count == end.case_count) &&
         (self.parser.data_payload_field_count == end.payload_count) &&
         (self.parser.boundary_trait_count == end.service_count) &&
@@ -1103,7 +1247,35 @@ machine OmegaScalarCompiler::select_construction_unit(@mutable self, source: @[u
         _ -> 1
     }
     machine load() {
-        self.load_construction_unit(unit);
+        self.load_construction_unit(source, unit, 0);
+        transition self.parser.status {
+            OmegaParserStatus::Complete -> 1
+            _ -> internal()
+        }
+    }
+    machine internal() { self.record_internal(); return 0; }
+}
+
+machine OmegaScalarCompiler::select_construction_unit_full(@mutable self, source: @[u8], unit: i32) -> i32 {
+    transition self.construction.active == 1 {
+        true -> check_loaded()
+        _ -> 1
+    }
+    machine check_loaded() {
+        let slot: i32 = self.construction.units[unit].syntax_slot;
+        transition (self.parser.unit_index == unit) && (slot >= 0) && (slot < self.construction.syntax.count) {
+            true -> check_entry(slot)
+            _ -> load()
+        }
+    }
+    machine check_entry(slot: i32) {
+        transition self.construction.syntax.entries[slot] {
+            OmegaRetainedFile::Parsed{syntax} -> 1
+            _ -> load()
+        }
+    }
+    machine load() {
+        self.load_construction_unit(source, unit, 1);
         transition self.parser.status {
             OmegaParserStatus::Complete -> 1
             _ -> internal()
@@ -1167,8 +1339,21 @@ machine OmegaScalarCompiler::state_name_start(@mutable self, index: i32) -> i32 
 machine OmegaScalarCompiler::parse_construction_file(@mutable self, source: @[u8], unit: i32,
     preflight: OmegaUnitPreflight) {
     let parser: OmegaParser = self.parser;
+    parser.defer_free_bodies = 0;
     parser.body_row_limit = 32768;
     parser.append_demanded_unit(source[0..parser.sources.units[unit].end], parser.sources.units[unit].start, preflight);
+    self.parser = parser;
+}
+
+// Index a dependency unit's top-level declarations and machine signatures while
+// skipping free-machine bodies until a machine in this unit is demanded.
+machine OmegaScalarCompiler::parse_construction_file_deferred(@mutable self, source: @[u8], unit: i32,
+    preflight: OmegaUnitPreflight) {
+    let parser: OmegaParser = self.parser;
+    parser.defer_free_bodies = 1;
+    parser.body_row_limit = 32768;
+    parser.append_demanded_unit(source[0..parser.sources.units[unit].end], parser.sources.units[unit].start, preflight);
+    parser.defer_free_bodies = 0;
     self.parser = parser;
 }
 
