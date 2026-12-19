@@ -2474,8 +2474,9 @@ public machine field_position(
                 !home.live || home.first >= locals.first_member.length || home.count == 0 -> locals.scalars.length,
                 home.case_count != 0 -> {
                     transition {
-                        identity != path.identities || path.len == 0 || path.segments[0].tag != |paths|::SEG_CASE || !live_sum(locals, place) ->
-                            locals.scalars.length,
+                        // A scalar store names fields in its path by identity and
+                        // the final field by ID. Resolve each with its own encoding.
+                        path.len == 0 || path.segments[0].tag != |paths|::SEG_CASE || !live_sum(locals, place) -> locals.scalars.length,
                         _ -> {
                             let payload: CaseFields = case_fields(locals, home, path.segments[0].value, home.case_count);
                             let possible: u64 = case_mask(home) ^ (case_mask(home) & locals.excluded);
