@@ -285,6 +285,13 @@ public machine machine_name(
     }
 }
 
+public machine symbol_name(
+    workspace: @|frontend|::Stage06Workspace,
+    symbol: u32
+) -> @[u8] {
+    symbol_text(@workspace.resolved, symbol)
+}
+
 machine carrier(
     ty: u32
 ) -> @[u8] {

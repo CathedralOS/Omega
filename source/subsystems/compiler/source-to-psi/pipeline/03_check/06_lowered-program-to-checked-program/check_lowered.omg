@@ -9232,7 +9232,7 @@ machine check_instruction(
                                                 inst_id,
                                                 |lpir|::CRASH_ABORT
                                             ),
-                                        called.guaranteed || program.impossible_return[callee_slot] || is_empty_record_type(program, typed, inst.type_id) -> {
+                                        called.guaranteed || program.impossible_return[callee_slot] || inst.type_id == |tside|::TYPE_NEVER || is_empty_record_type(program, typed, inst.type_id) -> {
                                             workspace.normal_path = false;
                                         },
                                         _ -> {}
@@ -9352,7 +9352,7 @@ machine check_boundary_crash(
                                                 inst_id,
                                                 |lpir|::CRASH_ABORT
                                             ),
-                                        (crash_bits & |tside|::BOUNDARY_CRASH_GUARANTEED) != 0u8 || is_empty_record_type(program, typed, call.type_id) -> {
+                                        (crash_bits & |tside|::BOUNDARY_CRASH_GUARANTEED) != 0u8 || call.type_id == |tside|::TYPE_NEVER || is_empty_record_type(program, typed, call.type_id) -> {
                                             workspace.normal_path = false;
                                         },
                                         _ -> {}
@@ -10143,7 +10143,7 @@ machine check_block(
                         true -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_NORMAL_RETURN, machine_idx, block_id, 0, 0),
                         false -> {}
                     };
-                    match return_type != |tside|::TYPE_NONE && return_type != |tside|::TYPE_UNIT {
+                    match workspace.normal_path && return_type != |tside|::TYPE_NONE && return_type != |tside|::TYPE_UNIT {
                         true -> {
                             check_ssa_use_at_terminator(blk.term_val_a, block_local_slot, machine_idx, block_id, workspace, verdict);
                             match |cverdict|::is_ok(verdict) && blk.term_val_a > 0u32 && ((blk.term_val_a - 1u32) as u64) < |lpir|::MAX_LOWERED_INSTS {

@@ -945,6 +945,30 @@ machine report_check_failure(
                             }
                         }
                     },
+                |frontend|::ParseThroughCheckResult::PrepareRefused { refusal } -> {
+                    let name: @[u8] = |diagnostics|::symbol_name(workspace, refusal.related_symbol);
+                    match name.length > 0 {
+                        true -> {
+                            |err|::ErrorConsole::write(fallback);
+                            |err|::ErrorConsole::write(" (symbol `");
+                            |err|::ErrorConsole::write(name);
+                            failure("`)")
+                        },
+                        false -> failure(fallback)
+                    }
+                },
+                |frontend|::ParseThroughCheckResult::LowerRefused { refusal } -> {
+                    let name: @[u8] = |diagnostics|::symbol_name(workspace, refusal.related_symbol);
+                    match name.length > 0 {
+                        true -> {
+                            |err|::ErrorConsole::write(fallback);
+                            |err|::ErrorConsole::write(" (symbol `");
+                            |err|::ErrorConsole::write(name);
+                            failure("`)")
+                        },
+                        false -> failure(fallback)
+                    }
+                },
                 _ -> failure(fallback)
             },
         _ -> failure(fallback)
