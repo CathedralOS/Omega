@@ -1175,6 +1175,22 @@ machine OmegaScalarCompiler::prove_signed_range(
         transition (root >= 65536) && (root < 81920) && (self.place_fields[expression] < 0) &&
             (self.place_offsets[expression] == 0) {
             true -> initializer(root - 65536, self.parser.local_data_statements[root - 65536])
+            _ -> local_record_field(root)
+        }
+    }
+    machine local_record_field(root: i32) {
+        transition (root >= 65536) && (root < 81920) && (self.place_fields[expression] >= 0) &&
+            (self.place_indirect[expression] == 0) {
+            true -> local_record_field_init(root - 65536, self.parser.local_data_statements[root - 65536])
+            _ -> 0
+        }
+    }
+    machine local_record_field_init(index: i32, row: OmegaLocalDataStatementSyntax) {
+        transition (row.is_mutable == 0) && (row.has_initial_value == 1) &&
+            (self.cell_types[65536 + index] >= 100000) && (self.cell_types[65536 + index] < 104096) {
+            true -> self.prove_result_field_signed_range(source, state_index, self.local_befores[index],
+                row.initial_value, self.place_fields[expression], has_min, minimum, has_max, maximum,
+                self.local_guard_conditions[index] - 1, self.local_guard_truths[index], 12)
             _ -> 0
         }
     }

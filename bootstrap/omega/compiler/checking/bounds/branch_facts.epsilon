@@ -827,7 +827,7 @@ machine OmegaScalarCompiler::check_match_value(
         return checked;
     }
     machine plain_arm(outer: OmegaBranchFact, first: i32, count: i32) {
-        let checked: i32 = self.check_value(source, owner, state_index, before, value, expected);
+        let checked: i32 = self.check_owned_value(source, owner, state_index, before, value, expected, 0);
         self.restore_branch_scope(outer, first, count);
         return checked;
     }

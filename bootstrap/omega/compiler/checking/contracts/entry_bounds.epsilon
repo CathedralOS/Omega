@@ -820,6 +820,13 @@ machine OmegaScalarCompiler::decode_entry_predicate(
         }
     }
     machine path_bound(row: OmegaBinaryExpressionSyntax, kind: i32, right: OmegaExpressionSyntax) {
+        let arr_len: i32 = self.resolve_path_fixed_array_length(source, state_index, 0, row.right, 0);
+        transition (kind == 64) && (arr_len >= 0) && (self.bound_total < 16384) {
+            true -> endpoint(row, kind, arr_len, 0)
+            _ -> path_bound_kind(row, kind, right)
+        }
+    }
+    machine path_bound_kind(row: OmegaBinaryExpressionSyntax, kind: i32, right: OmegaExpressionSyntax) {
         transition right.path_kind {
             OmegaPathExpressionKind::Name -> path_bound_name(row, kind, right)
             OmegaPathExpressionKind::Member -> path_bound_member(row, kind)
