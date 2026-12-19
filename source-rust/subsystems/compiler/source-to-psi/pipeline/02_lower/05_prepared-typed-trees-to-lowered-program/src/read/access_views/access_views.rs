@@ -150,6 +150,7 @@ pub(crate) fn register_accessor_boundary(
         },
         completion: BoundaryCompletion::NormalReturn,
         owning_service: None,
+        service_reach_is_installation_bound: false,
         declaration: crate::declare::BoundaryDeclarationSource::empty(),
         accessor: Some(GeneratedAccessorBoundary {
             identity,

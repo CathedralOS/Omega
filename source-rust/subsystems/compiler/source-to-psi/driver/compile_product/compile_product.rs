@@ -339,7 +339,8 @@ impl SideTableCompiledProduct {
         source: &crate::StageSource<'_>,
         targets: &[&str],
     ) -> Result<(), Vec<Diagnostic>> {
-        if self.reach_policy.edges.is_empty() {
+        let has_unsafe_services = self.unsafe_services.iter().any(|(_, atom)| atom.is_some());
+        if self.reach_policy.edges.is_empty() && !has_unsafe_services {
             return Ok(());
         }
         let module = self.summary.module();
@@ -2547,7 +2548,7 @@ fn compile_product_for_extent_target(
         source.product.native_bindings.formations,
     )?;
 
-    let unsafe_services = admit_side_table_services(&summary, &source.product)?;
+    let unsafe_services = summary.unsafe_services()?;
     stats.record_baseline(started.elapsed());
     let publication =
         judge_lowered_source::SourcePublication::from_side_table(accepted_advisories, stats);
@@ -3338,7 +3339,11 @@ impl CompletedProductSource {
                 .iter()
                 .map(|target| target.numeric_support.clone())
                 .collect();
-        let requires_dependency_check = !inputs.reach_policy.edges.is_empty();
+        let requires_dependency_check = !inputs.reach_policy.edges.is_empty()
+            || compiled
+                .unsafe_services
+                .iter()
+                .any(|(_, atom)| atom.is_some());
         Ok(Self {
             grants,
             declarations,

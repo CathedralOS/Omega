@@ -171,9 +171,12 @@ impl PlanningSource {
 }
 
 fn resolve_target_source(
+    files: &SourceMap,
     bindings: &[SourceScopedTopLevelBinding],
     occurrence: SourceSpan,
     qualifier: Option<&str>,
+    operation: TerminalBuildQueryOperation,
+    path_str: &str,
 ) -> Result<Option<SourceId>, String> {
     let Some(alias) = qualifier else {
         return Ok(None);
@@ -183,13 +186,31 @@ fn resolve_target_source(
             return None;
         }
         let (bound_alias, target_source) = binding.file_alias_target()?;
-        (bound_alias == alias).then_some(target_source)
+        if bound_alias != alias {
+            return None;
+        }
+        let target_file = files.get(target_source)?;
+        (files.source_is_selected(target_source)
+            && target_file.dependency_scope == source_provenance::DependencyScope::Product)
+            .then_some(target_source)
     });
     match (matched.next(), matched.next()) {
         (Some(target), None) => Ok(Some(target)),
-        (None, _) => Err(format!(
-            "Product query file qualifier `|{alias}|` is not bound in scope"
-        )),
+        (None, _) => {
+            let kind = match operation {
+                TerminalBuildQueryOperation::Entry => "entry",
+                TerminalBuildQueryOperation::Schema => "schema",
+                TerminalBuildQueryOperation::Provider => "provider",
+                TerminalBuildQueryOperation::Parameter => "parameter",
+                TerminalBuildQueryOperation::Field => "field",
+                TerminalBuildQueryOperation::Case => "case",
+                TerminalBuildQueryOperation::SchemaPath => "schema path",
+                TerminalBuildQueryOperation::ProviderPath => "provider path",
+            };
+            Err(format!(
+                "product {kind} `{path_str}` is not a product declaration visible from this build occurrence's package"
+            ))
+        }
         _ => Err(format!(
             "Product query file qualifier `|{alias}|` is ambiguous"
         )),
@@ -285,7 +306,14 @@ fn describe_from_syntax(
         .rejoined_source_id(author)
         .ok_or("Product query lost its importing file")?;
     let occurrence = SourceSpan::new(selected, occurrence.span);
-    let target_source = resolve_target_source(bindings, occurrence, path.alias)?;
+    let target_source = resolve_target_source(
+        files,
+        bindings,
+        occurrence,
+        path.alias,
+        query.operation,
+        path_str,
+    )?;
     let supplier = files.product_owner_at(occurrence);
     use TerminalBuildQueryOperation::{Entry, Provider, Schema};
     let mut matches = syntax.root_item_handles().iter().filter_map(|&handle| {
@@ -314,7 +342,7 @@ fn describe_from_syntax(
             None => {
                 files.source_is_selected(span.source_id)
                     && file.dependency_scope == source_provenance::DependencyScope::Product
-                    && files.same_package(occurrence, span)
+                    && (files.same_package(occurrence, span) || (public && target_source.is_some()))
             }
         };
         (visible && files.reference_can_see_stratum(occurrence, span)).then_some((file, span, kind))
@@ -322,9 +350,18 @@ fn describe_from_syntax(
     match query.operation {
         Entry | Schema | Provider => {
             let (file, span, kind) = matches.next().ok_or_else(|| {
+                let kind = match query.operation {
+                    TerminalBuildQueryOperation::Entry => "entry",
+                    TerminalBuildQueryOperation::Schema => "schema",
+                    TerminalBuildQueryOperation::Provider => "provider",
+                    TerminalBuildQueryOperation::Parameter => "parameter",
+                    TerminalBuildQueryOperation::Field => "field",
+                    TerminalBuildQueryOperation::Case => "case",
+                    TerminalBuildQueryOperation::SchemaPath => "schema path",
+                    TerminalBuildQueryOperation::ProviderPath => "provider path",
+                };
                 format!(
-                    "Product {:?} query `{path_str}` did not match a visible declaration",
-                    query.operation
+                    "product {kind} `{path_str}` is not a product declaration visible from this build occurrence's package"
                 )
             })?;
             if matches.next().is_some() {

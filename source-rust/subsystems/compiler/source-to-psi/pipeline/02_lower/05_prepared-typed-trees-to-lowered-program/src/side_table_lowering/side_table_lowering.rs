@@ -4016,7 +4016,9 @@ fn lower_from_side_tables_internal(
                 .find(|entry| entry.id == boundary_id)
         {
             for &service_id in reaches {
-                if !published.fixed_service_reach.contains(&service_id) {
+                if !published.service_reach_is_installation_bound
+                    && !published.fixed_service_reach.contains(&service_id)
+                {
                     published.fixed_service_reach.push(service_id);
                     updated_boundary_reach = true;
                 }
