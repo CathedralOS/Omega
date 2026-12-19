@@ -8,9 +8,9 @@ use {psi_artifact_wire}/codecs/sections/calling/callable_and_contract_catalog.om
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use {psi_artifact_wire}/codecs/scalars/scalar_module_declarations.omg as scope;
 use {psi_wire_service_schema_wire}/service_schema_wire.omg as wire;
-use {psi_wire_service_schema_wire}/schema.omg;
-use {psi_wire_service_schema_wire}/receiver.omg;
-use {psi_wire_service_schema_wire}/method_body.omg as method;
+use {psi_wire_service_schema_wire}/schema/schema.omg;
+use {psi_wire_service_schema_wire}/methods/receiver.omg;
+use {psi_wire_service_schema_wire}/methods/method_body.omg as method;
 use {psi_semantics_logical_providers}/logical_providers.omg as logical;
 use {wire}/record_views.omg as views;
 use {psi_declaration_encoding}/wire.omg as encoding;

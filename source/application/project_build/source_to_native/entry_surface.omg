@@ -7,10 +7,10 @@ use entry_policy.omg as text;
 use {psi_service_surface}/identities.omg as ids;
 use {psi_service_surface}/service_surface.omg as service;
 use {psi_wire_service_schema_wire}/service_schema_wire.omg as wire;
-use {psi_wire_service_schema_wire}/schema_header.omg as schema;
-use {psi_wire_service_schema_wire}/receiver.omg;
-use {psi_wire_service_schema_wire}/service_method.omg as method;
-use {psi_wire_service_schema_wire}/method_body.omg as body;
+use {psi_wire_service_schema_wire}/schema/schema_header.omg as schema;
+use {psi_wire_service_schema_wire}/methods/receiver.omg;
+use {psi_wire_service_schema_wire}/methods/service_method.omg as method;
+use {psi_wire_service_schema_wire}/methods/method_body.omg as body;
 use {backend_target}/target_profile.omg as targets;
 
 public data Surface {

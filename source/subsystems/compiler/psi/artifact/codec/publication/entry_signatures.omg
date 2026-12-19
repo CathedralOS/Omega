@@ -3,10 +3,10 @@
 // its requirement. Keep spans in the existing surface bytes in the name pool.
 use {compiler_foundation}/semantic-records/source/identity.omg;
 use {psi_wire_service_schema_wire}/service_schema_wire.omg as wire;
-use {psi_wire_service_schema_wire}/schema_header.omg as header;
-use {psi_wire_service_schema_wire}/receiver.omg;
+use {psi_wire_service_schema_wire}/schema/schema_header.omg as header;
+use {psi_wire_service_schema_wire}/methods/receiver.omg;
 
-use {psi_wire_service_schema_wire}/method_body.omg;
+use {psi_wire_service_schema_wire}/methods/method_body.omg;
 use {psi_declaration_encoding}/error.omg as codec;
 use publication/closed_module.omg as closed;
 

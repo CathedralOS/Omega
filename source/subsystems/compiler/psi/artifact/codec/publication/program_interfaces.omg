@@ -2,9 +2,9 @@
 // strings all refer to the publisher's live byte pool. Only the surface owns
 // local identities. Terminal references are assigned by the module interner.
 use {psi_wire_service_schema_wire}/service_schema_wire.omg as wire;
-use {psi_wire_service_schema_wire}/entry_contract.omg as contract;
-use {psi_wire_service_schema_wire}/schema.omg;
-use {psi_wire_service_schema_wire}/method_body.omg as method;
+use {psi_wire_service_schema_wire}/schema/entry_contract.omg as contract;
+use {psi_wire_service_schema_wire}/schema/schema.omg;
+use {psi_wire_service_schema_wire}/methods/method_body.omg as method;
 use {psi_declaration_encoding}/error.omg as codec;
 use {psi_publication_records}/published_entry.omg as publication;
 use {wire}/codec_bytes.omg as bytes;

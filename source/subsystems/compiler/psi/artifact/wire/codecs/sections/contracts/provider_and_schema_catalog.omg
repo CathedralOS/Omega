@@ -21,7 +21,7 @@ use {psi_declaration_encoding}/tags.omg;
 use {psi_declaration_encoding}/declarations/places.omg;
 use {psi_declaration_encoding}/declarations/invocations.omg;
 use {psi_wire_service_schema_wire}/service_schema_wire.omg as schema_wire;
-use {psi_wire_service_schema_wire}/schema.omg as service_schema;
+use {psi_wire_service_schema_wire}/schema/schema.omg as service_schema;
 use {psi_wire_external_provider_wire}/external_provider_wire.omg as external_wire;
 
 const ORDER_LESS: u8 = 0u8;

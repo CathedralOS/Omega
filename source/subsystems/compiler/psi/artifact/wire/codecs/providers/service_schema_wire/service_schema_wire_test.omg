@@ -1,12 +1,11 @@
-use entry_contract.omg as contract;
-use receiver.omg;
-use service_method.omg as method;
-use method_body.omg as body;
+use schema/entry_contract.omg as contract;
+use methods/receiver.omg;
+use methods/service_method.omg as method;
+use methods/method_body.omg as body;
 use {psi_declaration_encoding}/error.omg as codec;
-use schema_header.omg as schema;
-use schema.omg as service;
+use schema/schema_header.omg as schema;
+use schema/schema.omg as service;
 use service_schema_wire.omg as ssw;
-use service_schema_wire_entrypoints.omg as ep;
 
 public trait ServiceSchemaWireTests {
     machine run()
@@ -425,21 +424,21 @@ public machine test_wired_all_service_schema_wire_entrypoints()
     crashes? Trap
 {
     // service_schema_wire.omg through facade
-    let strict: |ssw|::CarryPolicy = |ep|::strict_carry_policy();
-    assert_true(|ep|::carry_policy_tags_valid(strict));
+    let strict: |ssw|::CarryPolicy = |ssw|::strict_carry_policy();
+    assert_true(|ssw|::carry_policy_tags_valid(strict));
     mutable buf: [u8; 32];
-    let enc: |ssw|::WireCursor = |ep|::encode_carry_policy(@mutable buf[..], 0u64, strict);
+    let enc: |ssw|::WireCursor = |ssw|::encode_carry_policy(@mutable buf[..], 0u64, strict);
     assert_true(enc.code == |ssw|::OK);
-    let dec: |ssw|::DecodeCarryPolicy = |ep|::decode_carry_policy(@buf[..], 0u64);
+    let dec: |ssw|::DecodeCarryPolicy = |ssw|::decode_carry_policy(@buf[..], 0u64);
     assert_true(dec.code == |ssw|::OK && dec.offset == enc.offset);
 
     // entry_contract.omg, receiver.omg, schema_header.omg, service_method.omg, method_body.omg, schema.omg fail-closed through facade
     let empty_bytes: [u8; 0] = [];
-    assert_true(|ep|::decode_entry_contract(@empty_bytes[..], 0u64).code != |ssw|::OK);
-    assert_true(|ep|::decode_receiver(@empty_bytes[..], 0u64).code != |ssw|::OK);
+    assert_true(|contract|::decode(@empty_bytes[..], 0u64).code != |ssw|::OK);
+    assert_true(|receiver|::decode(@empty_bytes[..], 0u64).code != |ssw|::OK);
     mutable names: [|ssw|::ByteSpan; 2];
-    assert_true(|ep|::decode_schema_header(@empty_bytes[..], 0u64, @mutable names[..]).code != |ssw|::OK);
-    assert_true(|ep|::decode_service_method_header(@empty_bytes[..], 0u64).code != |ssw|::OK);
-    assert_true(|ep|::decode_method_body(@empty_bytes[..], 0u64).status != |codec|::CODEC_OK);
-    assert_true(|ep|::decode_service_schema(@empty_bytes[..], 0u64, @mutable names[..]).status != |codec|::CODEC_OK);
+    assert_true(|schema|::decode(@empty_bytes[..], 0u64, @mutable names[..]).code != |ssw|::OK);
+    assert_true(|method|::decode_header(@empty_bytes[..], 0u64).code != |ssw|::OK);
+    assert_true(|body|::decode(@empty_bytes[..], 0u64).status != |codec|::CODEC_OK);
+    assert_true(|service|::decode(@empty_bytes[..], 0u64, @mutable names[..]).status != |codec|::CODEC_OK);
 }
