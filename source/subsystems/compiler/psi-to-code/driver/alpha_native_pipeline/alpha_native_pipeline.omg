@@ -42,8 +42,8 @@ public const EMIT_REFUSAL_BUFFER_TOO_SMALL: u32 = 409u32;
 const EMIT_BATCH_PENDING: u32 = 410u32;
 
 const OP_CAPACITY: u64 = |abstract_ir|::MAX_ABSTRACT_OPERATIONS;
-const ALPHA_FUNCTION_TABLE_CAPACITY: u64 = 256u64;
-const ALPHA_CALL_PATCH_CAPACITY: u64 = 1024u64;
+const ALPHA_FUNCTION_TABLE_CAPACITY: u64 = 512u64;
+const ALPHA_CALL_PATCH_CAPACITY: u64 = 4096u64;
 
 public data AlphaNativeWorkspace {
     parameters: [|scalar_body|::ScalarValue; |canonical_publish|::CANONICAL_MAX_PARAMS];

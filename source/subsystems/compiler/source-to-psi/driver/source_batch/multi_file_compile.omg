@@ -32,6 +32,9 @@ public const MULTI_FILE_ERR_PUBLISH: u8 = 5u8;
 public const MAX_MULTI_FILE_ADDITIONAL: u64 = 2u64;
 public const MAX_MULTI_FILE_PAGES: u64 = 3u64;
 public const MAX_MULTI_FILE_IMPORTS: u64 = 16u64;
+public const MAX_SCALED_MULTI_FILE_ADDITIONAL: u64 = 15u64;
+public const MAX_SCALED_MULTI_FILE_PAGES: u64 = 16u64;
+public const MAX_SCALED_MULTI_FILE_IMPORTS: u64 = 64u64;
 
 public data MultiFileEntry [copy] {
     package_index: u32;
@@ -65,6 +68,23 @@ public data MultiFileCompileWorkspace {
     bindings: [|resolve_batch|::ResolvedPage; MAX_MULTI_FILE_ADDITIONAL];
     typed_pages: [|type_batch|::TypedPage; MAX_MULTI_FILE_PAGES];
     prepared_pages: [|prepare|::PreparedPage; MAX_MULTI_FILE_PAGES];
+    resolved: |rside|::ResolvedSyntaxSideTable;
+    typed: |tside|::TypedSyntaxSideTable;
+    prepared: |prep|::PreparedSyntaxSideTable;
+    lowered: |ir|::LoweredProgram;
+    verdict: |verdict|::CheckedProgramVerdict;
+    publication: |stage07|::CanonicalPsiPublishWorkspace;
+}
+
+public data ScaledMultiFileCompileWorkspace {
+    entry_parsed: |syntax|::ParsedText;
+    additional: [|batch|::ParsedSource; MAX_SCALED_MULTI_FILE_ADDITIONAL];
+    imports: [|sources|::SourceImportBinding; MAX_SCALED_MULTI_FILE_IMPORTS];
+    loaded_catalog_indices: [u64; MAX_SCALED_MULTI_FILE_PAGES];
+    entry_binding: |resolve_batch|::ResolvedPage;
+    bindings: [|resolve_batch|::ResolvedPage; MAX_SCALED_MULTI_FILE_ADDITIONAL];
+    typed_pages: [|type_batch|::TypedPage; MAX_SCALED_MULTI_FILE_PAGES];
+    prepared_pages: [|prepare|::PreparedPage; MAX_SCALED_MULTI_FILE_PAGES];
     resolved: |rside|::ResolvedSyntaxSideTable;
     typed: |tside|::TypedSyntaxSideTable;
     prepared: |prep|::PreparedSyntaxSideTable;
@@ -1268,6 +1288,41 @@ public machine compile_multi_file_to_canonical_psiart_v4(
     entry_file_index: u64,
     entry_name: @[u8],
     workspace: @mutable MultiFileCompileWorkspace,
+    output: @mutable [u8]
+) -> MultiFileCompileResult
+    crashes? Trap
+{
+    compile_multi_file_with_slices(
+        source_arena,
+        files,
+        product_edges,
+        entry_file_index,
+        entry_name,
+        @mutable workspace.entry_parsed,
+        @mutable workspace.additional[..],
+        @mutable workspace.imports[..],
+        @mutable workspace.loaded_catalog_indices[..],
+        @mutable workspace.entry_binding,
+        @mutable workspace.bindings[..],
+        @mutable workspace.typed_pages[..],
+        @mutable workspace.prepared_pages[..],
+        @mutable workspace.resolved,
+        @mutable workspace.typed,
+        @mutable workspace.prepared,
+        @mutable workspace.lowered,
+        @mutable workspace.verdict,
+        @mutable workspace.publication,
+        output
+    )
+}
+
+public machine compile_multi_file_scaled_to_canonical_psiart_v4(
+    source_arena: @[u8],
+    files: @[MultiFileEntry],
+    product_edges: @[MultiFileProductEdge],
+    entry_file_index: u64,
+    entry_name: @[u8],
+    workspace: @mutable ScaledMultiFileCompileWorkspace,
     output: @mutable [u8]
 ) -> MultiFileCompileResult
     crashes? Trap

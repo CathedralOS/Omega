@@ -16,8 +16,8 @@ use {system}/console.omg;
 use {system}/filesystem.omg as fs;
 
 public const ALPHA_REQUEST_STAGING_CAPACITY: u64 = |standalone|::OCREQ_STAGING_LIMIT_BYTES + 1u64;
-public const ALPHA_PSIART_CAPACITY: u64 = 65536u64;
-public const ALPHA_RESPONSE_CAPACITY: u64 = 65536u64;
+public const ALPHA_PSIART_CAPACITY: u64 = 524288u64;
+public const ALPHA_RESPONSE_CAPACITY: u64 = 524288u64;
 public const ALPHA_MAX_CATALOG_FILES: u64 = 64u64;
 public const ALPHA_MAX_PRODUCT_EDGES: u64 = 64u64;
 
@@ -43,7 +43,7 @@ const EXTRACT_REJECT_SUBJECT: u8 = 4u8;
 public data AlphaCompileWorkspace {
     catalog_files: [|multi_file|::MultiFileEntry; ALPHA_MAX_CATALOG_FILES];
     product_edges: [|multi_file|::MultiFileProductEdge; ALPHA_MAX_PRODUCT_EDGES];
-    frontend: |multi_file|::MultiFileCompileWorkspace;
+    frontend: |multi_file|::ScaledMultiFileCompileWorkspace;
     psiart_bytes: [u8; ALPHA_PSIART_CAPACITY];
     backend_workspace: |native_driver|::AlphaNativeWorkspace;
 }
@@ -945,7 +945,7 @@ machine compile_extracted_subject_to_alpha(
     reaches none
     crashes? Trap
 {
-    let psiart_result: |multi_file|::MultiFileCompileResult = |multi_file|::compile_multi_file_to_canonical_psiart_v4(
+    let psiart_result: |multi_file|::MultiFileCompileResult = |multi_file|::compile_multi_file_scaled_to_canonical_psiart_v4(
         request_bytes,
         @workspace.catalog_files[..file_count],
         @workspace.product_edges[..edge_count],
