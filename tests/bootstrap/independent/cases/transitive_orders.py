@@ -33042,6 +33042,315 @@ public machine main() -> u8 {
         ],
     )
 
+
+
+def fail1_slice_metadata_two_phase_wide_ranks_and_field_order_cases():
+    """PR #161: slice .length metadata under @mutable loan, two-phase Copy
+    slice element reads in call arguments, wide u64 OmegaWordUpper fallback
+    for weighted pair/triple ranks (with u32 width preservation), and
+    record-field-preserving transitive BFS in entry_order_path."""
+
+    pos_slice_len = b"""machine fill_slots(
+    slots: @mutable [u64],
+    count: u64
+)
+    requires count <= slots.length
+    terminates by count
+{
+    transition count == 0u64 {
+        true -> {},
+        false -> {
+            let idx: u64 = count - 1u64;
+            slots[idx] = 21u64;
+            fill_slots(slots, idx)
+        }
+    }
+}
+
+machine run_fill(slots: @mutable [u64]) -> bool
+    requires slots.length >= 2u64
+{
+    fill_slots(slots, slots.length);
+    slots[0u64] == 21u64 && slots[1u64] == 21u64
+}
+
+public machine main() -> u8 {
+    mutable buf: [u64; 2] = [0u64, 0u64];
+    match run_fill(@mutable buf[0..2]) { true -> 42u8, _ -> 1u8 }
+}
+"""
+
+    neg_mut_double = b"""machine touch_two(a: @mutable [u64], b: @mutable [u64]) -> u64 {
+    0u64
+}
+
+machine bad_double(slots: @mutable [u64]) -> u64 {
+    touch_two(slots, slots)
+}
+
+public machine main() -> u8 {
+    mutable buf: [u64; 2] = [0u64, 0u64];
+    match bad_double(@mutable buf[0..2]) == 0u64 { true -> 42u8, _ -> 1u8 }
+}
+"""
+
+    neg_mut_shared = b"""machine touch_rw(a: @mutable [u64], b: @[u64]) -> u64 {
+    0u64
+}
+
+machine bad_rw(slots: @mutable [u64]) -> u64 {
+    touch_rw(slots, slots)
+}
+
+public machine main() -> u8 {
+    mutable buf: [u64; 2] = [0u64, 0u64];
+    match bad_rw(@mutable buf[0..2]) == 0u64 { true -> 42u8, _ -> 1u8 }
+}
+"""
+
+    pos_two_phase_read = b"""machine walk_heads(
+    heads: @mutable [u32],
+    idx: u64,
+    cur: u32,
+    steps: u64
+) -> u32
+    requires idx < heads.length
+    terminates by steps
+{
+    transition steps == 0u64 || cur >= 100u32 {
+        true -> cur,
+        false -> {
+            heads[idx] = cur + 1u32;
+            walk_heads(heads, idx, heads[idx], steps - 1u64)
+        }
+    }
+}
+
+machine start_walk(heads: @mutable [u32]) -> u32
+    requires heads.length >= 1u64
+{
+    walk_heads(heads, 0u64, heads[0u64], 2u64)
+}
+
+public machine main() -> u8 {
+    mutable heads: [u32; 2] = [40u32, 0u32];
+    match start_walk(@mutable heads[0..2]) == 42u32 { true -> 42u8, _ -> 1u8 }
+}
+"""
+
+    neg_nested_mut_arg = b"""machine bump(heads: @mutable [u32]) -> u32
+    requires heads.length >= 1u64
+{
+    heads[0u64] = 1u32;
+    1u32
+}
+
+machine take_mut_and_val(heads: @mutable [u32], val: u32) -> u32
+    requires heads.length >= 1u64
+{
+    val
+}
+
+machine bad_nested_mut(heads: @mutable [u32]) -> u32
+    requires heads.length >= 1u64
+{
+    take_mut_and_val(heads, bump(heads))
+}
+
+public machine main() -> u8 {
+    mutable heads: [u32; 2] = [0u32, 0u32];
+    match bad_nested_mut(@mutable heads[0..2]) == 1u32 { true -> 42u8, _ -> 1u8 }
+}
+"""
+
+    pos_wide_triple = b"""machine dfs_wide(
+    rem_a: u64,
+    rem_b: u64,
+    sp: u64,
+    acc: u64
+) -> u64
+    requires rem_a <= 1000000u64
+    requires rem_b <= 1000000000000u64
+    requires sp <= 1000000u64
+    requires acc <= 1000u64
+    terminates by 2u64 * rem_a + rem_b + sp
+{
+    transition sp == 0u64 {
+        true -> acc,
+        false -> {
+            let next_acc: u64 = match acc < 1000u64 { true -> acc + 1u64, false -> acc };
+            transition rem_b > 0u64 {
+                true -> dfs_wide(rem_a, rem_b - 1u64, sp, next_acc),
+                false -> dfs_wide(rem_a, rem_b, sp - 1u64, next_acc)
+            }
+        }
+    }
+}
+
+public machine main() -> u8 {
+    match dfs_wide(0u64, 40u64, 2u64, 0u64) == 42u64 { true -> 42u8, _ -> 1u8 }
+}
+"""
+
+    neg_wide_triple_overflow = b"""machine bad_wide_triple(
+    rem_a: u64,
+    rem_b: u64,
+    sp: u64
+) -> u64
+    requires rem_b <= 1000000000000u64
+    requires sp <= 1000000u64
+    terminates by 2u64 * rem_a + rem_b + sp
+{
+    transition sp == 0u64 {
+        true -> 0u64,
+        false -> bad_wide_triple(rem_a, rem_b, sp - 1u64)
+    }
+}
+
+public machine main() -> u8 {
+    match bad_wide_triple(0u64, 1u64, 1u64) == 0u64 { true -> 42u8, _ -> 1u8 }
+}
+"""
+
+    pos_wide_pair_and_cast = b"""machine scan_wide_u64(
+    rem_u: u64,
+    sp: u64,
+    acc: u64
+) -> u64
+    requires rem_u <= 4611686018427387900u64 && sp <= 4611686018427387900u64 && acc <= 100u64
+    terminates by 2u64 * rem_u + sp
+{
+    transition sp == 0u64 || acc >= 100u64 {
+        true -> acc,
+        false -> scan_wide_u64(rem_u, sp - 1u64, acc + 1u64)
+    }
+}
+
+machine search_cast_u32(
+    budget: u32,
+    pot: u32,
+    acc: u32
+) -> u32
+    requires budget <= 4000000u32 && pot <= 65000u32 && acc <= 100u32
+    terminates by 65536u64 * (budget as u64) + (pot as u64)
+{
+    transition pot == 0u32 || acc >= 100u32 {
+        true -> acc,
+        false -> search_cast_u32(budget, pot - 1u32, acc + 1u32)
+    }
+}
+
+public machine main() -> u8 {
+    let a: u64 = scan_wide_u64(1u64, 20u64, 0u64);
+    let b: u32 = search_cast_u32(1u32, 22u32, 0u32);
+    match a == 20u64 && b == 22u32 { true -> 42u8, _ -> 1u8 }
+}
+"""
+
+    neg_u32_pair_overflow = b"""machine bad_u32_pair(
+    budget: u32,
+    pot: u32
+) -> u32
+    requires budget <= 4000000u32 && pot <= 65000u32
+    terminates by 65536u32 * budget + pot
+{
+    transition pot == 0u32 {
+        true -> 0u32,
+        false -> bad_u32_pair(budget, pot - 1u32)
+    }
+}
+
+public machine main() -> u8 {
+    match bad_u32_pair(1u32, 1u32) == 0u32 { true -> 42u8, _ -> 1u8 }
+}
+"""
+
+    pos_field_order = b"""data StepState [copy] {
+    other: u64;
+    tail: u64;
+}
+
+machine bfs_field_order(
+    items: @[u64],
+    head: u64,
+    st: StepState
+) -> u64
+    requires items.length <= 1000u64 && head <= st.tail && st.tail <= items.length
+    terminates by items.length - head
+{
+    transition head < st.tail && head < items.length {
+        false -> head,
+        true -> bfs_field_order(items, head + 1u64, st)
+    }
+}
+
+machine run_field_order(items: @[u64], st: StepState) -> u64 {
+    match items.length <= 1000u64 && st.tail <= items.length {
+        true -> bfs_field_order(items, 0u64, st),
+        false -> 0u64
+    }
+}
+
+public machine main() -> u8 {
+    mutable arr: [u64; 2] = [1u64, 2u64];
+    let st: StepState = StepState { other: 0u64, tail: 2u64 };
+    match run_field_order(@arr[0..2], st) == 2u64 { true -> 42u8, _ -> 1u8 }
+}
+"""
+
+    neg_wrong_field_order = b"""data StepState [copy] {
+    other: u64;
+    tail: u64;
+}
+
+machine bad_field_order(
+    items: @[u64],
+    head: u64,
+    st: StepState
+) -> u64
+    requires head <= st.other && st.tail <= items.length
+    terminates by items.length - head
+{
+    transition head < items.length {
+        false -> 0u64,
+        true -> bad_field_order(items, head + 1u64, st)
+    }
+}
+
+public machine main() -> u8 {
+    let arr: [u64; 2] = [1u64, 2u64];
+    let st: StepState = StepState { other: 1u64, tail: 2u64 };
+    match bad_field_order(@arr[0..2], 0u64, st) == 0u64 { true -> 42u8, _ -> 1u8 }
+}
+"""
+
+    def neg(name, src, code, needle):
+        w, _, _, rows = encode([("app", 0)], [], [(0, src)], 0, b"main", paths=["main.omg"])
+        return (name, w, (code, rows[0][1] + src.index(needle)))
+
+    pos = [
+        ("slice-mut-arg-length-metadata-pr161",
+         encode([("app", 0)], [], [(0, pos_slice_len)], 0, b"main", paths=["main.omg"])[0], 42),
+        ("slice-mut-arg-two-phase-copy-read-pr161",
+         encode([("app", 0)], [], [(0, pos_two_phase_read)], 0, b"main", paths=["main.omg"])[0], 42),
+        ("weighted-triple-wide-u64-rank-pr161",
+         encode([("app", 0)], [], [(0, pos_wide_triple)], 0, b"main", paths=["main.omg"])[0], 42),
+        ("weighted-pair-wide-u64-and-u32-cast-rank-pr161",
+         encode([("app", 0)], [], [(0, pos_wide_pair_and_cast)], 0, b"main", paths=["main.omg"])[0], 42),
+        ("transitive-record-field-slice-rank-pr161",
+         encode([("app", 0)], [], [(0, pos_field_order)], 0, b"main", paths=["main.omg"])[0], 42),
+    ]
+    negs = [
+        neg("slice-mut-double-alias-refused-pr161", neg_mut_double, 1, b"machine bad_double("),
+        neg("slice-mut-and-shared-alias-refused-pr161", neg_mut_shared, 1, b"machine bad_rw("),
+        neg("slice-mut-arg-nested-mut-call-refused-pr161", neg_nested_mut_arg, 1, b"machine bad_nested_mut("),
+        neg("weighted-triple-wide-u64-overflow-refused-pr161", neg_wide_triple_overflow, 1, b"machine bad_wide_triple("),
+        neg("weighted-pair-u32-overflow-refused-pr161", neg_u32_pair_overflow, 1, b"machine bad_u32_pair("),
+        neg("transitive-record-field-wrong-field-refused-pr161", neg_wrong_field_order, 1, b"machine bad_field_order("),
+    ]
+    return pos, negs
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -33531,6 +33840,9 @@ if __name__ == "__main__":
     uw_pr151_pos, uw_pr151_neg = u128_i128_and_fixed_array_alias_cases()
     programs.extend(uw_pr151_pos)
     refusals.extend(uw_pr151_neg)
+    f1_pr161_pos, f1_pr161_neg = fail1_slice_metadata_two_phase_wide_ranks_and_field_order_cases()
+    programs.extend(f1_pr161_pos)
+    refusals.extend(f1_pr161_neg)
     run_cases(__doc__, programs, refusals)
 
 

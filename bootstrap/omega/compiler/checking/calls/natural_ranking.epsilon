@@ -628,6 +628,7 @@ machine OmegaScalarCompiler::retain_natural_rank(@mutable self, source: @[u8], s
     }
     machine remember_wide_pair(a_slot: i32, b_slot: i32, w_lo: i32, w_hi: i32, acc_offset: i32) {
         self.rank_scale_highs[state] = w_hi;
+        self.rank_limit_fields[state] = 64;
         transition true { true -> remember(a_slot, 8, b_slot, w_lo, acc_offset) }
     }
     machine poly_pair_const_slice_diff(w_lo: i32, w_hi: i32, a_expr: i32, b_slot: i32,
@@ -2408,9 +2409,15 @@ machine OmegaScalarCompiler::check_difference_rank_entry(
         }
     }
     machine check_weighted_triple_wide(slot: i32, b_slot: i32, c_slot: i32, w_lo: i32, w_hi: i32, b_weight: i32, offset: i32) {
-        let u_a: OmegaWordUpper = self.entry_word_upper(state, slot, 0, -1);
-        let u_b: OmegaWordUpper = self.entry_word_upper(state, b_slot, 0, -1);
-        let u_c: OmegaWordUpper = self.entry_word_upper(state, c_slot, 0, -1);
+        let u_a: OmegaWordUpper = omega_word_upper_min(
+            omega_carrier_word_upper(omega_unsigned_width(self.parameter_types[slot])),
+            self.entry_word_upper(state, slot, 0, -1));
+        let u_b: OmegaWordUpper = omega_word_upper_min(
+            omega_carrier_word_upper(omega_unsigned_width(self.parameter_types[b_slot])),
+            self.entry_word_upper(state, b_slot, 0, -1));
+        let u_c: OmegaWordUpper = omega_word_upper_min(
+            omega_carrier_word_upper(omega_unsigned_width(self.parameter_types[c_slot])),
+            self.entry_word_upper(state, c_slot, 0, -1));
         let total: OmegaWordUpper = omega_u64_add_upper(
             omega_u64_add_upper(
                 omega_u64_mul_upper(OmegaWordUpper::AtMost(w_lo, w_hi), u_a),
@@ -2426,57 +2433,57 @@ machine OmegaScalarCompiler::check_difference_rank_entry(
     machine check_weighted_triple_bounds(slot: i32, b_slot: i32, c_slot: i32, weight: i32, b_weight: i32, offset: i32, pkind: i32, max_a: i32) {
         transition (max_a >= 0) &&
             (self.prove_place_bound(source, state, 0, slot, 0, -1, pkind, 0, max_a, -1, 0) == 1) {
-            true -> check_weighted_triple_bc(slot, b_slot, c_slot, weight, b_weight, pkind)
-            _ -> check_weighted_triple_u64_bounded(slot, b_slot, c_slot, weight, b_weight, pkind)
+            true -> check_weighted_triple_bc(slot, b_slot, c_slot, weight, b_weight, offset, pkind)
+            _ -> check_weighted_triple_u64_bounded(slot, b_slot, c_slot, weight, b_weight, offset, pkind)
         }
     }
-    machine check_weighted_triple_bc(slot: i32, b_slot: i32, c_slot: i32, weight: i32, b_weight: i32, pkind: i32) {
+    machine check_weighted_triple_bc(slot: i32, b_slot: i32, c_slot: i32, weight: i32, b_weight: i32, offset: i32, pkind: i32) {
         transition omega_word_upper_at_most_small(
             omega_u64_add_upper(
                 omega_u64_mul_upper(self.entry_word_upper(state, b_slot, 0, -1), OmegaWordUpper::AtMost(b_weight, 0)),
                 self.entry_word_upper(state, c_slot, 0, -1)),
             weight - 1) {
             1 -> 1
-            _ -> check_weighted_triple_sum_gate(slot, b_slot, c_slot, weight, b_weight, pkind)
+            _ -> check_weighted_triple_sum_gate(slot, b_slot, c_slot, weight, b_weight, offset, pkind)
         }
     }
-    machine check_weighted_triple_sum_gate(slot: i32, b_slot: i32, c_slot: i32, weight: i32, b_weight: i32, pkind: i32) {
+    machine check_weighted_triple_sum_gate(slot: i32, b_slot: i32, c_slot: i32, weight: i32, b_weight: i32, offset: i32, pkind: i32) {
         transition b_weight == 1 {
-            true -> check_weighted_triple_sum(slot, b_slot, c_slot, weight, pkind, weight - 1, 0)
-            _ -> check_weighted_triple_u64_bounded(slot, b_slot, c_slot, weight, b_weight, pkind)
+            true -> check_weighted_triple_sum(slot, b_slot, c_slot, weight, offset, pkind, weight - 1, 0)
+            _ -> check_weighted_triple_u64_bounded(slot, b_slot, c_slot, weight, b_weight, offset, pkind)
         }
     }
-    machine check_weighted_triple_sum(slot: i32, b_slot: i32, c_slot: i32, weight: i32, pkind: i32, cap: i32, index: i32) {
+    machine check_weighted_triple_sum(slot: i32, b_slot: i32, c_slot: i32, weight: i32, offset: i32, pkind: i32, cap: i32, index: i32) {
         transition index < self.bound_count[state] {
-            true -> check_weighted_triple_sum_row(slot, b_slot, c_slot, weight, pkind, cap, index,
+            true -> check_weighted_triple_sum_row(slot, b_slot, c_slot, weight, offset, pkind, cap, index,
                 self.entry_bounds[self.bound_first[state] + index])
-            _ -> check_weighted_triple_u64_bounded(slot, b_slot, c_slot, weight, 1, pkind)
+            _ -> check_weighted_triple_u64_bounded(slot, b_slot, c_slot, weight, 1, offset, pkind)
         }
     }
-    machine check_weighted_triple_sum_row(slot: i32, b_slot: i32, c_slot: i32, weight: i32, pkind: i32,
+    machine check_weighted_triple_sum_row(slot: i32, b_slot: i32, c_slot: i32, weight: i32, offset: i32, pkind: i32,
         cap: i32, index: i32, row: OmegaEntryBound) {
         transition row.kind {
-            OmegaEntryBoundKind::SumCeiling -> check_weighted_triple_sum_match(slot, b_slot, c_slot, weight, pkind, cap, index, row)
-            _ -> check_weighted_triple_sum(slot, b_slot, c_slot, weight, pkind, cap, index + 1)
+            OmegaEntryBoundKind::SumCeiling -> check_weighted_triple_sum_match(slot, b_slot, c_slot, weight, offset, pkind, cap, index, row)
+            _ -> check_weighted_triple_sum(slot, b_slot, c_slot, weight, offset, pkind, cap, index + 1)
         }
     }
-    machine check_weighted_triple_sum_match(slot: i32, b_slot: i32, c_slot: i32, weight: i32, pkind: i32,
+    machine check_weighted_triple_sum_match(slot: i32, b_slot: i32, c_slot: i32, weight: i32, offset: i32, pkind: i32,
         cap: i32, index: i32, row: OmegaEntryBound) {
         transition (row.offset == 0) && (row.field < 0) && (row.right_offset == 0) && (row.right_field < 0) &&
             (((row.root == b_slot) && (row.right == c_slot)) || ((row.root == c_slot) && (row.right == b_slot))) &&
             (omega_word_at_most(row.maximum, row.ceiling_high, cap, 0) == 1) {
             true -> 1
-            _ -> check_weighted_triple_sum(slot, b_slot, c_slot, weight, pkind, cap, index + 1)
+            _ -> check_weighted_triple_sum(slot, b_slot, c_slot, weight, offset, pkind, cap, index + 1)
         }
     }
-    machine check_weighted_triple_u64_bounded(slot: i32, b_slot: i32, c_slot: i32, weight: i32, b_weight: i32, pkind: i32) {
+    machine check_weighted_triple_u64_bounded(slot: i32, b_slot: i32, c_slot: i32, weight: i32, b_weight: i32, offset: i32, pkind: i32) {
         transition (omega_unsigned_width(pkind) == 64) && (weight >= 2) && (weight <= 1048576) &&
             (b_weight >= 1) && (b_weight <= 1048576) &&
             (omega_word_upper_at_most_small(self.entry_word_upper(state, slot, 0, -1), 1073741823) == 1) &&
             (omega_word_upper_at_most_small(self.entry_word_upper(state, b_slot, 0, -1), 1073741823 / b_weight) == 1) &&
             (omega_word_upper_at_most_small(self.entry_word_upper(state, c_slot, 0, -1), 1073741823) == 1) {
             true -> 1
-            _ -> reject()
+            _ -> check_weighted_triple_wide(slot, b_slot, c_slot, weight, 0, b_weight, offset)
         }
     }
     machine full_bound(slot: i32, width: i32, scale: i32, offset: i32) {
@@ -2647,8 +2654,19 @@ machine OmegaScalarCompiler::check_difference_rank_entry(
             omega_u64_add_upper(omega_u64_mul_upper(OmegaWordUpper::AtMost(w_lo, w_hi), u_a), u_b),
             OmegaWordUpper::AtMost(offset, 0));
         transition (offset >= 0) && (offset <= 65535) && (w_hi >= 0) &&
-            ((w_hi > 0) || (w_lo < 0) || (w_lo >= 2)) &&
-            (omega_word_upper_fits_width(total, 64) == 1) {
+            ((w_hi > 0) || (w_lo < 0) || (w_lo >= 2)) {
+            true -> check_weighted_pair_wide_width(total, slot, w_hi)
+            _ -> reject()
+        }
+    }
+    machine check_weighted_pair_wide_width(total: OmegaWordUpper, slot: i32, w_hi: i32) {
+        transition (self.rank_limit_fields[state] == 64) || (w_hi > 0) {
+            true -> check_weighted_pair_wide_fit(total, 64)
+            _ -> check_weighted_pair_wide_fit(total, omega_unsigned_width(self.parameter_types[slot]))
+        }
+    }
+    machine check_weighted_pair_wide_fit(total: OmegaWordUpper, width: i32) {
+        transition omega_word_upper_fits_width(total, width) == 1 {
             true -> 1
             _ -> reject()
         }
@@ -2728,15 +2746,15 @@ machine OmegaScalarCompiler::check_difference_rank_entry(
             (self.prove_place_bound(source, state, 0, b_slot, 0, -1, pkind, 0, weight - 1, -1, 0) == 1) &&
             (self.prove_place_bound(source, state, 0, slot, 0, -1, pkind, 0, max_a, -1, 0) == 1) {
             true -> 1
-            _ -> check_weighted_pair_u64_bounded(slot, b_slot, weight, pkind)
+            _ -> check_weighted_pair_u64_bounded(slot, b_slot, weight, offset, pkind)
         }
     }
-    machine check_weighted_pair_u64_bounded(slot: i32, b_slot: i32, weight: i32, pkind: i32) {
+    machine check_weighted_pair_u64_bounded(slot: i32, b_slot: i32, weight: i32, offset: i32, pkind: i32) {
         transition (omega_unsigned_width(pkind) == 64) && (weight >= 2) && (weight <= 1048576) &&
             (self.prove_place_bound(source, state, 0, b_slot, 0, -1, pkind, 0, 1073741823, -1, 0) == 1) &&
             (self.prove_place_bound(source, state, 0, slot, 0, -1, pkind, 0, 1073741823, -1, 0) == 1) {
             true -> 1
-            _ -> reject()
+            _ -> check_weighted_pair_wide(slot, b_slot, weight, 0, offset)
         }
     }
     machine check_shifted_param(slot: i32, kind: i32, limit: i32, scale: i32, offset: i32) {
