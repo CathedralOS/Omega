@@ -48,6 +48,7 @@ terminal-work = { path = "../subsystems/compiler/psi/semantics/work" }
 published-runtime-input = { path = "../subsystems/compiler/psi-to-code/verification/runtime-publication" }
 
 [dev-dependencies]
+component-description = { path = "../subsystems/compiler/psi-to-code/verification/component-description" }
 native-provider-sponsor = { path = "../subsystems/interpreter/host/native-sponsor" }
 terminal-interpreter = { path = "../subsystems/interpreter" }
 psi-provider-selections = { path = "../subsystems/compiler/psi/execution-inputs/providers" }
