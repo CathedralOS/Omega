@@ -1,5 +1,5 @@
 use installed_interrupts.omg as intr;
-use interrupts_quotients_and_math_callees_entrypoints.omg as entrypoints;
+use interrupts_quotients_and_math_callees.omg as entrypoints;
 use mathematical_callees.omg as mcal;
 use quotients.omg as quot;
 

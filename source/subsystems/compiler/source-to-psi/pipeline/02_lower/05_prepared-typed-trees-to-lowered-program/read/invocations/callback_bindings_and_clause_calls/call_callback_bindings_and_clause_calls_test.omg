@@ -1,5 +1,5 @@
 use callback_bindings.omg as cb;
-use callback_bindings_and_clause_calls_entrypoints.omg as ep;
+use callback_bindings_and_clause_calls.omg as ep;
 use dispatch.omg as d;
 
 public trait Stage05CallbackBindingsAndDispatchTests {

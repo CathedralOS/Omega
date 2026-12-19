@@ -1,3 +1,11 @@
+// Package entry point for Stage 05 `read/clauses/terms_helpers_and_applied`.
+//
+// Directory map:
+// - `terms_helpers_and_applied.omg`: package entry point wiring applied operations and clause term helpers.
+// - `applied_operations.omg`: applied operator clause lowering.
+// - `helpers.omg`: shared clause term helper routines.
+// - `clause_terms_helpers_and_applied_test.omg`: Psi + native verification suite.
+
 use applied_operations.omg as ao;
 use helpers.omg as hlp;
 

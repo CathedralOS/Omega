@@ -1,6 +1,6 @@
 use inputs.omg as inp;
 use operands.omg as op;
-use operands_and_logical_inputs_entrypoints.omg as entry;
+use operands_and_logical_inputs.omg as entry;
 
 public trait Stage05ClauseOperandsAndLogicalInputsTests {
     machine run()

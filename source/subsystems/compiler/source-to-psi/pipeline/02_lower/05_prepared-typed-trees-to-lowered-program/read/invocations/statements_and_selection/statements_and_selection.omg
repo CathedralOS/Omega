@@ -1,3 +1,11 @@
+// Package entry point for Stage 05 `read/invocations/statements_and_selection`.
+//
+// Directory map:
+// - `statements_and_selection.omg`: package entry point wiring call statement lowering and target selection.
+// - `selection.omg`: call target selection resolution.
+// - `statements.omg`: invocation statement lowering.
+// - `call_statements_and_selection_test.omg`: Psi + native verification suite.
+
 use selection.omg as sel;
 use statements.omg as st;
 

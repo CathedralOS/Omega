@@ -1,4 +1,11 @@
-// Package facade wiring all sibling Stage 05 `read/invocations/rigid_and_signatures` modules.
+// Package entry point for Stage 05 `read/invocations/rigid_and_signatures`.
+//
+// Directory map:
+// - `rigid_and_signatures.omg`: package entry point wiring rigid call resolution and signature matching.
+// - `rigid.omg`: rigid callable target lowering.
+// - `signatures.omg`: invocation signature compatibility helpers.
+// - `call_rigid_and_signatures_test.omg`: Psi + native verification suite.
+
 use rigid.omg as r;
 use signatures.omg as s;
 

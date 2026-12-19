@@ -1,3 +1,11 @@
+// Package entry point for Stage 05 `read/invocations/primitives`.
+//
+// Directory map:
+// - `primitives.omg`: package entry point wiring primitive collection and layout/borrow calls.
+// - `collections.omg`: primitive collection operation lowering.
+// - `layout_and_borrows.omg`: primitive layout and borrow operation lowering.
+// - `call_primitives_test.omg`: Psi + native verification suite.
+
 use collections.omg as col;
 use layout_and_borrows.omg as lb;
 

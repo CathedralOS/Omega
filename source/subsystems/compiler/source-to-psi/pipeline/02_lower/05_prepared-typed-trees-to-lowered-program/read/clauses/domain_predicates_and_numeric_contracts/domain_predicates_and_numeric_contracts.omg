@@ -1,3 +1,11 @@
+// Package entry point for Stage 05 `read/clauses/domain_predicates_and_numeric_contracts`.
+//
+// Directory map:
+// - `domain_predicates_and_numeric_contracts.omg`: package entry point wiring domain predicates and numeric contracts.
+// - `domain_predicate_forms.omg`: domain predicate clause form lowering.
+// - `numeric_contracts.omg`: numeric contract clause lowering.
+// - `domain_predicates_and_numeric_contracts_test.omg`: Psi + native verification suite.
+
 use domain_predicate_forms.omg as dpf;
 use numeric_contracts.omg as nc;
 

@@ -1,5 +1,5 @@
 use rigid.omg as r;
-use rigid_and_signatures_entrypoints.omg as ep;
+use rigid_and_signatures.omg as ep;
 use signatures.omg as s;
 
 public trait Stage05CallRigidAndSignaturesTests {

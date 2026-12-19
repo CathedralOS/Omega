@@ -1,4 +1,11 @@
-// Package facade wiring all sibling Stage 05 `read/invocations/callback_bindings_and_clause_calls` modules.
+// Package entry point for Stage 05 `read/invocations/callback_bindings_and_clause_calls`.
+//
+// Directory map:
+// - `callback_bindings_and_clause_calls.omg`: package entry point wiring callback bindings and clause call dispatch.
+// - `callback_bindings.omg`: callback binding resolution and validation.
+// - `dispatch.omg`: clause call dispatch lowering.
+// - `call_callback_bindings_and_clause_calls_test.omg`: Psi + native verification suite.
+
 use callback_bindings.omg as cb;
 use dispatch.omg as d;
 

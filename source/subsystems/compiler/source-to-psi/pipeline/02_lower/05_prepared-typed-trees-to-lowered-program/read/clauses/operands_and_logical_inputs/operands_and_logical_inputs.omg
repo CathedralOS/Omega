@@ -1,3 +1,11 @@
+// Package entry point for Stage 05 `read/clauses/operands_and_logical_inputs`.
+//
+// Directory map:
+// - `operands_and_logical_inputs.omg`: package entry point wiring clause inputs and operands.
+// - `inputs.omg`: logical input clause lowering.
+// - `operands.omg`: clause operand lowering.
+// - `clause_operands_and_logical_inputs_test.omg`: Psi + native verification suite.
+
 use inputs.omg as inp;
 use operands.omg as op;
 

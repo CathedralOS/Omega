@@ -1,6 +1,5 @@
 use content_projections.omg as cp;
 use naturals.omg as nat;
-use content_projections_entrypoints.omg as entry;
 
 public trait Stage05ContentProjectionsTests {
     machine run()
@@ -546,10 +545,10 @@ public machine test_content_projections_entrypoints_wiring()
     satisfies Stage05ContentProjectionsTests::run
     crashes? Trap
 {
-    assert_true(|entry|::content_algebra_kind(|cp|::VOCAB_INTERVAL_SET) == |cp|::ALGEBRA_INTERVAL_SET);
-    assert_true(|entry|::content_algebra_kind(|cp|::VOCAB_NONE) == |cp|::ALGEBRA_NONE);
-    assert_true(|entry|::is_supported_embed_integer(|nat|::INT_CARRIER_U64));
-    assert_true(!|entry|::is_supported_embed_integer(|nat|::INT_CARRIER_I64));
+    assert_true(|cp|::content_algebra_kind(|cp|::VOCAB_INTERVAL_SET) == |cp|::ALGEBRA_INTERVAL_SET);
+    assert_true(|cp|::content_algebra_kind(|cp|::VOCAB_NONE) == |cp|::ALGEBRA_NONE);
+    assert_true(|nat|::is_supported_embed_integer(|nat|::INT_CARRIER_U64));
+    assert_true(!|nat|::is_supported_embed_integer(|nat|::INT_CARRIER_I64));
 }
 
 public machine test_naturals_unbounded_cast_peano_and_arena_slices()
@@ -572,11 +571,11 @@ public machine test_naturals_unbounded_cast_peano_and_arena_slices()
 
     // Caller-owned 96-slot pending stack and 256-step budget admit cleanly.
     mutable pending_ok: [u64; 96];
-    assert_true(|entry|::validate_cast_value_expr_into(@cast_exprs[..], 7u64, 0u64, @mutable pending_ok[..], 256u64) == |cp|::CP_OK);
+    assert_true(|nat|::validate_cast_value_expr_into(@cast_exprs[..], 7u64, 0u64, @mutable pending_ok[..], 256u64) == |cp|::CP_OK);
 
     // Negative twin: invalid leaf at node 80 is caught and refused with CP_ERR_VIOLATION.
     cast_exprs[80u64].kind = |nat|::EXPR_CALL_OTHER;
-    assert_true(|entry|::validate_cast_value_expr_into(@cast_exprs[..], 7u64, 0u64, @mutable pending_ok[..], 256u64) == |cp|::CP_ERR_VIOLATION);
+    assert_true(|nat|::validate_cast_value_expr_into(@cast_exprs[..], 7u64, 0u64, @mutable pending_ok[..], 256u64) == |cp|::CP_ERR_VIOLATION);
 
     // 2. 80-deep Peano `Succ` natural (> 64 succ_depth cap).
     mutable peano_exprs: [|nat|::NatExprNode; 81];
@@ -597,7 +596,7 @@ public machine test_naturals_unbounded_cast_peano_and_arena_slices()
         value_expr: 0u64
     };
     assert_true(|nat|::lower_content_natural(@peano_exprs[..], no_cast, 7u64, 0u64).status == |cp|::CP_ERR_FOREIGN_IDENTITY);
-    let peano_ok: |nat|::ContentNaturalResult = |entry|::lower_content_natural_into(
+    let peano_ok: |nat|::ContentNaturalResult = |nat|::lower_content_natural_into(
         @peano_exprs[..],
         no_cast,
         7u64,
@@ -619,7 +618,7 @@ public machine test_naturals_unbounded_cast_peano_and_arena_slices()
 
     // Caller-owned 80-slot results slice admits cleanly.
     mutable results_ok: [|nat|::NonnegTermResult; 80];
-    let arena_ok: |nat|::NonnegTermResult = |entry|::lower_nonnegative_content_term_into(
+    let arena_ok: |nat|::NonnegTermResult = |nat|::lower_nonnegative_content_term_into(
         @math_terms[..],
         80u64,
         @empty_steps[..],
@@ -632,15 +631,7 @@ public machine test_naturals_unbounded_cast_peano_and_arena_slices()
 
     // Negative twin: undersized 64-slot results slice refuses fail-closed.
     mutable results_small: [|nat|::NonnegTermResult; 64];
-    assert_true(|entry|::lower_nonnegative_content_term_into(
-        @math_terms[..],
-        80u64,
-        @empty_steps[..],
-        @empty_fields[..],
-        1u64,
-        1u64,
-        @mutable results_small[..]
-    ).status == |cp|::CP_ERR_FOREIGN_IDENTITY);
+    assert_true(|nat|::lower_nonnegative_content_term_into(@math_terms[..], 80u64, @empty_steps[..], @empty_fields[..], 1u64, 1u64, @mutable results_small[..]).status == |cp|::CP_ERR_FOREIGN_IDENTITY);
 
     machine fill_binary_cast_80(
         out: @mutable [|nat|::NatExprNode],

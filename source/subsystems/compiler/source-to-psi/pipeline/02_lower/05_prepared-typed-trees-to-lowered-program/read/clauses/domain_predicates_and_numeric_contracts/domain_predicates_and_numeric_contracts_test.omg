@@ -1,6 +1,6 @@
 use domain_predicate_forms.omg as dpf;
 use numeric_contracts.omg as nc;
-use domain_predicates_and_numeric_contracts_entrypoints.omg as entry;
+use domain_predicates_and_numeric_contracts.omg as entry;
 
 public trait Stage05DomainPredicatesAndNumericContractsTests {
     machine run()

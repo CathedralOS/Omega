@@ -1,6 +1,6 @@
 use contracts.omg;
 use reading.omg;
-use contract_reading_entrypoints.omg as entry;
+use contract_reading.omg as entry;
 
 public trait Stage05ContractReadingTests {
     machine run()
