@@ -1,6 +1,6 @@
 // Tests for Stage 06 sparse ValueRows and child-branch normalization inheritance.
 
-use known_entrypoints.omg as ep;
+use known.omg as ep;
 use normalization.omg as norm;
 use value_rows.omg as vr;
 

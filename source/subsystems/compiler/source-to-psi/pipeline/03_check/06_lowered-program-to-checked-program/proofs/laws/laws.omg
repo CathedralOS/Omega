@@ -1,4 +1,12 @@
-// Unified package entrypoints for stage06 mathematical law proofs.
+// Package entry point for Stage 06 `proofs/laws`.
+//
+// Directory map:
+// - `laws.omg`: package entry point wiring law citation scheduling, judgments, and family proofs.
+// - `citations.omg`: citation dependency scheduling and premise oracle matching.
+// - `judgment.omg`: mathematical law judgment checking.
+// - `proving_and_family.omg`: family law proving and derivation routines.
+// - `laws_test.omg`, `proving_and_family_test.omg`: Psi + native verification suites.
+
 use citations.omg;
 use judgment.omg;
 use proving_and_family.omg;

@@ -5,7 +5,7 @@
 use abstraction.omg;
 use rearrangement.omg;
 use declarations_and_search.omg as equality_core;
-use equality_entrypoints.omg as eq_ep;
+use equality.omg as eq_ep;
 
 public trait DeclarationsAndSearchTests {
     machine run()

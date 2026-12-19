@@ -1,3 +1,11 @@
+// Package entry point for Stage 06 `proofs/counterexample`.
+//
+// Directory map:
+// - `counterexample.omg`: package entry point wiring known-bits and carrier-range counterexample helpers.
+// - `known_bits.omg`: known-bit masks and bit-domain helpers.
+// - `ranges.omg`: unsigned carrier interval helpers.
+// - `counterexample_test.omg`: Psi + native verification suite.
+
 use known_bits.omg as kb;
 use ranges.omg as rg;
 

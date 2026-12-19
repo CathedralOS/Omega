@@ -1,5 +1,10 @@
-// Unified package entrypoints for Stage 06 premise ordering and counterexample
-// difference-graph solvers.
+// Package entry point for Stage 06 `proofs/ordering`.
+//
+// Directory map:
+// - `ordering.omg`: package entry point wiring premise ordering and difference-graph solvers.
+// - `counterexample.omg`: difference-graph counterexample construction.
+// - `premise_order.omg`: checked arithmetic, carrier bounds, and premise ordering checks.
+// - `ordering_test.omg`: Psi + native verification suite.
 
 use counterexample.omg as ce;
 use premise_order.omg as po;

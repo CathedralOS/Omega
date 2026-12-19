@@ -1,4 +1,4 @@
-use reuse_and_oracle_entrypoints.omg as ep;
+use reuse_and_oracle.omg as ep;
 use specialization_and_transport.omg as st;
 use transport_and_oracle_tables.omg as tables;
 
