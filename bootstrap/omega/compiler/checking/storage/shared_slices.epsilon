@@ -1825,6 +1825,25 @@ machine OmegaScalarCompiler::prove_actual_scalar_order(
             (((guard >= 0) && (self.guard_implies(OmegaGuardGoal::ValuesNotEqual(state_index, left, right), guard, truth) == 1)) ||
              (self.statement_arm_stable_goal(state_index, before, OmegaGuardGoal::ValuesNotEqual(state_index, left, right)) == 1)) {
             true -> not_equal_prove()
+            _ -> not_equal_sub1()
+        }
+    }
+    machine not_equal_sub1() {
+        let base: i32 = self.shifted_order_base(left);
+        let rcell: i32 = self.ordered_scalar_cell(source, state_index, before, right, 1, 1);
+        transition (strict == 1) && (self.derived_order_depth < 4) &&
+            (self.order_shift(left, base) == 1) && (rcell >= 0) && (rcell < 65536) &&
+            (self.guard_or_arm_ne_mid(state_index, before, base, rcell, 1, guard, truth) == 1) {
+            true -> not_equal_sub1_prove(base)
+            _ -> match_left_start()
+        }
+    }
+    machine not_equal_sub1_prove(base: i32) {
+        self.derived_order_depth = self.derived_order_depth + 1;
+        let ok: i32 = self.prove_actual_scalar_order(source, state_index, before, base, right, guard, truth, 1);
+        self.derived_order_depth = self.derived_order_depth - 1;
+        transition ok {
+            1 -> 1
             _ -> match_left_start()
         }
     }
@@ -4837,7 +4856,10 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
         }
     }
     machine guarded_field_fallback() {
-        return self.prove_index_via_guarded_field(source, state_index, before, index, slot, guard, truth, strict);
+        transition self.prove_index_via_guarded_field(source, state_index, before, index, slot, guard, truth, strict) {
+            1 -> 1
+            _ -> self.prove_index_via_diff_guard(source, state_index, before, index, slot, guard, truth)
+        }
     }
 }
 
@@ -5133,11 +5155,11 @@ machine OmegaScalarCompiler::cond_find_field_upper(
     machine try_field_ok(cand: i32) {
         transition (self.place_fields[cand] >= 0) && (self.place_types[cand] == 64) &&
             (self.place_roots[cand] >= 0) && (self.place_offsets[cand] >= 0) {
-            true -> verify_pair(self.place_roots[cand], self.place_offsets[cand], self.place_fields[cand])
+            true -> verify_pair(cand, self.place_roots[cand], self.place_offsets[cand], self.place_fields[cand])
             _ -> 0
         }
     }
-    machine verify_pair(proot: i32, poff: i32, pfld: i32) {
+    machine verify_pair(cand: i32, proot: i32, poff: i32, pfld: i32) {
         let i_lt_p: i32 = ((guard >= 0) &&
                 (self.guard_implies(OmegaGuardGoal::PlaceOrder(iroot, 0, -1, proot, poff, pfld, strict), guard, truth) == 1)) ||
             (self.statement_arm_place_pair_goal(state_index, before,
@@ -5151,7 +5173,187 @@ machine OmegaScalarCompiler::cond_find_field_upper(
               (self.preserve_entry_place(state_index, before, proot, poff) == 1) &&
               (self.preserve_entry_place(state_index, before, slot, 8) == 1) &&
               (self.entry_order_path(state_index, proot, poff, slot, 8, -1, 0) == 1)));
-        return p_le_s;
+        transition p_le_s {
+            1 -> 1
+            _ -> verify_local_field(cand, i_lt_p)
+        }
+    }
+    machine verify_local_field(cand: i32, i_lt_p: i32) {
+        transition (i_lt_p == 1) && (self.derived_order_depth < 4) {
+            true -> verify_local_field_prove(cand)
+            _ -> 0
+        }
+    }
+    machine verify_local_field_prove(cand: i32) {
+        self.derived_order_depth = self.derived_order_depth + 1;
+        let ok: i32 = self.prove_index_at_length(source, state_index, before, cand, slot, guard, truth, 0);
+        self.derived_order_depth = self.derived_order_depth - 1;
+        return ok;
+    }
+}
+
+// Prove `index < slot.length` when an active or enclosing guard establishes
+// `diff > c` (`c >= 0`), `diff >= c` (`c >= 1`), or `diff != 0` where `diff`
+// unwraps through immutable locals to an exact unsigned subtraction
+// `upper - index`, giving `index < upper`, and `upper <= slot.length`.
+machine OmegaScalarCompiler::prove_index_via_diff_guard(
+    @mutable self, source: @[u8], state_index: i32, before: i32,
+    index: i32, slot: i32, guard: i32, truth: i32
+) -> i32 {
+    transition self.derived_order_depth < 4 {
+        true -> start()
+        _ -> 0
+    }
+    machine start() {
+        transition (guard >= 0) &&
+            (self.cond_find_diff_upper(source, state_index, before, index, slot, guard, truth, guard, truth, 8) == 1) {
+            true -> 1
+            _ -> start_arms()
+        }
+    }
+    machine start_arms() {
+        let body: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(state_index)];
+        transition (before >= 0) && (before < body.statement_count) {
+            true -> walk(body.first_statement, self.enclosing_match_edges[body.first_statement + before])
+            _ -> 0
+        }
+    }
+    machine walk(first_stmt: i32, edge: i32) {
+        transition edge > 0 {
+            true -> inspect(first_stmt, edge - 1, 1)
+            _ -> walk_neg(first_stmt, edge)
+        }
+    }
+    machine walk_neg(first_stmt: i32, edge: i32) {
+        transition edge < 0 {
+            true -> inspect(first_stmt, -1 - edge, 0)
+            _ -> 0
+        }
+    }
+    machine inspect(first_stmt: i32, test: i32, want: i32) {
+        let cond: i32 = self.parser.statements[test].item_index;
+        transition (cond >= 0) && (self.pure_value(cond) == 1) &&
+            (self.expr_unchanged_between(state_index, test - first_stmt, before, cond) == 1) &&
+            (self.cond_find_diff_upper(source, state_index, before, index, slot, cond, want, guard, truth, 8) == 1) {
+            true -> 1
+            _ -> walk(first_stmt, self.enclosing_match_edges[test])
+        }
+    }
+}
+
+machine OmegaScalarCompiler::cond_find_diff_upper(
+    @mutable self, source: @[u8], state_index: i32, before: i32,
+    index: i32, slot: i32, cond: i32, want: i32, guard: i32, truth: i32, depth: i32
+) -> i32 {
+    transition (cond >= 0) && (depth > 0) {
+        true -> shape(self.parser.expressions[cond])
+        _ -> 0
+    }
+    machine shape(row: OmegaExpressionSyntax) {
+        transition row.kind {
+            OmegaExpressionKind::Unary -> unary(self.parser.unary_expressions[row.payload0])
+            OmegaExpressionKind::Binary -> binary(self.parser.binary_expressions[row.payload0])
+            _ -> 0
+        }
+    }
+    machine unary(u: OmegaUnaryExpressionSyntax) {
+        transition u.operator {
+            OmegaUnaryOperatorKind::LogicalNot -> self.cond_find_diff_upper(
+                source, state_index, before, index, slot, u.operand, 1 - want, guard, truth, depth - 1)
+            _ -> 0
+        }
+    }
+    machine binary(b: OmegaBinaryExpressionSyntax) {
+        transition b.operator {
+            OmegaBinaryOperatorKind::And -> logical_and(b)
+            OmegaBinaryOperatorKind::Or -> logical_or(b)
+            OmegaBinaryOperatorKind::Greater -> cmp_pos(b.left, b.right, want, 0)
+            OmegaBinaryOperatorKind::GreaterEqual -> cmp_pos(b.left, b.right, want, 1)
+            OmegaBinaryOperatorKind::Less -> cmp_pos(b.right, b.left, want, 0)
+            OmegaBinaryOperatorKind::LessEqual -> cmp_pos(b.right, b.left, want, 1)
+            OmegaBinaryOperatorKind::NotEqual -> cmp_ne_zero(b, want)
+            OmegaBinaryOperatorKind::Equal -> cmp_ne_zero(b, 1 - want)
+            _ -> 0
+        }
+    }
+    machine logical_and(b: OmegaBinaryExpressionSyntax) {
+        transition want {
+            1 -> (self.cond_find_diff_upper(source, state_index, before, index, slot, b.left, 1, guard, truth, depth - 1) == 1) ||
+                 (self.cond_find_diff_upper(source, state_index, before, index, slot, b.right, 1, guard, truth, depth - 1) == 1)
+            _ -> 0
+        }
+    }
+    machine logical_or(b: OmegaBinaryExpressionSyntax) {
+        transition want {
+            0 -> (self.cond_find_diff_upper(source, state_index, before, index, slot, b.left, 0, guard, truth, depth - 1) == 1) ||
+                 (self.cond_find_diff_upper(source, state_index, before, index, slot, b.right, 0, guard, truth, depth - 1) == 1)
+            _ -> 0
+        }
+    }
+    // `lhs > rhs` (min_lit == 0) or `lhs >= rhs` (min_lit == 1) when `active == 1`;
+    // negated (`active == 0`) flips to `rhs >= lhs` / `rhs > lhs`.
+    machine cmp_pos(lhs: i32, rhs: i32, active: i32, min_lit: i32) {
+        transition active {
+            1 -> try_pos_lit(lhs, self.interval_literal(rhs), min_lit)
+            _ -> try_pos_lit(rhs, self.interval_literal(lhs), 1 - min_lit)
+        }
+    }
+    machine cmp_ne_zero(b: OmegaBinaryExpressionSyntax, is_ne: i32) {
+        transition is_ne {
+            1 -> try_ne_zero(b)
+            _ -> 0
+        }
+    }
+    machine try_ne_zero(b: OmegaBinaryExpressionSyntax) {
+        transition self.interval_literal(b.right) == 0 {
+            true -> try_diff(b.left)
+            _ -> try_ne_zero_left(b)
+        }
+    }
+    machine try_ne_zero_left(b: OmegaBinaryExpressionSyntax) {
+        transition self.interval_literal(b.left) == 0 {
+            true -> try_diff(b.right)
+            _ -> 0
+        }
+    }
+    machine try_pos_lit(expr: i32, lit: i32, min_lit: i32) {
+        transition lit >= min_lit {
+            true -> try_diff(expr)
+            _ -> 0
+        }
+    }
+    machine try_diff(diff_expr: i32) {
+        let origin: i32 = self.immutable_value_source(diff_expr);
+        transition self.value_kinds[origin] {
+            OmegaCheckedValueKind::ExactSubtraction -> check_sub(diff_expr, origin,
+                self.parser.binary_expressions[self.value_payloads[origin]])
+            OmegaCheckedValueKind::ExactWordArithmetic -> check_word_sub(diff_expr, origin,
+                self.parser.binary_expressions[self.parser.expressions[origin].payload0])
+            OmegaCheckedValueKind::WidthBoundArithmetic -> check_word_sub(diff_expr, origin,
+                self.parser.binary_expressions[self.parser.expressions[origin].payload0])
+            _ -> 0
+        }
+    }
+    machine check_word_sub(diff_expr: i32, origin: i32, srow: OmegaBinaryExpressionSyntax) {
+        transition srow.operator {
+            OmegaBinaryOperatorKind::Subtract -> check_sub(diff_expr, origin, srow)
+            _ -> 0
+        }
+    }
+    machine check_sub(diff_expr: i32, origin: i32, srow: OmegaBinaryExpressionSyntax) {
+        transition (self.same_unsigned_or_place(srow.right, index) == 1) &&
+            ((origin == diff_expr) ||
+             ((self.expr_unchanged_between(state_index, self.value_befores[origin], before, srow.left) == 1) &&
+              (self.expr_unchanged_between(state_index, self.value_befores[origin], before, srow.right) == 1))) {
+            true -> prove_upper(srow.left)
+            _ -> 0
+        }
+    }
+    machine prove_upper(upper: i32) {
+        self.derived_order_depth = self.derived_order_depth + 1;
+        let ok: i32 = self.prove_index_at_length(source, state_index, before, upper, slot, guard, truth, 0);
+        self.derived_order_depth = self.derived_order_depth - 1;
+        return ok;
     }
 }
 

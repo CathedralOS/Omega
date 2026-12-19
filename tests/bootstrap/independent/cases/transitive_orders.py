@@ -39106,6 +39106,277 @@ public machine main() -> u8 { 42u8 }
         ],
     )
 
+
+def wide_linear_rank_ne_sub1_and_diff_guard_slice_index_pr181_cases():
+    """PR #181: 64-bit linear rank bounds (`linear_slot_wide`), `base < right &&
+    base != right - 1 => base + 1 < right` (`not_equal_sub1`), and diff-guard +
+    local record-field transitive slice indexing (`prove_index_via_diff_guard`,
+    `cond_find_field_upper::verify_local_field`)."""
+    def pos_case(name, src):
+        wire, _, _, _ = encode([("app", 0)], [], [(0, src)], 0, b"main", paths=["main.omg"])
+        return (name, wire, 42)
+
+    def neg_case(name, src, needle, code=2):
+        wire, _, _, rows = encode([("app", 0)], [], [(0, src)], 0, b"main", paths=["main.omg"])
+        return (name, wire, (code, rows[0][1] + src.index(needle)))
+
+    # 1. Wide 64-bit linear rank bound (`remaining_steps * 4 + 3 <= u64::MAX`)
+    pos_wide_rank = b"""
+const MAX_COMM_STEP_BUDGET: u64 = 4000000000000000000u64;
+
+machine step_wide(rem: u64, acc: u64) -> u64
+    requires rem <= MAX_COMM_STEP_BUDGET
+    terminates by rem * 4u64 + 3u64
+{
+    match rem == 0u64 {
+        true -> acc,
+        false -> step_wide(rem - 1u64, acc +% 7u64)
+    }
+}
+
+public machine main() -> u8 {
+    match step_wide(6u64, 0u64) == 42u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+    neg_wide_rank_overflow = b"""
+const OVERFLOW_BUDGET: u64 = 4611686018427387904u64;
+
+machine step_wide(rem: u64, acc: u64) -> u64
+    requires rem <= OVERFLOW_BUDGET
+    terminates by rem * 4u64 + 3u64
+{
+    match rem == 0u64 {
+        true -> acc,
+        false -> step_wide(rem - 1u64, acc +% 1u64)
+    }
+}
+
+public machine main() -> u8 {
+    match step_wide(1u64, 0u64) == 1u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+
+    # 2. `cursor_index <= entry_count - 1` && `cursor_index != entry_count - 1` => `cursor_index + 1 <= entry_count - 1`
+    pos_ne_sub1 = b"""
+machine walk_asc(entries: @[u64], entry_count: u64, cursor_index: u64) -> bool
+    requires entry_count >= 1u64 && entry_count <= entries.length
+    requires cursor_index <= entry_count - 1u64
+    terminates by entry_count - cursor_index
+{
+    match cursor_index == entry_count - 1u64 {
+        true -> true,
+        false ->
+            match entries[cursor_index] < entries[cursor_index + 1u64] {
+                false -> false,
+                true -> walk_asc(entries, entry_count, cursor_index + 1u64)
+            }
+    }
+}
+
+public machine main() -> u8 {
+    let arr: [u64; 3] = [10u64, 20u64, 30u64];
+    match walk_asc(@arr[..], 3u64, 0u64) {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+    neg_ne_sub1_missing = b"""
+machine walk_bad(entries: @[u64], entry_count: u64, cursor_index: u64) -> bool
+    requires entry_count >= 1u64 && entry_count <= entries.length
+    requires cursor_index <= entry_count - 1u64
+    terminates by entry_count - cursor_index
+{
+    match cursor_index == 99u64 {
+        true -> true,
+        false -> walk_bad(entries, entry_count, cursor_index + 1u64)
+    }
+}
+
+public machine main() -> u8 {
+    let arr: [u64; 3] = [10u64, 20u64, 30u64];
+    match walk_bad(@arr[..], 3u64, 0u64) {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+
+    # 3. Diff guard `len_len > 1` (`colon - raw.start > 1`) + local field `raw.end <= text.length`
+    pos_diff_local_field = b"""
+data RawSpan [copy] {
+    start: u64;
+    end: u64;
+}
+
+machine scan_raw(text: @[u8], pos: u64) -> RawSpan
+    requires pos <= text.length
+    ensures result.start <= result.end
+    ensures result.end <= text.length
+{
+    RawSpan { start: pos, end: text.length }
+}
+
+machine find_sep(text: @[u8], start: u64, end: u64) -> u64
+    requires start <= end && end <= text.length
+    ensures result >= start && result <= end
+{
+    match end - start > 2u64 {
+        true -> start + 2u64,
+        false -> end
+    }
+}
+
+machine check_atom(text: @[u8], pos: u64) -> u8
+    requires pos <= text.length
+{
+    let raw: RawSpan = scan_raw(text, pos);
+    let colon: u64 = find_sep(text, raw.start, raw.end);
+    match colon >= raw.end || colon == raw.start {
+        true -> 1u8,
+        false -> {
+            let len_len: u64 = colon - raw.start;
+            match len_len > 1u64 && text[raw.start] == 48u8 {
+                true -> 42u8,
+                false -> 2u8
+            }
+        }
+    }
+}
+
+public machine main() -> u8 {
+    let buf: [u8; 4] = [48u8, 49u8, 58u8, 97u8];
+    check_atom(@buf[..], 0u64)
+}
+"""
+    neg_diff_not_strict = b"""
+data RawSpan [copy] {
+    start: u64;
+    end: u64;
+}
+
+machine scan_raw(text: @[u8], pos: u64) -> RawSpan
+    requires pos <= text.length
+    ensures result.start <= result.end
+    ensures result.end <= text.length
+{
+    RawSpan { start: pos, end: text.length }
+}
+
+machine find_sep(text: @[u8], start: u64, end: u64) -> u64
+    requires start <= end && end <= text.length
+    ensures result >= start && result <= end
+{
+    start
+}
+
+machine check_atom_bad(text: @[u8], pos: u64) -> u8
+    requires pos <= text.length
+{
+    let raw: RawSpan = scan_raw(text, pos);
+    let colon: u64 = find_sep(text, raw.start, raw.end);
+    match colon >= raw.end {
+        true -> 1u8,
+        false -> {
+            let len_len: u64 = colon - raw.start;
+            match len_len >= 0u64 && text[raw.start] == 48u8 {
+                true -> 42u8,
+                false -> 2u8
+            }
+        }
+    }
+}
+
+public machine main() -> u8 {
+    let buf: [u8; 4] = [48u8, 49u8, 58u8, 97u8];
+    check_atom_bad(@buf[..], 0u64)
+}
+"""
+    neg_local_field_no_ensures = b"""
+data RawSpan [copy] {
+    start: u64;
+    end: u64;
+}
+
+machine scan_raw_unbounded(text: @[u8], pos: u64) -> RawSpan
+    requires pos <= text.length
+    ensures result.start <= result.end
+{
+    RawSpan { start: pos, end: text.length }
+}
+
+machine find_sep(start: u64, end: u64) -> u64
+    requires start <= end
+    ensures result >= start && result <= end
+{
+    match end - start > 2u64 {
+        true -> start + 2u64,
+        false -> end
+    }
+}
+
+machine check_atom_unbounded(text: @[u8], pos: u64) -> u8
+    requires pos <= text.length
+{
+    let raw: RawSpan = scan_raw_unbounded(text, pos);
+    let colon: u64 = find_sep(raw.start, raw.end);
+    match colon >= raw.end || colon == raw.start {
+        true -> 1u8,
+        false -> {
+            let len_len: u64 = colon - raw.start;
+            match len_len > 1u64 && text[raw.start] == 48u8 {
+                true -> 42u8,
+                false -> 2u8
+            }
+        }
+    }
+}
+
+public machine main() -> u8 {
+    let buf: [u8; 4] = [48u8, 49u8, 58u8, 97u8];
+    check_atom_unbounded(@buf[..], 0u64)
+}
+"""
+
+    # 4. Diff guard `diff != 0` (`upper - idx != 0`) => `idx < upper <= arr.length`
+    pos_diff_ne_zero = b"""
+machine read_via_ne_zero(arr: @[u8], idx: u64, upper: u64) -> u8
+    requires idx <= upper && upper <= arr.length
+{
+    let rem: u64 = upper - idx;
+    match rem != 0u64 && arr[idx] == 42u8 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+
+public machine main() -> u8 {
+    let buf: [u8; 2] = [42u8, 0u8];
+    read_via_ne_zero(@buf[..], 0u64, 2u64)
+}
+"""
+
+    programs = [
+        pos_case("pr181_pos_wide_linear_rank_bound", pos_wide_rank),
+        pos_case("pr181_pos_not_equal_sub1_call_order", pos_ne_sub1),
+        pos_case("pr181_pos_diff_guard_and_local_field_slice_index", pos_diff_local_field),
+        pos_case("pr181_pos_diff_guard_ne_zero_slice_index", pos_diff_ne_zero),
+    ]
+    refusals = [
+        neg_case("pr181_neg_wide_linear_rank_overflow", neg_wide_rank_overflow, b"machine step_wide", code=1),
+        neg_case("pr181_neg_not_equal_sub1_missing_guard", neg_ne_sub1_missing, b"walk_bad(entries, entry_count, cursor_index + 1u64)"),
+        neg_case("pr181_neg_diff_guard_ge_zero_not_strict", neg_diff_not_strict, b"text[raw.start]"),
+        neg_case("pr181_neg_local_field_missing_ensures", neg_local_field_no_ensures, b"text[raw.start]"),
+    ]
+    return programs, refusals
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -39649,6 +39920,9 @@ if __name__ == "__main__":
     m4_pr179_pos, m4_pr179_neg = m4_tail_signed_ne_nested_ensures_bool_match_case_index_and_folded_limit_pr179_cases()
     programs.extend(m4_pr179_pos)
     refusals.extend(m4_pr179_neg)
+    w6_pr181_pos, w6_pr181_neg = wide_linear_rank_ne_sub1_and_diff_guard_slice_index_pr181_cases()
+    programs.extend(w6_pr181_pos)
+    refusals.extend(w6_pr181_neg)
     run_cases(__doc__, programs, refusals)
 
 

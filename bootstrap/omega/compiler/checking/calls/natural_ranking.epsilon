@@ -3400,22 +3400,22 @@ machine OmegaScalarCompiler::check_difference_rank_entry(
     }
     machine linear_step(slot: i32, kind: i32, limit: i32, scale: i32, offset: i32) {
         transition (scale > 1) || (offset > 0) {
-            true -> linear_bound(slot, kind, limit,
+            true -> linear_bound(slot, kind, limit, scale, offset,
                 self.max_linear_rank_base(omega_unsigned_width(self.parameter_types[slot]), scale, offset))
             _ -> 1
         }
     }
-    machine linear_bound(slot: i32, kind: i32, limit: i32, max_base: i32) {
+    machine linear_bound(slot: i32, kind: i32, limit: i32, scale: i32, offset: i32, max_base: i32) {
         transition max_base >= 0 {
-            true -> linear_dispatch(slot, kind, limit, max_base)
+            true -> linear_dispatch(slot, kind, limit, scale, offset, max_base)
             _ -> reject()
         }
     }
-    machine linear_dispatch(slot: i32, kind: i32, limit: i32, max_base: i32) {
+    machine linear_dispatch(slot: i32, kind: i32, limit: i32, scale: i32, offset: i32, max_base: i32) {
         transition kind {
-            0 -> linear_slot(slot, max_base)
+            0 -> linear_slot(slot, max_base, scale, offset)
             3 -> linear_const(limit, max_base)
-            4 -> linear_slot(limit, max_base)
+            4 -> linear_slot(limit, max_base, scale, offset)
             5 -> linear_slice(limit, max_base)
             7 -> linear_shifted_slot(limit, max_base, self.rank_limit_offsets[state])
             15 -> linear_slice(limit, max_base)
@@ -3424,14 +3424,28 @@ machine OmegaScalarCompiler::check_difference_rank_entry(
     }
     machine linear_shifted_slot(target_slot: i32, max_base: i32, shift: i32) {
         transition max_base >= shift {
-            true -> linear_slot(target_slot, max_base - shift)
+            true -> linear_slot(target_slot, max_base - shift, 0, 0)
             _ -> reject()
         }
     }
-    machine linear_slot(target_slot: i32, max_base: i32) {
+    machine linear_slot(target_slot: i32, max_base: i32, scale: i32, offset: i32) {
         transition self.prove_place_bound(source, state, 0, target_slot, 0, -1,
             self.parameter_types[target_slot], 0, max_base, -1, 0) {
             1 -> 1
+            _ -> linear_slot_wide(target_slot, scale, offset)
+        }
+    }
+    machine linear_slot_wide(target_slot: i32, scale: i32, offset: i32) {
+        let width: i32 = omega_unsigned_width(self.parameter_types[target_slot]);
+        let u_slot: OmegaWordUpper = omega_word_upper_min(
+            omega_carrier_word_upper(width),
+            self.entry_word_upper(state, target_slot, 0, -1));
+        let total: OmegaWordUpper = omega_u64_add_upper(
+            omega_u64_mul_upper(OmegaWordUpper::AtMost(scale, 0), u_slot),
+            OmegaWordUpper::AtMost(offset, 0));
+        transition (width > 0) && (scale >= 1) && (offset >= 0) &&
+            (omega_word_upper_fits_width(total, width) == 1) {
+            true -> 1
             _ -> reject()
         }
     }
