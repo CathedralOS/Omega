@@ -374,10 +374,7 @@ machine accept_build_value(
             }
         },
         kind in BuildValue::Quota || kind in BuildValue::InputLimit -> {
-            let number: |policies|::OptionalU64 = match value.length > 0 && value[0] == 43u8 {
-                true -> |cursor|::parse_u64_decimal(@value[1..]),
-                false -> |cursor|::parse_u64_decimal(value)
-            };
+            let number: |policies|::OptionalU64 = |policies|::parse_u64_decimal(value);
             transition number.found {
                 false ->
                     BuildStep::Stop {
@@ -419,8 +416,8 @@ machine accept_build_value(
             }
         },
         kind in BuildValue::WorkBudget -> {
-            let parsed: |policies|::OptionalU64 = |cursor|::parse_u64_decimal(value);
-            transition |tokens|::is_positive_u64_decimal(value) && parsed.found && parsed.value > 0u64 {
+            let parsed: |policies|::OptionalU64 = |policies|::parse_positive_u64(value);
+            transition parsed.found {
                 false -> BuildStep::Stop {
                         command: |request|::Invocation::BuildUsage { reason: |compile|::BuildRefusal::InvalidWorkBudget }
                     },
@@ -456,7 +453,7 @@ machine accept_build_value(
             }
         },
         kind in BuildValue::NetworkMaxDatagram -> {
-            let parsed: |policies|::OptionalU64 = |cursor|::parse_u64_decimal(value);
+            let parsed: |policies|::OptionalU64 = |policies|::parse_u64_decimal(value);
             transition parsed.found && parsed.value <= |policies|::MAX_NETWORK_DATAGRAM_BYTES {
                 false -> BuildStep::Stop {
                         command: |request|::Invocation::BuildUsage { reason: |compile|::BuildRefusal::InvalidNetworkMaxDatagram }
@@ -471,7 +468,7 @@ machine accept_build_value(
         kind in BuildValue::ProgramRead || kind in BuildValue::ProgramWrite || kind in BuildValue::ProgramTimeout -> {
             let is_timeout: bool = kind in BuildValue::ProgramTimeout;
             let timeout_valid: bool = match is_timeout {
-                true -> |tokens|::is_positive_u64_decimal(value),
+                true -> |policies|::parse_positive_u64(value).found,
                 false -> true
             };
             match |tokens|::validate_program_modifier(

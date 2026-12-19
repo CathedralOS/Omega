@@ -404,7 +404,7 @@ machine parse_run_loop(
                                         false -> |request|::Invocation::ReadError,
                                         true -> {
                                             let val_slice: @[u8] = @scratch[0u64..val_len];
-                                            let timeout_valid: bool = is_timeout && |tokens|::is_positive_u64_decimal(val_slice);
+                                            let timeout_valid: bool = is_timeout && |policies|::parse_positive_u64(val_slice).found;
                                             match |policies|::option_value_admissible(val_slice) {
                                                 false -> |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::MissingValue },
                                                 true ->
@@ -457,7 +457,7 @@ machine parse_run_loop(
                                             transition val_len <= scratch.length {
                                                 false -> |request|::Invocation::ReadError,
                                                 true -> {
-                                                    let parsed: |policies|::OptionalU64 = |cursor|::parse_u64_decimal(@scratch[0u64..val_len]);
+                                                    let parsed: |policies|::OptionalU64 = |policies|::parse_u64_decimal(@scratch[0u64..val_len]);
                                                     match parsed.found {
                                                         false -> |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::InvalidMaxBytes },
                                                         true -> {
@@ -484,8 +484,8 @@ machine parse_run_loop(
                                                 false -> |request|::Invocation::ReadError,
                                                 true -> {
                                                     let budget_slice: @[u8] = @scratch[0u64..val_len];
-                                                    let parsed: |policies|::OptionalU64 = |cursor|::parse_u64_decimal(budget_slice);
-                                                    match |tokens|::is_positive_u64_decimal(budget_slice) && parsed.found && parsed.value > 0u64 {
+                                                    let parsed: |policies|::OptionalU64 = |policies|::parse_positive_u64(budget_slice);
+                                                    match parsed.found {
                                                         false -> |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::InvalidWorkBudget },
                                                         true -> {
                                                             state.options.has_work_budget = true;

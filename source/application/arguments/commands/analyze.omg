@@ -188,7 +188,7 @@ machine parse_analyze_loop(
                                                     transition vlen <= output.length {
                                                         false -> |request|::Invocation::ReadError,
                                                         true -> {
-                                                            let parsed: |policies|::OptionalU64 = |cursor|::parse_u64_decimal(@output[0..vlen]);
+                                                            let parsed: |policies|::OptionalU64 = |policies|::parse_u64_decimal(@output[0..vlen]);
                                                             match parsed.found {
                                                                 false ->
                                                                     |request|::Invocation::AnalyzeUsage {
@@ -260,7 +260,7 @@ machine parse_analyze_loop(
                                                     transition vlen <= output.length {
                                                         false -> |request|::Invocation::ReadError,
                                                         true -> {
-                                                            let parsed: |policies|::OptionalU64 = |cursor|::parse_u64_decimal(@output[0..vlen]);
+                                                            let parsed: |policies|::OptionalU64 = |policies|::parse_u64_decimal(@output[0..vlen]);
                                                             match parsed.found && parsed.value <= 4294967295u64 {
                                                                 false ->
                                                                     |request|::Invocation::AnalyzeUsage { reason: |request|::AnalyzeUsageReason::InvalidNumber },
@@ -283,7 +283,7 @@ machine parse_analyze_loop(
                                                     transition vlen <= output.length {
                                                         false -> |request|::Invocation::ReadError,
                                                         true -> {
-                                                            let parsed: |policies|::OptionalU64 = |cursor|::parse_u64_decimal(@output[0..vlen]);
+                                                            let parsed: |policies|::OptionalU64 = |policies|::parse_u64_decimal(@output[0..vlen]);
                                                             match parsed.found && parsed.value <= 255u64 {
                                                                 false ->
                                                                     |request|::Invocation::AnalyzeUsage { reason: |request|::AnalyzeUsageReason::InvalidNumber },
@@ -306,7 +306,7 @@ machine parse_analyze_loop(
                                                     transition vlen <= output.length {
                                                         false -> |request|::Invocation::ReadError,
                                                         true -> {
-                                                            let parsed: |policies|::OptionalU64 = |cursor|::parse_u64_decimal(@output[0..vlen]);
+                                                            let parsed: |policies|::OptionalU64 = |policies|::parse_u64_decimal(@output[0..vlen]);
                                                             match parsed.found && parsed.value <= 4294967295u64 {
                                                                 false ->
                                                                     |request|::Invocation::AnalyzeUsage { reason: |request|::AnalyzeUsageReason::InvalidNumber },
@@ -329,7 +329,7 @@ machine parse_analyze_loop(
                                                     transition vlen <= output.length {
                                                         false -> |request|::Invocation::ReadError,
                                                         true -> {
-                                                            let parsed: |policies|::OptionalU64 = |cursor|::parse_u64_decimal(@output[0..vlen]);
+                                                            let parsed: |policies|::OptionalU64 = |policies|::parse_u64_decimal(@output[0..vlen]);
                                                             match parsed.found && parsed.value <= 255u64 {
                                                                 false ->
                                                                     |request|::Invocation::AnalyzeUsage { reason: |request|::AnalyzeUsageReason::InvalidNumber },
@@ -352,7 +352,7 @@ machine parse_analyze_loop(
                                                     transition vlen <= output.length {
                                                         false -> |request|::Invocation::ReadError,
                                                         true -> {
-                                                            let parsed: |policies|::OptionalU64 = |cursor|::parse_u64_decimal(@output[0..vlen]);
+                                                            let parsed: |policies|::OptionalU64 = |policies|::parse_u64_decimal(@output[0..vlen]);
                                                             match parsed.found {
                                                                 false ->
                                                                     |request|::Invocation::AnalyzeUsage { reason: |request|::AnalyzeUsageReason::InvalidNumber },
@@ -398,7 +398,7 @@ machine parse_analyze_loop(
                                                             transition vlen <= output.length {
                                                                 false -> |request|::Invocation::ReadError,
                                                                 true -> {
-                                                                    let parsed: |policies|::OptionalU64 = |cursor|::parse_u64_decimal(@output[0..vlen]);
+                                                                    let parsed: |policies|::OptionalU64 = |policies|::parse_u64_decimal(@output[0..vlen]);
                                                                     transition {
                                                                         !parsed.found ->
                                                                             |request|::Invocation::AnalyzeUsage {
