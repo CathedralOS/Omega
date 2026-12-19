@@ -1,24 +1,21 @@
-// Recognized core declarations live at their exact canonical file paths in the
-// toolchain core package. Checking a provider's authored body neither selects
+// Recognized declarations live at their exact canonical file paths in the
+// corresponding toolchain package. Checking a provider's authored body neither selects
 // it nor installs an execution domain. A v1 caller can carry these sources
 // without exit power.
 machine OmegaScalarCompiler::core_file_name(
     @mutable self, source: @[u8], name: OmegaRelativeSpan, path: @[u8], spelling: @[u8]
 ) -> i32 {
-    let unit: i32 = self.parser.sources.unit_at(name.start);
-    transition unit >= 0 {
-        true -> owner(self.parser.sources.units[unit])
-        _ -> 0
-    }
-    machine owner(unit: OmegaSourceUnit) {
-        return (self.parser.sources.packages[unit.package].role == 1) &&
-            (self.span_equals(source, unit.path.start, unit.path.end, path) == 1) &&
-            (self.span_equals(source, name.start, name.end, spelling) == 1);
-    }
+    return self.toolchain_file_name(source, name, 1, path, spelling);
 }
 
-machine OmegaScalarCompiler::package_root_name(
-    @mutable self, source: @[u8], name: OmegaRelativeSpan, role: i32, spelling: @[u8]
+machine OmegaScalarCompiler::console_service_name(
+    @mutable self, source: @[u8], name: OmegaRelativeSpan
+) -> i32 {
+    return self.toolchain_file_name(source, name, 2, "console/console.omg", "Console");
+}
+
+machine OmegaScalarCompiler::toolchain_file_name(
+    @mutable self, source: @[u8], name: OmegaRelativeSpan, role: i32, path: @[u8], spelling: @[u8]
 ) -> i32 {
     let unit: i32 = self.parser.sources.unit_at(name.start);
     transition unit >= 0 {
@@ -27,7 +24,8 @@ machine OmegaScalarCompiler::package_root_name(
     }
     machine owner(unit: OmegaSourceUnit) {
         return (self.parser.sources.packages[unit.package].role == role) &&
-            (unit.is_root_file == 1) && (self.span_equals(source, name.start, name.end, spelling) == 1);
+            (self.span_equals(source, unit.path.start, unit.path.end, path) == 1) &&
+            (self.span_equals(source, name.start, name.end, spelling) == 1);
     }
 }
 

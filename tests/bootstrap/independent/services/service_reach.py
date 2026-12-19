@@ -260,7 +260,7 @@ def console_stream_cases():
     fs_slice = fs_src[fs_src.index(b'public data ErrorKind'):fs_src.index(b'public data DirStats')]
     console_src = (
         b'use {omega}/language/core/authority/process_authority.omg as process;\n'
-        b'use filesystem.omg;\n'
+        b'use filesystem/filesystem.omg;\n'
         b'public data ByteRead\n'
         b'    requires (self in ByteRead::Eof) || (self in ByteRead::Error) || ((self in ByteRead::Byte) && (self.value >= 0 && self.value <= 255))\n'
         b'{\n    case Eof;\n    case Byte(value: i32);\n    case Error;\n}\n'
@@ -272,10 +272,10 @@ def console_stream_cases():
         b'}\n'
     )
 
-    def trial(name, app, outcome, *, fs_override=None, console_override=None):
+    def trial(name, app, outcome, *, fs_override=None, console_override=None, console_path='console/console.omg', role=2):
         units = [(0, app), (1, console_override or console_src), (1, fs_override or fs_slice), (2, proc_auth)]
-        paths = ['main.omg', 'console.omg', 'filesystem.omg', 'authority/process_authority.omg']
-        packet, _, _, rows = encode([('app', 0), ('system', 2), ('core', 1)], [(0, 1, 'system')],
+        paths = ['main.omg', console_path, 'filesystem/filesystem.omg', 'authority/process_authority.omg']
+        packet, _, _, rows = encode([('app', 0), ('system', role), ('core', 1)], [(0, 1, 'system')],
                                     units, 0, b'main', paths=paths)
         if isinstance(outcome, tuple):
             code, unit, spelling = outcome
@@ -284,12 +284,12 @@ def console_stream_cases():
         return name, packet, outcome
 
     header = (b'use {omega}/language/core/authority/process_authority.omg as process;\n'
-              b'use {system}/console.omg;\nuse {system}/filesystem.omg;\n')
-    yield trial('console-stream-declaration', b'use {system}/console.omg;\nmachine main() -> u8 { 42u8 }\n', 42)
+              b'use {system}/console/console.omg;\nuse {system}/filesystem/filesystem.omg as fs;\n')
+    yield trial('console-stream-declaration', b'use {system}/console/console.omg;\nmachine main() -> u8 { 42u8 }\n', 42)
     yield trial('console-stream-read-uninstalled',
                 header + b'machine main() -> u8 blocks? reaches |process|::StandardInput {\n'
                 b'    mutable buf: [u8; 4];\n'
-                b'    let r: |filesystem|::IoResult = blocks? |console|::Console::read_stdin_bytes(@mutable buf[..]);\n'
+                b'    let r: |fs|::IoResult = blocks? |console|::Console::read_stdin_bytes(@mutable buf[..]);\n'
                 b'    _ = r; 42u8\n}\n',
                 (2, 1, b'boundary trait Console'))
     yield trial('console-stream-write-uninstalled',
@@ -303,13 +303,17 @@ def console_stream_cases():
                 b'    _ = |console|::Console::read_stdin_bytes(@mutable buf[..]); 42u8\n}\n',
                 (1, 0, b'|console|::Console::read_stdin_bytes'))
     yield trial('console-stream-bad-ioresult',
-                b'use {system}/console.omg;\nmachine main() -> u8 { 42u8 }\n',
+                b'use {system}/console/console.omg;\nmachine main() -> u8 { 42u8 }\n',
                 (2, 1, b'boundary trait Console'),
                 fs_override=fs_slice.replace(b'case Ok(count: u64);', b'case Ok(count: u32);'))
-    yield trial('console-stream-bad-read-param',
-                b'use {system}/console.omg;\nmachine main() -> u8 { 42u8 }\n',
-                (2, 1, b'boundary trait Console'),
-                console_override=console_src.replace(b'buf: @mutable [u8]', b'buf: @[u8]'))
+    # An unrelated declaration can have this spelling and a different
+    # signature. Only the installed Console must match the physical contract.
+    changed = console_src.replace(b'buf: @mutable [u8]', b'buf: @[u8]')
+    entry = b'use {system}/console/console.omg;\nmachine main() -> u8 { 42u8 }\n'
+    yield trial('console-stream-bad-read-param', entry, (2, 1, b'boundary trait Console'), console_override=changed)
+    yield trial('console-unrelated-root', entry.replace(b'console/console.omg', b'console.omg'), 42,
+                console_override=changed, console_path='console.omg')
+    yield trial('console-untrusted-package', entry, 42, console_override=changed, role=0)
 
 
 def byte_output_cases():
