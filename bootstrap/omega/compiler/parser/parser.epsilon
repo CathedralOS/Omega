@@ -898,6 +898,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
             263 -> tuple_pattern_second_token()
             264 -> tuple_pattern_expect_close()
             265 -> pattern_const_arith_rhs_token()
+            266 -> begin_guard_condition()
             19 -> requirement_token()
             23 -> type_constraint_end_token()
             24 -> array_element_token()
@@ -1196,6 +1197,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
             263 -> incomplete_at_end()
             264 -> incomplete_at_end()
             265 -> incomplete_at_end()
+            266 -> incomplete_at_end()
             251 -> requirement_failure(source.len, source.len)
             252 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedConstName, source.len, source.len)
             253 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedConstColon, source.len, source.len)
@@ -7495,8 +7497,46 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     machine transition_arrow_token() {
         transition self.scan.token_kind {
             OmegaTokenKind::Punctuation -> transition_arrow_punctuation()
+            OmegaTokenKind::Keyword -> transition_arrow_keyword()
             _ -> incomplete_root()
         }
+    }
+
+    machine transition_arrow_keyword() {
+        transition self.scan.keyword {
+            OmegaKeywordKind::If -> match_pattern_guard_if()
+            _ -> incomplete_root()
+        }
+    }
+
+    machine match_pattern_guard_if() {
+        transition (self.match_depth > 0) && (self.match_frames[self.match_depth - 1].reading_pattern == 1) {
+            true -> match_named_guard_check(self.match_depth - 1)
+            _ -> incomplete_root()
+        }
+    }
+
+    machine match_named_guard_check(frame: i32) {
+        transition (self.match_frames[frame].integer_subject < 0) &&
+            (self.match_frames[frame].pending_guard < 0) &&
+            ((self.transition_guard.path_member_count != 1) || (source[self.transition_guard.start] != '|')) {
+            true -> match_named_guard_start(frame)
+            _ -> incomplete_root()
+        }
+    }
+
+    machine match_named_guard_start(frame: i32) {
+        self.match_frames[frame].pending_pattern = self.transition_guard;
+        self.transition_guard = self.match_frames[frame].enclosing_pattern;
+        self.match_frames[frame].reading_pattern = 0;
+        transition true { true -> begin_match_arm_guard(frame) }
+    }
+
+    machine begin_match_arm_guard(frame: i32) {
+        self.match_frames[frame].reading_arm_guard = 1;
+        self.transition_has_subject = 0;
+        self.cursor = self.scan.next_cursor;
+        transition true { true -> scan_semantic(266) }
     }
 
     machine transition_arrow_punctuation() {
@@ -7843,6 +7883,8 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         self.match_frames[frame].integer_subject = -1;
         self.match_frames[frame].named_patterns = 0;
         self.match_frames[frame].reading_pattern = 0;
+        self.match_frames[frame].reading_arm_guard = 0;
+        self.match_frames[frame].pending_guard = -1;
         self.match_frames[frame].first_arm = -1;
         self.match_frames[frame].last_arm = -1;
         self.match_frames[frame].block_test = -1;
@@ -7918,6 +7960,18 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
 
     machine match_after_subject() {
         let frame: i32 = self.match_depth - 1;
+        transition self.match_frames[frame].reading_arm_guard {
+            1 -> match_after_arm_guard(frame)
+            _ -> match_after_subject_expr(frame)
+        }
+    }
+    machine match_after_arm_guard(frame: i32) {
+        self.match_frames[frame].pending_guard = self.expression_result;
+        self.match_frames[frame].reading_arm_guard = 0;
+        self.transition_has_subject = 1 - self.match_frames[frame].guarded;
+        transition true { true -> match_true_arrow() }
+    }
+    machine match_after_subject_expr(frame: i32) {
         transition self.match_frames[frame].tuple_match {
             1 -> match_after_second_subject(frame)
             _ -> match_after_first_subject(frame)
@@ -8244,6 +8298,21 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     machine match_true_arrow() {
         transition self.scan.token_kind {
             OmegaTokenKind::Punctuation -> match_true_arrow_punct()
+            OmegaTokenKind::Keyword -> match_true_arrow_keyword()
+            _ -> incomplete_root()
+        }
+    }
+
+    machine match_true_arrow_keyword() {
+        transition self.scan.keyword {
+            OmegaKeywordKind::If -> tuple_match_guard_if(self.match_depth - 1)
+            _ -> incomplete_root()
+        }
+    }
+
+    machine tuple_match_guard_if(frame: i32) {
+        transition (self.match_frames[frame].tuple_match == 1) && (self.match_frames[frame].pending_guard < 0) {
+            true -> begin_match_arm_guard(frame)
             _ -> incomplete_root()
         }
     }
@@ -9069,8 +9138,10 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     }
     machine retain_match_arm_tail(frame: i32, arm: i32) {
         self.match_arms[arm].condition = self.match_frames[frame].subject;
+        self.match_arms[arm].guard = self.match_frames[frame].pending_guard;
         self.match_arms[arm].value = self.expression_result;
         self.match_arms[arm].next_arm = -1;
+        self.match_frames[frame].pending_guard = -1;
         transition self.match_frames[frame].last_arm < 0 {
             true -> first_match_value_arm(frame, arm)
             _ -> next_match_value_arm(frame, arm)
@@ -9169,9 +9240,27 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     }
     machine match_wildcard_tail() {
         transition self.scan.span_equals(source, self.scan.token_start, self.scan.token_end, "if") {
-            1 -> fallback_guard(self.match_frames[self.match_depth - 1])
+            1 -> wildcard_guard_dispatch(self.match_frames[self.match_depth - 1])
             _ -> match_false_arrow()
         }
+    }
+    machine wildcard_guard_dispatch(frame: OmegaMatchExpressionFrame) {
+        transition (frame.named_patterns == 1) && (frame.integer_subject < 0) &&
+            (frame.pending_guard < 0) && (frame.block_test < 0) {
+            true -> case_match_wildcard_guard(self.match_depth - 1)
+            _ -> fallback_guard(frame)
+        }
+    }
+    machine case_match_wildcard_guard(frame: i32) {
+        self.match_frames[frame].pending_pattern.kind = OmegaTransitionGuardKind::Always;
+        self.match_frames[frame].pending_pattern.path_member_count = 0;
+        self.match_frames[frame].pending_pattern.pattern_field_count = 0;
+        self.match_frames[frame].pending_pattern.start = self.scan.token_start;
+        self.match_frames[frame].pending_pattern.end = self.scan.token_end;
+        self.match_frames[frame].pending_second_pattern.kind = OmegaTransitionGuardKind::Always;
+        self.match_frames[frame].pending_second_pattern.path_member_count = 0;
+        self.match_frames[frame].pending_second_pattern.pattern_field_count = 0;
+        transition true { true -> begin_match_arm_guard(frame) }
     }
     // A suffix of guarded wildcards is a predicate match in the fallback
     // of the subject match. Both finish at the same closing brace.

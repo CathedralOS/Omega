@@ -575,6 +575,7 @@ machine OmegaScalarCompiler::demand_drain_stacks(@mutable self, source: @[u8]) {
         self.demand_pattern(source, ma.pattern);
         self.demand_pattern(source, ma.second_pattern);
         self.demand_push_expr(ma.condition);
+        self.demand_push_expr(ma.guard);
         self.demand_push_expr(ma.value);
         transition true { true -> expr_match_arm(ma.next_arm) }
     }

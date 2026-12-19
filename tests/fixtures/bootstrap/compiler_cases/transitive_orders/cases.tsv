@@ -27,3 +27,11 @@ signed-saturating-arithmetic	exit	42
 signed-saturating-mismatch	refuse	1	0	+|
 affine-sum-discard	exit	42
 linear-sum-discard-refused	refuse	2	0	data Token [linear]
+case-match-if-guard	exit	42
+case-match-if-guard-bounds	exit	42
+tuple-case-match-if-guard	exit	42
+case-match-if-guard-nonexhaustive	refuse	1	0	match p
+tuple-case-match-if-guard-nonexhaustive	refuse	1	0	match (a, b)
+case-match-if-guard-nonbool	refuse	1	0	machine bad
+case-match-if-guard-oob-fallback	refuse	2	0	buf[idx]
+case-match-wildcard-if-before-named	exit	42

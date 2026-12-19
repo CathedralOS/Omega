@@ -1188,6 +1188,7 @@ data OmegaValueMatchArm {
     pattern: OmegaPatternSyntax;
     second_pattern: OmegaPatternSyntax;
     condition: i32;
+    guard: i32;
     value: i32;
     next_arm: i32;
 }
@@ -1213,6 +1214,8 @@ data OmegaMatchExpressionFrame {
     integer_subject: i32;
     named_patterns: i32;
     reading_pattern: i32;
+    reading_arm_guard: i32;
+    pending_guard: i32;
     pending_pattern: OmegaPatternSyntax;
     pending_second_pattern: OmegaPatternSyntax;
     enclosing_pattern: OmegaPatternSyntax;

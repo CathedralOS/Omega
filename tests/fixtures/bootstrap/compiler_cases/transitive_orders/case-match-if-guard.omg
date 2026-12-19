@@ -1,0 +1,41 @@
+data Origin [copy] {
+    case Bundled(file: u8, tag: u8);
+    case Local(id: u8);
+}
+
+machine classify(origin: Origin, enabled: bool) -> u8 {
+    match origin {
+        Origin::Bundled { file, .. } if file == 7u8 && enabled -> 42u8,
+        Origin::Bundled { file, tag } if file == 7u8 && tag == 3u8 -> 19u8,
+        Origin::Bundled { .. } -> 11u8,
+        Origin::Local { id } if id > 10u8 -> id,
+        _ -> 5u8
+    }
+}
+
+machine record_if_match(origin: Origin, enabled: bool, out: @mutable [u8])
+    requires out.length >= 1u64
+{
+    match origin {
+        Origin::Bundled { file, .. } if file == 7u8 && enabled -> {
+            out[0u64] = 42u8;
+        },
+        _ -> {}
+    };
+}
+
+machine main() -> u8 {
+    let a: u8 = classify(Origin::Bundled { file: 7u8, tag: 1u8 }, true);
+    let b: u8 = classify(Origin::Bundled { file: 7u8, tag: 3u8 }, false);
+    let c: u8 = classify(Origin::Bundled { file: 7u8, tag: 9u8 }, false);
+    let d: u8 = classify(Origin::Local { id: 15u8 }, false);
+    let e: u8 = classify(Origin::Local { id: 3u8 }, false);
+    mutable buf: [u8; 1] = [0u8];
+    record_if_match(Origin::Bundled { file: 7u8, tag: 0u8 }, false, @mutable buf[..]);
+    let before: u8 = buf[0u64];
+    record_if_match(Origin::Bundled { file: 7u8, tag: 0u8 }, true, @mutable buf[..]);
+    transition a == 42u8 && b == 19u8 && c == 11u8 && d == 15u8 && e == 5u8 && before == 0u8 && buf[0u64] == 42u8 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

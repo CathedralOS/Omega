@@ -14,7 +14,7 @@ machine OmegaScalarCompiler::check_case_match(@mutable self, source: @[u8], owne
         }
     }
     machine wildcard_only(kind: i32) {
-        transition (row.payload0 < 0) && (row.payload1 >= 0) && (kind > 0) && (kind != 2) &&
+        transition (row.payload1 >= 0) && (kind > 0) && (kind != 2) &&
             (self.type_copy(source, kind) == 1) &&
             ((self.type_copy(source, expected) == 1) || (omega_shared_slice_element(expected) > 0)) {
             true -> checked_wildcard(kind)
@@ -23,7 +23,19 @@ machine OmegaScalarCompiler::check_case_match(@mutable self, source: @[u8], owne
     }
     machine checked_wildcard(kind: i32) {
         transition self.check_value(source, owner, state, before, row.payload2, kind) {
-            1 -> otherwise()
+            1 -> wildcard_arms(kind)
+            _ -> 0
+        }
+    }
+    machine wildcard_arms(kind: i32) {
+        transition row.payload0 < 0 {
+            true -> otherwise()
+            _ -> wildcard_cell(kind)
+        }
+    }
+    machine wildcard_cell(kind: i32) {
+        transition self.require_cell(source, state, 98304 + row.payload2, kind) {
+            1 -> arm(-1, row.payload0)
             _ -> 0
         }
     }
@@ -35,20 +47,81 @@ machine OmegaScalarCompiler::check_case_match(@mutable self, source: @[u8], owne
     }
     machine arm(declaration: i32, index: i32) {
         transition index >= 0 {
-            true -> named(declaration, index, self.parser.match_arms[index], self.pattern_scope)
+            true -> arm_kind(declaration, index, self.parser.match_arms[index], self.pattern_scope)
             _ -> fallback(declaration)
         }
     }
+    machine arm_kind(declaration: i32, index: i32, item: OmegaValueMatchArm, outer: i32) {
+        transition item.pattern.kind {
+            OmegaTransitionGuardKind::Always -> check_guard(declaration, index, item, -1, outer)
+            _ -> named(declaration, index, item, outer)
+        }
+    }
     machine named(declaration: i32, index: i32, item: OmegaValueMatchArm, outer: i32) {
+        transition declaration >= 0 {
+            true -> named_sum(declaration, index, item, outer)
+            _ -> unsupported()
+        }
+    }
+    machine named_sum(declaration: i32, index: i32, item: OmegaValueMatchArm, outer: i32) {
         let slot: i32 = self.check_named_case(source, state, before, row.payload2, declaration, item.pattern);
         transition slot >= 0 {
-            true -> result(declaration, index, item, slot, outer)
+            true -> check_guard(declaration, index, item, slot - self.parser.data_items[declaration].first_case, outer)
             _ -> 0
         }
     }
-    machine result(declaration: i32, index: i32, item: OmegaValueMatchArm, slot: i32, outer: i32) {
-        self.match_arm_cases[index] = slot - self.parser.data_items[declaration].first_case;
+    machine check_guard(declaration: i32, index: i32, item: OmegaValueMatchArm, ordinal: i32, outer: i32) {
+        transition item.guard >= 0 {
+            true -> eval_guard(declaration, index, item, ordinal, outer)
+            _ -> result(declaration, index, item, ordinal, outer)
+        }
+    }
+    machine eval_guard(declaration: i32, index: i32, item: OmegaValueMatchArm, ordinal: i32, outer: i32) {
+        let ok: i32 = self.check_value(source, owner, state, before, item.guard, 1);
+        transition ok {
+            1 -> result(declaration, index, item, ordinal, outer)
+            _ -> guard_failed(outer)
+        }
+    }
+    machine guard_failed(outer: i32) {
+        self.pattern_scope = outer;
+        return 0;
+    }
+    machine result(declaration: i32, index: i32, item: OmegaValueMatchArm, ordinal: i32, outer: i32) {
+        self.match_arm_cases[index] = ordinal;
         let prev_tail: i32 = self.value_tail_expr;
+        transition item.guard >= 0 {
+            true -> result_guarded(declaration, index, item, outer, prev_tail)
+            _ -> result_unguarded(declaration, index, item, outer, prev_tail)
+        }
+    }
+    machine result_guarded(declaration: i32, index: i32, item: OmegaValueMatchArm, outer: i32, prev_tail: i32) {
+        let outer_guard: OmegaBranchFact = self.value_guard;
+        let first: i32 = self.first_operand_fact;
+        let count: i32 = self.operand_fact_count;
+        self.enter_branch_outcome(state, item.guard, 1, 1);
+        transition prev_tail == expression {
+            true -> result_guarded_tail(declaration, index, item, outer, prev_tail, outer_guard, first, count)
+            _ -> result_guarded_plain(declaration, index, item, outer, outer_guard, first, count)
+        }
+    }
+    machine result_guarded_tail(declaration: i32, index: i32, item: OmegaValueMatchArm, outer: i32, prev_tail: i32,
+        outer_guard: OmegaBranchFact, first: i32, count: i32) {
+        self.value_tail_expr = item.value;
+        let ok: i32 = self.check_value(source, owner, state, before, item.value, expected);
+        self.value_tail_expr = prev_tail;
+        self.restore_branch_scope(outer_guard, first, count);
+        self.pattern_scope = outer;
+        transition ok { 1 -> arm(declaration, item.next_arm) _ -> 0 }
+    }
+    machine result_guarded_plain(declaration: i32, index: i32, item: OmegaValueMatchArm, outer: i32,
+        outer_guard: OmegaBranchFact, first: i32, count: i32) {
+        let ok: i32 = self.check_value(source, owner, state, before, item.value, expected);
+        self.restore_branch_scope(outer_guard, first, count);
+        self.pattern_scope = outer;
+        transition ok { 1 -> arm(declaration, item.next_arm) _ -> 0 }
+    }
+    machine result_unguarded(declaration: i32, index: i32, item: OmegaValueMatchArm, outer: i32, prev_tail: i32) {
         transition prev_tail == expression {
             true -> result_tail(declaration, index, item, outer, prev_tail)
             _ -> result_plain(declaration, index, item, outer)
@@ -105,14 +178,20 @@ machine OmegaScalarCompiler::check_case_match(@mutable self, source: @[u8], owne
     }
     machine count(declaration: i32, index: i32, covered: i32) {
         transition index >= 0 {
-            true -> mark(declaration, index, covered, self.match_arm_cases[index])
+            true -> mark_check(declaration, index, covered, self.parser.match_arms[index])
             _ -> complete(declaration, covered)
         }
     }
-    machine mark(declaration: i32, index: i32, covered: i32, ordinal: i32) {
+    machine mark_check(declaration: i32, index: i32, covered: i32, arm_row: OmegaValueMatchArm) {
+        transition (arm_row.guard < 0) && (self.match_arm_cases[index] >= 0) {
+            true -> mark(declaration, index, covered, self.match_arm_cases[index], arm_row.next_arm)
+            _ -> count(declaration, arm_row.next_arm, covered)
+        }
+    }
+    machine mark(declaration: i32, index: i32, covered: i32, ordinal: i32, next_arm: i32) {
         let old: i32 = self.match_case_marks[ordinal];
         self.match_case_marks[ordinal] = 1;
-        transition true { true -> count(declaration, self.parser.match_arms[index].next_arm, covered + 1 - old) }
+        transition true { true -> count(declaration, next_arm, covered + 1 - old) }
     }
     machine complete(declaration: i32, covered: i32) {
         transition covered == self.parser.data_items[declaration].case_count { true -> done() _ -> missing() }
@@ -167,14 +246,26 @@ machine OmegaScalarCompiler::check_tuple_case_match(@mutable self, source: @[u8]
     }
     machine check_second_pat(decl1: i32, decl2: i32, index: i32, item: OmegaValueMatchArm, ord1: i32, outer: i32) {
         transition item.second_pattern.kind {
-            OmegaTransitionGuardKind::Always -> result(decl1, decl2, index, item, ord1, -1, outer)
+            OmegaTransitionGuardKind::Always -> check_guard(decl1, decl2, index, item, ord1, -1, outer)
             _ -> check_second_named(decl1, decl2, index, item, ord1, outer)
         }
     }
     machine check_second_named(decl1: i32, decl2: i32, index: i32, item: OmegaValueMatchArm, ord1: i32, outer: i32) {
         let slot2: i32 = self.check_named_case(source, state, before, row.payload5, decl2, item.second_pattern);
         transition slot2 >= 0 {
-            true -> result(decl1, decl2, index, item, ord1, slot2 - self.parser.data_items[decl2].first_case, outer)
+            true -> check_guard(decl1, decl2, index, item, ord1, slot2 - self.parser.data_items[decl2].first_case, outer)
+            _ -> restore_fail(outer)
+        }
+    }
+    machine check_guard(decl1: i32, decl2: i32, index: i32, item: OmegaValueMatchArm, ord1: i32, ord2: i32, outer: i32) {
+        transition item.guard >= 0 {
+            true -> eval_guard(decl1, decl2, index, item, ord1, ord2, outer)
+            _ -> result(decl1, decl2, index, item, ord1, ord2, outer)
+        }
+    }
+    machine eval_guard(decl1: i32, decl2: i32, index: i32, item: OmegaValueMatchArm, ord1: i32, ord2: i32, outer: i32) {
+        transition self.check_value(source, owner, state, before, item.guard, 1) {
+            1 -> result(decl1, decl2, index, item, ord1, ord2, outer)
             _ -> restore_fail(outer)
         }
     }
@@ -186,6 +277,38 @@ machine OmegaScalarCompiler::check_tuple_case_match(@mutable self, source: @[u8]
         self.match_arm_cases[index] = ord1;
         self.match_arm_second_cases[index] = ord2;
         let prev_tail: i32 = self.value_tail_expr;
+        transition item.guard >= 0 {
+            true -> result_guarded(decl1, decl2, item, outer, prev_tail)
+            _ -> result_unguarded(decl1, decl2, item, outer, prev_tail)
+        }
+    }
+    machine result_guarded(decl1: i32, decl2: i32, item: OmegaValueMatchArm, outer: i32, prev_tail: i32) {
+        let outer_guard: OmegaBranchFact = self.value_guard;
+        let first: i32 = self.first_operand_fact;
+        let count: i32 = self.operand_fact_count;
+        self.enter_branch_outcome(state, item.guard, 1, 1);
+        transition prev_tail == expression {
+            true -> result_guarded_tail(decl1, decl2, item, outer, prev_tail, outer_guard, first, count)
+            _ -> result_guarded_plain(decl1, decl2, item, outer, outer_guard, first, count)
+        }
+    }
+    machine result_guarded_tail(decl1: i32, decl2: i32, item: OmegaValueMatchArm, outer: i32, prev_tail: i32,
+        outer_guard: OmegaBranchFact, first: i32, count: i32) {
+        self.value_tail_expr = item.value;
+        let ok: i32 = self.check_value(source, owner, state, before, item.value, expected);
+        self.value_tail_expr = prev_tail;
+        self.restore_branch_scope(outer_guard, first, count);
+        self.pattern_scope = outer;
+        transition ok { 1 -> arm(decl1, decl2, item.next_arm) _ -> 0 }
+    }
+    machine result_guarded_plain(decl1: i32, decl2: i32, item: OmegaValueMatchArm, outer: i32,
+        outer_guard: OmegaBranchFact, first: i32, count: i32) {
+        let ok: i32 = self.check_value(source, owner, state, before, item.value, expected);
+        self.restore_branch_scope(outer_guard, first, count);
+        self.pattern_scope = outer;
+        transition ok { 1 -> arm(decl1, decl2, item.next_arm) _ -> 0 }
+    }
+    machine result_unguarded(decl1: i32, decl2: i32, item: OmegaValueMatchArm, outer: i32, prev_tail: i32) {
         transition prev_tail == expression {
             true -> result_tail(decl1, decl2, item, outer, prev_tail)
             _ -> result_plain(decl1, decl2, item, outer)
@@ -249,7 +372,8 @@ machine OmegaScalarCompiler::check_tuple_case_match(@mutable self, source: @[u8]
     machine cover_match(n1: i32, n2: i32, c1: i32, c2: i32, arm_idx: i32) {
         let a1: i32 = self.match_arm_cases[arm_idx];
         let a2: i32 = self.match_arm_second_cases[arm_idx];
-        transition ((a1 < 0) || (a1 == c1)) && ((a2 < 0) || (a2 == c2)) {
+        transition (self.parser.match_arms[arm_idx].guard < 0) &&
+            ((a1 < 0) || (a1 == c1)) && ((a2 < 0) || (a2 == c2)) {
             true -> cover_inner(n1, n2, c1, c2 + 1)
             _ -> cover_arm(n1, n2, c1, c2, self.parser.match_arms[arm_idx].next_arm)
         }
