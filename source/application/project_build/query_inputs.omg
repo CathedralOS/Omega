@@ -4,6 +4,10 @@
 // admission and the final reply must still verify package and file custody.
 use project_build/activation.omg;
 use project_build/build_sources.omg as sources;
+use project_build/page_slabs.omg;
+use {omega}/language/core/memory/run.omg;
+use {compiler_source_to_psi}/driver/source_batch/parse_source_batch.omg as batch;
+use {compiler_source_to_psi}/driver/source_batch/type_source_batch.omg as typing;
 use {build_entry}/host/query_requests.omg as queries;
 use {build_entry}/host/query_imports.omg as lookup;
 use {build_entry}/product/product_imports.omg as imports;
@@ -26,6 +30,7 @@ public machine request(
     execution: @|activation|::InterpreterWorkspace,
     roots: @|parser|::ParsedRootItems,
     inputs: @|sources|::Workspace,
+    slabs: @|page_slabs|::PageSlabs,
     output: @mutable |authored|::EntryImports
 ) -> Request {
     |authored|::reset(output);
@@ -39,7 +44,7 @@ public machine request(
                 @execution.dependencies.calls[..n],
                 @execution.vm.waiting
             );
-            locate(call, publication, roots, inputs, output)
+            locate(call, publication, roots, inputs, slabs, output)
         }
     }
 }
@@ -49,6 +54,21 @@ machine locate(
     publication: @|frontend|::ApplicationPublicationWorkspace,
     roots: @|parser|::ParsedRootItems,
     inputs: @|sources|::Workspace,
+    slabs: @|page_slabs|::PageSlabs,
+    output: @mutable |authored|::EntryImports
+) -> Request {
+    let additional: @[|batch|::ParsedSource] = |run|::Run::as_slice::<|batch|::ParsedSource in |page_slabs|::ParsedSlabMemory, |batch|::ParsedSource>(@slabs.additional);
+    let typed_pages: @[|typing|::TypedPage] = |run|::Run::as_slice::<|typing|::TypedPage in |page_slabs|::TypedSlabMemory, |typing|::TypedPage>(@slabs.typed_pages);
+    locate_in_slabs(call, publication, roots, inputs, additional, typed_pages, output)
+}
+
+machine locate_in_slabs(
+    call: |queries|::Selection,
+    publication: @|frontend|::ApplicationPublicationWorkspace,
+    roots: @|parser|::ParsedRootItems,
+    inputs: @|sources|::Workspace,
+    additional: @[|batch|::ParsedSource],
+    typed_pages: @[|typing|::TypedPage],
     output: @mutable |authored|::EntryImports
 ) -> Request {
     transition |lookup|::author(call) {
@@ -56,11 +76,11 @@ machine locate(
         |lookup|::Author::Page { serial, source_id as id } -> {
             let count: u64 = inputs.prepared.file_count;
             transition {
-                id >= count || count > inputs.files.length || count > inputs.typed_pages.length -> Request::Refused,
+                id >= count || count > inputs.files.length || count > typed_pages.length -> Request::Refused,
                 inputs.selection.kind != |selected|::SEL_EXPLICIT || inputs.selection.flag_len != count -> Request::Refused,
                 id >= inputs.selection.flags.length || !inputs.selection.flags[id] -> Request::Refused,
-                inputs.typed_pages[id].source_id != id -> Request::Refused,
-                inputs.typed_pages[id].module_scope == |symbols|::SYMBOL_NONE -> Request::Refused,
+                typed_pages[id].source_id != id -> Request::Refused,
+                typed_pages[id].module_scope == |symbols|::SYMBOL_NONE -> Request::Refused,
                 id == 0 ->
                     from_page(
                         call,
@@ -71,21 +91,21 @@ machine locate(
                         @inputs.files[id],
                         @inputs.pool[..],
                         inputs.prepared.byte_count,
-                        inputs.typed_pages[id].generation,
+                        typed_pages[id].generation,
                         output
                     ),
-                id > inputs.additional.length -> Request::Refused,
+                id > additional.length -> Request::Refused,
                 _ ->
                     from_page(
                         call,
                         serial,
                         id,
                         publication,
-                        @inputs.additional[id - 1].parsed.roots,
+                        @additional[id - 1].parsed.roots,
                         @inputs.files[id],
                         @inputs.pool[..],
                         inputs.prepared.byte_count,
-                        inputs.typed_pages[id].generation,
+                        typed_pages[id].generation,
                         output
                     )
             }

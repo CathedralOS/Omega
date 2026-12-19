@@ -6,6 +6,10 @@ use project_build/native_declarations.omg as declarations;
 use {build_entry}/host/bundled_consumption.omg as consumed;
 use commands/packages/toolchain.omg;
 use project_build/build_sources.omg as sources;
+use project_build/page_slabs.omg;
+use {omega}/language/core/memory/run.omg;
+use {compiler_source_to_psi}/driver/source_batch/parse_source_batch.omg as batch;
+use {compiler_source_to_psi}/driver/source_batch/type_source_batch.omg as typing;
 use project_build/bundled_input.omg as bundle;
 use project_build/bundled_query.omg as query;
 use {build_entry}/product/native/native_requirements.omg as contracts;
@@ -73,7 +77,9 @@ public machine capture(
     result: |receiver|::Invocation,
     build: @|frontend|::Stage06Workspace,
     inputs: @|sources|::Workspace,
+    input_slabs: @|page_slabs|::PageSlabs,
     scratch: @mutable |query|::Workspace,
+    scratch_slabs: @mutable |page_slabs|::PageSlabs,
     queue: @mutable Queue
 ) -> bool
     crashes? Trap
@@ -95,10 +101,24 @@ public machine capture(
                         |returned|::Destination::Named { variant, length } ->
                             match {
                                 length == 0 || length > execution.product_text.length -> false,
-                                !visit(execution, build, inputs, scratch, queue, 0, count) -> false,
+                                !visit(execution, build, inputs, input_slabs, scratch, queue, 0, count) -> false,
                                 _ -> {
                                     let limit: u64 = queue.count;
-                                    check_pages(slot, variant, @execution.product_text[..length], library, execution, build, inputs, scratch, queue, 0, limit)
+                                    check_pages(
+                                        slot,
+                                        variant,
+                                        @execution.product_text[..length],
+                                        library,
+                                        execution,
+                                        build,
+                                        inputs,
+                                        input_slabs,
+                                        scratch,
+                                        scratch_slabs,
+                                        queue,
+                                        0,
+                                        limit
+                                    )
                                 }
                             },
                         _ -> false
@@ -128,6 +148,25 @@ machine visit(
     execution: @|activation|::InterpreterWorkspace,
     build: @|frontend|::Stage06Workspace,
     inputs: @|sources|::Workspace,
+    input_slabs: @|page_slabs|::PageSlabs,
+    scratch: @mutable |query|::Workspace,
+    queue: @mutable Queue,
+    cursor: u64,
+    count: u64
+) -> bool
+    requires cursor <= count
+{
+    let typed_pages: @[|typing|::TypedPage] = |run|::Run::as_slice::<|typing|::TypedPage in |page_slabs|::TypedSlabMemory, |typing|::TypedPage>(@input_slabs.typed_pages);
+    let additional: @[|batch|::ParsedSource] = |run|::Run::as_slice::<|batch|::ParsedSource in |page_slabs|::ParsedSlabMemory, |batch|::ParsedSource>(@input_slabs.additional);
+    visit_loop(execution, build, inputs, typed_pages, additional, scratch, queue, cursor, count)
+}
+
+machine visit_loop(
+    execution: @|activation|::InterpreterWorkspace,
+    build: @|frontend|::Stage06Workspace,
+    inputs: @|sources|::Workspace,
+    typed_pages: @[|typing|::TypedPage],
+    additional: @[|batch|::ParsedSource],
     scratch: @mutable |query|::Workspace,
     queue: @mutable Queue,
     cursor: u64,
@@ -144,13 +183,13 @@ machine visit(
             let id: u64 = row.declaration.selecting_machine.source_id;
             let live: u64 = inputs.prepared.file_count;
             transition {
-                id >= live || live > inputs.files.length || live > inputs.typed_pages.length || id >= inputs.selection.flags.length -> false,
+                id >= live || live > inputs.files.length || live > typed_pages.length || id >= inputs.selection.flags.length -> false,
                 inputs.selection.kind != |selected|::SEL_EXPLICIT || inputs.selection.flag_len != live || !inputs.selection.flags[id] -> false,
-                inputs.typed_pages[id].source_id != id || inputs.typed_pages[id].module_scope == |symbols|::SYMBOL_NONE -> false,
+                typed_pages[id].source_id != id || typed_pages[id].module_scope == |symbols|::SYMBOL_NONE -> false,
                 inputs.prepared.byte_count > inputs.pool.length || !author(build, row) || inputs.files[id].source_id.index != id -> false,
                 _ -> {
-                    let generation: u32 = inputs.typed_pages[id].generation;
-                    let selected_page: |imports|::Selection = select_page(build, execution, inputs, row, id, generation, @mutable scratch.selected);
+                    let generation: u32 = typed_pages[id].generation;
+                    let selected_page: |imports|::Selection = select_page(build, execution, inputs, additional, row, id, generation, @mutable scratch.selected);
                     transition selected_page {
                         |imports|::Selection::Local { ordinal } -> {
                             let page: u64 = lookup(queue, id, generation, ordinal, 0);
@@ -171,7 +210,7 @@ machine visit(
                                         false -> {}
                                     };
                                     queue.by_formation[cursor] = page;
-                                    visit(execution, build, inputs, scratch, queue, cursor + 1, count)
+                                    visit_loop(execution, build, inputs, typed_pages, additional, scratch, queue, cursor + 1, count)
                                 }
                             }
                         },
@@ -187,6 +226,7 @@ machine select_page(
     build: @|frontend|::Stage06Workspace,
     execution: @|activation|::InterpreterWorkspace,
     inputs: @|sources|::Workspace,
+    additional: @[|batch|::ParsedSource],
     row: |sites|::Selection,
     id: u64,
     generation: u32,
@@ -194,8 +234,8 @@ machine select_page(
 ) -> |imports|::Selection {
     match {
         id == 0 -> from_page(@build.parsed.roots, row, @execution.dependencies.native.names, inputs, id, generation, output),
-        id - 1 >= inputs.additional.length -> |imports|::Selection::Refused,
-        _ -> from_page(@inputs.additional[id - 1].parsed.roots, row, @execution.dependencies.native.names, inputs, id, generation, output)
+        id - 1 >= additional.length -> |imports|::Selection::Refused,
+        _ -> from_page(@additional[id - 1].parsed.roots, row, @execution.dependencies.native.names, inputs, id, generation, output)
     }
 }
 
@@ -288,6 +328,7 @@ machine pin(
     next: u64,
     execution: @|activation|::InterpreterWorkspace,
     scratch: @mutable |query|::Workspace,
+    scratch_slabs: @mutable |page_slabs|::PageSlabs,
     queue: @mutable Queue
 ) -> bool
     crashes? Trap
@@ -330,8 +371,8 @@ machine pin(
                                 |pages|::Pages::Joined { member as product, used as extent,.. } -> {
                                     let total: u64 = execution.dependencies.native.formation_count;
                                     transition {
-                                        !|query|::check_entry(library, 0, product, extent, "", scratch) -> false,
-                                        !verify_group(library.batch.sources[0].package_key, next, execution, scratch, queue, 0, total) -> false,
+                                        !|query|::check_entry(library, 0, product, extent, "", scratch, scratch_slabs) -> false,
+                                        !verify_group(library.batch.sources[0].package_key, next, execution, scratch, scratch_slabs, queue, 0, total) -> false,
                                         _ -> absorb(scratch)
                                     }
                                 },
@@ -358,7 +399,9 @@ machine check_pages(
     execution: @|activation|::InterpreterWorkspace,
     build: @|frontend|::Stage06Workspace,
     inputs: @|sources|::Workspace,
+    input_slabs: @|page_slabs|::PageSlabs,
     scratch: @mutable |query|::Workspace,
+    scratch_slabs: @mutable |page_slabs|::PageSlabs,
     queue: @mutable Queue,
     index: u64,
     limit: u64
@@ -380,12 +423,37 @@ machine check_pages(
                 cursor >= queue.by_formation.length || queue.by_formation[cursor] != index -> false,
                 _ -> {
                     let row: |sites|::Selection = execution.dependencies.native.formations[cursor];
-                    transition select_page(build, execution, inputs, row, id, page.generation, @mutable scratch.selected) {
+                    transition select_page(
+                            build,
+                            execution,
+                            inputs,
+                            |run|::Run::as_slice::<|batch|::ParsedSource in |page_slabs|::ParsedSlabMemory, |batch|::ParsedSource>(@input_slabs.additional),
+                            row,
+                            id,
+                            page.generation,
+                            @mutable scratch.selected
+                        ) {
                         |imports|::Selection::Local { ordinal } -> {
                             transition {
                                 ordinal != page.ordinal -> false,
-                                !pin(slot, variant, name, library, inputs.files[id], @inputs.pool[..used], index, execution, scratch, queue) -> false,
-                                _ -> check_pages(slot, variant, name, library, execution, build, inputs, scratch, queue, index + 1, limit)
+                                !pin(slot, variant, name, library, inputs.files[id], @inputs.pool[..used], index, execution, scratch, scratch_slabs, queue) ->
+                                    false,
+                                _ ->
+                                    check_pages(
+                                        slot,
+                                        variant,
+                                        name,
+                                        library,
+                                        execution,
+                                        build,
+                                        inputs,
+                                        input_slabs,
+                                        scratch,
+                                        scratch_slabs,
+                                        queue,
+                                        index + 1,
+                                        limit
+                                    )
                             }
                         },
                         _ -> false
@@ -401,6 +469,7 @@ machine verify_group(
     index: u64,
     execution: @|activation|::InterpreterWorkspace,
     scratch: @mutable |query|::Workspace,
+    scratch_slabs: @|page_slabs|::PageSlabs,
     queue: @mutable Queue,
     cursor: u64,
     count: u64
@@ -412,7 +481,7 @@ machine verify_group(
     transition {
         cursor == count -> true,
         cursor >= queue.by_formation.length || cursor >= queue.anchors.length || cursor >= execution.dependencies.native.formations.length -> false,
-        queue.by_formation[cursor] != index -> verify_group(package, index, execution, scratch, queue, cursor + 1, count),
+        queue.by_formation[cursor] != index -> verify_group(package, index, execution, scratch, scratch_slabs, queue, cursor + 1, count),
         queue.checked >= count -> false,
         _ -> {
             let anchor: |declarations|::Anchor = |declarations|::resolve(
@@ -420,6 +489,7 @@ machine verify_group(
                 execution.dependencies.native.formations[cursor],
                 @execution.dependencies.native.names,
                 scratch,
+                scratch_slabs,
                 @mutable queue.contracts
             );
             transition {
@@ -433,7 +503,7 @@ machine verify_group(
                     };
                     queue.anchors[cursor] = anchor;
                     queue.checked = queue.checked + 1;
-                    verify_group(package, index, execution, scratch, queue, cursor + 1, count)
+                    verify_group(package, index, execution, scratch, scratch_slabs, queue, cursor + 1, count)
                 }
             }
         }

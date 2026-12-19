@@ -15,6 +15,8 @@ use {compiler_source_to_psi}/source-syntax/source_syntax.omg as syntax;
 use {source_admission}/custody.omg;
 use {symbol_table}/source_selection.omg as scope;
 use project_build/build_sources.omg as sources;
+use project_build/page_slabs.omg;
+use {omega}/language/core/memory/run.omg;
 
 public machine select(
     plan: @|planner|::ValidatedBuildPlan,
@@ -61,7 +63,8 @@ public machine bind(
     workspace: @|bundled|::Workspace,
     host: @|requests|::Host,
     entry: @|syntax|::ParsedText,
-    inputs: @mutable |sources|::Workspace
+    inputs: @mutable |sources|::Workspace,
+    slabs: @mutable |page_slabs|::PageSlabs
 ) -> |pages|::Result
     crashes? Trap
 {
@@ -80,7 +83,8 @@ public machine bind(
                 !|supply|::matches_closed_bundles(plan, host, children, digest, @workspace.bytes[..used], @workspace.audit.records[..count]) ->
                     |pages|::Result::Refused,
                 !checkout_roots(children, @workspace.audit.records[..count], used, @mutable roots[..slots], 0) -> |pages|::Result::Refused,
-                !read_pages(entry, inputs, @mutable generations[..files], 0) -> |pages|::Result::Refused,
+                !read_pages(entry, inputs, |run|::Run::as_slice::<|batch|::ParsedSource in |page_slabs|::ParsedSlabMemory, |batch|::ParsedSource>(@slabs.additional), @mutable generations[..files], 0) ->
+                    |pages|::Result::Refused,
                 _ -> {
                     let installed: |pages|::Result = |pages|::bind(
                         plan,
@@ -100,7 +104,7 @@ public machine bind(
                     );
                     transition installed {
                         |pages|::Result::Bound { .. } -> {
-                            transition |sources|::parse_supplied(inputs, @next.selection, @mutable next.prepared) {
+                            transition |sources|::parse_supplied(inputs, slabs, @next.selection, @mutable next.prepared) {
                                 |batch|::BatchResult::Complete { .. } -> {
                                     inputs.prepared = next.prepared;
                                     inputs.selection.flags = next.selection.flags;
@@ -122,6 +126,7 @@ public machine bind(
     machine read_pages(
         entry: @|syntax|::ParsedText,
         inputs: @|sources|::Workspace,
+        additional: @[|batch|::ParsedSource],
         generations: @mutable [u32],
         index: u64
     ) -> bool
@@ -130,18 +135,18 @@ public machine bind(
     {
         transition {
             index == generations.length -> true,
-            index >= inputs.files.length || index > inputs.additional.length -> false,
+            index >= inputs.files.length || index > additional.length -> false,
             _ -> {
                 let length: u64 = inputs.files[index].source.len;
                 let generation: u32 = match index == 0 {
                     true -> identify(entry, length),
-                    false -> identify(@inputs.additional[index - 1].parsed, length)
+                    false -> identify(@additional[index - 1].parsed, length)
                 };
                 transition {
                     (generation as u64) != index +| 1 -> false,
                     _ -> {
                         generations[index] = generation;
-                        read_pages(entry, inputs, generations, index + 1)
+                        read_pages(entry, inputs, additional, generations, index + 1)
                     }
                 }
             }

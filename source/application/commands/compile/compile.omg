@@ -6,6 +6,7 @@ use saved_program/input.omg as snapshot;
 use read_file.omg as pages;
 use arguments/build_inputs.omg as capture;
 use project_build/build_inputs.omg as inventory;
+use project_build/page_slabs.omg;
 use commands/compile/saved_psi.omg as saved;
 use {cli_options}/compile.omg;
 use {backend_target}/target_profile.omg as profile;
@@ -664,12 +665,46 @@ machine prepare_targets(
     crashes? Abort
 {
     transition slots.length > 0 {
-        true -> blocks? prepare_batch(entry, directory, targets, request, inputs, @mutable slots[0]),
         false -> {
             unavailable();
             false
+        },
+        true -> {
+            transition |page_slabs|::allocate_project(
+                    |page_slabs|::HOSTED_PAGE_CAPACITY,
+                    |page_slabs|::HOSTED_PAGE_CAPACITY,
+                    |page_slabs|::DEFAULT_PAGE_CAPACITY
+                ) {
+                |page_slabs|::ProjectAllocation::Failed -> {
+                    |err|::ErrorConsole::write_line("omega: virtual memory allocation failed");
+                    false
+                },
+                |page_slabs|::ProjectAllocation::Ready { slabs as owned_slabs } ->
+                    blocks? prepare_batch_with_slabs(entry, directory, targets, request, inputs, @mutable slots[0], move owned_slabs)
+            }
         }
     }
+}
+
+machine prepare_batch_with_slabs(
+    entry: @[u8],
+    directory: @[u8],
+    targets: |compile|::RequestedTargets,
+    request: |compile|::ProjectBuildRequest,
+    inputs: @|capture|::Inventory,
+    batch: @mutable BatchWorkspace,
+    owned_slabs: |page_slabs|::ProjectSlabs
+) -> bool
+    reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    mutable slabs: |page_slabs|::ProjectSlabs = move owned_slabs;
+    let built: bool = blocks? prepare_batch(entry, directory, targets, request, inputs, batch, @mutable slabs);
+    |page_slabs|::release_project(move slabs);
+    built
 }
 
 machine prepare_batch(
@@ -678,7 +713,8 @@ machine prepare_batch(
     targets: |compile|::RequestedTargets,
     request: |compile|::ProjectBuildRequest,
     inputs: @|capture|::Inventory,
-    batch: @mutable BatchWorkspace
+    batch: @mutable BatchWorkspace,
+    slabs: @mutable |page_slabs|::ProjectSlabs
 ) -> bool
     reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch
     blocks?
@@ -689,7 +725,7 @@ machine prepare_batch(
     transition {
         !request.input.saved -> {
             mutable none: [|prefix|::IdentitySlot; 1];
-            blocks? prepare_snapshot("", @mutable none[..0], entry, directory, targets, request, inputs, batch)
+            blocks? prepare_snapshot("", @mutable none[..0], entry, directory, targets, request, inputs, batch, slabs)
         },
         !request.input.trusted -> {
             |err|::ErrorConsole::write_line("error: saved Psi execution requires --trusted-artifact with the manifest identity supplied by the trusted producer");
@@ -714,7 +750,7 @@ machine prepare_batch(
                                     false
                                 },
                                 |index_pages|::Allocation::Ready { index } -> {
-                                    blocks? prepare_indexed(@storage[..length], move index, entry, directory, targets, request, inputs, batch)
+                                    blocks? prepare_indexed(@storage[..length], move index, entry, directory, targets, request, inputs, batch, slabs)
                                 }
                             },
                         false -> false
@@ -735,7 +771,8 @@ machine prepare_indexed(
     targets: |compile|::RequestedTargets,
     request: |compile|::ProjectBuildRequest,
     inputs: @|capture|::Inventory,
-    batch: @mutable BatchWorkspace
+    batch: @mutable BatchWorkspace,
+    slabs: @mutable |page_slabs|::ProjectSlabs
 ) -> bool
     reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch
     blocks?
@@ -745,7 +782,7 @@ machine prepare_indexed(
 {
     mutable active: |index_pages|::Index = move index;
     let index_slots: @mutable [|prefix|::IdentitySlot] = |run|::Run::as_mut_slice::<|prefix|::IdentitySlot in |index_pages|::IndexMemory, |prefix|::IdentitySlot>(@mutable active.storage);
-    let accepted: bool = blocks? prepare_snapshot(artifact, index_slots, entry, directory, targets, request, inputs, batch);
+    let accepted: bool = blocks? prepare_snapshot(artifact, index_slots, entry, directory, targets, request, inputs, batch, slabs);
     |index_pages|::release(move active);
     accepted
 }
@@ -758,7 +795,8 @@ machine prepare_snapshot(
     targets: |compile|::RequestedTargets,
     request: |compile|::ProjectBuildRequest,
     inputs: @|capture|::Inventory,
-    batch: @mutable BatchWorkspace
+    batch: @mutable BatchWorkspace,
+    slabs: @mutable |page_slabs|::ProjectSlabs
 ) -> bool
     reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch
     blocks?
@@ -805,7 +843,8 @@ machine prepare_snapshot(
                                 @batch.path[..],
                                 request,
                                 inputs,
-                                @mutable batch.project
+                                @mutable batch.project,
+                                slabs
                             ),
                         |inventory|::Admission::Refused -> false
                     };
@@ -844,7 +883,8 @@ machine compile_batch(
     path: @[u8],
     request: |compile|::ProjectBuildRequest,
     inputs: @|capture|::Inventory,
-    project: @mutable |build|::Project
+    project: @mutable |build|::Project,
+    slabs: @mutable |page_slabs|::ProjectSlabs
 ) -> bool
     reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch
     blocks?
@@ -869,7 +909,8 @@ machine compile_batch(
                                 entry,
                                 request.verbose,
                                 request.mode in |compile|::ProjectBuildModeKind::Check,
-                                project
+                                project,
+                                @mutable slabs.root
                             ),
                         false -> false
                     },
@@ -877,7 +918,7 @@ machine compile_batch(
             };
             project.loaded = loaded;
             mutable failed: [bool; 15];
-            let count: u64 = blocks? plan_targets(artifact, ids, rows, batch, result, entry, path, request, inputs, project, @mutable failed[..], 0, 0);
+            let count: u64 = blocks? plan_targets(artifact, ids, rows, batch, result, entry, path, request, inputs, project, slabs, @mutable failed[..], 0, 0);
             match batch && !request.input.saved && count > 0 {
                 true -> {
                     write_count(count);
@@ -957,6 +998,7 @@ machine plan_targets(
     request: |compile|::ProjectBuildRequest,
     inputs: @|capture|::Inventory,
     project: @mutable |build|::Project,
+    slabs: @mutable |page_slabs|::ProjectSlabs,
     failed: @mutable [bool],
     index: u64,
     failures: u64
@@ -995,6 +1037,7 @@ machine plan_targets(
                                 true ->
                                     blocks? |build|::plan_target(
                                         project,
+                                        slabs,
                                         entry,
                                         @path[..root_end],
                                         @path[..end],
@@ -1037,8 +1080,8 @@ machine plan_targets(
                 false -> {}
             };
             transition ok {
-                true -> blocks? plan_targets(artifact, ids, rows, batch, result, entry, path, request, inputs, project, failed, index + 1, failures),
-                false -> blocks? plan_targets(artifact, ids, rows, batch, result, entry, path, request, inputs, project, failed, index + 1, failures + 1)
+                true -> blocks? plan_targets(artifact, ids, rows, batch, result, entry, path, request, inputs, project, slabs, failed, index + 1, failures),
+                false -> blocks? plan_targets(artifact, ids, rows, batch, result, entry, path, request, inputs, project, slabs, failed, index + 1, failures + 1)
             }
         }
     }

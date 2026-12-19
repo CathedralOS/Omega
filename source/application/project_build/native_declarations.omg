@@ -1,6 +1,8 @@
 // Check one retained formation in the Product entry selected by the issuing
 // import. Only positions in that pinned member survive reuse of Stage 03.
 use project_build/bundled_query.omg as query;
+use project_build/page_slabs.omg;
+use {omega}/language/core/memory/run.omg;
 use {build_entry}/product/native/native_requirements.omg as contracts;
 use {build_entry}/host/native_sites.omg as sites;
 use {build_entry}/host/query_subject.omg as subject;
@@ -31,58 +33,78 @@ public machine resolve(
     row: |sites|::Selection,
     names: @|symbols|::NamePool,
     scratch: @mutable |query|::Workspace,
+    scratch_slabs: @|page_slabs|::PageSlabs,
+    work: @mutable |contracts|::Storage
+) -> Anchor
+    crashes? Trap
+{
+    let typed_pages: @[|typing|::TypedPage] = |run|::Run::as_slice::<|typing|::TypedPage in |page_slabs|::TypedSlabMemory, |typing|::TypedPage>(@scratch_slabs.typed_pages);
+    resolve_with_typed_pages(package, row, names, scratch, typed_pages, work)
+}
+
+machine resolve_with_typed_pages(
+    package: [u8; 32],
+    row: |sites|::Selection,
+    names: @|symbols|::NamePool,
+    scratch: @mutable |query|::Workspace,
+    typed_pages: @[|typing|::TypedPage],
     work: @mutable |contracts|::Storage
 ) -> Anchor
     crashes? Trap
 {
     let missing: Anchor = Anchor { .. };
-    let file: |custody|::SourceFile = scratch.inputs.files[0];
-    let binding: @|resolution|::ResolvedPage = @scratch.inputs.entry_binding;
-    let page: @|typing|::TypedPage = @scratch.inputs.typed_pages[0];
-    let length: u64 = scratch.inputs.source_length;
-    let used: u64 = scratch.inputs.prepared.byte_count;
-    let captured: u64 = scratch.captured.used;
-    let generation: u32 = binding.generation;
-    transition {
-        !(scratch.resolution in |resolution|::ModuleResult::Complete) || !(scratch.typing_result in |typing|::ModuleResult::Complete) -> missing,
-        !scratch.inputs.captured.product || scratch.inputs.prepared.file_count == 0 || scratch.inputs.prepared.file_count > scratch.inputs.files.length ->
-            missing,
-        length == 0 || length > captured || captured > used || used > scratch.inputs.pool.length -> missing,
-        file.source.start != 0 || !file.has_package_identity || !|provenance|::package_key_is_valid(file.package_identity) -> missing,
-        // A Build may select its own private Product service. Verify
-        // package ownership independently of the trait visibility flag.
-        !|provenance|::package_key_eq(file.package_identity, |provenance|::PackageKeyIdentity { digest: package }) -> missing,
-        binding.source_id != 0 || !|subject|::matches_entry(@file, binding.source_id, length) -> missing,
-        !binding.headers_only || binding.member_owner != 0 || !page.headers_only || page.member_owner != 0 || binding.module_scope != |symbols|::ROOT_SYMBOL || page.module_scope != binding.module_scope ->
-            missing,
-        page.source_id != binding.source_id || generation == 0 || page.generation != generation -> missing,
-        scratch.product.parsed.roots.tables.text.count != 1 || scratch.product.parsed.roots.tables.text.sources[0].generation != generation -> missing,
-        (scratch.product.parsed.roots.tables.text.sources[0].text_len as u64) != length -> missing,
-        !|symbols|::is_ok(@scratch.product.resolved) || !|types|::is_ok(@scratch.product.typed) -> missing,
-        !scratch.product.resolved.has_file_selection || scratch.product.resolved.module_in_build_scope[0] -> missing,
-        _ -> {
-            let local: @[u8] = requirement(row.declaration, names, @scratch.selected, @scratch.inputs.pool[..captured], file, scratch.captured.files[1]);
-            let split: u64 = delimiter(local, 58, 0);
-            let second: u64 = split +| 1;
-            let suffix: u64 = split +| 2;
+    transition typed_pages.length == 0 {
+        true -> missing,
+        false -> {
+            let file: |custody|::SourceFile = scratch.inputs.files[0];
+            let binding: @|resolution|::ResolvedPage = @scratch.inputs.entry_binding;
+            let page: @|typing|::TypedPage = @typed_pages[0];
+            let length: u64 = scratch.inputs.source_length;
+            let used: u64 = scratch.inputs.prepared.byte_count;
+            let captured: u64 = scratch.captured.used;
+            let generation: u32 = binding.generation;
             transition {
-                split == 0 || split >= local.length || second >= local.length || suffix >= local.length || local[second] != 58 -> missing,
+                !(scratch.resolution in |resolution|::ModuleResult::Complete) || !(scratch.typing_result in |typing|::ModuleResult::Complete) -> missing,
+                !scratch.inputs.captured.product || scratch.inputs.prepared.file_count == 0 || scratch.inputs.prepared.file_count > scratch.inputs.files.length ->
+                    missing,
+                length == 0 || length > captured || captured > used || used > scratch.inputs.pool.length -> missing,
+                file.source.start != 0 || !file.has_package_identity || !|provenance|::package_key_is_valid(file.package_identity) -> missing,
+                // A Build may select its own private Product service. Verify
+                // package ownership independently of the trait visibility flag.
+                !|provenance|::package_key_eq(file.package_identity, |provenance|::PackageKeyIdentity { digest: package }) -> missing,
+                binding.source_id != 0 || !|subject|::matches_entry(@file, binding.source_id, length) -> missing,
+                !binding.headers_only || binding.member_owner != 0 || !page.headers_only || page.member_owner != 0 || binding.module_scope != |symbols|::ROOT_SYMBOL || page.module_scope != binding.module_scope ->
+                    missing,
+                page.source_id != binding.source_id || generation == 0 || page.generation != generation -> missing,
+                scratch.product.parsed.roots.tables.text.count != 1 || scratch.product.parsed.roots.tables.text.sources[0].generation != generation -> missing,
+                (scratch.product.parsed.roots.tables.text.sources[0].text_len as u64) != length -> missing,
+                !|symbols|::is_ok(@scratch.product.resolved) || !|types|::is_ok(@scratch.product.typed) -> missing,
+                !scratch.product.resolved.has_file_selection || scratch.product.resolved.module_in_build_scope[0] -> missing,
                 _ -> {
-                    |typing|::load_binding(binding, @mutable scratch.product.resolved);
-                    |typing|::load_page(page, @mutable scratch.product.typed);
-                    locate(
-                        @local[..split],
-                        @local[suffix..],
-                        row.declaration.operand.subject.applied,
-                        @file,
-                        @scratch.inputs.pool[..used],
-                        binding,
-                        @scratch.product.parsed.roots,
-                        @scratch.product.resolved,
-                        @scratch.product.typed,
-                        @mutable scratch.encoded[..],
-                        work
-                    )
+                    let local: @[u8] = requirement(row.declaration, names, @scratch.selected, @scratch.inputs.pool[..captured], file, scratch.captured.files[1]);
+                    let split: u64 = delimiter(local, 58, 0);
+                    let second: u64 = split +| 1;
+                    let suffix: u64 = split +| 2;
+                    transition {
+                        split == 0 || split >= local.length || second >= local.length || suffix >= local.length || local[second] != 58 -> missing,
+                        _ -> {
+                            |typing|::load_binding(binding, @mutable scratch.product.resolved);
+                            |typing|::load_page(page, @mutable scratch.product.typed);
+                            locate(
+                                @local[..split],
+                                @local[suffix..],
+                                row.declaration.operand.subject.applied,
+                                @file,
+                                @scratch.inputs.pool[..used],
+                                binding,
+                                @scratch.product.parsed.roots,
+                                @scratch.product.resolved,
+                                @scratch.product.typed,
+                                @mutable scratch.encoded[..],
+                                work
+                            )
+                        }
+                    }
                 }
             }
         }

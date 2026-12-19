@@ -2,6 +2,11 @@
 // receiver. Check and retain each Product batch before its pages are reused.
 use project_build/activation.omg;
 use project_build/build_sources.omg as sources;
+use project_build/page_slabs.omg;
+use {omega}/language/core/memory/run.omg;
+use {compiler_source_to_psi}/driver/source_batch/parse_source_batch.omg as batch;
+use {compiler_source_to_psi}/driver/source_batch/resolve_source_batch.omg as resolver;
+use {compiler_source_to_psi}/driver/source_batch/type_source_batch.omg as typing;
 use {build_entry}/host/query_requests.omg as queries;
 use {build_entry}/host/query_sites.omg as roster;
 use {build_entry}/activation/receiver_inputs.omg as receiver;
@@ -138,7 +143,22 @@ machine records_on_page(
 }
 
 machine additional(
-    inputs: @|sources|::Workspace,
+    slabs: @|page_slabs|::PageSlabs,
+    index: u64,
+    count: u64
+) -> bool
+    requires index <= count
+{
+    let additional_pages: @[|batch|::ParsedSource] = |run|::Run::as_slice::<|batch|::ParsedSource in |page_slabs|::ParsedSlabMemory, |batch|::ParsedSource>(@slabs.additional);
+    let additional_bindings: @[|resolver|::ResolvedPage] = |run|::Run::as_slice::<|resolver|::ResolvedPage in |page_slabs|::ResolvedSlabMemory, |resolver|::ResolvedPage>(@slabs.additional_bindings);
+    let typed_pages: @[|typing|::TypedPage] = |run|::Run::as_slice::<|typing|::TypedPage in |page_slabs|::TypedSlabMemory, |typing|::TypedPage>(@slabs.typed_pages);
+    additional_loop(additional_pages, additional_bindings, typed_pages, index, count)
+}
+
+machine additional_loop(
+    additional_pages: @[|batch|::ParsedSource],
+    additional_bindings: @[|resolver|::ResolvedPage],
+    typed_pages: @[|typing|::TypedPage],
     index: u64,
     count: u64
 ) -> bool
@@ -147,27 +167,30 @@ machine additional(
 {
     transition {
         index == count -> true,
-        index >= inputs.additional.length || index >= inputs.additional_bindings.length || index + 1 >= inputs.typed_pages.length -> false,
-        !inputs.additional_bindings[index].headers_only || inputs.additional_bindings[index].member_owner != 0 || !inputs.typed_pages[index + 1].headers_only || inputs.typed_pages[index + 1].member_owner != 0 ->
+        index >= additional_pages.length || index >= additional_bindings.length || index + 1 >= typed_pages.length -> false,
+        !additional_bindings[index].headers_only || additional_bindings[index].member_owner != 0 || !typed_pages[index + 1].headers_only || typed_pages[index + 1].member_owner != 0 ->
             false,
-        !record_page(@inputs.additional[index].parsed.roots) -> false,
-        _ -> additional(inputs, index + 1, count)
+        !record_page(@additional_pages[index].parsed.roots) -> false,
+        _ -> additional_loop(additional_pages, additional_bindings, typed_pages, index + 1, count)
     }
 }
 
 public machine checked_pages(
     product: @|parser|::ParsedRootItems,
-    inputs: @|sources|::Workspace
+    inputs: @|sources|::Workspace,
+    slabs: @|page_slabs|::PageSlabs
 ) -> bool {
     let count: u64 = inputs.requests.local_count;
+    let typed_pages: @[|typing|::TypedPage] = |run|::Run::as_slice::<|typing|::TypedPage in |page_slabs|::TypedSlabMemory, |typing|::TypedPage>(@slabs.typed_pages);
     transition {
-        count >= inputs.prepared.file_count || inputs.prepared.file_count > inputs.files.length || inputs.prepared.byte_count > inputs.pool.length -> false,
+        count >= inputs.prepared.file_count || inputs.prepared.file_count > inputs.files.length || inputs.prepared.byte_count > inputs.pool.length || typed_pages.length == 0 ->
+            false,
         // Only the entry can own the queried member. Imported
         // pages contribute declarations, never a substitute owner.
-        !inputs.entry_binding.headers_only || !inputs.typed_pages[0].headers_only || inputs.entry_binding.member_owner == 0 || inputs.typed_pages[0].member_owner != inputs.entry_binding.member_owner ->
+        !inputs.entry_binding.headers_only || !typed_pages[0].headers_only || inputs.entry_binding.member_owner == 0 || typed_pages[0].member_owner != inputs.entry_binding.member_owner ->
             false,
         inputs.requests.package_count != 0 || !record_page(product) -> false,
-        _ -> additional(inputs, 0, count)
+        _ -> additional(slabs, 0, count)
     }
 }
 

@@ -13,6 +13,7 @@ use project_build/activation.omg;
 use project_build/bound_product.omg as bound;
 use project_build/build_inputs.omg as build_catalog;
 use project_build/build_sources.omg;
+use project_build/page_slabs.omg;
 use project_build/bundled_input.omg as bundled;
 use project_build/host_target.omg as hosted;
 use project_build/project_build.omg as project;
@@ -738,8 +739,7 @@ machine analyze_and_apply_checked_rewrite(
                                         true -> |cmd_policies|::rewrite_outcome_exit(request.check, 0u64),
                                         false -> {
                                             // Mandatory staged recheck in memory before reporting or touching disk.
-                                            let recheck: |project|::SourceCheck = blocks? |project|::check_product(
-                                                |build_sources|::Origin::Product,
+                                            let recheck: |project|::SourceCheck = blocks? recheck_product_with_slabs(
                                                 @ws.updated_bytes[..exec_res.written_length],
                                                 logical_path,
                                                 prefix,
@@ -907,104 +907,31 @@ machine execute_rewrite_in_workspace(
                                                                                             );
                                                                                             |cmd_policies|::rewrite_compiler_failure_exit(1i32)
                                                                                         },
-                                                                                        plan.stage_selection.has_build_root -> {
-                                                                                            match blocks? |project|::retain_build(
-                                                                                                    command,
-                                                                                                    display_path,
-                                                                                                    source,
-                                                                                                    @ws.frontend_workspace.parsed,
-                                                                                                    logical_path,
-                                                                                                    prefix,
-                                                                                                    inventory,
-                                                                                                    @mutable ws.build_inputs
-                                                                                                ) {
-                                                                                                false -> |cmd_policies|::rewrite_compiler_failure_exit(1i32),
-                                                                                                true -> {
-                                                                                                    |bundled|::reset(@mutable ws.children);
-                                                                                                    let build_res: |project|::BuildInputResult = blocks? |project|::evaluate_build(
-                                                                                                        @plan,
-                                                                                                        logical_path,
-                                                                                                        @inventory.arguments,
-                                                                                                        @mutable ws.build_inputs,
-                                                                                                        @mutable ws.frontend_workspace,
-                                                                                                        @mutable ws.publication_workspace,
-                                                                                                        @mutable ws.artifact_bytes[..],
-                                                                                                        @mutable ws.runtime,
-                                                                                                        command,
-                                                                                                        display_path,
-                                                                                                        root,
-                                                                                                        @mutable ws.children,
-                                                                                                        @mutable ws.child
-                                                                                                    );
-                                                                                                    let ready: bool = blocks? |project|::prepare_application(
-                                                                                                        command,
-                                                                                                        display_path,
-                                                                                                        logical_path,
-                                                                                                        plan_request,
-                                                                                                        build_res,
-                                                                                                        @ws.build_inputs,
-                                                                                                        @ws.frontend_workspace.parsed,
-                                                                                                        @mutable ws.runtime,
-                                                                                                        @ws.publication_workspace,
-                                                                                                        inventory,
-                                                                                                        prefix,
-                                                                                                        target,
-                                                                                                        @mutable ws.children,
-                                                                                                        root,
-                                                                                                        @mutable ws.child,
-                                                                                                        @mutable ws.bound
-                                                                                                    );
-                                                                                                    match ready {
-                                                                                                        false ->
-                                                                                                            |cmd_policies|::rewrite_compiler_failure_exit(1i32),
-                                                                                                        true ->
-                                                                                                            blocks? analyze_and_apply_checked_rewrite(
-                                                                                                                inventory,
-                                                                                                                true,
-                                                                                                                display_path,
-                                                                                                                logical_path,
-                                                                                                                prefix,
-                                                                                                                source,
-                                                                                                                request,
-                                                                                                                ws
-                                                                                                            )
-                                                                                                    }
-                                                                                                }
-                                                                                            }
-                                                                                        },
-                                                                                        _ -> {
-                                                                                            let check: |project|::SourceCheck = blocks? |project|::check_product(
-                                                                                                |build_sources|::Origin::Product,
-                                                                                                source,
+                                                                                        plan.stage_selection.has_build_root ->
+                                                                                            blocks? build_and_rewrite_with_slabs(
+                                                                                                command,
+                                                                                                display_path,
                                                                                                 logical_path,
                                                                                                 prefix,
+                                                                                                root,
+                                                                                                source,
+                                                                                                @plan,
+                                                                                                plan_request,
                                                                                                 inventory,
-                                                                                                @mutable ws.build_inputs,
-                                                                                                @mutable ws.frontend_workspace
-                                                                                            );
-                                                                                            match !|project|::accepted(check) {
-                                                                                                true -> {
-                                                                                                    report_check_refusal(
-                                                                                                        check,
-                                                                                                        display_path,
-                                                                                                        @ws.frontend_workspace,
-                                                                                                        request.verbose
-                                                                                                    );
-                                                                                                    |cmd_policies|::rewrite_compiler_failure_exit(1i32)
-                                                                                                },
-                                                                                                false ->
-                                                                                                    blocks? analyze_and_apply_checked_rewrite(
-                                                                                                        inventory,
-                                                                                                        false,
-                                                                                                        display_path,
-                                                                                                        logical_path,
-                                                                                                        prefix,
-                                                                                                        source,
-                                                                                                        request,
-                                                                                                        ws
-                                                                                                    )
-                                                                                            }
-                                                                                        }
+                                                                                                target,
+                                                                                                request,
+                                                                                                ws
+                                                                                            ),
+                                                                                        _ ->
+                                                                                            blocks? check_and_rewrite_with_slabs(
+                                                                                                display_path,
+                                                                                                logical_path,
+                                                                                                prefix,
+                                                                                                source,
+                                                                                                inventory,
+                                                                                                request,
+                                                                                                ws
+                                                                                            )
                                                                                     }
                                                                                 }
                                                                             }
@@ -1104,6 +1031,208 @@ public machine run(
                     |err|::ErrorConsole::write_line("omega: cannot allocate rewrite workspace");
                     |cmd_policies|::REWRITE_FAILURE_EXIT
                 }
+            }
+        }
+    }
+}
+
+machine recheck_product_with_slabs(
+    source: @[u8],
+    logical_path: @[u8],
+    prefix: @[u8],
+    inventory: @|capture|::Inventory,
+    inputs: @mutable |build_sources|::Workspace,
+    frontend_workspace: @mutable |frontend|::Stage06Workspace
+) -> |project|::SourceCheck
+    reaches |process|::StandardError + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    transition |page_slabs|::allocate(|page_slabs|::DEFAULT_PAGE_CAPACITY) {
+        |page_slabs|::Allocation::Failed -> |project|::SourceCheck::InvalidImports,
+        |page_slabs|::Allocation::Ready { slabs as owned_slabs } -> {
+            mutable slabs: |page_slabs|::PageSlabs = move owned_slabs;
+            let checked: |project|::SourceCheck = blocks? |project|::check_product(
+                |build_sources|::Origin::Product,
+                source,
+                logical_path,
+                prefix,
+                inventory,
+                inputs,
+                @mutable slabs,
+                frontend_workspace
+            );
+            |page_slabs|::release(move slabs);
+            checked
+        }
+    }
+}
+
+machine build_and_rewrite_with_slabs(
+    command: |project|::SourceCommand,
+    display_path: @[u8],
+    logical_path: @[u8],
+    prefix: @[u8],
+    root: @[u8],
+    source: @[u8],
+    plan: @|planner|::SelectedStage,
+    plan_request: |planner|::BuildPlanRequest,
+    inventory: @|capture|::Inventory,
+    target: u8,
+    request: |args|::RewriteRequest,
+    ws: @mutable RewriteWorkspace
+) -> i32
+    reaches |vmem|::OsPageMemory + |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    transition |page_slabs|::allocate_project(|page_slabs|::DEFAULT_PAGE_CAPACITY, |page_slabs|::DEFAULT_PAGE_CAPACITY, |page_slabs|::DEFAULT_PAGE_CAPACITY) {
+        |page_slabs|::ProjectAllocation::Failed -> |cmd_policies|::rewrite_compiler_failure_exit(1i32),
+        |page_slabs|::ProjectAllocation::Ready { slabs as owned_slabs } -> {
+            mutable slabs: |page_slabs|::ProjectSlabs = move owned_slabs;
+            let exit_code: i32 = blocks? build_and_rewrite_inner(
+                command,
+                display_path,
+                logical_path,
+                prefix,
+                root,
+                source,
+                plan,
+                plan_request,
+                inventory,
+                target,
+                request,
+                ws,
+                @mutable slabs
+            );
+            |page_slabs|::release_project(move slabs);
+            exit_code
+        }
+    }
+}
+
+machine build_and_rewrite_inner(
+    command: |project|::SourceCommand,
+    display_path: @[u8],
+    logical_path: @[u8],
+    prefix: @[u8],
+    root: @[u8],
+    source: @[u8],
+    plan: @|planner|::SelectedStage,
+    plan_request: |planner|::BuildPlanRequest,
+    inventory: @|capture|::Inventory,
+    target: u8,
+    request: |args|::RewriteRequest,
+    ws: @mutable RewriteWorkspace,
+    slabs: @mutable |page_slabs|::ProjectSlabs
+) -> i32
+    reaches |vmem|::OsPageMemory + |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    transition blocks? |project|::retain_build(
+            command,
+            display_path,
+            source,
+            @ws.frontend_workspace.parsed,
+            logical_path,
+            prefix,
+            inventory,
+            @mutable ws.build_inputs,
+            @mutable slabs.root
+        ) {
+        false -> |cmd_policies|::rewrite_compiler_failure_exit(1i32),
+        true -> {
+            |bundled|::reset(@mutable ws.children);
+            let build_res: |project|::BuildInputResult = blocks? |project|::evaluate_build(
+                plan,
+                logical_path,
+                @inventory.arguments,
+                @mutable ws.build_inputs,
+                @mutable slabs.root,
+                @mutable ws.frontend_workspace,
+                @mutable ws.publication_workspace,
+                @mutable ws.artifact_bytes[..],
+                @mutable ws.runtime,
+                command,
+                display_path,
+                root,
+                @mutable ws.children,
+                @mutable ws.child,
+                @mutable slabs.child,
+                @mutable slabs.query
+            );
+            let ready: bool = blocks? |project|::prepare_application(
+                command,
+                display_path,
+                logical_path,
+                plan_request,
+                build_res,
+                @ws.build_inputs,
+                @slabs.root,
+                @ws.frontend_workspace.parsed,
+                @mutable ws.runtime,
+                @ws.publication_workspace,
+                inventory,
+                prefix,
+                target,
+                @mutable ws.children,
+                root,
+                @mutable ws.child,
+                @mutable slabs.child,
+                @mutable slabs.query,
+                @mutable ws.bound
+            );
+            transition ready {
+                false -> |cmd_policies|::rewrite_compiler_failure_exit(1i32),
+                true -> blocks? analyze_and_apply_checked_rewrite(inventory, true, display_path, logical_path, prefix, source, request, ws)
+            }
+        }
+    }
+}
+
+machine check_and_rewrite_with_slabs(
+    display_path: @[u8],
+    logical_path: @[u8],
+    prefix: @[u8],
+    source: @[u8],
+    inventory: @|capture|::Inventory,
+    request: |args|::RewriteRequest,
+    ws: @mutable RewriteWorkspace
+) -> i32
+    reaches |vmem|::OsPageMemory + |process|::StandardError + |process|::StandardOutput + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    transition |page_slabs|::allocate(|page_slabs|::DEFAULT_PAGE_CAPACITY) {
+        |page_slabs|::Allocation::Failed -> |cmd_policies|::rewrite_compiler_failure_exit(1i32),
+        |page_slabs|::Allocation::Ready { slabs as owned_slabs } -> {
+            mutable slabs: |page_slabs|::PageSlabs = move owned_slabs;
+            let check: |project|::SourceCheck = blocks? |project|::check_product(
+                |build_sources|::Origin::Product,
+                source,
+                logical_path,
+                prefix,
+                inventory,
+                @mutable ws.build_inputs,
+                @mutable slabs,
+                @mutable ws.frontend_workspace
+            );
+            |page_slabs|::release(move slabs);
+            transition !|project|::accepted(check) {
+                true -> {
+                    report_check_refusal(check, display_path, @ws.frontend_workspace, request.verbose);
+                    |cmd_policies|::rewrite_compiler_failure_exit(1i32)
+                },
+                false -> blocks? analyze_and_apply_checked_rewrite(inventory, false, display_path, logical_path, prefix, source, request, ws)
             }
         }
     }

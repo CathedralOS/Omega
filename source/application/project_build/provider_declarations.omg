@@ -1,6 +1,8 @@
 // Resolve the Build's selected providers after loading the Product page.
 // Stage 06 uses the resulting requirement-to-machine edges for call progress.
 use project_build/build_sources.omg as sources;
+use project_build/page_slabs.omg;
+use {omega}/language/core/memory/run.omg;
 use {compiler_source_to_psi}/driver/source_batch/provider_members.omg as members;
 use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use {build_entry}/activation/returned_providers.omg as providers;
@@ -16,6 +18,7 @@ public machine bind(
     roots: @|parser|::ParsedRootItems,
     planning: @|local|::Planning,
     pages: @|sources|::Workspace,
+    page_slabs: @|page_slabs|::PageSlabs,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
     program: @mutable |ir|::LoweredProgram
@@ -32,7 +35,7 @@ public machine bind(
         _ -> {
             mutable choices: |declarations|::Choices;
             transition {
-                !collect(build, roots, policy, pages, resolved, @mutable choices, 0) || choices.count > choices.rows.length -> false,
+                !collect(build, roots, policy, pages, page_slabs, resolved, @mutable choices, 0) || choices.count > choices.rows.length -> false,
                 !bind_choices(@choices.rows[..choices.count], resolved, typed, program, 0) -> {
                     // A failed later provider must leave no earlier edges.
                     program.boundary_provider_selection_count = 0;
@@ -49,6 +52,7 @@ machine collect(
     roots: @|parser|::ParsedRootItems,
     policy: @|providers|::Targeted,
     pages: @|sources|::Workspace,
+    page_slabs: @|page_slabs|::PageSlabs,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     choices: @mutable |declarations|::Choices,
     index: u64
@@ -61,9 +65,9 @@ machine collect(
         index >= policy.requests.rows.length -> false,
         _ -> {
             let row: |providers|::Selection = policy.requests.rows[index];
-            let selected: |declarations|::Resolution = lookup(build, roots, policy, row, pages, resolved);
+            let selected: |declarations|::Resolution = lookup(build, roots, policy, row, pages, page_slabs, resolved);
             transition |declarations|::include(choices, policy.target, row, selected) {
-                true -> collect(build, roots, policy, pages, resolved, choices, index + 1),
+                true -> collect(build, roots, policy, pages, page_slabs, resolved, choices, index + 1),
                 false -> false
             }
         }
@@ -93,6 +97,20 @@ machine lookup(
     policy: @|providers|::Targeted,
     row: |providers|::Selection,
     pages: @|sources|::Workspace,
+    page_slabs: @|page_slabs|::PageSlabs,
+    resolved: @|symbols|::ResolvedSyntaxSideTable
+) -> |declarations|::Resolution {
+    let additional_bindings: @[|resolution|::ResolvedPage] = |run|::Run::as_slice::<|resolution|::ResolvedPage in |page_slabs|::ResolvedSlabMemory, |resolution|::ResolvedPage>(@page_slabs.additional_bindings);
+    lookup_in_bindings(build, roots, policy, row, pages, additional_bindings, resolved)
+}
+
+machine lookup_in_bindings(
+    build: @|sources|::Workspace,
+    roots: @|parser|::ParsedRootItems,
+    policy: @|providers|::Targeted,
+    row: |providers|::Selection,
+    pages: @|sources|::Workspace,
+    additional_bindings: @[|resolution|::ResolvedPage],
     resolved: @|symbols|::ResolvedSyntaxSideTable
 ) -> |declarations|::Resolution {
     let n: u64 = pages.retained;
@@ -119,7 +137,7 @@ machine lookup(
                 |declarations|::Page::Refused -> |declarations|::Resolution::InvalidSubject,
                 |declarations|::Page::Selected { index, alias } -> {
                     transition {
-                        index >= n || index > pages.additional_bindings.length || alias.start >= alias.end || alias.end > length ->
+                        index >= n || index > additional_bindings.length || alias.start >= alias.end || alias.end > length ->
                             |declarations|::Resolution::InvalidSubject,
                         _ -> {
                             let source: @[u8] = @build.pool[..length];
@@ -127,7 +145,7 @@ machine lookup(
                             let id: u64 = build.files[0].source_id.index;
                             transition index == 0 {
                                 true -> resolve_page(source, id, name, row, @policy.requests.names, resolved, index, @pages.entry_binding),
-                                false -> resolve_page(source, id, name, row, @policy.requests.names, resolved, index, @pages.additional_bindings[index - 1])
+                                false -> resolve_page(source, id, name, row, @policy.requests.names, resolved, index, @additional_bindings[index - 1])
                             }
                         }
                     }

@@ -13,6 +13,7 @@ use project_build/activation.omg;
 use project_build/bound_product.omg as bound;
 use project_build/build_inputs.omg as build_catalog;
 use project_build/build_sources.omg;
+use project_build/page_slabs.omg;
 use project_build/bundled_input.omg as bundled;
 use project_build/host_target.omg as hosted;
 use project_build/project_build.omg as project;
@@ -1083,6 +1084,183 @@ machine analyze_checked_workspace(
     }
 }
 
+machine build_and_analyze_with_slabs(
+    command: |project|::SourceCommand,
+    display_path: @[u8],
+    logical_path: @[u8],
+    prefix: @[u8],
+    root: @[u8],
+    source: @[u8],
+    plan: @|planner|::SelectedStage,
+    plan_request: |planner|::BuildPlanRequest,
+    inventory: @|capture|::Inventory,
+    target: u8,
+    request: |args|::ComplexityRequest,
+    effective_limit: u64,
+    write_baseline: bool,
+    ws: @mutable ComplexityWorkspace
+) -> SingleAnalysisOutcome
+    reaches |vmem|::OsPageMemory + |process|::ProcessArguments + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    transition |page_slabs|::allocate_project(|page_slabs|::DEFAULT_PAGE_CAPACITY, |page_slabs|::DEFAULT_PAGE_CAPACITY, |page_slabs|::DEFAULT_PAGE_CAPACITY) {
+        |page_slabs|::ProjectAllocation::Failed -> fail_analysis(),
+        |page_slabs|::ProjectAllocation::Ready { slabs as owned_slabs } -> {
+            mutable slabs: |page_slabs|::ProjectSlabs = move owned_slabs;
+            let result: SingleAnalysisOutcome = blocks? build_and_analyze_inner(
+                command,
+                display_path,
+                logical_path,
+                prefix,
+                root,
+                source,
+                plan,
+                plan_request,
+                inventory,
+                target,
+                request,
+                effective_limit,
+                write_baseline,
+                ws,
+                @mutable slabs
+            );
+            |page_slabs|::release_project(move slabs);
+            result
+        }
+    }
+}
+
+machine build_and_analyze_inner(
+    command: |project|::SourceCommand,
+    display_path: @[u8],
+    logical_path: @[u8],
+    prefix: @[u8],
+    root: @[u8],
+    source: @[u8],
+    plan: @|planner|::SelectedStage,
+    plan_request: |planner|::BuildPlanRequest,
+    inventory: @|capture|::Inventory,
+    target: u8,
+    request: |args|::ComplexityRequest,
+    effective_limit: u64,
+    write_baseline: bool,
+    ws: @mutable ComplexityWorkspace,
+    slabs: @mutable |page_slabs|::ProjectSlabs
+) -> SingleAnalysisOutcome
+    reaches |vmem|::OsPageMemory + |process|::ProcessArguments + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    transition blocks? |project|::retain_build(
+            command,
+            display_path,
+            source,
+            @ws.frontend_workspace.parsed,
+            logical_path,
+            prefix,
+            inventory,
+            @mutable ws.build_inputs,
+            @mutable slabs.root
+        ) {
+        false -> fail_analysis(),
+        true -> {
+            |bundled|::reset(@mutable ws.children);
+            let build_res: |project|::BuildInputResult = blocks? |project|::evaluate_build(
+                plan,
+                logical_path,
+                @inventory.arguments,
+                @mutable ws.build_inputs,
+                @mutable slabs.root,
+                @mutable ws.frontend_workspace,
+                @mutable ws.publication_workspace,
+                @mutable ws.artifact_bytes[..],
+                @mutable ws.runtime,
+                command,
+                display_path,
+                root,
+                @mutable ws.children,
+                @mutable ws.child,
+                @mutable slabs.child,
+                @mutable slabs.query
+            );
+            let ready: bool = blocks? |project|::prepare_application(
+                command,
+                display_path,
+                logical_path,
+                plan_request,
+                build_res,
+                @ws.build_inputs,
+                @slabs.root,
+                @ws.frontend_workspace.parsed,
+                @mutable ws.runtime,
+                @ws.publication_workspace,
+                inventory,
+                prefix,
+                target,
+                @mutable ws.children,
+                root,
+                @mutable ws.child,
+                @mutable slabs.child,
+                @mutable slabs.query,
+                @mutable ws.bound
+            );
+            transition ready {
+                false -> fail_analysis(),
+                true -> analyze_checked_workspace(true, target, request, effective_limit, write_baseline, ws)
+            }
+        }
+    }
+}
+
+machine check_product_and_analyze_with_slabs(
+    display_path: @[u8],
+    logical_path: @[u8],
+    prefix: @[u8],
+    source: @[u8],
+    inventory: @|capture|::Inventory,
+    target: u8,
+    request: |args|::ComplexityRequest,
+    effective_limit: u64,
+    write_baseline: bool,
+    ws: @mutable ComplexityWorkspace
+) -> SingleAnalysisOutcome
+    reaches |vmem|::OsPageMemory + |process|::ProcessArguments + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    transition |page_slabs|::allocate(|page_slabs|::DEFAULT_PAGE_CAPACITY) {
+        |page_slabs|::Allocation::Failed -> fail_analysis(),
+        |page_slabs|::Allocation::Ready { slabs as owned_slabs } -> {
+            mutable slabs: |page_slabs|::PageSlabs = move owned_slabs;
+            let check: |project|::SourceCheck = blocks? |project|::check_product(
+                |build_sources|::Origin::Product,
+                source,
+                logical_path,
+                prefix,
+                inventory,
+                @mutable ws.build_inputs,
+                @mutable slabs,
+                @mutable ws.frontend_workspace
+            );
+            |page_slabs|::release(move slabs);
+            transition !|project|::accepted(check) {
+                true -> {
+                    report_check_refusal(check, display_path, @ws.frontend_workspace, request.verbose);
+                    fail_analysis()
+                },
+                false -> analyze_checked_workspace(false, target, request, effective_limit, write_baseline, ws)
+            }
+        }
+    }
+}
+
 machine compile_and_analyze_path(
     inventory: @|capture|::Inventory,
     root_path: @[u8],
@@ -1148,86 +1326,36 @@ machine compile_and_analyze_path(
                                                             |diagnostics|::report_error(|planner|::plan_status_message(plan.status), request.verbose);
                                                             fail_analysis()
                                                         },
-                                                        plan.stage_selection.has_build_root -> {
-                                                            match blocks? |project|::retain_build(
-                                                                    command,
-                                                                    display_path,
-                                                                    source,
-                                                                    @ws.frontend_workspace.parsed,
-                                                                    logical_path,
-                                                                    prefix,
-                                                                    inventory,
-                                                                    @mutable ws.build_inputs
-                                                                ) {
-                                                                false -> fail_analysis(),
-                                                                true -> {
-                                                                    |bundled|::reset(@mutable ws.children);
-                                                                    let build_res: |project|::BuildInputResult = blocks? |project|::evaluate_build(
-                                                                        @plan,
-                                                                        logical_path,
-                                                                        @inventory.arguments,
-                                                                        @mutable ws.build_inputs,
-                                                                        @mutable ws.frontend_workspace,
-                                                                        @mutable ws.publication_workspace,
-                                                                        @mutable ws.artifact_bytes[..],
-                                                                        @mutable ws.runtime,
-                                                                        command,
-                                                                        display_path,
-                                                                        root,
-                                                                        @mutable ws.children,
-                                                                        @mutable ws.child
-                                                                    );
-                                                                    let ready: bool = blocks? |project|::prepare_application(
-                                                                        command,
-                                                                        display_path,
-                                                                        logical_path,
-                                                                        plan_request,
-                                                                        build_res,
-                                                                        @ws.build_inputs,
-                                                                        @ws.frontend_workspace.parsed,
-                                                                        @mutable ws.runtime,
-                                                                        @ws.publication_workspace,
-                                                                        inventory,
-                                                                        prefix,
-                                                                        target,
-                                                                        @mutable ws.children,
-                                                                        root,
-                                                                        @mutable ws.child,
-                                                                        @mutable ws.bound
-                                                                    );
-                                                                    match ready {
-                                                                        false -> fail_analysis(),
-                                                                        true ->
-                                                                            analyze_checked_workspace(
-                                                                                true,
-                                                                                target,
-                                                                                request,
-                                                                                effective_limit,
-                                                                                write_baseline,
-                                                                                ws
-                                                                            )
-                                                                    }
-                                                                }
-                                                            }
-                                                        },
-                                                        _ -> {
-                                                            let check: |project|::SourceCheck = blocks? |project|::check_product(
-                                                                |build_sources|::Origin::Product,
-                                                                source,
+                                                        plan.stage_selection.has_build_root ->
+                                                            blocks? build_and_analyze_with_slabs(
+                                                                command,
+                                                                display_path,
                                                                 logical_path,
                                                                 prefix,
+                                                                root,
+                                                                source,
+                                                                @plan,
+                                                                plan_request,
                                                                 inventory,
-                                                                @mutable ws.build_inputs,
-                                                                @mutable ws.frontend_workspace
-                                                            );
-                                                            match !|project|::accepted(check) {
-                                                                true -> {
-                                                                    report_check_refusal(check, display_path, @ws.frontend_workspace, request.verbose);
-                                                                    fail_analysis()
-                                                                },
-                                                                false -> analyze_checked_workspace(false, target, request, effective_limit, write_baseline, ws)
-                                                            }
-                                                        }
+                                                                target,
+                                                                request,
+                                                                effective_limit,
+                                                                write_baseline,
+                                                                ws
+                                                            ),
+                                                        _ ->
+                                                            blocks? check_product_and_analyze_with_slabs(
+                                                                display_path,
+                                                                logical_path,
+                                                                prefix,
+                                                                source,
+                                                                inventory,
+                                                                target,
+                                                                request,
+                                                                effective_limit,
+                                                                write_baseline,
+                                                                ws
+                                                            )
                                                     }
                                                 }
                                             }
