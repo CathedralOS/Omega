@@ -3,7 +3,7 @@
 use ceilings.omg as ceil;
 use crashes.omg as crsh;
 use static_reach.omg as sreach;
-use effects_entrypoints.omg as entry;
+use effects.omg as entry;
 
 public data Trap {}
 

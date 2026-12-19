@@ -1,5 +1,12 @@
-// Canonical facade entrypoints for the stage06_effects package.
-// Wires all 3 sibling modules (ceilings, crashes, static_reach).
+// Package entry point for Stage 06 `effects`.
+//
+// Directory map:
+// - `effects.omg`: package entry point wiring ceilings, crashes, and static reach analyses.
+// - `ceilings.omg`: service and effect ceiling checks.
+// - `crashes.omg`: crash condition classification and propagation.
+// - `static_reach.omg`: static reachability checks.
+// - `effects_check/`: fine-grained effect checking subpackage.
+// - `effects_test.omg`: Psi + native verification suite.
 
 use ceilings.omg as ceil;
 use crashes.omg as crsh;

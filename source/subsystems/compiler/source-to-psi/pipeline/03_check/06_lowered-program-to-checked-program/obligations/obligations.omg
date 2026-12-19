@@ -1,6 +1,11 @@
-// Parent facade wiring `stage06_formation` (`clause_applications`,
-// `content_projections`) and `stage06_obligation_checks` (`batch_and_inputs`,
-// `formation_and_extents`) into `stage06_obligations`.
+// Package entry point for Stage 06 `obligations`.
+//
+// Directory map:
+// - `obligations.omg`: package entry point wiring formation, obligation checks, and machine batching.
+// - `machine_batch.omg`: per-machine obligation batch processing.
+// - `machine_inputs.omg`: machine obligation input descriptors.
+// - `checks/`, `formation/`: obligation check and formation subpackages.
+// - `obligations_test.omg`: Psi + native verification suite.
 
 use {stage06_formation}/clause_applications.omg as f_clauses;
 use {stage06_formation}/content_projections.omg as f_proj;

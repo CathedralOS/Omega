@@ -1,5 +1,10 @@
-// Parent facade wiring direct module `verdict_planning` and
-// `stage06_verdict_checks` into `stage06_verdict`.
+// Package entry point for Stage 06 `verdict`.
+//
+// Directory map:
+// - `verdict.omg`: package entry point wiring verdict planning and verdict checks.
+// - `verdict_planning.omg`: verdict assembly planning and refusal classification.
+// - `verdict_checks/`: verdict checking, witness scheduling, and diagnostics subpackage.
+// - `verdict_planning_test.omg`: Psi + native verification suite.
 
 use {stage06_verdict_checks}/verdict.omg as vc_verdict;
 use verdict_planning.omg as vp;

@@ -3,7 +3,7 @@
 use nominal_calls.omg as nc;
 use generic_storage.omg as gs;
 use machine_inputs.omg as mi;
-use calls_entrypoints.omg as entrypoints;
+use calls.omg as entrypoints;
 
 public trait Stage06CallsTests {
     machine run()

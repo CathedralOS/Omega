@@ -1,6 +1,12 @@
-// Parent facade wiring all 3 direct modules (`generic_storage`, `loan_tables`,
-// `owned_cleanup`) and `stage06_storage_places` (which itself wires all 11
-// storage leaf subpackages) into `stage06_storage`.
+// Package entry point for Stage 06 `storage`.
+//
+// Directory map:
+// - `storage.omg`: package entry point wiring generic storage, loan tables, cleanup, and places.
+// - `generic_storage.omg`: generic storage compatibility checks.
+// - `loan_tables.omg`: loan table indexing and lookup.
+// - `owned_cleanup.omg`: affine owned-cleanup validation.
+// - `places/`: place-level storage, loan, and reaching-definition subpackages.
+// - `storage_test.omg`: Psi + native verification suite.
 
 use {stage06_storage_places}/storage_entrypoints.omg as places;
 use generic_storage.omg as gsto;

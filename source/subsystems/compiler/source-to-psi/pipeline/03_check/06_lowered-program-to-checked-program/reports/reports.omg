@@ -1,5 +1,10 @@
-// Unified package entrypoints for Stage 06 branch warnings and slow-check
-// diagnostic reporting.
+// Package entry point for Stage 06 `reports`.
+//
+// Directory map:
+// - `reports.omg`: package entry point wiring branch warnings and slow-check diagnostics.
+// - `branch_warnings.omg`: unreachable and redundant branch warning helpers.
+// - `slow_check.omg`: slow-check watchdog threshold and polling helpers.
+// - `reports_test.omg`: Psi + native verification suite.
 
 use branch_warnings.omg as bw;
 use slow_check.omg as sc;
