@@ -21,6 +21,9 @@
 // `::record_storage::Record` bound. Rust `union` declarations are rejected at
 // compile time because compiler records never store untagged unions.
 
+#![forbid(unsafe_code)]
+#![deny(clippy::wildcard_enum_match_arm)]
+
 use proc_macro::TokenStream;
 use quote::{format_ident, quote};
 use syn::{Data, DeriveInput, Fields, GenericParam, parse_macro_input, parse_quote};
@@ -143,7 +146,12 @@ fn expand(mut input: DeriveInput) -> syn::Result<proc_macro2::TokenStream> {
             let mut writes = Vec::new();
             let mut reads = Vec::new();
             for (position, variant) in data.variants.iter().enumerate() {
-                let tag = position as u32;
+                let tag = u32::try_from(position).map_err(|_| {
+                    syn::Error::new_spanned(
+                        &variant.ident,
+                        "compiler record enum exceeds u32 variant tag range",
+                    )
+                })?;
                 let variant_name = &variant.ident;
                 let (bindings, fields_write, fields_read) = fields(&variant.fields)?;
                 let binding = shape(&variant.fields, &bindings);
