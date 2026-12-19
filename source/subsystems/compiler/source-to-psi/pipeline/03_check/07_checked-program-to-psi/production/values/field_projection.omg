@@ -197,6 +197,9 @@ public data Place [copy] {
     // A checked zero-based byte prefix can serve length and index reads.
     // It has no whole place to pass, return or widen to its backing.
     prefix: u32;
+    // Temporary whole-array view established beneath a direct array subslice,
+    // released immediately after this subslice in LIFO order.
+    parent_view: u64;
     storage: u64;
     access: u8;
     first_seg: u32;

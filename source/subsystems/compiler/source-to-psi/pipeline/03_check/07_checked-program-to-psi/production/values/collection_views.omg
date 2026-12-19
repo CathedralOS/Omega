@@ -214,6 +214,35 @@ public machine establish(
 ) -> bool
     requires slot < program.insts.length
 {
+    establish_with_window(typed, program, slot, producer, places, map, input, false)
+}
+
+public machine establish_for_subslice(
+    typed: @|types|::TypedSyntaxSideTable,
+    program: @|ir|::LoweredProgram,
+    slot: u64,
+    producer: u64,
+    places: @mutable [|projection|::Place],
+    map: @mutable |storage|::TypeMap,
+    input: @mutable |codec|::CanonicalPublishInput
+) -> bool
+    requires slot < program.insts.length
+{
+    establish_with_window(typed, program, slot, producer, places, map, input, true)
+}
+
+machine establish_with_window(
+    typed: @|types|::TypedSyntaxSideTable,
+    program: @|ir|::LoweredProgram,
+    slot: u64,
+    producer: u64,
+    places: @mutable [|projection|::Place],
+    map: @mutable |storage|::TypeMap,
+    input: @mutable |codec|::CanonicalPublishInput,
+    allow_window: bool
+) -> bool
+    requires slot < program.insts.length
+{
     let inst: |ir|::LoweredInst = program.insts[slot];
     let base: u64 = inst.arg_a as u64;
     let at: u64 = base -| 1;
@@ -223,7 +252,7 @@ public machine establish(
     transition {
         base == 0 || base > slot -> false,
         at >= program.insts.length || at >= places.length -> false,
-        inst.arg_b != 0 || inst.imm_u64 != 0 -> false,
+        !allow_window && (inst.arg_b != 0 || inst.imm_u64 != 0) -> false,
         |types|::type_kind(@typed.pool, inst.type_id) != |types|::TY_KIND_REFERENCE -> false,
         (access_kind != |types|::REF_ACCESS_SHARED && !mutable_view) || |types|::type_data_c(@typed.pool, inst.type_id) != 0 -> false,
         |types|::type_kind(@typed.pool, slice) != |types|::TY_KIND_SLICE -> false,
@@ -320,6 +349,25 @@ public machine establish(
     }
 }
 
+machine release_view(
+    input: @mutable |codec|::CanonicalPublishInput,
+    producer: u64,
+    view: |projection|::Place
+) -> u64 {
+    transition !|codec|::release_reference(input, producer, view.id) {
+        true -> 0,
+        false ->
+            match view.parent_view != 0 {
+                false -> producer +| 1,
+                true ->
+                    match |codec|::release_reference(input, producer +| 1, view.parent_view) {
+                        true -> producer +| 2,
+                        false -> 0
+                    }
+            }
+    }
+}
+
 // Retire just this call's temporaries. A nested call can run while a
 // previous argument of its enclosing call is still live.
 // Return the next unused operation id, or zero if publication failed.
@@ -356,10 +404,15 @@ machine release_arguments(
                 value == 0 || value > program.insts.length || value > places.length -> 0,
                 program.insts[value - 1].op != |ir|::OP_COLLECTION_WINDOW && !|returned_borrow|::temporary(program.insts[value - 1].op, places[value - 1], input) ->
                     release_arguments(program, start + 1, count - 1, places, input, producer),
-                !|codec|::release_reference(input, producer, places[value - 1].id) -> 0,
                 _ -> {
-                    places[value - 1] = |projection|::Place { .. };
-                    release_arguments(program, start + 1, count - 1, places, input, producer +| 1)
+                    let after: u64 = release_view(input, producer, places[value - 1]);
+                    transition after == 0 {
+                        true -> 0,
+                        false -> {
+                            places[value - 1] = |projection|::Place { .. };
+                            release_arguments(program, start + 1, count - 1, places, input, after)
+                        }
+                    }
                 }
             }
         }
@@ -383,10 +436,24 @@ public machine finish_block(
         pending == 0 -> producer,
         end <= first || end > places.length -> 0,
         places[end - 1].resident_source as u64 != end -> finish_block(places, input, first, end - 1, producer, pending),
-        !|codec|::release_reference(input, producer, places[end - 1].id) -> 0,
         _ -> {
-            places[end - 1] = |projection|::Place { .. };
-            finish_block(places, input, first, end - 1, producer +| 1, pending - 1)
+            let needed: u64 = match places[end - 1].parent_view != 0 {
+                true -> 2u64,
+                false -> 1u64
+            };
+            transition pending < needed {
+                true -> 0,
+                false -> {
+                    let after: u64 = release_view(input, producer, places[end - 1]);
+                    transition after == 0 {
+                        true -> 0,
+                        false -> {
+                            places[end - 1] = |projection|::Place { .. };
+                            finish_block(places, input, first, end - 1, after, pending - needed)
+                        }
+                    }
+                }
+            }
         }
     }
 }
