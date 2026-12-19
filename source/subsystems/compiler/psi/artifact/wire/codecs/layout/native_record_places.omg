@@ -2388,6 +2388,8 @@ public machine field_position(
 // A contract names the parameter at entry. Its declaration survives
 // consumption of the place while reading the body. Only the original
 // record layout can give a field path its meaning.
+// Caller proofs can name even a write-only parameter at entry.
+// This lookup grants no load or reborrow permission.
 public machine parameter_member(
     locals: @Locals,
     place: u64,
@@ -2395,7 +2397,7 @@ public machine parameter_member(
     field: u64
 ) -> Member {
     transition {
-        place == 0 || place > locals.count || place > locals.slots.length || is_write_only(locals, place) -> Member { .. },
+        place == 0 || place > locals.count || place > locals.slots.length -> Member { .. },
         path.len > path.segments.length || path.identities -> Member { .. },
         _ -> {
             let home: Place = locals.slots[place - 1];
