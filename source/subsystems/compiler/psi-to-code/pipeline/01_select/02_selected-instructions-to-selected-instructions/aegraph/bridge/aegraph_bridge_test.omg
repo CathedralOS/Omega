@@ -4,9 +4,9 @@
 use {compiler_foundation}/optimization-selections/catalog.omg;
 use {compiler_foundation}/optimization-selections/selections.omg;
 use analysis/region_partition.omg as rp;
-use pressure_and_accept.omg as pa;
+use schedule/pressure_and_accept.omg as pa;
 use analysis/visibility.omg as vis;
-use placement.omg as pl;
+use schedule/placement.omg as pl;
 use analysis/flow_dominance.omg as fd;
 use analysis/shift_catalog_and_call_literal.omg as sc;
 use audit/replay_audit.omg as ra;
@@ -26,7 +26,7 @@ use audit/sealed_invocations_audit.omg as sa;
 use bytes/byte_matrix_and_report.omg as bmr;
 use bytes/byte_capture_and_dag_profile.omg as bcp;
 use bytes/byte_sites_and_invocations.omg as bsi;
-use aegraph_bridge_entrypoints.omg as abe;
+use bridge.omg as abe;
 
 public data TestBufs {
     placement_ws: |pl|::PlacementWorkspace;
