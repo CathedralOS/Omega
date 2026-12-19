@@ -589,17 +589,15 @@ byte made each publisher exit 254 with zero output.
 
 ### Compile Epsilon on the deployment input profile
 
-The compiled Epsilon compiler normally admits 8 MiB of source. A frozen
+The construction profile admits 128 MiB of Epsilon source. A frozen
 constructor contains the package's approved input as a quoted literal in that
 source. Independently, the resulting application must be able to receive the
 complete guest request at invocation. Packing the source literal leaves that
 request unchanged. At `c57613b13e6` it occupies 73,526,662 bytes.
 
-The optional compiled route keeps the Epsilon compiler source input at
-64 MiB. Only `--application` raises the generated application's input limit to
-128 MiB. The constructor still compares the complete packet before reading
-the header. The checked Delta program, 128 MiB output allowance, interpreter
-profile and ordinary 8 MiB executable are unchanged.
+The optional deployment compiler below limits the Epsilon source to 64 MiB.
+Its default `--application` step keeps the 128 MiB construction input limit.
+The constructor compares the complete packet before reading the header.
 
 ```sh
 python3 tests/bootstrap/independent/epsilon/deployment_compiler.py \
@@ -623,6 +621,30 @@ byte at indices 0, 8,388,607, and 8,388,608, returning 7, 42, and 19. Applicatio
 support member to occur exactly once. Its wider transport leaves the
 constructor responsible for comparing the approved deployment against the
 separate invocation bytes before reading its Build or Product.
+
+### Receive a complete application packet on Linux x86-64
+
+The Alpha deployment at `8717d8478c4` occupies 177,996,957 bytes. It exceeds
+both the 128 MiB construction adapter and the Linux executable's 131 MiB
+stdin buffer. To publish an application for this input, use the seed-built
+Gamma directory (the route's `cold/` directory) and the checked application's
+generated Gamma source.
+
+```sh
+tools=tests/bootstrap/independent
+python3 "$tools/native/linux_image_compiler.py" "$work/cold" "$work/image" --check-input-bounds
+python3 "$tools/epsilon/deployment_compiler.py" "$work/image" "$work/full" \
+  --application "$work/packed/product.gamma" --full-input
+"$work/full/deployed" < "$work/product.bin" > "$work/constructed.out"
+```
+
+The deployment compiler emits a 192 MiB stdin limit and the application
+adapter enforces the same bound. The extra byte used to detect overflow
+fits below the output buffer. The ordinary compiler keeps its original
+limit. This profile changes neither the size allowed for the Epsilon
+source literal nor the approval check on the packet. Reading the complete
+input is a transport check. Building the product also requires publishing
+its constructor and executing the package Builds.
 
 ### Plan a concrete target from the complete deployment
 
