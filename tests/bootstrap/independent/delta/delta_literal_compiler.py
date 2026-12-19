@@ -11,11 +11,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from compiled import ROOT, delta_request, execute, gamma_backend_source, pack, pack_delta_compiler, stamp
 from independent.construct import digest
 from independent.epsilon.wide_output import compact_construction_support, member_sum, replace_member
-from independent.native.linux_image_compiler import build
+from independent.native.linux_image_compiler import build, publisher_source
 from interpreted.alpha.reference.alpha_ref import observe
 
 
 DELTA = ROOT / "bootstrap/delta/compiler"
+CONSTRUCTION_SOURCE_LIMIT = 64 << 20
+DEPLOYMENT_SOURCE_LIMIT = 128 << 20
+DEPLOYMENT_OUTPUT_LIMIT = 256 << 20
 
 
 def select_source(source, support, *, compact_ropes=False):
@@ -62,11 +65,11 @@ def select_source(source, support, *, compact_ropes=False):
     return replace_member(source, table, selected), trailer
 
 
-def reframe(packet, stock_support, selected_support):
+def reframe(packet, stock_support, selected_support, *, source_limit=CONSTRUCTION_SOURCE_LIMIT):
     if len(packet) < 16 or packet[:8] != b"DCREQ\x01\0\0":
         raise ValueError("expected a complete Delta construction request")
     profile, length = struct.unpack_from("<II", packet, 8)
-    if profile != 2 or length > 64 * 1024**2 or packet[16 + length:] != stock_support:
+    if profile != 2 or length > source_limit or packet[16 + length:] != stock_support:
         raise ValueError("expected profile 2, its admitted source extent and the complete canonical support")
     source = packet[16:16 + length]
     return delta_request(source, selected_support, profile=2), digest(source)
@@ -223,18 +226,42 @@ def controls(directory, gamma, original, packed, stock_support, selected_support
             "word_spellings": word_spelling_controls(directory, gamma, packed, selected_support)}
 
 
-def build_packed_delta(directory, gamma, original, support, *, compact_ropes):
+def check_source_limit(compiler, profile, limit):
+    # At the limit the missing body is malformed. Above it the header
+    # alone must report the declared length before reading any source.
+    for extra in (0, 1):
+        header = struct.pack("<8sII", b"DCREQ\x01\0\0", profile, limit + extra)
+        expected = (2, 12, limit, limit + 1) if extra else (1, 16, 0, 0)
+        status, coordinate, capacity, requested = expected
+        frame = struct.pack("<8sBBHIQQQ", b"\xffDCOUT\x01\0", status, 4, 0, 1, coordinate, capacity, requested)
+        if execute(compiler, header) != (status, frame):
+            raise ValueError(f"wrong source admission at profile {profile}, length {limit + extra}")
+
+
+def build_packed_delta(directory, gamma, original, support, *, compact_ropes, full_deployment=False):
     source = pack_delta_compiler(directory)
     reproduced = build(directory, gamma, source, "original-delta")
     if original.read_bytes() != reproduced.read_bytes():
         raise ValueError("seed-built Gamma and the checked source did not reproduce the supplied Delta compiler")
     selected, trailer = select_source(source, support, compact_ropes=compact_ropes)
     (directory / "packed-support.bin").write_bytes(trailer)
-    compiler = build(directory, gamma, selected, "packed-delta")
+    producer = gamma
+    if full_deployment:
+        # The full packet is embedded in the approved constructor. Keep
+        # profile 1 and all syntax, type, support and emission checks intact.
+        selected = replace_member(selected, b"(if (eq profile 2) 67108864 0)",
+                                  f"(if (eq profile 2) {DEPLOYMENT_SOURCE_LIMIT} 0)".encode())
+        selected = replace_member(selected, b"(if (eq profile 2) 134217728 16777212)",
+                                  f"(if (eq profile 2) {DEPLOYMENT_OUTPUT_LIMIT} 16777212)".encode())
+        producer = build(directory, gamma, publisher_source(gamma_backend_source("linux-live")), "publisher-builder")
+    compiler = build(directory, producer, selected, "packed-delta")
     report = {"gamma_sha256": digest(gamma.read_bytes()), "stock_delta_sha256": digest(original.read_bytes()),
               "stock_source_sha256": digest(source), "packed_source_sha256": digest(selected),
               "packed_delta_sha256": digest(compiler.read_bytes()), "stock_support_sha256": digest(support),
               "packed_support_sha256": digest(trailer)}
+    if full_deployment:
+        report.update(publisher_sha256=digest(producer.read_bytes()), source_limit=DEPLOYMENT_SOURCE_LIMIT,
+                      output_limit=DEPLOYMENT_OUTPUT_LIMIT)
     if compact_ropes:
         report["compact_ropes"] = True
     return compiler, trailer, report
@@ -245,6 +272,8 @@ def main():
     parser.add_argument("stages", type=Path, help="offline Linux stages with program (Delta) and gamma-compiler")
     parser.add_argument("output", type=Path, help="fresh directory for executables, sources and receipt")
     parser.add_argument("--request", type=Path, help="reframe and compile this canonical profile-2 DCREQ")
+    parser.add_argument("--full-deployment", action="store_true",
+                        help="select a Linux profile-2 compiler for 128 MiB of Delta and 256 MiB of Gamma")
     parser.add_argument("--controls", action="store_true", help="execute matching byte and adjacent refusal controls")
     parser.add_argument("--compact-ropes", action="store_true", help="use length-tagged byte trees in profile 2")
     args = parser.parse_args()
@@ -253,12 +282,18 @@ def main():
     gamma = (args.stages / "gamma-compiler").resolve(strict=True)
     original = (args.stages / "program").resolve(strict=True)
     support = pack("bootstrap/delta/compiler/support/support.gamma.sources", directory / "support.bin")
-    compiler, trailer, report = build_packed_delta(directory, gamma, original, support, compact_ropes=args.compact_ropes)
+    source_limit = DEPLOYMENT_SOURCE_LIMIT if args.full_deployment else CONSTRUCTION_SOURCE_LIMIT
+    compiler, trailer, report = build_packed_delta(directory, gamma, original, support,
+                                                    compact_ropes=args.compact_ropes,
+                                                    full_deployment=args.full_deployment)
     if args.controls:
+        check_source_limit(original, 2, CONSTRUCTION_SOURCE_LIMIT)
+        check_source_limit(compiler, 1, 4 << 20)
+        check_source_limit(compiler, 2, source_limit)
         report["controls"] = controls(directory, gamma, original, compiler, support, trailer)
     if args.request:
         packet = args.request.read_bytes()
-        framed, source_hash = reframe(packet, support, trailer)
+        framed, source_hash = reframe(packet, support, trailer, source_limit=source_limit)
         (directory / "packed.dcreq").write_bytes(framed)
         result = subprocess.run([compiler], input=framed, capture_output=True)
         report["customer"] = {"source_sha256": source_hash, "original_request_sha256": digest(packet),

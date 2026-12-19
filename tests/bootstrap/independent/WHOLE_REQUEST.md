@@ -622,6 +622,33 @@ support member to occur exactly once. Its wider transport leaves the
 constructor responsible for comparing the approved deployment against the
 separate invocation bytes before reading its Build or Product.
 
+### Compile the packed deployment's Delta source
+
+The approved Alpha input at `8717d8478c4`, captured with the entry selection
+from `3315450e49f`, produced a 60,378,226-byte Epsilon constructor with
+`--pack-spaces`. Compiling it with compact byte trees produced 100,076,517
+bytes of linked Delta code (SHA-256
+`4115a93318862ae5d327656b06490e7071eec84209a5bd0fe7ea926c3eb67307`).
+That exceeds the ordinary profile 2 source limit of 64 MiB.
+
+Use the seed-built Linux stages from the preceding section. After framing
+the Epsilon compiler result, select the larger packed Delta compiler.
+
+```sh
+python3 tests/bootstrap/independent/delta/delta_literal_compiler.py \
+  "$work/compiled" "$work/deployment-delta" --full-deployment --compact-ropes \
+  --controls --request "$work/omega.dcreq"
+```
+
+This variant admits 128 MiB of Delta source and at most 256 MiB of emitted
+Gamma. It uses the Linux live-pair backend and the same output buffer as
+the large image publisher. The adapter verifies the complete original
+support section before substituting the packed implementation. The checks
+cover profile 1, both profile 2 source limits, changed support bytes and
+literal execution. The deployment compiler records the selected producer
+and limits in `result.json`. Publication of a Gamma program and execution
+of its application are separate checks.
+
 ### Receive a complete application packet on Linux x86-64
 
 The Alpha deployment at `8717d8478c4` occupies 177,996,957 bytes. It exceeds
