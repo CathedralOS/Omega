@@ -471,8 +471,15 @@ public machine test_mutable_record_call_binds_one_address_on_both_sides(
     bufs.publish_input.machines[0].block_count = 2;
     bufs.publish_input.machines[1].first_block = 2;
     require_ok(compile_helper(bufs));
-    require_ok(bufs.bridge_workspace.input_program.blocks[1].operations_len == 4);
-    require_ok(bufs.bridge_workspace.input_program.operations[2].operation_kind == |abstract_ir|::ADMIT_OP_FRAME_ADDRESS);
+    // A later writable borrow needs one address that dominates the call.
+    // Allocate and populate the frame at construction, before the jump.
+    require_ok(bufs.bridge_workspace.input_program.blocks[0].operations_len == 5);
+    require_ok(bufs.bridge_workspace.input_program.blocks[1].operations_len == 1);
+    let frame: |abstract_ir|::AdmittedOpInput = bufs.bridge_workspace.input_program.operations[2];
+    require_ok(frame.operation_kind == |abstract_ir|::ADMIT_OP_FRAME_ADDRESS && frame.local_storage_bytes == 9);
+    let after_jump: |abstract_ir|::AdmittedOpInput = bufs.bridge_workspace.input_program.operations[5];
+    require_ok(after_jump.operation_kind == |abstract_ir|::ADMIT_OP_CALL_MACHINE && after_jump.arguments.count == 1 && after_jump.arguments.start == 0);
+    require_ok(bufs.bridge_workspace.input_program.arguments.values[0] == frame.result_value_id);
     bufs.publish_input.struct_args[0].access = |selectors|::ACCESS_SHARED_BORROW;
     require_ok(!compile_helper(bufs));
 }
@@ -4725,6 +4732,8 @@ public machine test_repeated_integer_definitions_share_only_a_block_and_type(
         0,
         2,
         |inputs|::Span { .. },
+        0,
+        0,
         @mutable params[..0],
         @mutable bufs.publish_input.ops[..1027],
         @mutable args[..]
@@ -4749,6 +4758,8 @@ public machine test_repeated_integer_definitions_share_only_a_block_and_type(
         0,
         1,
         |inputs|::Span { .. },
+        0,
+        0,
         @mutable params[..0],
         @mutable bufs.publish_input.ops[..2],
         @mutable args[..0]
@@ -4790,6 +4801,8 @@ public machine test_dense_value_capacity_and_invalid_references(
         0,
         0,
         |inputs|::Span { .. },
+        0,
+        0,
         @mutable params[..last],
         @mutable ops[..0],
         @mutable args[..]
@@ -4801,6 +4814,8 @@ public machine test_dense_value_capacity_and_invalid_references(
         0,
         0,
         |inputs|::Span { .. },
+        0,
+        0,
         @mutable params[..],
         @mutable ops[..0],
         @mutable args[..0]
@@ -4813,6 +4828,8 @@ public machine test_dense_value_capacity_and_invalid_references(
         0,
         0,
         |inputs|::Span { .. },
+        0,
+        0,
         @mutable params[..2],
         @mutable ops[..0],
         @mutable args[..0]
@@ -4825,6 +4842,8 @@ public machine test_dense_value_capacity_and_invalid_references(
         0,
         0,
         |inputs|::Span { .. },
+        0,
+        0,
         @mutable params[..1],
         @mutable ops[..0],
         @mutable args[..]
@@ -4902,7 +4921,7 @@ public machine test_shared_field_aliases_keep_their_abi_positions_and_required_l
         exit: |scalar_body|::ScalarExit::Return { edge: 1, value: 33 },
         ..
     };
-    require_ok(|dense|::compact(@mutable bufs.publish_input.blocks, 0, 1, span, @mutable params[..0], @mutable ops[..], @mutable args[..]) != 0);
+    require_ok(|dense|::compact(@mutable bufs.publish_input.blocks, 0, 1, span, 0, 0, @mutable params[..0], @mutable ops[..], @mutable args[..]) != 0);
     require_ok(bufs.publish_input.blocks.rows[0].op_count == 4);
     require_ok(args[0] == 64 && args[1] == 2 && args[2] == 65 && args[3] == 66 && args[4] == 67);
     require_ok(ops[0].result.scalar_type.width == 8 && ops[1].left == 1 && ops[2].obligation == 1);

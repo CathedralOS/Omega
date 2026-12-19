@@ -1372,7 +1372,7 @@ machine move_fields(
         locals.homes[destination - 1].count != 0 -> false,
         _ -> {
             locals.homes[destination - 1] = locals.homes[source - 1];
-            // A reference move is linear and confined to the entry chain.
+            // Reference moves are linear, including after a block parameter.
             // Other moves can leave the source live on a sibling path.
             match locals.homes[source - 1].reference {
                 true -> {

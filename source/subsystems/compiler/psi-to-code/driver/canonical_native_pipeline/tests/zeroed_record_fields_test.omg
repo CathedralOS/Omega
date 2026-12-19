@@ -3324,6 +3324,8 @@ public machine test_subslice_maps_all_bounds_after_descriptor_registers(
         0,
         1,
         locals.layout.parameters.span,
+        0,
+        0,
         @mutable params[..],
         @mutable ops[..],
         @mutable args[..]
@@ -3484,6 +3486,28 @@ public machine test_reference_edges_bind_the_selected_pointer(
         @mutable bindings
     ));
     require_ok(bindings.count == 1);
+    // Moving the selected address to a vacant local emits no pointer copy.
+    let store: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+        id: 12,
+        kind: |block_wire|::OP_STORE_STRUCTURAL_FIELD_VACANT,
+        result: |scalar_body|::ScalarValue { scalar_type: |scalar_body|::unit_result_type(), .. },
+        left: 4,
+        right: 3,
+        ..
+    };
+    mutable values: [u64; 0];
+    let moved: |places|::FieldStep = |places|::lower(
+        @bufs.publish_input.blocks.records,
+        @values[..],
+        @mutable locals,
+        store,
+        0,
+        false,
+        0,
+        @mutable bufs.bridge_workspace.input_program
+    );
+    require_ok(moved.ok && moved.next_dest == 0);
+    require_ok(!locals.homes[2].reference && locals.homes[3].reference && locals.homes[3].address == 11);
 }
 
 public machine test_mutable_sum_reads_tag_from_the_borrowed_home(
