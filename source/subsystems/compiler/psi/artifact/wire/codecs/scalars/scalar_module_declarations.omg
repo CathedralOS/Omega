@@ -22,6 +22,8 @@ public data ScalarDeclarationLayout [copy] {
     may_block: bool;
     local_terminates: bool;
     envelope_terminates: bool;
+    // One-based scalar position. Zero means no published invocation.
+    invoked_parameter: u64;
     machine: u64;
     result_type: u32;
     parameter_count: u64;
@@ -47,6 +49,7 @@ machine locate(
         may_block: false,
         local_terminates: false,
         envelope_terminates: false,
+        invoked_parameter: 0,
         machine: 0,
         result_type: row.result_type,
         parameter_count: row.parameter_count,
@@ -1645,6 +1648,27 @@ public machine evaluation_reach(
     }
 }
 
+// Native scalar forwarding has one callable input per machine. The
+// declaration validator has already checked the full mixed signature.
+machine invoked_parameter(
+    bytes: @[u8],
+    envelope: |ccat|::EnvelopeSummary,
+    selected: bool
+) -> u64 {
+    transition {
+        envelope.invocation_count == 0 -> 0,
+        !selected || envelope.invocation_count != 1 -> 18446744073709551615u64,
+        _ -> {
+            mutable reader: |record|::WireReader = |record|::WireReader { offset: envelope.invocations_start };
+            let site: |ccat|::Invocation = |ccat|::read_invocation(@mutable reader, bytes);
+            match site.status == |error|::CODEC_OK && site.tag == |ccat|::CALLABLE_INVOCATION_PARAMETER {
+                true -> site.operand +| 1,
+                false -> 18446744073709551615u64
+            }
+        }
+    }
+}
+
 machine bind_machines(
     bytes: @[u8],
     tables: @|catalog|::ModuleCatalogTables,
@@ -1674,12 +1698,13 @@ machine bind_machines(
                 true -> {
                     let behavior: |providers|::UnoptimizedBehaviorRow = tables.unoptimized_behavior[slot];
                     let envelope: |ccat|::OptionalEnvelopeRow = tables.machine_envelopes[slot];
+                    let invoked: u64 = invoked_parameter(bytes, envelope.envelope, root != 0);
                     let start: u64 = tables.machines[slot].start;
                     let end: u64 = tables.machines[slot].end;
                     mutable p: |cursor|::Cursor = |cursor|::Cursor { offset: behavior.operations_start };
                     transition {
                         row.decl.machine != tables.machines[slot].body.machine_id || start >= end || end > bytes.length -> false,
-                        !envelope.present || envelope.owner_id != row.decl.machine || !closed_reach(bytes, roots, owner == root, envelope.envelope) || envelope.envelope.invocation_count != 0 || envelope.envelope.suspends || envelope.envelope.blocks != row.decl.may_block || tables.machines[slot].contract.published_may_block != row.decl.may_block || envelope.envelope.termination_premise_count != 0 ->
+                        !envelope.present || envelope.owner_id != row.decl.machine || !closed_reach(bytes, roots, owner == root, envelope.envelope) || invoked > row.decl.parameter_count || (invoked != 0 && tables.machines[slot].contract.structural_parameter_count != 0) || envelope.envelope.suspends || envelope.envelope.blocks != row.decl.may_block || tables.machines[slot].contract.published_may_block != row.decl.may_block || envelope.envelope.termination_premise_count != 0 ->
                             false,
                         !evaluation_reach(bytes, tables, identities, service_count, row.evaluation_services, envelope.envelope) -> false,
                         behavior.machine_id != row.decl.machine || behavior.operation_count < row.call_count -> false,
@@ -1702,6 +1727,7 @@ machine bind_machines(
                                 false -> tables.machines[slot].contract.structural_parameters_start
                             };
                             graph.rows[index].decl.machine_start = start;
+                            graph.rows[index].decl.invoked_parameter = invoked;
                             graph.rows[index].decl.envelope_terminates = envelope.envelope.terminates;
                             graph.rows[index].decl.machine_end = end;
                             bind_machines(bytes, tables, identities, service_count, graph, root, roots, index + 1)

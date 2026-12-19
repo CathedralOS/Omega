@@ -18,6 +18,7 @@ use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use {psi_artifact_wire}/loading_and_sections.omg as loading;
 use {psi_publication_records}/published_entry.omg as publication;
 use inspection/selected_providers.omg;
+use inspection/callable_inputs.omg as callbacks;
 use integer_evidence.omg as integer;
 use measured_index_evidence.omg as measured;
 use subslice_evidence.omg as slices;
@@ -28,6 +29,7 @@ use publication/closed_module.omg as closed;
 use publication/canonical_publish.omg;
 
 public data MachineSummary [copy] {
+    callable_parameter: u64;
     id: u64;
     body: |scalar|::ScalarBodyResult;
     first_parameter: u64;
@@ -266,10 +268,13 @@ machine close_scalar(
                 // A missing root is itself a non-neutral row. Preserve the
                 // precise refusal without handing out a program to a driver.
                 module.entry in |prefix|::CallableEntry::None -> InspectionStatus::MissingEntry { fingerprint: module.identity.program_fingerprint },
-                module.counts.callable_descriptor_count > scratch.tables.callable_descriptors.length -> InspectionStatus::UnsupportedShape,
+                module.counts.callable_contract_count > scratch.tables.callable_contracts.length || module.counts.callable_descriptor_count > scratch.tables.callable_descriptors.length ->
+                    InspectionStatus::UnsupportedShape,
                 !match native_admission { true -> |report|::matches_execution_calls(bytes, module, @scratch.tables, scratch.graph.boundary_call_count), false -> |report|::matches_sync_obligation_count(bytes, module, @scratch.tables, scratch.graph.boundary_call_count) } ->
                     InspectionStatus::UnsupportedShape,
-                !bodies(bytes, @scratch.tables.qualifications, native_admission, @artifact[module.sections.pub_evidence_start..module.sections.pub_evidence_start + module.sections.pub_evidence_len], keys, @scratch.goals[..checked], @mutable work, @scratch.tables.structural_types[..record_count], @scratch.tables.scalar_invariants[..], @scratch.graph, identities, parameters, operations, arguments, @mutable scratch.summary, @mutable reach.heads[..], 0, 0, 0, 0) ->
+                !bodies(bytes, @scratch.tables.qualifications, @scratch.tables.callable_contracts[..module.counts.callable_contract_count], native_admission, @artifact[module.sections.pub_evidence_start..module.sections.pub_evidence_start + module.sections.pub_evidence_len], keys, @scratch.goals[..checked], @mutable work, @scratch.tables.structural_types[..record_count], @scratch.tables.scalar_invariants[..], @scratch.graph, identities, parameters, operations, arguments, @mutable scratch.summary, @mutable reach.heads[..], 0, 0, 0, 0) ->
+                    InspectionStatus::UnsupportedShape,
+                !|callbacks|::resolve(@scratch.graph, @scratch.summary, parameters, operations, arguments, @scratch.tables.callable_descriptors[..module.counts.callable_descriptor_count], @mutable reach.formals[..]) ->
                     InspectionStatus::UnsupportedShape,
                 !call_rows(@scratch.graph, @scratch.summary, @mutable reach, operations, @scratch.tables.callable_descriptors[..module.counts.callable_descriptor_count], 0) || !linked(bytes, @scratch.graph, @mutable reach, @scratch.summary, parameters, operations, arguments, 0) ->
                     InspectionStatus::UnsupportedShape,
@@ -293,6 +298,7 @@ machine matches_entry(
 machine bodies(
     bytes: @[u8],
     qualifications: @|prelude|::QualificationRows,
+    contracts: @[|callables|::CallableContractRow],
     native_admission: bool,
     section: @[u8],
     keys: @[|prefix|::IdentitySlot],
@@ -332,6 +338,7 @@ machine bodies(
                     let body: |scalar|::ScalarBodyResult = checked_body(
                         bytes,
                         qualifications,
+                        contracts,
                         native_admission,
                         storage,
                         machine_row.decl,
@@ -371,6 +378,7 @@ machine bodies(
                         _ -> {
                             summary.machines[machine_index] = MachineSummary {
                                 id: owner,
+                                callable_parameter: machine_row.decl.invoked_parameter,
                                 body: body,
                                 first_parameter: first_parameter,
                                 first_operation: first_operation
@@ -378,6 +386,7 @@ machine bodies(
                             bodies(
                                 bytes,
                                 qualifications,
+                                contracts,
                                 native_admission,
                                 section,
                                 keys,
@@ -479,6 +488,7 @@ machine bind_operation_seals(
 machine checked_body(
     bytes: @[u8],
     qualifications: @|prelude|::QualificationRows,
+    contracts: @[|callables|::CallableContractRow],
     native_admission: bool,
     storage: @[|record_types|::StructuralRow],
     decl: |scope|::ScalarDeclarationLayout,
@@ -520,7 +530,7 @@ machine checked_body(
     // describes a register, not the machine declaration.
     let result_matches: bool = body.record_result.storage != 0 || |scope|::signature_matches(bytes, identities, result, body.result.scalar_type);
     body.ok = body.ok && valid_termination(@body, decl) && arity == decl.parameter_count && body.parameter_count <= parameters.length && body.operation_count <= operations.length
-        && result_matches && matching_parameters(bytes, @types[..], identities, parameters, body.parameter_count, 0);
+        && result_matches && matching_parameters(bytes, contracts, decl.invoked_parameter, @types[..], identities, parameters, body.parameter_count, 0);
     body
 }
 
@@ -758,6 +768,7 @@ machine check_calls(
                                 @caller_ops[..operation_index]
                             );
                             caller_ops[operation_index] = linked;
+                            caller_ops[operation_index].callable_argument = callee.callable_parameter;
                             check_calls(
                                 bytes,
                                 graph,
@@ -862,6 +873,7 @@ data Reachability {
     loans: |inputs|::LoanLinks;
     heads: [u64; 512];
     rows: [CallTargets; 128];
+    formals: [|callbacks|::Formal; 128];
 }
 
 machine reaches_machine(
@@ -899,38 +911,9 @@ machine call_rows(
                     @mutable reach.rows[index],
                     body.first_block,
                     body.block_count
-                )) && calls(graph, @mutable reach.rows[index], @row, @mutable ops[first..first + body.operation_count], descriptors, 0, 0) {
+                )) && calls(graph, @mutable reach.rows[index], reach.formals[index], @row, @mutable ops[first..first + body.operation_count], descriptors, 0, 0) {
                 true -> call_rows(graph, summary, reach, ops, descriptors, index + 1),
                 _ -> false
-            }
-        }
-    }
-
-    // Visibility and the contract have already been checked at the use.
-    // Only a unique SelectMachine definition fixes a target here.
-    machine selected_target(
-        ops: @[|scalar|::ScalarOperation],
-        descriptors: @[|callables|::MachineDescriptorRow],
-        value: u64,
-        contract: u64,
-        index: u64
-    ) -> u64
-        requires index <= ops.length
-        terminates by ops.length - index
-    {
-        transition {
-            index >= ops.length -> 0,
-            value == 0 -> 0,
-            ops[index].result.id != value -> selected_target(ops, descriptors, value, contract, index + 1),
-            ops[index].kind != |scalar|::SELECT_MACHINE -> 0,
-            _ -> {
-                let id: u64 = ops[index].callee;
-                let slot: u64 = id -| 1;
-                transition {
-                    id == 0 || slot >= descriptors.length -> 0,
-                    descriptors[slot].descriptor_id != id || descriptors[slot].contract_id != contract -> 0,
-                    _ -> descriptors[slot].machine_id
-                }
             }
         }
     }
@@ -984,6 +967,7 @@ machine call_rows(
     machine calls(
         graph: @|scope|::ScalarGraph,
         targets: @mutable CallTargets,
+        formal: |callbacks|::Formal,
         row: @|scope|::GraphMachine,
         ops: @mutable [|scalar|::ScalarOperation],
         descriptors: @[|callables|::MachineDescriptorRow],
@@ -996,17 +980,22 @@ machine call_rows(
         transition {
             index >= ops.length -> ordinal == row.call_count,
             !|scalar|::direct_call(ops[index].kind) && ops[index].kind != |scalar|::CALL_MACHINE ->
-                calls(graph, targets, row, ops, descriptors, index + 1, ordinal),
+                calls(graph, targets, formal, row, ops, descriptors, index + 1, ordinal),
             _ -> {
                 let runtime: bool = ops[index].kind == |scalar|::CALL_MACHINE;
                 let site: u64 = row.first_call +| ordinal;
                 let callee: u64 = match runtime {
-                    true -> selected_target(@ops[..], descriptors, ops[index].left, ops[index].callee, 0),
+                    true ->
+                        match formal.value != 0 && formal.value == ops[index].left {
+                            true -> formal.target,
+                            false -> |callbacks|::selected_target(@ops[..], descriptors, ops[index].left, ops[index].callee, 0)
+                        },
                     false -> ops[index].callee
                 };
                 let target: u64 = |scope|::machine_index(graph, callee);
                 transition {
                     callee == 0 || target >= graph.count || target >= graph.rows.length || target >= 128 -> false,
+                    runtime && graph.rows[target].decl.invoked_parameter != 0 -> false,
                     row.decl.envelope_terminates && !graph.rows[target].decl.envelope_terminates -> false,
                     !runtime && (ordinal >= row.call_count || site >= graph.sites.length || graph.sites[site].callee != callee) -> false,
                     graph.rows[target].decl.may_block && (runtime || !row.decl.may_block) -> false,
@@ -1017,6 +1006,7 @@ machine call_rows(
                         calls(
                             graph,
                             targets,
+                            formal,
                             row,
                             ops,
                             descriptors,
@@ -1120,6 +1110,8 @@ machine within_work(
 
 machine matching_parameters(
     bytes: @[u8],
+    contracts: @[|callables|::CallableContractRow],
+    invoked: u64,
     types: @[u32],
     identities: @[|prefix|::IdentitySlot],
     values: @[|scalar|::ScalarValue],
@@ -1134,9 +1126,14 @@ machine matching_parameters(
         parameter_index >= types.length || parameter_index >= values.length -> false,
         _ -> {
             let type_index: u64 = types[parameter_index] as u64;
+            let ty: |scalar|::ScalarType = values[parameter_index].scalar_type;
+            let slot: u64 = ty.contract_id -| 1;
             transition {
-                !|scope|::signature_matches(bytes, identities, type_index, values[parameter_index].scalar_type) -> false,
-                _ -> matching_parameters(bytes, types, identities, values, count, parameter_index + 1)
+                (ty.contract_id != 0) != (parameter_index + 1 == invoked) -> false,
+                ty.contract_id == 0 && !|scope|::signature_matches(bytes, identities, type_index, ty) -> false,
+                ty.contract_id != 0 && (slot >= contracts.length || contracts[slot].contract_id != ty.contract_id || (contracts[slot].identity as u64) != type_index || !|scalar|::same_qualified_type(ty, |scalar|::callable_type(ty.contract_id))) ->
+                    false,
+                _ -> matching_parameters(bytes, contracts, invoked, types, identities, values, count, parameter_index + 1)
             }
         }
     }

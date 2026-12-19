@@ -1115,7 +1115,11 @@ machine translate_machines(
             let fields: u64 = |dense_values|::arity(@summary.blocks.records, machine_summary.body.layout.parameters.span);
             // The checked fields occupy scalar positions. Only the call plan
             // decides which positions need stack slots on a register target.
-            let arity: u64 = param_count +| fields;
+            let runtime_count: u64 = match machine_summary.callable_parameter == 0 {
+                true -> param_count,
+                false -> param_count -| 1
+            };
+            let arity: u64 = runtime_count +| fields;
             let bad_params: bool = (out_input.target_arch != |abstract_ir|::TARGET_ARCH_WASM && machine_summary.id == entry_machine_id && arity != 0)
                 || arity > |abstract_ir|::MAX_ABSTRACT_CALL_ARGS || fields > machine_summary.body.layout.fields.length;
             let unsupported_alpha: bool = out_input.target_arch == |abstract_ir|::TARGET_ARCH_ALPHA && machine_summary.id == entry_machine_id
@@ -1139,8 +1143,8 @@ machine translate_machines(
                     ))
             };
             transition !valid_record || first_argument > argument_end || argument_end > arguments.length || !machine_summary.body.ok || bad_params
-                    || unsupported_alpha || machine_param_base > params.length || param_count > params.length - machine_param_base || machine_op_base > ops.length
-                    || machine_op_count > ops.length - machine_op_base || block_count == 0u64 || block_count > |abstract_ir|::MAX_ABSTRACT_BLOCKS - block_cursor
+                    || unsupported_alpha || machine_param_base > params.length || param_count > params.length - machine_param_base || runtime_count > params.length - machine_param_base
+                    || machine_op_base > ops.length || machine_op_count > ops.length - machine_op_base || block_count == 0u64 || block_count > |abstract_ir|::MAX_ABSTRACT_BLOCKS - block_cursor
                     || first_block > |scalar_body|::MAX_BLOCKS || block_count > |scalar_body|::MAX_BLOCKS - first_block {
                 true ->
                     BlockTranslationStatus {
@@ -1156,6 +1160,8 @@ machine translate_machines(
                         first_block,
                         block_count,
                         machine_summary.body.layout.parameters.span,
+                        machine_summary.callable_parameter,
+                        first_argument,
                         @mutable params[machine_param_base..machine_param_base + param_count],
                         @mutable ops[machine_op_base..machine_op_base + machine_op_count],
                         @mutable arguments[first_argument..argument_end]
@@ -1172,7 +1178,7 @@ machine translate_machines(
                             @mutable types,
                             @locals.layout.fields[..],
                             @locals.incoming[..fields],
-                            @params[machine_param_base..machine_param_base + param_count],
+                            @params[machine_param_base..machine_param_base + runtime_count],
                             @summary.blocks.rows[first_block..first_block + block_count],
                             @summary.blocks.params[..],
                             @ops[machine_op_base..machine_op_base + machine_op_count]

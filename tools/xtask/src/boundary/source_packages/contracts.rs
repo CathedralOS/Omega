@@ -189,6 +189,9 @@ pub(super) fn permits(owner: &str, provider: &str, file: &str, imported: Option<
         }
         (WIRE, SCALARS) => reads(&["proof_bearing_scalar.omg"]),
         (CODEC, SCALARS) => reads(&["canonical_goal.omg"]),
+        (CODEC, "psi/semantics/invocations/calls/callable-reachable") => {
+            reads_from("/inspection/callable_inputs.omg", "callable_reachable.omg")
+        }
         (CODEC, "psi/semantics/supply/logical-providers") => reads_from(
             "/inspection/selected_providers.omg",
             "logical_providers.omg",
@@ -538,7 +541,7 @@ mod tests {
     }
 
     #[test]
-    fn publication_dependencies_are_scoped_to_the_consuming_file_and_import() {
+    fn artifact_dependencies_are_scoped_to_the_consuming_file_and_import() {
         for (consumer, input, path, module) in [
             (
                 CODEC,
@@ -551,6 +554,12 @@ mod tests {
                 "psi/interfaces/service-surface",
                 "publication/provider_selections_test.omg",
                 "commitment.omg",
+            ),
+            (
+                CODEC,
+                "psi/semantics/invocations/calls/callable-reachable",
+                "inspection/callable_inputs.omg",
+                "callable_reachable.omg",
             ),
             (
                 CODEC,
