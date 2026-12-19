@@ -372,7 +372,7 @@ data OmegaScalarCompiler {
     // -(test+1) is its fallback, and zero is outside any statement match.
     enclosing_match_edges: [i32; 16384];
     value_guard: OmegaBranchFact;
-    operand_facts: [OmegaBranchFact; 128];
+    operand_facts: [OmegaBranchFact; 512];
     operand_fact_count: i32;
     first_operand_fact: i32;
     ne_ceiling_active: i32;

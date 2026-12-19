@@ -187,7 +187,7 @@ machine OmegaScalarCompiler::restore_branch_scope(@mutable self, guard: OmegaBra
 // A true conjunction or false disjunction establishes both operands' outcomes.
 // Keep only observations whose values survive evaluation of the other operand.
 machine OmegaScalarCompiler::collect_stable_outcome(@mutable self, state: i32, expression: i32, truth: i32) {
-    transition (expression >= 0) && (self.operand_fact_count < 128) {
+    transition (expression >= 0) && (self.operand_fact_count < 512) {
         true -> inspect()
         _ -> {}
     }
@@ -389,7 +389,7 @@ machine OmegaScalarCompiler::collect_preserved_outcome(@mutable self, state: i32
         _ -> nested()
     }
     machine retain(index: i32) {
-        transition index < 128 { true -> store(index) _ -> {} }
+        transition index < 512 { true -> store(index) _ -> {} }
     }
     machine store(index: i32) {
         self.operand_facts[index].condition = expression;
@@ -463,11 +463,37 @@ machine OmegaScalarCompiler::expire_volatile_facts_at(@mutable self, state: i32,
     let prev: OmegaBranchFact = self.value_guard;
     let prev_first: i32 = self.first_operand_fact;
     let prev_count: i32 = self.operand_fact_count;
-    self.collect_preserved_outcome(state, before, prev.condition, prev.truth);
-    self.collect_preserved_range(state, before, prev_first, prev_count);
-    transition self.operand_fact_count > prev_count {
-        true -> retained(prev_count)
-        _ -> cleared(prev_count)
+    transition (prev.condition >= 0) && (self.pure_value(prev.condition) == 1) &&
+        (self.predicate_preserved_at(state, before, prev.condition, 64) == 1) {
+        true -> check_range_preserved(prev, prev_first, prev_count, prev_first)
+        _ -> rebuild(prev, prev_first, prev_count)
+    }
+    machine check_range_preserved(prev: OmegaBranchFact, prev_first: i32, prev_count: i32, cursor: i32) {
+        transition cursor < prev_count {
+            true -> check_one_preserved(prev, prev_first, prev_count, cursor, self.operand_facts[cursor].condition)
+            _ -> fast_stable(prev, prev_first, prev_count)
+        }
+    }
+    machine check_one_preserved(prev: OmegaBranchFact, prev_first: i32, prev_count: i32, cursor: i32, cond: i32) {
+        transition (cond >= 0) && (self.pure_value(cond) == 1) &&
+            (self.predicate_preserved_at(state, before, cond, 64) == 1) {
+            true -> check_range_preserved(prev, prev_first, prev_count, cursor + 1)
+            _ -> rebuild(prev, prev_first, prev_count)
+        }
+    }
+    machine fast_stable(prev: OmegaBranchFact, prev_first: i32, prev_count: i32) {
+        transition self.stable_predicate(state, prev.condition) {
+            1 -> check_all_stable(prev_first, prev_count)
+            _ -> 0
+        }
+    }
+    machine rebuild(prev: OmegaBranchFact, prev_first: i32, prev_count: i32) {
+        self.collect_preserved_outcome(state, before, prev.condition, prev.truth);
+        self.collect_preserved_range(state, before, prev_first, prev_count);
+        transition self.operand_fact_count > prev_count {
+            true -> retained(prev_count)
+            _ -> cleared(prev_count)
+        }
     }
     machine retained(index: i32) {
         self.value_guard = self.operand_facts[index];
@@ -703,7 +729,7 @@ machine OmegaScalarCompiler::enter_branch_outcome(@mutable self, state: i32, con
         }
     }
     machine push_pure(prev: OmegaBranchFact) {
-        transition (prev.condition >= 0) && ((self.pure_value(prev.condition) == 1) || (self.stable_predicate(state, prev.condition) == 1)) && (self.operand_fact_count < 128) {
+        transition (prev.condition >= 0) && ((self.pure_value(prev.condition) == 1) || (self.stable_predicate(state, prev.condition) == 1)) && (self.operand_fact_count < 512) {
             true -> pushed(prev, self.operand_fact_count)
             _ -> set_whole()
         }

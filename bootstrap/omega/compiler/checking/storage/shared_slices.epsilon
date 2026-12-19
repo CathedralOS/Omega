@@ -1159,6 +1159,32 @@ machine OmegaScalarCompiler::entry_guarded_strict_pred(
         transition active {
             1 -> (self.entry_guarded_strict_pred(state_index, before, left, left_offset, right, offset, row.left, ptruth, stable_only, scope_guard, scope_truth) == 1) ||
                 (self.entry_guarded_strict_pred(state_index, before, left, left_offset, right, offset, row.right, ptruth, stable_only, scope_guard, scope_truth) == 1)
+            _ -> modus_tollens(row)
+        }
+    }
+    machine modus_tollens(row: OmegaBinaryExpressionSyntax) {
+        transition (scope_guard == self.value_guard.condition) && (scope_truth == self.value_guard.truth) {
+            true -> mt_left(row)
+            _ -> 0
+        }
+    }
+    machine mt_left(row: OmegaBinaryExpressionSyntax) {
+        transition self.active_scope_proves(row.left, 1 - ptruth, stable_only) {
+            1 -> mt_right_goal(row)
+            _ -> mt_right(row)
+        }
+    }
+    machine mt_right_goal(row: OmegaBinaryExpressionSyntax) {
+        transition self.entry_guarded_strict_pred(state_index, before, left, left_offset, right, offset,
+            row.right, ptruth, stable_only, scope_guard, scope_truth) {
+            1 -> 1
+            _ -> mt_right(row)
+        }
+    }
+    machine mt_right(row: OmegaBinaryExpressionSyntax) {
+        transition self.active_scope_proves(row.right, 1 - ptruth, stable_only) {
+            1 -> self.entry_guarded_strict_pred(state_index, before, left, left_offset, right, offset,
+                row.left, ptruth, stable_only, scope_guard, scope_truth)
             _ -> 0
         }
     }
@@ -1801,6 +1827,11 @@ machine OmegaScalarCompiler::prove_actual_scalar_order(
         transition (((a != left) || (b != right)) &&
             (self.parameter_order(source, state_index, before,
                 lcell, loff, rcell, roff, guard, truth, need_strict) == 1)) ||
+            ((lcell < 0) && (rcell >= 0) &&
+                (self.immutable_integer_place(state_index, a) == 1) &&
+                (self.place_fields[a] >= 0) &&
+                (self.parameter_order(source, state_index, before,
+                    self.place_roots[a], self.place_offsets[a], rcell, roff, guard, truth, need_strict) == 1)) ||
             ((strict == 0) && (self.stable_predicate(state_index, left) == 1) &&
                 (self.stable_predicate(state_index, right) == 1) &&
                 (self.same_unsigned_value(left, right) == 1)) ||
