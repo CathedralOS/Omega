@@ -1049,6 +1049,9 @@ pub(super) fn forward_split_store32_to_load64(
     mut on_delete_mem: impl FnMut(SelectedInstructionId),
 ) -> Vec<LocalStorageSlotId> {
     let mut forwarded_slots: Vec<LocalStorageSlotId> = Vec::new();
+    let Some(copy_row) = environment.constraint(keys.copy_i64) else {
+        return forwarded_slots;
+    };
     let Some(ext_row) = environment.constraint(keys.extend_integer_word) else {
         return forwarded_slots;
     };
@@ -1063,8 +1066,10 @@ pub(super) fn forward_split_store32_to_load64(
                 .iter()
                 .all(|o| o.fixed_view.is_none() && o.tied_to.is_none())
     };
-    let gpr_combine_ok = is_untied(ext_row, 2)
+    let gpr_combine_ok = is_untied(copy_row, 2)
+        && is_untied(ext_row, 2)
         && is_untied(or_row, 3)
+        && copy_row.operands.iter().all(|o| o.class == gpr64_class)
         && ext_row.operands.iter().all(|o| o.class == gpr64_class)
         && or_row.operands.iter().all(|o| o.class == gpr64_class);
     let xmm_combine = (|| {
@@ -1399,7 +1404,7 @@ pub(super) fn forward_split_store32_to_load64(
                                 iter.as_slice(),
                                 &block.terminator,
                                 &inst,
-                                &[ext_row, or_row],
+                                &[copy_row, ext_row, or_row],
                             ) =>
                     {
                         let zext_id = SelectedInstructionId(*next_inst_id);
@@ -1420,11 +1425,11 @@ pub(super) fn forward_split_store32_to_load64(
                         out.push(SelectedInstruction {
                             id: zext_id,
                             kind: SelectedInstructionKind::ZeroExtendU32,
-                            constraint: keys.extend_integer_word,
-                            operands: make_operands(ext_row, &[g_lo, t_lo]),
-                            implicit_uses: ext_row.implicit_uses.clone(),
-                            implicit_defs: ext_row.implicit_defs.clone(),
-                            clobbers: ext_row.clobbers.clone(),
+                            constraint: keys.copy_i64,
+                            operands: make_operands(copy_row, &[g_lo, t_lo]),
+                            implicit_uses: copy_row.implicit_uses.clone(),
+                            implicit_defs: copy_row.implicit_defs.clone(),
+                            clobbers: copy_row.clobbers.clone(),
                             provenance: SelectedInstructionProvenance::default(),
                         });
                         let shl_id = SelectedInstructionId(*next_inst_id);
@@ -4250,7 +4255,8 @@ mod tests {
             }
         };
 
-        // 1. Dead flags: forwards cleanly and uses keys.extend_integer_word for ZeroExtendU32.
+        // 1. Dead flags: forwards cleanly and uses keys.copy_i64 for ZeroExtendU32
+        //    (matching `keys.for_semantic(MachineSemanticKind::ZeroExtendU32)`).
         let mut func_ok = build_fn(false, false);
         let mut next_inst = 20;
         let mut next_vreg = 20;
@@ -4275,12 +4281,32 @@ mod tests {
             .find(|i| i.kind == SelectedInstructionKind::ZeroExtendU32)
             .expect("ZeroExtendU32 should be emitted");
         assert_eq!(
-            zext.constraint, keys.extend_integer_word,
-            "ZeroExtendU32 must use extend_integer_word, not copy_i64"
+            zext.constraint, keys.copy_i64,
+            "ZeroExtendU32 must use copy_i64 to match the ISA machine-effect catalog"
+        );
+        assert_eq!(
+            keys.for_semantic(selected_instructions::MachineSemanticKind::ZeroExtendU32),
+            Some(zext.constraint)
+        );
+        let catalog = selected_instruction_analyses::prepared_machine_effect_catalog(
+            env.target(),
+            env.constraints(),
+        )
+        .unwrap();
+        assert!(
+            catalog
+                .catalog()
+                .declarations
+                .iter()
+                .any(|decl| decl.semantic
+                    == selected_instructions::MachineSemanticKind::ZeroExtendU32
+                    && decl.constraint == zext.constraint),
+            "machine-effect catalog must declare (ZeroExtendU32, {:?})",
+            zext.constraint
         );
         assert_eq!(
             zext.clobbers,
-            env.constraint(keys.extend_integer_word).unwrap().clobbers
+            env.constraint(keys.copy_i64).unwrap().clobbers
         );
 
         // 2. Live condition_flags across Load64 on x86-64: must refuse forwarding.
