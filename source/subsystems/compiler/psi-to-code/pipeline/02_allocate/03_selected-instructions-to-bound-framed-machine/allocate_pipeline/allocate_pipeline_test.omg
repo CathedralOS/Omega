@@ -1100,3 +1100,70 @@ public machine test_indirect_result_reserves_storage_and_shifts_only_x86_argumen
     bufs.selected.functions[0].indirect_result = false;
     require_ok(|allocator|::allocate_selected_instructions(@bufs.selected, |frame_proto|::ABI_AAPCS64, @mutable bufs.bound) != |bound_ir|::ALLOC_OK);
 }
+
+public machine test_alpha_leaf_return_register_stays_in_allocatable_pool(
+    bufs: @mutable AllocateTestBuffers
+)
+    satisfies AllocatePipelineTests::run
+    crashes? Trap
+{
+    bufs.selected.admitted = true;
+    bufs.selected.refusal_code = |selected_ir|::REWRITE_OK;
+    bufs.selected.refusal_site = 0u64;
+    bufs.selected.target_arch = |selected_ir|::SEL_ARCH_ALPHA;
+    bufs.selected.entry_machine_id = 1u64;
+    bufs.selected.function_count = 1u64;
+    bufs.selected.block_count = 1u64;
+    bufs.selected.instruction_count = 2u64;
+    bufs.selected.vreg_count = 2u64;
+    bufs.selected.functions[0] = |selected_ir|::SelectedFunctionEntry {
+        machine_id: 1u64,
+        entry_block_id: 1u64,
+        parameter_count: 0u64,
+        blocks_start: 0u64,
+        blocks_len: 1u64,
+        storage_id: 0u64,
+        ..
+    };
+    bufs.selected.blocks[0] = |selected_ir|::SelectedBlockEntry {
+        block_id: 1u64,
+        instructions_start: 0u64,
+        instructions_len: 2u64,
+        branch_clone_plan: 0u8,
+        conditional_bool_source: 0u8
+    };
+    bufs.selected.instructions[0] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_MOV_IMM64,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 1u64,
+        immediate_value: 22u64,
+        ..
+    };
+    bufs.selected.instructions[1] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_ZEXT_U8,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 2u64,
+        source_left_vreg: 1u64,
+        ..
+    };
+    bufs.selected.terminators[0] = |selected_ir|::SelectedTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        condition_vreg: 2u64,
+        ..
+    };
+    let alpha_status: u32 = |allocator|::allocate_selected_instructions(@bufs.selected, |frame_proto|::ABI_ALPHA, @mutable bufs.bound);
+    require_ok(alpha_status == |bound_ir|::ALLOC_OK && bufs.bound.admitted);
+    let i0: |bound_ir|::BoundInstructionEntry = bufs.bound.instructions[0];
+    let i1: |bound_ir|::BoundInstructionEntry = bufs.bound.instructions[1];
+    let term: |bound_ir|::BoundTerminatorEntry = bufs.bound.terminators[0];
+    require_ok(i0.destination_preg >= 16u8 && i0.destination_preg < 32u8);
+    require_ok(i1.destination_preg >= 16u8 && i1.destination_preg < 32u8);
+    require_ok(i1.source_left_preg == i0.destination_preg && i1.destination_preg != i0.destination_preg);
+    require_ok(term.condition_preg == i1.destination_preg && term.condition_preg != 0u8);
+    // Contrast twin: SysV AMD64 keeps RAX (0) in slot 0 and still renames the return value to RAX.
+    bufs.selected.target_arch = |selected_ir|::SEL_ARCH_X86_64;
+    let sysv_status: u32 = |allocator|::allocate_selected_instructions(@bufs.selected, |frame_proto|::ABI_SYSV_AMD64, @mutable bufs.bound);
+    require_ok(sysv_status == |bound_ir|::ALLOC_OK && bufs.bound.admitted);
+    require_ok(bufs.bound.instructions[1].destination_preg == 0u8 && bufs.bound.terminators[0].condition_preg == 0u8);
+    require_ok(bufs.bound.instructions[0].destination_preg != 0u8);
+}
