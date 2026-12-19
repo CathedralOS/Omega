@@ -76,26 +76,28 @@ pub(in crate::encoding::encode::values) fn encode_runtime_index(
     encoder: &mut Encoder,
     index: &PackageReviewRuntimeIndex,
 ) -> Result<(), PackageReviewEncodingError> {
-    match index {
-        PackageReviewRuntimeIndex::Parameter { position } => {
-            encoder.tag("parameter", 0);
-            encoder.u32(*position);
+    encoder.nested(|encoder| {
+        match index {
+            PackageReviewRuntimeIndex::Parameter { position } => {
+                encoder.tag("parameter", 0);
+                encoder.u32(*position);
+            }
+            PackageReviewRuntimeIndex::AssignmentIndex { depth } => {
+                encoder.tag("assignment_index", 1);
+                encoder.u32(*depth);
+            }
+            PackageReviewRuntimeIndex::StructuralField(field) => {
+                encoder.tag("structural_field", 2);
+                encoder.u32(field.parameter_position);
+                encode_structural_path(encoder, &field.path)?;
+            }
+            PackageReviewRuntimeIndex::Local { position } => {
+                encoder.tag("local", 3);
+                encoder.u32(*position);
+            }
         }
-        PackageReviewRuntimeIndex::AssignmentIndex { depth } => {
-            encoder.tag("assignment_index", 1);
-            encoder.u32(*depth);
-        }
-        PackageReviewRuntimeIndex::StructuralField(field) => {
-            encoder.tag("structural_field", 2);
-            encoder.u32(field.parameter_position);
-            encode_structural_path(encoder, &field.path)?;
-        }
-        PackageReviewRuntimeIndex::Local { position } => {
-            encoder.tag("local", 3);
-            encoder.u32(*position);
-        }
-    }
-    Ok(())
+        Ok(())
+    })
 }
 
 // Structural Boolean and scalar expressions mutually recurse, so both entry points

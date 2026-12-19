@@ -123,6 +123,20 @@ impl<Contains: FnMut(PackageKeyIdentity) -> bool> Visitor<Contains> {
         result
     }
 
+    fn map_visit_error(&self, error: TypeIdentityVisitError) -> Error {
+        if let Some(failure) = self.failure {
+            return failure;
+        }
+        match error {
+            TypeIdentityVisitError::AllocationFailed => Error::AllocationFailed,
+            TypeIdentityVisitError::ResourceLimitExceeded
+            | TypeIdentityVisitError::UnknownPackage => Error::InvalidPolicy,
+            TypeIdentityVisitError::MalformedIdentity
+            | TypeIdentityVisitError::UnsupportedEmbeddedName
+            | TypeIdentityVisitError::Unadmitted(_) => Error::MalformedIdentity,
+        }
+    }
+
     fn bridge(&mut self, result: Result<(), Error>) -> Result<(), TypeIdentityVisitError> {
         result.map_err(|error| {
             if self.failure.is_none() {
@@ -172,7 +186,7 @@ impl<Contains: FnMut(PackageKeyIdentity) -> bool> Observer for Visitor<Contains>
         let result = application_identity::type_identity::visit_static_argument_package_owners(
             identity, self,
         )
-        .map_err(|_| self.failure.unwrap_or(Error::MalformedIdentity));
+        .map_err(|error| self.map_visit_error(error));
         self.allow_descriptive_toolchain = previous;
         self.explain(result, "static argument", identity)
     }
@@ -181,7 +195,7 @@ impl<Contains: FnMut(PackageKeyIdentity) -> bool> Observer for Visitor<Contains>
         let result = application_identity::type_identity::visit_trait_application_package_owners(
             identity, self,
         )
-        .map_err(|_| self.failure.unwrap_or(Error::MalformedIdentity));
+        .map_err(|error| self.map_visit_error(error));
         self.allow_descriptive_toolchain = previous;
         self.explain(result, "service application", identity)
     }
