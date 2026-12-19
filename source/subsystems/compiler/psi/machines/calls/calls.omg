@@ -1,0 +1,31 @@
+// Package entry point for `psi_machines_calls`: wires call contexts, direct
+// calls, and invocations behind one package surface.
+//
+// Directory map (`source/subsystems/compiler/psi/machines/calls/`):
+// - `calls.omg` (this file) — package entry point
+// - `call_contexts.omg` — invocation owner and call-context predicates
+// - `direct_calls.omg` — direct call target classification
+// - `invocations.omg` — invocation record structures and queries
+// - `calls_test.omg` — package tests
+
+use call_contexts.omg as cc;
+use direct_calls.omg as dc;
+use invocations.omg as inv;
+
+public machine calls_invocation_owner_is_direct(
+    owner: |cc|::InvocationOwner
+) -> bool {
+    |cc|::invocation_owner_is_direct(owner)
+}
+
+public machine calls_is_module_call(
+    kind: u8
+) -> bool {
+    |dc|::is_module_call(kind)
+}
+
+public machine calls_operation_external_reach(
+    operation: |dc|::CallOperationSummary
+) -> |inv|::ExternalReach {
+    |inv|::operation_external_reach(operation)
+}

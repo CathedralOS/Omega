@@ -1,6 +1,5 @@
 use theorems.omg as th;
 use proof_application_scope.omg as pas;
-use theorems_entrypoints.omg as ep;
 
 public trait PsiProofsTheoremsTests {
     machine run()
@@ -246,8 +245,8 @@ public machine test_wired_theorems_entrypoints()
         has_compiler_evaluation: false,
         has_synchronous_invocations: false
     };
-    expect(|ep|::theorems_callable_header_is_ready(ready));
-    expect(!|ep|::theorems_callable_header_is_ready(not_ready));
+    expect(|pas|::callable_header_is_ready(ready));
+    expect(!|pas|::callable_header_is_ready(not_ready));
 
     let balanced: |th|::TerminalIdentityFormation = |th|::TerminalIdentityFormation {
         source_owner: 1u64,
@@ -265,6 +264,6 @@ public machine test_wired_theorems_entrypoints()
         subject_origins_len: 1u64,
         declaration: 3u32
     };
-    expect(|ep|::theorems_identity_formation_is_balanced(balanced));
-    expect(!|ep|::theorems_identity_formation_is_balanced(unbalanced));
+    expect(|th|::identity_formation_is_balanced(balanced));
+    expect(!|th|::identity_formation_is_balanced(unbalanced));
 }

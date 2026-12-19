@@ -1,5 +1,11 @@
+// Package entry point for `psi_proofs_theorems`.
 // Port of `source-rust/subsystems/compiler/psi/proofs/theorems.rs`,
 // `theorem_parameters.rs`, `declarations.rs`, and remaining `evidence/{recursion,scalar_block_invariants,operation_crash_contracts}.rs`.
+//
+// Directory map (`source/subsystems/compiler/psi/proofs/theorems/`):
+// - `theorems.omg` (this file) — package entry point, theorem declarations, and identity formation checks
+// - `proof_application_scope.omg` — callable proof application scope and header readiness
+// - `theorems_test.omg` — package tests
 
 public const THEOREM_SOURCE_NAMED: u8 = 1u8;
 public const THEOREM_SOURCE_FORMAL: u8 = 2u8;

@@ -1,4 +1,11 @@
+// Package entry point for `psi_types_structural_queries`.
 // Port of `source-rust/subsystems/compiler/psi/types/structural/queries.rs`.
+//
+// Directory map (`source/subsystems/compiler/psi/types/structural/queries/`):
+// - `queries.omg` (this file) — package entry point and structural type traversal queries
+// - `fields.omg` — structural field and byte-sequence carrier helpers
+// - `atomic_outcomes.omg` — atomic once-result and custody predicates
+// - `queries_test.omg` — package tests
 
 use fields.omg as f;
 

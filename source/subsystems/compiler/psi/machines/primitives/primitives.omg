@@ -1,5 +1,13 @@
-// Unified entrypoints for all 4 `psi_machine_primitives` modules:
-// `atomic`, `float_result_policy`, `register_access`, and `trapping_integer`.
+// Package entry point for `psi_machine_primitives`: wires atomic ordering,
+// floating-point result policy, register access, and trapping integer operations.
+//
+// Directory map (`source/subsystems/compiler/psi/machines/primitives/`):
+// - `primitives.omg` (this file) — package entry point
+// - `atomic.omg` — atomic memory ordering validity predicates
+// - `float_result_policy.omg` — floating-point result policy definitions
+// - `register_access.omg` — register access descriptors
+// - `trapping_integer.omg` — trapping integer operation descriptors
+// - `primitives_test.omg` — package tests
 
 use atomic.omg as at;
 use float_result_policy.omg as fp;

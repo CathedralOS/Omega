@@ -1,5 +1,12 @@
-// Canonical facade entrypoints for the psi_machines_core package.
-// Wires all 3 sibling modules (machine, ranking, terminator).
+// Package entry point for `psi_machines_core`: wires core machine blocks,
+// termination ranking, and block terminators behind one package surface.
+//
+// Directory map (`source/subsystems/compiler/psi/machines/core/`):
+// - `core.omg` (this file) — package entry point
+// - `machine.omg` — machine and block summary lookups
+// - `ranking.omg` — termination ranking definitions
+// - `terminator.omg` — block terminator descriptors
+// - `machines_core_test.omg` — package tests
 
 use machine.omg as mc;
 use ranking.omg as rk;

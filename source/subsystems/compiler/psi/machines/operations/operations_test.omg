@@ -3,7 +3,7 @@
 use operands.omg;
 use operation_result.omg;
 use instructions.omg;
-use operations_entrypoints.omg as moe;
+use operations.omg as moe;
 
 public data TestBufs {
     machines: [|instructions|::MachineProcessSummary; 8];

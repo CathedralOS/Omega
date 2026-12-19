@@ -1,5 +1,13 @@
-// Unified entrypoints for all 4 `psi_proofs_evidence` modules:
-// `declarations`, `contracts`, `content_and_recursion`, and `values_and_outputs`.
+// Package entry point for `psi_proofs_evidence`: wires proof declarations,
+// contracts, content/recursion evidence, and values/outputs behind one surface.
+//
+// Directory map (`source/subsystems/compiler/psi/proofs/evidence/`):
+// - `evidence.omg` (this file) — package entry point
+// - `declarations.omg` — proof declaration slot indexing
+// - `contracts.omg` — proof contract descriptors
+// - `content_and_recursion.omg` — content and recursion evidence records
+// - `values_and_outputs.omg` — proof value and output evidence records
+// - `content_and_recursion_test.omg`, `evidence_test.omg` — package tests
 
 use declarations.omg as decl;
 use contracts.omg as ct;

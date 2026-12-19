@@ -3,7 +3,7 @@
 use machine.omg as machine_core;
 use ranking.omg;
 use terminator.omg;
-use machines_core_entrypoints.omg as entry;
+use core.omg as entry;
 
 public data TestBufs {
     blocks: [|machine_core|::BlockSummary; 8];

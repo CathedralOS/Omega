@@ -1,5 +1,12 @@
-// Unified entrypoints for all 3 `psi_machine_operations` modules:
-// `operands`, `operation_result`, and `instructions`.
+// Package entry point for `psi_machine_operations`: wires operands, operation
+// results, and instructions behind one package surface.
+//
+// Directory map (`source/subsystems/compiler/psi/machines/operations/`):
+// - `operations.omg` (this file) — package entry point
+// - `operands.omg` — operand access and store disposition queries
+// - `operation_result.omg` — operation result descriptors
+// - `instructions.omg` — machine instruction descriptors
+// - `operations_test.omg` — package tests
 
 use operands.omg as ops;
 use operation_result.omg as ores;

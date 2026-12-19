@@ -1,5 +1,12 @@
-// Unified entrypoints for all 3 `psi_schema_reflection` modules:
-// `nodes`, `revision`, and `runtime_image`, including all 9 unbounded caller-slice APIs.
+// Package entry point for `psi_schema_reflection`: wires reflection nodes,
+// schema revisions, and runtime image views behind one package surface.
+//
+// Directory map (`source/subsystems/compiler/psi/types/reflection/`):
+// - `reflection.omg` (this file) — package entry point
+// - `nodes.omg` — reflection graph nodes and text spans
+// - `revision.omg` — reflection schema revision encoding
+// - `runtime_image.omg` — runtime reflection image layout and queries
+// - `reflection_test.omg` — package tests
 
 use nodes.omg as n;
 use revision.omg as rev;

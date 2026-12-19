@@ -4,7 +4,7 @@ use atomic.omg as at;
 use register_access.omg as ra;
 use float_result_policy.omg as fp;
 use trapping_integer.omg as ti;
-use primitives_entrypoints.omg as pep;
+use primitives.omg as pep;
 
 public data TestBufs {
     dummy: u64;

@@ -1,4 +1,10 @@
+// Package entry point for `psi_proof_evidence`.
 // Port of `source-rust/subsystems/compiler/psi/proofs/proof_evidence.rs`.
+//
+// Directory map (`source/subsystems/compiler/psi/proofs/proof_evidence/`):
+// - `proof_evidence.omg` (this file) — package entry point, proof node types, and system markers
+// - `node_ops.omg` — structural proof node equality and slice-backed graph comparison
+// - `proof_evidence_test.omg` — package tests
 
 public const PROOF_SYSTEM_MARKER_CURRENT: u16 = 11u16;
 

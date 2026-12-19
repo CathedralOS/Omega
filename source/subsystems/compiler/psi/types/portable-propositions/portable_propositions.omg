@@ -1,4 +1,12 @@
+// Package entry point for `psi_types_portable_propositions`.
 // Port of `source-rust/subsystems/compiler/psi/types/structural/portable_propositions.rs`.
+//
+// Directory map (`source/subsystems/compiler/psi/types/portable-propositions/`):
+// - `portable_propositions.omg` (this file) — package entry point and proposition digests
+// - `queries.omg` — module operation count queries
+// - `quotients.omg` — quotient representation lookups
+// - `unsigned_bounds.omg` — unsigned bound proposition digests
+// - `portable_propositions_test.omg` — package tests
 
 public const FNV1A_OFFSET_BASIS: u64 = 14695981039346656037u64;
 public const FNV1A_PRIME: u64 = 1099511628211u64;
