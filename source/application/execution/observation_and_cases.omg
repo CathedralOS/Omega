@@ -862,7 +862,17 @@ public machine validate_distinct_case_names(
     }
 }
 
-// 1:1 port of `cases.rs:128-136` artifact retention predicate.
+// A crash or incomplete run can still have artifacts worth keeping.
+machine permits_artifact_retention(
+    termination: |ep|::PsiTerminationKind
+) -> bool {
+    match termination {
+        |ep|::PsiTerminationKind::Unavailable -> false,
+        |ep|::PsiTerminationKind::Failed -> false,
+        _ -> true
+    }
+}
+
 machine all_cases_retainable_loop(
     terminations: @[|ep|::PsiTerminationKind],
     idx: u64
@@ -870,14 +880,10 @@ machine all_cases_retainable_loop(
     requires idx <= terminations.length
     terminates by terminations.length - idx
 {
-    transition idx < terminations.length {
-        false -> true,
-        true ->
-            match terminations[idx] {
-                |ep|::PsiTerminationKind::Unavailable -> false,
-                |ep|::PsiTerminationKind::Failed -> false,
-                _ -> all_cases_retainable_loop(terminations, idx + 1u64)
-            }
+    transition {
+        idx >= terminations.length -> true,
+        !permits_artifact_retention(terminations[idx]) -> false,
+        _ -> all_cases_retainable_loop(terminations, idx + 1u64)
     }
 }
 
