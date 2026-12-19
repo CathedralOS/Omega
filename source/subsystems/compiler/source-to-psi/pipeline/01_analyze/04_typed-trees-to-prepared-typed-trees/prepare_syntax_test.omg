@@ -4053,6 +4053,41 @@ public machine test_stage04_deferred_layout_data_domain_trailing_inference_and_b
     require_ok(|pside|::machine_spec(prepared.calls[12]) != |pside|::SPEC_NONE);
     require_ok(|pside|::machine_spec(prepared.calls[20]) != |pside|::SPEC_NONE);
 
+    // A matching constructor is not itself evidence for Context. The
+    // first sibling binds T; only the nested second sibling binds Context.
+    let pair_symbol: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_DATA,
+        |rside|::ROOT_SYMBOL,
+        |rside|::intern_name(@mutable resolved.names, "Pair"),
+        true,
+        0,
+        0,
+        4
+    );
+    require_ok(pair_symbol != 0 && typed.pool.args_count == 4);
+    typed.pool.args[4] = ref_visit_t_ty;
+    typed.pool.args[5] = ref_visit_c_ty;
+    typed.pool.args[6] = ref_value_ty;
+    typed.pool.args[7] = ref_ctx_ty;
+    typed.pool.args_count = 8;
+    let formal_pair: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_GENERIC_INSTANCE, pair_symbol, 4, 2);
+    let actual_pair: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_GENERIC_INSTANCE, pair_symbol, 6, 2);
+    typed.pool.args[1] = formal_pair;
+    typed.expr_types[7] = actual_pair;
+    let direct_spec: u32 = |pside|::machine_spec(prepared.calls[10]);
+    prepared.calls[10] = |pside|::PreparedCall { .. };
+    |prep|::prepare_machine_body(
+        @tables,
+        @resolved,
+        @typed,
+        @clauses,
+        |machines|::Machine { statements: make_span(0u64, 1u64), .. },
+        caller_sym,
+        @mutable prepared
+    );
+    require_ok(|prep|::is_ok(@prepared) && |pside|::machine_spec(prepared.calls[10]) == direct_spec);
+
     // Negative twin: uninferrable trailing generic parameter fails closed with PREP_REFUSAL_STATIC_ARITY_MISMATCH.
     |prep|::prepare_machine_body(
         @tables,
