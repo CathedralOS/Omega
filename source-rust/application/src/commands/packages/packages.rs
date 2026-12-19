@@ -48,11 +48,15 @@ pub(crate) fn run(
 ) {
     let result = match command {
         PackageCommand::DiscardReview => discard_package_review(&options.project_root),
-        command => {
+        command @ PackageCommand::Install { .. }
+        | command @ PackageCommand::Update { .. }
+        | command @ PackageCommand::Resume { .. } => {
             let kind = match &command {
                 PackageCommand::Install { .. } => PackageCommandKind::Install,
                 PackageCommand::Resume { kind } => *kind,
-                _ => PackageCommandKind::Update,
+                PackageCommand::Update { .. } | PackageCommand::DiscardReview => {
+                    PackageCommandKind::Update
+                }
             };
             let mut session = match PackageBuildSession::create(
                 &options.project_root.join("build/package-manager"),

@@ -13,6 +13,7 @@
 // its private `commands` modules.
 
 #![forbid(unsafe_code)]
+#![deny(clippy::wildcard_enum_match_arm)]
 
 #[path = "project_build/project_build.rs"]
 pub mod build;
