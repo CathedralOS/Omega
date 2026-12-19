@@ -1829,6 +1829,38 @@ machine OmegaScalarCompiler::compare_word_not_equal(
 
 // Compute the tightest entry ceiling on `(root, offset, field)` from direct
 // bounds or any transitive entry order chain `root <= ... <= target <= U`.
+machine OmegaScalarCompiler::equation_term_word_upper(
+    @mutable self, state_index: i32, term: i32, depth: i32
+) -> OmegaWordUpper {
+    transition (depth > 0) && (term >= 0) {
+        true -> kind(self.equation_terms[term])
+        _ -> OmegaWordUpper::Unbounded
+    }
+    machine kind(node: OmegaEquationTerm) {
+        transition node {
+            OmegaEquationTerm::Constant{value} -> const_val(value)
+            OmegaEquationTerm::Parameter{slot} -> self.entry_word_upper(state_index, slot, 0, -1)
+            OmegaEquationTerm::ParameterField{slot, offset, field} -> self.entry_word_upper(state_index, slot, offset, field)
+            OmegaEquationTerm::SliceLength{slot} -> self.entry_word_upper(state_index, slot, 8, -1)
+            OmegaEquationTerm::Addition{left, right} -> omega_u64_add_upper(
+                self.equation_term_word_upper(state_index, left, depth - 1),
+                self.equation_term_word_upper(state_index, right, depth - 1))
+            OmegaEquationTerm::Product{left, right} -> omega_u64_mul_upper(
+                self.equation_term_word_upper(state_index, left, depth - 1),
+                self.equation_term_word_upper(state_index, right, depth - 1))
+            OmegaEquationTerm::Difference{left, right} ->
+                self.equation_term_word_upper(state_index, left, depth - 1)
+            _ -> OmegaWordUpper::Unbounded
+        }
+    }
+    machine const_val(value: i32) {
+        transition value >= 0 {
+            true -> OmegaWordUpper::AtMost(value, 0)
+            _ -> OmegaWordUpper::Unbounded
+        }
+    }
+}
+
 machine OmegaScalarCompiler::entry_word_upper(
     @mutable self, state_index: i32, root: i32, offset: i32, field: i32
 ) -> OmegaWordUpper {
@@ -2116,15 +2148,29 @@ machine OmegaScalarCompiler::expr_u64_upper(
         }
     }
     machine entry_bound(root: i32, offset: i32, index: i32, row: OmegaEntryBound, best: OmegaWordUpper) {
-        transition (row.root == root) && (row.offset == offset) && (row.right >= 0) {
+        transition (row.root == root) && (row.offset == offset) {
             true -> entry_kind(root, offset, index, row, best)
             _ -> entry_next(root, offset, index + 1, best)
         }
     }
     machine entry_kind(root: i32, offset: i32, index: i32, row: OmegaEntryBound, best: OmegaWordUpper) {
         transition row.kind {
-            OmegaEntryBoundKind::ScaledOrder{scale} -> entry_scaled(root, offset, index, row, scale, best)
-            OmegaEntryBoundKind::OffsetOrder{shift} -> entry_offset(root, offset, index, row, shift, best)
+            OmegaEntryBoundKind::ScaledOrder{scale} -> entry_scaled_check(root, offset, index, row, scale, best)
+            OmegaEntryBoundKind::OffsetOrder{shift} -> entry_offset_check(root, offset, index, row, shift, best)
+            OmegaEntryBoundKind::Equation{term} -> entry_next(root, offset, index + 1, omega_word_upper_min(best,
+                self.equation_term_word_upper(state_index, term, 6)))
+            _ -> entry_next(root, offset, index + 1, best)
+        }
+    }
+    machine entry_scaled_check(root: i32, offset: i32, index: i32, row: OmegaEntryBound, scale: i32, best: OmegaWordUpper) {
+        transition row.right >= 0 {
+            true -> entry_scaled(root, offset, index, row, scale, best)
+            _ -> entry_next(root, offset, index + 1, best)
+        }
+    }
+    machine entry_offset_check(root: i32, offset: i32, index: i32, row: OmegaEntryBound, shift: i32, best: OmegaWordUpper) {
+        transition row.right >= 0 {
+            true -> entry_offset(root, offset, index, row, shift, best)
             _ -> entry_next(root, offset, index + 1, best)
         }
     }

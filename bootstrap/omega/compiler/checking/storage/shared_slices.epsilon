@@ -723,6 +723,58 @@ machine OmegaScalarCompiler::parameter_order(
             OmegaCheckedValueKind::WidthBoundArithmetic -> local_succ_word(lslot, self.parser.binary_expressions[self.parser.expressions[init].payload0])
             OmegaCheckedValueKind::Call -> local_call(lslot, self.value_payloads[init],
                 self.parser.call_expressions[self.parser.expressions[init].payload0])
+            OmegaCheckedValueKind::MatchExpr -> local_match_expr(lslot, self.parser.expressions[init])
+            _ -> 0
+        }
+    }
+    machine local_match_expr(lslot: i32, row: OmegaExpressionSyntax) {
+        transition (row.payload0 >= 0) && (row.payload1 >= 0) {
+            true -> local_match_two(lslot, self.parser.match_arms[row.payload0], row.payload1)
+            _ -> 0
+        }
+    }
+    machine local_match_two(lslot: i32, choice: OmegaValueMatchArm, fallback: i32) {
+        transition choice.next_arm < 0 {
+            true -> local_match_try_fb(lslot, self.immutable_value_source(choice.value), self.immutable_value_source(fallback))
+            _ -> 0
+        }
+    }
+    machine local_match_try_fb(lslot: i32, arm0: i32, arm1: i32) {
+        transition self.value_kinds[arm1] {
+            OmegaCheckedValueKind::Literal -> local_match_fb_lit(lslot, arm0, arm1, self.value_payloads[arm1], 0)
+            OmegaCheckedValueKind::WideLiteral -> local_match_fb_lit(lslot, arm0, arm1, self.value_payloads[arm1], self.wide_literal_highs[arm1])
+            _ -> local_match_try_a0(lslot, arm0, arm1)
+        }
+    }
+    machine local_match_fb_lit(lslot: i32, arm0: i32, arm1: i32, sent_lo: i32, sent_hi: i32) {
+        transition ((guard >= 0) &&
+                (self.guard_implies(OmegaGuardGoal::PlaceNotEqualWord(left, 0, sent_lo, sent_hi), guard, truth) == 1)) ||
+            (self.statement_arm_stable_goal(state_index, before,
+                OmegaGuardGoal::PlaceNotEqualWord(left, 0, sent_lo, sent_hi)) == 1) {
+            true -> local_match_call(lslot, arm0)
+            _ -> local_match_try_a0(lslot, arm0, arm1)
+        }
+    }
+    machine local_match_try_a0(lslot: i32, arm0: i32, arm1: i32) {
+        transition self.value_kinds[arm0] {
+            OmegaCheckedValueKind::Literal -> local_match_a0_lit(lslot, arm1, self.value_payloads[arm0], 0)
+            OmegaCheckedValueKind::WideLiteral -> local_match_a0_lit(lslot, arm1, self.value_payloads[arm0], self.wide_literal_highs[arm0])
+            _ -> 0
+        }
+    }
+    machine local_match_a0_lit(lslot: i32, arm1: i32, sent_lo: i32, sent_hi: i32) {
+        transition ((guard >= 0) &&
+                (self.guard_implies(OmegaGuardGoal::PlaceNotEqualWord(left, 0, sent_lo, sent_hi), guard, truth) == 1)) ||
+            (self.statement_arm_stable_goal(state_index, before,
+                OmegaGuardGoal::PlaceNotEqualWord(left, 0, sent_lo, sent_hi)) == 1) {
+            true -> local_match_call(lslot, arm1)
+            _ -> 0
+        }
+    }
+    machine local_match_call(lslot: i32, target: i32) {
+        transition self.value_kinds[target] {
+            OmegaCheckedValueKind::Call -> local_call(lslot, self.value_payloads[target],
+                self.parser.call_expressions[self.parser.expressions[target].payload0])
             _ -> 0
         }
     }
@@ -1139,6 +1191,38 @@ machine OmegaScalarCompiler::entry_guarded_strict_order(
     }
 }
 
+machine OmegaScalarCompiler::entry_field_order_to(
+    @mutable self, state_index: i32, root: i32, offset: i32, field: i32, target: i32, target_offset: i32
+) -> i32 {
+    transition (field >= 0) && (self.bound_count[state_index] > 0) {
+        true -> next(0)
+        _ -> 0
+    }
+    machine next(index: i32) {
+        transition index < self.bound_count[state_index] {
+            true -> check(index, self.entry_bounds[self.bound_first[state_index] + index])
+            _ -> 0
+        }
+    }
+    machine check(index: i32, row: OmegaEntryBound) {
+        transition row.kind {
+            OmegaEntryBoundKind::StrictOrder -> match_row(index, row)
+            OmegaEntryBoundKind::InclusiveOrder -> match_row(index, row)
+            OmegaEntryBoundKind::EqualOrder -> match_row(index, row)
+            _ -> next(index + 1)
+        }
+    }
+    machine match_row(index: i32, row: OmegaEntryBound) {
+        transition (row.root == root) && (row.offset == offset) && (row.field == field) &&
+            (row.right_field < 0) &&
+            (((row.right == target) && (row.right_offset == target_offset)) ||
+             (self.entry_order_path(state_index, row.right, row.right_offset, target, target_offset, -1, 0) == 1)) {
+            true -> 1
+            _ -> next(index + 1)
+        }
+    }
+}
+
 machine OmegaScalarCompiler::entry_guarded_strict_pred(
     @mutable self, state_index: i32, before: i32,
     left: i32, left_offset: i32, right: i32, offset: i32,
@@ -1252,47 +1336,48 @@ machine OmegaScalarCompiler::entry_guarded_strict_pred(
     machine neq_try_ab(a: i32, a_off: i32, a_fld: i32, b: i32, b_off: i32, b_fld: i32) {
         let first: i32 = self.state_first_parameter(state_index);
         let end: i32 = first + self.state_parameter_count(state_index);
-        transition (a_fld < 0) && (b_fld < 0) &&
-            (a >= first) && (a < end) && (b >= first) && (b < end) &&
-            ((a_off == 0) || (a_off == 8)) && ((b_off == 0) || (b_off == 8)) &&
+        transition (a >= first) && (a < end) && (b >= first) && (b < end) &&
+            (((a_fld < 0) && ((a_off == 0) || (a_off == 8))) || ((a_fld >= 0) && (a_off >= 0))) &&
+            (((b_fld < 0) && ((b_off == 0) || (b_off == 8))) || ((b_fld >= 0) && (b_off >= 0))) &&
             (self.preserve_entry_place(state_index, before, a, a_off) == 1) &&
             (self.preserve_entry_place(state_index, before, b, b_off) == 1) &&
-            (self.entry_order_path(state_index, a, a_off, b, b_off, -1, 0) == 1) &&
+            (self.entry_order_path(state_index, a, a_off, b, b_off, b_fld, 0) == 1) &&
             (((left == a) && (left_offset == a_off)) ||
-             (self.entry_order_path(state_index, left, left_offset, a, a_off, -1, 0) == 1)) {
-            true -> neq_upper_ab(a, a_off, b, b_off)
+             (self.entry_order_path(state_index, left, left_offset, a, a_off, a_fld, 0) == 1)) {
+            true -> neq_upper_ab(a, a_off, a_fld, b, b_off, b_fld)
             _ -> neq_try_ba(a, a_off, a_fld, b, b_off, b_fld)
         }
     }
-    machine neq_upper_ab(a: i32, a_off: i32, b: i32, b_off: i32) {
+    machine neq_upper_ab(a: i32, a_off: i32, a_fld: i32, b: i32, b_off: i32, b_fld: i32) {
         transition right >= 0 {
-            true -> neq_upper_ab_right(a, a_off, b, b_off)
-            _ -> neq_upper_ab_headroom(a, a_off, b, b_off)
+            true -> neq_upper_ab_right(a, a_off, a_fld, b, b_off, b_fld)
+            _ -> neq_upper_ab_headroom(a, a_off, a_fld, b, b_off, b_fld)
         }
     }
-    machine neq_upper_ab_right(a: i32, a_off: i32, b: i32, b_off: i32) {
-        transition ((b == right) && (b_off == offset)) ||
-            (self.entry_order_path(state_index, b, b_off, right, offset, -1, 0) == 1) ||
+    machine neq_upper_ab_right(a: i32, a_off: i32, a_fld: i32, b: i32, b_off: i32, b_fld: i32) {
+        transition ((b == right) && (b_off == offset) && (b_fld < 0)) ||
+            ((b_fld < 0) && (self.entry_order_path(state_index, b, b_off, right, offset, -1, 0) == 1)) ||
+            ((b_fld >= 0) && (self.entry_field_order_to(state_index, b, b_off, b_fld, right, offset) == 1)) ||
             ((scope_guard >= 0) &&
                 (self.guard_implies(OmegaGuardGoal::OrderedCells(b, b_off, right, offset, 0), scope_guard, scope_truth) == 1)) ||
             (self.statement_arm_stable_goal(state_index, before,
                 OmegaGuardGoal::OrderedCells(b, b_off, right, offset, 0)) == 1) {
             true -> 1
-            _ -> neq_try_ba(a, a_off, -1, b, b_off, -1)
+            _ -> neq_try_ba(a, a_off, a_fld, b, b_off, b_fld)
         }
     }
-    machine neq_upper_ab_headroom(a: i32, a_off: i32, b: i32, b_off: i32) {
+    machine neq_upper_ab_headroom(a: i32, a_off: i32, a_fld: i32, b: i32, b_off: i32, b_fld: i32) {
         let lw: i32 = omega_unsigned_width(omega_integer_policy_carrier(self.parameter_types[left]));
         let rw: i32 = omega_unsigned_width(omega_integer_policy_carrier(self.parameter_types[b]));
-        transition ((b_off == 8) && (lw == 64)) ||
-            ((b_off == 0) && (lw > 0) && (rw > 0) && (lw >= rw)) {
+        transition (b_fld < 0) &&
+            (((b_off == 8) && (lw == 64)) ||
+             ((b_off == 0) && (lw > 0) && (rw > 0) && (lw >= rw))) {
             true -> 1
-            _ -> neq_try_ba(a, a_off, -1, b, b_off, -1)
+            _ -> neq_try_ba(a, a_off, a_fld, b, b_off, b_fld)
         }
     }
     machine neq_try_ba(a: i32, a_off: i32, a_fld: i32, b: i32, b_off: i32, b_fld: i32) {
-        transition (a_fld < 0) && (b_fld < 0) &&
-            (self.entry_order_path(state_index, b, b_off, a, a_off, -1, 0) == 1) {
+        transition self.entry_order_path(state_index, b, b_off, a, a_off, a_fld, 0) == 1 {
             true -> check_cells(b, b_off, b_fld, a, a_off, a_fld)
             _ -> 0
         }
@@ -1313,26 +1398,33 @@ machine OmegaScalarCompiler::entry_guarded_strict_pred(
     machine check_cells(a: i32, a_off: i32, a_fld: i32, b: i32, b_off: i32, b_fld: i32) {
         let first: i32 = self.state_first_parameter(state_index);
         let end: i32 = first + self.state_parameter_count(state_index);
-        transition (a_fld < 0) && (b_fld < 0) &&
-            (a >= first) && (a < end) && (b >= first) && (b < end) &&
-            ((a_off == 0) || (a_off == 8)) && ((b_off == 0) || (b_off == 8)) &&
+        transition (a >= first) && (a < end) && (b >= first) && (b < end) &&
+            (((a_fld < 0) && ((a_off == 0) || (a_off == 8))) || ((a_fld >= 0) && (a_off >= 0))) &&
+            (((b_fld < 0) && ((b_off == 0) || (b_off == 8))) || ((b_fld >= 0) && (b_off >= 0))) &&
             (self.preserve_entry_place(state_index, before, a, a_off) == 1) &&
             (self.preserve_entry_place(state_index, before, b, b_off) == 1) &&
             (((left == a) && (left_offset == a_off)) ||
-             (self.entry_order_path(state_index, left, left_offset, a, a_off, -1, 0) == 1)) {
-            true -> check_upper(b, b_off)
+             (self.entry_order_path(state_index, left, left_offset, a, a_off, a_fld, 0) == 1)) {
+            true -> check_upper(b, b_off, b_fld)
             _ -> 0
         }
     }
-    machine check_upper(b: i32, b_off: i32) {
+    machine check_upper(b: i32, b_off: i32, b_fld: i32) {
         transition right >= 0 {
-            true -> ((b == right) && (b_off == offset)) ||
-                (self.entry_order_path(state_index, b, b_off, right, offset, -1, 0) == 1) ||
+            true -> ((b == right) && (b_off == offset) && (b_fld < 0)) ||
+                ((b_fld < 0) && (self.entry_order_path(state_index, b, b_off, right, offset, -1, 0) == 1)) ||
+                ((b_fld >= 0) && (self.entry_field_order_to(state_index, b, b_off, b_fld, right, offset) == 1)) ||
                 ((scope_guard >= 0) &&
                     (self.guard_implies(OmegaGuardGoal::OrderedCells(b, b_off, right, offset, 0), scope_guard, scope_truth) == 1)) ||
                 (self.statement_arm_stable_goal(state_index, before,
                     OmegaGuardGoal::OrderedCells(b, b_off, right, offset, 0)) == 1)
-            _ -> check_headroom(b, b_off)
+            _ -> check_headroom_guard(b, b_off, b_fld)
+        }
+    }
+    machine check_headroom_guard(b: i32, b_off: i32, b_fld: i32) {
+        transition b_fld < 0 {
+            true -> check_headroom(b, b_off)
+            _ -> 0
         }
     }
     machine check_headroom(b: i32, b_off: i32) {
@@ -3928,8 +4020,44 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
     machine guarded_place(expr: i32) {
         transition self.value_kinds[expr] {
             OmegaCheckedValueKind::Place -> guarded_place_direct(expr)
+            OmegaCheckedValueKind::RepresentationCast -> guarded_cast_place(expr, self.value_payloads[expr])
             OmegaCheckedValueKind::IndexedRead -> guarded_indexed_point(expr)
             OmegaCheckedValueKind::SliceRead -> guarded_indexed_point(expr)
+            _ -> subtraction(expr)
+        }
+    }
+    machine guarded_cast_place(expr: i32, inner: i32) {
+        let src_w: i32 = (inner >= 0) * omega_unsigned_width(self.cell_types[98304 + inner]);
+        let dst_w: i32 = omega_unsigned_width(self.cell_types[98304 + expr]);
+        transition (inner >= 0) && (src_w > 0) && (dst_w >= src_w) {
+            true -> guarded_cast_origin(expr, inner, self.immutable_value_source(inner))
+            _ -> subtraction(expr)
+        }
+    }
+    machine guarded_cast_origin(expr: i32, inner: i32, src: i32) {
+        transition self.value_kinds[src] {
+            OmegaCheckedValueKind::Place -> guarded_cast_place_ok(expr, inner, src)
+            _ -> subtraction(expr)
+        }
+    }
+    machine guarded_cast_place_ok(expr: i32, inner: i32, src: i32) {
+        transition (self.place_roots[src] >= 0) && (self.place_offsets[src] >= 0) &&
+            (self.value_states[src] == state_index) &&
+            ((src == inner) ||
+             (self.immutable_slice_length_cell(state_index, slot, 8, -1) == 1) ||
+             ((slot >= 65536) && (slot < 81920) &&
+              (self.parser.local_data_statements[slot - 65536].is_mutable == 0) &&
+              (omega_slice_element(self.view_cell_type(slot)) > 0))) {
+            true -> guarded_cast_check(expr, src, ((src == inner) * before) + ((src != inner) * self.value_befores[src]))
+            _ -> subtraction(expr)
+        }
+    }
+    machine guarded_cast_check(expr: i32, src: i32, check_before: i32) {
+        transition self.statement_arm_place_pair_goal(state_index, check_before,
+            self.place_roots[src], self.place_offsets[src],
+            self.place_fields[src], self.place_types[src],
+            slot, 8, -1, 64, OmegaGuardGoal::IndexAtLength(src, slot, strict)) {
+            1 -> 1
             _ -> subtraction(expr)
         }
     }
