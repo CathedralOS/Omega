@@ -43,3 +43,54 @@ fn the_table_keeps_its_position_among_semantic_and_private_arguments() {
     assert!(passed.semantic_positions(&[2, 1]).is_none());
     assert_eq!(passed.native_ordinal(2), Some(2));
 }
+
+#[test]
+fn floating_control_preservation_elides_canonical_crt_memory_imports_only() {
+    use super::{NativeBindingStack, NormalizedForeignCallBinding, NormalizedForeignCallMechanism};
+    use calling_conventions::{CallSignature, CallingPolicy};
+
+    let entry_plan = calling_conventions::evaluate_ordinary_boundary_entry_plan(
+        CallingPolicy::native_for_target(target::TargetProfile::MacosArm64.native_target()),
+        &CallSignature {
+            parameters: vec![
+                ValueShape::integer(8, 8),
+                ValueShape::integer(8, 8),
+                ValueShape::integer(8, 8),
+            ],
+            result: Some(ValueShape::integer(8, 8)),
+        },
+    )
+    .unwrap()
+    .plan()
+    .clone();
+
+    let binding_for = |install_name: &[u8], symbol: &[u8]| NormalizedForeignCallBinding {
+        boundary_entry_plan: entry_plan.clone(),
+        mechanism: NormalizedForeignCallMechanism::BuildImport {
+            locator: target::normalize_foreign_locator(
+                target::ForeignLocatorCandidate::MachODylibSymbol {
+                    install_name: install_name.to_vec(),
+                    symbol: symbol.to_vec(),
+                },
+                target::TargetProfile::MacosArm64,
+            )
+            .unwrap(),
+            stack: NativeBindingStack::Hosted,
+            receipt: [1; 32],
+            requirement_identity: "test".into(),
+        },
+    };
+
+    assert!(
+        !binding_for(b"/usr/lib/libSystem.B.dylib", b"_memcpy")
+            .requires_floating_control_preservation()
+    );
+    assert!(
+        binding_for(b"/usr/lib/libSystem.B.dylib", b"_write")
+            .requires_floating_control_preservation()
+    );
+    assert!(
+        binding_for(b"/usr/local/lib/libcustom.dylib", b"_memcpy")
+            .requires_floating_control_preservation()
+    );
+}

@@ -50,6 +50,45 @@ impl NormalizedForeignLocator {
     pub const fn identity_digest(&self) -> ForeignLocatorIdentityDigest {
         self.identity_digest
     }
+
+    /// True if this locator names a canonical OS C-runtime pure-memory
+    /// primitive that is guaranteed by platform ABI and runtime contract never
+    /// to modify floating-point control state (`FPCR`/`MXCSR`) or invoke user
+    /// callbacks.
+    pub fn preserves_floating_control(&self) -> bool {
+        match &self.locator {
+            ForeignLocatorCandidate::MachODylibSymbol {
+                install_name,
+                symbol,
+            } => {
+                install_name.as_slice() == b"/usr/lib/libSystem.B.dylib"
+                    && matches!(
+                        symbol.as_slice(),
+                        b"_memcpy" | b"_memmove" | b"_memset" | b"_memcmp" | b"_bzero"
+                    )
+            }
+            ForeignLocatorCandidate::ElfVersioned { object, symbol, .. } => {
+                matches!(object.as_slice(), b"libc.so.6" | b"libc.so")
+                    && matches!(
+                        symbol.as_slice(),
+                        b"memcpy" | b"memmove" | b"memset" | b"memcmp" | b"bzero"
+                    )
+            }
+            ForeignLocatorCandidate::PeByName { library, export } => {
+                let is_crt_library = library.eq_ignore_ascii_case(b"ucrtbase.dll")
+                    || library.eq_ignore_ascii_case(b"msvcrt.dll")
+                    || library.eq_ignore_ascii_case(b"vcruntime140.dll")
+                    || library.eq_ignore_ascii_case(b"ntdll.dll");
+                is_crt_library
+                    && matches!(
+                        export.as_slice(),
+                        b"memcpy" | b"memmove" | b"memset" | b"memcmp"
+                    )
+            }
+            ForeignLocatorCandidate::PeByOrdinal { .. }
+            | ForeignLocatorCandidate::WasmImport { .. } => false,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -822,5 +861,98 @@ mod tests {
             ),
             Err(ForeignLocatorValidationError::ForbiddenNul { .. })
         ));
+    }
+
+    #[test]
+    fn preserves_floating_control_only_for_canonical_crt_memory_primitives() {
+        for symbol in [
+            &b"_memcpy"[..],
+            b"_memmove",
+            b"_memset",
+            b"_memcmp",
+            b"_bzero",
+        ] {
+            let locator = normalize_foreign_locator(
+                ForeignLocatorCandidate::MachODylibSymbol {
+                    install_name: b"/usr/lib/libSystem.B.dylib".to_vec(),
+                    symbol: symbol.to_vec(),
+                },
+                TargetProfile::MacosArm64,
+            )
+            .unwrap();
+            assert!(locator.preserves_floating_control());
+        }
+
+        let darwin_write = normalize_foreign_locator(
+            ForeignLocatorCandidate::MachODylibSymbol {
+                install_name: b"/usr/lib/libSystem.B.dylib".to_vec(),
+                symbol: b"_write".to_vec(),
+            },
+            TargetProfile::MacosArm64,
+        )
+        .unwrap();
+        assert!(!darwin_write.preserves_floating_control());
+
+        let custom_darwin_memcpy = normalize_foreign_locator(
+            ForeignLocatorCandidate::MachODylibSymbol {
+                install_name: b"/usr/local/lib/libcustom.dylib".to_vec(),
+                symbol: b"_memcpy".to_vec(),
+            },
+            TargetProfile::MacosArm64,
+        )
+        .unwrap();
+        assert!(!custom_darwin_memcpy.preserves_floating_control());
+
+        let linux_memcpy = normalize_foreign_locator(
+            ForeignLocatorCandidate::ElfVersioned {
+                object: b"libc.so.6".to_vec(),
+                symbol: b"memcpy".to_vec(),
+                version: b"GLIBC_2.14".to_vec(),
+            },
+            TargetProfile::LinuxX64,
+        )
+        .unwrap();
+        assert!(linux_memcpy.preserves_floating_control());
+
+        let linux_write = normalize_foreign_locator(
+            ForeignLocatorCandidate::ElfVersioned {
+                object: b"libc.so.6".to_vec(),
+                symbol: b"write".to_vec(),
+                version: b"GLIBC_2.2.5".to_vec(),
+            },
+            TargetProfile::LinuxX64,
+        )
+        .unwrap();
+        assert!(!linux_write.preserves_floating_control());
+
+        let windows_memcpy = normalize_foreign_locator(
+            ForeignLocatorCandidate::PeByName {
+                library: b"UCRTBASE.DLL".to_vec(),
+                export: b"memcpy".to_vec(),
+            },
+            TargetProfile::WindowsX64,
+        )
+        .unwrap();
+        assert!(windows_memcpy.preserves_floating_control());
+
+        let windows_custom = normalize_foreign_locator(
+            ForeignLocatorCandidate::PeByName {
+                library: b"custom.dll".to_vec(),
+                export: b"memcpy".to_vec(),
+            },
+            TargetProfile::WindowsX64,
+        )
+        .unwrap();
+        assert!(!windows_custom.preserves_floating_control());
+
+        let wasm_import = normalize_foreign_locator(
+            ForeignLocatorCandidate::WasmImport {
+                module: b"env".to_vec(),
+                name: b"memcpy".to_vec(),
+            },
+            TargetProfile::Wasm32Wasi,
+        )
+        .unwrap();
+        assert!(!wasm_import.preserves_floating_control());
     }
 }
