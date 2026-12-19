@@ -31,8 +31,8 @@ jobs:
           compgen -G "$GITHUB_WORKSPACE/wiki/spec/*/*.md" > /dev/null || { echo "::error::The repository specification is missing"; exit 1; }
           compgen -G "$GITHUB_WORKSPACE/wiki/spec/build/*.md" > /dev/null || { echo "::error::The Wasm build specification docs are missing"; exit 1; }
           for target in wasm32_wasi wasm32_freestanding wasm32_wasi_p2 wasm64_wasi wasm64_freestanding; do
-            test -f "$GITHUB_WORKSPACE/source/library/system/targets/${target}.omg" || { echo "::error::Missing library target descriptor for ${target}"; exit 1; }
-            test -f "$GITHUB_WORKSPACE/source/library/system/targets/${target}/entry.omg" || { echo "::error::Missing library entry contract for ${target}"; exit 1; }
+            test -f "$GITHUB_WORKSPACE/source/library/system/calling/platforms/wasm/${target}/calling.omg" || { echo "::error::Missing library calling policy for ${target}"; exit 1; }
+            test -f "$GITHUB_WORKSPACE/source/library/system/entry/platforms/wasm/${target}/entry.omg" || { echo "::error::Missing library entry contract for ${target}"; exit 1; }
           done
       - name: Check Omega run examples and integration fixtures
         run: |
