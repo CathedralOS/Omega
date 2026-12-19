@@ -584,21 +584,19 @@ machine total_pages(
 
 // Resolve an alias only against this Build's own checked edges. Two
 // packages can import distinct declarations under the same alias and path.
-machine operand_page(
+machine operand_package(
     pages: @|sources|::Workspace,
-    limit: u64,
     retained: @Retained,
     issuer: |provenance|::PackageKeyIdentity,
     file: File
-) -> u64 {
-    let path: @[u8] = span_bytes(retained, file.path);
+) -> |provenance|::PackageKeyIdentity {
     transition file.owner {
         Owner::Dependency { alias } -> {
             let closure: @|packages|::Closure = @pages.packages;
             let requester: |graph|::PackageKeyDigest = |graph|::PackageKeyDigest { bytes: issuer.digest };
             transition {
-                !(closure.status in |packages|::Status::Closed) || closure.requires_admission -> limit,
-                closure.length > closure.edges.length || closure.used > closure.aliases.length -> limit,
+                !(closure.status in |packages|::Status::Closed) || closure.requires_admission -> |provenance|::PackageKeyIdentity { .. },
+                closure.length > closure.edges.length || closure.used > closure.aliases.length -> |provenance|::PackageKeyIdentity { .. },
                 _ -> {
                     let at: u64 = |graph|::product_edge(
                         @closure.edges[..closure.length],
@@ -607,13 +605,29 @@ machine operand_page(
                         span_bytes(retained, alias)
                     );
                     transition at >= closure.length || at >= closure.edges.length {
-                        true -> limit,
-                        false -> find_loaded_page(pages, limit, |provenance|::PackageKeyIdentity { digest: closure.edges[at].target.bytes }, false, path, 0)
+                        true -> |provenance|::PackageKeyIdentity { .. },
+                        false -> |provenance|::PackageKeyIdentity { digest: closure.edges[at].target.bytes }
                     }
                 }
             }
         },
-        _ -> find_loaded_page(pages, limit, issuer, file.owner in Owner::Toolchain, path, 0)
+        Owner::Local -> issuer,
+        Owner::Toolchain -> |provenance|::PackageKeyIdentity { .. }
+    }
+}
+
+machine operand_page(
+    pages: @|sources|::Workspace,
+    limit: u64,
+    retained: @Retained,
+    issuer: |provenance|::PackageKeyIdentity,
+    file: File
+) -> u64 {
+    let owner: |provenance|::PackageKeyIdentity = operand_package(pages, retained, issuer, file);
+    let installed: bool = file.owner in Owner::Toolchain;
+    transition !installed && !|provenance|::package_key_is_valid(owner) {
+        true -> limit,
+        false -> find_loaded_page(pages, limit, owner, installed, span_bytes(retained, file.path), 0)
     }
 }
 
@@ -701,33 +715,54 @@ machine lookup_in_page(
     }
 }
 
-// Collect any target-matching child package provider files whose subject file is
-// already loaded in `pages` (including toolchain subjects like core/process/process_exit.omg)
-// so Product source retention can enqueue them as Build-selected private members.
+// Demand follows resolved requirement members. A declaration in another
+// package can have exactly the same trait and member names.
+machine uses_requirement(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    subject: u32,
+    member: u32,
+    remaining: u32
+) -> bool
+    terminates by remaining
+{
+    let slot: u64 = (member as u64) -| 1;
+    transition {
+        member == 0 || member > resolved.symbol_count || remaining == 0 || slot >= |symbols|::MAX_SYMBOLS -> false,
+        resolved.symbol_parent[slot] != subject -> false,
+        resolved.symbol_kind[slot] == |symbols|::KIND_STATE && resolved.expression_references[slot] -> true,
+        _ -> uses_requirement(resolved, subject, |symbols|::next_sibling_symbol(resolved, member), remaining - 1)
+    }
+}
+
+// Append demanded files to the existing private module set. The caller
+// observes progress by its length, independently of admission failures.
 public machine collect_missing_providers(
     retained: @Retained,
     pages: @|sources|::Workspace,
+    slabs: @|page_slabs|::PageSlabs,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
     extras: @mutable |sources|::ExtraMembers
 ) -> bool {
     transition {
-        retained.provider_count == 0u64 -> false,
+        retained.provider_count == 0u64 -> true,
         retained.provider_count > retained.providers.length || pages.retained == 0u64 || pages.retained > pages.files.length -> false,
         pages.packages.count > pages.packages.packages.length -> false,
-        _ -> collect_missing(retained, pages, extras, 0u64, false)
+        _ -> collect_missing(retained, pages, slabs, resolved, extras, 0u64)
     }
 
     machine collect_missing(
         retained: @Retained,
         pages: @|sources|::Workspace,
+        slabs: @|page_slabs|::PageSlabs,
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
         extras: @mutable |sources|::ExtraMembers,
-        row_index: u64,
-        added: bool
+        row_index: u64
     ) -> bool
         requires row_index <= retained.provider_count
         terminates by retained.provider_count - row_index {
         transition {
-            row_index == retained.provider_count -> added,
-            row_index >= retained.providers.length || pages.packages.count > pages.packages.packages.length -> added,
+            row_index == retained.provider_count -> true,
+            row_index >= retained.providers.length || pages.packages.count > pages.packages.packages.length -> false,
             _ -> {
                 let limit: u64 = total_pages(pages);
                 let row: ChildProvider = retained.providers[row_index];
@@ -737,121 +772,31 @@ public machine collect_missing_providers(
                 let provider_page: u64 = operand_page(pages, limit, retained, row.package_key, row.provider.file);
                 transition {
                     subject_page >= limit || provider_page < limit || (row.provider.file.owner in Owner::Toolchain) || provider_bytes.length <= 4u64 ->
-                        collect_missing(retained, pages, extras, row_index + 1u64, added),
-                    !trait_referenced(pages, limit, subject_page, subject_name, 0u64) -> collect_missing(retained, pages, extras, row_index + 1u64, added),
+                        collect_missing(retained, pages, slabs, resolved, extras, row_index + 1u64),
                     _ -> {
-                        let stem: @[u8] = @provider_bytes[..provider_bytes.length - 4u64];
-                        let provider_digest: [u8; 32] = match row.provider.file.owner {
-                            Owner::Dependency { alias } -> {
-                                let closure: @|packages|::Closure = @pages.packages;
-                                let requester: |graph|::PackageKeyDigest = |graph|::PackageKeyDigest { bytes: row.package_key.digest };
-                                match (closure.status in |packages|::Status::Closed) && !closure.requires_admission && closure.length <= closure.edges.length
-                                        && closure.used <= closure.aliases.length {
-                                    true -> {
-                                        let at: u64 = |graph|::product_edge(
-                                            @closure.edges[..closure.length],
-                                            @closure.aliases[..closure.used],
-                                            @requester,
-                                            span_bytes(retained, alias)
-                                        );
-                                        match at < closure.length && at < closure.edges.length {
-                                            true -> closure.edges[at].target.bytes,
-                                            false -> row.package_key.digest
-                                        }
-                                    },
-                                    false -> row.package_key.digest
-                                }
-                            },
-                            _ -> row.package_key.digest
-                        };
-                        let package_index: u64 = find_package_index(pages, provider_digest, 0u64);
-                        let owner: u64 = match package_index < pages.packages.count {
-                            true -> package_index + 1u64,
-                            false -> 0u64
-                        };
+                        let subject: u32 = lookup_root_symbol(pages, slabs, limit, subject_page, resolved, subject_name, |symbols|::KIND_TRAIT);
                         transition {
-                            owner == 0u64 || has_extra(extras, owner, stem, 0u64) -> collect_missing(retained, pages, extras, row_index + 1u64, added),
+                            subject == 0 || !uses_requirement(resolved, subject, |symbols|::first_child_symbol(resolved, subject), resolved.symbol_count) ->
+                                collect_missing(retained, pages, slabs, resolved, extras, row_index + 1u64),
                             _ -> {
-                                let pushed: bool = push_extra(extras, owner, stem);
-                                collect_missing(retained, pages, extras, row_index + 1u64, added || pushed)
+                                let stem: @[u8] = @provider_bytes[..provider_bytes.length - 4u64];
+                                let key: |provenance|::PackageKeyIdentity = operand_package(pages, retained, row.package_key, row.provider.file);
+                                let digest: |graph|::PackageKeyDigest = |graph|::PackageKeyDigest { bytes: key.digest };
+                                let count: u64 = pages.packages.count;
+                                transition {
+                                    count > pages.packages.packages.length || !|provenance|::package_key_is_valid(key) -> false,
+                                    _ -> {
+                                        let owner: u64 = 1 +| |graph|::binary_search_package(@pages.packages.packages[..count], @digest);
+                                        transition {
+                                            owner > count -> false,
+                                            !has_extra(extras, owner, stem, 0) && !push_extra(extras, owner, stem) -> false,
+                                            _ -> collect_missing(retained, pages, slabs, resolved, extras, row_index + 1)
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
-                }
-            }
-        }
-    }
-
-    machine find_package_index(
-        pages: @|sources|::Workspace,
-        digest: [u8; 32],
-        index: u64
-    ) -> u64
-        requires index <= pages.packages.count
-        terminates by pages.packages.count - index {
-        transition {
-            index == pages.packages.count || index >= pages.packages.packages.length -> pages.packages.count,
-            |targets|::bytes_eq(@pages.packages.packages[index].bytes[..], @digest[..]) -> index,
-            _ -> find_package_index(pages, digest, index + 1u64)
-        }
-    }
-
-    machine is_ident_byte(
-        byte: u8
-    ) -> bool {
-        (byte >= 65u8 && byte <= 90u8) || (byte >= 97u8 && byte <= 122u8) || (byte >= 48u8 && byte <= 57u8) || byte == 95u8
-    }
-
-    machine contains_trait_call(
-        source: @[u8],
-        trait_name: @[u8],
-        cursor: u64
-    ) -> bool
-        requires cursor <= source.length
-        terminates by source.length - cursor {
-        transition {
-            trait_name.length == 0u64 || cursor >= source.length -> false,
-            _ -> {
-                let tail: @[u8] = @source[cursor..];
-                transition {
-                    trait_name.length >= tail.length -> false,
-                    _ -> {
-                        let after: @[u8] = @tail[trait_name.length..];
-                        transition {
-                            after.length < 2u64 -> false,
-                            (cursor == 0u64 || !is_ident_byte(source[cursor - 1u64])) && |targets|::bytes_eq(@tail[..trait_name.length], trait_name) && after[0u64] == 58u8 && after[1u64] == 58u8 ->
-                                true,
-                            _ -> contains_trait_call(source, trait_name, cursor + 1u64)
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    machine trait_referenced(
-        pages: @|sources|::Workspace,
-        limit: u64,
-        subject_page: u64,
-        trait_name: @[u8],
-        page_index: u64
-    ) -> bool
-        requires page_index <= limit
-        terminates by limit - page_index {
-        transition {
-            page_index == limit || page_index >= pages.files.length -> false,
-            page_index == subject_page -> trait_referenced(pages, limit, subject_page, trait_name, page_index + 1u64),
-            _ -> {
-                let file: |custody|::SourceFile = pages.files[page_index];
-                let start: u64 = file.source.start;
-                let len: u64 = file.source.len;
-                transition start <= pages.pool.length && len <= pages.pool.length - start && contains_trait_call(
-                        @pages.pool[start..start + len],
-                        trait_name,
-                        0u64
-                    ) {
-                    true -> true,
-                    false -> trait_referenced(pages, limit, subject_page, trait_name, page_index + 1u64)
                 }
             }
         }

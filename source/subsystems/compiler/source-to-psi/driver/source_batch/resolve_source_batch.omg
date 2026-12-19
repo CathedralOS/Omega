@@ -1013,7 +1013,7 @@ public machine save_binding(
 
 // Record uses before switching expression pages. The symbol index is
 // shared by the whole selection, including later import targets.
-machine record_header_references(
+machine record_expression_references(
     resolved: @mutable |rside|::ResolvedSyntaxSideTable,
     remaining: u64
 )
@@ -1023,13 +1023,13 @@ machine record_header_references(
         true -> {
             let index: u64 = remaining - 1;
             let symbol: u64 = resolved.expr_syms[index] as u64;
-            match symbol > 0 && symbol <= resolved.header_references.length {
+            match symbol > 0 && symbol <= resolved.expression_references.length {
                 true -> {
-                    resolved.header_references[symbol - 1] = true;
+                    resolved.expression_references[symbol - 1] = true;
                 },
                 false -> {}
             };
-            record_header_references(resolved, index)
+            record_expression_references(resolved, index)
         }
     }
 }
@@ -1105,10 +1105,7 @@ machine visit_page(
                 resolved
             );
             resolved.active_module = |rside|::ROOT_SYMBOL;
-            match headers_only {
-                true -> record_header_references(resolved, roots.tables.expressions.count),
-                false -> {}
-            };
+            record_expression_references(resolved, roots.tables.expressions.count);
             save_binding(resolved, binding);
             let empty: ResolvedPage = ResolvedPage { .. };
             load_binding(@empty, resolved);

@@ -376,7 +376,7 @@ machine type_signatures(
                             // The resolver has checked the annotations. Form the term
                             // for a queried premise, or for every executable pass.
                             let id: u64 = owner as u64;
-                            match headers_only && id > 0 && id <= resolved.header_references.length && !resolved.header_references[id - 1] {
+                            match headers_only && id > 0 && id <= resolved.expression_references.length && !resolved.expression_references[id - 1] {
                                 true -> {},
                                 false -> |type_declarations|::type_mathematical_definition(@roots.tables, resolved, declaration, owner, typed)
                             };
