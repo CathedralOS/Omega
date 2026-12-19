@@ -5442,16 +5442,22 @@ machine OmegaScalarCompiler::rank_increase_at_most(
     machine check_kind(origin: i32) {
         transition self.value_kinds[origin] {
             OmegaCheckedValueKind::ExactAddition -> check_add(self.parser.binary_expressions[self.value_payloads[origin]])
-            OmegaCheckedValueKind::ExactWordArithmetic -> check_word(self.parser.binary_expressions[self.parser.expressions[origin].payload0])
-            OmegaCheckedValueKind::WidthBoundArithmetic -> check_word(self.parser.binary_expressions[self.parser.expressions[origin].payload0])
+            OmegaCheckedValueKind::ExactSubtraction -> check_sub(origin, self.parser.binary_expressions[self.value_payloads[origin]])
+            OmegaCheckedValueKind::ExactWordArithmetic -> check_word(origin, self.parser.binary_expressions[self.parser.expressions[origin].payload0])
+            OmegaCheckedValueKind::WidthBoundArithmetic -> check_word(origin, self.parser.binary_expressions[self.parser.expressions[origin].payload0])
             _ -> 0
         }
     }
-    machine check_word(row: OmegaBinaryExpressionSyntax) {
+    machine check_word(origin: i32, row: OmegaBinaryExpressionSyntax) {
         transition row.operator {
             OmegaBinaryOperatorKind::Add -> check_add(row)
+            OmegaBinaryOperatorKind::Subtract -> check_sub(origin, row)
             _ -> 0
         }
+    }
+    machine check_sub(origin: i32, row: OmegaBinaryExpressionSyntax) {
+        return (omega_unsigned_width(self.cell_types[98304 + origin]) > 0) &&
+            (self.entry_rank_operand(self.immutable_value_source(row.left), entry_slot) == 1);
     }
     machine check_add(row: OmegaBinaryExpressionSyntax) {
         return ((self.entry_rank_operand(self.immutable_value_source(row.left), entry_slot) == 1) &&

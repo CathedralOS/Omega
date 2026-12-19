@@ -3929,6 +3929,10 @@ machine OmegaScalarCompiler::prove_result_param_lower(
             OmegaCheckedValueKind::WidthBoundArithmetic -> word_add(self.parser.binary_expressions[self.parser.expressions[value].payload0])
             OmegaCheckedValueKind::MatchExpr -> match_expr(self.parser.expressions[value])
             OmegaCheckedValueKind::JoinedMatchValue -> joined_match(self.value_payloads[value])
+            OmegaCheckedValueKind::ProjectedRead -> self.prove_result_field_param_lower(
+                source, state_index, before,
+                self.parser.expressions[value].payload0, self.value_payloads[value],
+                param, strict, guard, truth, depth - 1)
             _ -> 0
         }
     }

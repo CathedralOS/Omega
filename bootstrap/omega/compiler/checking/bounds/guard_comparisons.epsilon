@@ -602,6 +602,7 @@ machine OmegaScalarCompiler::guard_place_modulo_equal(
     machine check_op(row: OmegaBinaryExpressionSyntax) {
         transition row.operator {
             OmegaBinaryOperatorKind::Modulo -> check_operands(row)
+            OmegaBinaryOperatorKind::BitwiseAnd -> check_bitmask(row)
             _ -> 0
         }
     }
@@ -611,10 +612,74 @@ machine OmegaScalarCompiler::guard_place_modulo_equal(
             _ -> 0
         }
     }
+    machine check_bitmask(row: OmegaBinaryExpressionSyntax) {
+        transition (remainder == 0) && (divisor >= 2) && ((divisor & (divisor - 1)) == 0) {
+            true -> check_bitmask_right(row, self.interval_literal(row.right))
+            _ -> 0
+        }
+    }
+    machine check_bitmask_right(row: OmegaBinaryExpressionSyntax, mask: i32) {
+        transition (mask >= 1) && ((mask & (divisor - 1)) == (divisor - 1)) &&
+            (self.guard_bit_or_contains_place(row.left, root, offset, field, 8) == 1) {
+            true -> 1
+            _ -> check_bitmask_left(row, self.interval_literal(row.left))
+        }
+    }
+    machine check_bitmask_left(row: OmegaBinaryExpressionSyntax, mask: i32) {
+        return (mask >= 1) && ((mask & (divisor - 1)) == (divisor - 1)) &&
+            (self.guard_bit_or_contains_place(row.right, root, offset, field, 8) == 1);
+    }
     machine check_lhs(lhs: i32) {
         transition field >= 0 {
             true -> self.guard_scalar_field(lhs, root, offset, field) == 1
             _ -> self.guard_place(lhs, root, offset) == 1
+        }
+    }
+}
+
+machine OmegaScalarCompiler::guard_bit_or_contains_place(
+    @mutable self, expr: i32, root: i32, offset: i32, field: i32, depth: i32
+) -> i32 {
+    transition (expr >= 0) && (depth > 0) {
+        true -> direct()
+        _ -> 0
+    }
+    machine direct() {
+        transition field >= 0 {
+            true -> check_field()
+            _ -> check_place()
+        }
+    }
+    machine check_field() {
+        transition self.guard_scalar_field(expr, root, offset, field) {
+            1 -> 1
+            _ -> check_or(self.immutable_value_source(expr))
+        }
+    }
+    machine check_place() {
+        transition self.guard_place(expr, root, offset) {
+            1 -> 1
+            _ -> check_or(self.immutable_value_source(expr))
+        }
+    }
+    machine check_or(origin: i32) {
+        transition self.parser.expressions[origin].kind {
+            OmegaExpressionKind::Binary -> check_or_kind(origin)
+            _ -> 0
+        }
+    }
+    machine check_or_kind(origin: i32) {
+        transition self.value_kinds[origin] {
+            OmegaCheckedValueKind::WordOperation -> check_or_op(self.parser.binary_expressions[self.parser.expressions[origin].payload0])
+            _ -> 0
+        }
+    }
+    machine check_or_op(row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::BitwiseOr ->
+                (self.guard_bit_or_contains_place(row.left, root, offset, field, depth - 1) == 1) ||
+                (self.guard_bit_or_contains_place(row.right, root, offset, field, depth - 1) == 1)
+            _ -> 0
         }
     }
 }

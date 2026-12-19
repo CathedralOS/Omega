@@ -33154,7 +33154,7 @@ machine take_mut_and_val(heads: @mutable [u32], val: u32) -> u32
 machine bad_nested_mut(heads: @mutable [u32]) -> u32
     requires heads.length >= 1u64
 {
-    take_mut_and_val(heads, bump(heads))
+    take_mut_and_val(@mutable heads[0..1], bump(heads))
 }
 
 public machine main() -> u8 {
@@ -35482,6 +35482,270 @@ public machine main() -> u8 {
     )
 
 
+
+def forwarded_loans_projected_ensures_weighted_u64_bitmask_and_widened_cast_cases():
+    """PR #167: two-phase forwarded call loans, ProjectedRead ensures, exact u64/sub weighted-pair rank, bitmask-or modulo alignment, and widened-cast literal entry bounds."""
+    pos_forwarded_nested = b"""machine push_byte(out: @mutable [u8], written: u64, byte: u8) -> u64
+    requires written <= out.length
+    ensures result <= out.length
+{
+    match written < out.length {
+        true -> {
+            out[written] = byte;
+            written + 1u64
+        },
+        false -> written
+    }
+}
+machine write_three(out: @mutable [u8], w: u64) -> u64
+    requires w <= out.length
+    ensures result <= out.length
+{
+    push_byte(out, push_byte(out, push_byte(out, w, 10u8), 20u8), 12u8)
+}
+public machine main() -> u8 {
+    mutable buf: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
+    let w: u64 = write_three(@mutable buf[..], 0u64);
+    match w == 3u64 && buf[0] == 10u8 && buf[1] == 20u8 && buf[2] == 12u8 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+    pos_projected_ensures = b"""data Out [copy] { count: u64; other: u64; }
+machine step(buf: @mutable [u32], start: u64) -> Out
+    requires start <= buf.length
+    ensures result.count <= buf.length && result.count >= start
+{
+    match start < buf.length {
+        true -> {
+            buf[start] = 7u32;
+            Out { count: start + 1u64, other: 99u64 }
+        },
+        false -> Out { count: start, other: 99u64 }
+    }
+}
+machine project_count(buf: @mutable [u32], start: u64) -> u64
+    requires start <= buf.length
+    ensures result <= buf.length && result >= start
+{
+    step(buf, start).count
+}
+public machine main() -> u8 {
+    mutable buf: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    let n: u64 = project_count(@mutable buf[..], 1u64);
+    match n == 2u64 && buf[1] == 7u32 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+    pos_weighted_u64_sub = b"""const MAX_N: u64 = 1073741824u64;
+machine walk(rem: u64, sp: u64, acc: u64) -> u64
+    requires rem <= MAX_N
+    requires sp <= MAX_N
+    requires acc <= 100u64
+    terminates by 2u64 * rem + sp
+{
+    match sp == 0u64 {
+        true -> acc,
+        false -> {
+            let popped: u64 = sp - 1u64;
+            match rem == 0u64 {
+                true -> walk(rem, popped, acc),
+                false -> {
+                    let next_rem: u64 = rem - 1u64;
+                    let next_acc: u64 = match acc < 100u64 {
+                        true -> acc + 1u64,
+                        false -> acc
+                    };
+                    match rem == 1u64 && sp < MAX_N {
+                        true -> walk(next_rem, sp + 1u64, next_acc),
+                        false -> walk(next_rem, popped, next_acc)
+                    }
+                }
+            }
+        }
+    }
+}
+public machine main() -> u8 {
+    let r: u64 = walk(2u64, 2u64, 40u64);
+    match r == 42u64 { true -> 42u8, false -> 1u8 }
+}
+"""
+    pos_bitmask_align = b"""machine patch(field: u64, target: u64) -> u64
+    requires ((field | target) & 3u64) == 0u64
+{
+    match target >= field {
+        true -> (target - field) >> 2u64,
+        false -> (field - target) >> 2u64
+    }
+}
+machine call_exact(field: u64, target: u64) -> u64 {
+    match ((field | target) & 3u64) == 0u64 {
+        true -> patch(field, target),
+        false -> 0u64
+    }
+}
+machine call_wider(field: u64, target: u64) -> u64 {
+    match ((field | target) & 7u64) == 0u64 {
+        true -> patch(field, target),
+        false -> 0u64
+    }
+}
+public machine main() -> u8 {
+    let a: u64 = call_exact(4u64, 100u64);
+    let b: u64 = call_wider(16u64, 88u64);
+    match a == 24u64 && b == 18u64 { true -> 42u8, false -> 1u8 }
+}
+"""
+    pos_widened_cast = b"""data Plan [copy] { node_count: u8; result_slot: u8; }
+machine step(limit: u64, slot: u64) -> u64
+    requires limit <= 14u64 && slot < 16u64
+{
+    limit + slot
+}
+machine eval(plan: Plan) -> u64
+    requires (plan.node_count as u64) <= 14u64
+    requires (plan.result_slot as u64) < 16u64
+{
+    let limit: u64 = plan.node_count as u64;
+    let slot: u64 = plan.result_slot as u64;
+    step(limit, slot)
+}
+public machine main() -> u8 {
+    let p: Plan = Plan { node_count: 14u8, result_slot: 15u8 };
+    let r: u64 = eval(p);
+    match r == 29u64 { true -> 42u8, false -> 1u8 }
+}
+"""
+    neg_double_mut_alias = b"""machine pair(a: @mutable [u8], b: @mutable [u8]) -> u8 { 42u8 }
+machine bad(out: @mutable [u8]) -> u8 { pair(out, out) }
+public machine main() -> u8 {
+    mutable buf: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
+    bad(@mutable buf[..])
+}
+"""
+    neg_explicit_subslice_before_nested = b"""machine push_byte(out: @mutable [u8], written: u64, byte: u8) -> u64
+    requires written <= out.length
+    ensures result <= out.length
+{
+    match written < out.length {
+        true -> { out[written] = byte; written + 1u64 },
+        false -> written
+    }
+}
+machine bad(out: @mutable [u8]) -> u64
+    requires out.length >= 4u64
+{
+    push_byte(@mutable out[0..2], push_byte(out, 0u64, 1u8) & 1u64, 2u8)
+}
+public machine main() -> u8 {
+    mutable buf: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
+    let _r: u64 = bad(@mutable buf[..]);
+    42u8
+}
+"""
+    neg_projected_unbounded = b"""data Out [copy] { count: u64; other: u64; }
+machine step(buf: @mutable [u32]) -> Out
+    ensures result.count <= buf.length
+{
+    Out { count: 0u64, other: 99u64 }
+}
+machine bad(buf: @mutable [u32]) -> u64
+    ensures result <= buf.length
+{
+    step(buf).other
+}
+public machine main() -> u8 {
+    mutable buf: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    let _n: u64 = bad(@mutable buf[..]);
+    42u8
+}
+"""
+    neg_weighted_u64_overflow = b"""const HUGE: u64 = 10000000000000000000u64;
+machine walk(rem: u64, sp: u64) -> u64
+    requires rem <= HUGE
+    requires sp <= 10u64
+    terminates by 2u64 * rem + sp
+{
+    match rem == 0u64 {
+        true -> sp,
+        false -> walk(rem - 1u64, sp)
+    }
+}
+public machine main() -> u8 {
+    let _r: u64 = walk(1u64, 1u64);
+    42u8
+}
+"""
+    neg_bitmask_missing_target = b"""machine patch(field: u64, target: u64) -> u64
+    requires ((field | target) & 3u64) == 0u64
+{
+    field
+}
+machine bad(field: u64, target: u64) -> u64 {
+    match (field & 3u64) == 0u64 {
+        true -> patch(field, target),
+        false -> 0u64
+    }
+}
+public machine main() -> u8 {
+    let _r: u64 = bad(4u64, 5u64);
+    42u8
+}
+"""
+    neg_bitmask_non_pow2 = b"""machine patch(field: u64, target: u64) -> u64
+    requires ((field | target) & 2u64) == 0u64
+{
+    field
+}
+public machine main() -> u8 { 42u8 }
+"""
+    neg_widened_cast_oob = b"""data Plan [copy] { node_count: u8; result_slot: u8; }
+machine eval(plan: Plan) -> u64
+    requires (plan.node_count as u64) <= 14u64
+{
+    plan.node_count as u64
+}
+public machine main() -> u8 {
+    let p: Plan = Plan { node_count: 15u8, result_slot: 0u8 };
+    let _r: u64 = eval(p);
+    42u8
+}
+"""
+    p1 = encode([("app", 0)], [], [(0, pos_forwarded_nested)], 0, b"main", paths=["main.omg"])[0]
+    p2 = encode([("app", 0)], [], [(0, pos_projected_ensures)], 0, b"main", paths=["main.omg"])[0]
+    p3 = encode([("app", 0)], [], [(0, pos_weighted_u64_sub)], 0, b"main", paths=["main.omg"])[0]
+    p4 = encode([("app", 0)], [], [(0, pos_bitmask_align)], 0, b"main", paths=["main.omg"])[0]
+    p5 = encode([("app", 0)], [], [(0, pos_widened_cast)], 0, b"main", paths=["main.omg"])[0]
+    n1, _, _, n1r = encode([("app", 0)], [], [(0, neg_double_mut_alias)], 0, b"main", paths=["main.omg"])
+    n2, _, _, n2r = encode([("app", 0)], [], [(0, neg_explicit_subslice_before_nested)], 0, b"main", paths=["main.omg"])
+    n3, _, _, n3r = encode([("app", 0)], [], [(0, neg_projected_unbounded)], 0, b"main", paths=["main.omg"])
+    n4, _, _, n4r = encode([("app", 0)], [], [(0, neg_weighted_u64_overflow)], 0, b"main", paths=["main.omg"])
+    n5, _, _, n5r = encode([("app", 0)], [], [(0, neg_bitmask_missing_target)], 0, b"main", paths=["main.omg"])
+    n6, _, _, n6r = encode([("app", 0)], [], [(0, neg_bitmask_non_pow2)], 0, b"main", paths=["main.omg"])
+    n7, _, _, n7r = encode([("app", 0)], [], [(0, neg_widened_cast_oob)], 0, b"main", paths=["main.omg"])
+    return (
+        [
+            ("forwarded-ref-nested-calls-pr167", p1, 42),
+            ("projected-read-ensures-pr167", p2, 42),
+            ("weighted-pair-u64-sub-rank-pr167", p3, 42),
+            ("bitmask-or-alignment-pr167", p4, 42),
+            ("widened-cast-literal-entry-pr167", p5, 42),
+        ],
+        [
+            ("forwarded-ref-double-mut-alias-refused-pr167", n1, (1, n1r[0][1] + neg_double_mut_alias.index(b"machine bad("))),
+            ("forwarded-ref-explicit-subslice-nested-refused-pr167", n2, (1, n2r[0][1] + neg_explicit_subslice_before_nested.index(b"machine bad("))),
+            ("projected-read-unbounded-field-refused-pr167", n3, (2, n3r[0][1] + neg_projected_unbounded.index(b"ensures result <= buf.length"))),
+            ("weighted-pair-u64-overflow-refused-pr167", n4, (1, n4r[0][1] + neg_weighted_u64_overflow.index(b"machine walk("))),
+            ("bitmask-align-missing-target-refused-pr167", n5, (2, n5r[0][1] + neg_bitmask_missing_target.index(b"patch(field, target)"))),
+            ("bitmask-align-non-pow2-mask-refused-pr167", n6, (2, n6r[0][1] + neg_bitmask_non_pow2.index(b"== 0u64"))),
+            ("widened-cast-oob-call-refused-pr167", n7, (2, n7r[0][1] + neg_widened_cast_oob.index(b"eval(p)"))),
+        ],
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -35995,6 +36259,9 @@ if __name__ == "__main__":
     ac_pr166_pos, ac_pr166_neg = preserved_mut_bool_mt_and_cast_slice_index_cases()
     programs.extend(ac_pr166_pos)
     refusals.extend(ac_pr166_neg)
+    fl_pr167_pos, fl_pr167_neg = forwarded_loans_projected_ensures_weighted_u64_bitmask_and_widened_cast_cases()
+    programs.extend(fl_pr167_pos)
+    refusals.extend(fl_pr167_neg)
     run_cases(__doc__, programs, refusals)
 
 
