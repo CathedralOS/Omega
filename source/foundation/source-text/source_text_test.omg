@@ -104,30 +104,30 @@ public machine test_source_position_utf8_and_multiline(
 {
     // "é\nx" = [0xC3, 0xA9, 0x0A, 0x78]
     let text: [u8; 4] = [195u8, 169u8, 10u8, 120u8];
-    let p0: |st|::SourcePosition = |st|::source_position_of(@text[..], 0);
-    require_true(p0.line == 1 && p0.column == 1);
+    let at_start: |st|::SourcePosition = |st|::source_position_of(@text[..], 0);
+    require_true(at_start.line == 1 && at_start.column == 1);
 
     // Mid-character byte offset 1 still counts leading byte at index 0.
-    let p1: |st|::SourcePosition = |st|::source_position_of(@text[..], 1);
-    require_true(p1.line == 1 && p1.column == 2);
+    let inside_accent: |st|::SourcePosition = |st|::source_position_of(@text[..], 1);
+    require_true(inside_accent.line == 1 && inside_accent.column == 2);
 
     // Doctest case: offset 2 is after 'é' (2 bytes, 1 scalar).
-    let p2: |st|::SourcePosition = |st|::source_position_of(@text[..], 2);
-    require_true(p2.line == 1 && p2.column == 2);
+    let after_accent: |st|::SourcePosition = |st|::source_position_of(@text[..], 2);
+    require_true(after_accent.line == 1 && after_accent.column == 2);
 
     // Doctest case: offset 3 is after '\n'.
-    let p3: |st|::SourcePosition = |st|::source_position_of(@text[..], 3);
-    require_true(p3.line == 2 && p3.column == 1);
+    let after_newline: |st|::SourcePosition = |st|::source_position_of(@text[..], 3);
+    require_true(after_newline.line == 2 && after_newline.column == 1);
 
     // Offset at end and past end clamp cleanly.
-    let p4: |st|::SourcePosition = |st|::source_position_of(@text[..], 4);
-    require_true(p4.line == 2 && p4.column == 2);
-    let p99: |st|::SourcePosition = |st|::source_position_of(@text[..], 99);
-    require_true(p99.line == 2 && p99.column == 2);
+    let at_end: |st|::SourcePosition = |st|::source_position_of(@text[..], 4);
+    require_true(at_end.line == 2 && at_end.column == 2);
+    let past_end: |st|::SourcePosition = |st|::source_position_of(@text[..], 99);
+    require_true(past_end.line == 2 && past_end.column == 2);
 
     // Multi-line with 3-byte and 4-byte UTF-8 scalars: "a\n€😀z"
     // 'a'=0x61, '\n'=0x0A, '€'=[0xE2,0x82,0xAC], '😀'=[0xF0,0x9F,0x98,0x80], 'z'=0x7A
-    let multi: [u8; 10] = [
+    let multiline: [u8; 10] = [
         97u8,
         10u8,
         226u8,
@@ -139,12 +139,12 @@ public machine test_source_position_utf8_and_multiline(
         128u8,
         122u8
     ];
-    let pm_euro_end: |st|::SourcePosition = |st|::source_position_of(@multi[..], 5);
-    require_true(pm_euro_end.line == 2 && pm_euro_end.column == 2);
-    let pm_emoji_end: |st|::SourcePosition = |st|::source_position_of(@multi[..], 9);
-    require_true(pm_emoji_end.line == 2 && pm_emoji_end.column == 3);
-    let pm_end: |st|::SourcePosition = |st|::source_position_of(@multi[..], 10);
-    require_true(pm_end.line == 2 && pm_end.column == 4);
+    let after_euro: |st|::SourcePosition = |st|::source_position_of(@multiline[..], 5);
+    require_true(after_euro.line == 2 && after_euro.column == 2);
+    let after_emoji: |st|::SourcePosition = |st|::source_position_of(@multiline[..], 9);
+    require_true(after_emoji.line == 2 && after_emoji.column == 3);
+    let after_suffix: |st|::SourcePosition = |st|::source_position_of(@multiline[..], 10);
+    require_true(after_suffix.line == 2 && after_suffix.column == 4);
 }
 
 public machine test_byte_view_equality_independent_of_owner_and_offset(
@@ -285,21 +285,21 @@ machine verify_cursor_matches_every_offset(
     crashes? Trap
 {
     mutable cursor: |st|::LineCursor = |st|::line_cursor_new();
-    let max_offset: u64 = match sample.length <= 18446744073709551613u64 {
+    let last_offset: u64 = match sample.length <= 18446744073709551613u64 {
         true -> sample.length + 2u64,
         _ -> sample.length
     };
-    walk_offsets(@mutable cursor, sample, 0u64, max_offset);
-    let at_max: |st|::SourcePosition = |st|::line_cursor_advance_to(@mutable cursor, sample, 18446744073709551615u64);
-    let exp_max: |st|::SourcePosition = |st|::source_position_of(sample, 18446744073709551615u64);
-    require_true(at_max.line == exp_max.line && at_max.column == exp_max.column);
-    let at_one_a: |st|::SourcePosition = |st|::line_cursor_advance_to(@mutable cursor, sample, 1u64);
-    let exp_one: |st|::SourcePosition = |st|::source_position_of(sample, 1u64);
-    require_true(at_one_a.line == exp_one.line && at_one_a.column == exp_one.column);
-    let at_one_b: |st|::SourcePosition = |st|::line_cursor_advance_to(@mutable cursor, sample, 1u64);
-    require_true(at_one_b.line == exp_one.line && at_one_b.column == exp_one.column);
-    let at_zero: |st|::SourcePosition = |st|::line_cursor_advance_to(@mutable cursor, sample, 0u64);
-    require_true(at_zero.line == 1u64 && at_zero.column == 1u64);
+    walk_offsets(@mutable cursor, sample, 0u64, last_offset);
+    let clamped: |st|::SourcePosition = |st|::line_cursor_advance_to(@mutable cursor, sample, 18446744073709551615u64);
+    let expected_end: |st|::SourcePosition = |st|::source_position_of(sample, 18446744073709551615u64);
+    require_true(clamped.line == expected_end.line && clamped.column == expected_end.column);
+    let rewound: |st|::SourcePosition = |st|::line_cursor_advance_to(@mutable cursor, sample, 1u64);
+    let expected_first: |st|::SourcePosition = |st|::source_position_of(sample, 1u64);
+    require_true(rewound.line == expected_first.line && rewound.column == expected_first.column);
+    let repeated: |st|::SourcePosition = |st|::line_cursor_advance_to(@mutable cursor, sample, 1u64);
+    require_true(repeated.line == expected_first.line && repeated.column == expected_first.column);
+    let origin: |st|::SourcePosition = |st|::line_cursor_advance_to(@mutable cursor, sample, 0u64);
+    require_true(origin.line == 1u64 && origin.column == 1u64);
 
     machine walk_offsets(
         cursor: @mutable |st|::LineCursor,
@@ -312,13 +312,70 @@ machine verify_cursor_matches_every_offset(
         crashes? Trap
     {
         let actual: |st|::SourcePosition = |st|::line_cursor_advance_to(cursor, source, offset);
-        let expected: |st|::SourcePosition = |st|::source_position_of(source, offset);
-        require_true(actual.line == expected.line && actual.column == expected.column);
+        let lookup: |st|::SourcePosition = |st|::source_position_of(source, offset);
+        let parser_position: |st|::SourcePosition = |st|::line_column_at_offset(source, offset);
+        require_true(actual.line == lookup.line && actual.column == lookup.column);
+        require_true(parser_position.line == lookup.line && parser_position.column == lookup.column);
         transition offset < limit {
             true -> walk_offsets(cursor, source, offset + 1u64, limit),
             _ -> {}
         }
     }
+}
+
+// Spell out the expected positions independently of the shared scanner.
+machine check_position(
+    cursor: @mutable |st|::LineCursor,
+    source: @[u8],
+    offset: u64,
+    line: u64,
+    column: u64
+)
+    crashes? Trap
+{
+    let incremental: |st|::SourcePosition = |st|::line_cursor_advance_to(cursor, source, offset);
+    let lookup: |st|::SourcePosition = |st|::source_position_of(source, offset);
+    let parser_position: |st|::SourcePosition = |st|::line_column_at_offset(source, offset);
+    require_true(incremental.line == line && incremental.column == column);
+    require_true(lookup.line == line && lookup.column == column);
+    require_true(parser_position.line == line && parser_position.column == column);
+}
+
+public machine test_cursor_counts_scalar_starts_on_rewinds_and_repeated_offsets(
+    bufs: @mutable SourceTextTestBufs
+)
+    satisfies SourceTextTests::run
+    crashes? Trap
+{
+    // A four-byte scalar, CRLF, an ASCII letter, a combining accent and LF.
+    let sample: [u8; 10] = [
+        240u8,
+        159u8,
+        152u8,
+        128u8,
+        13u8,
+        10u8,
+        101u8,
+        204u8,
+        129u8,
+        10u8
+    ];
+    mutable cursor: |st|::LineCursor;
+    check_position(@mutable cursor, @sample[..], 0u64, 1u64, 1u64);
+    check_position(@mutable cursor, @sample[..], 2u64, 1u64, 2u64);
+    check_position(@mutable cursor, @sample[..], 2u64, 1u64, 2u64);
+    check_position(@mutable cursor, @sample[..], 5u64, 1u64, 3u64);
+    check_position(@mutable cursor, @sample[..], 6u64, 2u64, 1u64);
+    check_position(@mutable cursor, @sample[..], 8u64, 2u64, 3u64);
+    check_position(@mutable cursor, @sample[..], 9u64, 2u64, 3u64);
+    check_position(@mutable cursor, @sample[..], 18446744073709551615u64, 3u64, 1u64);
+    check_position(@mutable cursor, @sample[..], 1u64, 1u64, 2u64);
+    check_position(@mutable cursor, @sample[..], 0u64, 1u64, 1u64);
+    check_position(@mutable cursor, @sample[..], 10u64, 3u64, 1u64);
+    |st|::line_cursor_reset(@mutable cursor);
+    require_true(cursor.offset == 0u64 && cursor.position.line == 1u64 && cursor.position.column == 1u64);
+    verify_cursor_matches_every_offset(@sample[..]);
+    bufs.out[0u64] = 0u8;
 }
 
 public machine test_line_cursor_matches_source_position_across_utf8_and_rewinds(

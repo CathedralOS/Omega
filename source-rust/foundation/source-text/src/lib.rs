@@ -109,6 +109,9 @@ impl<'source> LineCursor<'source> {
         if target < self.offset {
             *self = Self::new(self.source);
         }
+        if target == self.offset {
+            return self.position;
+        }
         // Count a scalar when its leading byte enters the prefix. A query can
         // split a scalar, so slicing the str itself would be incorrect.
         for &byte in &self.source.as_bytes()[self.offset..target] {
@@ -303,34 +306,38 @@ mod tests {
 
     #[test]
     fn source_position_matches_char_indices_for_utf8_and_mid_scalar_offsets() {
-        let samples = ["", "abc", "é\nx", "a\r\n€😀z\n\nend"];
+        let samples = ["", "abc", "é\nx", "a\r\n€😀z\n\nend", "😀\r\ne\u{301}\n"];
         for sample in samples {
             let mut cursor = LineCursor::new(sample);
-            for offset in (0..=(sample.len() + 2)).chain([usize::MAX, 1, 1, 0]) {
-                assert_eq!(
-                    cursor.advance_to(offset),
-                    SourcePosition::of(sample, offset)
-                );
+            for offset in
+                (0..=(sample.len() + 2)).chain([usize::MAX, 2, 2, 5, 1, 1, 0, 0, sample.len()])
+            {
                 let mut expected_line = 1;
-                let mut expected_col = 1;
+                let mut expected_column = 1;
                 for (char_byte_index, scalar) in sample.char_indices() {
                     if char_byte_index >= offset {
                         break;
                     }
                     if scalar == '\n' {
                         expected_line += 1;
-                        expected_col = 1;
+                        expected_column = 1;
                     } else {
-                        expected_col += 1;
+                        expected_column += 1;
                     }
                 }
+                let expected = SourcePosition {
+                    line: expected_line,
+                    column: expected_column,
+                };
+                assert_eq!(
+                    cursor.advance_to(offset),
+                    expected,
+                    "cursor at {offset} in {sample:?}"
+                );
                 assert_eq!(
                     SourcePosition::of(sample, offset),
-                    SourcePosition {
-                        line: expected_line,
-                        column: expected_col,
-                    },
-                    "mismatch for sample={sample:?} offset={offset}"
+                    expected,
+                    "lookup at {offset} in {sample:?}"
                 );
             }
         }
