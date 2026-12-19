@@ -235,7 +235,25 @@ machine array_field(
 ) -> Term {
     let depth: u64 = path.len;
     transition {
-        place == 0 || place > formals || place > locals.slots.length || depth < 2 || depth > path.segments.length -> Term::Invalid,
+        place == 0 || place > formals || place > locals.slots.length || depth == 0 || depth > path.segments.length -> Term::Invalid,
+        depth == 1 -> {
+            // A scalar array uses a separate element descriptor, with no
+            // record field slots. The first index selects the element.
+            let home: |homes|::Place = locals.slots[place - 1];
+            transition id != 0 && path.segments[0].tag == 4 && home.extent != 0 && home.count == 0 && |scalar|::same_type(
+                    ty,
+                    |scalar|::admitted_type(home.element)
+                ) {
+                true -> Term::Indexed {
+                        place: place,
+                        first: 0,
+                        count: home.extent,
+                        id: id,
+                        width: width
+                    },
+                false -> Term::Invalid
+            }
+        },
         path.segments[depth - 2].tag != |paths|::SEG_FIELD || (id != 0 && path.segments[depth - 1].tag != 4) -> Term::Invalid,
         _ -> {
             path.len = depth - 2;

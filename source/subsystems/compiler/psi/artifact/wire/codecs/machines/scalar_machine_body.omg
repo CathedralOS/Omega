@@ -3893,9 +3893,15 @@ machine valid_route(
     params: @[ScalarValue],
     test: |crash_routes|::RoutePredicate
 ) -> bool {
-    test.value == 0 || (!body.declared_must_crash && !body.has_trapping_integer && same_type(
-        parameter_type(params, body.parameter_count, test.value),
-        |crash_routes|::carrier(test)
+    let ty: ScalarType = |crash_routes|::carrier(test);
+    let valid: bool = match test.subject {
+        |conditions|::Term::Indexed { place,.. } -> place != 0 && place <= (body.layout.parameters.span.count as u64),
+        |conditions|::Term::Value { .. } -> true,
+        _ -> false
+    };
+    test.subject in |conditions|::Term::Invalid || (valid && !body.declared_must_crash && !body.has_trapping_integer && same_type(
+        parameter_type(params, body.parameter_count, |conditions|::formal_id(test.subject)),
+        |conditions|::input_type(test.subject, ty)
     ))
 }
 
@@ -5221,7 +5227,7 @@ machine route_permits(
     };
     transition {
         !declared_crash(body.crash_mask, cause) -> false,
-        route.value == 0 -> true,
+        route.subject in |conditions|::Term::Invalid -> true,
         _ -> {
             let edge: BooleanGuard = branch_fact(table, body, ops, target, body.block_count, BooleanGuard { .. });
             let visible: u64 = match body.operation_count < ops.length {
@@ -5234,18 +5240,42 @@ machine route_permits(
                 fact.value == 0 || index >= ops.length -> false,
                 _ -> {
                     let test: ScalarOperation = ops[index];
-                    let left: bool = test.left == route.value;
+                    let left: bool = observes(ops, index, test.left, route.subject);
                     let other: u64 = match left {
                         true -> test.right,
                         false -> test.left
                     };
                     let literal: u64 = producer(ops, index, other);
                     let relation: u8 = edge_relation(test.kind, fact.expected);
-                    (left || test.right == route.value) && literal < index && ops[literal].kind == INTEGER_CONSTANT && ops[literal].constant == route.bits
+                    (left || observes(ops, index, test.right, route.subject)) && literal < index && ops[literal].kind == INTEGER_CONSTANT && ops[literal].constant == route.bits
                         && same_type(ops[literal].result.scalar_type, |crash_routes|::carrier(route)) && relation == route.relation && (relation == |proposition|::EQUAL
                         || route.upper == (left == fact.expected))
                 }
             }
+        }
+    }
+
+    machine observes(
+        ops: @[ScalarOperation],
+        end: u64,
+        value: u64,
+        term: |conditions|::Term
+    ) -> bool {
+        transition term {
+            |conditions|::Term::Value { id } -> id == value,
+            |conditions|::Term::Indexed { place, first, count, id, width } -> {
+                let index: u64 = producer(ops, end, value);
+                transition index < end && index < ops.length {
+                    false -> false,
+                    true -> {
+                        let read: ScalarOperation = ops[index];
+                        let subscript: RuntimeIndex = read.runtime_index;
+                        first == 0 && read.kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED && read.left == place && subscript.field == 0
+                            && subscript.value == id && subscript.extent == count && same_type(subscript.carrier, unsigned_type(width))
+                    }
+                }
+            },
+            _ -> false
         }
     }
 }
@@ -6439,6 +6469,22 @@ machine projected_loans(
     }
 }
 
+machine record_input(
+    records: @|inputs|::Table,
+    inputs: |inputs|::Span,
+    place: u64,
+    first: u64,
+    count: u64
+) -> |inputs|::Input {
+    let at: u64 = (inputs.first as u64) +| (place -| 1);
+    transition {
+        place == 0 || place >(inputs.count as u64) || at >= records.count || at >= records.rows.length -> |inputs|::Input { .. },
+        first == 0 && count != 0 && count == records.rows[at].array_extent && records.rows[at].count == 0 -> records.rows[at],
+        first >= records.rows[at].count || count > records.rows[at].count - first -> |inputs|::Input { .. },
+        _ -> records.rows[at]
+    }
+}
+
 // Check the published predicate after substituting the formal.
 // The caller must cover this cause or prove the actual excludes it.
 machine call_route(
@@ -6450,6 +6496,7 @@ machine call_route(
     callee: @ScalarBodyResult,
     params: @[ScalarValue],
     prior: @[ScalarOperation],
+    inputs: |inputs|::Span,
     expected: @[ScalarValue],
     arguments: @[u64],
     first: u64,
@@ -6467,21 +6514,52 @@ machine call_route(
         cause
     );
     transition {
-        !declared_crash(callee.crash_mask, cause) -> actual.value == 0,
-        route.value == 0 -> actual.value == 0 && covered,
+        !declared_crash(callee.crash_mask, cause) -> actual.subject in |conditions|::Term::Invalid,
+        route.subject in |conditions|::Term::Invalid -> actual.subject in |conditions|::Term::Invalid && covered,
         _ -> {
-            let at: u64 = first +| parameter_position(expected, callee.parameter_count, route.value);
+            let at: u64 = first +| parameter_position(expected, callee.parameter_count, |conditions|::formal_id(route.subject));
             transition {
                 at >= arguments.length || at -| first >= callee.parameter_count || arguments[at] == 0 -> false,
                 _ -> {
                     mutable substituted: |crash_routes|::RoutePredicate = route;
-                    substituted.value = arguments[at];
+                    substituted.subject = match route.subject {
+                        |conditions|::Term::Indexed { place, first as offset, count, width,.. } -> {
+                            let input: |inputs|::Input = record_input(@table.records, inputs, place, offset, count);
+                            match input.place != 0 && input.array_extent == count && input.projection.position == 0 {
+                                true -> |conditions|::Term::Indexed {
+                                        place: input.place,
+                                        first: offset,
+                                        count: count,
+                                        id: arguments[at],
+                                        width: width
+                                    },
+                                false -> |conditions|::Term::Invalid
+                            }
+                        },
+                        _ -> |conditions|::Term::Value { id: arguments[at] }
+                    };
                     transition {
-                        !|crash_routes|::same(actual, substituted) -> false,
+                        substituted.subject in |conditions|::Term::Invalid || !|crash_routes|::same(actual, substituted) -> false,
                         covered || |crash_routes|::same(permission, actual) -> true,
                         _ -> {
-                            let value: |ranges|::ScalarInterval = |operand_ranges|::of_value(caller, table, arguments, params, prior, actual.value);
-                            let range: |ranges|::ScalarInterval = guarded_range(table, caller, prior, arguments, block, actual.value, value);
+                            let value: |ranges|::ScalarInterval = term_range(
+                                actual.subject,
+                                |crash_routes|::carrier(route),
+                                table,
+                                caller,
+                                arguments,
+                                params,
+                                prior
+                            );
+                            let range: |ranges|::ScalarInterval = guarded_range(
+                                table,
+                                caller,
+                                prior,
+                                arguments,
+                                block,
+                                |conditions|::value_id(actual.subject),
+                                value
+                            );
                             let allowed: |ranges|::ScalarInterval = |ranges|::constrain(
                                 range,
                                 route.relation,
@@ -6530,9 +6608,9 @@ public machine call_at(
             false,
         ops[op_index].requirements.count != callee.requirements.count -> false,
         (ops[op_index].has_binding || ops[op_index].invoke_no_normal) && !|crash_routes|::unconditional(callee.routes) -> false,
-        !call_route(callee.routes.trap, ops[op_index].routes.trap, 1, table, @caller, @callee, @params[..caller.parameter_count], @ops[..op_index], expected, arguments, ops[op_index].argument_start, block) ->
+        !call_route(callee.routes.trap, ops[op_index].routes.trap, 1, table, @caller, @callee, @params[..caller.parameter_count], @ops[..op_index], ops[op_index].record_arguments, expected, arguments, ops[op_index].argument_start, block) ->
             false,
-        !call_route(callee.routes.abort, ops[op_index].routes.abort, 2, table, @caller, @callee, @params[..caller.parameter_count], @ops[..op_index], expected, arguments, ops[op_index].argument_start, block) ->
+        !call_route(callee.routes.abort, ops[op_index].routes.abort, 2, table, @caller, @callee, @params[..caller.parameter_count], @ops[..op_index], ops[op_index].record_arguments, expected, arguments, ops[op_index].argument_start, block) ->
             false,
         _ ->
             argument_types(
@@ -7208,21 +7286,6 @@ machine proves_call(
                 false -> false,
                 true -> proves_call(table, caller, block, arguments, caller_params, callee, count - 1, params, args, ops, at)
             }
-        }
-    }
-
-    machine record_input(
-        records: @|inputs|::Table,
-        inputs: |inputs|::Span,
-        place: u64,
-        first: u64,
-        count: u64
-    ) -> |inputs|::Input {
-        let at: u64 = (inputs.first as u64) +| (place -| 1);
-        transition {
-            place == 0 || place >(inputs.count as u64) || at >= records.count || at >= records.rows.length -> |inputs|::Input { .. },
-            first >= records.rows[at].count || count > records.rows[at].count - first -> |inputs|::Input { .. },
-            _ -> records.rows[at]
         }
     }
 

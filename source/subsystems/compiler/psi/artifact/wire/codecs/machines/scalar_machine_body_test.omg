@@ -3585,6 +3585,13 @@ public machine test_field_interval_tracks_the_current_scalar_in_this_block()
     require_true(|body|::result_interval("", @caller, @table, @elements[..], @params[..], @ops[..], read).lo == 7);
     read.constant = 0;
     require_true(|body|::result_interval("", @caller, @table, @elements[..], @params[..], @ops[..], read).lo == 52);
+    // Observing the first element leaves the second initializer intact.
+    mutable observed: [|body|::ScalarOperation; 2];
+    observed[0] = ops[2];
+    observed[1] = read;
+    require_true(|conditions|::value_id(|sources|::source(@table, @caller, @elements[..], @observed[..], 1, 1, 0)) == 2);
+    observed[1].kind = |body|::UNIT_CALL;
+    require_true(|sources|::source(@table, @caller, @elements[..], @observed[..], 1, 1, 0) in |conditions|::Term::Invalid);
     read.runtime_index.value = 1;
     require_true(|body|::result_interval("", @caller, @table, @elements[..], @params[..], @ops[..], read).lo == 0);
 }
@@ -6224,7 +6231,7 @@ public machine test_guarded_trap_binds_the_actual_and_requires_exact_exclusion()
     callee.parameter_count = 1;
     callee.result.scalar_type = |body|::unit_result_type();
     callee.crash_mask = |crash_routes|::read(@bytes[..], @mutable pos, @locals, @mutable callee.routes);
-    require_true(callee.crash_mask == |body|::CRASH_MASK_TRAP && pos.offset == bytes.length && callee.routes.trap.value == 1);
+    require_true(callee.crash_mask == |body|::CRASH_MASK_TRAP && pos.offset == bytes.length && |conditions|::value_id(callee.routes.trap.subject) == 1);
     let word: |body|::ScalarType = |body|::unsigned_type(64);
     let params: [|body|::ScalarValue; 1] = [|body|::ScalarValue { id: 1, scalar_type: word }];
     mutable table: |body|::ScalarBlocks;
@@ -6258,7 +6265,7 @@ public machine test_guarded_trap_binds_the_actual_and_requires_exact_exclusion()
     let args: [u64; 1] = [2];
     // A guard retaining the formal ID is not the actual continuation.
     require_true(!|body|::call_at(@bytes[..], caller, callee, @table, @params[..0], @ops[..], @params[..], @args[..], 1, false));
-    ops[1].routes.trap.value = 2;
+    ops[1].routes.trap.subject = |conditions|::Term::Value { id: 2 };
     require_true(|body|::call_at(@bytes[..], caller, callee, @table, @params[..0], @ops[..], @params[..], @args[..], 1, false));
     ops[0].constant = 0;
     ops[0].result_interval = |body|::literal_range(0, word);
@@ -6310,7 +6317,13 @@ public machine test_guarded_call_needs_the_matching_branch()
         crash_mask: |body|::CRASH_MASK_TRAP,
         ..
     };
-    caller.routes.trap = |crash_routes|::RoutePredicate { value: 1, width: 64, relation: 4, upper: true, .. };
+    caller.routes.trap = |crash_routes|::RoutePredicate {
+        subject: |conditions|::Term::Value { id: 1 },
+        width: 64,
+        relation: 4,
+        upper: true,
+        ..
+    };
     mutable callee: |body|::ScalarBodyResult;
     callee.ok = true;
     callee.crash_mask = |body|::CRASH_MASK_TRAP;
@@ -6336,4 +6349,84 @@ public machine test_guarded_call_needs_the_matching_branch()
     ops[0].constant = 0;
     table.rows[0].exit = |body|::ScalarExit::Conditional { condition: 3, when_true: no, when_false: yes };
     require_true(!|body|::call_at(@bytes[..], caller, callee, @table, @params[..], @ops[..], @params[..0], @args[..], 2, false));
+}
+
+public machine test_indexed_crash_route_keeps_the_array_and_index_together()
+    satisfies ScalarMachineBodyTests::run
+    crashes? Trap
+{
+    // The Rust envelope for Trap when 0u64 == items[index].
+    let bytes: [u8; 79] = "\x01\0\0\0\x01\x01\0\0\0\x01\x01\0\0\0\x04\x01\0\0\0\x03\x02\x40\0\x02\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x02\0\0\0\x01\x01\0\0\0\0\0\0\0\x02\x02\x40\0\x28\x01\0\0\0\0\0\0\0\x02\x02\x40\0\x01\0\0\0\x04\0\0\0\0";
+    let word: |body|::ScalarType = |body|::unsigned_type(64);
+    mutable locals: |homes|::Locals;
+    locals.count = 1;
+    locals.slots[0] = |homes|::Place { extent: 2, element: |body|::scalar_type_to_wire(word), .. };
+    mutable pos: |cursor|::Cursor;
+    mutable callee: |body|::ScalarBodyResult;
+    callee.ok = true;
+    callee.parameter_count = 1;
+    callee.layout.parameters.span.count = 1;
+    callee.result.scalar_type = |body|::unit_result_type();
+    callee.crash_mask = |crash_routes|::read(@bytes[..], @mutable pos, @locals, @mutable callee.routes);
+    let formal: |conditions|::Term = |conditions|::Term::Indexed { place: 1, first: 0, count: 2, id: 1, width: 64 };
+    require_true(callee.crash_mask == |body|::CRASH_MASK_TRAP && pos.offset == bytes.length && |conditions|::same(callee.routes.trap.subject, formal));
+    let params: [|body|::ScalarValue; 2] = [
+        |body|::ScalarValue { id: 1, scalar_type: word },
+        |body|::ScalarValue { id: 2, scalar_type: word }
+    ];
+    mutable table: |body|::ScalarBlocks;
+    |body|::reset_blocks(@mutable table);
+    table.count = 1;
+    table.rows[0] = |body|::ScalarBlock { id: 1, op_count: 1, .. };
+    table.records.count = 2;
+    table.records.rows[0] = |inputs|::Input {
+        place: 1,
+        access: |tags|::ACCESS_SHARED_BORROW,
+        storage: 3,
+        array_extent: 2,
+        ..
+    };
+    table.records.rows[1] = table.records.rows[0];
+    table.records.rows[1].place = 2;
+    mutable caller: |body|::ScalarBodyResult = |body|::ScalarBodyResult {
+        ok: true,
+        entry_block: 1,
+        block_count: 1,
+        parameter_count: 2,
+        operation_count: 1,
+        argument_end: 1,
+        ..
+    };
+    caller.layout.parameters.span.count = 2;
+    caller.layout.array_elements[0] = word;
+    caller.layout.array_elements[1] = word;
+    let selected: |conditions|::Term = |conditions|::Term::Indexed { place: 2, first: 0, count: 2, id: 2, width: 64 };
+    caller.requirements.count = 1;
+    caller.requirements.rows[0] = |conditions|::Comparison {
+        ty: word,
+        relation: 4,
+        left: selected,
+        right: |conditions|::Term::Constant { bits: 7 }
+    };
+    mutable ops: [|body|::ScalarOperation; 1];
+    ops[0] = |body|::ScalarOperation {
+        kind: |body|::UNIT_CALL,
+        argument_count: 1,
+        constant: 1,
+        routes: callee.routes,
+        ..
+    };
+    ops[0].record_arguments = |inputs|::Span { first: 1, count: 1, .. };
+    ops[0].routes.trap.subject = selected;
+    ops[0].result.scalar_type = |body|::unit_result_type();
+    mutable args: [u64; 1] = [2];
+    require_true(|body|::call_at(@bytes[..], caller, callee, @table, @params[..], @ops[..], @params[..1], @args[..], 0, false));
+    args[0] = 1;
+    require_true(!|body|::call_at(@bytes[..], caller, callee, @table, @params[..], @ops[..], @params[..1], @args[..], 0, false));
+    args[0] = 2;
+    ops[0].record_arguments.first = 0;
+    require_true(!|body|::call_at(@bytes[..], caller, callee, @table, @params[..], @ops[..], @params[..1], @args[..], 0, false));
+    ops[0].record_arguments.first = 1;
+    caller.requirements.rows[0].left = formal;
+    require_true(!|body|::call_at(@bytes[..], caller, callee, @table, @params[..], @ops[..], @params[..1], @args[..], 0, false));
 }
