@@ -826,6 +826,25 @@ machine name(
     |ids|::ident_source_backed(1, |rel|::SyntaxSourceSpan { source_id: 0, span: |rel|::SyntaxSpan { start: start, end: end } })
 }
 
+// The bundled console imports Alpha primitives even when the active
+// target is a different host. Their process authority is a real import.
+public machine test_alpha_console_imports_share_process_authority()
+    satisfies BuildExecutionInputsTests::run
+    crashes? Trap
+{
+    let root: |ids|::Identifier = name(5, 10);
+    let alpha: [|ids|::Identifier; 3] = [name(12, 20), name(21, 25), name(26, 42)];
+    let process: [|ids|::Identifier; 4] = [name(12, 20), name(21, 25), name(26, 35), name(36, 53)];
+    mutable requests: |authored|::EntryImports;
+    require_true(|authored|::request("use {omega}/language/core/alpha_primitives.omg as alpha_prim;", 0, 1, root, @alpha[..], 0, @mutable requests));
+    mutable selected: |authored|::Selection;
+    require_true(|authored|::select(@requests, @mutable selected));
+    require_true(selected.additional == 2);
+    require_true(|authored|::request("use {omega}/language/core/authority/process_authority.omg as process;", 0, 1, root, @process[..], 1, @mutable requests));
+    require_true(|authored|::select(@requests, @mutable selected));
+    require_true(selected.additional == 2 && requests.count == 2 && requests.local_count == 0);
+}
+
 // The compiler and worker host request WaitWake directly. The system
 // package also imports wasm_primitives, which uses the same declaration.
 public machine test_compiler_and_system_share_the_wait_wake_source()
