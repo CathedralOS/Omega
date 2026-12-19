@@ -3,6 +3,7 @@ use codecs/structural/structural_stores.omg as stores;
 use codecs/machines/record_requirements.omg as record_rules;
 use codecs/machines/integer_predicates.omg as predicates;
 use codecs/machines/record_results.omg as returns;
+use codecs/machines/result_choices.omg as choices;
 use codecs/machines/closed_callbacks.omg as callbacks;
 use codecs/machines/scalar_policies.omg as policies;
 use codecs/sections/contracts/prelude_and_proof_scope_catalog.omg as prelude;
@@ -322,6 +323,7 @@ public data ScalarOperation [copy] {
     // A checked nonrecursive call can identify its result in caller SSA.
     result_expression: |conditions|::Term;
     returned: |returns|::Span;
+    choices: |choices|::Span;
     data_domain: |obligations|::Obligation;
     runtime_index: RuntimeIndex;
     id: u64;
@@ -792,6 +794,7 @@ public data CrashGuards [copy] {
 
 public data ScalarBlocks {
     returns: |returns|::Table;
+    choices: |choices|::Table;
     cases: |cases|::Table;
     transfers: [|inputs|::BlockInputs; 512];
     records: |inputs|::Table;
@@ -807,6 +810,7 @@ public machine reset_blocks(
     table: @mutable ScalarBlocks
 ) {
     table.returns.count = 0;
+    table.choices.count = 0;
     table.count = 0;
     table.param_count = 0;
     table.cases.count = 0;
@@ -3743,6 +3747,7 @@ public data ResultBound [copy] {
     // return edge. A relational bound alone cannot forward an expression.
     exit_conditions: |conditions|::Conditions;
     fields: |returns|::Span;
+    choices: |choices|::Span;
     // Equality also constrains the expression returned on each normal path.
     expression: |conditions|::Term;
     present: bool;
@@ -3788,7 +3793,7 @@ machine normal_clauses(
         _ -> {
             mutable bound: ResultBound = ResultBound { present: true, count: count, range: full, .. };
             transition {
-                !intersect(bytes, pos, locals, result, body.declared_must_crash, @mutable bound, count) -> false,
+                !intersect(bytes, pos, locals, result, body.declared_must_crash, @mutable table.choices, @mutable bound, count) -> false,
                 !typed(params, body.parameter_count, bound.expression, result.scalar_type) -> false,
                 _ -> {
                     match !(bound.expression in |conditions|::Term::Invalid) {
@@ -3811,6 +3816,7 @@ machine normal_clauses(
         locals: @|local_records|::Locals,
         result: ScalarValue,
         no_return: bool,
+        alternatives: @mutable |choices|::Table,
         bound: @mutable ResultBound,
         remaining: u64
     ) -> bool
@@ -3825,8 +3831,9 @@ machine normal_clauses(
                 pos.offset = reader.offset;
                 transition {
                     !id.ok || id.value != (bound.count -| remaining) +| 1 || row.status != |err|::CODEC_OK -> false,
-                    !include(bytes, row, locals, result, no_return, bound) -> false,
-                    _ -> intersect(bytes, pos, locals, result, no_return, bound, remaining - 1)
+                    row.tag == |proposition|::DISJUNCTION && (no_return || !|choices|::intersect(bytes, row, locals, result, alternatives, bound)) -> false,
+                    row.tag != |proposition|::DISJUNCTION && !include(bytes, row, locals, result, no_return, bound) -> false,
+                    _ -> intersect(bytes, pos, locals, result, no_return, alternatives, bound, remaining - 1)
                 }
             }
         }
@@ -4065,7 +4072,28 @@ machine returns_affine(
 
 // Exact operations name their operands in this body. Linked calls carry
 // the callee equation with those same caller identities substituted.
-public machine matches_expression(
+public machine matches_result(
+    table: @ScalarBlocks,
+    bound: @ResultBound,
+    ops: @[ScalarOperation],
+    value: u64,
+    interval: |ranges|::ScalarInterval
+) -> bool {
+    transition {
+        !matches_expression(bound.expression, ops, value) -> false,
+        bound.choices.count == 0 -> true,
+        _ -> {
+            let index: u64 = producer(ops, ops.length, value);
+            let supplied: |choices|::Span = match index < ops.length && direct_call(ops[index].kind) {
+                true -> ops[index].choices,
+                false -> |choices|::Span { .. }
+            };
+            |choices|::covers(@table.choices, bound.choices, supplied, interval)
+        }
+    }
+}
+
+machine matches_expression(
     expected: |conditions|::Term,
     ops: @[ScalarOperation],
     value: u64
@@ -4161,8 +4189,8 @@ public machine proves_normal_bound(
                         }
                     },
                     ScalarExit::Return { value,.. } -> {
-                        let incoming: |ranges|::ScalarInterval = match end <= ops.length && !(body.result_bound.expression in |conditions|::Term::Invalid) {
-                            true -> |operand_ranges|::matching(body, table, arguments, params, @ops[..end], value, body.result_bound.expression),
+                        let incoming: |ranges|::ScalarInterval = match end <= ops.length && (body.result_bound.choices.count != 0 || !(body.result_bound.expression in |conditions|::Term::Invalid)) {
+                            true -> |operand_ranges|::matching(body, table, arguments, params, @ops[..end], value, true),
                             false -> |operand_ranges|::of_value(body, table, arguments, params, ops, value)
                         };
                         let required: |ranges|::ScalarInterval = body.result_bound.range;
