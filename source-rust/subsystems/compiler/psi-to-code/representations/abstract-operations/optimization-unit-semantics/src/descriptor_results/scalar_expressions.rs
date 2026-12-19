@@ -424,50 +424,54 @@ impl<'function> ScalarExpressions<'function> {
     }
 
     pub(super) fn expression(&self, value: ValueId) -> Option<T> {
-        kernel::scalar_payload_expression(value, &|value| {
-            let scalar_type = self.scalar_type(value)?;
-            if let Some(literal) = self.literal(value) {
-                return Some((scalar_type, Some(literal)));
-            }
-            let term = |value| Some(Box::new(T::value(value, self.scalar_type(value)?)));
-            let integer = |value| self.scalar_type(value)?.as_integer();
-            let denotation = self.definition(value).and_then(|definition| {
-                let node = definition.node;
-                Some(match &node.operation {
-                    O::IntegerArithmetic {
-                        arithmetic,
-                        scalar_type,
-                        left,
-                        right,
-                        ..
-                    } => arithmetic.scalar_term(*scalar_type, *term(*left)?, *term(*right)?),
-                    O::BooleanNot { operand, .. } => T::BooleanNot {
-                        operand: term(*operand)?,
-                    },
-                    O::BooleanEqual { left, right, .. } => T::BooleanEqual {
-                        left: term(*left)?,
-                        right: term(*right)?,
-                    },
-                    O::IntegerEqual { left, right, .. } => T::IntegerEqual {
-                        scalar_type: integer(*left)?,
-                        left: term(*left)?,
-                        right: term(*right)?,
-                    },
-                    O::IntegerLessThan { left, right, .. } => T::IntegerLessThan {
-                        scalar_type: integer(*left)?,
-                        left: term(*left)?,
-                        right: term(*right)?,
-                    },
-                    O::IntegerLessOrEqual { left, right, .. } => T::IntegerLessOrEqual {
-                        scalar_type: integer(*left)?,
-                        left: term(*left)?,
-                        right: term(*right)?,
-                    },
-                    _ => return None,
-                })
-            });
-            Some((scalar_type, denotation))
-        })
+        let scalar_type = self.scalar_type(value)?;
+        Some(
+            kernel::scalar_payload_expression(value, &|value| {
+                let scalar_type = self.scalar_type(value)?;
+                if let Some(literal) = self.literal(value) {
+                    return Some((scalar_type, Some(literal)));
+                }
+                let term = |value| Some(Box::new(T::value(value, self.scalar_type(value)?)));
+                let integer = |value| self.scalar_type(value)?.as_integer();
+                let denotation = self.definition(value).and_then(|definition| {
+                    let node = definition.node;
+                    Some(match &node.operation {
+                        O::IntegerArithmetic {
+                            arithmetic,
+                            scalar_type,
+                            left,
+                            right,
+                            ..
+                        } => arithmetic.scalar_term(*scalar_type, *term(*left)?, *term(*right)?),
+                        O::BooleanNot { operand, .. } => T::BooleanNot {
+                            operand: term(*operand)?,
+                        },
+                        O::BooleanEqual { left, right, .. } => T::BooleanEqual {
+                            left: term(*left)?,
+                            right: term(*right)?,
+                        },
+                        O::IntegerEqual { left, right, .. } => T::IntegerEqual {
+                            scalar_type: integer(*left)?,
+                            left: term(*left)?,
+                            right: term(*right)?,
+                        },
+                        O::IntegerLessThan { left, right, .. } => T::IntegerLessThan {
+                            scalar_type: integer(*left)?,
+                            left: term(*left)?,
+                            right: term(*right)?,
+                        },
+                        O::IntegerLessOrEqual { left, right, .. } => T::IntegerLessOrEqual {
+                            scalar_type: integer(*left)?,
+                            left: term(*left)?,
+                            right: term(*right)?,
+                        },
+                        _ => return None,
+                    })
+                });
+                Some((scalar_type, denotation))
+            })
+            .unwrap_or_else(|| T::value(value, scalar_type)),
+        )
     }
 }
 

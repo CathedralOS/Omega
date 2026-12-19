@@ -109,6 +109,8 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         definition,
                         carrier_for_access,
                         true,
+                        cast.semantic_domain_arguments,
+                        self.spec_type_args,
                     )?,
                     None => crate::body::DomainSet::EMPTY,
                 };
@@ -420,6 +422,8 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         definition,
                         carrier_for_access,
                         entry.kind != CastEntryKind::Remove,
+                        cast.semantic_domain_arguments,
+                        self.spec_type_args,
                     )?,
                     None => crate::body::DomainSet::EMPTY,
                 };

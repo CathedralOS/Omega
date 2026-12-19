@@ -1,0 +1,3 @@
+trait Suite { machine work(); }
+machine main() {}
+machine measured() satisfies Suite::work { main(); }

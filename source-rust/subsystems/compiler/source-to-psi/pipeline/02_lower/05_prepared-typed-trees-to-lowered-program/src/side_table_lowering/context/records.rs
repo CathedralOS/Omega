@@ -277,7 +277,7 @@ impl<'a> SideTableContext<'a> {
             == language_core::DataSupplyMode::BoundaryOpaque
             && matches!(
                 definition.name.as_str(self.syntax),
-                "ReadyActivation" | "SuspendedActivation"
+                "ReadyActivation" | "SuspendedActivation" | "SuspensionLease"
             )
             && self.sources.and_then(|sources| {
                 sources.bundled_core_file(definition.name.source_span().source_id)
@@ -339,6 +339,8 @@ impl<'a> SideTableContext<'a> {
                 erased.push(field);
             }
         }
+        let has_erased_lifetimes = !matches!(shape, StorageShape::BorrowingOpaque { .. })
+            && self.data_has_erased_lifetimes(definition);
         let record_id = self.records.push(RecordType {
             multiplicity,
             cleanup: None,
@@ -346,7 +348,7 @@ impl<'a> SideTableContext<'a> {
             shape,
             requires: Vec::new(),
             authored_layout: None,
-            has_erased_lifetimes: self.data_has_erased_lifetimes(definition),
+            has_erased_lifetimes,
             erased,
         });
         if let Some((carrier_id, application)) = selected_opaque_carrier {

@@ -1,0 +1,43 @@
+use {omega}/language/core/concurrency/activation.omg;
+
+machine write_read(bytes: @mutable [u8]) -> u8 {
+    transition bytes.length >= 8 {
+        true -> access(bytes),
+        false -> (0u8)
+    }
+    machine access(bytes: @mutable [u8]) -> u8
+    requires bytes.length >= 8 {
+        bytes[7] = 37u8;
+        bytes[7]
+    }
+}
+
+machine pause() suspends? {}
+
+machine main() suspends? crashes? Trap {
+    let observed: u8 = match |activation|::Activation::try_claim::<8>(8) {
+        |activation|::ActivationClaimAttempt::Established { claim } -> {
+            mutable live: |activation|::ActivationClaim = claim;
+            let bytes: @mutable [u8] = |activation|::ActivationClaim::bytes(@mutable live);
+            let value: u8 = write_read(bytes);
+            suspends? pause();
+            let length: u64 = bytes.length;
+            |activation|::ActivationClaim::release(live);
+            match length == 8 { true -> value, false -> 0u8 }
+        },
+        |activation|::ActivationClaimAttempt::Rejected -> 0u8
+    };
+    let rejected: bool = match |activation|::Activation::try_claim::<8>(9) {
+        |activation|::ActivationClaimAttempt::Rejected -> true,
+        |activation|::ActivationClaimAttempt::Established { claim } -> {
+            |activation|::ActivationClaim::release(claim);
+            false
+        }
+    };
+    transition observed == 37u8 && rejected {
+        true -> done(),
+        false -> bad()
+    }
+    machine done() {}
+    machine bad() crashes Trap { crash Trap; }
+}

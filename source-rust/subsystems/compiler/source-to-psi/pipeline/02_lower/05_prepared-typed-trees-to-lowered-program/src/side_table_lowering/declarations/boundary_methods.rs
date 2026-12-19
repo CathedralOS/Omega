@@ -1210,14 +1210,44 @@ pub(super) fn checked_boundary_execution_from_intrinsic(
 
     Some(match intrinsic {
         Intrinsic::EmptyRunRelease => CheckedBoundaryExecution::EmptyRunRelease,
-        Intrinsic::ActivationStepFixedProgress => CheckedBoundaryExecution::OwnedActivation(
-            language_core::sealed_intrinsics::ActivationOperation::StepFixedProgress,
+        Intrinsic::ActivationPrepare => CheckedBoundaryExecution::OwnedActivation(
+            language_core::sealed_intrinsics::ActivationOperation::Prepare,
         ),
         Intrinsic::ActivationStepFixed => CheckedBoundaryExecution::OwnedActivation(
             language_core::sealed_intrinsics::ActivationOperation::StepFixed,
         ),
-        Intrinsic::ActivationPrepare => CheckedBoundaryExecution::OwnedActivation(
-            language_core::sealed_intrinsics::ActivationOperation::Prepare,
+        Intrinsic::ActivationStepFixedProgress => CheckedBoundaryExecution::OwnedActivation(
+            language_core::sealed_intrinsics::ActivationOperation::StepFixedProgress,
+        ),
+        Intrinsic::ActivationStepSplit => CheckedBoundaryExecution::OwnedActivation(
+            language_core::sealed_intrinsics::ActivationOperation::StepSplit,
+        ),
+        Intrinsic::ActivationStepSplitProgress => CheckedBoundaryExecution::OwnedActivation(
+            language_core::sealed_intrinsics::ActivationOperation::StepSplitProgress,
+        ),
+        Intrinsic::ActivationPark => CheckedBoundaryExecution::OwnedActivation(
+            language_core::sealed_intrinsics::ActivationOperation::Park,
+        ),
+        Intrinsic::ActivationResume => CheckedBoundaryExecution::OwnedActivation(
+            language_core::sealed_intrinsics::ActivationOperation::Resume,
+        ),
+        Intrinsic::ActivationParkShared => CheckedBoundaryExecution::OwnedActivation(
+            language_core::sealed_intrinsics::ActivationOperation::ParkShared,
+        ),
+        Intrinsic::ActivationParkMutable => CheckedBoundaryExecution::OwnedActivation(
+            language_core::sealed_intrinsics::ActivationOperation::ParkMutable,
+        ),
+        Intrinsic::ActivationOpenLease => CheckedBoundaryExecution::OwnedActivation(
+            language_core::sealed_intrinsics::ActivationOperation::OpenLease,
+        ),
+        Intrinsic::ActivationLeaseGet => CheckedBoundaryExecution::OwnedActivation(
+            language_core::sealed_intrinsics::ActivationOperation::LeaseGet,
+        ),
+        Intrinsic::ActivationLeaseGetMutable => CheckedBoundaryExecution::OwnedActivation(
+            language_core::sealed_intrinsics::ActivationOperation::LeaseGetMutable,
+        ),
+        Intrinsic::ActivationResumeLease => CheckedBoundaryExecution::OwnedActivation(
+            language_core::sealed_intrinsics::ActivationOperation::ResumeLease,
         ),
         Intrinsic::RunPartitionSplit => {
             CheckedBoundaryExecution::RunPartition(RunPartitionOperation::Split)

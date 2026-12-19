@@ -1,0 +1,11 @@
+boundary trait Read {}
+boundary trait Write {}
+machine fetch() reaches Read suspends? {}
+machine commit() reaches Write blocks? {}
+machine forward() suspends? blocks? {
+    suspends? fetch();
+    blocks? commit();
+}
+machine main() reaches Read + Write suspends? blocks? {
+    suspends? blocks? forward();
+}

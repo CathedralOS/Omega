@@ -1,0 +1,14 @@
+use main.omg as app;
+use {omega}/build/dependency.omg;
+use {omega}/language/core/authority/process_authority.omg as streams;
+
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: "streams" };
+    let allowed: [BoundaryServiceReference; 2] = [
+        Build::service::<|streams|::StandardInput>(builder),
+        Build::service::<|streams|::StandardOutput>(builder)
+    ];
+    let system: DependencyDescription = |dependency|::from_source(Source::Path { location: "SYSTEM_PATH" });
+    _ = |dependency|::add(builder, system, @allowed[..]);
+    Build::bind(builder, HOST::ProgramEntry, |app|::main);
+}

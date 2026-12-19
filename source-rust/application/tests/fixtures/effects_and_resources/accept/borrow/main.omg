@@ -1,0 +1,9 @@
+machine pause() suspends? {}
+machine main() suspends? crashes? Trap {
+    mutable value: u32 = 41;
+    let view: @u32 = @value;
+    suspends? pause();
+    transition $view == 41 { true -> done(), false -> bad() }
+    machine done() {}
+    machine bad() crashes Trap { crash Trap; }
+}

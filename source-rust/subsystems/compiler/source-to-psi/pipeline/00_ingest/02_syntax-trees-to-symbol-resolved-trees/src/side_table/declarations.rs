@@ -855,15 +855,24 @@ fn sealed_boundary_intrinsic(
         SealedIntrinsic::AlphaPrimitive(AlphaOperation::ConsoleWriteByte) => {
             SealedBoundaryIntrinsic::AlphaConsoleWriteByte
         }
-        SealedIntrinsic::OwnedActivation(
-            language_core::sealed_intrinsics::ActivationOperation::StepFixedProgress,
-        ) => SealedBoundaryIntrinsic::ActivationStepFixedProgress,
-        SealedIntrinsic::OwnedActivation(
-            language_core::sealed_intrinsics::ActivationOperation::StepFixed,
-        ) => SealedBoundaryIntrinsic::ActivationStepFixed,
-        SealedIntrinsic::OwnedActivation(
-            language_core::sealed_intrinsics::ActivationOperation::Prepare,
-        ) => SealedBoundaryIntrinsic::ActivationPrepare,
+        SealedIntrinsic::OwnedActivation(operation) => {
+            use language_core::sealed_intrinsics::ActivationOperation as Op;
+            match operation {
+                Op::Prepare => SealedBoundaryIntrinsic::ActivationPrepare,
+                Op::StepFixed => SealedBoundaryIntrinsic::ActivationStepFixed,
+                Op::StepFixedProgress => SealedBoundaryIntrinsic::ActivationStepFixedProgress,
+                Op::StepSplit => SealedBoundaryIntrinsic::ActivationStepSplit,
+                Op::StepSplitProgress => SealedBoundaryIntrinsic::ActivationStepSplitProgress,
+                Op::Park => SealedBoundaryIntrinsic::ActivationPark,
+                Op::Resume => SealedBoundaryIntrinsic::ActivationResume,
+                Op::ParkShared => SealedBoundaryIntrinsic::ActivationParkShared,
+                Op::ParkMutable => SealedBoundaryIntrinsic::ActivationParkMutable,
+                Op::OpenLease => SealedBoundaryIntrinsic::ActivationOpenLease,
+                Op::LeaseGet => SealedBoundaryIntrinsic::ActivationLeaseGet,
+                Op::LeaseGetMutable => SealedBoundaryIntrinsic::ActivationLeaseGetMutable,
+                Op::ResumeLease => SealedBoundaryIntrinsic::ActivationResumeLease,
+            }
+        }
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::RunPartition(
             RunPartitionOperation::Split,
         )) => SealedBoundaryIntrinsic::RunPartitionSplit,
