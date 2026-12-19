@@ -1766,6 +1766,61 @@ machine address_math(
     }
 }
 
+machine byte_pointer(
+    locals: @LocalFields,
+    place: u64
+) -> u64 {
+    let field: LocalField = field_at(locals, place, 0);
+    let pointer_value: |forwarding|::ForwardLookupResult = reaching_value(locals, field);
+    match field.written && pointer_value.found && |body|::same_type(|body|::local_field_type(@locals.layout, place, 0), |body|::address_type()) {
+        true -> pointer_value.value_register as u64,
+        false -> 0
+    }
+}
+
+// The admitted slice carries a proof that start <= end <= the measured
+// length. Keep the same backing and compute both descriptor fields.
+machine subslice(
+    locals: @mutable LocalFields,
+    op: |body|::ScalarOperation,
+    dest: u64,
+    operations: @mutable [|ir|::AdmittedOpInput]
+) -> FieldStep {
+    let failed: FieldStep = FieldStep { next_dest: dest, .. };
+    let place: u64 = op.left;
+    let index: |body|::RuntimeIndex = op.runtime_index;
+    let pointer: u64 = locals.next_register;
+    let count: u64 = pointer +| 1;
+    transition {
+        place == 0 || place > locals.homes.length || op.right == 0 || op.right > locals.homes.length -> failed,
+        !|sets|::contains (locals.layout.byte_views, op.right) || !|sets|::contains (locals.layout.byte_views, place) -> failed,
+        index.value == 0 || index.end == 0 || index.measurement == 0 || index.obligation == 0 || !|body|::same_type(index.carrier, |body|::unsigned_type(64)) ->
+            failed,
+        pointer == 0 || count >= |ir|::MAX_ABSTRACT_VREGS || index.value >= pointer || index.end >= pointer || dest >= operations.length || dest +| 1 >= operations.length ->
+            failed,
+        _ -> {
+            let base: u64 = byte_pointer(locals, op.right);
+            transition {
+                base == 0 || base >= pointer || !establish(locals, place, 2) -> failed,
+                _ -> {
+                    let address: LocalField = field_at(locals, place, 0);
+                    let extent: LocalField = field_at(locals, place, 1);
+                    transition store_field(locals, address, pointer) && store_field(locals, extent, count) {
+                        false -> failed,
+                        true -> {
+                            operations[dest] = address_math(op.id, |ir|::ADMIT_OP_ADD, pointer, base, index.value);
+                            operations[dest +| 1] = address_math(op.id, |ir|::ADMIT_OP_SUB, count, index.end, index.value);
+                            locals.next_register = count +| 1;
+                            locals.homes[place - 1].reference = true;
+                            FieldStep { ok: true, next_dest: dest +| 2 }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 // Inspection bound the index to this array extent or view measurement
 // before register assignment. Views already carry their backing pointer.
 machine indexed_read(
@@ -1812,12 +1867,7 @@ machine indexed_read(
             let base: u64 = match measured {
                 false -> locals.homes[place - 1].address,
                 true -> {
-                    let field: LocalField = field_at(locals, place, 0);
-                    let pointer_value: |forwarding|::ForwardLookupResult = reaching_value(locals, field);
-                    match field.written && pointer_value.found && |body|::same_type(|body|::local_field_type(@locals.layout, place, 0), |body|::address_type()) {
-                        true -> pointer_value.value_register as u64,
-                        false -> 0
-                    }
+                    byte_pointer(locals, place)
                 }
             };
             let offset: u64 = match stride == 1 {
@@ -1906,6 +1956,7 @@ public machine lower(
     let unit: bool = op.result.id == 0u64 && |body|::same_type(op.result.scalar_type, |body|::unit_result_type());
     let rejected: FieldStep = FieldStep { ok: false, next_dest: dest };
     transition {
+        unit && op.kind == |structural|::OP_BYTE_SEQUENCE_SUBSLICE -> subslice(locals, op, dest, @mutable out_input.operations[..]),
         unit && op.kind == |structural|::OP_ESTABLISH_ELEMENT_VIEW -> borrow_bytes(locals, op, dest, @mutable out_input.operations[..]),
         |body|::reference_operation(op.kind) -> {
             mutable cursor: u64 = dest;

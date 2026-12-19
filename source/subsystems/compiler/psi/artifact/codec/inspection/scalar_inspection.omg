@@ -17,6 +17,7 @@ use {psi_publication_records}/published_entry.omg as publication;
 use inspection/selected_providers.omg;
 use integer_evidence.omg as integer;
 use measured_index_evidence.omg as measured;
+use subslice_evidence.omg as slices;
 use inspection/inspection_records.omg as records;
 use inspection/module_inspection.omg as mod_insp;
 use inspection/module_psi_report.omg as report;
@@ -411,7 +412,8 @@ machine bind_index(
     let start: u64 = link.fingerprint_start;
     transition {
         op.obligation != 0 || start > section.length || section.length - start < 32 -> false,
-        op.runtime_index.measurement != 0 && !|measured|::encode_goal(@mutable expected, op.runtime_index) -> false,
+        op.runtime_index.end != 0 && !|slices|::encode_goal(@mutable expected, op.runtime_index) -> false,
+        op.runtime_index.end == 0 && op.runtime_index.measurement != 0 && !|measured|::encode_goal(@mutable expected, op.runtime_index) -> false,
         op.runtime_index.measurement == 0 && !|integer|::encode_index_goal(@mutable expected, op.runtime_index) -> false,
         !|records|::goal_matches(section, link, @expected) -> false,
         _ -> {

@@ -195,3 +195,36 @@ public machine test_suffix_keeps_the_measured_descriptor(
         |suffix|::element_suffix(input, 5, 9, source, 2, 3, 11, 4294967301, length, literal, extent)
     }
 }
+
+public machine test_subslice_goal_uses_the_end_on_both_comparisons(
+    buffers: @mutable |fixtures|::PublishTestBufs
+)
+    satisfies SuffixEvidenceTests::run
+    crashes? Trap
+{
+    mutable index: |scalar|::RuntimeIndex = |scalar|::RuntimeIndex {
+        value: 4294967301,
+        end: 4294967303,
+        measurement: 4294967302,
+        obligation: 11,
+        carrier: |scalar|::unsigned_type(64),
+        ..
+    };
+    mutable payload: |integer|::Payload;
+    |fixtures|::require_ok(|suffix|::encode_goal(@mutable payload, index));
+    mutable cursor: |wire|::WireReader = |wire|::WireReader { offset: 0 };
+    let bytes: @[u8] = @payload.bytes[..];
+    |fixtures|::require_ok(|wire|::read_u32(@mutable cursor, bytes).value == 3);
+    |fixtures|::require_ok(|wire|::read_u8(@mutable cursor, bytes).value == 6);
+    |measured|::read_value(@mutable cursor, bytes, index.value);
+    |measured|::read_value(@mutable cursor, bytes, index.end);
+    |fixtures|::require_ok(|wire|::read_u8(@mutable cursor, bytes).value == 6);
+    |measured|::read_value(@mutable cursor, bytes, index.end);
+    |measured|::read_value(@mutable cursor, bytes, index.measurement);
+    |fixtures|::require_ok(|wire|::read_u8(@mutable cursor, bytes).value == 7);
+    |fixtures|::require_ok(|wire|::read_u32(@mutable cursor, bytes).value == 2);
+    |fixtures|::require_ok(|wire|::read_u32(@mutable cursor, bytes).value == 0);
+    |fixtures|::require_ok(|wire|::read_u32(@mutable cursor, bytes).value == 1 && cursor.offset == payload.cursor.next_pos);
+    index.end = 0;
+    |fixtures|::require_ok(!|suffix|::encode_goal(@mutable payload, index));
+}

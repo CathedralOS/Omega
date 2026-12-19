@@ -11,6 +11,7 @@ use {backend_target}/target_profile.omg as target_profile_mod;
 use canonical_native_pipeline.omg as driver;
 use psiart_to_canonical_native.omg as psiart_bridge;
 use lowering/zeroed_record_fields.omg as places;
+use lowering/dense_values.omg as dense;
 use {psi_artifact_wire}/codecs/layout/record_inputs.omg as inputs;
 
 public data RecordFieldTestBufs {
@@ -3263,4 +3264,86 @@ public machine test_conditional_borrow_uses_storage_from_the_initializer(
         @mutable values[..]
     ));
     require_ok(at == init.next_dest && values[0] == address.result_value_id);
+}
+
+public machine test_subslice_maps_all_bounds_after_descriptor_registers(
+    bufs: @mutable RecordFieldTestBufs
+)
+    satisfies RecordFieldTests::run
+    crashes? Trap
+{
+    mutable locals: |places|::LocalFields;
+    let word: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64);
+    locals.layout.fields[0] = |scalar_body|::address_type();
+    locals.layout.fields[1] = word;
+    locals.layout.fields[2] = locals.layout.fields[0];
+    locals.layout.fields[3] = word;
+    locals.layout.first[1] = 2;
+    locals.layout.byte_views = |sets|::set(|sets|::single(1), 2, true);
+    |scalar_body|::reset_blocks(@mutable bufs.publish_input.blocks);
+    bufs.publish_input.blocks.count = 1;
+    bufs.publish_input.blocks.rows[0] = |scalar_body|::ScalarBlock {
+        id: 1,
+        op_count: 1,
+        exit: |scalar_body|::ScalarExit::ReturnUnit { edge: 1 },
+        ..
+    };
+    let descriptor: |inputs|::Input = |inputs|::Input {
+        place: 1,
+        storage: 1,
+        count: 2,
+        access: |selectors|::ACCESS_SHARED_BORROW,
+        ..
+    };
+    require_ok(|inputs|::append(@mutable bufs.publish_input.blocks.records, @mutable locals.layout.parameters.span, descriptor));
+    mutable params: [|scalar_body|::ScalarValue; 3] = [
+        |scalar_body|::ScalarValue { id: 91, scalar_type: word },
+        |scalar_body|::ScalarValue { id: 1, scalar_type: word },
+        |scalar_body|::ScalarValue { id: 32, scalar_type: word }
+    ];
+    mutable ops: [|scalar_body|::ScalarOperation; 1];
+    ops[0] = |scalar_body|::ScalarOperation {
+        id: 5,
+        kind: |structural|::OP_BYTE_SEQUENCE_SUBSLICE,
+        result: |scalar_body|::ScalarValue { scalar_type: |scalar_body|::unit_result_type(), .. },
+        left: 2,
+        right: 1,
+        runtime_index: |scalar_body|::RuntimeIndex {
+            value: 91,
+            end: 1,
+            measurement: 32,
+            carrier: word,
+            obligation: 17,
+            ..
+        },
+        ..
+    };
+    mutable args: [u64; 0];
+    locals.next_register = |dense|::compact(
+        @mutable bufs.publish_input.blocks,
+        0,
+        1,
+        locals.layout.parameters.span,
+        @mutable params[..],
+        @mutable ops[..],
+        @mutable args[..]
+    );
+    require_ok(locals.next_register == 6 && ops[0].runtime_index.value == 3 && ops[0].runtime_index.end == 4 && ops[0].runtime_index.measurement == 5);
+    mutable blocks: [|inputs|::BlockInputs; 0];
+    require_ok(|places|::bind_parameters(@mutable locals, @bufs.publish_input.blocks.records, @blocks[..]));
+    let step: |places|::FieldStep = |places|::lower(
+        @bufs.publish_input.blocks.records,
+        @args[..],
+        @mutable locals,
+        ops[0],
+        0,
+        true,
+        0,
+        @mutable bufs.bridge_workspace.input_program
+    );
+    require_ok(step.ok && step.next_dest == 2);
+    let pointer: |abstract_ir|::AdmittedOpInput = bufs.bridge_workspace.input_program.operations[0];
+    let length: |abstract_ir|::AdmittedOpInput = bufs.bridge_workspace.input_program.operations[1];
+    require_ok(pointer.operation_kind == |abstract_ir|::ADMIT_OP_ADD && pointer.left_value_id == 1 && pointer.right_value_id == 3);
+    require_ok(length.operation_kind == |abstract_ir|::ADMIT_OP_SUB && length.left_value_id == 4 && length.right_value_id == 3);
 }

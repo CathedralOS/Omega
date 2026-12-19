@@ -5310,6 +5310,15 @@ public machine test_release_of_view_copy_keeps_original_borrow_live()
     require_true(|homes|::bind_copy(@mutable locals, 1, 2, view));
     require_true(locals.open_reference == 2 && locals.slots[1].origin == 1);
     require_true(!|homes|::finish_reference(@mutable locals, 1, false));
+    // A subslice borrows the live descriptor until its own release.
+    locals.count = 3;
+    locals.slots[2] = view;
+    locals.slots[2].origin = 2;
+    locals.open_reference = 3;
+    require_true(!|homes|::finish_reference(@mutable locals, 2, false));
+    require_true(!|homes|::finish_reference(@mutable locals, 3, true));
+    require_true(|homes|::finish_reference(@mutable locals, 3, false));
+    require_true(locals.open_reference == 2 && locals.slots[1].live && !locals.slots[2].live);
     require_true(|homes|::finish_reference(@mutable locals, 2, false));
     require_true(!|homes|::finish_reference(@mutable locals, 2, false));
     require_true(locals.slots[0].live && !locals.slots[1].live && locals.open_reference == 0);

@@ -408,6 +408,16 @@ machine results(
     }
 }
 
+machine optional_operand(
+    map: @Registers,
+    value: u64
+) -> u64 {
+    match value == 0 {
+        true -> 0,
+        false -> lookup(map, value)
+    }
+}
+
 machine operands(
     map: @Registers,
     ops: @mutable [|body|::ScalarOperation],
@@ -431,20 +441,16 @@ machine operands(
                 true -> lookup(map, op.right),
                 false -> op.right
             };
-            let index: u64 = match op.runtime_index.value == 0 {
-                true -> 0,
-                false -> lookup(map, op.runtime_index.value)
-            };
-            let measurement: u64 = match op.runtime_index.measurement == 0 {
-                true -> 0,
-                false -> lookup(map, op.runtime_index.measurement)
-            };
+            let index: u64 = optional_operand(map, op.runtime_index.value);
+            let end: u64 = optional_operand(map, op.runtime_index.end);
+            let measurement: u64 = optional_operand(map, op.runtime_index.measurement);
             ops[i].runtime_index.measurement = measurement;
             ops[i].runtime_index.value = index;
+            ops[i].runtime_index.end = end;
             ops[i].left = left;
             ops[i].right = right;
-            transition (op.runtime_index.measurement != 0 && measurement == 0) || (op.runtime_index.value != 0 && index == 0) || (use_left && left == 0)
-                    || (use_right && right == 0) {
+            transition (op.runtime_index.end != 0 && end == 0) || (op.runtime_index.measurement != 0 && measurement == 0) || (op.runtime_index.value != 0
+                    && index == 0) || (use_left && left == 0) || (use_right && right == 0) {
                 true -> false,
                 false -> operands(map, ops, i + 1)
             }
