@@ -281,6 +281,10 @@ fn encode_call_bytes_and_fixup(
     fixed: bool,
     destinations: &[Aarch64CallbackMaterializationDestination],
 ) -> Option<(Vec<u8>, Aarch64NormalizedForeignCallFixup)> {
+    // Fixed-activation calls cannot carry private callback materializations.
+    if fixed && !destinations.is_empty() {
+        return None;
+    }
     let mut bytes = Vec::with_capacity(destinations.len() * 12 + 4);
     let mut mats = Vec::with_capacity(destinations.len());
     let mut offset = 0_u16;
@@ -293,7 +297,7 @@ fn encode_call_bytes_and_fixup(
             materialization_byte_offset: offset,
             materialization_byte_count: count,
             page_relocation_byte_offset: offset,
-            page_offset_relocation_byte_offset: offset + 4,
+            page_offset_relocation_byte_offset: offset.checked_add(4)?,
         });
         offset = offset.checked_add(count)?;
     }
@@ -314,4 +318,20 @@ fn encode_call_bytes_and_fixup(
         callbacks: mats,
     };
     Some((bytes, fixup))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fixed_activation_call_rejects_callback_materializations() {
+        let boundary = BoundaryMachineId::new(1).unwrap();
+        let destinations = [Aarch64CallbackMaterializationDestination::Register(
+            calling_conventions::MachineRegister::Aarch64X(0),
+        )];
+        assert!(encode_call_bytes_and_fixup(boundary, 0, false, &destinations).is_some());
+        assert!(encode_call_bytes_and_fixup(boundary, 0, true, &destinations).is_none());
+        assert!(encode_call_bytes_and_fixup(boundary, 0, true, &[]).is_some());
+    }
 }
