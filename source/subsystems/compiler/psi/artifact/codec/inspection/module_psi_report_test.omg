@@ -2674,3 +2674,85 @@ public machine test_module_report_machine_bodies_and_control_cycle(
         _ -> require_ok(false)
     };
 }
+
+// Exercise the execution scan directly. Each of the two bodies contributes
+// one obligation. Only the second body needs a provider slot.
+public machine test_local_descriptor_and_boundary_calls(
+    bufs: @mutable ModuleReportTestBufs
+)
+    satisfies ModuleReportTests::run
+    crashes? Trap
+{
+    mutable writer: |wire|::WireWriter = |wire|::writer_new();
+    put_call(@mutable writer, @mutable bufs.semantic[..], 1, true);
+    let split: u64 = writer.offset;
+    put_call(@mutable writer, @mutable bufs.semantic[..], 2, false);
+    let end: u64 = writer.offset;
+    require_ok(end <= bufs.semantic.length);
+    match end <= bufs.semantic.length {
+        false -> {},
+        true -> {
+            mutable summary: |mi|::ModuleSummary;
+            summary.entry = |prefix|::CallableEntry::Machine { id: 1 };
+            summary.counts.machine_count = 2;
+            summary.counts.callable_descriptor_count = 1;
+            summary.sections.semantic_len = end;
+            bufs.tables.machines[0].body.machine_id = 1;
+            bufs.tables.machines[0].body.start = 0;
+            bufs.tables.machines[0].body.blocks_end = split;
+            bufs.tables.machines[1].body.machine_id = 2;
+            bufs.tables.machines[1].body.start = split;
+            bufs.tables.machines[1].body.blocks_end = end;
+            bufs.tables.callable_descriptors[0].machine_id = 1;
+            let bytes: @[u8] = @bufs.semantic[..end];
+            require_ok(|report|::execution_calls(bytes, @summary, @bufs.tables, 0) in |report|::ExecutionCalls::NeedsProviders);
+            require_ok(|report|::matches_execution_calls(bytes, @summary, @bufs.tables, 1));
+            require_ok(!|report|::matches_execution_calls(bytes, @summary, @bufs.tables, 2));
+            require_ok(!|report|::matches_sync_obligation_count(bytes, @summary, @bufs.tables, 1));
+            bufs.tables.callable_descriptors[0].machine_id = 3;
+            require_ok(!|report|::matches_execution_calls(bytes, @summary, @bufs.tables, 1));
+            require_ok(!|report|::matches_execution_calls(bytes, @summary, @bufs.tables, 2));
+        }
+    }
+    machine put_call(
+        writer: @mutable |wire|::WireWriter,
+        out: @mutable [u8],
+        id: u64,
+        local: bool
+    )
+        crashes? Trap
+    {
+        put_id(writer, out, id);
+        put_u8(writer, out, 0);
+        put_bool(writer, out, false);
+        put_u8(writer, out, 0);
+        put_zero_u32_list(writer, out, 6);
+        put_id(writer, out, 1);
+        put_u32(writer, out, 1);
+        put_id(writer, out, 1);
+        put_zero_u32_list(writer, out, 4);
+        put_u32(writer, out, 1);
+        put_id(writer, out, 1);
+        put_bool(writer, out, false);
+        put_bool(writer, out, false);
+        put_u8(writer, out, 0);
+        match local {
+            true -> {
+                put_u8(writer, out, 139); // CallMachine
+                put_id(writer, out, 1);
+                put_id(writer, out, 1);
+                put_zero_u32_list(writer, out, 7);
+            },
+            false -> {
+                put_u8(writer, out, 35); // BoundaryCall
+                put_id(writer, out, 1);
+                put_zero_u32_list(writer, out, 4);
+            }
+        };
+        put_bool(writer, out, false);
+        put_u8(writer, out, 13); // ReturnUnit
+        put_id(writer, out, 1);
+        put_u32(writer, out, 0);
+        put_bool(writer, out, false);
+    }
+}
