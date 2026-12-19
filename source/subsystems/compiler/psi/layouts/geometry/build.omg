@@ -1,0 +1,13 @@
+use {omega}/build/dependency.omg;
+use geometry_test.omg as gtest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_layouts_geometry" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation/source-text" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation/wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../semantics/supply/module-analyses" }));
+    _ = builder.tests.group::<|gtest|::LayoutGeometryTests::run>();
+}

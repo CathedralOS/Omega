@@ -2,7 +2,7 @@
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/target-x86_64/src/abi/callback_geometry.rs` 1:1.
 
 use {compiler_foundation}/language-core/machine/native_arch.omg as na;
-use {compiler_psi}/layouts/geometry/scalar_fragments.omg as sf;
+use {psi_layouts_geometry}/scalar_fragments.omg as sf;
 use {backend_calling_conventions}/vocabulary.omg as voc;
 
 public data OptU16 [copy] {

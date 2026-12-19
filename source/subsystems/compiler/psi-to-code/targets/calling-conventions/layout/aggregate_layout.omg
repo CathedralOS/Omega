@@ -1,10 +1,10 @@
 // Canonical native storage layout for closed sums and mixed record-sums.
-// Delegates offset arithmetic to `{compiler_psi}/layouts/geometry/packing.omg`
+// Delegates offset arithmetic to `{psi_layouts_geometry}/packing.omg`
 // while preserving each field's ABI classification (`ValueShape`).
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/calling-conventions/src/aggregate_layout.rs` 1:1.
 
-use {compiler_psi}/layouts/geometry/geometry.omg as geom;
-use {compiler_psi}/layouts/geometry/packing.omg as pack;
+use {psi_layouts_geometry}/geometry.omg as geom;
+use {psi_layouts_geometry}/packing.omg as pack;
 use {backend_target}/target_profile.omg as tp;
 use vocabulary.omg as voc;
 

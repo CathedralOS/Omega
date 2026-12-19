@@ -1,4 +1,4 @@
-use {compiler_psi}/layouts/geometry/geometry.omg as geom;
+use {psi_layouts_geometry}/geometry.omg as geom;
 use reflection.omg as rf;
 
 public trait CompileTimeFixedLayoutsReflectionTests {

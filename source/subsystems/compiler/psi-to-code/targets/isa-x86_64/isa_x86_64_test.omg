@@ -1,7 +1,7 @@
 // Tests for `backend_isa_x86_64` core: ieee_float, hosted_kernel, and frame_protocol.
 
 use {compiler_foundation}/language-core/machine/native_arch.omg as na;
-use {compiler_psi}/layouts/geometry/scalar_fragments.omg as sf;
+use {psi_layouts_geometry}/scalar_fragments.omg as sf;
 use {backend_target}/target_profile.omg as tp;
 use {backend_target}/features/aarch64_features.omg as af;
 use {backend_target}/features/x86_features.omg as xf;

@@ -2,7 +2,7 @@
 // borrowed structural storage transferred across a host boundary.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/calling-conventions/src/borrowed_storage.rs` 1:1.
 
-use {compiler_psi}/layouts/geometry/geometry.omg as geom;
+use {psi_layouts_geometry}/geometry.omg as geom;
 use vocabulary.omg as voc;
 use layout/aggregate_layout.omg as agg;
 use layout/terminal_layout.omg as tl;

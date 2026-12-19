@@ -3,10 +3,10 @@
 
 use psi_core_envelope.omg as env;
 use psi_subpackages.omg as sub;
-use layouts/geometry/layout_reports.omg as lrep;
-use layouts/geometry/materialization_records.omg as mrec;
-use layouts/geometry/overlay.omg as ovl;
-use layouts/geometry/packing.omg as pack;
+use {psi_layouts_geometry}/layout_reports.omg as lrep;
+use {psi_layouts_geometry}/materialization_records.omg as mrec;
+use {psi_layouts_geometry}/overlay.omg as ovl;
+use {psi_layouts_geometry}/packing.omg as pack;
 
 public machine psi_core_envelope_ready(
 ) -> bool {

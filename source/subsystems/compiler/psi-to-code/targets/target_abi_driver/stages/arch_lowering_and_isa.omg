@@ -8,7 +8,7 @@
 
 use {wire}/codec_bytes.omg;
 use {compiler_foundation}/language-core/machine/native_arch.omg;
-use {compiler_psi}/layouts/geometry/scalar_fragments.omg;
+use {psi_layouts_geometry}/scalar_fragments.omg;
 use {backend_target}/target_profile.omg;
 use {backend_calling_conventions}/layout/frame_unwind.omg;
 use {backend_calling_conventions}/plans.omg as calling_plans;

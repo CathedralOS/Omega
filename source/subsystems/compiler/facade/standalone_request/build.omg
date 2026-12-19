@@ -1,0 +1,8 @@
+use standalone_request_test.omg as request_tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "standalone_request" };
+    _ = builder.tests.group::<|request_tests|::StandaloneRequestTests::run>();
+}

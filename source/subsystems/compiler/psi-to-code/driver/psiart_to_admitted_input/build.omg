@@ -1,0 +1,30 @@
+use {omega}/build/dependency.omg;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psiart_to_admitted_input" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation/wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../representations/abstract-operations/optimization-unit" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../representations/operation-operands" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../representations/function-identity" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../representations/target-operations/target-vocabulary" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../targets/calling-conventions" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../psi/artifact/codec" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../psi/artifact/wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../representations/abstract-operations" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../targets/target" }));
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path {
+            location: "../../pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/inputs/aggregate_array_and_zeroed"
+        })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path {
+            location: "../../pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/transport/local_slot_forwarding"
+        })
+    );
+}

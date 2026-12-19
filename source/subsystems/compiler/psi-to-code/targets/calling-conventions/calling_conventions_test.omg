@@ -2,7 +2,7 @@
 // `frame_unwind`, `aggregate_layout`, `host_operations`, `process_entry`).
 
 use {compiler_foundation}/language-core/machine/native_arch.omg as na;
-use {compiler_psi}/layouts/geometry/geometry.omg as geom;
+use {psi_layouts_geometry}/geometry.omg as geom;
 use {backend_target}/target_profile.omg as tp;
 use {backend_target}/alpha_abi.omg as alpha;
 use {backend_target}/image/entry_contract.omg as ec;

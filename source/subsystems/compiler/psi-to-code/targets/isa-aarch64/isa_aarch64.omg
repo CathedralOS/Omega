@@ -6,7 +6,7 @@
 // - `packed/`: NEON SIMD, register, and memory operations
 // - `system/`: EL1 CPU features (`el1_cpu_features.omg`), FPCR control (`floating_control.omg`), and hosted syscalls (`hosted_sequences.omg`)
 
-use {compiler_psi}/layouts/geometry/scalar_fragments.omg as sf;
+use {psi_layouts_geometry}/scalar_fragments.omg as sf;
 use system/el1_cpu_features.omg as el1;
 use system/floating_control.omg as fc;
 use system/hosted_sequences.omg as hs;

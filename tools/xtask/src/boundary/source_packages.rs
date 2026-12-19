@@ -356,7 +356,9 @@ impl Packages<'_> {
             // The native driver consumes saved Psi artifacts alongside its canonical backend packages.
             Some(
                 "source/subsystems/compiler/psi-to-code"
+                | "source/subsystems/compiler/psi-to-code/driver/alpha_native_pipeline"
                 | "source/subsystems/compiler/psi-to-code/driver/canonical_native_pipeline"
+                | "source/subsystems/compiler/psi-to-code/driver/psiart_to_admitted_input"
                 | "source/subsystems/compiler/psi-to-code/driver/saved_psi_to_native",
             ) => matches!(
                 dependency,
@@ -380,6 +382,14 @@ impl Packages<'_> {
 // Cross-owner data inputs are explicit. In particular, the build model and
 // artifact store are leaf packages, not the Build driver or its evaluators.
 const SHARED_INPUTS: &[(&str, &str)] = &[
+    (
+        "source/subsystems/compiler/source-to-psi",
+        "source/subsystems/compiler/psi/layouts/geometry",
+    ),
+    (
+        "source/subsystems/compiler/psi-to-code",
+        "source/subsystems/compiler/psi/layouts/geometry",
+    ),
     (
         "source/subsystems/compiler/source-to-psi/representations/typed-trees/type_records/type_system_indices",
         "source/subsystems/compiler/psi/semantics/default-integer-layouts",

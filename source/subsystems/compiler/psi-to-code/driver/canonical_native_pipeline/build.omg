@@ -36,6 +36,7 @@ machine build(
             location: "../../pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/transport/local_slot_forwarding"
         })
     );
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../psiart_to_admitted_input" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../front_half_pipeline" }));
     _ = Build::dependency(
         builder,

@@ -1,7 +1,7 @@
 // Compute field offsets and aggregate size from supplied storage geometry.
 // Mirrors `source-rust/subsystems/compiler/psi/layouts/geometry/packing.rs` 1:1.
 
-use layouts/geometry/geometry.omg as geom;
+use geometry.omg as geom;
 
 public data AlignResult [copy] {
     error: u8;

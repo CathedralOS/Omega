@@ -6,7 +6,7 @@
 // - `plans/`: `boundary_application.omg`, `boundary_values.omg`, `call_plan_evaluation.omg`, `callback_materializations.omg`, `plan_identity.omg`
 
 use {compiler_foundation}/language-core/machine/native_arch.omg as na;
-use {compiler_psi}/layouts/geometry/geometry.omg as geom;
+use {psi_layouts_geometry}/geometry.omg as geom;
 use host_operations.omg as ho;
 use layout/aggregate_layout.omg as agg;
 use layout/borrowed_storage.omg as bs;

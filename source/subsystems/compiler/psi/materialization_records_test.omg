@@ -1,6 +1,6 @@
 // Unit & parity tests for `materialization_records.omg`.
 
-use layouts/geometry/materialization_records.omg as materialization;
+use {psi_layouts_geometry}/materialization_records.omg as materialization;
 use psi_entrypoints.omg as pep;
 
 public data MaterializationTestBufs {

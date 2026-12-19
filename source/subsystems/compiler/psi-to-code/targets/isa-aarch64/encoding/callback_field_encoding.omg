@@ -2,7 +2,7 @@
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/isa-aarch64/src/selected_form_encoding/calls/normalized_foreign_call/callback_field.rs` 1:1.
 
 use {wire}/codec_bytes.omg as codec;
-use {compiler_psi}/layouts/geometry/scalar_fragments.omg;
+use {psi_layouts_geometry}/scalar_fragments.omg;
 use encoding/immediate_offset.omg;
 
 data OptInstructionWord [copy] {

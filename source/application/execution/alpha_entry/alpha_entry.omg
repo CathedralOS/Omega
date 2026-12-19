@@ -7,10 +7,8 @@
 // (Reject / Incomplete / InternalFailure, exits 1..3) to stdout per
 // `wiki/spec/build/compiler_request.md`.
 
-use {backend_target}/target_profile.omg;
-use {canonical_native_pipeline}/canonical_native_pipeline.omg as native_driver;
-use {canonical_native_pipeline}/psiart_to_canonical_native.omg as psiart_bridge;
-use {compiler_facade}/standalone_request.omg as standalone;
+use {alpha_native_pipeline}/alpha_native_pipeline.omg as native_driver;
+use {standalone_request}/standalone_request.omg as standalone;
 use {compiler_source_to_psi}/driver/source_batch/multi_file_compile.omg as multi_file;
 use {omega}/language/core/authority/process_authority.omg as process;
 use {omega}/language/core/process/process_exit.omg;
@@ -47,7 +45,7 @@ public data AlphaCompileWorkspace {
     product_edges: [|multi_file|::MultiFileProductEdge; ALPHA_MAX_PRODUCT_EDGES];
     frontend: |multi_file|::MultiFileCompileWorkspace;
     psiart_bytes: [u8; ALPHA_PSIART_CAPACITY];
-    backend_workspace: |psiart_bridge|::PsiartCanonicalNativeWorkspace;
+    backend_workspace: |native_driver|::AlphaNativeWorkspace;
 }
 
 public data StandaloneDispatchOutcome [copy] {
@@ -1004,9 +1002,8 @@ machine compile_extracted_subject_to_alpha(
             }
         },
         false -> {
-            let native_result: |native_driver|::CanonicalNativeResult = |native_driver|::compile_psiart_v4(
+            let native_result: |native_driver|::AlphaNativeResult = |native_driver|::compile_psiart_v4_to_alpha(
                 @workspace.psiart_bytes[..psiart_result.written],
-                |target_profile|::PROFILE_ALPHA_BOOTSTRAP,
                 @mutable workspace.backend_workspace,
                 response_output
             );

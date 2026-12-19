@@ -2,8 +2,8 @@
 // retirement validation for fixed-layout policy schemas.
 // Geometry follows fixed_layouts/side_table.rs. Ordering and retirements follow reflection.rs.
 
-use {compiler_psi}/layouts/geometry/geometry.omg as geom;
-use {compiler_psi}/layouts/geometry/packing.omg as pack;
+use {psi_layouts_geometry}/geometry.omg as geom;
+use {psi_layouts_geometry}/packing.omg as pack;
 use {psi_default_integer_layouts}/default_integer_layouts.omg as integers;
 
 public const DEPTH_LIMIT: u64 = 64u64;
