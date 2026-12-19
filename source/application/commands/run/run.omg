@@ -20,6 +20,7 @@ use saved_program/input.omg as saved;
 use {cli_inspection}/metrics/metrics.omg as report_metrics;
 use {cli_execution}/execution.omg as exec_entry;
 use {cli_execution}/observation_and_cases.omg as obs_fmt;
+use {build_registered_tests_observations}/execution_scheduling.omg as test_schedule;
 use {cli_execution}/policy.omg as exec_policy;
 use {cli_inspection}/diagnostics/diagnostics.omg as diag_policy;
 use {cli_execution}/host_cpu_features.omg as host_cpu;
@@ -1029,7 +1030,10 @@ public machine run_source(
                             transition |vmem|::VirtualMemoryHost::try_allocate(alloc_bytes) {
                                 |vmem|::VirtualMemoryResult::Ok { extent } -> {
                                     mutable storage: |run|::Run<SourceRunScratch in SourceRunScratch::RunMemory, SourceRunScratch> in |run|::Run::Live<SourceRunScratch in SourceRunScratch::RunMemory, SourceRunScratch> = |run|::Run::initialize_zeroed::<SourceRunScratch in SourceRunScratch::RunMemory, SourceRunScratch>(move extent);
-                                    let budget: u64 = |exec_policy|::resolve_run_work_budget(options.has_work_budget, options.work_budget, false);
+                                    let budget: u64 = match tests {
+                                        true -> |test_schedule|::resolve_test_work_budget(options.has_work_budget, options.work_budget),
+                                        false -> |exec_policy|::resolve_run_work_budget(options.has_work_budget, options.work_budget, false)
+                                    };
                                     let exit_code: i32 = blocks? run_source_in_slots(
                                         inventory,
                                         path,

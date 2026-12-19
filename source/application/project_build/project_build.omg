@@ -5,7 +5,7 @@ use project_build/compare_tests.omg as test_compare;
 use {omega}/language/core/process/program_launch.omg as launch_auth;
 use {build_entry}/product/group_imports.omg;
 use {build_entry}/product/product_imports.omg as deferred;
-use {cli_execution}/policy.omg as exec_policy;
+use {build_registered_tests_observations}/execution_scheduling.omg as test_schedule;
 use {omega_interpreter}/engine.omg;
 use {omega_package_manager}/driver/staged_entry.omg as paths;
 use {build_entry}/host/successor_supply.omg as supply;
@@ -4792,6 +4792,7 @@ public machine plan_target(
                     false
                 },
                 request.tests || request.compare_tests -> {
+                    let budget: u64 = |test_schedule|::resolve_test_work_budget(request.has_psi_work_budget, request.psi_work_budget);
                     let test_outcome: TestGroupOutcome = match request.compare_tests {
                         true ->
                             blocks? compare_registered_test_groups(
@@ -4806,7 +4807,7 @@ public machine plan_target(
                                 inventory,
                                 prefix,
                                 directory.target,
-                                |exec_policy|::DEFAULT_PSI_WORK_ALLOWANCE,
+                                budget,
                                 project.child.library_count != 0,
                                 @mutable project.child.query.inputs,
                                 @mutable slabs.query,
@@ -4825,7 +4826,7 @@ public machine plan_target(
                                 inventory,
                                 prefix,
                                 directory.target,
-                                |exec_policy|::DEFAULT_PSI_WORK_ALLOWANCE,
+                                budget,
                                 project.child.library_count != 0,
                                 @mutable project.child.query.inputs,
                                 @mutable slabs.query,
@@ -4834,8 +4835,12 @@ public machine plan_target(
                     };
                     transition test_outcome {
                         TestGroupOutcome::Failed -> false,
-                        TestGroupOutcome::Passed { executed_tests,.. } -> {
-                            match request.compare_tests && executed_tests == 0 {
+                        _ -> {
+                            let empty_comparison: bool = match test_outcome {
+                                TestGroupOutcome::Passed { executed_tests,.. } -> request.compare_tests && executed_tests == 0,
+                                _ -> request.compare_tests
+                            };
+                            match empty_comparison {
                                 true -> {
                                     |err|::ErrorConsole::write("test plan: ");
                                     report_empty_comparison(directory.target);
@@ -4844,14 +4849,18 @@ public machine plan_target(
                             };
                             transition project.execution.dependencies.host.roots.committed == 0 {
                                 true -> {
-                                    match request.compare_tests && executed_tests == 0 {
+                                    match empty_comparison {
                                         true -> report_empty_comparison(directory.target),
                                         false -> {}
                                     };
                                     true
                                 },
                                 false -> {
-                                    |bound|::begin(@mutable project.bound);
+                                    // Only a registered group can have used the bound Product.
+                                    match test_outcome {
+                                        TestGroupOutcome::Passed { .. } -> |bound|::begin(@mutable project.bound),
+                                        _ -> {}
+                                    };
                                     mutable app_request: |planner|::BuildPlanRequest = plan_request;
                                     app_request.run_tests = false;
                                     app_request.compare_tests = false;
@@ -4887,69 +4896,7 @@ public machine plan_target(
                                                 bound_slot,
                                                 request.mode in |compile|::ProjectBuildModeKind::EmitPsi
                                             );
-                                            match published && request.compare_tests && executed_tests == 0 {
-                                                true -> report_empty_comparison(directory.target),
-                                                false -> {}
-                                            };
-                                            published
-                                        }
-                                    }
-                                }
-                            }
-                        },
-                        TestGroupOutcome::Empty -> {
-                            match request.compare_tests {
-                                true -> {
-                                    |err|::ErrorConsole::write("test plan: ");
-                                    report_empty_comparison(directory.target);
-                                },
-                                false -> {}
-                            };
-                            transition project.execution.dependencies.host.roots.committed == 0 {
-                                true -> {
-                                    match request.compare_tests {
-                                        true -> report_empty_comparison(directory.target),
-                                        false -> {}
-                                    };
-                                    true
-                                },
-                                false -> {
-                                    mutable app_request: |planner|::BuildPlanRequest = plan_request;
-                                    app_request.run_tests = false;
-                                    app_request.compare_tests = false;
-                                    let ready: bool = blocks? prepare_application(
-                                        SourceCommand::Build { verbose: request.verbose },
-                                        display_path,
-                                        logical_path,
-                                        app_request,
-                                        outcome,
-                                        @project.build_inputs,
-                                        @slabs.root,
-                                        @project.workspace.parsed,
-                                        @mutable project.execution,
-                                        @project.emission.publication,
-                                        inventory,
-                                        prefix,
-                                        directory.target,
-                                        @mutable project.children,
-                                        root,
-                                        @mutable project.child,
-                                        @mutable slabs.child,
-                                        @mutable slabs.query,
-                                        @mutable project.bound
-                                    );
-                                    transition {
-                                        !ready -> false,
-                                        app_request.check_only -> true,
-                                        _ -> {
-                                            let bound_slot: |targets|::EntrySlotInfo = project.bound.slot;
-                                            let published: bool = blocks? emit_source(
-                                                project,
-                                                directory,
-                                                bound_slot,
-                                                request.mode in |compile|::ProjectBuildModeKind::EmitPsi
-                                            );
-                                            match published && request.compare_tests {
+                                            match published && empty_comparison {
                                                 true -> report_empty_comparison(directory.target),
                                                 false -> {}
                                             };

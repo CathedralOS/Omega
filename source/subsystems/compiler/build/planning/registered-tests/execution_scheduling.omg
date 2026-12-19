@@ -63,6 +63,18 @@ public data PsiExecutionClassification [copy] {
     crash_cause: u8;
 }
 
+// Each registered test starts with its own meter. Build, comparison and
+// source runs use the same allowance after CLI validation.
+public machine resolve_test_work_budget(
+    has_explicit_budget: bool,
+    explicit_budget: u64
+) -> u64 {
+    match has_explicit_budget {
+        true -> explicit_budget,
+        false -> TEST_PSI_WORK_ALLOWANCE
+    }
+}
+
 // Mirrors `cohort_worker_count` (`registered_tests.rs:338-347`).
 public machine cohort_worker_count(
     bucket_len: u64,
