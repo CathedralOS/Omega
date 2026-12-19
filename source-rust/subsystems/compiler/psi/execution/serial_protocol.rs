@@ -23,9 +23,75 @@ impl TerminalModule {
         }
     }
 
+    fn selected_local_provider_body(&self, boundary: BoundaryMachineId) -> Option<MachineId> {
+        let declaration = self.boundary_machine(boundary)?;
+        if !declaration.published_synchronous_entries.is_empty()
+            || self.interfaces.provider_selections.is_empty()
+            || !declaration
+                .declaration
+                .as_ref()
+                .is_some_and(|checked| checked.execution == CheckedBoundaryExecution::Provider)
+            || self
+                .interfaces
+                .external_providers
+                .iter()
+                .any(|external| external.requirement_identity == declaration.identity)
+        {
+            return None;
+        }
+        let service_id = declaration.owning_service?;
+        let service_identity = self
+            .interfaces
+            .services
+            .iter()
+            .find(|service| service.id == service_id)?
+            .identity;
+        let service_text = self.identities.text(service_identity)?;
+        let mut chosen = None;
+        for choice in &self.interfaces.provider_selections {
+            let Ok(schema) =
+                self.service_schema(choice.schema_declaration, choice.schema_application)
+            else {
+                continue;
+            };
+            let covers_service = self.identities.text(choice.schema_application)
+                == Some(service_text)
+                || schema.surface.receiver_applications.iter().any(|app| {
+                    schema.surface.identity_text(app.application) == service_text
+                        || schema.surface.identity_text(app.trait_name) == service_text
+                });
+            if !covers_service {
+                continue;
+            }
+            let key = (choice.provider_identity, choice.provider_declaration);
+            match chosen {
+                Some(previous) if previous != key => return None,
+                _ => chosen = Some(key),
+            }
+        }
+        let (provider_identity, provider_declaration) = chosen?;
+        let mut candidates = self
+            .interfaces
+            .provider_candidates
+            .iter()
+            .filter(|row| {
+                row.boundary == declaration.id
+                    && row.provider_identity == provider_identity
+                    && row.provider_declaration.identity() == provider_declaration
+            })
+            .map(|row| row.candidate);
+        let candidate = candidates.next()?;
+        if candidates.any(|other| other != candidate) {
+            return None;
+        }
+        self.machine(candidate).map(|body| body.id)
+    }
+
     /// Stepping an owned frame is a synchronous call. Its park returns to
-    /// that step, never to a scheduler. Only direct parks in the prepared
-    /// entry are covered. The ordinary loan and backing checks still apply.
+    /// that step, never to a scheduler. Only closed worker-reachable graphs
+    /// (or closed locally-selected provider graphs driving non-suspending
+    /// `Fixed` activations) are covered. The ordinary loan and backing checks
+    /// still apply.
     pub fn caller_owned_transfers(&self, root: MachineId) -> bool {
         let execution = &self.execution;
         let demands = &execution.task_activation_demands;
@@ -33,17 +99,21 @@ impl TerminalModule {
             || !self.interfaces.callback_applications.is_empty()
             || !self.interfaces.installed_interrupt_registrations.is_empty()
             || self.interfaces.provider_candidates.iter().any(|candidate| {
-                !self.boundary_machine(candidate.boundary).is_some_and(|b| {
-                    b.completion
-                        == semantic_vocabulary::BoundaryCompletion::External(
-                            semantic_vocabulary::ExternalCompletionKind::ProcessExit,
-                        )
-                })
+                self.machine(candidate.candidate).is_none()
+                    || self.boundary_machine(candidate.boundary).is_none()
             })
             || !execution.callables.descriptors.is_empty()
         {
             return false;
         }
+        let has_non_exit_providers = self.interfaces.provider_candidates.iter().any(|candidate| {
+            !self.boundary_machine(candidate.boundary).is_some_and(|b| {
+                b.completion
+                    == semantic_vocabulary::BoundaryCompletion::External(
+                        semantic_vocabulary::ExternalCompletionKind::ProcessExit,
+                    )
+            })
+        });
         let mut owners = Vec::with_capacity(demands.len());
         for demand in demands {
             let TerminalActivationOrigin::Caller(entry) = demand.origin else {
@@ -51,18 +121,18 @@ impl TerminalModule {
             };
             if entry.entry_machine == root
                 || entry.selected_body(self).is_none()
-                || demand.may_block
-                || !demand.may_suspend
                 || demand.cancellation_required
-                || demand.crossings.is_empty()
+                || (demand.may_suspend == demand.crossings.is_empty())
+                || (has_non_exit_providers
+                    && (entry.storage != crate::TerminalActivationStorage::Fixed
+                        || demand.may_suspend))
                 || demand
                     .frames
                     .iter()
                     .any(|frame| !frame.unresolved_calls.is_empty())
-                || !demand
-                    .frames
-                    .iter()
-                    .any(|frame| frame.identity == demand.root_frame && frame.may_suspend)
+                || !demand.frames.iter().any(|frame| {
+                    frame.identity == demand.root_frame && frame.may_suspend == demand.may_suspend
+                })
             {
                 return false;
             }
@@ -75,9 +145,13 @@ impl TerminalModule {
             return false;
         }
         // Compute the closed set of machines reachable from any caller-owned
-        // worker entry. Only worker-reachable machines may suspend or call
-        // `Park*`, and every suspension crossing in the module must be
-        // accounted for 1:1 in `suspension_call_plans` and `suspension_call_sites`.
+        // worker entry. When no non-exit providers are present, only
+        // worker-reachable machines may suspend or call `Park*`. When local
+        // checked providers are present, workers cannot suspend and every
+        // non-activation boundary call must bind uniquely to a local checked
+        // provider body. Every suspension crossing in the module must be
+        // accounted for 1:1 in `suspension_call_plans` and
+        // `suspension_call_sites`.
         let mut worker_reachable = Vec::with_capacity(owners.len());
         for &(owner, _) in &owners {
             if !worker_reachable.contains(&owner) {
@@ -104,8 +178,7 @@ impl TerminalModule {
         let mut covered = vec![false; plans.len()];
         for machine in &self.machines {
             let in_worker = worker_reachable.contains(&machine.id);
-            if (!in_worker && machine.published_may_suspend)
-                || (in_worker && machine.published_may_suspend && machine.published_may_block)
+            if (!has_non_exit_providers && !in_worker && machine.published_may_suspend)
                 || machine.declared_must_block
                 || machine.declared_must_suspend
                 || (!in_worker
@@ -127,18 +200,40 @@ impl TerminalModule {
             for operation in machine.operations() {
                 let target = if let OperationKind::BoundaryCall { boundary, .. } = operation.kind {
                     use ActivationOperation::*;
-                    let Some(action) = self.activation_operation(boundary) else {
-                        return false;
-                    };
-                    let park = match action {
-                        Park | ParkShared | ParkMutable => true,
-                        Prepare | StepFixed | StepFixedProgress | StepSplit | StepSplitProgress
-                        | Resume | OpenLease | LeaseGet | LeaseGetMutable | ResumeLease => false,
-                    };
-                    if park && (!in_worker || !machine.published_may_suspend) {
+                    if let Some(action) = self.activation_operation(boundary) {
+                        let park = match action {
+                            Park | ParkShared | ParkMutable => true,
+                            Prepare | StepFixed | StepFixedProgress | StepSplit
+                            | StepSplitProgress | Resume | OpenLease | LeaseGet
+                            | LeaseGetMutable | ResumeLease => false,
+                        };
+                        if park
+                            && (has_non_exit_providers
+                                || !in_worker
+                                || !machine.published_may_suspend)
+                        {
+                            return false;
+                        }
+                        park.then_some(TerminalSuspensionCallTarget::Boundary(boundary))
+                    } else if has_non_exit_providers {
+                        let Some(provider_id) = self.selected_local_provider_body(boundary) else {
+                            return false;
+                        };
+                        let Some(provider_body) = self.machine(provider_id) else {
+                            return false;
+                        };
+                        let decl_may_suspend = self
+                            .boundary_machine(boundary)
+                            .and_then(|decl| decl.declaration.as_ref())
+                            .is_some_and(|checked| checked.source.published_may_suspend);
+                        let suspends = decl_may_suspend || provider_body.published_may_suspend;
+                        if suspends && !machine.published_may_suspend {
+                            return false;
+                        }
+                        suspends.then_some(TerminalSuspensionCallTarget::Boundary(boundary))
+                    } else {
                         return false;
                     }
-                    park.then_some(TerminalSuspensionCallTarget::Boundary(boundary))
                 } else if matches!(operation.kind, OperationKind::CallMachine { .. }) {
                     return false;
                 } else if let Some(callee) = operation.kind.direct_callee() {
@@ -146,7 +241,8 @@ impl TerminalModule {
                         return false;
                     };
                     if callee_body.published_may_suspend
-                        && (!in_worker || !machine.published_may_suspend)
+                        && ((!has_non_exit_providers && !in_worker)
+                            || !machine.published_may_suspend)
                     {
                         return false;
                     }
