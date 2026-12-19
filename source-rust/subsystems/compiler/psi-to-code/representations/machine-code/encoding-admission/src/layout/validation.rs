@@ -881,14 +881,23 @@ fn validate_branch(
                         &candidate.bytes,
                     )
                 }
-                _ => isa_aarch64::validate_aarch64_selected_conditional_branch_form(
-                    physical,
-                    machine.alternative.key,
-                    conditional_branch_family(predicate),
-                    form,
-                    displacement,
-                    &candidate.bytes,
-                ),
+                ResolvedConditionalBranchPredicate::NonZeroV1
+                | ResolvedConditionalBranchPredicate::ZeroV1
+                | ResolvedConditionalBranchPredicate::U64LessThanV1
+                | ResolvedConditionalBranchPredicate::I64LessThanV1
+                | ResolvedConditionalBranchPredicate::U64GreaterOrEqualV1
+                | ResolvedConditionalBranchPredicate::I64GreaterOrEqualV1
+                | ResolvedConditionalBranchPredicate::U64LessOrEqualV1
+                | ResolvedConditionalBranchPredicate::U64GreaterThanV1 => {
+                    isa_aarch64::validate_aarch64_selected_conditional_branch_form(
+                        physical,
+                        machine.alternative.key,
+                        conditional_branch_family(predicate),
+                        form,
+                        displacement,
+                        &candidate.bytes,
+                    )
+                }
             }
             .map_err(|_| Error::ArtifactMismatch)?;
             let fp = decoded.footprint();

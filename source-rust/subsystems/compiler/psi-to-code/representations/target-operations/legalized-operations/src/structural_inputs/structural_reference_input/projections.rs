@@ -174,7 +174,10 @@ impl From<&StructuralPathSegment> for Projection {
             StructuralPathSegment::RuntimeIndex { index, obligation } => {
                 Self::RuntimeIndex(*index, *obligation)
             }
-            _ => Self::Unsupported,
+            StructuralPathSegment::AllElements
+            | StructuralPathSegment::FixedRange { .. }
+            | StructuralPathSegment::RepresentationView { .. }
+            | StructuralPathSegment::Referent => Self::Unsupported,
         }
     }
 }
@@ -201,9 +204,17 @@ pub(super) fn collection_shape<'types>(
         StructuralFieldType::Structural(identity) => Some(std::borrow::Cow::Borrowed(
             &find_structural_type(declarations, *identity)?.shape,
         )),
-        field => Some(std::borrow::Cow::Owned(StructuralTypeShape::ByteSequence(
-            field.byte_sequence_carrier()?,
-        ))),
+        field @ StructuralFieldType::Scalar(_)
+        | field @ StructuralFieldType::Atomic(_)
+        | field @ StructuralFieldType::AtomicBoundedInteger(_)
+        | field @ StructuralFieldType::BoundedInteger(_)
+        | field @ StructuralFieldType::RefinedScalar(_)
+        | field @ StructuralFieldType::IeeeFloat(_)
+        | field @ StructuralFieldType::ByteSequence(_)
+        | field @ StructuralFieldType::PredicateByteSequence { .. }
+        | field @ StructuralFieldType::Erased { .. } => Some(std::borrow::Cow::Owned(
+            StructuralTypeShape::ByteSequence(field.byte_sequence_carrier()?),
+        )),
     }
 }
 
@@ -216,9 +227,27 @@ fn project_inner(
     let (storage, offset, elements) = project_storage(root, path, declarations)?;
     let identity = match &*storage {
         StructuralFieldType::Structural(identity) => *identity,
-        field => match leaf_type(field)? {
+        field @ StructuralFieldType::Scalar(_)
+        | field @ StructuralFieldType::Atomic(_)
+        | field @ StructuralFieldType::AtomicBoundedInteger(_)
+        | field @ StructuralFieldType::BoundedInteger(_)
+        | field @ StructuralFieldType::RefinedScalar(_)
+        | field @ StructuralFieldType::IeeeFloat(_)
+        | field @ StructuralFieldType::ByteSequence(_)
+        | field @ StructuralFieldType::PredicateByteSequence { .. }
+        | field @ StructuralFieldType::Erased { .. } => match leaf_type(field)? {
             StructuralFieldType::Structural(identity) => identity,
-            field => field.leaf_declaration(declarations.iter())?.id,
+            field @ StructuralFieldType::Scalar(_)
+            | field @ StructuralFieldType::Atomic(_)
+            | field @ StructuralFieldType::AtomicBoundedInteger(_)
+            | field @ StructuralFieldType::BoundedInteger(_)
+            | field @ StructuralFieldType::RefinedScalar(_)
+            | field @ StructuralFieldType::IeeeFloat(_)
+            | field @ StructuralFieldType::ByteSequence(_)
+            | field @ StructuralFieldType::PredicateByteSequence { .. }
+            | field @ StructuralFieldType::Erased { .. } => {
+                field.leaf_declaration(declarations.iter())?.id
+            }
         },
     };
     Some((identity, offset, elements))
@@ -285,7 +314,18 @@ pub(super) fn project_storage<'types>(
                             (*element, None)
                         }
                     }
-                    _ => return None,
+                    StructuralTypeShape::Opaque
+                    | StructuralTypeShape::BorrowingOpaque { .. }
+                    | StructuralTypeShape::Reference { .. }
+                    | StructuralTypeShape::PrimitiveScalar(_)
+                    | StructuralTypeShape::ByteSequence(_)
+                    | StructuralTypeShape::Record { .. }
+                    | StructuralTypeShape::FixedArray { .. }
+                    | StructuralTypeShape::Sum { .. }
+                    | StructuralTypeShape::Mixed { .. }
+                    | StructuralTypeShape::TargetSum { .. }
+                    | StructuralTypeShape::AtomicCell(_)
+                    | StructuralTypeShape::TypeParameter => return None,
                 };
                 let element_shape = shape(element, declarations)?;
                 let stride = match repeated_stride.take() {
@@ -307,7 +347,9 @@ pub(super) fn project_storage<'types>(
                         stride,
                         extent,
                     }),
-                    _ => return None,
+                    Projection::Case(_) | Projection::FieldName(_) | Projection::Unsupported => {
+                        return None;
+                    }
                 }
                 storage = Cow::Owned(StructuralFieldType::Structural(element));
             }
@@ -429,9 +471,27 @@ pub(super) fn runtime_projection_with_leaf_type(
     let (storage, offset, elements) = runtime_storage_projection(root, path, declarations)?;
     let selected = match &*storage {
         StructuralFieldType::Structural(identity) => *identity,
-        field => match leaf_type(field)? {
+        field @ StructuralFieldType::Scalar(_)
+        | field @ StructuralFieldType::Atomic(_)
+        | field @ StructuralFieldType::AtomicBoundedInteger(_)
+        | field @ StructuralFieldType::BoundedInteger(_)
+        | field @ StructuralFieldType::RefinedScalar(_)
+        | field @ StructuralFieldType::IeeeFloat(_)
+        | field @ StructuralFieldType::ByteSequence(_)
+        | field @ StructuralFieldType::PredicateByteSequence { .. }
+        | field @ StructuralFieldType::Erased { .. } => match leaf_type(field)? {
             StructuralFieldType::Structural(identity) => identity,
-            field => field.leaf_declaration(declarations.iter())?.id,
+            field @ StructuralFieldType::Scalar(_)
+            | field @ StructuralFieldType::Atomic(_)
+            | field @ StructuralFieldType::AtomicBoundedInteger(_)
+            | field @ StructuralFieldType::BoundedInteger(_)
+            | field @ StructuralFieldType::RefinedScalar(_)
+            | field @ StructuralFieldType::IeeeFloat(_)
+            | field @ StructuralFieldType::ByteSequence(_)
+            | field @ StructuralFieldType::PredicateByteSequence { .. }
+            | field @ StructuralFieldType::Erased { .. } => {
+                field.leaf_declaration(declarations.iter())?.id
+            }
         },
     };
     Some((selected, offset, elements))

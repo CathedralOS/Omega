@@ -150,6 +150,8 @@ pub fn validate_row(
     {
         return Err(Error::ArtifactMismatch);
     }
+    #[allow(clippy::wildcard_enum_match_arm)]
+    // Subset dispatch over 595+ variant SelectedInstructionKind catalog.
     match selected.kind {
         kind @ (SelectedInstructionKind::AccessorScalarAccess { .. }
         | SelectedInstructionKind::Store { .. }
@@ -904,7 +906,7 @@ fn validate_scalar_call(
                 SelectedFormInternalMachineFixupKind::X86JumpRelative32FromNextInstructionToInternalMachineV1 => {
                     X86_64ScalarCallFixupKind::JumpRelative32FromNextInstructionToInternalMachineV1
                 }
-                _ => return Err(Error::ArtifactMismatch),
+                SelectedFormInternalMachineFixupKind::Aarch64BranchLinkImmediate26FromInstructionToInternalMachineV1 | SelectedFormInternalMachineFixupKind::Aarch64BranchImmediate26FromInstructionToInternalMachineV1 => return Err(Error::ArtifactMismatch),
             };
             let validated = validate_x86_64_selected_scalar_call_template(
                 target,
@@ -941,7 +943,7 @@ fn validate_scalar_call(
                 SelectedFormInternalMachineFixupKind::Aarch64BranchImmediate26FromInstructionToInternalMachineV1 => {
                     Aarch64ScalarCallFixupKind::BranchImmediate26WordsFromInstructionToInternalMachineV1
                 }
-                _ => return Err(Error::ArtifactMismatch),
+                SelectedFormInternalMachineFixupKind::X86Relative32FromNextInstructionToInternalMachineV1 | SelectedFormInternalMachineFixupKind::X86JumpRelative32FromNextInstructionToInternalMachineV1 => return Err(Error::ArtifactMismatch),
             };
             let validated = validate_aarch64_selected_scalar_call_template(
                 target,
@@ -1097,6 +1099,8 @@ fn validate_normalized_foreign_call(
     if fixup.state != expected || fixup.addend != 0 {
         return Err(Error::ArtifactMismatch);
     }
+    #[allow(clippy::wildcard_enum_match_arm)]
+    // Subset dispatch over 595+ variant SelectedInstructionKind catalog.
     let (boundary, ordinal) = match kind {
         SelectedInstructionKind::NormalizedForeignCall { boundary, ordinal } => (boundary, ordinal),
         _ => return Err(Error::ArtifactMismatch),

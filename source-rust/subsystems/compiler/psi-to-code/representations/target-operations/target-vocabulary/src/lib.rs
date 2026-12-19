@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+#![deny(clippy::wildcard_enum_match_arm)]
 
 // `target-vocabulary` holds the shared record types that make up a target-lowered
 // program, without the program graph itself. Native stage 04 lowers Terminal Psi

@@ -143,7 +143,9 @@ impl<'a> TrampolineExits<'a> {
                         current_block_index = next_block_index;
                     }
                     TrampolineState::Visiting => break TrampolineState::Cycle,
-                    known => break known,
+                    known @ TrampolineState::Cycle | known @ TrampolineState::End(..) => {
+                        break known;
+                    }
                 }
             };
             for visited_block_index in scratch.path.drain(..) {

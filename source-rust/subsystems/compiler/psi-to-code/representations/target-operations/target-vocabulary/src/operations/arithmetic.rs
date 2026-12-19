@@ -241,7 +241,13 @@ impl TrappingForm {
     pub const fn source_count(self) -> usize {
         match self.operation {
             TrappingOperation::Convert { .. } => 1,
-            _ => 2,
+            TrappingOperation::Add
+            | TrappingOperation::Subtract
+            | TrappingOperation::Multiply
+            | TrappingOperation::Divide
+            | TrappingOperation::Remainder
+            | TrappingOperation::ShiftLeft
+            | TrappingOperation::ShiftRight => 2,
         }
     }
 }

@@ -111,7 +111,7 @@ impl TargetBoundaryResult {
     pub const fn scalar_reference_codec(&self) -> Option<u64> {
         match self {
             Self::ScalarReference { codec, .. } => Some(*codec),
-            _ => None,
+            Self::Unit | Self::Structural(_) | Self::Scalar(_) => None,
         }
     }
 }

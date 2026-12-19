@@ -144,7 +144,14 @@ pub fn prepare_block_control(block: &selected_instructions::SelectedBlock) -> En
             when_greater: successor(when_greater),
             when_less_or_equal: successor(when_less_or_equal),
         },
-        _ => EncodedLayoutTerminator::Stop { instruction },
+        Term::EliminateEmpty { .. }
+        | Term::InvokeNoNormal { .. }
+        | Term::OperationInvokeNoNormal { .. }
+        | Term::OperationTrap { .. }
+        | Term::Crash { .. }
+        | Term::PrivilegeExit { .. }
+        | Term::HostedExitProcess { .. }
+        | Term::TailCall { .. } => EncodedLayoutTerminator::Stop { instruction },
     };
     EncodedLayoutBlock {
         id: block.id,
@@ -154,6 +161,8 @@ pub fn prepare_block_control(block: &selected_instructions::SelectedBlock) -> En
 }
 pub fn prepare_row_control(row: &selected_instructions::SelectedInstruction) -> EncodedLayoutRow {
     use EncodedLayoutOperation as Op;
+    #[allow(clippy::wildcard_enum_match_arm)]
+    // Subset dispatch over 595+ variant SelectedInstructionKind catalog.
     let kind = match row.kind {
         Kind::CompareI64Zero => Op::CompareI64Zero,
         Kind::CopyI64 => Op::CopyI64,

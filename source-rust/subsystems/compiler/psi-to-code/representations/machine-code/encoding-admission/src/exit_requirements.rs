@@ -142,8 +142,29 @@ pub fn prepare_exit_requirements(
                             instruction,
                             machine,
                         ),
-                        _ => Err(Error::NonReturnControlEffect(instruction.id)),
+                        SelectedTerminator::EliminateEmpty { .. }
+                        | SelectedTerminator::InvokeNoNormal { .. }
+                        | SelectedTerminator::OperationInvokeNoNormal { .. }
+                        | SelectedTerminator::OperationTrap { .. }
+                        | SelectedTerminator::Crash { .. }
+                        | SelectedTerminator::PrivilegeExit { .. }
+                        | SelectedTerminator::HostedExitProcess { .. }
+                        | SelectedTerminator::Jump { .. }
+                        | SelectedTerminator::ConditionalBranch { .. }
+                        | SelectedTerminator::ConditionalBranchZero { .. }
+                        | SelectedTerminator::ConditionalBranchU64LessThan { .. }
+                        | SelectedTerminator::ConditionalBranchI64LessThan { .. }
+                        | SelectedTerminator::ConditionalBranchU64GreaterOrEqual { .. }
+                        | SelectedTerminator::ConditionalBranchI64GreaterOrEqual { .. }
+                        | SelectedTerminator::ConditionalBranchU64LessOrEqual { .. }
+                        | SelectedTerminator::ConditionalBranchU64GreaterThan { .. }
+                        | SelectedTerminator::Return { .. }
+                        | SelectedTerminator::TailCall { .. } => {
+                            Err(Error::NonReturnControlEffect(instruction.id))
+                        }
                     };
+                    #[allow(clippy::wildcard_enum_match_arm)]
+                    // Subset dispatch over 595+ variant SelectedInstructionKind catalog.
                     let comparison_branch = match instruction.kind {
                         SelectedInstructionKind::ConditionalBranchU64LessThan => {
                             Some(MachineAlternativeFamily::ConditionalBranchU64LessThan)
@@ -363,6 +384,8 @@ pub fn prepare_return_value(
     result_view: Option<RegisterViewId>,
 ) -> Result<WholeFunctionReturnValueEvidence, WholeFunctionExitContractError> {
     use WholeFunctionExitContractError::ReturnOperandMismatch;
+    #[allow(clippy::wildcard_enum_match_arm)]
+    // Subset dispatch over 595+ variant SelectedInstructionKind catalog.
     let value = match selected.kind {
         SelectedInstructionKind::ReturnAggregate { fragment_count } => {
             if !(1..=2).contains(&fragment_count)
@@ -454,6 +477,8 @@ pub fn prepare_trap(
         .model()
         .view_named(counter_name)
         .ok_or(Error::NonReturnControlEffect(instruction.id))?;
+    #[allow(clippy::wildcard_enum_match_arm)]
+    // Subset dispatch over 595+ variant SelectedInstructionKind catalog.
     let (control, trap, clobbers) = match instruction.kind {
         SelectedInstructionKind::Crash => (
             MachineEncodedControlEffect::CrashV1,
@@ -681,6 +706,8 @@ fn balanced_temporary_stack(
             && effects.external_operand_writes == [5]
             && effects.trap == MachineEncodedTrapBehavior::MayArchitecturalFaultV1;
     }
+    #[allow(clippy::wildcard_enum_match_arm)]
+    // Subset dispatch over 595+ variant SelectedInstructionKind catalog.
     let (bytes, operands_match) = match kind {
         SelectedInstructionKind::NearestIeeeFloatArithmetic { form }
             if form.operation.rounding_direction().is_some() =>
@@ -732,6 +759,8 @@ fn validate_non_return_effects(
     use WholeFunctionExitContractError::{
         NonReturnControlEffect, NonReturnMemoryEffect, NonReturnStackEffect,
     };
+    #[allow(clippy::wildcard_enum_match_arm)]
+    // Subset dispatch over 595+ variant SelectedInstructionKind catalog.
     let expected_control = match kind {
         SelectedInstructionKind::InstalledInterruptTaskCommit { .. } => {
             MachineEncodedControlEffect::FallThroughOrStopV1
@@ -890,7 +919,7 @@ fn validate_non_return_effects(
                 selected_instructions::PrivilegeExitKind::SystemReturnFullContext => {
                     (3, &[0, 1, 2, 3])
                 }
-                _ => unreachable!(),
+                selected_instructions::PrivilegeExitKind::InterruptReturn | selected_instructions::PrivilegeExitKind::SystemReturn => unreachable!(),
             };
             memory
                 == (MachineEncodedMemoryEffect::ReadPointerV1 {

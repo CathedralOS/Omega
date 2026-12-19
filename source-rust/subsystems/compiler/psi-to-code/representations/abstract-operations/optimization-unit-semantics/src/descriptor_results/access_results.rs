@@ -143,7 +143,14 @@ pub fn summarize<'operation>(
                         })))
                     }
                     DescriptorStoredOrigin::Empty => Some(None),
-                    _ => None,
+                    DescriptorStoredOrigin::Invocation { .. }
+                    | DescriptorStoredOrigin::Provider(_)
+                    | DescriptorStoredOrigin::NativeAddress { .. }
+                    | DescriptorStoredOrigin::IncomingContents { .. }
+                    | DescriptorStoredOrigin::ProducedContents(_)
+                    | DescriptorStoredOrigin::OwnerBacking(_)
+                    | DescriptorStoredOrigin::Literal { .. }
+                    | DescriptorStoredOrigin::Carried { .. } => None,
                 })
                 // Drop `Empty` origins (`Some(None)`) because they contribute no backing,
                 // but preserve unrecognized/malformed origins (`None`) as `Some(None)` so

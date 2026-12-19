@@ -623,7 +623,21 @@ impl TargetIntegerExpression {
             }
             Self::ScalarHome(home) => Some(home.source_value),
             Self::BlockParameter(parameter) => Some(parameter.value),
-            _ => None,
+            Self::ByteSequenceRead { .. }
+            | Self::ByteSequenceLength { .. }
+            | Self::ElementViewRead { .. }
+            | Self::ElementViewLength { .. }
+            | Self::StructuralField { .. }
+            | Self::BitwiseNot { .. }
+            | Self::BitOp { .. }
+            | Self::IntegerWiden { .. }
+            | Self::IntegerExactCast { .. }
+            | Self::BitwiseAnd { .. }
+            | Self::BitwiseOr { .. }
+            | Self::BitwiseXor { .. }
+            | Self::Shift { .. }
+            | Self::Arithmetic { .. }
+            | Self::Trapping { .. } => None,
         }
     }
 }

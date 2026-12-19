@@ -1,3 +1,4 @@
+#![deny(clippy::wildcard_enum_match_arm)]
 // We validate current `SelectedFormEncoding` artifacts and independently replay explicitly
 // retained originals for audit. `validate_current_selected_form_encoding` checks encoded bytes
 // against the current instruction, physical, and frame columns;
@@ -10,7 +11,6 @@
 // while instruction byte validation (`validation`, `control_encoding`) decodes through the
 // independent ISA decoders (`isa_x86_64`, `isa_aarch64`). No producer stage or callback is an
 // input to these checks. Call template comparison retains its existing shared-recipe limitation.
-
 #![forbid(unsafe_code)]
 mod control_encoding;
 pub mod exit_requirements;

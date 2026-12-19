@@ -189,7 +189,12 @@ pub fn primitive_geometry(
                 });
                 Some((payload_offset, 1, elements))
             }
-            _ => None,
+            StructuralPathSegment::AllElements
+            | StructuralPathSegment::Case(_)
+            | StructuralPathSegment::Field(_)
+            | StructuralPathSegment::FixedRange { .. }
+            | StructuralPathSegment::RepresentationView { .. }
+            | StructuralPathSegment::Referent => None,
         };
     }
     if let Some((StructuralPathSegment::Field(identity), carrier_path)) = path.split_last() {
@@ -338,7 +343,19 @@ pub fn primitive_array_shape(
                 scalar_shape(scalar)?;
                 return shape(root, declarations);
             }
-            _ => return None,
+            StructuralTypeShape::Opaque
+            | StructuralTypeShape::BorrowingOpaque { .. }
+            | StructuralTypeShape::Reference { .. }
+            | StructuralTypeShape::PrimitiveScalar(_)
+            | StructuralTypeShape::ByteSequence(_)
+            | StructuralTypeShape::ElementView { .. }
+            | StructuralTypeShape::Record { .. }
+            | StructuralTypeShape::FixedArray { .. }
+            | StructuralTypeShape::Sum { .. }
+            | StructuralTypeShape::Mixed { .. }
+            | StructuralTypeShape::TargetSum { .. }
+            | StructuralTypeShape::AtomicCell(_)
+            | StructuralTypeShape::TypeParameter => return None,
         }
     }
     None

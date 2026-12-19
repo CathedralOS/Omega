@@ -56,6 +56,8 @@ pub(crate) fn validate(
         }
         let matched = match target.architecture {
             Architecture::X86_64 => {
+                #[allow(clippy::wildcard_enum_match_arm)]
+                // Subset dispatch over 595+ variant SelectedInstructionKind catalog.
                 let decoded = match kind {
                     Kind::Jump => {
                         isa_x86_64::validate_x86_64_selected_jump_form(physical, key, 0, &row.bytes)
@@ -140,6 +142,8 @@ pub(crate) fn validate(
                         0
                     )
                 } else {
+                    #[allow(clippy::wildcard_enum_match_arm)]
+                    // Subset dispatch over 595+ variant SelectedInstructionKind catalog.
                     let decoded = match kind {
                         Kind::BranchIfNonZeroI64 | Kind::BranchIfZeroI64 => {
                             let [source] = &*machine.operands else {
@@ -166,6 +170,8 @@ pub(crate) fn validate(
                             .map_err(Error::Aarch64)?
                         }
                         _ => {
+                            #[allow(clippy::wildcard_enum_match_arm)]
+                            // Subset dispatch over 595+ variant SelectedInstructionKind catalog.
                             let family = match kind {
                                 Kind::ConditionalBranchNonZero => Family::ConditionalBranchNonZero,
                                 Kind::ConditionalBranchZero => Family::ConditionalBranchZero,
