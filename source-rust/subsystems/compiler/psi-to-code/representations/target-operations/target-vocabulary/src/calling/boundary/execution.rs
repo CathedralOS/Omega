@@ -379,7 +379,26 @@ impl IeeeFloatArithmeticOperation {
             Self::DirectedBinary { rounding, .. }
             | Self::DirectedSquareRoot { rounding }
             | Self::DirectedFusedMultiplyAdd { rounding } => Some(rounding),
-            _ => None,
+            Self::Add
+            | Self::Subtract
+            | Self::Multiply
+            | Self::Divide
+            | Self::Minimum
+            | Self::Maximum
+            | Self::Negate
+            | Self::SquareRoot
+            | Self::ConvertFormat
+            | Self::FromInteger(_)
+            | Self::TruncateToInteger { .. }
+            | Self::MultiplyThenAdd
+            | Self::FusedMultiplyAdd
+            | Self::IsNan
+            | Self::IsInfinite
+            | Self::IsFinite
+            | Self::IsNormal
+            | Self::IsSubnormal
+            | Self::Classify
+            | Self::Compare(_) => None,
         }
     }
 
@@ -422,7 +441,27 @@ impl IeeeFloatArithmeticOperation {
                 IeeeFloatFormat::Binary64 => IeeeFloatFormat::Binary32,
             }),
             Self::FromInteger(source) => ScalarType::Integer(source.integer_type()),
-            _ => ScalarType::IeeeFloat(format),
+            Self::DirectedBinary { .. }
+            | Self::DirectedSquareRoot { .. }
+            | Self::DirectedFusedMultiplyAdd { .. }
+            | Self::Add
+            | Self::Subtract
+            | Self::Multiply
+            | Self::Divide
+            | Self::Minimum
+            | Self::Maximum
+            | Self::Negate
+            | Self::SquareRoot
+            | Self::TruncateToInteger { .. }
+            | Self::MultiplyThenAdd
+            | Self::FusedMultiplyAdd
+            | Self::IsNan
+            | Self::IsInfinite
+            | Self::IsFinite
+            | Self::IsNormal
+            | Self::IsSubnormal
+            | Self::Classify
+            | Self::Compare(_) => ScalarType::IeeeFloat(format),
         }
     }
 
@@ -447,7 +486,21 @@ impl IeeeFloatArithmeticOperation {
             Self::TruncateToInteger { target, .. } => {
                 semantic_vocabulary::ScalarType::Integer(target.integer_type())
             }
-            _ => semantic_vocabulary::ScalarType::IeeeFloat(format),
+            Self::DirectedBinary { .. }
+            | Self::DirectedSquareRoot { .. }
+            | Self::DirectedFusedMultiplyAdd { .. }
+            | Self::Add
+            | Self::Subtract
+            | Self::Multiply
+            | Self::Divide
+            | Self::Minimum
+            | Self::Maximum
+            | Self::Negate
+            | Self::SquareRoot
+            | Self::ConvertFormat
+            | Self::FromInteger(_)
+            | Self::MultiplyThenAdd
+            | Self::FusedMultiplyAdd => semantic_vocabulary::ScalarType::IeeeFloat(format),
         }
     }
 

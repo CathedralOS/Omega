@@ -32,7 +32,14 @@ pub fn projected_scalar_codec(
     let scalar = match &*storage {
         StructuralFieldType::Scalar(scalar) => *scalar,
         StructuralFieldType::Structural(selected) => scalar_storage_type(*selected, declarations)?,
-        field => scalar_storage_type(
+        field @ StructuralFieldType::Atomic(_)
+        | field @ StructuralFieldType::AtomicBoundedInteger(_)
+        | field @ StructuralFieldType::BoundedInteger(_)
+        | field @ StructuralFieldType::RefinedScalar(_)
+        | field @ StructuralFieldType::IeeeFloat(_)
+        | field @ StructuralFieldType::ByteSequence(_)
+        | field @ StructuralFieldType::PredicateByteSequence { .. }
+        | field @ StructuralFieldType::Erased { .. } => scalar_storage_type(
             field
                 .canonical_leaf_type()?
                 .leaf_declaration(declarations.iter())?

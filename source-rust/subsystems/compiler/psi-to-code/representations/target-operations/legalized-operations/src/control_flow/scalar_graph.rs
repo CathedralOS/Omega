@@ -150,7 +150,116 @@ impl LegalizedScalarFunction {
                         visit(*operand_type);
                         visit(*right_operand_type);
                     }
-                    _ => {}
+                    LegalizedScalarInstructionKind::InstallStaticInterrupt { .. }
+                    | LegalizedScalarInstructionKind::StaticInterrupt { .. }
+                    | LegalizedScalarInstructionKind::AccessLifecycle { .. }
+                    | LegalizedScalarInstructionKind::EstablishActivationClaim { .. }
+                    | LegalizedScalarInstructionKind::ReleaseActivationClaim { .. }
+                    | LegalizedScalarInstructionKind::SplitActivationClaim { .. }
+                    | LegalizedScalarInstructionKind::MergeActivationClaim { .. }
+                    | LegalizedScalarInstructionKind::SplitRun { .. }
+                    | LegalizedScalarInstructionKind::MergeRun { .. }
+                    | LegalizedScalarInstructionKind::InitializeByteRun { .. }
+                    | LegalizedScalarInstructionKind::EstablishRunSlice { .. }
+                    | LegalizedScalarInstructionKind::EstablishNativeCodeLayout { .. }
+                    | LegalizedScalarInstructionKind::ProgramImageAddress { .. }
+                    | LegalizedScalarInstructionKind::MachineAddress { .. }
+                    | LegalizedScalarInstructionKind::ObserveStorageLocation { .. }
+                    | LegalizedScalarInstructionKind::ActivateTaskRegister { .. }
+                    | LegalizedScalarInstructionKind::ReloadSegmentDescriptors { .. }
+                    | LegalizedScalarInstructionKind::ReadSegmentSelector { .. }
+                    | LegalizedScalarInstructionKind::ReadTaskRegister { .. }
+                    | LegalizedScalarInstructionKind::GlobalDescriptorTable { .. }
+                    | LegalizedScalarInstructionKind::FxState { .. }
+                    | LegalizedScalarInstructionKind::RegisterAccess { .. }
+                    | LegalizedScalarInstructionKind::PortWrite { .. }
+                    | LegalizedScalarInstructionKind::AccessorScalarAccess { .. }
+                    | LegalizedScalarInstructionKind::AtomicFence { .. }
+                    | LegalizedScalarInstructionKind::SelectMachine { .. }
+                    | LegalizedScalarInstructionKind::FloatResultPolicy { .. }
+                    | LegalizedScalarInstructionKind::IeeeFloatCompare { .. }
+                    | LegalizedScalarInstructionKind::IeeeFloatClassify { .. }
+                    | LegalizedScalarInstructionKind::NearestIeeeFloatArithmetic { .. }
+                    | LegalizedScalarInstructionKind::EstablishByteSequenceConcatenation {
+                        ..
+                    }
+                    | LegalizedScalarInstructionKind::PackedIntegerUnary { .. }
+                    | LegalizedScalarInstructionKind::PackedIntegerBinary { .. }
+                    | LegalizedScalarInstructionKind::PackedFloatUnary { .. }
+                    | LegalizedScalarInstructionKind::PackedFloatBinary { .. }
+                    | LegalizedScalarInstructionKind::PackedIntegerTernary { .. }
+                    | LegalizedScalarInstructionKind::PackedFloatTernary { .. }
+                    | LegalizedScalarInstructionKind::EstablishStructuralArray { .. }
+                    | LegalizedScalarInstructionKind::EstablishScalarArray { .. }
+                    | LegalizedScalarInstructionKind::EstablishRecord { .. }
+                    | LegalizedScalarInstructionKind::EstablishZeroedStructural { .. }
+                    | LegalizedScalarInstructionKind::EstablishStructuralLocal { .. }
+                    | LegalizedScalarInstructionKind::EstablishCase { .. }
+                    | LegalizedScalarInstructionKind::EstablishAccessReference { .. }
+                    | LegalizedScalarInstructionKind::ElementViewFixedArray { .. }
+                    | LegalizedScalarInstructionKind::BorrowAt { .. }
+                    | LegalizedScalarInstructionKind::UpgradeMutability { .. }
+                    | LegalizedScalarInstructionKind::EstablishReference { .. }
+                    | LegalizedScalarInstructionKind::ReleaseReference { .. }
+                    | LegalizedScalarInstructionKind::EstablishPrimitiveLocal { .. }
+                    | LegalizedScalarInstructionKind::PrimitiveLocalStore { .. }
+                    | LegalizedScalarInstructionKind::PrimitiveScalarRead { .. }
+                    | LegalizedScalarInstructionKind::StructuralScalarFieldRead { .. }
+                    | LegalizedScalarInstructionKind::StructuralByteSequenceFieldRead { .. }
+                    | LegalizedScalarInstructionKind::StructuralByteSequenceFieldLength {
+                        ..
+                    }
+                    | LegalizedScalarInstructionKind::ByteSequenceStore { .. }
+                    | LegalizedScalarInstructionKind::StructuralByteSequenceFieldStore { .. }
+                    | LegalizedScalarInstructionKind::StructuralByteViewFieldStore { .. }
+                    | LegalizedScalarInstructionKind::StructuralByteSequenceFieldByteStore {
+                        ..
+                    }
+                    | LegalizedScalarInstructionKind::StructuralCaseMembership { .. }
+                    | LegalizedScalarInstructionKind::StructuralLeafCopy { .. }
+                    | LegalizedScalarInstructionKind::StoreStructuralField { .. }
+                    | LegalizedScalarInstructionKind::DecomposeStructuralValue { .. }
+                    | LegalizedScalarInstructionKind::EstablishTrivialAffineLocal { .. }
+                    | LegalizedScalarInstructionKind::WriteOnlyPrimitiveStore { .. }
+                    | LegalizedScalarInstructionKind::HostedWriteByteI32 { .. }
+                    | LegalizedScalarInstructionKind::AlphaConsoleReadByte { .. }
+                    | LegalizedScalarInstructionKind::AlphaConsoleWriteByte { .. }
+                    | LegalizedScalarInstructionKind::StructuralScalarFieldStore { .. }
+                    | LegalizedScalarInstructionKind::EstablishByteSequenceLiteral { .. }
+                    | LegalizedScalarInstructionKind::ByteSequenceSubslice { .. }
+                    | LegalizedScalarInstructionKind::ByteSequenceWrite { .. }
+                    | LegalizedScalarInstructionKind::ByteSequenceRead { .. }
+                    | LegalizedScalarInstructionKind::ByteSequenceLength { .. }
+                    | LegalizedScalarInstructionKind::ByteSequencePredicate { .. }
+                    | LegalizedScalarInstructionKind::ByteSequenceEqual { .. }
+                    | LegalizedScalarInstructionKind::EstablishElementView { .. }
+                    | LegalizedScalarInstructionKind::ElementViewWrite { .. }
+                    | LegalizedScalarInstructionKind::ElementViewSubslice { .. }
+                    | LegalizedScalarInstructionKind::ElementViewRead { .. }
+                    | LegalizedScalarInstructionKind::ElementViewLength { .. }
+                    | LegalizedScalarInstructionKind::Constant(_)
+                    | LegalizedScalarInstructionKind::BooleanNot { .. }
+                    | LegalizedScalarInstructionKind::Call(_)
+                    | LegalizedScalarInstructionKind::BoundarySettlement(_)
+                    | LegalizedScalarInstructionKind::NormalizedForeignCall(_)
+                    | LegalizedScalarInstructionKind::SaturatingBinary { .. }
+                    | LegalizedScalarInstructionKind::TrappingBinary { .. }
+                    | LegalizedScalarInstructionKind::TrappingConvert { .. }
+                    | LegalizedScalarInstructionKind::WrappingRemainder { .. }
+                    | LegalizedScalarInstructionKind::WrappingDivide { .. }
+                    | LegalizedScalarInstructionKind::WrappingAdd { .. }
+                    | LegalizedScalarInstructionKind::WrappingSubtract { .. }
+                    | LegalizedScalarInstructionKind::WrappingMultiply { .. }
+                    | LegalizedScalarInstructionKind::WrappingShiftLeft { .. }
+                    | LegalizedScalarInstructionKind::WrappingShiftRight { .. }
+                    | LegalizedScalarInstructionKind::ExactShiftLeft { .. }
+                    | LegalizedScalarInstructionKind::ExactShiftRight { .. }
+                    | LegalizedScalarInstructionKind::ExactBinary { .. }
+                    | LegalizedScalarInstructionKind::BitwiseAnd { .. }
+                    | LegalizedScalarInstructionKind::BitwiseOr { .. }
+                    | LegalizedScalarInstructionKind::BitwiseXor { .. }
+                    | LegalizedScalarInstructionKind::BitwiseNot { .. }
+                    | LegalizedScalarInstructionKind::BitOp { .. } => {}
                 }
             }
             match &block.terminator {
@@ -164,7 +273,13 @@ impl LegalizedScalarFunction {
                     .iter()
                     .flat_map(|case| &case.payloads)
                     .for_each(|payload| visit(payload.parameter.scalar_type)),
-                _ => {}
+                LegalizedScalarTerminator::EliminateEmpty { .. }
+                | LegalizedScalarTerminator::InvokeNoNormal { .. }
+                | LegalizedScalarTerminator::ExternalCompletion { .. }
+                | LegalizedScalarTerminator::Crash { .. }
+                | LegalizedScalarTerminator::PrivilegeExit { .. }
+                | LegalizedScalarTerminator::Jump { .. }
+                | LegalizedScalarTerminator::Conditional { .. } => {}
             }
         }
     }
@@ -544,7 +659,8 @@ impl LegalizedScalarInstruction {
                             visit(index.operand.value)?;
                         }
                     }
-                    _ => {}
+                    target_vocabulary::storage::AccessorTransfer::Scalar { .. }
+                    | target_vocabulary::storage::AccessorTransfer::Structural { .. } => {}
                 }
                 for index in indices {
                     visit(index.operand.value)?;
@@ -1677,7 +1793,12 @@ impl LegalizedScalarTerminator {
                 &[][..],
             ),
             Self::StructuralCase { cases, .. } => (&[][..], &[][..], cases.as_slice()),
-            _ => (&[][..], &[][..], &[][..]),
+            Self::EliminateEmpty { .. }
+            | Self::InvokeNoNormal { .. }
+            | Self::ExternalCompletion { .. }
+            | Self::Crash { .. }
+            | Self::PrivilegeExit { .. }
+            | Self::Return(_) => (&[][..], &[][..], &[][..]),
         };
         direct
             .iter()
@@ -1709,7 +1830,13 @@ impl LegalizedScalarTerminator {
                 .any(|argument| argument.source.source_value() == value),
             Self::EliminateEmpty { path, .. } => path.iter().any(|segment| match segment {
                 terminal_psi::StructuralPathSegment::RuntimeIndex { index, .. } => *index == value,
-                _ => false,
+                terminal_psi::StructuralPathSegment::AllElements
+                | terminal_psi::StructuralPathSegment::Case(_)
+                | terminal_psi::StructuralPathSegment::Field(_)
+                | terminal_psi::StructuralPathSegment::FixedIndex(_)
+                | terminal_psi::StructuralPathSegment::FixedRange { .. }
+                | terminal_psi::StructuralPathSegment::RepresentationView { .. }
+                | terminal_psi::StructuralPathSegment::Referent => false,
             }),
             Self::Crash { .. } => false,
             Self::PrivilegeExit {

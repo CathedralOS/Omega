@@ -399,7 +399,17 @@ fn validated_fixed_call(
     let expected_policy = calling_conventions::CallingPolicy::native_for_target(target);
     let expected_shadow = match expected_policy {
         calling_conventions::CallingPolicy::MicrosoftX64 => 32,
-        _ => 0,
+        calling_conventions::CallingPolicy::SystemVAMD64
+        | calling_conventions::CallingPolicy::Aapcs64
+        | calling_conventions::CallingPolicy::LinuxSyscallX86_64
+        | calling_conventions::CallingPolicy::LinuxSyscallAarch64
+        | calling_conventions::CallingPolicy::DarwinAapcs64
+        | calling_conventions::CallingPolicy::Wasm32Core
+        | calling_conventions::CallingPolicy::Wasm64Core
+        | calling_conventions::CallingPolicy::WasmCanonicalAbi
+        | calling_conventions::CallingPolicy::Alpha
+        | calling_conventions::CallingPolicy::RiscvLp64d
+        | calling_conventions::CallingPolicy::LinuxSyscallRiscv64 => 0,
     };
     if matches!(
         expected_policy,
@@ -439,7 +449,12 @@ const fn place_fixed_home(
     let width = match shape.class {
         calling_conventions::ValueClass::BorrowedReference
         | calling_conventions::ValueClass::BorrowedScalarReference => 8,
-        _ => shape.byte_size,
+        calling_conventions::ValueClass::Integer
+        | calling_conventions::ValueClass::IntegerAggregate
+        | calling_conventions::ValueClass::Float
+        | calling_conventions::ValueClass::Vector128
+        | calling_conventions::ValueClass::HomogeneousFloatAggregate { .. }
+        | calling_conventions::ValueClass::SystemVAggregate { .. } => shape.byte_size,
     };
     let Some(start) = cursor.checked_next_multiple_of(16) else {
         return None;

@@ -125,7 +125,20 @@ impl CompilerImport {
         match profile {
             target::TargetProfile::WindowsX64 => Some(Self::WindowsProcessExit),
             target::TargetProfile::WindowsArm64 => Some(Self::WindowsArm64ProcessExit),
-            _ => None,
+            target::TargetProfile::LinuxArm64
+            | target::TargetProfile::LinuxX64
+            | target::TargetProfile::MacosArm64
+            | target::TargetProfile::MacosX64
+            | target::TargetProfile::UefiX64
+            | target::TargetProfile::CrossPlatformCli
+            | target::TargetProfile::LocalUnchecked
+            | target::TargetProfile::AlphaBootstrap
+            | target::TargetProfile::Wasm32Wasi
+            | target::TargetProfile::Wasm32Freestanding
+            | target::TargetProfile::Wasm32WasiP2
+            | target::TargetProfile::Wasm64Wasi
+            | target::TargetProfile::Wasm64Freestanding
+            | target::TargetProfile::LinuxRiscv64 => None,
         }
     }
 
@@ -394,7 +407,11 @@ impl NormalizedForeignCallBinding {
                 NormalizedForeignExecution::NativeBinding(receipt) => Some(receipt),
                 _ => None,
             },
-            _ => None,
+            NormalizedForeignCallMechanism::FixedActivation(_)
+            | NormalizedForeignCallMechanism::CompilerImport { .. }
+            | NormalizedForeignCallMechanism::Import { .. }
+            | NormalizedForeignCallMechanism::Component { .. }
+            | NormalizedForeignCallMechanism::Table { .. } => None,
         }
     }
 
@@ -474,7 +491,13 @@ impl NormalizedForeignCallBinding {
                     ))
                 }
             },
-            _ => None,
+            NormalizedForeignCallMechanism::FixedActivation(_)
+            | NormalizedForeignCallMechanism::CompilerImport { .. }
+            | NormalizedForeignCallMechanism::BuildImport { .. }
+            | NormalizedForeignCallMechanism::Import { .. }
+            | NormalizedForeignCallMechanism::Component { .. }
+            | NormalizedForeignCallMechanism::SystemCall(_)
+            | NormalizedForeignCallMechanism::Table { .. } => None,
         };
         ForeignCallOperands {
             dispatch,
@@ -487,7 +510,12 @@ impl NormalizedForeignCallBinding {
             NormalizedForeignCallMechanism::Table { table_operand, .. } => {
                 Some(table_operand as usize)
             }
-            _ => None,
+            NormalizedForeignCallMechanism::FixedActivation(_)
+            | NormalizedForeignCallMechanism::CompilerImport { .. }
+            | NormalizedForeignCallMechanism::BuildImport { .. }
+            | NormalizedForeignCallMechanism::Import { .. }
+            | NormalizedForeignCallMechanism::Component { .. }
+            | NormalizedForeignCallMechanism::SystemCall(_) => None,
         }
     }
 
@@ -498,7 +526,13 @@ impl NormalizedForeignCallBinding {
                 dispatch_only: true,
                 ..
             } => Some(table_operand as usize),
-            _ => None,
+            NormalizedForeignCallMechanism::FixedActivation(_)
+            | NormalizedForeignCallMechanism::CompilerImport { .. }
+            | NormalizedForeignCallMechanism::BuildImport { .. }
+            | NormalizedForeignCallMechanism::Import { .. }
+            | NormalizedForeignCallMechanism::Component { .. }
+            | NormalizedForeignCallMechanism::SystemCall(_)
+            | NormalizedForeignCallMechanism::Table { .. } => None,
         }
     }
 
@@ -540,7 +574,19 @@ impl NormalizedForeignCallBinding {
                 target::TargetProfile::LinuxX64
                 | target::TargetProfile::LinuxArm64
                 | target::TargetProfile::LinuxRiscv64 => Some(binding.target.native_target()),
-                _ => None,
+                target::TargetProfile::MacosArm64
+                | target::TargetProfile::MacosX64
+                | target::TargetProfile::WindowsX64
+                | target::TargetProfile::WindowsArm64
+                | target::TargetProfile::UefiX64
+                | target::TargetProfile::CrossPlatformCli
+                | target::TargetProfile::LocalUnchecked
+                | target::TargetProfile::AlphaBootstrap
+                | target::TargetProfile::Wasm32Wasi
+                | target::TargetProfile::Wasm32Freestanding
+                | target::TargetProfile::Wasm32WasiP2
+                | target::TargetProfile::Wasm64Wasi
+                | target::TargetProfile::Wasm64Freestanding => None,
             },
         }
     }
@@ -688,7 +734,12 @@ impl NormalizedForeignCallBinding {
     pub fn fixed_activation(&self) -> Option<&crate::FixedActivationCall> {
         match &self.mechanism {
             NormalizedForeignCallMechanism::FixedActivation(call) => Some(call),
-            _ => None,
+            NormalizedForeignCallMechanism::CompilerImport { .. }
+            | NormalizedForeignCallMechanism::BuildImport { .. }
+            | NormalizedForeignCallMechanism::Import { .. }
+            | NormalizedForeignCallMechanism::Component { .. }
+            | NormalizedForeignCallMechanism::SystemCall(_)
+            | NormalizedForeignCallMechanism::Table { .. } => None,
         }
     }
 
@@ -736,7 +787,9 @@ impl NormalizedForeignCallBinding {
             NormalizedForeignCallMechanism::Component { locator, .. } => {
                 Some(target::NormalizedImportLocatorRef::Component(locator))
             }
-            _ => None,
+            NormalizedForeignCallMechanism::FixedActivation(_)
+            | NormalizedForeignCallMechanism::SystemCall(_)
+            | NormalizedForeignCallMechanism::Table { .. } => None,
         }
     }
 
@@ -780,7 +833,12 @@ impl NormalizedForeignCallBinding {
                 dispatch_only,
                 ..
             } => Some((byte_offset, dispatch_only)),
-            _ => None,
+            NormalizedForeignCallMechanism::FixedActivation(_)
+            | NormalizedForeignCallMechanism::CompilerImport { .. }
+            | NormalizedForeignCallMechanism::BuildImport { .. }
+            | NormalizedForeignCallMechanism::Import { .. }
+            | NormalizedForeignCallMechanism::Component { .. }
+            | NormalizedForeignCallMechanism::SystemCall(_) => None,
         }
     }
 }

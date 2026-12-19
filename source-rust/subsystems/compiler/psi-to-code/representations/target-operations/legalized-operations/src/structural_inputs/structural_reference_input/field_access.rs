@@ -215,7 +215,9 @@ pub(super) fn scalar_field_geometry(
                 StructuralFieldType::RefinedScalar(refinement) => {
                     !observes_byte_length && refinement.carrier() == scalar
                 }
-                _ => false,
+                StructuralFieldType::ByteSequence(_)
+                | StructuralFieldType::PredicateByteSequence { .. }
+                | StructuralFieldType::Erased { .. } => false,
             };
             if !matches_type {
                 return None;
@@ -299,7 +301,19 @@ pub fn field_read(
         StructuralTypeShape::ElementView {
             access: Some(_), ..
         } => None,
-        _ => Some(shape(structural_type, declarations)?),
+        StructuralTypeShape::Opaque
+        | StructuralTypeShape::BorrowingOpaque { .. }
+        | StructuralTypeShape::Reference { .. }
+        | StructuralTypeShape::PrimitiveScalar(_)
+        | StructuralTypeShape::ByteSequence(_)
+        | StructuralTypeShape::ElementView { .. }
+        | StructuralTypeShape::Record { .. }
+        | StructuralTypeShape::FixedArray { .. }
+        | StructuralTypeShape::Sum { .. }
+        | StructuralTypeShape::Mixed { .. }
+        | StructuralTypeShape::TargetSum { .. }
+        | StructuralTypeShape::AtomicCell(_)
+        | StructuralTypeShape::TypeParameter => Some(shape(structural_type, declarations)?),
     };
     if let Some(read) = mixed_common_field_read(structural_type, path, field, scalar, declarations)
     {

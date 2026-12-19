@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+#![deny(clippy::wildcard_enum_match_arm)]
 
 // We expose read-only semantic queries over a single `PsiOptimizationUnit`
 // revision for target lowering (native stage 04) and image emission (stage 15).

@@ -102,7 +102,8 @@ pub fn validate_frame_root(
                 size_bytes,
                 ..
             } => frame_offset_bytes.checked_add(u64::from(size_bytes)),
-            _ => Some(0),
+            machine_code::ReturnAddressFrameCustody::CallerActivationStack { .. }
+            | machine_code::ReturnAddressFrameCustody::LiveLinkRegister { .. } => Some(0),
         };
         let saved_end = row
             .callee_save_slots
@@ -344,7 +345,9 @@ fn frame_address_alignment(
             .ok_or(Error::ArtifactMismatch)?;
             (placed.alignment, u64::from(placed.abi_stack_byte_offset))
         }
-        _ => return Ok(1),
+        FrameStorageSlotId::ActivationBase
+        | FrameStorageSlotId::Incoming { .. }
+        | FrameStorageSlotId::Outgoing(_) => return Ok(1),
     };
     if alignment <= geometry.abi_stack_alignment_bytes {
         return Ok(1);
@@ -389,7 +392,26 @@ fn hosted_window_displacement(
             (slot, 8_u32, 8_u16)
         }
         Address::HostedWriteByteI32 { slot } => (slot, 1, 1),
-        _ => return Err(Error::ArtifactMismatch),
+        Address::AccessorScalarAccess { .. }
+        | Address::LoadPacked { .. }
+        | Address::StorePacked { .. }
+        | Address::Store { .. }
+        | Address::AddressOffset { .. }
+        | Address::LoadScaledIndex { .. }
+        | Address::Load8Indexed { .. }
+        | Address::LoadIndexed { .. }
+        | Address::StoreIndexed { .. }
+        | Address::CompareMemI64 { .. }
+        | Address::CompareMemI64Immediate { .. }
+        | Address::AddMemI64 { .. }
+        | Address::Load64 { .. }
+        | Address::Load8 { .. }
+        | Address::Load16 { .. }
+        | Address::Load32 { .. }
+        | Address::Store64 { .. }
+        | Address::LoadFrame { .. }
+        | Address::StoreFrame { .. }
+        | Address::FrameAddress { .. } => return Err(Error::ArtifactMismatch),
     };
     if !matches!(slot, LocalStorageSlotId::Boundary { .. }) {
         return Err(Error::ArtifactMismatch);
@@ -565,7 +587,26 @@ pub fn resolve_with_geometry(
                 Address::LoadFrame { byte_size, .. } | Address::StoreFrame { byte_size, .. } => {
                     u32::from(byte_size)
                 }
-                _ => 0,
+                Address::AccessorScalarAccess { .. }
+                | Address::SaveFloatingControl { .. }
+                | Address::RestoreFloatingControl { .. }
+                | Address::LoadPacked { .. }
+                | Address::StorePacked { .. }
+                | Address::HostedWriteByteI32 { .. }
+                | Address::Store { .. }
+                | Address::AddressOffset { .. }
+                | Address::LoadScaledIndex { .. }
+                | Address::Load8Indexed { .. }
+                | Address::LoadIndexed { .. }
+                | Address::StoreIndexed { .. }
+                | Address::CompareMemI64 { .. }
+                | Address::CompareMemI64Immediate { .. }
+                | Address::AddMemI64 { .. }
+                | Address::Load64 { .. }
+                | Address::Load8 { .. }
+                | Address::Load16 { .. }
+                | Address::Load32 { .. }
+                | Address::FrameAddress { .. } => 0,
             };
             if (!local && byte_offset >= size)
                 || byte_offset.checked_add(width).is_none_or(|end| end > size)
@@ -801,7 +842,26 @@ pub fn validate_address_with_geometry(
                 Address::LoadFrame { byte_size, .. } | Address::StoreFrame { byte_size, .. } => {
                     u64::from(byte_size)
                 }
-                _ => 0,
+                Address::AccessorScalarAccess { .. }
+                | Address::SaveFloatingControl { .. }
+                | Address::RestoreFloatingControl { .. }
+                | Address::LoadPacked { .. }
+                | Address::StorePacked { .. }
+                | Address::HostedWriteByteI32 { .. }
+                | Address::Store { .. }
+                | Address::AddressOffset { .. }
+                | Address::LoadScaledIndex { .. }
+                | Address::Load8Indexed { .. }
+                | Address::LoadIndexed { .. }
+                | Address::StoreIndexed { .. }
+                | Address::CompareMemI64 { .. }
+                | Address::CompareMemI64Immediate { .. }
+                | Address::AddMemI64 { .. }
+                | Address::Load64 { .. }
+                | Address::Load8 { .. }
+                | Address::Load16 { .. }
+                | Address::Load32 { .. }
+                | Address::FrameAddress { .. } => 0,
             };
             let resident = i64::try_from(geometry.red_zone_resident_bytes)
                 .map_err(|_| Error::ArtifactMismatch)?;
@@ -827,7 +887,22 @@ pub fn validate_address_with_geometry(
             }
             Ok(())
         }
-        _ => Err(Error::ArtifactMismatch),
+        Address::AccessorScalarAccess { .. }
+        | Address::LoadPacked { .. }
+        | Address::StorePacked { .. }
+        | Address::Store { .. }
+        | Address::AddressOffset { .. }
+        | Address::LoadScaledIndex { .. }
+        | Address::Load8Indexed { .. }
+        | Address::LoadIndexed { .. }
+        | Address::StoreIndexed { .. }
+        | Address::CompareMemI64 { .. }
+        | Address::CompareMemI64Immediate { .. }
+        | Address::AddMemI64 { .. }
+        | Address::Load64 { .. }
+        | Address::Load8 { .. }
+        | Address::Load16 { .. }
+        | Address::Load32 { .. } => Err(Error::ArtifactMismatch),
     }
 }
 

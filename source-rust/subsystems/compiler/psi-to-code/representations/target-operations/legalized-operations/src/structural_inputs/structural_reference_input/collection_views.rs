@@ -170,8 +170,19 @@ pub fn collection_view_region_geometry(
             element: view_element,
             ..
         } => Some(*view_element),
-        shape if shape.is_borrowed_byte_carrier() => None,
-        _ => return None,
+        shape @ StructuralTypeShape::ByteSequence(_) if shape.is_borrowed_byte_carrier() => None,
+        StructuralTypeShape::Opaque
+        | StructuralTypeShape::BorrowingOpaque { .. }
+        | StructuralTypeShape::Reference { .. }
+        | StructuralTypeShape::PrimitiveScalar(_)
+        | StructuralTypeShape::ByteSequence(_)
+        | StructuralTypeShape::Record { .. }
+        | StructuralTypeShape::FixedArray { .. }
+        | StructuralTypeShape::Sum { .. }
+        | StructuralTypeShape::Mixed { .. }
+        | StructuralTypeShape::TargetSum { .. }
+        | StructuralTypeShape::AtomicCell(_)
+        | StructuralTypeShape::TypeParameter => return None,
     };
     if !terminal_semantics::descriptor_source_projection_accessible(
         declarations.iter(),
@@ -414,7 +425,17 @@ pub fn whole_representation_length_scale(
     let source = match collection {
         StructuralTypeShape::FixedArray { element, .. }
         | StructuralTypeShape::ElementView { element, .. } => *element,
-        _ => return None,
+        StructuralTypeShape::Opaque
+        | StructuralTypeShape::BorrowingOpaque { .. }
+        | StructuralTypeShape::Reference { .. }
+        | StructuralTypeShape::PrimitiveScalar(_)
+        | StructuralTypeShape::ByteSequence(_)
+        | StructuralTypeShape::Record { .. }
+        | StructuralTypeShape::Sum { .. }
+        | StructuralTypeShape::Mixed { .. }
+        | StructuralTypeShape::TargetSum { .. }
+        | StructuralTypeShape::AtomicCell(_)
+        | StructuralTypeShape::TypeParameter => return None,
     };
     if source_layout.size == 0
         || target_layout.size == 0

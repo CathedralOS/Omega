@@ -429,7 +429,85 @@ where
             abstract_operations::return_or_return_unit_pattern!() => {
                 self.graph.normal_exits.push(position);
             }
-            _ => {}
+            abstract_operations::AbstractOperation::EstablishActivationClaim { .. }
+            | abstract_operations::AbstractOperation::ReleaseActivationClaim { .. }
+            | abstract_operations::AbstractOperation::SplitActivationClaim { .. }
+            | abstract_operations::AbstractOperation::MergeActivationClaim { .. }
+            | abstract_operations::AbstractOperation::EstablishNativeCodeLayout { .. }
+            | abstract_operations::AbstractOperation::MachineAddress { .. }
+            | abstract_operations::AbstractOperation::ActivateTaskRegister { .. }
+            | abstract_operations::AbstractOperation::ReloadSegmentDescriptors { .. }
+            | abstract_operations::AbstractOperation::ReadSegmentSelector { .. }
+            | abstract_operations::AbstractOperation::ReadTaskRegister { .. }
+            | abstract_operations::AbstractOperation::GlobalDescriptorTable { .. }
+            | abstract_operations::AbstractOperation::FxState { .. }
+            | abstract_operations::AbstractOperation::ObserveStorageLocation { .. }
+            | abstract_operations::AbstractOperation::PrimitiveScalarRead { .. }
+            | abstract_operations::AbstractOperation::StructuralCaseMembership { .. }
+            | abstract_operations::AbstractOperation::ByteSequenceRead { .. }
+            | abstract_operations::AbstractOperation::ByteSequencePredicate { .. }
+            | abstract_operations::AbstractOperation::ByteSequenceEqual { .. }
+            | abstract_operations::AbstractOperation::ByteSequenceWrite { .. }
+            | abstract_operations::AbstractOperation::StructuralByteSequenceFieldByteStore {
+                ..
+            }
+            | abstract_operations::AbstractOperation::ByteSequenceStore { .. }
+            | abstract_operations::AbstractOperation::StructuralByteSequenceFieldStore { .. }
+            | abstract_operations::AbstractOperation::ElementViewRead { .. }
+            | abstract_operations::AbstractOperation::ElementViewWrite { .. }
+            | abstract_operations::AbstractOperation::ElementViewFixedArray { .. }
+            | abstract_operations::AbstractOperation::WriteOnlyPrimitiveStore { .. }
+            | abstract_operations::AbstractOperation::StructuralScalarFieldStore { .. }
+            | abstract_operations::AbstractOperation::PackedIntegerUnary { .. }
+            | abstract_operations::AbstractOperation::PackedIntegerBinary { .. }
+            | abstract_operations::AbstractOperation::PackedFloatUnary { .. }
+            | abstract_operations::AbstractOperation::PackedFloatBinary { .. }
+            | abstract_operations::AbstractOperation::PackedIntegerTernary { .. }
+            | abstract_operations::AbstractOperation::PackedFloatTernary { .. }
+            | abstract_operations::AbstractOperation::AtomicEvent { .. }
+            | abstract_operations::AbstractOperation::EstablishByteSequenceConcatenation {
+                ..
+            }
+            | abstract_operations::AbstractOperation::EstablishTrivialAffineLocal { .. }
+            | abstract_operations::AbstractOperation::EstablishStructuralLocal { .. }
+            | abstract_operations::AbstractOperation::CallStructural { .. }
+            | abstract_operations::AbstractOperation::SelectMachine { .. }
+            | abstract_operations::AbstractOperation::PortWrite { .. }
+            | abstract_operations::AbstractOperation::RegisterAccess { .. }
+            | abstract_operations::AbstractOperation::Call { .. }
+            | abstract_operations::AbstractOperation::IntegerConstant { .. }
+            | abstract_operations::AbstractOperation::IeeeFloatConstant { .. }
+            | abstract_operations::AbstractOperation::FloatResultPolicy { .. }
+            | abstract_operations::AbstractOperation::NearestIeeeFloatFusedMultiplyAdd { .. }
+            | abstract_operations::AbstractOperation::IeeeFloatCompare { .. }
+            | abstract_operations::AbstractOperation::BooleanConstant { .. }
+            | abstract_operations::AbstractOperation::StructuralScalarFieldRead { .. }
+            | abstract_operations::AbstractOperation::BooleanNot { .. }
+            | abstract_operations::AbstractOperation::BooleanEqual { .. }
+            | abstract_operations::AbstractOperation::IntegerEqual { .. }
+            | abstract_operations::AbstractOperation::IntegerLessThan { .. }
+            | abstract_operations::AbstractOperation::IntegerLessOrEqual { .. }
+            | abstract_operations::AbstractOperation::IntegerBitwiseNot { .. }
+            | abstract_operations::AbstractOperation::IntegerBitOp { .. }
+            | abstract_operations::AbstractOperation::IntegerWiden { .. }
+            | abstract_operations::AbstractOperation::IntegerExactCast { .. }
+            | abstract_operations::AbstractOperation::ScalarRepresentationView { .. }
+            | abstract_operations::AbstractOperation::IntegerBitwiseAnd { .. }
+            | abstract_operations::AbstractOperation::IntegerBitwiseOr { .. }
+            | abstract_operations::AbstractOperation::IntegerBitwiseXor { .. }
+            | abstract_operations::AbstractOperation::IntegerShift { .. }
+            | abstract_operations::AbstractOperation::IntegerArithmetic { .. }
+            | abstract_operations::AbstractOperation::TrappingInteger { .. }
+            | abstract_operations::AbstractOperation::Jump { .. }
+            | abstract_operations::AbstractOperation::Conditional { .. }
+            | abstract_operations::AbstractOperation::StructuralCase { .. }
+            | abstract_operations::AbstractOperation::EstablishAccessReference { .. }
+            | abstract_operations::AbstractOperation::BorrowAt { .. }
+            | abstract_operations::AbstractOperation::UpgradeMutability { .. }
+            | abstract_operations::AbstractOperation::EliminateEmpty { .. }
+            | abstract_operations::AbstractOperation::ExternalCompletion { .. }
+            | abstract_operations::AbstractOperation::Crash { .. }
+            | abstract_operations::AbstractOperation::PrivilegeExit { .. } => {}
         }
 
         if matches!(
@@ -607,7 +685,108 @@ where
                 value,
                 ..
             } => Some((destination.place(), path, None, value.value)),
-            _ => None,
+            O::EstablishActivationClaim { .. }
+            | O::ReleaseActivationClaim { .. }
+            | O::SplitActivationClaim { .. }
+            | O::MergeActivationClaim { .. }
+            | O::EstablishNativeCodeLayout { .. }
+            | O::MachineAddress { .. }
+            | O::ActivateTaskRegister { .. }
+            | O::ReloadSegmentDescriptors { .. }
+            | O::ReadSegmentSelector { .. }
+            | O::ReadTaskRegister { .. }
+            | O::GlobalDescriptorTable { .. }
+            | O::FxState { .. }
+            | O::ObserveStorageLocation { .. }
+            | O::EstablishScalarArray { .. }
+            | O::EstablishStructuralArray { .. }
+            | O::EstablishPrimitiveLocal { .. }
+            | O::PrimitiveLocalStore { .. }
+            | O::PrimitiveScalarRead { .. }
+            | O::StructuralCaseMembership { .. }
+            | O::ByteSequenceSubslice { .. }
+            | O::ByteSequenceRead { .. }
+            | O::ByteSequencePredicate { .. }
+            | O::ByteSequenceEqual { .. }
+            | O::ByteSequenceWrite { .. }
+            | O::StructuralByteSequenceFieldByteStore { .. }
+            | O::ByteSequenceStore { .. }
+            | O::StructuralByteSequenceFieldStore { .. }
+            | O::StructuralByteViewFieldStore { .. }
+            | O::StructuralByteSequenceFieldRead { .. }
+            | O::StructuralByteSequenceFieldLength { .. }
+            | O::ByteSequenceLength { .. }
+            | O::EstablishElementView { .. }
+            | O::ElementViewLength { .. }
+            | O::ElementViewRead { .. }
+            | O::ElementViewWrite { .. }
+            | O::ElementViewSubslice { .. }
+            | O::ElementViewFixedArray { .. }
+            | O::MoveStructuralField { .. }
+            | O::MoveStructuralValue { .. }
+            | O::DecomposeStructuralValue { .. }
+            | O::TransformContent { .. }
+            | O::PackedIntegerUnary { .. }
+            | O::PackedIntegerBinary { .. }
+            | O::PackedFloatUnary { .. }
+            | O::PackedFloatBinary { .. }
+            | O::PackedIntegerTernary { .. }
+            | O::PackedFloatTernary { .. }
+            | O::StructuralLeafCopy { .. }
+            | O::StoreStructuralField { .. }
+            | O::AtomicEvent { .. }
+            | O::EstablishCase { .. }
+            | O::EstablishByteSequenceConcatenation { .. }
+            | O::EstablishByteSequenceLiteral { .. }
+            | O::EstablishTrivialAffineLocal { .. }
+            | O::EstablishZeroedStructural { .. }
+            | O::EstablishStructuralLocal { .. }
+            | O::EstablishRecord { .. }
+            | O::CallStructural { .. }
+            | O::SelectMachine { .. }
+            | O::BoundaryCall { .. }
+            | O::PortWrite { .. }
+            | O::RegisterAccess { .. }
+            | O::Call { .. }
+            | O::IntegerConstant { .. }
+            | O::IeeeFloatConstant { .. }
+            | O::FloatResultPolicy { .. }
+            | O::NearestIeeeFloatFusedMultiplyAdd { .. }
+            | O::IeeeFloatCompare { .. }
+            | O::BooleanConstant { .. }
+            | O::StructuralScalarFieldRead { .. }
+            | O::BooleanNot { .. }
+            | O::BooleanEqual { .. }
+            | O::IntegerEqual { .. }
+            | O::IntegerLessThan { .. }
+            | O::IntegerLessOrEqual { .. }
+            | O::IntegerBitwiseNot { .. }
+            | O::IntegerBitOp { .. }
+            | O::IntegerWiden { .. }
+            | O::IntegerExactCast { .. }
+            | O::ScalarRepresentationView { .. }
+            | O::IntegerBitwiseAnd { .. }
+            | O::IntegerBitwiseOr { .. }
+            | O::IntegerBitwiseXor { .. }
+            | O::IntegerShift { .. }
+            | O::IntegerArithmetic { .. }
+            | O::TrappingInteger { .. }
+            | O::Jump { .. }
+            | O::Conditional { .. }
+            | O::StructuralCase { .. }
+            | O::Return { .. }
+            | O::ReturnUnit { .. }
+            | O::ReturnStructural { .. }
+            | O::EstablishAccessReference { .. }
+            | O::BorrowAt { .. }
+            | O::UpgradeMutability { .. }
+            | O::EstablishReference { .. }
+            | O::ReleaseReference { .. }
+            | O::EliminateEmpty { .. }
+            | O::InvokeNoNormal { .. }
+            | O::ExternalCompletion { .. }
+            | O::Crash { .. }
+            | O::PrivilegeExit { .. } => None,
         };
         if let Some((root, path, field, value)) = field_store
             && let Some(destination) = self.location(root, path, field)
@@ -685,7 +864,18 @@ where
                 {
                     return None;
                 }
-                _ => {}
+                StructuralTypeShape::Opaque
+                | StructuralTypeShape::BorrowingOpaque { .. }
+                | StructuralTypeShape::Reference { .. }
+                | StructuralTypeShape::PrimitiveScalar(_)
+                | StructuralTypeShape::ByteSequence(_)
+                | StructuralTypeShape::Record { .. }
+                | StructuralTypeShape::FixedArray { .. }
+                | StructuralTypeShape::Sum { .. }
+                | StructuralTypeShape::Mixed { .. }
+                | StructuralTypeShape::TargetSum { .. }
+                | StructuralTypeShape::AtomicCell(_)
+                | StructuralTypeShape::TypeParameter => {}
             }
         }
         Some(query)
@@ -800,7 +990,99 @@ where
                     payload_writes.push(self.payload_query(location.root, &location.path, None));
                 }
             }
-            _ => {}
+            O::EstablishActivationClaim { .. }
+            | O::ReleaseActivationClaim { .. }
+            | O::SplitActivationClaim { .. }
+            | O::MergeActivationClaim { .. }
+            | O::EstablishNativeCodeLayout { .. }
+            | O::MachineAddress { .. }
+            | O::ActivateTaskRegister { .. }
+            | O::ReloadSegmentDescriptors { .. }
+            | O::ReadSegmentSelector { .. }
+            | O::ReadTaskRegister { .. }
+            | O::GlobalDescriptorTable { .. }
+            | O::FxState { .. }
+            | O::ObserveStorageLocation { .. }
+            | O::EstablishScalarArray { .. }
+            | O::EstablishStructuralArray { .. }
+            | O::EstablishPrimitiveLocal { .. }
+            | O::PrimitiveLocalStore { .. }
+            | O::PrimitiveScalarRead { .. }
+            | O::StructuralCaseMembership { .. }
+            | O::ByteSequenceSubslice { .. }
+            | O::ByteSequenceRead { .. }
+            | O::ByteSequencePredicate { .. }
+            | O::ByteSequenceEqual { .. }
+            | O::StructuralByteSequenceFieldRead { .. }
+            | O::StructuralByteSequenceFieldLength { .. }
+            | O::ByteSequenceLength { .. }
+            | O::EstablishElementView { .. }
+            | O::ElementViewLength { .. }
+            | O::ElementViewRead { .. }
+            | O::ElementViewSubslice { .. }
+            | O::ElementViewFixedArray { .. }
+            | O::MoveStructuralField { .. }
+            | O::MoveStructuralValue { .. }
+            | O::DecomposeStructuralValue { .. }
+            | O::TransformContent { .. }
+            | O::PackedIntegerUnary { .. }
+            | O::PackedIntegerBinary { .. }
+            | O::PackedFloatUnary { .. }
+            | O::PackedFloatBinary { .. }
+            | O::PackedIntegerTernary { .. }
+            | O::PackedFloatTernary { .. }
+            | O::StructuralLeafCopy { .. }
+            | O::StoreStructuralField { .. }
+            | O::EstablishCase { .. }
+            | O::EstablishByteSequenceConcatenation { .. }
+            | O::EstablishByteSequenceLiteral { .. }
+            | O::EstablishTrivialAffineLocal { .. }
+            | O::EstablishZeroedStructural { .. }
+            | O::EstablishStructuralLocal { .. }
+            | O::EstablishRecord { .. }
+            | O::SelectMachine { .. }
+            | O::PortWrite { .. }
+            | O::RegisterAccess { .. }
+            | O::Call { .. }
+            | O::IntegerConstant { .. }
+            | O::IeeeFloatConstant { .. }
+            | O::FloatResultPolicy { .. }
+            | O::NearestIeeeFloatFusedMultiplyAdd { .. }
+            | O::IeeeFloatCompare { .. }
+            | O::BooleanConstant { .. }
+            | O::StructuralScalarFieldRead { .. }
+            | O::BooleanNot { .. }
+            | O::BooleanEqual { .. }
+            | O::IntegerEqual { .. }
+            | O::IntegerLessThan { .. }
+            | O::IntegerLessOrEqual { .. }
+            | O::IntegerBitwiseNot { .. }
+            | O::IntegerBitOp { .. }
+            | O::IntegerWiden { .. }
+            | O::IntegerExactCast { .. }
+            | O::ScalarRepresentationView { .. }
+            | O::IntegerBitwiseAnd { .. }
+            | O::IntegerBitwiseOr { .. }
+            | O::IntegerBitwiseXor { .. }
+            | O::IntegerShift { .. }
+            | O::IntegerArithmetic { .. }
+            | O::TrappingInteger { .. }
+            | O::Jump { .. }
+            | O::Conditional { .. }
+            | O::StructuralCase { .. }
+            | O::Return { .. }
+            | O::ReturnUnit { .. }
+            | O::ReturnStructural { .. }
+            | O::EstablishAccessReference { .. }
+            | O::BorrowAt { .. }
+            | O::UpgradeMutability { .. }
+            | O::EstablishReference { .. }
+            | O::ReleaseReference { .. }
+            | O::EliminateEmpty { .. }
+            | O::InvokeNoNormal { .. }
+            | O::ExternalCompletion { .. }
+            | O::Crash { .. }
+            | O::PrivilegeExit { .. } => {}
         }
         if !payload_writes.is_empty() {
             self.graph
@@ -878,7 +1160,108 @@ where
                         )
                     })
                 }
-                _ => false,
+                O::EstablishActivationClaim { .. }
+                | O::ReleaseActivationClaim { .. }
+                | O::SplitActivationClaim { .. }
+                | O::MergeActivationClaim { .. }
+                | O::EstablishNativeCodeLayout { .. }
+                | O::MachineAddress { .. }
+                | O::ActivateTaskRegister { .. }
+                | O::ReloadSegmentDescriptors { .. }
+                | O::ReadSegmentSelector { .. }
+                | O::ReadTaskRegister { .. }
+                | O::GlobalDescriptorTable { .. }
+                | O::FxState { .. }
+                | O::ObserveStorageLocation { .. }
+                | O::EstablishScalarArray { .. }
+                | O::EstablishStructuralArray { .. }
+                | O::EstablishPrimitiveLocal { .. }
+                | O::PrimitiveLocalStore { .. }
+                | O::PrimitiveScalarRead { .. }
+                | O::StructuralCaseMembership { .. }
+                | O::ByteSequenceSubslice { .. }
+                | O::ByteSequenceRead { .. }
+                | O::ByteSequencePredicate { .. }
+                | O::ByteSequenceEqual { .. }
+                | O::ByteSequenceWrite { .. }
+                | O::StructuralByteSequenceFieldByteStore { .. }
+                | O::ByteSequenceStore { .. }
+                | O::StructuralByteSequenceFieldStore { .. }
+                | O::StructuralByteViewFieldStore { .. }
+                | O::StructuralByteSequenceFieldRead { .. }
+                | O::StructuralByteSequenceFieldLength { .. }
+                | O::ByteSequenceLength { .. }
+                | O::ElementViewLength { .. }
+                | O::ElementViewRead { .. }
+                | O::ElementViewWrite { .. }
+                | O::ElementViewSubslice { .. }
+                | O::ElementViewFixedArray { .. }
+                | O::WriteOnlyPrimitiveStore { .. }
+                | O::StructuralScalarFieldStore { .. }
+                | O::MoveStructuralField { .. }
+                | O::MoveStructuralValue { .. }
+                | O::DecomposeStructuralValue { .. }
+                | O::TransformContent { .. }
+                | O::PackedIntegerUnary { .. }
+                | O::PackedIntegerBinary { .. }
+                | O::PackedFloatUnary { .. }
+                | O::PackedFloatBinary { .. }
+                | O::PackedIntegerTernary { .. }
+                | O::PackedFloatTernary { .. }
+                | O::StructuralLeafCopy { .. }
+                | O::StoreStructuralField { .. }
+                | O::AtomicEvent { .. }
+                | O::EstablishCase { .. }
+                | O::EstablishByteSequenceConcatenation { .. }
+                | O::EstablishByteSequenceLiteral { .. }
+                | O::EstablishTrivialAffineLocal { .. }
+                | O::EstablishZeroedStructural { .. }
+                | O::EstablishStructuralLocal { .. }
+                | O::EstablishRecord { .. }
+                | O::CallStructural { .. }
+                | O::SelectMachine { .. }
+                | O::BoundaryCall { .. }
+                | O::PortWrite { .. }
+                | O::RegisterAccess { .. }
+                | O::Call { .. }
+                | O::IntegerConstant { .. }
+                | O::IeeeFloatConstant { .. }
+                | O::FloatResultPolicy { .. }
+                | O::NearestIeeeFloatFusedMultiplyAdd { .. }
+                | O::IeeeFloatCompare { .. }
+                | O::BooleanConstant { .. }
+                | O::StructuralScalarFieldRead { .. }
+                | O::BooleanNot { .. }
+                | O::BooleanEqual { .. }
+                | O::IntegerEqual { .. }
+                | O::IntegerLessThan { .. }
+                | O::IntegerLessOrEqual { .. }
+                | O::IntegerBitwiseNot { .. }
+                | O::IntegerBitOp { .. }
+                | O::IntegerWiden { .. }
+                | O::IntegerExactCast { .. }
+                | O::ScalarRepresentationView { .. }
+                | O::IntegerBitwiseAnd { .. }
+                | O::IntegerBitwiseOr { .. }
+                | O::IntegerBitwiseXor { .. }
+                | O::IntegerShift { .. }
+                | O::IntegerArithmetic { .. }
+                | O::TrappingInteger { .. }
+                | O::Jump { .. }
+                | O::Conditional { .. }
+                | O::StructuralCase { .. }
+                | O::Return { .. }
+                | O::ReturnUnit { .. }
+                | O::ReturnStructural { .. }
+                | O::EstablishAccessReference { .. }
+                | O::BorrowAt { .. }
+                | O::UpgradeMutability { .. }
+                | O::ReleaseReference { .. }
+                | O::EliminateEmpty { .. }
+                | O::InvokeNoNormal { .. }
+                | O::ExternalCompletion { .. }
+                | O::Crash { .. }
+                | O::PrivilegeExit { .. } => false,
             };
             if self.slot_kind.tracks_references() && captures_storage {
                 self.graph.storage_derivations.insert((
@@ -939,7 +1322,107 @@ where
                 owned_path = StructuralCopyPath::Ordinary(source.path.clone());
                 (result, &source.place, &owned_path)
             }
-            _ => return None,
+            O::EstablishActivationClaim { .. }
+            | O::ReleaseActivationClaim { .. }
+            | O::SplitActivationClaim { .. }
+            | O::MergeActivationClaim { .. }
+            | O::EstablishNativeCodeLayout { .. }
+            | O::MachineAddress { .. }
+            | O::ActivateTaskRegister { .. }
+            | O::ReloadSegmentDescriptors { .. }
+            | O::ReadSegmentSelector { .. }
+            | O::ReadTaskRegister { .. }
+            | O::GlobalDescriptorTable { .. }
+            | O::FxState { .. }
+            | O::ObserveStorageLocation { .. }
+            | O::EstablishScalarArray { .. }
+            | O::EstablishStructuralArray { .. }
+            | O::EstablishPrimitiveLocal { .. }
+            | O::PrimitiveLocalStore { .. }
+            | O::PrimitiveScalarRead { .. }
+            | O::StructuralCaseMembership { .. }
+            | O::ByteSequenceSubslice { .. }
+            | O::ByteSequenceRead { .. }
+            | O::ByteSequencePredicate { .. }
+            | O::ByteSequenceEqual { .. }
+            | O::ByteSequenceWrite { .. }
+            | O::StructuralByteSequenceFieldByteStore { .. }
+            | O::ByteSequenceStore { .. }
+            | O::StructuralByteSequenceFieldStore { .. }
+            | O::StructuralByteViewFieldStore { .. }
+            | O::StructuralByteSequenceFieldRead { .. }
+            | O::StructuralByteSequenceFieldLength { .. }
+            | O::ByteSequenceLength { .. }
+            | O::EstablishElementView { .. }
+            | O::ElementViewLength { .. }
+            | O::ElementViewRead { .. }
+            | O::ElementViewWrite { .. }
+            | O::ElementViewSubslice { .. }
+            | O::ElementViewFixedArray { .. }
+            | O::WriteOnlyPrimitiveStore { .. }
+            | O::StructuralScalarFieldStore { .. }
+            | O::MoveStructuralField { .. }
+            | O::DecomposeStructuralValue { .. }
+            | O::PackedIntegerUnary { .. }
+            | O::PackedIntegerBinary { .. }
+            | O::PackedFloatUnary { .. }
+            | O::PackedFloatBinary { .. }
+            | O::PackedIntegerTernary { .. }
+            | O::PackedFloatTernary { .. }
+            | O::StoreStructuralField { .. }
+            | O::AtomicEvent { .. }
+            | O::EstablishCase { .. }
+            | O::EstablishByteSequenceConcatenation { .. }
+            | O::EstablishByteSequenceLiteral { .. }
+            | O::EstablishTrivialAffineLocal { .. }
+            | O::EstablishZeroedStructural { .. }
+            | O::EstablishStructuralLocal { .. }
+            | O::EstablishRecord { .. }
+            | O::CallStructural { .. }
+            | O::SelectMachine { .. }
+            | O::BoundaryCall { .. }
+            | O::PortWrite { .. }
+            | O::RegisterAccess { .. }
+            | O::Call { .. }
+            | O::IntegerConstant { .. }
+            | O::IeeeFloatConstant { .. }
+            | O::FloatResultPolicy { .. }
+            | O::NearestIeeeFloatFusedMultiplyAdd { .. }
+            | O::IeeeFloatCompare { .. }
+            | O::BooleanConstant { .. }
+            | O::StructuralScalarFieldRead { .. }
+            | O::BooleanNot { .. }
+            | O::BooleanEqual { .. }
+            | O::IntegerEqual { .. }
+            | O::IntegerLessThan { .. }
+            | O::IntegerLessOrEqual { .. }
+            | O::IntegerBitwiseNot { .. }
+            | O::IntegerBitOp { .. }
+            | O::IntegerWiden { .. }
+            | O::IntegerExactCast { .. }
+            | O::ScalarRepresentationView { .. }
+            | O::IntegerBitwiseAnd { .. }
+            | O::IntegerBitwiseOr { .. }
+            | O::IntegerBitwiseXor { .. }
+            | O::IntegerShift { .. }
+            | O::IntegerArithmetic { .. }
+            | O::TrappingInteger { .. }
+            | O::Jump { .. }
+            | O::Conditional { .. }
+            | O::StructuralCase { .. }
+            | O::Return { .. }
+            | O::ReturnUnit { .. }
+            | O::ReturnStructural { .. }
+            | O::EstablishAccessReference { .. }
+            | O::BorrowAt { .. }
+            | O::UpgradeMutability { .. }
+            | O::EstablishReference { .. }
+            | O::ReleaseReference { .. }
+            | O::EliminateEmpty { .. }
+            | O::InvokeNoNormal { .. }
+            | O::ExternalCompletion { .. }
+            | O::Crash { .. }
+            | O::PrivilegeExit { .. } => return None,
         };
         let destination = DescriptorLocation::whole(result.place);
         let location = match path {
@@ -1141,7 +1624,109 @@ where
                     )?;
                     self.location(result.place, &path, None)?
                 }
-                _ => self.location(result.place, &[], Some(field.field))?,
+                O::EstablishActivationClaim { .. }
+                | O::ReleaseActivationClaim { .. }
+                | O::SplitActivationClaim { .. }
+                | O::MergeActivationClaim { .. }
+                | O::EstablishNativeCodeLayout { .. }
+                | O::MachineAddress { .. }
+                | O::ActivateTaskRegister { .. }
+                | O::ReloadSegmentDescriptors { .. }
+                | O::ReadSegmentSelector { .. }
+                | O::ReadTaskRegister { .. }
+                | O::GlobalDescriptorTable { .. }
+                | O::FxState { .. }
+                | O::ObserveStorageLocation { .. }
+                | O::EstablishScalarArray { .. }
+                | O::EstablishStructuralArray { .. }
+                | O::EstablishPrimitiveLocal { .. }
+                | O::PrimitiveLocalStore { .. }
+                | O::PrimitiveScalarRead { .. }
+                | O::StructuralCaseMembership { .. }
+                | O::ByteSequenceSubslice { .. }
+                | O::ByteSequenceRead { .. }
+                | O::ByteSequencePredicate { .. }
+                | O::ByteSequenceEqual { .. }
+                | O::ByteSequenceWrite { .. }
+                | O::StructuralByteSequenceFieldByteStore { .. }
+                | O::ByteSequenceStore { .. }
+                | O::StructuralByteSequenceFieldStore { .. }
+                | O::StructuralByteViewFieldStore { .. }
+                | O::StructuralByteSequenceFieldRead { .. }
+                | O::StructuralByteSequenceFieldLength { .. }
+                | O::ByteSequenceLength { .. }
+                | O::EstablishElementView { .. }
+                | O::ElementViewLength { .. }
+                | O::ElementViewRead { .. }
+                | O::ElementViewWrite { .. }
+                | O::ElementViewSubslice { .. }
+                | O::ElementViewFixedArray { .. }
+                | O::WriteOnlyPrimitiveStore { .. }
+                | O::StructuralScalarFieldStore { .. }
+                | O::MoveStructuralField { .. }
+                | O::MoveStructuralValue { .. }
+                | O::DecomposeStructuralValue { .. }
+                | O::TransformContent { .. }
+                | O::PackedIntegerUnary { .. }
+                | O::PackedIntegerBinary { .. }
+                | O::PackedFloatUnary { .. }
+                | O::PackedFloatBinary { .. }
+                | O::PackedIntegerTernary { .. }
+                | O::PackedFloatTernary { .. }
+                | O::StructuralLeafCopy { .. }
+                | O::StoreStructuralField { .. }
+                | O::AtomicEvent { .. }
+                | O::EstablishByteSequenceConcatenation { .. }
+                | O::EstablishByteSequenceLiteral { .. }
+                | O::EstablishTrivialAffineLocal { .. }
+                | O::EstablishZeroedStructural { .. }
+                | O::EstablishStructuralLocal { .. }
+                | O::EstablishRecord { .. }
+                | O::CallStructural { .. }
+                | O::SelectMachine { .. }
+                | O::BoundaryCall { .. }
+                | O::PortWrite { .. }
+                | O::RegisterAccess { .. }
+                | O::Call { .. }
+                | O::IntegerConstant { .. }
+                | O::IeeeFloatConstant { .. }
+                | O::FloatResultPolicy { .. }
+                | O::NearestIeeeFloatFusedMultiplyAdd { .. }
+                | O::IeeeFloatCompare { .. }
+                | O::BooleanConstant { .. }
+                | O::StructuralScalarFieldRead { .. }
+                | O::BooleanNot { .. }
+                | O::BooleanEqual { .. }
+                | O::IntegerEqual { .. }
+                | O::IntegerLessThan { .. }
+                | O::IntegerLessOrEqual { .. }
+                | O::IntegerBitwiseNot { .. }
+                | O::IntegerBitOp { .. }
+                | O::IntegerWiden { .. }
+                | O::IntegerExactCast { .. }
+                | O::ScalarRepresentationView { .. }
+                | O::IntegerBitwiseAnd { .. }
+                | O::IntegerBitwiseOr { .. }
+                | O::IntegerBitwiseXor { .. }
+                | O::IntegerShift { .. }
+                | O::IntegerArithmetic { .. }
+                | O::TrappingInteger { .. }
+                | O::Jump { .. }
+                | O::Conditional { .. }
+                | O::StructuralCase { .. }
+                | O::Return { .. }
+                | O::ReturnUnit { .. }
+                | O::ReturnStructural { .. }
+                | O::EstablishAccessReference { .. }
+                | O::BorrowAt { .. }
+                | O::UpgradeMutability { .. }
+                | O::EstablishReference { .. }
+                | O::ReleaseReference { .. }
+                | O::EliminateEmpty { .. }
+                | O::InvokeNoNormal { .. }
+                | O::ExternalCompletion { .. }
+                | O::Crash { .. }
+                | O::PrivilegeExit { .. } => self.location(result.place, &[], Some(field.field))?,
             };
             if let terminal_psi::RecordFieldValue::Scalar { value, .. }
             | terminal_psi::RecordFieldValue::PendingScalar { value } = &field.value

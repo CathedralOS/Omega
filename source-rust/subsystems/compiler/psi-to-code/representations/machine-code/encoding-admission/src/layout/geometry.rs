@@ -530,7 +530,7 @@ pub fn resolve_baseline_branches(
                         current_block_index = next as usize;
                     }
                     State::Visiting => break State::Cycle,
-                    known => break known,
+                    known @ State::Cycle | known @ State::End(..) => break known,
                 }
             };
             for visited_block_index in path.drain(..) {

@@ -244,7 +244,24 @@ fn control_provenance(
                         role: target_vocabulary::InstallationCallRole::Work,
                     },
                 ),
-                _ => return Err(ResolvedFragmentEmissionError::ArtifactMismatch),
+                SelectedTerminator::EliminateEmpty { .. }
+                | SelectedTerminator::OperationTrap { .. }
+                | SelectedTerminator::Crash { .. }
+                | SelectedTerminator::PrivilegeExit { .. }
+                | SelectedTerminator::HostedExitProcess { .. }
+                | SelectedTerminator::Jump { .. }
+                | SelectedTerminator::ConditionalBranch { .. }
+                | SelectedTerminator::ConditionalBranchZero { .. }
+                | SelectedTerminator::ConditionalBranchU64LessThan { .. }
+                | SelectedTerminator::ConditionalBranchI64LessThan { .. }
+                | SelectedTerminator::ConditionalBranchU64GreaterOrEqual { .. }
+                | SelectedTerminator::ConditionalBranchI64GreaterOrEqual { .. }
+                | SelectedTerminator::ConditionalBranchU64LessOrEqual { .. }
+                | SelectedTerminator::ConditionalBranchU64GreaterThan { .. }
+                | SelectedTerminator::Return { .. }
+                | SelectedTerminator::TailCall { .. } => {
+                    return Err(ResolvedFragmentEmissionError::ArtifactMismatch);
+                }
             };
             if terminal.id != instruction.id || row.owner != owner {
                 return Err(ResolvedFragmentEmissionError::ArtifactMismatch);

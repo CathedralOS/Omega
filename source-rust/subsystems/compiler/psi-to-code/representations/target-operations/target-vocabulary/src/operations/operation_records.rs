@@ -121,7 +121,10 @@ pub fn atomic_storage_integer_type_closed(
         {
             Some(integer)
         }
-        _ => None,
+        ClosedScalarType::Boolean
+        | ClosedScalarType::Integer(_)
+        | ClosedScalarType::IeeeFloat(_)
+        | ClosedScalarType::Callable(_) => None,
     }
 }
 

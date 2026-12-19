@@ -7,6 +7,7 @@
 //! use legalized_operations::legality;
 //! ```
 #![forbid(unsafe_code)]
+#![deny(clippy::wildcard_enum_match_arm)]
 
 // Target-legal execution plans consumed by native instruction selection.
 //
