@@ -5056,3 +5056,40 @@ fn applied_nested_data_type_references_resolve_member_fields_and_reject_mismatch
         refused.refusals()
     );
 }
+
+#[test]
+fn boundary_slot_view_consts_inherited_calls_and_runtime_record_refusal_twins() {
+    let valid = "
+        boundary trait TimeObservation {}
+        data NoState {}
+        trait ClockOps<S> {
+            machine now(state: @mutable S) -> u64 reaches TimeObservation;
+        }
+        boundary trait WallClock: ClockOps<NoState> {}
+        const RealClock: ClockOps<NoState> = WallClock;
+        machine entry() -> u64 reaches TimeObservation {
+            mutable none: NoState = NoState {};
+            WallClock::now(@mutable none)
+        }
+    ";
+    let typed = parse_resolve_and_type(valid);
+    assert!(typed.is_ok(), "{:?}", typed.typing_diagnostics());
+
+    let runtime_record = format!(
+        "{valid}
+        data Holder {{ clock: ClockOps<NoState>; }}
+        machine make_direct() -> Holder {{ Holder {{ clock: WallClock }} }}
+        machine make_via_const() -> Holder {{ Holder {{ clock: RealClock }} }}"
+    );
+    let refused = parse_resolve_and_type(&runtime_record);
+    assert!(
+        refused
+            .typing_diagnostics()
+            .iter()
+            .filter(|diag| diag.message.contains("proxy"))
+            .count()
+            >= 2,
+        "placing boundary slot view directly or via const in runtime record must refuse and name proxy route, got {:?}",
+        refused.typing_diagnostics()
+    );
+}

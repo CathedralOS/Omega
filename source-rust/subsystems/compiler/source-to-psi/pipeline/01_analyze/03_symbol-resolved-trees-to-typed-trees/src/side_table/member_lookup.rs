@@ -418,6 +418,114 @@ impl<'input> SideTableTyper<'input> {
         self.record_diagnostic(TypeRefusalKind::ContractMismatch, span, None, None, message);
     }
 
+    pub(super) fn trait_application_satisfies(&mut self, actual: TypeId, expected: TypeId) -> bool {
+        let Some(exp_row) = self.typed.type_pool.row(expected) else {
+            return false;
+        };
+        if !matches!(exp_row.kind, TypeKind::Data | TypeKind::GenericInstance)
+            || self.find_trait_schema(exp_row.data_first).is_none()
+        {
+            return false;
+        }
+        let Some(act_row) = self.typed.type_pool.row(actual) else {
+            return false;
+        };
+        if !matches!(act_row.kind, TypeKind::Data | TypeKind::GenericInstance)
+            || self.find_trait_schema(act_row.data_first).is_none()
+        {
+            return false;
+        }
+        let mut pending = vec![actual];
+        let mut seen = Vec::new();
+        while let Some(candidate) = pending.pop() {
+            if candidate == expected {
+                return true;
+            }
+            if seen.contains(&candidate) || seen.len() >= self.trait_schemas.len() {
+                continue;
+            }
+            seen.push(candidate);
+            let Some(row) = self.typed.type_pool.row(candidate) else {
+                continue;
+            };
+            let Some(&schema_index) = self.trait_schema_by_symbol.get(row.data_first) else {
+                continue;
+            };
+            let schema = &self.trait_schemas[schema_index];
+            let arguments = match row.kind {
+                TypeKind::Data => &[][..],
+                TypeKind::GenericInstance => self
+                    .typed
+                    .type_pool
+                    .arguments_slice(row.data_second, row.data_third),
+                _ => continue,
+            };
+            if arguments.len() != schema.type_param_count as usize {
+                continue;
+            }
+            let bindings =
+                generic_bindings_for_owner(&self.generic_params, schema.symbol_id, arguments);
+            let parents: Vec<TypeId> = schema
+                .parent_applications
+                .iter()
+                .copied()
+                .chain(schema.refined_application)
+                .collect();
+            for ancestor in parents {
+                pending.push(substitute_type(
+                    &mut self.typed.type_pool,
+                    ancestor,
+                    &bindings,
+                ));
+            }
+        }
+        false
+    }
+
+    pub(super) fn is_boundary_slot_expression(
+        &self,
+        expression: ExpressionHandle,
+        actual: TypeId,
+        depth: usize,
+    ) -> bool {
+        if depth >= 8 {
+            return false;
+        }
+        if let Some(row) = self.typed.type_pool.row(actual)
+            && matches!(row.kind, TypeKind::Data | TypeKind::GenericInstance)
+            && let Some(schema) = self.find_trait_schema(row.data_first)
+            && let Item::Trait(trait_def) = self.ast.items.item(schema.declaration)
+            && trait_def.is_boundary
+        {
+            return true;
+        }
+        if let Some(symbol) = self
+            .resolved
+            .expression_symbol(self.dense_index, expression)
+        {
+            if let Some(schema) = self.find_trait_schema(symbol.raw())
+                && let Item::Trait(trait_def) = self.ast.items.item(schema.declaration)
+                && trait_def.is_boundary
+            {
+                return true;
+            }
+            for &item_handle in &self.ast.roots.items {
+                if self.resolved.item_symbol(self.dense_index, item_handle) == Some(symbol)
+                    && let Item::Const(constant) = self.ast.items.item(item_handle)
+                {
+                    let value = constant.value();
+                    let value_ty = self
+                        .dense_index
+                        .expression_slot(value)
+                        .and_then(|slot| self.typed.expression_type(slot))
+                        .unwrap_or(TypeId::UNIT);
+                    return self.is_boundary_slot_expression(value, value_ty, depth + 1);
+                }
+            }
+        }
+        false
+    }
+
     pub(super) fn trait_inherits_or_equals(&self, concrete: SymbolId, required: SymbolId) -> bool {
         if concrete == required {
             return true;
