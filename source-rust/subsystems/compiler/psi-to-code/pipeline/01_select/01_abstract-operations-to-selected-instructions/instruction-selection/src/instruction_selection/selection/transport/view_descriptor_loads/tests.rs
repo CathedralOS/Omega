@@ -3816,3 +3816,258 @@ fn local_slot_forwarding_and_dse_guard_obligation_roles_and_inlined_obligations(
     );
     assert_eq!(func.blocks[0].instructions.len(), 4);
 }
+
+#[test]
+fn plain_store_without_write_memory_role_conservatively_invalidates_descriptor_reuse() {
+    let place = PlaceId::new(1).unwrap();
+    let vregs = vec![
+        vreg(
+            0,
+            VirtualRegisterOrigin::StructuralParameter {
+                parameter_index: 0,
+                place,
+            },
+        ),
+        vreg(
+            1,
+            VirtualRegisterOrigin::InstructionResult {
+                instruction: SelectedInstructionId(0),
+                source_value: ValueId::new(1).unwrap(),
+            },
+        ),
+        vreg(
+            2,
+            VirtualRegisterOrigin::InstructionResult {
+                instruction: SelectedInstructionId(2),
+                source_value: ValueId::new(2).unwrap(),
+            },
+        ),
+        vreg(
+            3,
+            VirtualRegisterOrigin::InstructionResult {
+                instruction: SelectedInstructionId(3),
+                source_value: ValueId::new(3).unwrap(),
+            },
+        ),
+    ];
+    let instructions = vec![
+        inst(
+            0,
+            SelectedInstructionKind::Load64 { byte_offset: 8 },
+            vec![
+                op(0, 0, RegisterOperandAccess::Use),
+                op(1, 1, RegisterOperandAccess::Def),
+            ],
+        ),
+        inst(
+            1,
+            SelectedInstructionKind::Store {
+                byte_offset: 8,
+                byte_size: 8,
+            },
+            vec![
+                op(0, 0, RegisterOperandAccess::Use),
+                op(1, 1, RegisterOperandAccess::Use),
+            ],
+        ),
+        inst(
+            2,
+            SelectedInstructionKind::Load64 { byte_offset: 8 },
+            vec![
+                op(0, 0, RegisterOperandAccess::Use),
+                op(1, 2, RegisterOperandAccess::Def),
+            ],
+        ),
+        inst(
+            3,
+            SelectedInstructionKind::WrappingAddI64,
+            vec![
+                op(0, 1, RegisterOperandAccess::Use),
+                op(1, 2, RegisterOperandAccess::Use),
+                op(2, 3, RegisterOperandAccess::Def),
+            ],
+        ),
+    ];
+    // Store instruction 1 only carries a ReadPlace row and no Write* row: must
+    // be treated as an opaque write, not as writing nothing.
+    let accesses = vec![
+        SelectedMemoryAccess {
+            instruction: SelectedInstructionId(0),
+            origin: SelectedMemoryAccessOrigin::Operation(OperationId::new(1).unwrap()),
+            place,
+            byte_offset: 8,
+            byte_count: 8,
+            role: SelectedMemoryAccessRole::ReadPlace,
+        },
+        SelectedMemoryAccess {
+            instruction: SelectedInstructionId(1),
+            origin: SelectedMemoryAccessOrigin::Operation(OperationId::new(2).unwrap()),
+            place,
+            byte_offset: 8,
+            byte_count: 8,
+            role: SelectedMemoryAccessRole::ReadPlace,
+        },
+        SelectedMemoryAccess {
+            instruction: SelectedInstructionId(2),
+            origin: SelectedMemoryAccessOrigin::Operation(OperationId::new(3).unwrap()),
+            place,
+            byte_offset: 8,
+            byte_count: 8,
+            role: SelectedMemoryAccessRole::ReadPlace,
+        },
+    ];
+    let mut func = make_view_function(instructions, vregs, accesses, 3);
+    cleanup(&mut func);
+    let load_count = func.blocks[0]
+        .instructions
+        .iter()
+        .filter(|i| matches!(i.kind, SelectedInstructionKind::Load64 { .. }))
+        .count();
+    assert_eq!(
+        load_count, 2,
+        "Store without any explicit Write* memory access role must conservatively invalidate cached descriptor loads"
+    );
+}
+
+#[test]
+fn pure_expr_cse_rejects_early_clobber_and_preserves_operation_continuation_provenance() {
+    use selected_instructions::{
+        SelectedInstructionProvenance, SelectedInstructionProvenanceData, SelectedSuccessor,
+        SelectedSuccessorRole,
+    };
+
+    let make_add_fn = |early_clobber_second: bool, op_continuation_with_prov: bool| {
+        let vregs = vec![
+            vreg(
+                0,
+                VirtualRegisterOrigin::EntryParameter {
+                    parameter_index: 0,
+                    source_value: ValueId::new(1).unwrap(),
+                },
+            ),
+            vreg(
+                1,
+                VirtualRegisterOrigin::EntryParameter {
+                    parameter_index: 1,
+                    source_value: ValueId::new(2).unwrap(),
+                },
+            ),
+            vreg(
+                2,
+                VirtualRegisterOrigin::InstructionResult {
+                    instruction: SelectedInstructionId(0),
+                    source_value: ValueId::new(3).unwrap(),
+                },
+            ),
+            vreg(
+                3,
+                VirtualRegisterOrigin::InstructionResult {
+                    instruction: SelectedInstructionId(1),
+                    source_value: ValueId::new(4).unwrap(),
+                },
+            ),
+            vreg(
+                4,
+                VirtualRegisterOrigin::InstructionResult {
+                    instruction: SelectedInstructionId(2),
+                    source_value: ValueId::new(5).unwrap(),
+                },
+            ),
+        ];
+        let mut second_dst = op(2, 3, RegisterOperandAccess::Def);
+        second_dst.early_clobber = early_clobber_second;
+        let mut second_add = inst(
+            1,
+            SelectedInstructionKind::WrappingAddI64,
+            vec![
+                op(0, 0, RegisterOperandAccess::Use),
+                op(1, 1, RegisterOperandAccess::Use),
+                second_dst,
+            ],
+        );
+        if op_continuation_with_prov {
+            second_add.provenance =
+                SelectedInstructionProvenance::from_data(SelectedInstructionProvenanceData {
+                    operations: vec![OperationId::new(9).unwrap()],
+                    values: vec![ValueId::new(4).unwrap()],
+                    ..Default::default()
+                });
+        }
+        let instructions = vec![
+            inst(
+                0,
+                SelectedInstructionKind::WrappingAddI64,
+                vec![
+                    op(0, 0, RegisterOperandAccess::Use),
+                    op(1, 1, RegisterOperandAccess::Use),
+                    op(2, 2, RegisterOperandAccess::Def),
+                ],
+            ),
+            second_add,
+            inst(
+                2,
+                SelectedInstructionKind::WrappingAddI64,
+                vec![
+                    op(0, 2, RegisterOperandAccess::Use),
+                    op(1, 3, RegisterOperandAccess::Use),
+                    op(2, 4, RegisterOperandAccess::Def),
+                ],
+            ),
+        ];
+        let mut func = make_view_function(instructions, vregs, Vec::new(), 4);
+        if op_continuation_with_prov {
+            func.blocks[0].terminator = SelectedTerminator::Jump {
+                instruction: inst(99, SelectedInstructionKind::Jump, Vec::new()),
+                successor: SelectedSuccessor {
+                    role: SelectedSuccessorRole::OperationContinuation {
+                        operation: OperationId::new(10).unwrap(),
+                    },
+                    psi_edge: None,
+                    block: SelectedBlockId(0),
+                    source_target: BlockId::new(1).unwrap(),
+                    bindings: Vec::new(),
+                    structural_bindings: Vec::new(),
+                    structural_case: None,
+                    work: Vec::new(),
+                },
+            };
+        }
+        func
+    };
+
+    // Baseline: both identical adds deduplicate.
+    let mut baseline = make_add_fn(false, false);
+    cleanup(&mut baseline);
+    assert_eq!(
+        baseline.blocks[0]
+            .instructions
+            .iter()
+            .filter(|i| i.kind == SelectedInstructionKind::WrappingAddI64)
+            .count(),
+        2
+    );
+
+    // Early-clobber def must NOT be deduplicated.
+    let mut with_ec = make_add_fn(true, false);
+    cleanup(&mut with_ec);
+    assert_eq!(
+        with_ec.blocks[0]
+            .instructions
+            .iter()
+            .filter(|i| i.kind == SelectedInstructionKind::WrappingAddI64)
+            .count(),
+        3
+    );
+
+    // OperationContinuation block with non-empty operations/values provenance must NOT drop it.
+    let mut with_op_cont = make_add_fn(false, true);
+    cleanup(&mut with_op_cont);
+    assert_eq!(
+        with_op_cont.blocks[0]
+            .instructions
+            .iter()
+            .filter(|i| i.kind == SelectedInstructionKind::WrappingAddI64)
+            .count(),
+        3
+    );
+}
