@@ -5,7 +5,7 @@ use diagnostics::Diagnostic;
 use provider_admission::AdmittedNativeProviders;
 use semantic_vocabulary::{MachineId, ScalarType, StructuralTypeId};
 use target::{ExecutableImageEmissionRequest, NativeTarget, TargetProfile};
-use terminal_psi::{TargetMachineCallable, TerminalModule};
+use terminal_psi::{BoundaryParameterKind, TargetMachineCallable, TerminalModule};
 
 use crate::wasm::codec::{
     BlockType, ConstExpr, DefinedFunction, ElemSegment, Export, ExportKind, FuncType, Instruction,
@@ -97,10 +97,32 @@ pub(crate) fn emit_wasm_module(
         if let Some(meta) = fn_metas.get(&spec.machine_id)
             && exported_names.insert(spec.export_name.clone())
         {
+            let exported_func_idx = request
+                .plan
+                .functions
+                .iter()
+                .find(|abstract_function| abstract_function.machine == spec.machine_id)
+                .map_or(meta.wasm_func_idx, |abstract_function| {
+                    let declared_parameter_order = request
+                        .module
+                        .machine(spec.machine_id)
+                        .map(|machine| machine.contract.parameter_order.as_slice());
+                    resolve_foreign_export_function_index(
+                        &spec.export_name,
+                        declared_parameter_order,
+                        meta,
+                        abstract_function.parameters.len(),
+                        abstract_function.structural_parameters.len(),
+                        is_memory64,
+                        imported_count,
+                        &mut types,
+                        &mut functions,
+                    )
+                });
             exports.push(Export {
                 name: spec.export_name.clone(),
                 kind: ExportKind::Func,
-                index: meta.wasm_func_idx,
+                index: exported_func_idx,
             });
             exported_symbols.push(spec.export_name.clone());
         }
@@ -709,6 +731,127 @@ fn zero_value_instruction(param_ty: ValType) -> Instruction {
     }
 }
 
+fn parameter_order_requires_export_adapter(
+    parameter_order: &[BoundaryParameterKind],
+    scalar_parameter_count: usize,
+    structural_parameter_count: usize,
+) -> bool {
+    let mut counted_scalars = 0usize;
+    let mut counted_structurals = 0usize;
+    let mut seen_structural = false;
+    let mut has_scalar_after_structural = false;
+
+    for parameter_kind in parameter_order {
+        match parameter_kind {
+            BoundaryParameterKind::Scalar => {
+                counted_scalars += 1;
+                if seen_structural {
+                    has_scalar_after_structural = true;
+                }
+            }
+            BoundaryParameterKind::Structural => {
+                counted_structurals += 1;
+                seen_structural = true;
+            }
+        }
+    }
+
+    counted_scalars == scalar_parameter_count
+        && counted_structurals == structural_parameter_count
+        && has_scalar_after_structural
+}
+
+#[allow(clippy::too_many_arguments)]
+fn resolve_foreign_export_function_index(
+    export_name: &str,
+    declared_parameter_order: Option<&[BoundaryParameterKind]>,
+    target_meta: &crate::wasm::lower::CompiledFunctionMeta,
+    scalar_parameter_count: usize,
+    structural_parameter_count: usize,
+    is_memory64: bool,
+    imported_function_count: u32,
+    types: &mut Vec<FuncType>,
+    functions: &mut Vec<DefinedFunction>,
+) -> u32 {
+    let Some(parameter_order) = declared_parameter_order else {
+        return target_meta.wasm_func_idx;
+    };
+    if !parameter_order_requires_export_adapter(
+        parameter_order,
+        scalar_parameter_count,
+        structural_parameter_count,
+    ) {
+        return target_meta.wasm_func_idx;
+    }
+
+    let address_val_type = if is_memory64 {
+        ValType::I64
+    } else {
+        ValType::I32
+    };
+    let has_sret_parameter = target_meta.sret_size.is_some();
+    let expected_internal_param_count =
+        scalar_parameter_count + structural_parameter_count + usize::from(has_sret_parameter);
+    if target_meta.sig.params.len() != expected_internal_param_count {
+        return target_meta.wasm_func_idx;
+    }
+
+    let mut wrapper_params = Vec::with_capacity(expected_internal_param_count);
+    let mut scalar_wrapper_indices = Vec::with_capacity(scalar_parameter_count);
+    let mut structural_wrapper_indices = Vec::with_capacity(structural_parameter_count);
+    let mut scalar_cursor = 0usize;
+
+    for (wrapper_param_position, parameter_kind) in parameter_order.iter().enumerate() {
+        let wrapper_local_index = wrapper_param_position as u32;
+        match parameter_kind {
+            BoundaryParameterKind::Scalar => {
+                wrapper_params.push(target_meta.sig.params[scalar_cursor]);
+                scalar_wrapper_indices.push(wrapper_local_index);
+                scalar_cursor += 1;
+            }
+            BoundaryParameterKind::Structural => {
+                wrapper_params.push(address_val_type);
+                structural_wrapper_indices.push(wrapper_local_index);
+            }
+        }
+    }
+
+    let sret_wrapper_index = if has_sret_parameter {
+        let index = wrapper_params.len() as u32;
+        wrapper_params.push(address_val_type);
+        Some(index)
+    } else {
+        None
+    };
+
+    let wrapper_signature = FuncType {
+        params: wrapper_params,
+        results: target_meta.sig.results.clone(),
+    };
+    let wrapper_type_idx = intern_type_vec(types, wrapper_signature);
+
+    let mut body = Vec::with_capacity(expected_internal_param_count + 1);
+    for local_index in scalar_wrapper_indices {
+        body.push(Instruction::LocalGet(local_index));
+    }
+    for local_index in structural_wrapper_indices {
+        body.push(Instruction::LocalGet(local_index));
+    }
+    if let Some(sret_local_index) = sret_wrapper_index {
+        body.push(Instruction::LocalGet(sret_local_index));
+    }
+    body.push(Instruction::Call(target_meta.wasm_func_idx));
+
+    let wrapper_func_idx = imported_function_count + functions.len() as u32;
+    functions.push(DefinedFunction {
+        type_idx: wrapper_type_idx,
+        name: Some(format!("{export_name}$export_order_adapter")),
+        locals: Vec::new(),
+        body,
+    });
+    wrapper_func_idx
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -853,5 +996,124 @@ mod tests {
                 Instruction::End,
             ]
         );
+    }
+
+    #[test]
+    fn foreign_export_adapter_preserves_declared_parameter_order_for_mixed_params() {
+        for is_memory64 in [false, true] {
+            let address_val_type = if is_memory64 {
+                ValType::I64
+            } else {
+                ValType::I32
+            };
+            let target_meta = CompiledFunctionMeta {
+                machine_id: MachineId::new(42).expect("valid machine id"),
+                wasm_func_idx: 3,
+                type_idx: 0,
+                sig: FuncType {
+                    params: vec![
+                        ValType::I32,
+                        ValType::F64,
+                        address_val_type,
+                        address_val_type,
+                        address_val_type,
+                    ],
+                    results: Vec::new(),
+                },
+                sret_size: Some(16),
+                result_scalar: None,
+            };
+            let declared_order = [
+                BoundaryParameterKind::Structural,
+                BoundaryParameterKind::Scalar,
+                BoundaryParameterKind::Structural,
+                BoundaryParameterKind::Scalar,
+            ];
+            let mut types = vec![target_meta.sig.clone()];
+            let mut functions = vec![
+                DefinedFunction {
+                    type_idx: 0,
+                    name: Some("internal_target".to_string()),
+                    locals: Vec::new(),
+                    body: Vec::new(),
+                };
+                2
+            ];
+
+            let exported_idx = resolve_foreign_export_function_index(
+                "mixed_export",
+                Some(&declared_order),
+                &target_meta,
+                2,
+                2,
+                is_memory64,
+                2,
+                &mut types,
+                &mut functions,
+            );
+
+            assert_eq!(exported_idx, 4);
+            let adapter = functions.last().expect("adapter emitted");
+            assert_eq!(
+                types[adapter.type_idx as usize],
+                FuncType {
+                    params: vec![
+                        address_val_type,
+                        ValType::I32,
+                        address_val_type,
+                        ValType::F64,
+                        address_val_type,
+                    ],
+                    results: Vec::new(),
+                }
+            );
+            assert_eq!(
+                adapter.body,
+                vec![
+                    Instruction::LocalGet(1),
+                    Instruction::LocalGet(3),
+                    Instruction::LocalGet(0),
+                    Instruction::LocalGet(2),
+                    Instruction::LocalGet(4),
+                    Instruction::Call(3),
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn foreign_export_skips_adapter_when_declared_order_matches_internal_order() {
+        let target_meta = CompiledFunctionMeta {
+            machine_id: MachineId::new(7).expect("valid machine id"),
+            wasm_func_idx: 5,
+            type_idx: 0,
+            sig: FuncType {
+                params: vec![ValType::I32, ValType::I32],
+                results: vec![ValType::I32],
+            },
+            sret_size: None,
+            result_scalar: None,
+        };
+        let declared_order = [
+            BoundaryParameterKind::Scalar,
+            BoundaryParameterKind::Structural,
+        ];
+        let mut types = vec![target_meta.sig.clone()];
+        let mut functions = Vec::new();
+
+        let exported_idx = resolve_foreign_export_function_index(
+            "already_ordered",
+            Some(&declared_order),
+            &target_meta,
+            1,
+            1,
+            false,
+            0,
+            &mut types,
+            &mut functions,
+        );
+
+        assert_eq!(exported_idx, 5);
+        assert!(functions.is_empty());
     }
 }
