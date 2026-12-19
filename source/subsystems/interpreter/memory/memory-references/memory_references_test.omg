@@ -931,3 +931,108 @@ public machine test_capture_placed_and_projection_unbounded_slices_24()
     );
     assert_true(!scalar_plan_short.ok && scalar_plan_short.error_code == |pl|::PLACED_ERR_MALFORMED);
 }
+
+public machine test_reference_backing_rows_csr_builder_lookup_and_retention_sweep()
+    satisfies InterpreterMemoryReferencesTests::run
+    crashes? Trap
+{
+    // Mirrors Rust `#21110` (`ReferenceBackingRows` CSR across > legacy MAX_REFERENTS = 8 rows).
+    mutable spans: [|rr|::BackingRowSpan; 16] = zero_value::<[|rr|::BackingRowSpan; 16]>();
+    mutable items: [|rr|::ReferenceBackingEntry; 32] = zero_value::<[|rr|::ReferenceBackingEntry; 32]>();
+    mutable state: |rr|::BackingRowsState = |mrefe|::mref_backing_rows_empty();
+    assert_true(state.row_count == 0u64 && state.item_count == 0u64);
+    assert_true(!|mrefe|::mref_backing_rows_get_row(state, @spans[..], 0u64).ok);
+
+    // Row 0: empty row (0 items).
+    let r0_start: u64 = |mrefe|::mref_backing_rows_begin_row(state);
+    let r0_done: |rr|::BackingRowMutationResult = |mrefe|::mref_backing_rows_finish_row(state, @mutable spans[..], r0_start);
+    assert_true(r0_done.ok && r0_done.state.row_count == 1u64 && r0_done.state.item_count == 0u64);
+    state = r0_done.state;
+
+    // Rows 1..12 (11 rows, 2 items each -> 22 total items, 12 total rows > legacy cap 8).
+    state = populate_eleven_rows(state, @mutable spans[..], @mutable items[..], 0u64);
+    assert_true(state.row_count == 12u64 && state.item_count == 22u64);
+
+    // Check row 0 (empty) and row 11 (last row: start 20, len 2).
+    let lk0: |rr|::BackingRowLookupResult = |mrefe|::mref_backing_rows_get_row(state, @spans[..], 0u64);
+    assert_true(lk0.ok && lk0.span.start == 0u64 && lk0.span.len == 0u64);
+    let lk11: |rr|::BackingRowLookupResult = |mrefe|::mref_backing_rows_get_row(state, @spans[..], 11u64);
+    assert_true(lk11.ok && lk11.span.start == 20u64 && lk11.span.len == 2u64);
+    assert_true(!|mrefe|::mref_backing_rows_get_row(state, @spans[..], 12u64).ok);
+
+    // Exact ordinal lookup: row 11 contains identity 510 (SharedBorrow) and shared anchor 999 (MutableBorrow).
+    assert_true(|mrefe|::mref_backing_rows_row_contains_backing(state, @spans[..], @items[..], 11u64, 510u64, 710u64, |ob|::ACCESS_SHARED_BORROW));
+    assert_true(|mrefe|::mref_backing_rows_row_contains_backing(state, @spans[..], @items[..], 11u64, 999u64, 800u64, |ob|::ACCESS_MUTABLE_BORROW));
+    assert_true(!|mrefe|::mref_backing_rows_row_contains_backing(state, @spans[..], @items[..], 11u64, 510u64, 710u64, |ob|::ACCESS_MUTABLE_BORROW));
+    assert_true(!|mrefe|::mref_backing_rows_row_contains_backing(state, @spans[..], @items[..], 10u64, 510u64, 710u64, |ob|::ACCESS_SHARED_BORROW));
+
+    // Flat single-pass retention sweep across `all_items()` finds anchor 999 in all 11 rows.
+    assert_true(|mrefe|::mref_backing_rows_count_identity_occurrences(state, @items[..], 999u64) == 11u64);
+    assert_true(|mrefe|::mref_backing_rows_count_identity_occurrences(state, @items[..], 505u64) == 1u64);
+    assert_true(|mrefe|::mref_backing_rows_count_identity_occurrences(state, @items[..], 12345u64) == 0u64);
+
+    // Negative twins: bad row_start > item_count and full capacity slabs fail closed.
+    let bad_finish: |rr|::BackingRowMutationResult = |mrefe|::mref_backing_rows_finish_row(state, @mutable spans[..], 23u64);
+    assert_true(!bad_finish.ok);
+    mutable tiny_items: [|rr|::ReferenceBackingEntry; 22] = zero_value::<[|rr|::ReferenceBackingEntry; 22]>();
+    let full_push: |rr|::BackingRowMutationResult = |mrefe|::mref_backing_rows_push_item(
+        state,
+        @mutable tiny_items[..],
+        |rr|::ReferenceBackingEntry {
+            opaque_identity: 1u64,
+            path_len: 0u64,
+            seg0: 0u64,
+            seg1: 0u64,
+            structural_type: 1u64,
+            access: |ob|::ACCESS_SHARED_BORROW
+        }
+    );
+    assert_true(!full_push.ok);
+
+    machine populate_eleven_rows(
+        cur: |rr|::BackingRowsState,
+        sp: @mutable [|rr|::BackingRowSpan],
+        it: @mutable [|rr|::ReferenceBackingEntry],
+        idx: u64
+    ) -> |rr|::BackingRowsState
+        requires idx <= 11u64
+        terminates by 11u64 - idx
+        crashes? Trap
+    {
+        transition idx < 11u64 {
+            false -> cur,
+            true -> {
+                let row_start: u64 = |mrefe|::mref_backing_rows_begin_row(cur);
+                let p1: |rr|::BackingRowMutationResult = |mrefe|::mref_backing_rows_push_item(
+                    cur,
+                    it,
+                    |rr|::ReferenceBackingEntry {
+                        opaque_identity: 500u64 + idx,
+                        path_len: 1u64,
+                        seg0: idx,
+                        seg1: 0u64,
+                        structural_type: 700u64 + idx,
+                        access: |ob|::ACCESS_SHARED_BORROW
+                    }
+                );
+                assert_true(p1.ok);
+                let p2: |rr|::BackingRowMutationResult = |mrefe|::mref_backing_rows_push_item(
+                    p1.state,
+                    it,
+                    |rr|::ReferenceBackingEntry {
+                        opaque_identity: 999u64,
+                        path_len: 0u64,
+                        seg0: 0u64,
+                        seg1: 0u64,
+                        structural_type: 800u64,
+                        access: |ob|::ACCESS_MUTABLE_BORROW
+                    }
+                );
+                assert_true(p2.ok);
+                let fin: |rr|::BackingRowMutationResult = |mrefe|::mref_backing_rows_finish_row(p2.state, sp, row_start);
+                assert_true(fin.ok);
+                populate_eleven_rows(fin.state, sp, it, idx + 1u64)
+            }
+        }
+    }
+}

@@ -486,3 +486,191 @@ public machine entry_backing_cell_budget_slice(
         }
     }
 }
+
+// =========================================================================
+// ReferenceBackingRows flat CSR table (`memory/references.rs`, #21110)
+// =========================================================================
+
+public data ReferenceBackingEntry [copy] {
+    opaque_identity: u64;
+    path_len: u64;
+    seg0: u64;
+    seg1: u64;
+    structural_type: u64;
+    access: u8;
+}
+
+public data BackingRowSpan [copy] {
+    start: u64;
+    len: u64;
+}
+
+public data BackingRowsState [copy] {
+    row_count: u64;
+    item_count: u64;
+}
+
+public data BackingRowMutationResult [copy] {
+    ok: bool;
+    state: BackingRowsState;
+}
+
+public data BackingRowLookupResult [copy] {
+    ok: bool;
+    span: BackingRowSpan;
+}
+
+public machine backing_rows_empty(
+) -> BackingRowsState {
+    BackingRowsState { row_count: 0u64, item_count: 0u64 }
+}
+
+// Mirrors `ReferenceBackingRows::begin_row`.
+public machine backing_rows_begin_row(
+    state: BackingRowsState
+) -> u64 {
+    state.item_count
+}
+
+// Mirrors `ReferenceBackingRows::push_item`.
+public machine backing_rows_push_item(
+    state: BackingRowsState,
+    items: @mutable [ReferenceBackingEntry],
+    item: ReferenceBackingEntry
+) -> BackingRowMutationResult {
+    let idx: u64 = state.item_count;
+    transition idx < items.length {
+        false -> BackingRowMutationResult { ok: false, state: state },
+        true -> {
+            items[idx] = item;
+            BackingRowMutationResult {
+                ok: true,
+                state: BackingRowsState { row_count: state.row_count, item_count: idx + 1u64 }
+            }
+        }
+    }
+}
+
+// Mirrors `ReferenceBackingRows::finish_row`.
+public machine backing_rows_finish_row(
+    state: BackingRowsState,
+    spans: @mutable [BackingRowSpan],
+    row_start: u64
+) -> BackingRowMutationResult {
+    let row_idx: u64 = state.row_count;
+    let total_items: u64 = state.item_count;
+    transition row_idx < spans.length && row_start <= total_items {
+        false -> BackingRowMutationResult { ok: false, state: state },
+        true -> {
+            spans[row_idx] = BackingRowSpan { start: row_start, len: total_items - row_start };
+            BackingRowMutationResult {
+                ok: true,
+                state: BackingRowsState { row_count: row_idx + 1u64, item_count: total_items }
+            }
+        }
+    }
+}
+
+// Mirrors `ReferenceBackingRows::row(index)` with fail-closed bounds checking.
+public machine backing_rows_get_row(
+    state: BackingRowsState,
+    spans: @[BackingRowSpan],
+    row_index: u64
+) -> BackingRowLookupResult {
+    transition state.row_count <= spans.length && row_index < state.row_count {
+        false -> BackingRowLookupResult { ok: false, span: BackingRowSpan { start: 0u64, len: 0u64 } },
+        true -> {
+            let s: BackingRowSpan = spans[row_index];
+            let s_start: u64 = s.start;
+            let s_len: u64 = s.len;
+            transition s_start <= state.item_count && s_len <= state.item_count - s_start {
+                false -> BackingRowLookupResult { ok: false, span: BackingRowSpan { start: 0u64, len: 0u64 } },
+                true -> BackingRowLookupResult { ok: true, span: s }
+            }
+        }
+    }
+}
+
+// Mirrors `validate_reference_return` ordinal row query over `ReferenceBackingRows::row(ordinal)`.
+public machine backing_rows_row_contains_backing(
+    state: BackingRowsState,
+    spans: @[BackingRowSpan],
+    items: @[ReferenceBackingEntry],
+    row_index: u64,
+    opaque_identity: u64,
+    structural_type: u64,
+    required_access: u8
+) -> bool {
+    let lookup: BackingRowLookupResult = backing_rows_get_row(state, spans, row_index);
+    transition lookup.ok && state.item_count <= items.length {
+        false -> false,
+        true -> {
+            let start: u64 = lookup.span.start;
+            let len: u64 = lookup.span.len;
+            transition start <= items.length && len <= items.length - start {
+                false -> false,
+                true -> scan_row(items, start, start + len, opaque_identity, structural_type, required_access)
+            }
+        }
+    }
+
+    machine scan_row(
+        entries: @[ReferenceBackingEntry],
+        idx: u64,
+        end: u64,
+        identity: u64,
+        ty: u64,
+        acc: u8
+    ) -> bool
+        requires end <= entries.length
+        requires idx <= end
+        terminates by end - idx
+    {
+        transition idx < end {
+            false -> false,
+            true -> {
+                let e: ReferenceBackingEntry = entries[idx];
+                transition e.opaque_identity == identity && e.structural_type == ty && e.access == acc {
+                    true -> true,
+                    false -> scan_row(entries, idx + 1u64, end, identity, ty, acc)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `ReferenceBackingRows::all_items()` single flat retention sweep
+// used by `retirement.rs` and `activation/driver.rs` (`#21110`).
+public machine backing_rows_count_identity_occurrences(
+    state: BackingRowsState,
+    items: @[ReferenceBackingEntry],
+    target_identity: u64
+) -> u64 {
+    transition state.item_count <= items.length {
+        false -> 0u64,
+        true -> sweep_items(items, state.item_count, 0u64, target_identity, 0u64)
+    }
+
+    machine sweep_items(
+        entries: @[ReferenceBackingEntry],
+        count: u64,
+        idx: u64,
+        identity: u64,
+        hits: u64
+    ) -> u64
+        requires count <= entries.length
+        requires idx <= count
+        terminates by count - idx
+    {
+        transition idx < count {
+            false -> hits,
+            true -> {
+                let next_hits: u64 = match entries[idx].opaque_identity == identity && hits < U64_MAX_RR {
+                    true -> hits + 1u64,
+                    false -> hits
+                };
+                sweep_items(entries, count, idx + 1u64, identity, next_hits)
+            }
+        }
+    }
+}

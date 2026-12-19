@@ -595,3 +595,58 @@ public machine mref_activates_representation_aggregate_view_slice(
 {
     |proj|::activates_representation_aggregate_view_slice(has_existing_aggregate_view, path, prefix_length)
 }
+
+public machine mref_backing_rows_empty(
+) -> |rr|::BackingRowsState {
+    |rr|::backing_rows_empty()
+}
+
+public machine mref_backing_rows_begin_row(
+    state: |rr|::BackingRowsState
+) -> u64 {
+    |rr|::backing_rows_begin_row(state)
+}
+
+public machine mref_backing_rows_push_item(
+    state: |rr|::BackingRowsState,
+    items: @mutable [|rr|::ReferenceBackingEntry],
+    item: |rr|::ReferenceBackingEntry
+) -> |rr|::BackingRowMutationResult {
+    |rr|::backing_rows_push_item(state, items, item)
+}
+
+public machine mref_backing_rows_finish_row(
+    state: |rr|::BackingRowsState,
+    spans: @mutable [|rr|::BackingRowSpan],
+    row_start: u64
+) -> |rr|::BackingRowMutationResult {
+    |rr|::backing_rows_finish_row(state, spans, row_start)
+}
+
+public machine mref_backing_rows_get_row(
+    state: |rr|::BackingRowsState,
+    spans: @[|rr|::BackingRowSpan],
+    row_index: u64
+) -> |rr|::BackingRowLookupResult {
+    |rr|::backing_rows_get_row(state, spans, row_index)
+}
+
+public machine mref_backing_rows_row_contains_backing(
+    state: |rr|::BackingRowsState,
+    spans: @[|rr|::BackingRowSpan],
+    items: @[|rr|::ReferenceBackingEntry],
+    row_index: u64,
+    opaque_identity: u64,
+    structural_type: u64,
+    required_access: u8
+) -> bool {
+    |rr|::backing_rows_row_contains_backing(state, spans, items, row_index, opaque_identity, structural_type, required_access)
+}
+
+public machine mref_backing_rows_count_identity_occurrences(
+    state: |rr|::BackingRowsState,
+    items: @[|rr|::ReferenceBackingEntry],
+    target_identity: u64
+) -> u64 {
+    |rr|::backing_rows_count_identity_occurrences(state, items, target_identity)
+}
