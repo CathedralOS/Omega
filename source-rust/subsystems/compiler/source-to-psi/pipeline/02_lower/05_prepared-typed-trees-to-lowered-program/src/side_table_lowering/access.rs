@@ -714,8 +714,12 @@ pub(super) fn instance_with_arguments(
         .type_references
         .type_reference_handles(arguments);
     if generic_type_only && arg_handles.len() == params.len() {
+        use application_identity::type_identity::encoding::{atom, compound};
+        use application_identity::type_identity::vocabulary::{Label, TypeForm};
+        use typed_trees::side_table::{TypeId, TypeKind};
         let mut canonical_args = Vec::with_capacity(arg_handles.len());
         let mut labels = Vec::with_capacity(arg_handles.len());
+        let mut arg_identities = Vec::with_capacity(arg_handles.len());
         let tparams_span = context
             .active_type_parameters
             .filter(|span| !span.is_empty())
@@ -757,11 +761,10 @@ pub(super) fn instance_with_arguments(
                 } else if let Some(sym) = sym {
                     (1..=context.typed.type_pool.len() as u32)
                         .find(|&id| {
-                            typed_trees::side_table::TypeId::new(id)
+                            TypeId::new(id)
                                 .and_then(|ty| context.typed.type_pool.row(ty))
                                 .is_some_and(|row| {
-                                    row.kind == typed_trees::side_table::TypeKind::Data
-                                        && row.data_first == sym.raw()
+                                    row.kind == TypeKind::Data && row.data_first == sym.raw()
                                 })
                         })
                         .ok_or_else(|| unsupported(machine))?
@@ -773,14 +776,110 @@ pub(super) fn instance_with_arguments(
             let label = context
                 .nominal_index_label(&canonical)
                 .unwrap_or_else(|| format!("{canonical:?}"));
+            let identity = match &canonical {
+                super::context::CanonicalGenericArg::ConstU64(const_val) => {
+                    compound(TypeForm::Named, [atom(Label::Name, &const_val.to_string())])
+                }
+                super::context::CanonicalGenericArg::Raw(resolved_raw) => {
+                    if let Some(const_val) = context.resolve_raw_const_arg_u64(*resolved_raw) {
+                        compound(TypeForm::Named, [atom(Label::Name, &const_val.to_string())])
+                    } else if let Some(resolved_ty) = TypeId::new(*resolved_raw)
+                        && let Some(arg_row) = context.typed.type_pool.row(resolved_ty)
+                    {
+                        match arg_row.kind {
+                            TypeKind::GenericParam => {
+                                if let Some(witness_id) = context
+                                    .active_some_witness_for_param(arg_row.data_second as usize)
+                                    .or_else(|| {
+                                        context.some_witness_for_owner_param(
+                                            arg_row.data_first,
+                                            arg_row.data_second as usize,
+                                        )
+                                    })
+                                    && let Some(witness_rec) = context.records.get(witness_id)
+                                {
+                                    witness_rec.identity.clone()
+                                } else {
+                                    compound(
+                                        TypeForm::Named,
+                                        [atom(Label::Name, &format!("#{resolved_raw}"))],
+                                    )
+                                }
+                            }
+                            TypeKind::Data => {
+                                if let Some(rec_id) = context.record_for_symbol(arg_row.data_first)
+                                    && let Some(rec) = context.records.get(rec_id)
+                                {
+                                    if rec.identity.starts_with("named(")
+                                        || rec.identity.starts_with("generic(")
+                                    {
+                                        rec.identity.clone()
+                                    } else {
+                                        compound(
+                                            TypeForm::Named,
+                                            [atom(Label::Name, &rec.identity)],
+                                        )
+                                    }
+                                } else {
+                                    let fallback = context
+                                        .nominal_index_label(&canonical)
+                                        .map(|name| format!("{name}@{}", arg_row.data_first))
+                                        .unwrap_or_else(|| format!("#{resolved_raw}"));
+                                    compound(TypeForm::Named, [atom(Label::Name, &fallback)])
+                                }
+                            }
+                            TypeKind::GenericInstance => {
+                                if let Some(rec_id) = context.record_for_type(resolved_ty)
+                                    && let Some(rec) = context.records.get(rec_id)
+                                    && rec.identity.starts_with("generic(")
+                                {
+                                    rec.identity.clone()
+                                } else {
+                                    let fallback = context
+                                        .nominal_index_label(&canonical)
+                                        .unwrap_or_else(|| format!("#{resolved_raw}"));
+                                    compound(TypeForm::Named, [atom(Label::Name, &fallback)])
+                                }
+                            }
+                            _ => {
+                                if let Some(scalar_name) =
+                                    context.typed.type_pool.scalar_name(resolved_ty)
+                                {
+                                    compound(TypeForm::Named, [atom(Label::Name, &scalar_name)])
+                                } else {
+                                    let fallback = context
+                                        .nominal_index_label(&canonical)
+                                        .unwrap_or_else(|| format!("#{resolved_raw}"));
+                                    compound(TypeForm::Named, [atom(Label::Name, &fallback)])
+                                }
+                            }
+                        }
+                    } else {
+                        let fallback = context
+                            .nominal_index_label(&canonical)
+                            .unwrap_or_else(|| format!("#{resolved_raw}"));
+                        compound(TypeForm::Named, [atom(Label::Name, &fallback)])
+                    }
+                }
+                _ => {
+                    let fallback = context
+                        .nominal_index_label(&canonical)
+                        .unwrap_or_else(|| format!("{canonical:?}"));
+                    compound(TypeForm::Named, [atom(Label::Name, &fallback)])
+                }
+            };
             canonical_args.push(canonical);
             labels.push(label);
+            arg_identities.push(identity);
         }
         let declaration = symbols::SymbolHandle::from_parts(symbol, 2);
-        if let Some(position) = context
-            .generic_access_domains
-            .iter()
-            .position(|(sym, args, _)| *sym == symbol && args == &canonical_args)
+        if let Some(position) =
+            context
+                .generic_access_domains
+                .iter()
+                .position(|(sym, args, _, ids)| {
+                    *sym == symbol && args == &canonical_args && ids == &arg_identities
+                })
         {
             return Ok(DomainInstance {
                 declaration,
@@ -793,6 +892,7 @@ pub(super) fn instance_with_arguments(
             symbol,
             canonical_args,
             format!("<{}>", labels.join(",")),
+            arg_identities,
         ));
         return Ok(DomainInstance {
             declaration,
@@ -974,11 +1074,16 @@ pub(super) fn declarations(
         };
         let mut name = super::contracts::format_domain_qualified_name(syntax, definition);
         if instance.declaration.generation() == 2
-            && let Some((_, _, suffix)) = context
+            && let Some((_, _, _, arg_identities)) = context
                 .generic_access_domains
                 .get(instance.identity.0.saturating_sub(1) as usize)
         {
-            name.push_str(suffix);
+            use application_identity::type_identity::encoding::{atom, compound};
+            use application_identity::type_identity::vocabulary::{Label, TypeForm};
+            let mut parts = Vec::with_capacity(1 + arg_identities.len());
+            parts.push(atom(Label::Name, &name));
+            parts.extend(arg_identities.iter().cloned());
+            name = compound(TypeForm::Generic, parts);
         }
         let carrier = if let Some(record) = concrete_record {
             if let Some(record_row) = context.records.get(record) {

@@ -326,6 +326,11 @@ impl<'input> SideTableTyper<'input> {
                     if let Some(symbol) = local_symbol {
                         self.bind_symbol_type(symbol, local_type);
                     }
+                    let binding_index = self.local_bindings.len();
+                    self.local_borrow_bindings
+                        .retain(|(index, _)| *index < binding_index);
+                    let borrows_local = local.initial_value.is_valid()
+                        && self.expression_borrows_local(local.initial_value);
                     self.local_bindings.push(LocalBindingEntry {
                         symbol_id: local_symbol,
                         name_text: local_name.to_owned(),
@@ -333,6 +338,10 @@ impl<'input> SideTableTyper<'input> {
                         domain,
                         is_parameter: false,
                     });
+                    if borrows_local {
+                        self.local_borrow_bindings
+                            .push((binding_index, local_name.to_owned()));
+                    }
                     if !local.pattern_fields.is_empty() {
                         self.bind_pattern_fields(local_type, None, local.pattern_fields);
                     }

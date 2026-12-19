@@ -527,6 +527,58 @@ impl<'input> SideTableTyper<'input> {
                     self.typed
                         .record_applied_call_argument(slot, ordinal as u32, argument_type);
                 }
+                if let Some(owner) = generic_owner
+                    && let Some(owner_sym) = SymbolId::new(owner)
+                {
+                    let owner_tparams = self.ast.roots.items.iter().find_map(|&item_handle| {
+                        if self.resolved.item_symbol(self.dense_index, item_handle)
+                            != Some(owner_sym)
+                        {
+                            return None;
+                        }
+                        let Item::Machine(machine) = self.ast.items.item(item_handle) else {
+                            return None;
+                        };
+                        Some(self.ast.items.type_parameters(machine.type_parameters))
+                    });
+                    if let Some(param) = owner_tparams.and_then(|params| params.get(ordinal))
+                        && param.bounds.multiplicity == language_core::Multiplicity::Unrestricted
+                        && let Some(row) = self.typed.type_pool.row(argument_type)
+                        && matches!(row.kind, TypeKind::Data | TypeKind::GenericInstance)
+                        && let Some(arg_sym) = SymbolId::new(row.data_first)
+                        && let Some(arg_data) =
+                            self.ast.roots.items.iter().find_map(|&item_handle| {
+                                if self.resolved.item_symbol(self.dense_index, item_handle)
+                                    != Some(arg_sym)
+                                {
+                                    return None;
+                                }
+                                let Item::Data(data) = self.ast.items.item(item_handle) else {
+                                    return None;
+                                };
+                                Some(data)
+                            })
+                        && arg_data.properties.multiplicity
+                            != language_core::Multiplicity::Unrestricted
+                    {
+                        let actual_label = match arg_data.properties.multiplicity {
+                            language_core::Multiplicity::Linear => "linear",
+                            language_core::Multiplicity::Affine => "affine",
+                            language_core::Multiplicity::Unrestricted => "copy",
+                        };
+                        let arg_name = arg_data.name.as_str(self.ast);
+                        let param_name = param.name.as_str(self.ast);
+                        self.record_diagnostic(
+                            TypeRefusalKind::ContractMismatch,
+                            span,
+                            None,
+                            Some(argument_type),
+                            format!(
+                                "type argument `{arg_name}` for `{param_name}` has `[{actual_label}]` but the binder requires `[copy]`"
+                            ),
+                        );
+                    }
+                }
                 explicit_args.push(argument_type.raw());
             }
         }
@@ -2240,7 +2292,7 @@ impl<'input> SideTableTyper<'input> {
 
     pub(super) fn check_signature_call(
         &mut self,
-        _handle: ExpressionHandle,
+        handle: ExpressionHandle,
         signature_type: TypeId,
         generic_owner: Option<u32>,
         receiver: Option<(ExpressionHandle, TypeId)>,
@@ -2374,6 +2426,8 @@ impl<'input> SideTableTyper<'input> {
                 );
             }
         }
+
+        self.check_shared_call_lifetimes(handle, generic_owner, argument_handles, span);
 
         // A forwarded slice can become the inferred payload of a nested
         // call. Stage 04 has a read-only pool when it closes that application.

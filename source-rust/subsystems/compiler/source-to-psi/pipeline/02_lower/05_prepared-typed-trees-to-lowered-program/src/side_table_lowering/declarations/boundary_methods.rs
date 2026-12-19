@@ -368,7 +368,13 @@ pub(in crate::side_table_lowering) fn register_boundary_trait_method(
         else {
             return None;
         };
-        (context.type_reference_type(*element_type)? == declared).then_some(vec![0])
+        (context.type_reference_type(*element_type)? == declared).then_some(vec![
+            crate::declare::boundaries::BoundaryResultLifetimeInput {
+                position: 0,
+                referent: false,
+                stored: true,
+            },
+        ])
     })();
     if let Some(boundary) = context.boundaries.rows.get_mut(boundary_id) {
         boundary.returns_stored_element = stored_element.is_some();
@@ -470,7 +476,7 @@ pub(super) fn boundary_result_lifetime_inputs(
     syntax: &syntax_trees::SyntaxTrees,
     parameters: &[syntax_trees::item::StateParameterHandle],
     return_type: syntax_trees::types::TypeReferenceHandle,
-) -> Option<Vec<usize>> {
+) -> Option<Vec<crate::declare::boundaries::BoundaryResultLifetimeInput>> {
     let mut result = Vec::new();
     written_lifetimes(syntax, return_type, &mut result);
     if result.is_empty() {
@@ -483,10 +489,46 @@ pub(super) fn boundary_result_lifetime_inputs(
         if parameter.relevance == language_core::BindingRelevance::Erased {
             continue;
         }
-        carried.clear();
-        written_lifetimes(syntax, parameter.type_reference, &mut carried);
-        if carried.iter().any(|name| result.contains(name)) {
-            inputs.push(position);
+        let mut param_ref = parameter.type_reference;
+        while param_ref.is_valid() {
+            if let syntax_trees::types::TypeReferenceNode::Constrained { base_type, .. } =
+                syntax.type_references.type_reference(param_ref)
+            {
+                param_ref = *base_type;
+            } else {
+                break;
+            }
+        }
+        match syntax.type_references.type_reference(param_ref) {
+            syntax_trees::types::TypeReferenceNode::Reference {
+                referee, lifetime, ..
+            } => {
+                let referent = lifetime.as_ref().is_some_and(|name| {
+                    let text = name.as_str(syntax);
+                    result.iter().any(|res| res == text)
+                });
+                carried.clear();
+                written_lifetimes(syntax, *referee, &mut carried);
+                let stored = carried.iter().any(|name| result.contains(name));
+                if referent || stored {
+                    inputs.push(crate::declare::boundaries::BoundaryResultLifetimeInput {
+                        position,
+                        referent,
+                        stored,
+                    });
+                }
+            }
+            _ => {
+                carried.clear();
+                written_lifetimes(syntax, param_ref, &mut carried);
+                if carried.iter().any(|name| result.contains(name)) {
+                    inputs.push(crate::declare::boundaries::BoundaryResultLifetimeInput {
+                        position,
+                        referent: false,
+                        stored: true,
+                    });
+                }
+            }
         }
     }
     Some(inputs)
