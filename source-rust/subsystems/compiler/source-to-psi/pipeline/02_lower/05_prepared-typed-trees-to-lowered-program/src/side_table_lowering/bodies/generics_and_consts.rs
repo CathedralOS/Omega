@@ -177,7 +177,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 .context
                 .machine_decl(self.source)
                 .map(|decl| {
-                    let span = self.context.effective_machine_type_parameters(decl);
+                    let span = self
+                        .context
+                        .effective_machine_type_parameters(Some(self.source), decl);
                     self.context
                         .syntax
                         .items

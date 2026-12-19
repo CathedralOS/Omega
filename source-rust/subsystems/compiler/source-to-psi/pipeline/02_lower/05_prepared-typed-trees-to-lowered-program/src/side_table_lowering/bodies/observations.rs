@@ -262,17 +262,17 @@ impl BodyLowerer<'_, '_> {
                 .resolved
                 .static_argument_symbol(self.context.dense_index, operand)
             {
-                let active_tparams =
-                    self.context.active_type_parameters.or_else(|| {
-                        let plan = self
-                            .context
-                            .machine_plans
-                            .iter()
-                            .find(|plan| plan.machine_id == self.machine_id)?;
-                        Some(self.context.effective_machine_type_parameters(
-                            self.context.machine_decl(plan.source)?,
-                        ))
-                    });
+                let active_tparams = self.context.active_type_parameters.or_else(|| {
+                    let plan = self
+                        .context
+                        .machine_plans
+                        .iter()
+                        .find(|plan| plan.machine_id == self.machine_id)?;
+                    Some(self.context.effective_machine_type_parameters(
+                        Some(plan.source),
+                        self.context.machine_decl(plan.source)?,
+                    ))
+                });
                 if let Some(span) = active_tparams
                     && let Some(tp_index) =
                         syntax

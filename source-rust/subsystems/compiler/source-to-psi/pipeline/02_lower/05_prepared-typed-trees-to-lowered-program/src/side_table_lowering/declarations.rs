@@ -94,7 +94,6 @@ pub(crate) fn lower_declarations_and_signatures(
     let mut data_items: Vec<(u32, ItemHandle)> = Vec::new();
     let mut machine_sources: Vec<(u32, MachineSource)> = Vec::new();
     let mut boundary_items: Vec<(u32, ItemHandle)> = Vec::new();
-    let mut nested_in_generic: Vec<ItemHandle> = Vec::new();
     let mut nested_in_conformance: Vec<ItemHandle> = Vec::new();
 
     let root_items: Vec<ItemHandle> = context.syntax.roots.items.clone();
@@ -102,12 +101,11 @@ pub(crate) fn lower_declarations_and_signatures(
         index_item_tree(
             context,
             item_handle,
-            false,
+            None,
             false,
             &mut data_items,
             &mut machine_sources,
             &mut boundary_items,
-            &mut nested_in_generic,
             &mut nested_in_conformance,
         );
     }
@@ -119,12 +117,11 @@ pub(crate) fn lower_declarations_and_signatures(
                 index_item_tree(
                     context,
                     nested,
-                    true,
+                    Some(default.machine.type_parameters),
                     true,
                     &mut data_items,
                     &mut machine_sources,
                     &mut boundary_items,
-                    &mut nested_in_generic,
                     &mut nested_in_conformance,
                 );
             }
@@ -768,7 +765,7 @@ pub(crate) fn lower_declarations_and_signatures(
                 }
                 if entry.type_args.is_empty()
                     && (needs_static_arguments(context, decl)
-                        || matches!(source, MachineSource::Item(h) if nested_in_generic.contains(&h))
+                        || context.enclosing_machine_parameters(source).is_some()
                         || machine_has_uninstantiated_generic_param(context, decl, spec_type_args))
                 {
                     continue;
@@ -840,7 +837,7 @@ pub(crate) fn lower_declarations_and_signatures(
                             Item::Conformance(conf) if !conf.type_parameters.is_empty()
                         )
                     )
-                    || matches!(source, MachineSource::Item(h) if nested_in_generic.contains(&h))
+                    || context.enclosing_machine_parameters(source).is_some()
                     || machine_has_uninstantiated_generic_param(context, decl, &[])
                 {
                     continue;
@@ -887,7 +884,7 @@ pub(crate) fn lower_declarations_and_signatures(
             }
             if (!is_operator && !is_pending_cleanup)
                 || !decl.type_parameters.is_empty()
-                || matches!(source, MachineSource::Item(h) if nested_in_generic.contains(&h))
+                || context.enclosing_machine_parameters(source).is_some()
                 || machine_has_uninstantiated_generic_param(context, decl, &[])
             {
                 continue;
@@ -925,7 +922,7 @@ pub(crate) fn lower_declarations_and_signatures(
                             Item::Conformance(conf) if !conf.type_parameters.is_empty()
                         )
                     )
-                    || matches!(source, MachineSource::Item(h) if nested_in_generic.contains(&h))
+                    || context.enclosing_machine_parameters(source).is_some()
                     || machine_has_uninstantiated_generic_param(context, decl, &[])
                 {
                     continue;
