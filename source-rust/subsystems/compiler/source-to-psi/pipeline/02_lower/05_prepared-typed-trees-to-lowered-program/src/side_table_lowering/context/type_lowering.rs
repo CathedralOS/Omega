@@ -974,6 +974,32 @@ impl<'a> SideTableContext<'a> {
         spec_type_args: &[u32],
     ) -> Checked<Option<ValueType>> {
         if type_reference.is_valid()
+            && self.typed.type_pool.kind(type_id) == Some(TypeKind::Machine)
+            && self.callable_signature_for_type(type_id).is_none()
+        {
+            let sig_handle = match self.syntax.type_references.type_reference(type_reference) {
+                syntax_trees::types::TypeReferenceNode::Callable { signature } => Some(*signature),
+                _ => self
+                    .resolved
+                    .type_symbol(self.dense_index, type_reference)
+                    .and_then(|sym| self.item_for_symbol(sym.raw()))
+                    .and_then(|item| match self.syntax.items.item(item) {
+                        Item::TypeAlias(alias) if alias.expansion.is_valid() => {
+                            match self.syntax.type_references.type_reference(alias.expansion) {
+                                syntax_trees::types::TypeReferenceNode::Callable { signature } => {
+                                    Some(*signature)
+                                }
+                                _ => None,
+                            }
+                        }
+                        _ => None,
+                    }),
+            };
+            if let Some(signature) = sig_handle {
+                self.bind_callable_signature(type_id, signature);
+            }
+        }
+        if type_reference.is_valid()
             && let syntax_trees::types::TypeReferenceNode::Reference { referee, .. } =
                 *self.syntax.type_references.type_reference(type_reference)
             && let Some(row) = self.typed.type_pool.row(type_id)

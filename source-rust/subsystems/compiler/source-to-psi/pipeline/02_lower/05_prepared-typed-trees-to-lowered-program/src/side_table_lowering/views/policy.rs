@@ -827,7 +827,23 @@ impl<'ctx> Plan<'_, 'ctx> {
             );
             let structural = matches!(fields[slot].value_type, ValueType::Record(..));
             let transfer_bytes = if is_fixed_array {
-                leaf_layout(self.0, &fields[slot])?.0
+                let (leaf_bytes, leaf_align) = leaf_layout(self.0, &fields[slot])?;
+                let element_is_scalar = match fields[slot].value_type {
+                    ValueType::Record(owner, ..) => matches!(
+                        self.0.records.get(owner).map(|r| &r.shape),
+                        Some(StorageShape::FixedArray { element, .. })
+                            if matches!(
+                                self.0.records.get(*element).map(|e| &e.shape),
+                                Some(StorageShape::PrimitiveScalar { .. })
+                            )
+                    ),
+                    _ => false,
+                };
+                if element_is_scalar {
+                    leaf_bytes
+                } else {
+                    leaf_align.min(8)
+                }
             } else if structural {
                 byte_alignment.min(8)
             } else {

@@ -488,6 +488,21 @@ impl Qualifications {
                             "runtime structural membership lost its exact domain and carrier",
                         )
                     })?;
+                if self
+                    .structural
+                    .iter()
+                    .find(|row| row.id == domain)
+                    .and_then(|row| row.access_policy.as_ref())
+                    .is_some_and(|plan| plan.has_operation_rules())
+                {
+                    return Err(refuse(
+                        machine,
+                        Construct::Machine,
+                        Unserved::Contract(
+                            "runtime contract membership governed by an access policy",
+                        ),
+                    ));
+                }
                 terminal_psi::RuntimeDomainMembership::Structural {
                     root: *root,
                     path: path.clone(),

@@ -1175,11 +1175,11 @@ impl BodyLowerer<'_, '_> {
                 .flat_map(|view| &view.fields)
                 .find(|field| field.accessor_leaf == leaf)
                 .ok_or_else(fail)?;
-            let denied_verb = match accessor_kind {
-                TerminalAccessorKind::Read => "readable",
-                TerminalAccessorKind::Write => "writable",
-                TerminalAccessorKind::Take => "takeable",
-                TerminalAccessorKind::Swap => "swappable",
+            let denied_reason = match accessor_kind {
+                TerminalAccessorKind::Read => "is not readable",
+                TerminalAccessorKind::Write => "is not writable",
+                TerminalAccessorKind::Take => "does not permit take",
+                TerminalAccessorKind::Swap => "does not permit swap",
             };
             let boundary = field
                 .operations
@@ -1190,7 +1190,7 @@ impl BodyLowerer<'_, '_> {
                         machine,
                         rejection_origin,
                         format!(
-                            "field `{}` is not {denied_verb} under its access policy{}",
+                            "field `{}` {denied_reason} under its access policy{}",
                             field.view_field_identity,
                             if accessor_kind == TerminalAccessorKind::Write {
                                 " (the access policy does not authorize a write)"
@@ -1259,7 +1259,11 @@ impl BodyLowerer<'_, '_> {
                     .is_some_and(|value| value.result != Some(leaf_type))
                 || !same_type
             {
-                return Err(fail());
+                return Err(crate::reject(
+                    machine,
+                    source,
+                    "placed accessor requires Accessor<Value> and its exact value type",
+                ));
             }
             let argument = Expression {
                 source,

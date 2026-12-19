@@ -632,6 +632,46 @@ impl<'input> SideTableTyper<'input> {
                 }
             }
         }
+        let callee_name = if !call.target.as_str(self.ast).is_empty() {
+            call.target.as_str(self.ast)
+        } else if call.callee.is_valid()
+            && let ExpressionNode::Name { members, .. } =
+                self.ast.expressions.expression(call.callee)
+        {
+            self.ast
+                .expressions
+                .identifier_path_members(*members)
+                .last()
+                .map_or("", |ident| ident.as_str(self.ast))
+        } else {
+            ""
+        };
+        if let [accessor_raw, value_raw] = explicit_args.as_slice()
+            && let (Some(accessor_ty), Some(value_ty)) =
+                (TypeId::new(*accessor_raw), TypeId::new(*value_raw))
+            && matches!(callee_name.rsplit("::").next().unwrap_or(callee_name), "read" | "write" | "take" | "swap")
+            && let Some(acc_row) = self.typed.type_pool.row(accessor_ty)
+            && acc_row.kind == TypeKind::GenericInstance
+            && acc_row.data_third == 1
+            && self.resolved.intrinsic(acc_row.data_first) == Some(IntrinsicDeclaration::Accessor)
+            && let Some(&elem_raw) = self
+                .typed
+                .type_pool
+                .arguments_slice(acc_row.data_second, 1)
+                .first()
+            && let Some(elem_ty) = TypeId::new(elem_raw)
+            && !self.is_generic_parameter_type(elem_ty)
+            && !self.is_generic_parameter_type(value_ty)
+            && !self.typed.type_pool.types_compatible(elem_ty, value_ty)
+        {
+            self.record_diagnostic(
+                TypeRefusalKind::TypeMismatch,
+                span,
+                Some(elem_ty),
+                Some(value_ty),
+                "placed accessor requires Accessor<Value> and its exact value type".to_owned(),
+            );
+        }
         explicit_args
     }
 

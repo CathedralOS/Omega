@@ -538,7 +538,7 @@ impl SideTableTyper<'_> {
             ) {
                 if matches!(destination, Destination::DomainMembership) {
                     let reason = format!(
-                        "this value has carrier `{actual}` but the domain classifies `{required}` values"
+                        "this value has carrier `{actual}` but the domain classifies `{required}` values (requires carrier `{required}`)"
                     );
                     return if self.receiving.machine.is_empty() {
                         format!("{reason} (TypeMismatch)")

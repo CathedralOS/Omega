@@ -244,10 +244,17 @@ impl<'a> SideTableContext<'a> {
             .type_reference_type(definition.target_type)
             .ok_or_else(invalid)?;
         let subject_row = self.typed.type_pool.row(subject).ok_or_else(invalid)?;
-        let effective_carrier = match self.records.get(carrier).map(|record| &record.shape) {
+        let mut effective_carrier = match self.records.get(carrier).map(|record| &record.shape) {
             Some(StorageShape::Reference { referent, .. }) => *referent,
             _ => carrier,
         };
+        if let Some(layout_rec) = self
+            .layout_storage_records
+            .iter()
+            .find(|entry| entry.record_id == effective_carrier)
+        {
+            effective_carrier = layout_rec.schema_record_id;
+        }
         let carrier_matches = match subject_row.kind {
             TypeKind::Data | TypeKind::GenericInstance => {
                 self.record_for_symbol(subject_row.data_first) == Some(effective_carrier)

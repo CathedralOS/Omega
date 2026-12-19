@@ -1043,6 +1043,37 @@ pub(super) fn lower_membership_fact_into(
     if let Some(domain_def) =
         resolve_membership_domain(context, domain_members, membership.value, None)
     {
+        if let Some((_, _, mut carrier_record)) =
+            resolve_structural_place(context, scope, membership.value)
+        {
+            if let Some(StorageShape::Reference { referent, .. }) =
+                context.records.get(carrier_record).map(|row| &row.shape)
+            {
+                carrier_record = *referent;
+            }
+            if let Some(layout_rec) = context
+                .layout_storage_records
+                .iter()
+                .find(|entry| entry.record_id == carrier_record)
+            {
+                carrier_record = layout_rec.schema_record_id;
+            }
+            let subject_owner = context
+                .record_metadata_for(carrier_record)
+                .and_then(|meta| meta.owner);
+            let domain_target = context
+                .resolved
+                .type_symbol(context.dense_index, domain_def.target_type);
+            if let (Some(subject_owner), Some(domain_target)) = (subject_owner, domain_target)
+                && subject_owner != domain_target
+            {
+                return Err(crate::reject(
+                    scope.machine_id,
+                    crate::SourceOrigin::of(context.syntax.expressions.source_span(membership.value)),
+                    "domain declared on another carrier",
+                ));
+            }
+        }
         return expand_domain_facts_with_args(
             context,
             scope,
