@@ -1,7 +1,7 @@
 // Find the value that supplied one scalar leaf. Nested constructor
 // arguments occupy a range of destination fields but have no scalar ID.
 // A place change follows the original input, never a same-named field
-// on another value. Calls, aliases and ambiguous predecessors stop it.
+// on another value. Possible writes and ambiguous predecessors stop it.
 use codecs/machines/scalar_machine_body.omg as scalar;
 use codecs/machines/scalar_requirements.omg as conditions;
 use codecs/machines/operand_ranges.omg;
@@ -172,6 +172,8 @@ machine walk(
                     walk(table, body, args, ops, write.right, field, block, end - 1, remaining - 1),
                 |scalar|::direct_call(write.kind) && write.record_result.place == place && field < write.returned.count && field < write.record_result.count ->
                     |conditions|::Term::Returned { index: write.returned.first +| field },
+                |scalar|::direct_call(write.kind) && write.preserves_inputs && write.record_result.place != place ->
+                    walk(table, body, args, ops, place, field, block, end - 1, remaining - 1),
                 |scalar|::direct_call(write.kind) || (|scalar|::local_record_operation(write.kind) && !|scalar|::local_constructor(write.kind) && write.kind != |structural|::OP_SCALAR_STRUCTURAL_FIELD && write.kind != |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED && write.kind != |structural|::OP_ESTABLISH_STRUCTURAL_LOCAL) ->
                     invalid,
                 _ -> walk(table, body, args, ops, place, field, block, end - 1, remaining - 1)

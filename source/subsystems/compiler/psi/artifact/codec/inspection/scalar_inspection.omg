@@ -735,6 +735,7 @@ machine check_calls(
                                 },
                                 false -> {}
                             };
+                            caller_ops[operation_index].preserves_inputs = callee.body.has_empty_write_frame;
                             caller_ops[operation_index].result_interval = match !recursive && callee.body.result_bound.present {
                                 true -> callee.body.result_bound.range,
                                 false -> |ranges|::full_range(op.result.scalar_type)
