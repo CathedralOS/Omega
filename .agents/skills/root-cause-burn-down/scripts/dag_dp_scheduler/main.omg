@@ -1,0 +1,776 @@
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
+use {system}/console.omg;
+
+// Native, proof-checked Bottom-Up DAG DP Swarm Scheduler with vector host specs
+// and load-aware placement. Zero Python dependency; runs via `omega run` or
+// compiled once via `omega build`.
+//
+// Exact 64-bit bitset reachability computes deduplicated unlock weight U(v) and
+// critical-path depth D(v) in reverse topological order, then ranks ready
+// frontier nodes by Score(v) = (U(v) * D(v)) / (O(v) + c(v)) and assigns each
+// to the eligible host minimizing effective completion time:
+//
+//   T_eff(v, h) = ((O(v) + c(v)) / speed(h)) * (1 + alpha * load_ratio(h))
+
+const MAX_HOSTS: u64 = 8;
+const MAX_NODES: u64 = 64;
+const MAX_EDGES: u64 = 128;
+const MAX_PINS: u64 = 8;
+const OUT_CAP: u64 = 8192;
+
+data HostTable
+    requires self.count <= MAX_HOSTS
+{
+    count: u64;
+    cores_x10: [u32; 8];
+    ram_gb: [u32; 8];
+    disk_gb: [u32; 8];
+    speed_x10: [u32; 8];
+    live_load_x10: [u32; 8];
+    used_cores_x10: [u32; 8];
+    used_ram_gb: [u32; 8];
+    used_disk_gb: [u32; 8];
+}
+
+data NodeTable
+    requires self.count <= MAX_NODES
+{
+    count: u64;
+    weight: [u16; 64];
+    cost_x10: [u16; 64];
+    overhead_x10: [u16; 64];
+    req_cores_x10: [u16; 64];
+    req_ram_gb: [u16; 64];
+    req_disk_gb: [u16; 64];
+    pin_group: [u8; 64];
+    allowed_host_mask: [u8; 64];
+    active: [u8; 64];
+    done: [u8; 64];
+    assigned_host: [u8; 64];
+    reach_mask: [u64; 64];
+    unlock: [u32; 64];
+    depth_x10: [u32; 64];
+    score_x10: [u64; 64];
+    picked: [u8; 64];
+    picked_host: [u8; 64];
+    picked_teff_x100: [u64; 64];
+}
+
+data EdgeTable
+    requires self.count <= MAX_EDGES
+{
+    count: u64;
+    from_node: [u8; 128];
+    to_node: [u8; 128];
+}
+
+data OutBuf
+    requires self.len <= OUT_CAP
+{
+    bytes: [u8; 8192];
+    len: u64;
+}
+
+data SchedulerState {
+    hosts: HostTable;
+    nodes: NodeTable;
+    edges: EdgeTable;
+    pin_caps: [u16; 8];
+    active_pins: [u16; 8];
+    max_total_workers: u32;
+    load_alpha_x100: u16;
+    active_workers: u32;
+    out: OutBuf;
+}
+
+machine clamp_u32(
+    value: u64
+) -> u32 {
+    match value <= 4_000_000_000u64 {
+        true -> value as u32,
+        false -> 4_000_000_000u32
+    }
+}
+
+machine clamp_u16(
+    value: u64
+) -> u16 {
+    match value <= 60_000u64 {
+        true -> value as u16,
+        false -> 60_000u16
+    }
+}
+
+machine out_push_byte(
+    out: @mutable OutBuf,
+    byte_val: u8
+) {
+    match out.len < OUT_CAP {
+        true -> {
+            let pos: u64 = out.len;
+            out.bytes[pos] = byte_val;
+            out.len = pos + 1;
+        },
+        false -> {}
+    }
+}
+
+machine out_push_slice(
+    out: @mutable OutBuf,
+    text: @[u8]
+) {
+    push_loop(out, text, 0);
+
+    machine push_loop(
+        out: @mutable OutBuf,
+        text: @[u8],
+        index: u64
+    )
+        requires index <= text.length
+        terminates by text.length - index
+    {
+        match index < text.length {
+            true -> {
+                out_push_byte(out, text[index]);
+                push_loop(out, text, index + 1)
+            },
+            false -> {}
+        }
+    }
+}
+
+machine out_push_u64(
+    out: @mutable OutBuf,
+    value: u64
+) {
+    match value == 0 {
+        true -> out_push_byte(out, 48u8),
+        false -> {
+            mutable digits: [u8; 24];
+            let digit_count: u64 = extract_digits(@mutable digits, value, 0);
+            emit_digits(out, @digits, digit_count);
+        }
+    }
+
+    machine extract_digits(
+        digits: @mutable [u8; 24],
+        remaining: u64,
+        count: u64
+    ) -> u64
+        requires count <= 24
+        ensures result <= 24
+        terminates by 24 - count
+    {
+        match remaining > 0 && count < 24 {
+            true -> {
+                let rem: u64 = remaining % 10;
+                digits[count] = (48 + rem) as u8;
+                extract_digits(digits, remaining / 10, count + 1)
+            },
+            false -> count
+        }
+    }
+
+    machine emit_digits(
+        out: @mutable OutBuf,
+        digits: @[u8; 24],
+        remaining: u64
+    )
+        requires remaining <= 24
+        terminates by remaining
+    {
+        match remaining > 0 {
+            true -> {
+                let idx: u64 = remaining - 1;
+                out_push_byte(out, digits[idx]);
+                emit_digits(out, digits, idx)
+            },
+            false -> {}
+        }
+    }
+}
+
+machine out_push_fixed1(
+    out: @mutable OutBuf,
+    value_x10: u64
+) {
+    out_push_u64(out, value_x10 / 10);
+    out_push_byte(out, 46u8);
+    out_push_u64(out, value_x10 % 10);
+}
+
+machine out_push_fixed2(
+    out: @mutable OutBuf,
+    value_x100: u64
+) {
+    out_push_u64(out, value_x100 / 100);
+    out_push_byte(out, 46u8);
+    let frac: u64 = value_x100 % 100;
+    out_push_u64(out, frac / 10);
+    out_push_u64(out, frac % 10);
+}
+
+machine seed_default_omega_fleet(
+    state: @mutable SchedulerState
+) {
+    state.max_total_workers = 4;
+    state.load_alpha_x100 = 75;
+    state.pin_caps[0] = 99; // none
+    state.pin_caps[1] = 2; // bootstrap-pins
+    state.pin_caps[2] = 2; // stage05
+    state.pin_caps[3] = 1; // stage07-omg
+
+    // Host 0: desktop (12c, 32G, 100G, speed 1.6x)
+    state.hosts.cores_x10[0] = 120;
+    state.hosts.ram_gb[0] = 32;
+    state.hosts.disk_gb[0] = 100;
+    state.hosts.speed_x10[0] = 16;
+    state.hosts.live_load_x10[0] = 10;
+
+    // Host 1: m4 omega-macbookair (10c, 16G, 85G, speed 2.0x)
+    state.hosts.cores_x10[1] = 100;
+    state.hosts.ram_gb[1] = 16;
+    state.hosts.disk_gb[1] = 85;
+    state.hosts.speed_x10[1] = 20;
+    state.hosts.live_load_x10[1] = 20;
+
+    // Host 2: intel omega-mac-intel (8c, 16G, 55G, speed 1.0x)
+    state.hosts.cores_x10[2] = 80;
+    state.hosts.ram_gb[2] = 16;
+    state.hosts.disk_gb[2] = 55;
+    state.hosts.speed_x10[2] = 10;
+    state.hosts.live_load_x10[2] = 0;
+
+    // Host 3: linux omega-linux (6c, 11G, 44G, speed 1.2x)
+    state.hosts.cores_x10[3] = 60;
+    state.hosts.ram_gb[3] = 11;
+    state.hosts.disk_gb[3] = 44;
+    state.hosts.speed_x10[3] = 12;
+    state.hosts.live_load_x10[3] = 20;
+    state.hosts.count = 4;
+
+    // Node 0: b-s3-stage07-pub (ACTIVE on desktop, pin 3)
+    state.nodes.weight[0] = 50;
+    state.nodes.cost_x10[0] = 15;
+    state.nodes.overhead_x10[0] = 5;
+    state.nodes.req_cores_x10[0] = 10;
+    state.nodes.req_ram_gb[0] = 1;
+    state.nodes.req_disk_gb[0] = 1;
+    state.nodes.pin_group[0] = 3;
+    state.nodes.allowed_host_mask[0] = 1; // desktop
+    state.nodes.active[0] = 1;
+    state.nodes.assigned_host[0] = 0;
+
+    // Node 1: b-s3-emit-stage3 (depends on 0)
+    state.nodes.weight[1] = 100;
+    state.nodes.cost_x10[1] = 15;
+    state.nodes.overhead_x10[1] = 5;
+    state.nodes.req_cores_x10[1] = 10;
+    state.nodes.req_ram_gb[1] = 1;
+    state.nodes.req_disk_gb[1] = 1;
+    state.nodes.pin_group[1] = 3;
+    state.nodes.allowed_host_mask[1] = 1; // desktop
+
+    // Node 2: c-boot-arith-idx (ACTIVE on m4, pin 1)
+    state.nodes.weight[2] = 35;
+    state.nodes.cost_x10[2] = 30;
+    state.nodes.overhead_x10[2] = 15;
+    state.nodes.req_cores_x10[2] = 20;
+    state.nodes.req_ram_gb[2] = 6;
+    state.nodes.req_disk_gb[2] = 6;
+    state.nodes.pin_group[2] = 1;
+    state.nodes.allowed_host_mask[2] = 10; // m4 | linux
+    state.nodes.active[2] = 1;
+    state.nodes.assigned_host[2] = 1;
+
+    // Node 3: c-boot-callsites (ACTIVE on linux, pin 1)
+    state.nodes.weight[3] = 32;
+    state.nodes.cost_x10[3] = 30;
+    state.nodes.overhead_x10[3] = 15;
+    state.nodes.req_cores_x10[3] = 20;
+    state.nodes.req_ram_gb[3] = 6;
+    state.nodes.req_disk_gb[3] = 6;
+    state.nodes.pin_group[3] = 1;
+    state.nodes.allowed_host_mask[3] = 10; // m4 | linux
+    state.nodes.active[3] = 1;
+    state.nodes.assigned_host[3] = 3;
+
+    // Node 4: c-omega0-fixed-point (depends on 2, 3)
+    state.nodes.weight[4] = 100;
+    state.nodes.cost_x10[4] = 20;
+    state.nodes.overhead_x10[4] = 10;
+    state.nodes.req_cores_x10[4] = 20;
+    state.nodes.req_ram_gb[4] = 6;
+    state.nodes.req_disk_gb[4] = 6;
+    state.nodes.pin_group[4] = 1;
+    state.nodes.allowed_host_mask[4] = 8; // linux
+
+    // Node 5: a-proofs-tail (READY, 45 tests, Rust)
+    state.nodes.weight[5] = 45;
+    state.nodes.cost_x10[5] = 30;
+    state.nodes.overhead_x10[5] = 12;
+    state.nodes.req_cores_x10[5] = 40;
+    state.nodes.req_ram_gb[5] = 4;
+    state.nodes.req_disk_gb[5] = 8;
+    state.nodes.pin_group[5] = 2;
+    state.nodes.allowed_host_mask[5] = 7; // desktop | m4 | intel
+
+    // Node 6: batch:a-s05-merged (READY, 34 tests, Rust)
+    state.nodes.weight[6] = 34;
+    state.nodes.cost_x10[6] = 40;
+    state.nodes.overhead_x10[6] = 12;
+    state.nodes.req_cores_x10[6] = 40;
+    state.nodes.req_ram_gb[6] = 4;
+    state.nodes.req_disk_gb[6] = 8;
+    state.nodes.pin_group[6] = 2;
+    state.nodes.allowed_host_mask[6] = 7; // desktop | m4 | intel
+
+    state.nodes.count = 7;
+
+    // Edges: 0 -> 1, 2 -> 4, 3 -> 4
+    state.edges.from_node[0] = 0;
+    state.edges.to_node[0] = 1;
+    state.edges.from_node[1] = 2;
+    state.edges.to_node[1] = 4;
+    state.edges.from_node[2] = 3;
+    state.edges.to_node[2] = 4;
+    state.edges.count = 3;
+}
+
+machine run_bottom_up_dp(
+    state: @mutable SchedulerState
+) {
+    init_nodes(state, 0);
+    relax_passes(state, 0);
+    compute_scores(state, 0);
+
+    machine init_nodes(
+        state: @mutable SchedulerState,
+        node_index: u64
+    )
+        requires node_index <= state.nodes.count
+        terminates by state.nodes.count - node_index
+    {
+        match node_index < state.nodes.count {
+            true -> {
+                match state.nodes.done[node_index] == 0 {
+                    true -> {
+                        state.nodes.reach_mask[node_index] = 1u64 << (node_index as u8);
+                        state.nodes.depth_x10[node_index] = state.nodes.cost_x10[node_index] as u32;
+                    },
+                    false -> {
+                        state.nodes.reach_mask[node_index] = 0;
+                        state.nodes.depth_x10[node_index] = 0;
+                    }
+                };
+                init_nodes(state, node_index + 1)
+            },
+            false -> {}
+        }
+    }
+
+    machine relax_passes(
+        state: @mutable SchedulerState,
+        pass_index: u64
+    )
+        requires pass_index <= state.nodes.count
+        terminates by state.nodes.count - pass_index
+    {
+        match pass_index < state.nodes.count {
+            true -> {
+                relax_edges(state, 0);
+                relax_passes(state, pass_index + 1)
+            },
+            false -> {}
+        }
+    }
+
+    machine relax_edges(
+        state: @mutable SchedulerState,
+        edge_index: u64
+    )
+        requires edge_index <= state.edges.count
+        terminates by state.edges.count - edge_index
+    {
+        match edge_index < state.edges.count {
+            true -> {
+                let src: u64 = state.edges.from_node[edge_index] as u64;
+                let dst: u64 = state.edges.to_node[edge_index] as u64;
+                match src < state.nodes.count && dst < state.nodes.count && state.nodes.done[src] == 0 {
+                    true -> {
+                        state.nodes.reach_mask[src] = state.nodes.reach_mask[src] | state.nodes.reach_mask[dst];
+                        let cand_depth: u64 = (state.nodes.cost_x10[src] as u64) + (state.nodes.depth_x10[dst] as u64);
+                        let cur_depth: u64 = state.nodes.depth_x10[src] as u64;
+                        match cand_depth > cur_depth {
+                            true -> {
+                                state.nodes.depth_x10[src] = clamp_u32(cand_depth);
+                            },
+                            false -> {}
+                        }
+                    },
+                    false -> {}
+                };
+                relax_edges(state, edge_index + 1)
+            },
+            false -> {}
+        }
+    }
+
+    machine sum_mask_weight(
+        state: @SchedulerState,
+        mask: u64,
+        bit_index: u64,
+        acc: u64
+    ) -> u64
+        requires bit_index <= state.nodes.count && acc <= 4_000_000_000u64
+        ensures result <= 4_000_000_000u64
+        terminates by state.nodes.count - bit_index
+    {
+        match bit_index < state.nodes.count {
+            true -> {
+                let bit: u64 = 1u64 << (bit_index as u8);
+                let w: u64 = state.nodes.weight[bit_index] as u64;
+                let next_acc: u64 = match (mask & bit) != 0 && acc + w <= 4_000_000_000u64 {
+                    true -> acc + w,
+                    false -> acc
+                };
+                sum_mask_weight(state, mask, bit_index + 1, next_acc)
+            },
+            false -> acc
+        }
+    }
+
+    machine compute_scores(
+        state: @mutable SchedulerState,
+        node_index: u64
+    )
+        requires node_index <= state.nodes.count
+        terminates by state.nodes.count - node_index
+    {
+        match node_index < state.nodes.count {
+            true -> {
+                match state.nodes.done[node_index] == 0 {
+                    true -> {
+                        let unlock_w: u64 = sum_mask_weight(state, state.nodes.reach_mask[node_index], 0, 0);
+                        state.nodes.unlock[node_index] = clamp_u32(unlock_w);
+                        let denom: u64 = (state.nodes.overhead_x10[node_index] as u64) + (state.nodes.cost_x10[node_index] as u64);
+                        let depth_v: u64 = state.nodes.depth_x10[node_index] as u64;
+                        match denom > 0 && unlock_w <= 1_000_000u64 && depth_v <= 1_000_000u64 {
+                            true -> {
+                                let numer: u64 = unlock_w * depth_v * 10;
+                                state.nodes.score_x10[node_index] = numer / denom;
+                            },
+                            false -> {
+                                state.nodes.score_x10[node_index] = 0;
+                            }
+                        }
+                    },
+                    false -> {
+                        state.nodes.unlock[node_index] = 0;
+                        state.nodes.score_x10[node_index] = 0;
+                    }
+                };
+                compute_scores(state, node_index + 1)
+            },
+            false -> {}
+        }
+    }
+}
+
+machine node_is_ready(
+    state: @SchedulerState,
+    target: u64
+) -> bool
+    requires target < state.nodes.count
+{
+    match state.nodes.done[target] != 0 || state.nodes.active[target] != 0 || state.nodes.picked[target] != 0 {
+        true -> false,
+        false -> check_prereqs(state, target, 0)
+    }
+
+    machine check_prereqs(
+        state: @SchedulerState,
+        target: u64,
+        edge_index: u64
+    ) -> bool
+        requires edge_index <= state.edges.count
+        terminates by state.edges.count - edge_index
+    {
+        match edge_index < state.edges.count {
+            true -> {
+                let src: u64 = state.edges.from_node[edge_index] as u64;
+                let dst: u64 = state.edges.to_node[edge_index] as u64;
+                match dst == target && src < state.nodes.count && state.nodes.done[src] == 0 {
+                    true -> false,
+                    false -> check_prereqs(state, target, edge_index + 1)
+                }
+            },
+            false -> true
+        }
+    }
+}
+
+machine dispatch_frontier(
+    state: @mutable SchedulerState
+) {
+    account_active(state, 0);
+    pick_loop(state, 0);
+
+    machine account_active(
+        state: @mutable SchedulerState,
+        node_index: u64
+    )
+        requires node_index <= state.nodes.count
+        terminates by state.nodes.count - node_index
+    {
+        match node_index < state.nodes.count {
+            true -> {
+                match state.nodes.active[node_index] != 0 && state.nodes.done[node_index] == 0 {
+                    true -> {
+                        state.active_workers = clamp_u32((state.active_workers as u64) + 1);
+                        let pin: u64 = state.nodes.pin_group[node_index] as u64;
+                        match pin < MAX_PINS {
+                            true -> {
+                                state.active_pins[pin] = clamp_u16((state.active_pins[pin] as u64) + 1);
+                            },
+                            false -> {}
+                        };
+                        let host_idx: u64 = state.nodes.assigned_host[node_index] as u64;
+                        match host_idx < state.hosts.count {
+                            true -> {
+                                state.hosts.used_cores_x10[host_idx] = clamp_u32((state.hosts.used_cores_x10[host_idx] as u64) + (state.nodes.req_cores_x10[node_index] as u64));
+                                state.hosts.used_ram_gb[host_idx] = clamp_u32((state.hosts.used_ram_gb[host_idx] as u64) + (state.nodes.req_ram_gb[node_index] as u64));
+                                state.hosts.used_disk_gb[host_idx] = clamp_u32((state.hosts.used_disk_gb[host_idx] as u64) + (state.nodes.req_disk_gb[node_index] as u64));
+                            },
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+                account_active(state, node_index + 1)
+            },
+            false -> {}
+        }
+    }
+
+    machine find_best_ready(
+        state: @SchedulerState,
+        node_index: u64,
+        best_idx: u64,
+        best_score: u64
+    ) -> u64
+        requires node_index <= state.nodes.count
+        terminates by state.nodes.count - node_index
+    {
+        match node_index < state.nodes.count {
+            true -> {
+                let pin: u64 = state.nodes.pin_group[node_index] as u64;
+                let pin_ok: bool = match pin < MAX_PINS {
+                    true -> state.active_pins[pin] < state.pin_caps[pin],
+                    false -> true
+                };
+                match node_is_ready(state, node_index) && pin_ok && state.nodes.score_x10[node_index] > best_score {
+                    true -> find_best_ready(state, node_index + 1, node_index, state.nodes.score_x10[node_index]),
+                    false -> find_best_ready(state, node_index + 1, best_idx, best_score)
+                }
+            },
+            false -> best_idx
+        }
+    }
+
+    machine compute_teff_for_host(
+        state: @SchedulerState,
+        node_index: u64,
+        host_index: u64
+    ) -> u64
+        requires node_index < state.nodes.count && host_index < state.hosts.count
+    {
+        let speed: u64 = state.hosts.speed_x10[host_index] as u64;
+        let total_cores: u64 = state.hosts.cores_x10[host_index] as u64;
+        match speed > 0 && total_cores > 0 {
+            true -> {
+                let used_c: u64 = state.hosts.used_cores_x10[host_index] as u64;
+                let live_c: u64 = state.hosts.live_load_x10[host_index] as u64;
+                let eff_load: u64 = match used_c > live_c {
+                    true -> used_c,
+                    false -> live_c
+                };
+                let load_ratio_x100: u64 = match eff_load <= 1_000_000u64 {
+                    true -> (eff_load * 100) / total_cores,
+                    false -> 100
+                };
+                let clamped_ratio: u64 = match load_ratio_x100 <= 1_000u64 {
+                    true -> load_ratio_x100,
+                    false -> 1_000u64
+                };
+                let penalty_x100: u64 = 100 + (((state.load_alpha_x100 as u64) * clamped_ratio) / 100);
+                let work_x10: u64 = (state.nodes.overhead_x10[node_index] as u64) + (state.nodes.cost_x10[node_index] as u64);
+                (work_x10 * penalty_x100) / speed
+            },
+            false -> 1_000_000_000u64
+        }
+    }
+
+    machine find_best_host(
+        state: @SchedulerState,
+        node_index: u64,
+        host_index: u64,
+        best_host: u64,
+        best_teff: u64
+    ) -> u64
+        requires node_index < state.nodes.count && host_index <= state.hosts.count
+        terminates by state.hosts.count - host_index
+    {
+        match host_index < state.hosts.count {
+            true -> {
+                let mask: u64 = state.nodes.allowed_host_mask[node_index] as u64;
+                let host_bit: u64 = 1u64 << (host_index as u8);
+                let allowed: bool = mask == 0 || (mask & host_bit) != 0;
+                let cores_ok: bool = (state.hosts.used_cores_x10[host_index] as u64) + (state.nodes.req_cores_x10[node_index] as u64) <= (state.hosts.cores_x10[host_index] as u64);
+                let ram_ok: bool = (state.hosts.used_ram_gb[host_index] as u64) + (state.nodes.req_ram_gb[node_index] as u64) <= (state.hosts.ram_gb[host_index] as u64);
+                let disk_ok: bool = (state.hosts.used_disk_gb[host_index] as u64) + (state.nodes.req_disk_gb[node_index] as u64) <= (state.hosts.disk_gb[host_index] as u64);
+                match allowed && cores_ok && ram_ok && disk_ok {
+                    true -> {
+                        let teff_x100: u64 = compute_teff_for_host(state, node_index, host_index);
+                        match teff_x100 < best_teff {
+                            true -> find_best_host(state, node_index, host_index + 1, host_index, teff_x100),
+                            false -> find_best_host(state, node_index, host_index + 1, best_host, best_teff)
+                        }
+                    },
+                    false -> find_best_host(state, node_index, host_index + 1, best_host, best_teff)
+                }
+            },
+            false -> best_host
+        }
+    }
+
+    machine pick_loop(
+        state: @mutable SchedulerState,
+        step_index: u64
+    )
+        requires step_index <= MAX_NODES
+        terminates by MAX_NODES - step_index
+    {
+        match step_index < MAX_NODES && state.active_workers < state.max_total_workers {
+            true -> {
+                let best_node: u64 = find_best_ready(state, 0, MAX_NODES, 0);
+                match best_node < state.nodes.count {
+                    true -> {
+                        let best_host: u64 = find_best_host(state, best_node, 0, MAX_HOSTS, 1_000_000_000);
+                        match best_host < state.hosts.count {
+                            true -> {
+                                let teff: u64 = compute_teff_for_host(state, best_node, best_host);
+                                state.nodes.picked[best_node] = 1;
+                                state.nodes.picked_host[best_node] = best_host as u8;
+                                state.nodes.picked_teff_x100[best_node] = teff;
+                                state.active_workers = clamp_u32((state.active_workers as u64) + 1);
+                                let pin: u64 = state.nodes.pin_group[best_node] as u64;
+                                match pin < MAX_PINS {
+                                    true -> {
+                                        state.active_pins[pin] = clamp_u16((state.active_pins[pin] as u64) + 1);
+                                    },
+                                    false -> {}
+                                };
+                                state.hosts.used_cores_x10[best_host] = clamp_u32((state.hosts.used_cores_x10[best_host] as u64) + (state.nodes.req_cores_x10[best_node] as u64));
+                                state.hosts.used_ram_gb[best_host] = clamp_u32((state.hosts.used_ram_gb[best_host] as u64) + (state.nodes.req_ram_gb[best_node] as u64));
+                                state.hosts.used_disk_gb[best_host] = clamp_u32((state.hosts.used_disk_gb[best_host] as u64) + (state.nodes.req_disk_gb[best_node] as u64));
+                                pick_loop(state, step_index + 1)
+                            },
+                            false -> {}
+                        }
+                    },
+                    false -> {}
+                }
+            },
+            false -> {}
+        }
+    }
+}
+
+machine format_report(
+    state: @mutable SchedulerState
+) {
+    out_push_slice(@mutable state.out, "=== OMEGA NATIVE BOTTOM-UP DAG DP SCHEDULER ===\n");
+    out_push_slice(@mutable state.out, "NODE  STATE    W    U(v)  D(v)  SCORE\n");
+    format_nodes(state, 0);
+    out_push_slice(@mutable state.out, "\nRECOMMENDED NEXT SPAWN(S):\n");
+    format_picks(state, 0);
+
+    machine format_nodes(
+        state: @mutable SchedulerState,
+        idx: u64
+    )
+        requires idx <= state.nodes.count
+        terminates by state.nodes.count - idx
+    {
+        match idx < state.nodes.count {
+            true -> {
+                out_push_slice(@mutable state.out, "n");
+                out_push_u64(@mutable state.out, idx);
+                out_push_slice(@mutable state.out, "    ");
+                match state.nodes.active[idx] != 0 {
+                    true -> out_push_slice(@mutable state.out, "ACTIVE   "),
+                    false ->
+                        match state.nodes.picked[idx] != 0 {
+                            true -> out_push_slice(@mutable state.out, "PICKED   "),
+                            false -> out_push_slice(@mutable state.out, "WAIT     ")
+                        }
+                };
+                out_push_u64(@mutable state.out, state.nodes.weight[idx] as u64);
+                out_push_slice(@mutable state.out, "   ");
+                out_push_u64(@mutable state.out, state.nodes.unlock[idx] as u64);
+                out_push_slice(@mutable state.out, "   ");
+                out_push_fixed1(@mutable state.out, state.nodes.depth_x10[idx] as u64);
+                out_push_slice(@mutable state.out, "   ");
+                out_push_fixed1(@mutable state.out, state.nodes.score_x10[idx]);
+                out_push_byte(@mutable state.out, 10u8);
+                format_nodes(state, idx + 1)
+            },
+            false -> {}
+        }
+    }
+
+    machine format_picks(
+        state: @mutable SchedulerState,
+        idx: u64
+    )
+        requires idx <= state.nodes.count
+        terminates by state.nodes.count - idx
+    {
+        match idx < state.nodes.count {
+            true -> {
+                match state.nodes.picked[idx] != 0 {
+                    true -> {
+                        out_push_slice(@mutable state.out, "  + node ");
+                        out_push_u64(@mutable state.out, idx);
+                        out_push_slice(@mutable state.out, " -> host ");
+                        out_push_u64(@mutable state.out, state.nodes.picked_host[idx] as u64);
+                        out_push_slice(@mutable state.out, " (T_eff=");
+                        out_push_fixed2(@mutable state.out, state.nodes.picked_teff_x100[idx]);
+                        out_push_slice(@mutable state.out, ", Score=");
+                        out_push_fixed1(@mutable state.out, state.nodes.score_x10[idx]);
+                        out_push_slice(@mutable state.out, ")\n");
+                    },
+                    false -> {}
+                };
+                format_picks(state, idx + 1)
+            },
+            false -> {}
+        }
+    }
+}
+
+machine entry_start()
+    terminates?
+    blocks?
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput
+{
+    mutable state: SchedulerState;
+    seed_default_omega_fleet(@mutable state);
+    run_bottom_up_dp(@mutable state);
+    dispatch_frontier(@mutable state);
+    format_report(@mutable state);
+    _ = blocks? |console|::Console::write_stdout_bytes(@state.out.bytes[0..state.out.len]);
+    |process_exit|::ProcessExit::exit_process(0);
+}
