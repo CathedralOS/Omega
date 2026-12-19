@@ -233,6 +233,8 @@ fn review_crossings(module: &TerminalModule, waits: &[BuildCallSite], portable: 
                     }
                 }
                 SynchronizationRow::Other(_)
+                | SynchronizationRow::AddressBorrow
+                | SynchronizationRow::MutabilityUpgrade
                 | SynchronizationRow::MayBlock
                 | SynchronizationRow::CallerTransfer
                 | SynchronizationRow::Fence(_)

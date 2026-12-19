@@ -149,6 +149,8 @@ impl crate::ClosedTerminalModule {
                                 write!(out, "e:{}", row.tag()).unwrap()
                             }
                             SynchronizationRow::Other(_)
+                            | SynchronizationRow::AddressBorrow
+                            | SynchronizationRow::MutabilityUpgrade
                             | SynchronizationRow::MayBlock
                             | SynchronizationRow::CallerTransfer
                             | SynchronizationRow::Fence(_)
@@ -225,6 +227,8 @@ fn control_terminator(out: &mut String, block: &terminal_psi::Block) {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SynchronizationRow {
     Other(u8),
+    AddressBorrow,
+    MutabilityUpgrade,
     MayBlock,
     CallerTransfer,
     Atomic(AtomicAccessEvent),
@@ -241,6 +245,8 @@ impl SynchronizationRow {
             Self::BoundaryCall(id) => Some((id.get(), false)),
             Self::ProcessExit(id) => Some((id.get(), true)),
             Self::Other(_)
+            | Self::AddressBorrow
+            | Self::MutabilityUpgrade
             | Self::MayBlock
             | Self::CallerTransfer
             | Self::Atomic(_)
@@ -271,6 +277,8 @@ impl SynchronizationRow {
     pub fn tag(self) -> u8 {
         match self {
             Self::Other(code) => code,
+            Self::AddressBorrow => 77,
+            Self::MutabilityUpgrade => 78,
             Self::MayBlock => 121,
             Self::CallerTransfer => 127,
             Self::CatalogCall => 111,
@@ -331,7 +339,8 @@ fn reviewed_boundary(module: &TerminalModule, id: BoundaryMachineId, interrupts:
 
 fn reviewed(row: SynchronizationRow) -> bool {
     match row {
-        SynchronizationRow::Other(0) => true,
+        SynchronizationRow::Other(0) | SynchronizationRow::MutabilityUpgrade => true,
+        SynchronizationRow::AddressBorrow => false,
         SynchronizationRow::MayBlock => true,
         SynchronizationRow::CallerTransfer => true,
         SynchronizationRow::Atomic(_) => true,
@@ -344,7 +353,11 @@ fn reviewed(row: SynchronizationRow) -> bool {
 }
 
 fn reviewed_for_publication(row: SynchronizationRow) -> bool {
-    reviewed(row) || matches!(row, SynchronizationRow::Other(141 | 142))
+    reviewed(row)
+        || matches!(
+            row,
+            SynchronizationRow::AddressBorrow | SynchronizationRow::Other(141 | 142)
+        )
 }
 
 /// An uninstalled portable module can describe an open service contract.
@@ -569,6 +582,8 @@ fn first_unreviewed_with(
                     })
             }
             SynchronizationRow::Other(_)
+            | SynchronizationRow::AddressBorrow
+            | SynchronizationRow::MutabilityUpgrade
             | SynchronizationRow::MayBlock
             | SynchronizationRow::CallerTransfer
             | SynchronizationRow::Atomic(_)
@@ -973,6 +988,27 @@ fn review_registrations(module: &TerminalModule) -> Result<(), &'static str> {
     Ok(())
 }
 
+/// Formation has no synchronization event. Require the exact unsafe reach
+/// before separating a borrow from an unreviewed raw tag. Build grants and
+/// host capability checks remain independent.
+fn borrow_reach_matches(
+    module: &TerminalModule,
+    machine: &terminal_psi::TerminalMachine,
+    operation: &terminal_psi::Operation,
+) -> bool {
+    let Some(envelope) = module.execution.callables.machine_envelope(machine.id) else {
+        return false;
+    };
+    envelope.service_reach == machine.published_service_ceiling
+        && terminal_semantics::storage::native_borrows::required_services(module, operation)
+            .is_ok_and(|services| {
+                !services.is_empty()
+                    && services
+                        .iter()
+                        .all(|service| envelope.service_reach.contains(service))
+            })
+}
+
 /// Visit the same ordered rows for publication, reload and pre-invocation
 /// dispatch classification. No reachability pruning or observed effects.
 pub fn visit(
@@ -1036,7 +1072,11 @@ pub fn visit_at(
         }
         for block in &machine.blocks {
             for op in &block.operations {
-                let row = operation(&op.kind);
+                let row = match operation(&op.kind) {
+                    Other(77) if borrow_reach_matches(module, machine, op) => AddressBorrow,
+                    Other(78) if borrow_reach_matches(module, machine, op) => MutabilityUpgrade,
+                    row => row,
+                };
                 emit(if matches!(row, Other(125 | 126)) && *transfer {
                     CallerTransfer
                 } else if row == CatalogCall && !*local {
