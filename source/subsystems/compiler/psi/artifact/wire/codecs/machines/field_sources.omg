@@ -5,6 +5,7 @@
 use codecs/machines/scalar_machine_body.omg as scalar;
 use codecs/machines/scalar_requirements.omg as conditions;
 use codecs/layout/record_inputs.omg as inputs;
+use {psi_declaration_encoding}/tags.omg;
 use codecs/layout/place_set.omg as sets;
 use codecs/structural/structural_operation_encode.omg as structural;
 use {psi_wire_storage_operations}/storage_operations.omg as storage_ops;
@@ -103,12 +104,12 @@ machine walk(
         // The shared parameter's descriptor is immutable for the whole
         // invocation. This proves only its length, never a byte value.
         field == 1 && place <= (body.layout.parameters.span.count as u64) && |sets|::contains (body.layout.byte_views, place) ->
-            parameter(@table.records, body.layout.parameters.span, place, field),
+            parameter(@table.records, body.layout.parameters.span, place, field, true),
         end == table.rows[block].first_op -> {
             let target: u64 = table.rows[block].id;
             let prior: u64 = |scalar|::unique_predecessor(table, body, target, body.block_count, |scalar|::MAX_BLOCKS);
             transition {
-                target == body.entry_block -> parameter(@table.records, body.layout.parameters.span, place, field),
+                target == body.entry_block -> parameter(@table.records, body.layout.parameters.span, place, field, false),
                 prior >= table.rows.length -> invalid,
                 _ -> {
                     let row: |scalar|::ScalarBlock = table.rows[prior];
@@ -158,12 +159,18 @@ machine parameter(
     records: @|inputs|::Table,
     span: |inputs|::Span,
     place: u64,
-    field: u64
+    field: u64,
+    descriptor: bool
 ) -> |conditions|::Term {
     let slot: u64 = (span.first as u64) +| (place -| 1);
     transition {
         place == 0 || place >(span.count as u64) || slot >= records.count || slot >= records.rows.length -> |conditions|::Term::Invalid,
-        records.rows[slot].place != place || field >= records.rows[slot].count || |inputs|::writable(records.rows[slot].access) -> |conditions|::Term::Invalid,
+        records.rows[slot].place != place || field >= records.rows[slot].count -> |conditions|::Term::Invalid,
+        // Only the shared descriptor can bypass the backward walk.
+        // A mutable field reaches this point only at entry after every
+        // intervening store, copy and call has been accounted for.
+        descriptor && records.rows[slot].access != |tags|::ACCESS_SHARED_BORROW -> |conditions|::Term::Invalid,
+        records.rows[slot].access == |tags|::ACCESS_WRITE_ONLY_BORROW -> |conditions|::Term::Invalid,
         _ -> |conditions|::Term::Field { place: place, slot: field }
     }
 }
