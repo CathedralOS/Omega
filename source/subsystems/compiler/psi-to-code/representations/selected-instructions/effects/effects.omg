@@ -1,5 +1,11 @@
-// Canonical entrypoint facade for `selected_instruction_effects`, wiring both
-// direct modules (`encoded_effects` and `catalog_validation`).
+// Package entry point for `selected_instruction_effects`: wires encoded effect
+// representations and catalog validation behind one surface.
+//
+// Directory map (`source/subsystems/compiler/psi-to-code/representations/selected-instructions/effects/`):
+// - `effects.omg` (this file) — package entry point
+// - `encoded_effects.omg` — stack and memory effect byte encoding
+// - `catalog_validation.omg` — effect catalog validation rules
+// - `catalog_validation_test.omg`, `encoded_effects_test.omg` — package tests
 
 use encoded_effects.omg as eff_enc;
 use catalog_validation.omg as eff_cv;

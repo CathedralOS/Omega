@@ -2,7 +2,7 @@
 
 use catalog_validation.omg as cv;
 use encoded_effects.omg as ee;
-use effects_entrypoints.omg as eff_ep;
+use effects.omg as eff_ep;
 
 public data CatalogValidationTestBufs {
     constraint: |cv|::RegisterInstructionConstraint;

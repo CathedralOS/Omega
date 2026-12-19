@@ -2,7 +2,7 @@
 
 use admit_foreign_call.omg as afc;
 use return_transport.omg as rt;
-use foreign_calls_entrypoints.omg as fcep;
+use foreign_calls.omg as fcep;
 
 public data ForeignCallTestBufs {
     fixup: |afc|::Fixup;

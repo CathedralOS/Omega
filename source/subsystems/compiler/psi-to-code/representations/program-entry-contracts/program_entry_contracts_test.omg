@@ -8,7 +8,7 @@ use entry_signature.omg as es;
 use physical_contract.omg as pc;
 use hosted_receiver.omg as hr;
 use storage_binding.omg as sb;
-use program_entry_contracts_entrypoints.omg as pece;
+use program_entry_contracts.omg as pece;
 
 public trait ProgramEntryContractsTests {
     machine run()

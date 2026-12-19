@@ -1,6 +1,13 @@
-// Package facade wiring all 4 `program_entry_contracts` modules
-// (`entry_signature`, `hosted_receiver`, `physical_contract`,
-// `storage_binding`) behind a single package entrypoint.
+// Package entry point for `program_entry_contracts`: wires entry signatures,
+// hosted receivers, physical contracts, and storage bindings behind one surface.
+//
+// Directory map (`source/subsystems/compiler/psi-to-code/representations/program-entry-contracts/`):
+// - `program_entry_contracts.omg` (this file) — package entry point
+// - `entry_signature.omg` — entry signature alignment and layout helpers
+// - `hosted_receiver.omg` — hosted receiver contract validation
+// - `physical_contract.omg` — physical entry contract lowering checks
+// - `storage_binding.omg` — entry storage binding descriptors
+// - `program_entry_contracts_test.omg` — package tests
 
 use entry_signature.omg as es;
 use hosted_receiver.omg as hr;

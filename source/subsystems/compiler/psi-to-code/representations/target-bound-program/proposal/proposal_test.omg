@@ -3,7 +3,7 @@ use component_inputs.omg as ci;
 use boundary_application_settlement.omg as bas;
 use comparison_settlement.omg as cmp;
 use native_proposal.omg as np;
-use proposal_entrypoints.omg as pe;
+use proposal.omg as pe;
 
 public data ProposalTestBufs {
     cb_apps: [|cb|::CallbackApplicationSummary; 8];
