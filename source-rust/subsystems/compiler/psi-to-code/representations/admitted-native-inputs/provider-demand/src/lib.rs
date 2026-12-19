@@ -1,3 +1,4 @@
+#![deny(clippy::wildcard_enum_match_arm)]
 // We package a complete, closed set of logical provider choices and host execution origins
 // into `IssuedProviderDemand<Publisher>`, paired with a one-way `ProviderDemandAuthority`.
 // Consuming the request via `into_parts` hands out the inputs alongside an `Arc` to the

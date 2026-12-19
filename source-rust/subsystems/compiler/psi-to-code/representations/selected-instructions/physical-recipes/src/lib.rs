@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+#![deny(clippy::wildcard_enum_match_arm)]
 
 // Origin-sealed physical instruction recipes shared between target planners and downstream
 // encoders (`callable_entry`, `fixed_activation`, `frame_protocol`, `hosted_entry`,

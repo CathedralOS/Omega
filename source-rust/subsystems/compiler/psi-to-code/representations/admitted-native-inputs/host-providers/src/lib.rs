@@ -1,3 +1,4 @@
+#![deny(clippy::wildcard_enum_match_arm)]
 // We represent the receiving host's provider bindings, package permissions, and accepted
 // semantic bindings for one authorized portable Psi artifact and target profile.
 //

@@ -1,3 +1,4 @@
+#![deny(clippy::wildcard_enum_match_arm)]
 // Anchor for target-bound register-allocation representations: legality
 // constraints, physical register homes, pressure recovery records, ABI
 // preservation requirements, and post-allocation manifests.
@@ -30,7 +31,6 @@
 // `post_allocation_manifest/tests.rs`, and `recovery/tests.rs`; `compile_fail`
 // doc-tests on `AllocatedCalleeSavedRequirements` pin the removal of legacy
 // forwarding submodules.
-
 #![forbid(unsafe_code)]
 
 pub(crate) use ::wire::digest_encoder;

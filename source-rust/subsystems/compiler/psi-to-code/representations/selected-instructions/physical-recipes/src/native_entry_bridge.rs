@@ -121,7 +121,16 @@ impl std::fmt::Display for NativeEntryBridgeError {
             Self::FatalInterruptBodyStateExceedsPlan => {
                 "fatal interrupt handler exceeds its entry's machine-state ceiling"
             }
-            _ => return write!(formatter, "native entry bridge failed: {self:?}"),
+            Self::IncompatiblePlan
+            | Self::InvalidParameterJoin
+            | Self::UnsupportedValueTransport
+            | Self::MissingScalarCodec
+            | Self::NoUnoccupiedScratch
+            | Self::FrameOverflow
+            | Self::Encoding
+            | Self::ReplayMismatch => {
+                return write!(formatter, "native entry bridge failed: {self:?}");
+            }
         };
         write!(formatter, "native entry bridge failed: {reason}")
     }

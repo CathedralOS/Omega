@@ -111,7 +111,12 @@ pub fn settle_comparison_occurrences(
                         Selected::LessOrEqual => IeeeFloatComparisonOperation::LessOrEqual,
                         Selected::Greater => IeeeFloatComparisonOperation::Greater,
                         Selected::GreaterOrEqual => IeeeFloatComparisonOperation::GreaterOrEqual,
-                        _ => return Err(fail("selected execution is not a float comparison")),
+                        Selected::Add
+                        | Selected::Subtract
+                        | Selected::Multiply
+                        | Selected::Divide => {
+                            return Err(fail("selected execution is not a float comparison"));
+                        }
                     };
                     if *comparison != selected_comparison {
                         return Err(fail("selected float execution changes comparison meaning"));

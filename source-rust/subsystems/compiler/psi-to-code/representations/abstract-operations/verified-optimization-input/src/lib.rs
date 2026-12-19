@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+#![deny(clippy::wildcard_enum_match_arm)]
 
 // We bind a lowered `AbstractOperationPlan` to the host-authorized `AdmittedTerminalArtifact`,
 // target context, scalar applications, execution scope, provider closure, admitted callbacks,

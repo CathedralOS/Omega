@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+#![deny(clippy::wildcard_enum_match_arm)]
 
 // Admitted instruction-selection handoff (`SelectedInstructionBody`) from stage 05 into
 // selected optimization. `SelectedInstructionBody::new` requires `SelectionIssuer` and

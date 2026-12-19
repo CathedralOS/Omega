@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+#![deny(clippy::wildcard_enum_match_arm)]
 
 // We own the shared admission check (`admit`), unresolved relocation fixup carrier
 // (`Fixup`), and validated template record (`Template`) for `NormalizedForeignCall`

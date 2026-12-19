@@ -5,6 +5,7 @@
 //! records beside `target-bound-program` lets Stage 01, product publication, and
 //! runtime publication consume them without linking `verified-optimization-input`.
 
+#![deny(clippy::wildcard_enum_match_arm)]
 // We assemble the four Stage 01 proposal subsystems behind one re-export
 // surface:
 // - `native_proposal`: binds a retained canonical Terminal artifact, root
@@ -21,7 +22,6 @@
 // This crate validates and retains Stage 01 proposal records only; it does not
 // construct `AbstractOperationPlan`s, select machine instructions, or emit
 // native objects.
-
 #![forbid(unsafe_code)]
 
 pub mod callback_settlement;

@@ -1,3 +1,4 @@
+#![deny(clippy::wildcard_enum_match_arm)]
 // We identify a native callback thunk by its published `TerminalPsiIdentity` (vocabulary
 // marker plus 32-byte semantic program fingerprint) and its `placement_index`.
 //
@@ -8,7 +9,6 @@
 // An all-zero 32-byte program fingerprint is the sentinel for absence: `Default` produces this
 // invalid sentinel, `callback_thunk` and `from_bytes` reject it, and
 // `callback_thunk_placement_index` returns `None` when it is present.
-
 #![forbid(unsafe_code)]
 
 use terminal_psi::{SemanticFingerprint, TerminalPsiIdentity, VocabularyMarker};

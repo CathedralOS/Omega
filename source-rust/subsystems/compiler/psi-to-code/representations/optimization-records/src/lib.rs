@@ -1,3 +1,4 @@
+#![deny(clippy::wildcard_enum_match_arm)]
 // Anchor for native optimization records: work budgets, domain-separated
 // identity digests, and the finalist-vs-ordinary emission cost gate.
 //
@@ -22,7 +23,6 @@
 // Provenance: unit tests live inline in `budget.rs`, `identities.rs`, and
 // `emission.rs`. The rule contracts, decision logs, and pass manifests of the
 // abstract-operations optimizer remain in Git history alongside native stage 03.
-
 #![forbid(unsafe_code)]
 
 mod budget;

@@ -22,7 +22,7 @@ impl AdmittedBorrowedStorage {
             .iter()
             .filter_map(|machine| match &machine.result {
                 BoundaryMachineResult::Structural(result) => Some(result.structural_type),
-                _ => None,
+                BoundaryMachineResult::Unit | BoundaryMachineResult::Scalar(_) => None,
             })
             .collect();
         let mut roots = Vec::new();
@@ -42,7 +42,18 @@ impl AdmittedBorrowedStorage {
                     })
                     .filter_map(|ty| match &ty.shape {
                         StructuralTypeShape::Reference { referent, .. } => Some(*referent),
-                        _ => None,
+                        StructuralTypeShape::Opaque
+                        | StructuralTypeShape::BorrowingOpaque { .. }
+                        | StructuralTypeShape::PrimitiveScalar(_)
+                        | StructuralTypeShape::ByteSequence(_)
+                        | StructuralTypeShape::ElementView { .. }
+                        | StructuralTypeShape::Record { .. }
+                        | StructuralTypeShape::FixedArray { .. }
+                        | StructuralTypeShape::Sum { .. }
+                        | StructuralTypeShape::Mixed { .. }
+                        | StructuralTypeShape::TargetSum { .. }
+                        | StructuralTypeShape::AtomicCell(_)
+                        | StructuralTypeShape::TypeParameter => None,
                     }),
             );
             roots.append(&mut results);

@@ -1,3 +1,4 @@
+#![deny(clippy::wildcard_enum_match_arm)]
 // Shared operation operands carried unchanged from abstract operations into
 // target, legalized, and selected machine records.
 //
@@ -12,7 +13,6 @@
 // Scope boundary: this crate defines target-neutral operand structures,
 // construction invariants, and canonical encodings only. Target lowering,
 // address calculation, and instruction selection live in downstream stages.
-
 #![forbid(unsafe_code)]
 
 pub mod access_lifecycles;

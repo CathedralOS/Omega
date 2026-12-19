@@ -1,3 +1,4 @@
+#![deny(clippy::wildcard_enum_match_arm)]
 // Anchor for program-entry contracts: the selected `ProgramEntry` signature,
 // target physical arrival plan, storage-entry schema binding, and hosted
 // receiver admission.
@@ -20,7 +21,6 @@
 // Provenance: unit tests live inline in `entry_signature.rs`,
 // `physical_contract.rs`, and `storage_binding.rs`, and `compile_fail`
 // doc-tests on `AdmittedPhysicalEntry` pin the issuer capability boundary.
-
 #![forbid(unsafe_code)]
 
 #[path = "issuer/src/lib.rs"]

@@ -1,3 +1,4 @@
+#![deny(clippy::wildcard_enum_match_arm)]
 // We transport the encoded machine program, `EncodedBodyContracts`, and shared fixed-activation
 // routines issued by stage 11 (selected-form encoding) into stage 12. Construction is gated on
 // `EncodingIssuer` from `issuer` so downstream stages cannot fabricate unverified machine code.

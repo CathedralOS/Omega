@@ -1,5 +1,6 @@
 //! Machines, boundary calls and callback occurrences reached from one selected native entry.
 
+#![deny(clippy::wildcard_enum_match_arm)]
 // We store the exact set of machines, boundary machines, and callback
 // occurrences reachable from a single native entry. `ExecutionReach::new`
 // sorts `machines` and `boundaries` by ID; membership queries first probe the
@@ -8,7 +9,6 @@
 
 // This crate is a pure data carrier for reachability results; it does not
 // traverse Psi graphs or validate provider bindings.
-
 #![forbid(unsafe_code)]
 
 use semantic_vocabulary::{BoundaryMachineId, MachineId, OperationId};

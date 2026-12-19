@@ -1,3 +1,4 @@
+#![deny(clippy::wildcard_enum_match_arm)]
 // Target-neutral step program for variable-width encoded scalar loads and stores.
 //
 // We define the `Step` vocabulary and fixed-length `load_plan` / `store_plan`
@@ -21,7 +22,6 @@
 // `plan` in their `selected_form_encoding` modules. Under the `test-support`
 // feature, `harness` provides the shared single-bit-flip and scratch-aliasing
 // conformance sweep.
-
 #![forbid(unsafe_code)]
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
