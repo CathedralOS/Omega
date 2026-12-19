@@ -668,7 +668,7 @@ machine check_calls(
             };
             // Initializers and stores can use earlier call results. Their
             // intervals are available only after checking those calls.
-            transition caller_ops[operation_index].data_domain.clauses.end == 0 || |obligations|::proves(
+            transition !|obligations|::pending(@caller_ops[operation_index].data_domain) || |obligations|::proves(
                     bytes,
                     @caller.body,
                     @summary.blocks,

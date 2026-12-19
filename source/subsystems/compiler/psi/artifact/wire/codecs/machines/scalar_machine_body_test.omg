@@ -5767,3 +5767,54 @@ public machine test_record_bound_selects_one_fixed_element()
     require_true(|record_rules|::proves(@bound[..], 0, @fields[..]));
     require_true(!|record_rules|::proves(@bound[..], 0, @fields[1..]));
 }
+
+public machine test_nested_declaration_checks_only_its_own_fields()
+    satisfies ScalarMachineBodyTests::run
+    crashes? Trap
+{
+    mutable bound: [u8; 63];
+    require_true(|bytes|::write_bytes(
+        @mutable bound[..],
+        0,
+        "\x01\0\0\0\x01\0\0\0\x06\x01\0\0\0\x23\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\x02\0\0\0\0\0\0\0\x01\x20\0\x01\0\0\0\x03\x01\x20\0\x01\x3c\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
+    ).ok);
+    let word: |body|::ScalarType = |body|::signed_type(32);
+    mutable caller: |body|::ScalarBodyResult;
+    caller.layout.fields[3] = word;
+    // The child declares field 2 <= 60. A sibling field with the same
+    // ID is outside its receiver, even when the parent has no clauses.
+    caller.layout.field_keys[3] = |homes|::direct_field(2);
+    caller.layout.fields[4] = word;
+    caller.layout.field_keys[4] = |homes|::direct_field(3);
+    caller.layout.field_keys[4].ids[1] = 2;
+    caller.layout.field_keys[4].depth = 2;
+    caller.layout.domains.count = 1;
+    caller.layout.domains.rows[0] = |homes|::Domain {
+        first: 4,
+        count: 1,
+        prefix: 1,
+        clauses: |inputs|::RequirementSpan { start: 0, end: bound.length }
+    };
+    mutable locals: |homes|::Locals;
+    locals.domains = caller.layout.domains;
+    locals.slots[0] = |homes|::Place { first: 3, count: 2, .. };
+    mutable op: |body|::ScalarOperation = |body|::ScalarOperation {
+        kind: |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE,
+        left: 1,
+        right: 7,
+        constant: 1,
+        ..
+    };
+    require_true(|obligations|::retain(@locals, @mutable op));
+    require_true(|obligations|::pending(@op.data_domain));
+    let high: |ranges|::ScalarInterval = |body|::literal_range(61, word);
+    let limit: |ranges|::ScalarInterval = |body|::literal_range(60, word);
+    require_true(|obligations|::restores(@bound[..], @caller, op.data_domain, 0, high));
+    require_true(!|obligations|::restores(@bound[..], @caller, op.data_domain, 1, high));
+    require_true(|obligations|::restores(@bound[..], @caller, op.data_domain, 1, limit));
+    // Now the outer declaration also requires its own field 2 <= 60.
+    op.data_domain.clauses = caller.layout.domains.rows[0].clauses;
+    require_true(!|obligations|::restores(@bound[..], @caller, op.data_domain, 0, high));
+    require_true(!|obligations|::restores(@bound[..], @caller, op.data_domain, 1, high));
+    require_true(|obligations|::restores(@bound[..], @caller, op.data_domain, 1, limit));
+}
