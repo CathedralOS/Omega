@@ -7133,3 +7133,155 @@ public machine test_safety_id_between_calls_has_its_own_site()
     require_true(!|body|::reserved_obligation(@body, @ops[..], 8));
     require_true(|body|::reserved_obligation(@body, @ops[..2], 4));
 }
+
+public machine test_affine_result_needs_the_exact_scale_offset_and_conversion()
+    satisfies ScalarMachineBodyTests::run
+    crashes? Trap
+{
+    // Rust integer_multiple_remainder/call_result. The exact u16
+    // result is compared in mathematical integers with count * 2 + 0.
+    mutable wire: [u8; 109];
+    wire[0] = 1;
+    wire[4] = 14;
+    wire[5] = 1;
+    wire[9] = 2;
+    wire[10] = 2;
+    wire[11] = 16;
+    wire[13] = 2;
+    wire[21] = 1;
+    wire[25] = 7;
+    wire[26] = 5;
+    wire[30] = 1;
+    wire[31] = 1;
+    wire[39] = 2;
+    wire[40] = 2;
+    wire[41] = 64;
+    wire[43] = 3;
+    wire[44] = 2;
+    wire[45] = 64;
+    wire[47] = 2;
+    wire[48] = 2;
+    wire[64] = 27;
+    wire[65] = 2;
+    wire[66] = 64;
+    wire[72] = 1;
+    wire[76] = 3;
+    wire[77] = 2;
+    wire[78] = 64;
+    wire[80] = 2;
+    wire[97] = 25;
+    wire[98] = 2;
+    wire[99] = 64;
+    wire[101] = 2;
+    wire[105] = 3;
+    let source: |body|::ScalarType = |body|::unsigned_type(64);
+    let target: |body|::ScalarType = |body|::unsigned_type(16);
+    mutable locals: |homes|::Locals;
+    mutable pos: |cursor|::Cursor;
+    let goal: |conditions|::Comparison = |conditions|::read(@wire[..], @locals, 0, @mutable pos);
+    require_true(pos.offset == wire.length && goal.relation == 4);
+    require_true(|conditions|::same(goal.right, |conditions|::Term::Affine { id: 1, width: 64, scale: 2, offset: 0 }));
+    wire[81] = 6;
+    pos.offset = 0;
+    let shifted: |conditions|::Comparison = |conditions|::read(@wire[..], @locals, 0, @mutable pos);
+    require_true(|conditions|::same(shifted.right, |conditions|::Term::Affine { id: 1, width: 64, scale: 2, offset: 6 }));
+    mutable table: |body|::ScalarBlocks;
+    |body|::reset_blocks(@mutable table);
+    table.count = 1;
+    table.rows[0] = |body|::ScalarBlock {
+        id: 1,
+        op_count: 5,
+        exit: |body|::ScalarExit::Return { edge: 1, value: 7 },
+        ..
+    };
+    let full: |ranges|::ScalarInterval = |ranges|::full_range(target);
+    let row: |body|::ScalarBodyResult = |body|::ScalarBodyResult {
+        entry_block: 1,
+        block_count: 1,
+        parameter_count: 1,
+        operation_count: 5,
+        result: |body|::ScalarValue { id: 2, scalar_type: target },
+        result_bound: |body|::ResultBound {
+            present: true,
+            count: 1,
+            expression: shifted.right,
+            range: full,
+            ..
+        },
+        ..
+    };
+    mutable params: [|body|::ScalarValue; 1];
+    params[0] = |body|::ScalarValue { id: 1, scalar_type: source };
+    mutable args: [u64; 0];
+    mutable ops: [|body|::ScalarOperation; 5];
+    ops[0] = |body|::ScalarOperation {
+        kind: |body|::INTEGER_CONSTANT,
+        constant: 2,
+        result: |body|::ScalarValue { id: 3, scalar_type: source },
+        ..
+    };
+    ops[1] = |body|::ScalarOperation {
+        kind: |structural|::OP_EXACT_INTEGER_MULTIPLY,
+        left: 1,
+        right: 3,
+        result: |body|::ScalarValue { id: 4, scalar_type: source },
+        ..
+    };
+    ops[2] = |body|::ScalarOperation {
+        kind: |body|::INTEGER_CONSTANT,
+        constant: 6,
+        result: |body|::ScalarValue { id: 5, scalar_type: source },
+        ..
+    };
+    ops[3] = |body|::ScalarOperation {
+        kind: |structural|::OP_EXACT_INTEGER_ADD,
+        left: 4,
+        right: 5,
+        result: |body|::ScalarValue { id: 6, scalar_type: source },
+        ..
+    };
+    ops[4] = |body|::ScalarOperation {
+        kind: |structural|::OP_INTEGER_EXACT_CAST,
+        left: 6,
+        result: |body|::ScalarValue { id: 7, scalar_type: target },
+        result_interval: full,
+        ..
+    };
+    require_true(|body|::proves_normal_bound("", @row, @table, @params[..], @ops[..], @args[..]));
+    let swapped: u64 = ops[1].left;
+    ops[1].left = ops[1].right;
+    ops[1].right = swapped;
+    require_true(|body|::proves_normal_bound("", @row, @table, @params[..], @ops[..], @args[..]));
+    ops[0].constant = 4;
+    require_true(!|body|::proves_normal_bound("", @row, @table, @params[..], @ops[..], @args[..]));
+    ops[0].constant = 2;
+    ops[2].constant = 0;
+    require_true(!|body|::proves_normal_bound("", @row, @table, @params[..], @ops[..], @args[..]));
+    ops[2].constant = 6;
+    ops[4].kind = |body|::INTEGER_WIDEN;
+    require_true(!|body|::proves_normal_bound("", @row, @table, @params[..], @ops[..], @args[..]));
+}
+public machine test_affine_call_keeps_only_factors_proved_before_narrowing()
+    satisfies ScalarMachineBodyTests::run
+    crashes? Trap
+{
+    mutable table: |body|::ScalarBlocks;
+    |body|::reset_blocks(@mutable table);
+    mutable caller: |body|::ScalarBodyResult;
+    mutable params: [|body|::ScalarValue; 1];
+    let word: |body|::ScalarType = |body|::unsigned_type(64);
+    params[0] = |body|::ScalarValue { id: 1, scalar_type: word };
+    let args: [u64; 1] = [5];
+    mutable prior: [|body|::ScalarOperation; 1];
+    prior[0].result = |body|::ScalarValue { id: 5, scalar_type: word };
+    prior[0].result_interval = |ranges|::ScalarInterval { valid: true, ty: word, lo: 1, hi: 4095, .. };
+    let formula: |conditions|::Term = |conditions|::Term::Affine { id: 1, width: 64, scale: 4, offset: 6 };
+    let linked: |conditions|::Term = |body|::substitute(formula, @params[..], @args[..], @table, @caller, @args[..], |inputs|::Span { .. }, @prior[..]);
+    require_true(|conditions|::same(linked, |conditions|::Term::Affine { id: 5, width: 64, scale: 4, offset: 6 }));
+    let half: |ranges|::ScalarInterval = |body|::term_range(linked, |body|::unsigned_type(16), @table, @caller, @args[..], @params[..0], @prior[..]);
+    require_true(half.valid && half.lo == 10 && half.hi == 16386 && |ranges|::factor(half) == 2);
+    let byte: |ranges|::ScalarInterval = |body|::term_range(linked, |body|::unsigned_type(8), @table, @caller, @args[..], @params[..0], @prior[..]);
+    require_true(byte.valid && byte.lo == 0 && byte.hi == 255 && |ranges|::factor(byte) == 1);
+    prior[0].result_interval.ty = |body|::signed_type(64);
+    require_true(!|body|::term_range(linked, |body|::unsigned_type(16), @table, @caller, @args[..], @params[..0], @prior[..]).valid);
+}

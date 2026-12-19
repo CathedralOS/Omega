@@ -3742,6 +3742,17 @@ machine normal_clauses(
         }
     }
 
+    machine result_binder(
+        term: |conditions|::Term,
+        result: ScalarValue,
+        carrier: ScalarType
+    ) -> bool {
+        match term {
+            |conditions|::Term::Widened { id, width } -> id == result.id && same_type(unsigned_type(width), result.scalar_type),
+            _ -> |conditions|::value_id(term) == result.id && same_type(carrier, result.scalar_type)
+        }
+    }
+
     machine include(
         bytes: @[u8],
         row: |proposition|::Statement,
@@ -3753,7 +3764,7 @@ machine normal_clauses(
         // prepare_flow checked every terminal edge before normal clauses.
         let prop: |conditions|::Comparison = |conditions|::comparison(bytes, locals, locals.count, row);
         // Field roots and scalar result IDs occupy separate namespaces.
-        let upper: bool = |conditions|::value_id(prop.left) == result.id;
+        let upper: bool = result_binder(prop.left, result, prop.ty);
         let other: |conditions|::Term = match upper {
             true -> prop.right,
             false -> prop.left
@@ -3772,8 +3783,11 @@ machine normal_clauses(
                     }
                 }
             },
-            result.id == 0 || !bound.range.valid || prop.relation == 0 || !same_type(prop.ty, result.scalar_type) -> false,
-            !upper && |conditions|::value_id(prop.right) != result.id -> false,
+            result.id == 0 || !bound.range.valid || prop.relation == 0 -> false,
+            // Mathematical equality lifts the narrower binder, while
+            // the operation and its input keep their declared carrier.
+            !same_type(prop.ty, result.scalar_type) && !(row.tag == |proposition|::MATH_EQUAL && other in |conditions|::Term::Affine) -> false,
+            !upper && !result_binder(prop.right, result, prop.ty) -> false,
             _ ->
                 match other {
                     |conditions|::Term::Constant { bits } -> {
@@ -3783,7 +3797,7 @@ machine normal_clauses(
                     _ -> {
                         transition {
                             prop.relation != |proposition|::EQUAL -> false,
-                            !(other in |conditions|::Term::Value) && !(other in |conditions|::Term::Additive) -> false,
+                            !(other in |conditions|::Term::Value) && !(other in |conditions|::Term::Additive) && !(other in |conditions|::Term::Affine) -> false,
                             !(bound.expression in |conditions|::Term::Invalid) && !|conditions|::same(bound.expression, other) -> false,
                             _ -> {
                                 bound.expression = other;
@@ -3898,6 +3912,47 @@ machine result_operand(
     }
 }
 
+machine returns_affine(
+    ops: @[ScalarOperation],
+    slot: u64,
+    id: u64,
+    width: u16,
+    scale: u64,
+    offset: u64
+) -> bool
+    terminates by slot
+{
+    let ty: ScalarType = unsigned_type(width);
+    transition {
+        slot >= ops.length -> false,
+        _ -> {
+            let op: ScalarOperation = ops[slot];
+            let source: u64 = producer(ops, slot, op.left);
+            let other: u64 = producer(ops, slot, op.right);
+            transition {
+                op.kind == |structural|::OP_INTEGER_EXACT_CAST && source < slot -> returns_affine(ops, source, id, width, scale, offset),
+                !same_type(op.result.scalar_type, ty) -> false,
+                op.kind == |structural|::OP_EXACT_INTEGER_ADD && source < slot && literal(ops, slot, op.right, offset) ->
+                    returns_affine(ops, source, id, width, scale, 0),
+                op.kind == |structural|::OP_EXACT_INTEGER_ADD && other < slot && literal(ops, slot, op.left, offset) ->
+                    returns_affine(ops, other, id, width, scale, 0),
+                op.kind == |structural|::OP_EXACT_INTEGER_MULTIPLY && offset == 0 ->
+                    (op.left == id && literal(ops, slot, op.right, scale)) || (op.right == id && literal(ops, slot, op.left, scale)),
+                _ -> false
+            }
+        }
+    }
+    machine literal(
+        ops: @[ScalarOperation],
+        end: u64,
+        value: u64,
+        bits: u64
+    ) -> bool {
+        let i: u64 = producer(ops, end, value);
+        i < end && i < ops.length && ops[i].kind == INTEGER_CONSTANT && ops[i].constant == bits
+    }
+}
+
 // Exact operations name their operands in this body. Linked calls carry
 // the callee equation with those same caller identities substituted.
 machine returns_expression(
@@ -3913,6 +3968,11 @@ machine returns_expression(
             transition {
                 slot >= ops.length -> false,
                 direct_call(ops[slot].kind) -> |conditions|::same(expected, ops[slot].result_expression),
+                expected in |conditions|::Term::Affine ->
+                    match expected {
+                        |conditions|::Term::Affine { id, width, scale, offset } -> returns_affine(ops, slot, id, width, scale, offset),
+                        _ -> false
+                    },
                 ops[slot].kind == |structural|::OP_EXACT_INTEGER_ADD || ops[slot].kind == |structural|::OP_EXACT_INTEGER_SUBTRACT ->
                     |conditions|::same(
                         expected,
@@ -7625,6 +7685,17 @@ public machine term_range(
             },
         |conditions|::Term::Constant { bits } -> literal_range(bits, ty),
         |conditions|::Term::Value { id } -> |operand_ranges|::of_value(caller, table, arguments, params, prior, id),
+        |conditions|::Term::Affine { id, width, scale, offset } -> {
+            let original: ScalarType = unsigned_type(width);
+            let source: |ranges|::ScalarInterval = |operand_ranges|::of_value(caller, table, arguments, params, prior, id);
+            let factor: |ranges|::ScalarInterval = literal_range(scale, original);
+            let product: |ranges|::ScalarInterval = |ranges|::structural(|structural|::OP_EXACT_INTEGER_MULTIPLY, 0, source, factor, original);
+            let total: |ranges|::ScalarInterval = |ranges|::exact_additive(product, literal_range(offset, original), original, false);
+            transition source.valid && same_type(source.ty, original) && factor.valid && total.valid {
+                true -> |ranges|::structural(|structural|::OP_INTEGER_EXACT_CAST, 0, total, total, ty),
+                false -> |ranges|::ScalarInterval { .. }
+            }
+        },
         |conditions|::Term::Additive { left, right, subtract } ->
             |ranges|::exact_additive(
                 operand_range(caller, table, arguments, params, prior, ty, left),
@@ -7684,6 +7755,11 @@ public machine substitute(
         |conditions|::Term::Value { id } ->
             match bind(|conditions|::Operand::Value { id: id }, params, args, table, caller, arguments, inputs, prior) {
                 |conditions|::Operand::Value { id as actual } -> |conditions|::Term::Value { id: actual },
+                _ -> |conditions|::Term::Invalid
+            },
+        |conditions|::Term::Affine { id, width, scale, offset } ->
+            match bind(|conditions|::Operand::Value { id: id }, params, args, table, caller, arguments, inputs, prior) {
+                |conditions|::Operand::Value { id as actual } -> |conditions|::Term::Affine { id: actual, width: width, scale: scale, offset: offset },
                 _ -> |conditions|::Term::Invalid
             },
         |conditions|::Term::Additive { left, right, subtract } -> {
@@ -7801,6 +7877,7 @@ machine proves_call(
             |conditions|::Term::Invalid -> |conditions|::Term::Invalid,
             |conditions|::Term::Returned { .. } -> |conditions|::Term::Invalid,
             |conditions|::Term::Constant { .. } -> term,
+            |conditions|::Term::Affine { .. } -> |conditions|::Term::Invalid,
             |conditions|::Term::Additive { .. } -> substitute(term, params, args, table, caller, arguments, inputs, prior),
             |conditions|::Term::Field { place, slot } -> {
                 actual_field(table, caller, block, arguments, inputs, prior, place, slot)
