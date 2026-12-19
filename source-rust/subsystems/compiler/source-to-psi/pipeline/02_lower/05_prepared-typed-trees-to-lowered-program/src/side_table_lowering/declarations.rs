@@ -377,6 +377,7 @@ pub(crate) fn lower_declarations_and_signatures(
     // Generic bodyless declarations (e.g. bundled `core/collections/indexing.omg` primitives)
     // and compiler ranking primitives (e.g. `core/math/nat.omg`'s `Nat::BoundedDistance`) are
     // handled directly as compiler primitives rather than emitted as runtime boundaries.
+    let mut satisfied_members = Vec::new();
     for &(symbol_id, item_handle) in &boundary_items {
         let Item::Machine(machine_decl) = context.syntax.items.item(item_handle) else {
             continue;
@@ -444,6 +445,26 @@ pub(crate) fn lower_declarations_and_signatures(
         // Boundaries require closed crash/reach/invoke ceilings for outcome computation.
         if matches!(signature.crashes, CrashCeiling::Inferred) {
             signature.crashes = CrashCeiling::DeclaredNone;
+        }
+        // A reachable boundary implementation also needs the declaration it
+        // satisfies, even when no call names that trait member directly.
+        for clause in context
+            .syntax
+            .items
+            .satisfies_clauses(machine_decl.satisfies)
+        {
+            if let Some(owner) =
+                context
+                    .resolved
+                    .satisfied_traits
+                    .iter()
+                    .find_map(|&(span, symbol)| {
+                        (span == clause.trait_name.source_span()).then_some(symbol)
+                    })
+            {
+                let member = clause.requirement.as_ref().unwrap_or(&machine_decl.name);
+                satisfied_members.push((owner, member.as_str(context.syntax)));
+            }
         }
         let is_exit_primitive = boundary_name == "ProcessExitPrimitive"
             && context
@@ -593,8 +614,13 @@ pub(crate) fn lower_declarations_and_signatures(
                 None
             };
             let member_symbol = context.resolved.boundary_member(sig_handle);
+            let satisfied = context
+                .resolved
+                .item_symbol(context.dense_index, *item_handle)
+                .is_some_and(|owner| satisfied_members.contains(&(owner, method_name.as_str())));
             if is_imported_trait
                 && !selected_service
+                && !satisfied
                 && !installed_selection
                 && let Some(ref info) = reachable_info
                 && !member_symbol.is_some_and(|member| {

@@ -1408,6 +1408,32 @@ pub(super) fn float_projection(
     Ok(Some((term, format)))
 }
 
+fn float_format_argument(
+    context: &SideTableContext<'_>,
+    expression: ExpressionHandle,
+) -> Option<IeeeFloatFormat> {
+    use language_core::core_vocabulary::{CoreVocabulary, CoreVocabularyCatalog};
+
+    let symbol = context.effective_expression_symbol(None, expression)?;
+    let item = context.item_for_symbol(symbol.raw())?;
+    let syntax_trees::item::Item::Const(declaration) = context.syntax.items.item(item) else {
+        return None;
+    };
+    let file = context
+        .sources?
+        .bundled_core_file(declaration.name.source_span().source_id)?;
+    let name = format!(
+        "{}::{}",
+        declaration.scope.as_str(context.syntax),
+        declaration.name.as_str(context.syntax)
+    );
+    match CoreVocabularyCatalog::classify_bundled(file, &name)? {
+        CoreVocabulary::FloatBinary32 => Some(IeeeFloatFormat::Binary32),
+        CoreVocabulary::FloatBinary64 => Some(IeeeFloatFormat::Binary64),
+        _ => None,
+    }
+}
+
 pub(super) fn float_meaning_row(
     context: &SideTableContext<'_>,
     scope: &ClauseScope<'_>,
@@ -1454,6 +1480,18 @@ pub(super) fn float_meaning_row(
             .syntax
             .expressions
             .expression_handles(call.arguments);
+        // The catalog counts meaning operands separately from the explicit
+        // format. Preserve that format in the equation checked by Stage 06.
+        let mut format = arguments
+            .first()
+            .and_then(|&first| float_format_argument(context, first));
+        let mut operands = Vec::with_capacity(arguments.len());
+        let arguments = if let Some(declared) = format {
+            operands.push(Operand::Format(declared));
+            &arguments[1..]
+        } else {
+            arguments
+        };
         let Some(operation) = FloatSemanticOperation::for_float_operands(
             call.target.as_str(context.syntax),
             arguments.len(),
@@ -1461,20 +1499,19 @@ pub(super) fn float_meaning_row(
         ) else {
             return Ok(None);
         };
-        if operation.parameters().first() == Some(&FloatSemanticValueKind::Format) {
-            return Ok(None);
+        if (operation.parameters().first() == Some(&FloatSemanticValueKind::Format))
+            != format.is_some()
+        {
+            return Err(invalid());
         }
-        let mut format = None;
-        let mut operands = Vec::with_capacity(arguments.len());
         for &argument in arguments {
             let slot = float_meaning_row(context, scope, argument, rows, depth + 1)?
                 .ok_or_else(invalid)?;
-            let supplied = rows[slot.0 as usize].format().ok_or_else(invalid)?;
-            if format
-                .replace(supplied)
-                .is_some_and(|previous| previous != supplied)
-            {
-                return Err(invalid());
+            // With an explicit format (including convert), the result need
+            // not have the input's precision. Otherwise the equation validator
+            // checks every operand against the first inferred precision.
+            if format.is_none() {
+                format = rows[slot.0 as usize].format();
             }
             operands.push(Operand::Meaning(slot));
         }

@@ -25,6 +25,27 @@ pub(super) fn push_flattened_proposition(prop: &mut Proposition, out: &mut Vec<P
     }
 }
 
+fn assembly_effect(
+    context: &SideTableContext<'_>,
+    expression: ExpressionHandle,
+) -> Option<language_core::core_vocabulary::AssemblyEffect> {
+    use language_core::core_vocabulary::{CoreVocabulary, CoreVocabularyCatalog};
+    let symbol = context.effective_expression_symbol(None, expression)?;
+    let item = context.item_for_symbol(symbol.raw())?;
+    let syntax_trees::item::Item::Proposition(declaration) = context.syntax.items.item(item) else {
+        return None;
+    };
+    let file = context
+        .sources?
+        .bundled_core_file(declaration.name.source_span().source_id)?;
+    let CoreVocabulary::AssemblyEffect(effect) =
+        CoreVocabularyCatalog::classify_bundled(file, declaration.name.as_str(context.syntax))?
+    else {
+        return None;
+    };
+    Some(effect)
+}
+
 pub(super) fn lower_proposition(
     context: &SideTableContext<'_>,
     scope: &ClauseScope<'_>,
@@ -305,6 +326,48 @@ pub(super) fn lower_proposition(
             ))
         }
         ExpressionNode::Call(call) => {
+            if let Some(effect) = assembly_effect(context, expr_handle) {
+                use language_core::core_vocabulary::AssemblyEffect;
+                let invalid = || {
+                    refuse(
+                        scope.machine_id,
+                        Construct::Machine,
+                        Unserved::Expression("invalid checked assembly effect operands"),
+                    )
+                };
+                let [first, second] = context
+                    .syntax
+                    .expressions
+                    .expression_handles(call.arguments)
+                else {
+                    return Err(invalid());
+                };
+                let unsigned = |argument, width| {
+                    let scalar = ScalarType::Integer(
+                        IntegerType::new(IntegerSign::Unsigned, width).map_err(|_| invalid())?,
+                    );
+                    let (term, actual) = lower_scalar_term(context, scope, argument, Some(scalar))?;
+                    if actual != scalar {
+                        return Err(invalid());
+                    }
+                    Ok(term)
+                };
+                return match effect {
+                    AssemblyEffect::PortWritten => Ok(Proposition::PortWritten {
+                        port: unsigned(*first, 16)?,
+                        byte: unsigned(*second, 8)?,
+                    }),
+                    AssemblyEffect::ModelSpecificWritten => Ok(Proposition::ModelSpecificWritten {
+                        index: unsigned(*first, 32)?,
+                        value: unsigned(*second, 64)?,
+                    }),
+                    AssemblyEffect::AtomicReleaseWritten => Err(refuse(
+                        scope.machine_id,
+                        Construct::Machine,
+                        Unserved::Expression("atomic release effect in contract proposition"),
+                    )),
+                };
+            }
             if let Some(feature) =
                 context.cpu_feature_query(scope.machine_id, expr_handle, &call)?
             {

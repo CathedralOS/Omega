@@ -1039,6 +1039,36 @@ impl CountedLoop {
         }
         let (inc_one, inc_pos) = (inc_one?, inc_pos?);
 
+        // Loop-invariant motion can move the count mask into the preheader.
+        // A dominating SSA definition outside this straight-line loop already
+        // has a local containing the masked value. Keep the mask itself.
+        if diamond.is_none() {
+            for operation in tail_ops {
+                if let Operation::IntegerShift {
+                    count,
+                    policy: IntegerShiftPolicy::Wrapping,
+                    ..
+                } = operation
+                    && expression.values.get(count).is_none()
+                    && let Some(&(local, ValType::I32)) = context.value_locals.get(count)
+                    && function.blocks.iter().any(|block| {
+                        block.block != body.block
+                            && block.block != header.block
+                            && block.operations.iter().any(|definition| {
+                                matches!(
+                                    definition,
+                                    Operation::IntegerBitwiseAnd { result, .. } if result == count
+                                )
+                            })
+                    })
+                {
+                    expression
+                        .values
+                        .insert(*count, Value::Scalar(Uniform::Local(local, ValType::I32)));
+                }
+            }
+        }
+
         // Evaluate prefix operations (before diamond, if any).
         for op in prefix_ops {
             expression.operation(op, plan, header, context, &place_aliases, body_index)?;

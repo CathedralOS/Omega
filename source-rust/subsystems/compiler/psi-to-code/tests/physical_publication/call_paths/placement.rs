@@ -566,6 +566,8 @@ impl Expected {
                 | Kind::LeadingZerosU32
                 | Kind::SwapBytesU64
                 | Kind::SwapBytesU32
+                | Kind::Bmi2WrappingShiftI64 { .. }
+                | Kind::Bmi2ExactShiftI64 { .. }
                 | Kind::WrappingShiftLeftI64
                 | Kind::WrappingShiftRightI64
                 | Kind::WrappingShiftRightU64
@@ -1317,6 +1319,8 @@ impl Expected {
                 | Kind::LeadingZerosU32
                 | Kind::SwapBytesU64
                 | Kind::SwapBytesU32
+                | Kind::Bmi2WrappingShiftI64 { .. }
+                | Kind::Bmi2ExactShiftI64 { .. }
                 | Kind::WrappingShiftLeftI64
                 | Kind::WrappingShiftRightI64
                 | Kind::WrappingShiftRightU64
