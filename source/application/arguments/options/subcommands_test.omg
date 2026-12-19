@@ -1,4 +1,5 @@
 use subcommands.omg as args;
+use validation.omg as policies;
 
 public trait CliSubcommandArgumentsTests {
     machine run()
@@ -287,51 +288,6 @@ public machine test_source_and_token_policies()
     assert_true(|args|::validate_rewrite_target_name(@parse_tok[..]));
 
     let offline_tok: [u8; 9] = [45u8, 45u8, 111u8, 102u8, 102u8, 108u8, 105u8, 110u8, 101u8];
-    let zero_tok: [u8; 1] = [48u8];
-    let overflow_tok: [u8; 20] = [
-        49u8,
-        56u8,
-        52u8,
-        52u8,
-        54u8,
-        55u8,
-        52u8,
-        52u8,
-        48u8,
-        55u8,
-        51u8,
-        55u8,
-        48u8,
-        57u8,
-        53u8,
-        53u8,
-        49u8,
-        54u8,
-        49u8,
-        54u8
-    ];
-    let max_u64_tok: [u8; 20] = [
-        49u8,
-        56u8,
-        52u8,
-        52u8,
-        54u8,
-        55u8,
-        52u8,
-        52u8,
-        48u8,
-        55u8,
-        51u8,
-        55u8,
-        48u8,
-        57u8,
-        53u8,
-        53u8,
-        49u8,
-        54u8,
-        49u8,
-        53u8
-    ];
     match |args|::validate_run_target_name(@offline_tok[..]) {
         |args|::RunTargetStatus::OfflineUnsupported -> {},
         _ -> {
@@ -350,9 +306,9 @@ public machine test_source_and_token_policies()
             crash Trap;
         }
     };
-    assert_true(!|args|::is_positive_u64_decimal(@zero_tok[..]));
-    assert_true(!|args|::is_positive_u64_decimal(@overflow_tok[..]));
-    assert_true(|args|::is_positive_u64_decimal(@max_u64_tok[..]));
+    assert_true(!|policies|::parse_positive_u64("0").found);
+    assert_true(!|policies|::parse_positive_u64("18446744073709551616").found);
+    assert_true(|policies|::parse_positive_u64("18446744073709551615").found);
 
     let prog_launch: [u8; 13] = [
         80u8,
@@ -437,7 +393,7 @@ public machine test_run_target_and_rewrite_positionals_twins()
             crash Trap;
         }
     };
-    assert_true(|args|::is_positive_u64_decimal("5000"));
+    assert_true(|policies|::parse_positive_u64("5000").found);
 
     // Negative twins: --offline target rejected as OfflineUnsupported, empty/flag target rejected as EmptyOrFlag, <2 rewrite positionals rejected, zero timeout rejected.
     match |args|::validate_run_target_name("--offline") {
@@ -458,5 +414,5 @@ public machine test_run_target_and_rewrite_positionals_twins()
             crash Trap;
         }
     };
-    assert_true(!|args|::is_positive_u64_decimal("0"));
+    assert_true(!|policies|::parse_positive_u64("0").found);
 }

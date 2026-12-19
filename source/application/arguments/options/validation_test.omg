@@ -73,6 +73,30 @@ public machine test_refused_section_token_leaves_the_live_prefix_unchanged()
     assert_true(cursor.count == 2 && cursor.used == 2 && |views|::view_bytes_equal(@pool[..], fields[1], "y"));
 }
 
+public machine test_unsigned_cli_limits_budgets_and_timeouts()
+    satisfies CliArgumentPoliciesTests::run
+    crashes? Trap
+{
+    let limit: |cap|::OptionalU64 = |cap|::parse_u64_decimal("+0");
+    assert_true(limit.found && limit.value == 0);
+    assert_true(|cap|::parse_u64_decimal("0").found);
+    assert_true(!|cap|::parse_positive_u64("+0").found);
+    let budget: |cap|::OptionalU64 = |cap|::parse_positive_u64("+0010");
+    assert_true(budget.found && budget.value == 10);
+    let maximum: |cap|::OptionalU64 = |cap|::parse_positive_u64("+18446744073709551615");
+    assert_true(maximum.found && maximum.value == 18446744073709551615u64);
+    assert_true(!|cap|::parse_u64_decimal("+18446744073709551616").found);
+    assert_true(!|cap|::parse_u64_decimal("184467440737095516150").found);
+    assert_true(!|cap|::parse_u64_decimal("").found);
+    assert_true(!|cap|::parse_u64_decimal("+").found);
+    assert_true(!|cap|::parse_u64_decimal("++10").found);
+    assert_true(!|cap|::parse_u64_decimal("-1").found);
+    assert_true(!|cap|::parse_u64_decimal(" 1").found);
+    assert_true(!|cap|::parse_u64_decimal("1 ").found);
+    assert_true(!|cap|::parse_u64_decimal("1_0").found);
+    assert_true(!|cap|::parse_u64_decimal("1+2").found);
+}
+
 public machine test_token_and_directory_mapping_policies()
     satisfies CliArgumentPoliciesTests::run
     crashes? Trap

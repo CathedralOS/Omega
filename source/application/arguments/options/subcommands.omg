@@ -159,47 +159,6 @@ public machine is_trimmed_non_empty(
     is_trimmed_non_empty_loop(bytes, 0u64)
 }
 
-machine parse_positive_u64_loop(
-    bytes: @[u8],
-    index: u64,
-    value: u64
-) -> bool
-    requires index <= bytes.length
-    terminates by bytes.length - index
-{
-    match index < bytes.length {
-        false -> value > 0u64,
-        true -> {
-            let byte: u8 = bytes[index];
-            match byte >= 48u8 && byte <= 57u8 {
-                false -> false,
-                true -> {
-                    let digit: u64 = (byte - 48u8) as u64;
-                    let max_div: u64 = 1844674407370955161u64;
-                    let max_rem: u64 = 5u64;
-                    match value > max_div {
-                        true -> false,
-                        false ->
-                            match value == max_div && digit > max_rem {
-                                true -> false,
-                                false -> parse_positive_u64_loop(bytes, index + 1u64, value * 10u64 + digit)
-                            }
-                    }
-                }
-            }
-        }
-    }
-}
-
-public machine is_positive_u64_decimal(
-    bytes: @[u8]
-) -> bool {
-    match bytes.length == 0u64 {
-        true -> false,
-        false -> parse_positive_u64_loop(bytes, 0u64, 0u64)
-    }
-}
-
 public machine classify_package_guide_topic(
     has_topic: bool,
     has_extra: bool,

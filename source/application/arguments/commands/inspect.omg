@@ -128,7 +128,7 @@ machine parse_psi_inspect_loop(
                                             transition val_len <= scratch.length {
                                                 false -> |request|::Invocation::ReadError,
                                                 true -> {
-                                                    let parsed: |policies|::OptionalU64 = |cursor|::parse_u64_decimal(@scratch[0..val_len]);
+                                                    let parsed: |policies|::OptionalU64 = |policies|::parse_u64_decimal(@scratch[0..val_len]);
                                                     match parsed.found {
                                                         false -> |request|::Invocation::InspectUsage { reason: |request|::InspectUsageReason::InvalidMaxBytes },
                                                         true -> {

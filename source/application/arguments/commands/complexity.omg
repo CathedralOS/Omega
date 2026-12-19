@@ -213,7 +213,7 @@ machine parse_complexity_loop(
                                                     transition value_len <= output.length {
                                                         false -> |request|::Invocation::ReadError,
                                                         true -> {
-                                                            let parsed: |policies|::OptionalU64 = |cursor|::parse_u64_decimal(@output[0u64..value_len]);
+                                                            let parsed: |policies|::OptionalU64 = |policies|::parse_u64_decimal(@output[0u64..value_len]);
                                                             match parsed.found {
                                                                 false ->
                                                                     |request|::Invocation::ComplexityUsage {
@@ -239,7 +239,7 @@ machine parse_complexity_loop(
                                                     transition value_len <= output.length {
                                                         false -> |request|::Invocation::ReadError,
                                                         true -> {
-                                                            let parsed: |policies|::OptionalU64 = |cursor|::parse_u64_decimal(@output[0u64..value_len]);
+                                                            let parsed: |policies|::OptionalU64 = |policies|::parse_u64_decimal(@output[0u64..value_len]);
                                                             match parsed.found {
                                                                 false ->
                                                                     |request|::Invocation::ComplexityUsage {

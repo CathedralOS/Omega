@@ -7,6 +7,53 @@ public data OptionalU64 [copy] {
     value: u64;
 }
 
+// Match unsigned FromStr in the Rust CLI. A single leading plus is
+// optional. Byte limits allow zero, while budgets and timeouts do not.
+public machine parse_u64_decimal(
+    bytes: @[u8]
+) -> OptionalU64 {
+    let first: u64 = match bytes.length > 0 && bytes[0] == 43u8 {
+        true -> 1u64,
+        false -> 0u64
+    };
+    transition first < bytes.length {
+        true -> digits(bytes, first, 0u64),
+        false -> OptionalU64 { .. }
+    }
+
+    machine digits(
+        text: @[u8],
+        index: u64,
+        value: u64
+    ) -> OptionalU64
+        requires index <= text.length
+        terminates by text.length - index
+    {
+        transition {
+            index >= text.length -> OptionalU64 { found: true, value: value },
+            text[index] < 48u8 || text[index] > 57u8 -> OptionalU64 { .. },
+            _ -> {
+                let digit: u64 = (text[index] - 48u8) as u64;
+                // Check the quotient and remainder of u64::MAX before appending.
+                transition value > 1844674407370955161u64 || (value == 1844674407370955161u64 && digit > 5u64) {
+                    true -> OptionalU64 { .. },
+                    false -> digits(text, index + 1u64, value * 10u64 + digit)
+                }
+            }
+        }
+    }
+}
+
+public machine parse_positive_u64(
+    bytes: @[u8]
+) -> OptionalU64 {
+    let number: OptionalU64 = parse_u64_decimal(bytes);
+    match number.found && number.value > 0 {
+        true -> number,
+        false -> OptionalU64 { .. }
+    }
+}
+
 public data RunFlagValidation [copy] {
     case Valid;
     case TestsRequireSource;

@@ -158,7 +158,7 @@ machine take_root_build_grant(
                                 false -> GrantTakeOutcome::ReadError,
                                 true -> {
                                     let timeout_valid: bool = match is_timeout {
-                                        true -> |tokens|::is_positive_u64_decimal(@value_scratch[0u64..value_len]),
+                                        true -> |policies|::parse_positive_u64(@value_scratch[0u64..value_len]).found,
                                         false -> true
                                     };
                                     match |tokens|::validate_program_modifier(
