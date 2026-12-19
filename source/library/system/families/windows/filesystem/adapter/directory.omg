@@ -264,14 +264,14 @@ machine windows_directory_row(
 
 data WindowsDirectoryCursorState {
     handle: u64;
-    records: [u8; 1024];
     offset: u64;
     length: u64;
     finished: bool;
 }
 
 machine windows_filesystem_read_dir_next(
-    state: @mutable WindowsDirectoryCursorState
+    state: @mutable WindowsDirectoryCursorState,
+    records: @mutable [u8; 1024]
 ) -> |filesystem|::DirEntryResult
     blocks?
     terminates?
@@ -279,21 +279,23 @@ machine windows_filesystem_read_dir_next(
 {
     transition state.finished {
         true -> (|filesystem|::DirEntryResult::End),
-        false -> blocks? next(state)
+        false -> blocks? next(state, records)
     }
     machine next(
-        state: @mutable WindowsDirectoryCursorState
+        state: @mutable WindowsDirectoryCursorState,
+        records: @mutable [u8; 1024]
     ) -> |filesystem|::DirEntryResult
         blocks?
         terminates?
     {
         transition state.length == 0 {
-            true -> blocks? refill(state),
-            false -> blocks? row(state)
+            true -> blocks? refill(state, records),
+            false -> blocks? row(state, records)
         }
     }
     machine refill(
-        state: @mutable WindowsDirectoryCursorState
+        state: @mutable WindowsDirectoryCursorState,
+        records: @mutable [u8; 1024]
     ) -> |filesystem|::DirEntryResult
         blocks?
         terminates?
@@ -303,7 +305,7 @@ machine windows_filesystem_read_dir_next(
         transition read {
             |win_fs|::WindowsDirectoryPageResult::Error { code } -> (|filesystem|::DirEntryResult::Error { kind: |errors|::windows_filesystem_error(code) }),
             |win_fs|::WindowsDirectoryPageResult::End -> end(state),
-            |win_fs|::WindowsDirectoryPageResult::Filled -> blocks? filled(state, @page)
+            |win_fs|::WindowsDirectoryPageResult::Filled -> blocks? filled(state, records, @page)
         }
     }
     machine end(
@@ -314,6 +316,7 @@ machine windows_filesystem_read_dir_next(
     }
     machine filled(
         state: @mutable WindowsDirectoryCursorState,
+        records: @mutable [u8; 1024],
         page: @|win_fs|::WindowsDirectoryPage
     ) -> |filesystem|::DirEntryResult
         blocks?
@@ -321,25 +324,27 @@ machine windows_filesystem_read_dir_next(
     {
         state.offset = 0;
         state.length = 1024;
-        windows_store_directory_page(@mutable state.records, page);
+        windows_store_directory_page(records, page);
         transition {
-            _ -> blocks? row(state)
+            _ -> blocks? row(state, records)
         }
     }
     machine row(
-        state: @mutable WindowsDirectoryCursorState
+        state: @mutable WindowsDirectoryCursorState,
+        records: @mutable [u8; 1024]
     ) -> |filesystem|::DirEntryResult
         blocks?
         terminates?
     {
-        let record: WindowsDirectoryRow = windows_directory_row(@state.records, state.offset);
+        let record: WindowsDirectoryRow = windows_directory_row(records, state.offset);
         transition record {
             WindowsDirectoryRow::Invalid -> invalid(),
-            WindowsDirectoryRow::Entry { next, name, units, attributes } -> blocks? child(state, next, name, units, attributes)
+            WindowsDirectoryRow::Entry { next, name, units, attributes } -> blocks? child(state, records, next, name, units, attributes)
         }
     }
     machine child(
         state: @mutable WindowsDirectoryCursorState,
+        records: @mutable [u8; 1024],
         next_offset: u64,
         name: u64,
         units: u64,
@@ -350,12 +355,12 @@ machine windows_filesystem_read_dir_next(
     {
         mutable entry: |native_directory|::WindowsNativeDirectoryEntryInfo;
         entry.attributes = attributes;
-        windows_directory_copy_characters(@state.records, name, @mutable entry, 0, units);
+        windows_directory_copy_characters(records, name, @mutable entry, 0, units);
         state.offset = next_offset;
         let dot: bool = |native_entry|::windows_directory_entry_dot(@entry, units);
         finish_page(state, next_offset);
         transition dot {
-            true -> blocks? next(state),
+            true -> blocks? next(state, records),
             false -> decoded(|native_entry|::windows_directory_encode_entry(@entry, units))
         }
     }
