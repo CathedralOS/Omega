@@ -119,6 +119,11 @@ struct FuncAnalysis {
     param_forwarded: FlatMap<ParamPtrNode, Vec<(usize, ParamPtrNode)>>,
     /// All direct internal calls in this function.
     direct_calls: Vec<DirectCallInfo>,
+    /// Internal callees reached by call forms not modeled in `direct_calls`
+    /// (e.g. `CallAggregate` or `TailCall` / `InvokeNoNormal` terminators),
+    /// which must be treated as externally callable so their parameter lattices
+    /// never specialize to a partial subset of callers.
+    untracked_direct_callees: Vec<usize>,
     has_encoded_scalar: bool,
 }
 
@@ -363,8 +368,11 @@ fn analyze_function(
     };
 
     // Pass 1 collects roots and propagates in-order while recording CopyI64/AddressOffset
-    // edges; pass 2 replays only those edges for cross-block / backward-ordered propagation.
+    // edges; then a worklist replays edges until convergence for arbitrary multi-hop
+    // backward-ordered chains.
     let mut prop_edges: Vec<(VirtualRegisterId, VirtualRegisterId, Option<u32>)> = Vec::new();
+    let mut outgoing_addr_taken: FlatSet<(semantic_vocabulary::InvocationSite, u32)> =
+        FlatSet::new();
     for block in &function.blocks {
         for inst in &block.instructions {
             #[allow(clippy::wildcard_enum_match_arm)]
@@ -381,31 +389,38 @@ fn analyze_function(
                     if inst.operands.len() == 1 =>
                 {
                     let dst = inst.operands[0].virtual_register;
-                    if is_ssa(dst) {
-                        match slot {
-                            FrameStorageSlotId::Local(local) => {
-                                ptr_origin.insert(
-                                    dst,
-                                    PtrOriginKind::Local {
-                                        slot: local,
-                                        offset: byte_offset,
-                                    },
-                                );
-                            }
-                            FrameStorageSlotId::Incoming {
-                                parameter_index, ..
-                            } => {
-                                ptr_origin.insert(
-                                    dst,
-                                    PtrOriginKind::Incoming {
-                                        parameter_index,
-                                        offset: byte_offset,
-                                    },
-                                );
-                            }
-                            FrameStorageSlotId::ActivationBase
-                            | FrameStorageSlotId::Outgoing(_) => {}
+                    match slot {
+                        FrameStorageSlotId::Local(local) if is_ssa(dst) => {
+                            ptr_origin.insert(
+                                dst,
+                                PtrOriginKind::Local {
+                                    slot: local,
+                                    offset: byte_offset,
+                                },
+                            );
                         }
+                        FrameStorageSlotId::Incoming {
+                            parameter_index, ..
+                        } if is_ssa(dst) => {
+                            ptr_origin.insert(
+                                dst,
+                                PtrOriginKind::Incoming {
+                                    parameter_index,
+                                    offset: byte_offset,
+                                },
+                            );
+                        }
+                        FrameStorageSlotId::Outgoing(out_slot)
+                            if out_slot.role
+                                == selected_instructions::OutgoingArgumentSlotRole::Argument =>
+                        {
+                            outgoing_addr_taken
+                                .insert((out_slot.invocation_site, out_slot.argument_index));
+                        }
+                        FrameStorageSlotId::Local(_)
+                        | FrameStorageSlotId::Incoming { .. }
+                        | FrameStorageSlotId::ActivationBase
+                        | FrameStorageSlotId::Outgoing(_) => {}
                     }
                 }
                 SelectedInstructionKind::CopyI64 if inst.operands.len() == 2 => {
@@ -439,26 +454,67 @@ fn analyze_function(
             }
         }
     }
-    if !prop_edges.is_empty() && (const_gpr.len() > 0 || ptr_origin.len() > 0) {
-        for &(src, dst, maybe_offset) in &prop_edges {
-            match maybe_offset {
-                None => {
-                    if let Some(&c) = const_gpr.get(&src) {
-                        const_gpr.insert(dst, c);
+    if !prop_edges.is_empty() && !prop_edges.is_sorted_by_key(|edge| edge.0.0) {
+        prop_edges.sort_by_key(|edge| edge.0.0);
+    }
+    let propagate_ptr_worklist =
+        |seeds: Vec<VirtualRegisterId>,
+         prop_edges: &[(VirtualRegisterId, VirtualRegisterId, Option<u32>)],
+         ptr_origin: &mut VregMap<PtrOriginKind>| {
+            if seeds.is_empty() || prop_edges.is_empty() {
+                return;
+            }
+            let mut worklist = seeds;
+            let mut head = 0usize;
+            while head < worklist.len() {
+                let src = worklist[head];
+                head += 1;
+                let Some(&orig) = ptr_origin.get(&src) else {
+                    continue;
+                };
+                let start = prop_edges.partition_point(|edge| edge.0.0 < src.0);
+                for &(edge_src, dst, maybe_offset) in &prop_edges[start..] {
+                    if edge_src != src {
+                        break;
                     }
-                    if let Some(&orig) = ptr_origin.get(&src) {
-                        ptr_origin.insert(dst, orig);
+                    if ptr_origin.contains_key(&dst) {
+                        continue;
                     }
-                }
-                Some(byte_offset) => {
-                    if let Some(&orig) = ptr_origin.get(&src)
-                        && let Some(shifted) = apply_ptr_offset(orig, byte_offset)
-                    {
+                    let next_orig = match maybe_offset {
+                        None => Some(orig),
+                        Some(byte_offset) => apply_ptr_offset(orig, byte_offset),
+                    };
+                    if let Some(shifted) = next_orig {
                         ptr_origin.insert(dst, shifted);
+                        worklist.push(dst);
                     }
                 }
             }
+        };
+    if !prop_edges.is_empty() && const_gpr.len() > 0 {
+        let mut worklist: Vec<VirtualRegisterId> = const_gpr.iter().map(|(v, _)| v).collect();
+        let mut head = 0usize;
+        while head < worklist.len() {
+            let src = worklist[head];
+            head += 1;
+            let Some(&c) = const_gpr.get(&src) else {
+                continue;
+            };
+            let start = prop_edges.partition_point(|edge| edge.0.0 < src.0);
+            for &(edge_src, dst, maybe_offset) in &prop_edges[start..] {
+                if edge_src != src {
+                    break;
+                }
+                if maybe_offset.is_none() && !const_gpr.contains_key(&dst) {
+                    const_gpr.insert(dst, c);
+                    worklist.push(dst);
+                }
+            }
         }
+    }
+    if !prop_edges.is_empty() && ptr_origin.len() > 0 {
+        let seeds: Vec<VirtualRegisterId> = ptr_origin.iter().map(|(v, _)| v).collect();
+        propagate_ptr_worklist(seeds, &prop_edges, &mut ptr_origin);
     }
 
     // Track SSA qword loads and register-passed entry params.
@@ -575,8 +631,18 @@ fn analyze_function(
             }
         }
     }
-    // Second pass: only replay Load64 (if an IncomingDeref pointer was discovered) and CopyI64.
+    // Second pass: propagate any discovered `IncomingDeref` pointers through
+    // `prop_edges` before replaying `Load64` and `vreg_qword` copy chains.
     if any_incoming_deref {
+        if !prop_edges.is_empty() {
+            let deref_seeds: Vec<VirtualRegisterId> = ptr_origin
+                .iter()
+                .filter_map(|(v, orig)| {
+                    matches!(orig, PtrOriginKind::IncomingDeref { .. }).then_some(v)
+                })
+                .collect();
+            propagate_ptr_worklist(deref_seeds, &prop_edges, &mut ptr_origin);
+        }
         for &(ptr, dst, byte_offset) in &load64_edges {
             if let Some(&orig) = ptr_origin.get(&ptr)
                 && let Some(total_off) = match orig {
@@ -624,11 +690,23 @@ fn analyze_function(
         }
     }
     if vreg_qword.len() > 0 && !prop_edges.is_empty() {
-        for &(src, dst, maybe_offset) in &prop_edges {
-            if maybe_offset.is_none()
-                && let Some(&qw) = vreg_qword.get(&src)
-            {
-                vreg_qword.insert(dst, qw);
+        let mut worklist: Vec<VirtualRegisterId> = vreg_qword.iter().map(|(v, _)| v).collect();
+        let mut head = 0usize;
+        while head < worklist.len() {
+            let src = worklist[head];
+            head += 1;
+            let Some(&qw) = vreg_qword.get(&src) else {
+                continue;
+            };
+            let start = prop_edges.partition_point(|edge| edge.0.0 < src.0);
+            for &(edge_src, dst, maybe_offset) in &prop_edges[start..] {
+                if edge_src != src {
+                    break;
+                }
+                if maybe_offset.is_none() && !vreg_qword.contains_key(&dst) {
+                    vreg_qword.insert(dst, qw);
+                    worklist.push(dst);
+                }
             }
         }
     }
@@ -652,6 +730,7 @@ fn analyze_function(
     let mut param_mutated_at_8: FlatSet<ParamPtrNode> = FlatSet::new();
     let mut param_forwarded: FlatMap<ParamPtrNode, Vec<(usize, ParamPtrNode)>> = FlatMap::new();
     let mut direct_calls: Vec<DirectCallInfo> = Vec::new();
+    let mut untracked_direct_callees: Vec<usize> = Vec::new();
 
     // Mark any local slot written or address-published by structural edge bindings as mutably escaped.
     for block in &function.blocks {
@@ -986,8 +1065,83 @@ fn analyze_function(
                     }
                 }
                 SelectedInstructionKind::CopyI64
-                | SelectedInstructionKind::AddressOffset { .. }
-                | SelectedInstructionKind::Load8 { .. }
+                | SelectedInstructionKind::AddressOffset { .. } => {
+                    if inst.operands.len() == 2 {
+                        let src = inst.operands[0].virtual_register;
+                        let dst = inst.operands[1].virtual_register;
+                        if let Some(&orig) = ptr_origin.get(&src)
+                            && !ptr_origin.contains_key(&dst)
+                        {
+                            // Pointer flowed into a non-SSA or offset-overflowing register:
+                            // conservatively mark it escaped so later writes cannot bypass tracking.
+                            mark_ptr_escaped(
+                                orig,
+                                &mut local_escaped_mutably,
+                                &mut param_mutated_at_8,
+                            );
+                        }
+                    }
+                }
+                SelectedInstructionKind::Load64 { byte_offset } if inst.operands.len() == 2 => {
+                    let ptr = inst.operands[0].virtual_register;
+                    let dst = inst.operands[1].virtual_register;
+                    if let Some(&PtrOriginKind::Incoming {
+                        parameter_index,
+                        offset,
+                    }) = ptr_origin.get(&ptr)
+                        && offset.checked_add(byte_offset) == Some(0)
+                        && !ptr_origin.contains_key(&dst)
+                    {
+                        param_mutated_at_8.insert(ParamPtrNode::IncomingDeref(parameter_index));
+                    }
+                }
+                SelectedInstructionKind::Load64Frame {
+                    slot:
+                        FrameStorageSlotId::Incoming {
+                            parameter_index, ..
+                        },
+                    byte_offset: 0,
+                } if !inst.operands.is_empty() => {
+                    let dst = inst.operands[0].virtual_register;
+                    if !ptr_origin.contains_key(&dst) {
+                        param_mutated_at_8.insert(ParamPtrNode::IncomingDeref(parameter_index));
+                    }
+                }
+                SelectedInstructionKind::FrameAddress { slot, .. } => {
+                    if let Some(op0) = inst.operands.first()
+                        && !ptr_origin.contains_key(&op0.virtual_register)
+                    {
+                        match slot {
+                            FrameStorageSlotId::Local(local) => {
+                                local_escaped_mutably.insert(local);
+                            }
+                            FrameStorageSlotId::Incoming {
+                                parameter_index, ..
+                            } => {
+                                param_mutated_at_8
+                                    .insert(ParamPtrNode::IncomingDirect(parameter_index));
+                                param_mutated_at_8
+                                    .insert(ParamPtrNode::IncomingDeref(parameter_index));
+                            }
+                            FrameStorageSlotId::ActivationBase
+                            | FrameStorageSlotId::Outgoing(_) => {}
+                        }
+                    }
+                }
+                SelectedInstructionKind::StoreEncodedScalar => {
+                    for op in &inst.operands {
+                        if !matches!(op.access, RegisterOperandAccess::Def)
+                            && let Some(&orig) = ptr_origin.get(&op.virtual_register)
+                        {
+                            mark_ptr_escaped(
+                                orig,
+                                &mut local_escaped_mutably,
+                                &mut param_mutated_at_8,
+                            );
+                        }
+                    }
+                }
+                SelectedInstructionKind::Load8 { .. }
                 | SelectedInstructionKind::Load16 { .. }
                 | SelectedInstructionKind::Load32 { .. }
                 | SelectedInstructionKind::Load64 { .. }
@@ -995,7 +1149,6 @@ fn analyze_function(
                 | SelectedInstructionKind::Load8Frame { .. }
                 | SelectedInstructionKind::Load16Frame { .. }
                 | SelectedInstructionKind::Load32Frame { .. }
-                | SelectedInstructionKind::FrameAddress { .. }
                 | SelectedInstructionKind::MaterializeI64 { .. } => {}
                 _ => {
                     // Direct frame writes on local, incoming, or outgoing slots invalidate/escape them.
@@ -1129,12 +1282,16 @@ fn analyze_function(
                             }
                         }
                     } else if register_op_purity(&inst.kind).is_none()
-                        && !matches!(
-                            inst.kind,
-                            SelectedInstructionKind::LoadEncodedScalar
-                                | SelectedInstructionKind::StoreEncodedScalar
-                        )
+                        && !matches!(inst.kind, SelectedInstructionKind::LoadEncodedScalar)
                     {
+                        if let Some(selected_instructions::SelectedCallTarget::Machine(
+                            callee_machine,
+                        )) = inst.kind.call_target()
+                            && let Some(&callee_idx) = machine_to_idx.get(&callee_machine)
+                            && !untracked_direct_callees.contains(&callee_idx)
+                        {
+                            untracked_direct_callees.push(callee_idx);
+                        }
                         // Unknown side-effecting instruction: conservatively mark any pointer operand escaped
                         // and record any call provenance as an unknown call site.
                         for &op_id in &inst.provenance.operations {
@@ -1162,6 +1319,13 @@ fn analyze_function(
             }
         }
         let term = selected_instructions::terminator_instruction(&block.terminator);
+        if let Some(selected_instructions::SelectedCallTarget::Machine(callee_machine)) =
+            term.kind.call_target()
+            && let Some(&callee_idx) = machine_to_idx.get(&callee_machine)
+            && !untracked_direct_callees.contains(&callee_idx)
+        {
+            untracked_direct_callees.push(callee_idx);
+        }
         if matches!(
             block.terminator,
             selected_instructions::SelectedTerminator::TailCall { .. }
@@ -1239,6 +1403,13 @@ fn analyze_function(
         }
     }
 
+    if !outgoing_addr_taken.is_empty() {
+        for &(site, arg_idx) in outgoing_addr_taken.iter() {
+            outgoing_qwords.insert((site, arg_idx, 8), QwordLattice::Top);
+            outgoing_ptrs.insert((site, arg_idx), None);
+        }
+    }
+
     FuncAnalysis {
         const_gpr,
         ptr_origin,
@@ -1251,6 +1422,7 @@ fn analyze_function(
         param_mutated_at_8,
         param_forwarded,
         direct_calls,
+        untracked_direct_callees,
         has_encoded_scalar,
     }
 }
@@ -1287,6 +1459,8 @@ pub(super) fn specialize_encoded_scalar_codecs(
     if mat_row.operands.len() != 1
         || mat_row.operands[0].fixed_view.is_some()
         || mat_row.operands[0].tied_to.is_some()
+        || !mat_row.implicit_defs.is_empty()
+        || !mat_row.clobbers.is_empty()
     {
         return;
     }
@@ -1308,6 +1482,9 @@ pub(super) fn specialize_encoded_scalar_codecs(
     for (i, a) in analyses.iter().enumerate() {
         for call in &a.direct_calls {
             has_internal_caller[call.callee_idx] = true;
+        }
+        for &callee_idx in &a.untracked_direct_callees {
+            address_taken[callee_idx] = true;
         }
         // Check if any function's address is taken via ImageAddress.
         for block in &functions[i].blocks {
@@ -2074,6 +2251,7 @@ mod view_mutation_worklist_tests {
             param_mutated_at_8: FlatSet::new(),
             param_forwarded: FlatMap::new(),
             direct_calls: Vec::new(),
+            untracked_direct_callees: Vec::new(),
             has_encoded_scalar: false,
         }
     }
@@ -3212,6 +3390,384 @@ mod view_mutation_worklist_tests {
             analysis.const_gpr.get(&VirtualRegisterId(4)).copied(),
             None,
             "vreg redefined by structural CaseParameter must not be treated as SSA"
+        );
+    }
+
+    #[test]
+    fn analyze_function_handles_store_encoded_scalar_multi_hop_copies_non_ssa_copy_and_outgoing_addr()
+     {
+        use register_model::RegisterOperandAccess;
+        use selected_instructions::{
+            FrameStorageSlotId, OutgoingArgumentSlotId, OutgoingArgumentSlotRole, SelectedBlock,
+            SelectedBlockId, SelectedBlockOrigin, SelectedFunction, SelectedFunctionContracts,
+            SelectedInstruction, SelectedInstructionId, SelectedInstructionKind,
+            SelectedInstructionProvenance, SelectedOperand, SelectedTerminator, VirtualRegister,
+            VirtualRegisterOrigin,
+        };
+        use semantic_vocabulary::{
+            BlockId, EdgeId, IntegerSign, IntegerType, InvocationSite, MachineId, OperationId,
+            ScalarType,
+        };
+        use target::NativeTarget;
+        use target_vocabulary::TerminalPsiProvenance;
+
+        let env =
+            register_environment::baseline_target_register_environment(NativeTarget::linux_x64())
+                .unwrap();
+        let keys = env.selected_keys();
+        let gpr_class = env.constraint(keys.materialize_i64).unwrap().operands[0].class;
+        let u64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+
+        let make_vreg = |id: u32, entry_fixed_view: Option<RegisterViewId>| VirtualRegister {
+            id: VirtualRegisterId(id),
+            scalar_type: u64_ty,
+            class: gpr_class,
+            origin: VirtualRegisterOrigin::InstructionScratch {
+                instruction: SelectedInstructionId(id),
+                operand: 0,
+            },
+            definition_site: None,
+            entry_fixed_view,
+        };
+        let make_inst = |id: u32, kind: SelectedInstructionKind, operands: Vec<SelectedOperand>| {
+            SelectedInstruction {
+                id: SelectedInstructionId(id),
+                kind,
+                constraint: keys.materialize_i64,
+                operands,
+                implicit_uses: Vec::new(),
+                implicit_defs: Vec::new(),
+                clobbers: Vec::new(),
+                provenance: SelectedInstructionProvenance::default(),
+            }
+        };
+        let def_op = |idx: u16, v: u32| SelectedOperand {
+            operand: idx,
+            virtual_register: VirtualRegisterId(v),
+            class: gpr_class,
+            access: RegisterOperandAccess::Def,
+            fixed_view: None,
+            tied_to: None,
+            early_clobber: false,
+        };
+        let use_op = |idx: u16, v: u32| SelectedOperand {
+            operand: idx,
+            virtual_register: VirtualRegisterId(v),
+            class: gpr_class,
+            access: RegisterOperandAccess::Use,
+            fixed_view: None,
+            tied_to: None,
+            early_clobber: false,
+        };
+
+        let slot_store_enc_target = test_local_slot(30);
+        let slot_store_enc_val = test_local_slot(31);
+        let slot_multi_hop = test_local_slot(32);
+        let slot_non_ssa_copy = test_local_slot(33);
+        let entry_view = RegisterViewId(0);
+        let out_site = InvocationSite::Operation(OperationId::new(200).unwrap());
+
+        // v0: EntryView(0)
+        // v1: FrameAddress(slot_store_enc_target)
+        // v2: FrameAddress(slot_store_enc_val)
+        // v3: FrameAddress(slot_multi_hop)
+        // v4: CopyI64(v3) [placed AFTER v5 = CopyI64(v4) to test reverse multi-hop worklist]
+        // v5: CopyI64(v4)
+        // v6: FrameAddress(slot_non_ssa_copy)
+        // v7: multi-def destination (defined twice)
+        // v8: MaterializeI64(4)
+        // v9: MaterializeI64(8)
+        // v10: FrameAddress(Outgoing(out_site, 0))
+        // v11, v12, v13: StoreEncodedScalar scratches
+        let instructions = vec![
+            make_inst(
+                0,
+                SelectedInstructionKind::MaterializeI64 {
+                    value: semantic_vocabulary::IntegerValue::Unsigned(4),
+                },
+                vec![def_op(0, 8)],
+            ),
+            make_inst(
+                1,
+                SelectedInstructionKind::MaterializeI64 {
+                    value: semantic_vocabulary::IntegerValue::Unsigned(8),
+                },
+                vec![def_op(0, 9)],
+            ),
+            make_inst(
+                2,
+                SelectedInstructionKind::FrameAddress {
+                    slot: FrameStorageSlotId::Local(slot_store_enc_target),
+                    byte_offset: 0,
+                },
+                vec![def_op(0, 1)],
+            ),
+            make_inst(
+                3,
+                SelectedInstructionKind::FrameAddress {
+                    slot: FrameStorageSlotId::Local(slot_store_enc_val),
+                    byte_offset: 0,
+                },
+                vec![def_op(0, 2)],
+            ),
+            // StoreEncodedScalar writing to `slot_store_enc_target` with value `slot_store_enc_val`:
+            // must mark BOTH slots mutably escaped.
+            make_inst(
+                4,
+                SelectedInstructionKind::StoreEncodedScalar,
+                vec![
+                    use_op(0, 1),
+                    use_op(1, 8),
+                    use_op(2, 2),
+                    def_op(3, 11),
+                    def_op(4, 12),
+                    def_op(5, 13),
+                ],
+            ),
+            // StoreEncodedScalar writing through EntryView(0): must mark EntryView(0) mutated at 8.
+            make_inst(
+                5,
+                SelectedInstructionKind::StoreEncodedScalar,
+                vec![
+                    use_op(0, 0),
+                    use_op(1, 8),
+                    use_op(2, 9),
+                    def_op(3, 11),
+                    def_op(4, 12),
+                    def_op(5, 13),
+                ],
+            ),
+            // Reverse-ordered 2-hop chain v3 -> v4 -> v5 (+8) then Store(v5, 8) after Store(v3+8, 4):
+            // must propagate v5 = Local(slot_multi_hop, 8) and widen (slot_multi_hop, 8) to Top.
+            make_inst(
+                6,
+                SelectedInstructionKind::AddressOffset { byte_offset: 8 },
+                vec![use_op(0, 4), def_op(1, 5)],
+            ),
+            make_inst(
+                7,
+                SelectedInstructionKind::CopyI64,
+                vec![use_op(0, 3), def_op(1, 4)],
+            ),
+            make_inst(
+                8,
+                SelectedInstructionKind::FrameAddress {
+                    slot: FrameStorageSlotId::Local(slot_multi_hop),
+                    byte_offset: 0,
+                },
+                vec![def_op(0, 3)],
+            ),
+            make_inst(
+                9,
+                SelectedInstructionKind::Store {
+                    byte_offset: 8,
+                    byte_size: 8,
+                },
+                vec![use_op(0, 3), use_op(1, 8)],
+            ),
+            make_inst(
+                10,
+                SelectedInstructionKind::Store {
+                    byte_offset: 0,
+                    byte_size: 8,
+                },
+                vec![use_op(0, 5), use_op(1, 9)],
+            ),
+            // CopyI64 of local pointer into a multi-def vreg (v7) must mark slot_non_ssa_copy escaped.
+            make_inst(
+                11,
+                SelectedInstructionKind::FrameAddress {
+                    slot: FrameStorageSlotId::Local(slot_non_ssa_copy),
+                    byte_offset: 0,
+                },
+                vec![def_op(0, 6)],
+            ),
+            make_inst(
+                12,
+                SelectedInstructionKind::CopyI64,
+                vec![use_op(0, 6), def_op(1, 7)],
+            ),
+            make_inst(
+                13,
+                SelectedInstructionKind::CopyI64,
+                vec![use_op(0, 8), def_op(1, 7)],
+            ),
+            // Store64(Outgoing(out_site, 0), +8, 4) followed by FrameAddress(Outgoing(out_site, 0)):
+            // must poison outgoing_qwords[(out_site, 0, 8)] to Top.
+            make_inst(
+                14,
+                SelectedInstructionKind::Store64 {
+                    slot: FrameStorageSlotId::Outgoing(OutgoingArgumentSlotId {
+                        invocation_site: out_site,
+                        argument_index: 0,
+                        role: OutgoingArgumentSlotRole::Argument,
+                    }),
+                    byte_offset: 8,
+                },
+                vec![use_op(0, 8)],
+            ),
+            make_inst(
+                15,
+                SelectedInstructionKind::FrameAddress {
+                    slot: FrameStorageSlotId::Outgoing(OutgoingArgumentSlotId {
+                        invocation_site: out_site,
+                        argument_index: 0,
+                        role: OutgoingArgumentSlotRole::Argument,
+                    }),
+                    byte_offset: 0,
+                },
+                vec![def_op(0, 10)],
+            ),
+        ];
+
+        let mut vregs: Vec<VirtualRegister> = (0..14).map(|id| make_vreg(id, None)).collect();
+        vregs[0].entry_fixed_view = Some(entry_view);
+
+        let func = SelectedFunction {
+            contracts: std::sync::Arc::new(SelectedFunctionContracts {
+                structural_block_parameters: Vec::new(),
+                machine: MachineId::new(1).unwrap(),
+                attachment: None,
+                provenance: TerminalPsiProvenance {
+                    operations: Vec::new(),
+                    edges: Vec::new(),
+                },
+                structural: None,
+                local_storage_slots: Vec::new(),
+                outgoing_arguments: Vec::new(),
+                calls: Vec::new(),
+                normalized_foreign_calls: Vec::new(),
+                memory_accesses: Vec::new(),
+                boundary_settlements: Vec::new(),
+                virtual_registers: vregs,
+            }),
+            entry_block: SelectedBlockId(0),
+            blocks: selected_instructions::SelectedBlocks::from(vec![SelectedBlock {
+                id: SelectedBlockId(0),
+                origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                instructions,
+                terminator: SelectedTerminator::Return {
+                    instruction: make_inst(16, SelectedInstructionKind::ReturnUnit, Vec::new()),
+                    psi_return_edge: EdgeId::new(1).unwrap(),
+                },
+            }]),
+        };
+
+        let analysis = super::analyze_function(&func, &FlatMap::new());
+        assert!(
+            analysis
+                .local_escaped_mutably
+                .contains(&slot_store_enc_target),
+            "StoreEncodedScalar target local slot must be marked escaped"
+        );
+        assert!(
+            analysis.local_escaped_mutably.contains(&slot_store_enc_val),
+            "local pointer stored by StoreEncodedScalar must be marked escaped"
+        );
+        assert!(
+            analysis
+                .param_mutated_at_8
+                .contains(&ParamPtrNode::EntryView(entry_view)),
+            "StoreEncodedScalar writing through EntryView must mark EntryView mutated"
+        );
+        assert_eq!(
+            analysis.local_qwords.get(&(slot_multi_hop, 8)),
+            Some(&QwordLattice::Top),
+            "reverse multi-hop CopyI64/AddressOffset store must widen (slot_multi_hop, 8) to Top"
+        );
+        assert!(
+            analysis.local_escaped_mutably.contains(&slot_non_ssa_copy),
+            "CopyI64 of local pointer into multi-def register must escape slot"
+        );
+        assert_eq!(
+            analysis.outgoing_qwords.get(&(out_site, 0, 8)),
+            Some(&QwordLattice::Top),
+            "FrameAddress(Outgoing) must poison outgoing_qwords to Top"
+        );
+    }
+
+    #[test]
+    fn analyze_function_records_call_aggregate_and_tail_call_as_untracked_callees() {
+        use selected_instructions::{
+            SelectedBlock, SelectedBlockId, SelectedBlockOrigin, SelectedCallTarget,
+            SelectedFunction, SelectedFunctionContracts, SelectedInstruction,
+            SelectedInstructionId, SelectedInstructionKind, SelectedInstructionProvenance,
+            SelectedTerminator,
+        };
+        use semantic_vocabulary::{BlockId, EdgeId, MachineId};
+        use target::NativeTarget;
+        use target_vocabulary::TerminalPsiProvenance;
+
+        let env =
+            register_environment::baseline_target_register_environment(NativeTarget::linux_x64())
+                .unwrap();
+        let keys = env.selected_keys();
+        let callee_agg = MachineId::new(2).unwrap();
+        let callee_tail = MachineId::new(3).unwrap();
+        let make_inst = |id: u32, kind: SelectedInstructionKind| SelectedInstruction {
+            id: SelectedInstructionId(id),
+            kind,
+            constraint: keys.return_unit,
+            operands: Vec::new(),
+            implicit_uses: Vec::new(),
+            implicit_defs: Vec::new(),
+            clobbers: Vec::new(),
+            provenance: SelectedInstructionProvenance::default(),
+        };
+
+        let func = SelectedFunction {
+            contracts: std::sync::Arc::new(SelectedFunctionContracts {
+                structural_block_parameters: Vec::new(),
+                machine: MachineId::new(1).unwrap(),
+                attachment: None,
+                provenance: TerminalPsiProvenance {
+                    operations: Vec::new(),
+                    edges: Vec::new(),
+                },
+                structural: None,
+                local_storage_slots: Vec::new(),
+                outgoing_arguments: Vec::new(),
+                calls: Vec::new(),
+                normalized_foreign_calls: Vec::new(),
+                memory_accesses: Vec::new(),
+                boundary_settlements: Vec::new(),
+                virtual_registers: Vec::new(),
+            }),
+            entry_block: SelectedBlockId(0),
+            blocks: selected_instructions::SelectedBlocks::from(vec![SelectedBlock {
+                id: SelectedBlockId(0),
+                origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                instructions: vec![make_inst(
+                    0,
+                    SelectedInstructionKind::CallAggregate {
+                        target: SelectedCallTarget::Machine(callee_agg),
+                    },
+                )],
+                terminator: SelectedTerminator::TailCall {
+                    instruction: make_inst(
+                        1,
+                        SelectedInstructionKind::TailCall {
+                            target: SelectedCallTarget::Machine(callee_tail),
+                        },
+                    ),
+                    psi_return_edge: EdgeId::new(1).unwrap(),
+                },
+            }]),
+        };
+
+        let mut machine_to_idx: FlatMap<MachineId, usize> = FlatMap::new();
+        machine_to_idx.insert(MachineId::new(1).unwrap(), 0);
+        machine_to_idx.insert(callee_agg, 1);
+        machine_to_idx.insert(callee_tail, 2);
+
+        let analysis = super::analyze_function(&func, &machine_to_idx);
+        assert!(
+            analysis.untracked_direct_callees.contains(&1),
+            "CallAggregate target must be recorded as an untracked direct callee"
+        );
+        assert!(
+            analysis.untracked_direct_callees.contains(&2),
+            "TailCall terminator target must be recorded as an untracked direct callee"
         );
     }
 }
