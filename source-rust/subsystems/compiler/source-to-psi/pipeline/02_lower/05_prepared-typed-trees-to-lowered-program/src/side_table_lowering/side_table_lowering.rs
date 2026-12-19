@@ -1961,6 +1961,15 @@ pub fn lower_from_side_tables_initializer(
     input: SideTableLoweringInput<'_>,
     item: syntax_trees::item::ItemHandle,
 ) -> Checked<Elaboration> {
+    lower_from_side_tables_initializer_with_providers(input, item, &[], &[])
+}
+
+pub fn lower_from_side_tables_initializer_with_providers(
+    input: SideTableLoweringInput<'_>,
+    item: syntax_trees::item::ItemHandle,
+    provider_conformance_symbols: &[(u32, bool)],
+    prepared_provider_selections: &[PreparedProviderSelection],
+) -> Checked<Elaboration> {
     let entry = MachineId::new(1).expect("entry machine id");
     let symbol = input
         .resolved
@@ -1988,7 +1997,13 @@ pub fn lower_from_side_tables_initializer(
     if roots.is_empty() {
         roots.push(symbol.raw());
     }
-    lower_invocation(input, EntryScope::Initializer(item), &roots)
+    lower_invocation_with_providers(
+        input,
+        EntryScope::Initializer(item),
+        &roots,
+        provider_conformance_symbols,
+        prepared_provider_selections,
+    )
 }
 
 enum EntryScope {
@@ -2002,14 +2017,24 @@ fn lower_invocation(
     scope: EntryScope,
     roots: &[u32],
 ) -> Checked<Elaboration> {
+    lower_invocation_with_providers(input, scope, roots, &[], &[])
+}
+
+fn lower_invocation_with_providers(
+    input: SideTableLoweringInput<'_>,
+    scope: EntryScope,
+    roots: &[u32],
+    provider_conformance_symbols: &[(u32, bool)],
+    prepared_provider_selections: &[PreparedProviderSelection],
+) -> Checked<Elaboration> {
     let (elaboration, ..) = lower_from_side_tables_internal(
         input,
         None,
         SideTableTarget::default(),
         roots,
+        provider_conformance_symbols,
         &[],
-        &[],
-        &[],
+        prepared_provider_selections,
         terminal_codec::TerminalPublication::Portable,
         None,
         scope,

@@ -20,6 +20,7 @@ pub struct SideTableProviderSelection {
     pub subject: SideTableProviderSelectionIdentity, // Target boundary trait, requirement, or operator family.
     pub provider: SideTableProviderSelectionIdentity, // Named conformance supplying the subject.
     pub target: Option<ProductTarget>, // Target qualifier, or `None` when target-agnostic.
+    pub composition_mode: semantic_vocabulary::source_selections::CompositionMode, // Selected composition mode (`Fused` or `Independent`).
     pub source_span: source_text::SourceSpan, // Build selection call span.
 }
 
