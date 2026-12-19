@@ -114,9 +114,11 @@ impl Recurrence {
         }) {
             return None;
         }
-        let body = blocks
-            .iter()
-            .flat_map(|block| &function.blocks[block.0 as usize].instructions);
+        let mut resolved_blocks = Vec::with_capacity(blocks.len());
+        for &block_id in blocks {
+            resolved_blocks.push(function.block(block_id)?);
+        }
+        let body = resolved_blocks.iter().flat_map(|block| &block.instructions);
         // Edge transfers snapshot the arguments before assigning parameters.
         // A bound or coefficient passed through those copies is invariant.
         // The caller rejects duplicate definitions and intermediate rebindings.
