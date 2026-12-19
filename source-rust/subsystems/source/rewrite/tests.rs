@@ -221,6 +221,40 @@ machine helper(
 }
 
 #[test]
+fn transaction_refuses_changed_bytes_and_requires_exact_eof() {
+    let directory = temp_dir("exact_contents");
+    std::fs::create_dir_all(&directory).unwrap();
+    let path = directory.join("main.omg");
+    let mut edit = FileRewriteCommit {
+        path: path.clone(),
+        original_bytes: vec![b'a'; 8192],
+        updated_text: "replacement".to_owned(),
+    };
+    let mut same_length = edit.original_bytes.clone();
+    same_length[8191] = b'b';
+    for current in [same_length, vec![b'a'; 8191], vec![b'a'; 8193], Vec::new()] {
+        std::fs::write(&path, &current).unwrap();
+        let error = commit_file_edits(&directory, std::slice::from_ref(&edit)).unwrap_err();
+        assert!(error.contains("concurrent edit"), "{error}");
+        assert_eq!(std::fs::read(&path).unwrap(), current);
+        assert!(pending_recovery_journal(&directory).is_none());
+    }
+    std::fs::remove_file(&path).unwrap();
+    assert!(commit_file_edits(&directory, std::slice::from_ref(&edit)).is_err());
+    assert!(!path.exists());
+    assert!(pending_recovery_journal(&directory).is_none());
+
+    for size in [0, 8192, 16385] {
+        edit.original_bytes.resize(size, b'a');
+        std::fs::write(&path, &edit.original_bytes).unwrap();
+        commit_file_edits(&directory, std::slice::from_ref(&edit)).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), edit.updated_text);
+        assert!(pending_recovery_journal(&directory).is_none());
+    }
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
 fn transaction_detects_concurrent_edits_and_recovers_interrupted_journals() {
     let dir = temp_dir("txn");
     std::fs::create_dir_all(&dir).unwrap();

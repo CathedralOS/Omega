@@ -49,6 +49,9 @@ or a usage error. The [dispatcher](application.omg) passes the request through
 Follow `execute_rewrite_in_workspace` to see target and input selection.
 `analyze_and_apply_checked_rewrite` plans edits and rechecks the staged
 source. With `--check`, the command reports edits and leaves files alone.
+For a write, [commit_file_edit](commands/rewrite/commit.omg) checks for a
+pending recovery journal and compares the current regular file to the
+planned bytes through EOF. A mismatch or read error stops the write.
 See the [rewrite contract](../../wiki/spec/build/command_line.md#source-rewriting)
 and the [Rust parser](../../source-rust/application/src/arguments/source.rs).
 
@@ -59,7 +62,7 @@ execute it. To follow a refusal, start at the last decision below.
 
 | Request | Hosted behavior | Rust counterpart |
 | --- | --- | --- |
-| `source rewrite` | [The hosted writer](commands/rewrite/rewrite.omg) handles a single root. It still needs to verify the current file contents before committing and support durable recovery. | [Rewrite](../../source-rust/application/src/commands/rewrite.rs) |
+| `source rewrite` | [The hosted writer](commands/rewrite/commit.omg) handles one root. It still uses a separate read and write and lacks atomic replacement and durable rollback. | [Rewrite](../../source-rust/application/src/commands/rewrite.rs) |
 | `packages install` and `packages update` | [The package handler](commands/packages/packages.omg) checks project state. Transaction execution is still pending. | [Package commands](../../source-rust/application/src/commands/packages/packages.rs) |
 
 ## Source and saved inputs

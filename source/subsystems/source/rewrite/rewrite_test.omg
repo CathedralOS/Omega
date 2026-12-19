@@ -466,6 +466,17 @@ public machine test_transaction_commit_concurrent_edit_and_rollback_protocol(
     require_true(|txn|::verify_no_concurrent_edit(@original_source[..], @original_source[..]));
     require_true(!|txn|::verify_no_concurrent_edit(@original_source[..], @modified_source[..]));
 
+    // A matching prefix alone is insufficient. Check short reads, a same-size
+    // edit, truncation, growth, an invalid offset and exact EOF.
+    require_true(|txn|::matches_original_chunk("source", 0, "so"));
+    require_true(|txn|::matches_original_chunk("source", 2, "urce"));
+    require_true(!|txn|::matches_original_chunk("source", 2, "urCe"));
+    require_true(!|txn|::matches_original_chunk("source", 2, ""));
+    require_true(!|txn|::matches_original_chunk("source", 6, "!"));
+    require_true(!|txn|::matches_original_chunk("source", 7, ""));
+    require_true(|txn|::matches_original_chunk("source", 6, ""));
+    require_true(|txn|::matches_original_chunk("", 0, ""));
+
     // 1. Concurrent edit refuses before creating a recovery journal.
     mutable state: |txn|::RewriteTransactionState;
     require_true(|txn|::transaction_begin_commit(@mutable state, false, true, false, 2u64) == |txn|::TXN_ERR_CONCURRENT_EDIT);
