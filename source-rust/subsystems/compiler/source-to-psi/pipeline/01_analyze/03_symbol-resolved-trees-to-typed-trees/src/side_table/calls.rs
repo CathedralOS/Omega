@@ -585,6 +585,282 @@ impl<'input> SideTableTyper<'input> {
         explicit_args
     }
 
+    fn lower_applied_integer_width_static_argument(
+        &mut self,
+        argument: &StaticMachineArgument,
+        constructor_name: &str,
+        application: &syntax_trees::expression::StaticSymbolApplication,
+        span: SourceSpan,
+    ) -> Option<TypeId> {
+        if application.arguments.len() != 1 {
+            self.record_refusal(TypeRefusalKind::ArityMismatch, span, None, None);
+            return None;
+        }
+        let signed = u32::from(constructor_name == "i");
+        let expected_intrinsic = if signed == 0 {
+            IntrinsicDeclaration::Unsigned
+        } else {
+            IntrinsicDeclaration::Signed
+        };
+        let owner_symbol_id = self
+            .resolved
+            .static_argument_symbol(self.dense_index, argument)
+            .map(SymbolId::raw)
+            .or_else(|| {
+                self.resolved
+                    .intrinsics
+                    .iter()
+                    .find_map(|&(sym, kind)| (kind == expected_intrinsic).then_some(sym.raw()))
+            });
+        if let Some(owner) = owner_symbol_id
+            && !self.data_names.contains_key(owner)
+        {
+            self.record_data_name(owner, if signed == 0 { "u" } else { "i" }, None);
+        }
+
+        let intern_concrete_width = |typer: &mut Self, width: u64| -> Option<TypeId> {
+            if width == 0 {
+                typer.record_diagnostic(
+                    TypeRefusalKind::TypeMismatch,
+                    span,
+                    None,
+                    None,
+                    format!(
+                        "`{constructor_name}<0>` has a zero width: an integer width must be positive (TypeMismatch)"
+                    ),
+                );
+                None
+            } else if let Ok(bits) = u32::try_from(width) {
+                Some(typer.typed.type_pool.intern(TypeKind::Int, signed, bits, 0))
+            } else {
+                typer.record_diagnostic(
+                    TypeRefusalKind::TypeMismatch,
+                    span,
+                    None,
+                    None,
+                    "the integer width exceeds the type table's capacity (TypeMismatch)".into(),
+                );
+                None
+            }
+        };
+
+        let width_arg = &application.arguments[0];
+        if let Some(literal) = &width_arg.const_literal {
+            if let Some(landing) = literal.landing() {
+                let actual =
+                    type_id_from_landed_integer(&mut self.typed.type_pool, landing.landed_type);
+                if actual != TypeId::U64 {
+                    self.record_diagnostic(
+                        TypeRefusalKind::TypeMismatch,
+                        span,
+                        Some(TypeId::U64),
+                        Some(actual),
+                        "an integer width requires a value of type u64".into(),
+                    );
+                    return None;
+                }
+            }
+            let Some(width) = literal.value_u64() else {
+                self.record_diagnostic(
+                    TypeRefusalKind::TypeMismatch,
+                    span,
+                    Some(TypeId::U64),
+                    None,
+                    "an integer width requires a value of type u64".into(),
+                );
+                return None;
+            };
+            return intern_concrete_width(self, width);
+        }
+
+        if width_arg.type_reference.is_valid() {
+            if let TypeReferenceNode::ConstExpression(expr) = self
+                .ast
+                .type_references
+                .type_reference(width_arg.type_reference)
+            {
+                let expr = *expr;
+                if let Some(actual) = self.type_expression(expr, Some(TypeId::U64))
+                    && actual != TypeId::U64
+                    && actual != TypeId::UNTYPED_INT
+                {
+                    self.record_diagnostic(
+                        TypeRefusalKind::TypeMismatch,
+                        span,
+                        Some(TypeId::U64),
+                        Some(actual),
+                        "an integer width requires a value of type u64".into(),
+                    );
+                    return None;
+                }
+                if let Some(width) = self.eval_const_u64(expr, 0) {
+                    return intern_concrete_width(self, width);
+                }
+                if let Some(symbol) = self.resolved.expression_symbol(self.dense_index, expr)
+                    && let Some(owner) = owner_symbol_id
+                {
+                    if let Some(active) = self.const_parameter(symbol).cloned() {
+                        if active.const_type.is_some_and(|ty| ty != TypeId::U64) {
+                            self.record_diagnostic(
+                                TypeRefusalKind::TypeMismatch,
+                                span,
+                                Some(TypeId::U64),
+                                active.const_type,
+                                "an integer width requires a value of type u64".into(),
+                            );
+                            return None;
+                        }
+                        let param_ty = self.typed.type_pool.intern(
+                            TypeKind::GenericParam,
+                            symbol.raw(),
+                            active.param_index,
+                            0,
+                        );
+                        return Some(
+                            self.typed
+                                .type_pool
+                                .intern_generic_instance(owner, &[param_ty.raw()]),
+                        );
+                    }
+                    if self.const_symbols[symbol.zero_based_index()] {
+                        if let Some(actual) = self.symbol_type(symbol)
+                            && actual != TypeId::U64
+                        {
+                            self.record_diagnostic(
+                                TypeRefusalKind::TypeMismatch,
+                                span,
+                                Some(TypeId::U64),
+                                Some(actual),
+                                "an integer width requires a value of type u64".into(),
+                            );
+                            return None;
+                        }
+                        let const_ty = self.typed.type_pool.intern_data(symbol.raw());
+                        return Some(
+                            self.typed
+                                .type_pool
+                                .intern_generic_instance(owner, &[const_ty.raw()]),
+                        );
+                    }
+                }
+            }
+            self.record_diagnostic(
+                TypeRefusalKind::TypeMismatch,
+                span,
+                Some(TypeId::U64),
+                None,
+                "an integer width requires a value of type u64".into(),
+            );
+            return None;
+        }
+
+        if let Some(width_ident) = width_arg.path.last() {
+            let width_text = width_ident.as_str(self.ast);
+            if let Some(active) = self
+                .active_generic_params
+                .iter()
+                .rev()
+                .find(|param| param.param_name == width_text)
+                .cloned()
+            {
+                if !active.is_const || active.const_type.is_some_and(|ty| ty != TypeId::U64) {
+                    self.record_diagnostic(
+                        TypeRefusalKind::TypeMismatch,
+                        span,
+                        Some(TypeId::U64),
+                        active.const_type,
+                        "an integer width requires a value of type u64".into(),
+                    );
+                    return None;
+                }
+                let param_sym = if let Some(existing) = self
+                    .generic_params
+                    .iter()
+                    .find(|entry| {
+                        entry.owner_symbol == active.owner_symbol
+                            && entry.param_index == active.param_index
+                    })
+                    .and_then(|entry| entry.param_symbol)
+                {
+                    existing.raw()
+                } else {
+                    let synthetic = active
+                        .owner_symbol
+                        .wrapping_mul(1024)
+                        .wrapping_add(active.param_index + 1)
+                        | 0x4000_0000;
+                    for entry in &mut self.generic_params {
+                        if entry.owner_symbol == active.owner_symbol
+                            && entry.param_index == active.param_index
+                            && entry.param_symbol.is_none()
+                        {
+                            entry.param_symbol = SymbolId::new(synthetic);
+                        }
+                    }
+                    synthetic
+                };
+                let param_ty = self.typed.type_pool.intern(
+                    TypeKind::GenericParam,
+                    param_sym,
+                    active.param_index,
+                    0,
+                );
+                let owner = owner_symbol_id?;
+                return Some(
+                    self.typed
+                        .type_pool
+                        .intern_generic_instance(owner, &[param_ty.raw()]),
+                );
+            }
+            if let Some(symbol) = self
+                .resolved
+                .static_argument_symbol(self.dense_index, width_arg)
+            {
+                if let Some(actual) = self.symbol_type(symbol)
+                    && actual != TypeId::U64
+                {
+                    self.record_diagnostic(
+                        TypeRefusalKind::TypeMismatch,
+                        span,
+                        Some(TypeId::U64),
+                        Some(actual),
+                        "an integer width requires a value of type u64".into(),
+                    );
+                    return None;
+                }
+                if !self.const_symbols[symbol.zero_based_index()] {
+                    self.record_diagnostic(
+                        TypeRefusalKind::TypeMismatch,
+                        span,
+                        Some(TypeId::U64),
+                        self.symbol_type(symbol),
+                        "an integer width requires a value of type u64".into(),
+                    );
+                    return None;
+                }
+                if let Some(value) = self.const_value_for_symbol(symbol) {
+                    return intern_concrete_width(self, value);
+                }
+                let owner = owner_symbol_id?;
+                let const_ty = self.typed.type_pool.intern_data(symbol.raw());
+                return Some(
+                    self.typed
+                        .type_pool
+                        .intern_generic_instance(owner, &[const_ty.raw()]),
+                );
+            }
+        }
+
+        self.record_diagnostic(
+            TypeRefusalKind::TypeMismatch,
+            span,
+            Some(TypeId::U64),
+            None,
+            "an integer width requires a value of type u64".into(),
+        );
+        None
+    }
+
     pub(super) fn lower_static_machine_argument(
         &mut self,
         argument: &StaticMachineArgument,
@@ -669,6 +945,14 @@ impl<'input> SideTableTyper<'input> {
                     .lookup_data_symbol_by_name_in(text, span.source_id)
                     .is_some();
             if !shadowed_by_user
+                && argument.path.len() == 1
+                && matches!(text, "u" | "i")
+                && let Some(app) = &argument.application
+            {
+                return self.lower_applied_integer_width_static_argument(argument, text, app, span);
+            }
+            if !shadowed_by_user
+                && argument.application.is_none()
                 && let Some(builtin) = builtin_type_from_name(&mut self.typed.type_pool, text)
             {
                 return Some(builtin);

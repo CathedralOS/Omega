@@ -2107,37 +2107,60 @@ impl<'a> SideTableContext<'a> {
                     }
                     return Ok(Some(ValueType::record(record_id)));
                 }
-                let is_unsigned_width = self.builtin_unsigned_width_symbols.contains(&owner_symbol);
-                let is_signed_width = self.builtin_signed_width_symbols.contains(&owner_symbol);
+                let is_unsigned_width = self.builtin_unsigned_width_symbols.contains(&owner_symbol)
+                    || matches!(
+                        self.resolved.intrinsic(owner_symbol),
+                        Some(symbol_resolved_trees::side_table::IntrinsicDeclaration::Unsigned)
+                    );
+                let is_signed_width = self.builtin_signed_width_symbols.contains(&owner_symbol)
+                    || matches!(
+                        self.resolved.intrinsic(owner_symbol),
+                        Some(symbol_resolved_trees::side_table::IntrinsicDeclaration::Signed)
+                    );
                 if (is_unsigned_width || is_signed_width) && instance_args.len() == 1 {
-                    let width_bits = TypeId::new(instance_args[0])
-                        .and_then(|arg_ty| self.resolve_const_type_arg_u64(arg_ty))
-                        .or_else(|| {
-                            spec_type_args.iter().find_map(|&raw_arg| {
-                                if let Some(const_id) =
-                                    prepared_source::side_table::decode_spec_const_value(raw_arg)
-                                {
-                                    return match self.prepared.const_value(const_id)? {
-                                        PreparedConstValue::Uint(bits) => Some(bits),
-                                        PreparedConstValue::Int(bits) if bits >= 0 => {
-                                            Some(bits as u64)
-                                        }
-                                        _ => None,
-                                    };
-                                }
-                                let arg_ty = TypeId::new(raw_arg)?;
-                                self.resolve_const_type_arg_u64(arg_ty)
+                    let width_bits =
+                        prepared_source::side_table::decode_spec_const_value(instance_args[0])
+                            .and_then(|const_id| match self.prepared.const_value(const_id)? {
+                                PreparedConstValue::Uint(bits) => Some(bits),
+                                PreparedConstValue::Int(bits) if bits >= 0 => Some(bits as u64),
+                                _ => None,
                             })
-                        })
-                        .or_else(|| self.active_const_overrides.first().map(|&(_, value)| value))
-                        .and_then(|bits| u16::try_from(bits).ok())
-                        .ok_or_else(|| {
-                            refuse(
-                                machine_id,
-                                Construct::Machine,
-                                Unserved::Type("fixed-width integer type missing concrete width"),
-                            )
-                        })?;
+                            .or_else(|| {
+                                TypeId::new(instance_args[0])
+                                    .and_then(|arg_ty| self.resolve_const_type_arg_u64(arg_ty))
+                            })
+                            .or_else(|| {
+                                spec_type_args.iter().find_map(|&raw_arg| {
+                                    if let Some(const_id) =
+                                        prepared_source::side_table::decode_spec_const_value(
+                                            raw_arg,
+                                        )
+                                    {
+                                        return match self.prepared.const_value(const_id)? {
+                                            PreparedConstValue::Uint(bits) => Some(bits),
+                                            PreparedConstValue::Int(bits) if bits >= 0 => {
+                                                Some(bits as u64)
+                                            }
+                                            _ => None,
+                                        };
+                                    }
+                                    let arg_ty = TypeId::new(raw_arg)?;
+                                    self.resolve_const_type_arg_u64(arg_ty)
+                                })
+                            })
+                            .or_else(|| {
+                                self.active_const_overrides.first().map(|&(_, value)| value)
+                            })
+                            .and_then(|bits| u16::try_from(bits).ok())
+                            .ok_or_else(|| {
+                                refuse(
+                                    machine_id,
+                                    Construct::Machine,
+                                    Unserved::Type(
+                                        "fixed-width integer type missing concrete width",
+                                    ),
+                                )
+                            })?;
                     let sign = if is_signed_width {
                         IntegerSign::Signed
                     } else {
