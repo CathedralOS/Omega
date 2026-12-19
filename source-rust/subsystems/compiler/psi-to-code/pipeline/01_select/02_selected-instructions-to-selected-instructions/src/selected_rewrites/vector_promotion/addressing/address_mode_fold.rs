@@ -317,8 +317,15 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
     let mut live_implicit_overflow: Vec<(usize, register_model::RegisterUnitId)> = Vec::new();
     let mut live_overflow_scratch: Vec<register_model::RegisterUnitId> = Vec::new();
 
+    let flag_units = environment
+        .constraint(keys.compare_i64)
+        .map(|row| row.implicit_defs.as_slice())
+        .unwrap_or(&[]);
+
     for _pass in 0..3 {
         let mut pass_changed = false;
+        let flags_live_on_entry =
+            super::strength_reduce::compute_flags_live_on_entry(&function.blocks, flag_units);
 
         global_frame_addr.clear();
         global_incoming_addr.clear();
@@ -683,15 +690,46 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
             {
                 let mut live_bits = 0u128;
                 live_overflow_scratch.clear();
-                for &unit in
-                    &selected_instructions::terminator_instruction(&block.terminator).implicit_uses
+                let add_unit =
+                    |unit: register_model::RegisterUnitId,
+                     live_bits: &mut u128,
+                     overflow: &mut Vec<register_model::RegisterUnitId>| {
+                        let unit_index = unit.0 as usize;
+                        if unit_index < 128 {
+                            *live_bits |= 1u128 << unit_index;
+                        } else if !overflow.contains(&unit) {
+                            overflow.push(unit);
+                        }
+                    };
+                let kill_unit =
+                    |unit: register_model::RegisterUnitId,
+                     live_bits: &mut u128,
+                     overflow: &mut Vec<register_model::RegisterUnitId>| {
+                        let unit_index = unit.0 as usize;
+                        if unit_index < 128 {
+                            *live_bits &= !(1u128 << unit_index);
+                        } else if !overflow.is_empty() {
+                            overflow.retain(|&candidate| candidate != unit);
+                        }
+                    };
+                if !flag_units.is_empty()
+                    && !super::strength_reduce::flags_dead_into_successors(
+                        &block.terminator,
+                        &flags_live_on_entry,
+                    )
                 {
-                    let unit_index = unit.0 as usize;
-                    if unit_index < 128 {
-                        live_bits |= 1u128 << unit_index;
-                    } else if !live_overflow_scratch.contains(&unit) {
-                        live_overflow_scratch.push(unit);
+                    for &unit in flag_units {
+                        add_unit(unit, &mut live_bits, &mut live_overflow_scratch);
                     }
+                }
+                let term = selected_instructions::terminator_instruction(&block.terminator);
+                if live_bits != 0 || !live_overflow_scratch.is_empty() {
+                    for &unit in term.implicit_defs.iter().chain(&term.clobbers) {
+                        kill_unit(unit, &mut live_bits, &mut live_overflow_scratch);
+                    }
+                }
+                for &unit in &term.implicit_uses {
+                    add_unit(unit, &mut live_bits, &mut live_overflow_scratch);
                 }
                 for (i, inst) in block.instructions.iter().enumerate().rev() {
                     live_implicit_after_bits[i] = live_bits;
@@ -702,21 +740,11 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
                     }
                     if live_bits != 0 || !live_overflow_scratch.is_empty() {
                         for &unit in inst.implicit_defs.iter().chain(&inst.clobbers) {
-                            let unit_index = unit.0 as usize;
-                            if unit_index < 128 {
-                                live_bits &= !(1u128 << unit_index);
-                            } else if !live_overflow_scratch.is_empty() {
-                                live_overflow_scratch.retain(|&candidate| candidate != unit);
-                            }
+                            kill_unit(unit, &mut live_bits, &mut live_overflow_scratch);
                         }
                     }
                     for &unit in &inst.implicit_uses {
-                        let unit_index = unit.0 as usize;
-                        if unit_index < 128 {
-                            live_bits |= 1u128 << unit_index;
-                        } else if !live_overflow_scratch.contains(&unit) {
-                            live_overflow_scratch.push(unit);
-                        }
+                        add_unit(unit, &mut live_bits, &mut live_overflow_scratch);
                     }
                 }
             }
@@ -735,12 +763,13 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
                 let live_after_bits = live_implicit_after_bits[inst_idx];
                 let clobbers_live_unit =
                     |row: &register_model::RegisterInstructionConstraint,
-                     existing: &[register_model::RegisterUnitId]| {
+                     existing_defs: &[register_model::RegisterUnitId],
+                     existing_clobbers: &[register_model::RegisterUnitId]| {
                         if live_after_bits == 0 && !has_implicit_overflow {
                             return false;
                         }
-                        row.clobbers.iter().any(|unit| {
-                            if existing.contains(unit) {
+                        row.clobbers.iter().chain(&row.implicit_defs).any(|unit| {
+                            if existing_defs.contains(unit) || existing_clobbers.contains(unit) {
                                 return false;
                             }
                             let unit_index = unit.0 as usize;
@@ -762,7 +791,7 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
                         && inst.operands.len() == 2
                         && let Some(fa_key) = keys.frame_address
                         && let Some(fa_row) = environment.constraint(fa_key)
-                        && !clobbers_live_unit(fa_row, &inst.clobbers)
+                        && !clobbers_live_unit(fa_row, &inst.implicit_defs, &inst.clobbers)
                     {
                         let ptr = inst.operands[0].virtual_register;
                         let dst = inst.operands[1].virtual_register;
@@ -1146,7 +1175,12 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
                                 };
                                 if let Some((new_kind, new_key)) = rewritten_frame
                                     && let Some(new_row) = environment.constraint(new_key)
-                                    && !clobbers_live_unit(new_row, &inst.clobbers)
+                                    && matches!(new_row.operands.len(), 1 | 2)
+                                    && !clobbers_live_unit(
+                                        new_row,
+                                        &inst.implicit_defs,
+                                        &inst.clobbers,
+                                    )
                                 {
                                     let vregs: Vec<VirtualRegisterId> =
                                         if new_row.operands.len() == 2 {
@@ -1244,7 +1278,8 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
                             };
                             if let Some((new_kind, new_key)) = rewritten_incoming
                                 && let Some(new_row) = environment.constraint(new_key)
-                                && !clobbers_live_unit(new_row, &inst.clobbers)
+                                && new_row.operands.len() == 1
+                                && !clobbers_live_unit(new_row, &inst.implicit_defs, &inst.clobbers)
                             {
                                 inst.kind = new_kind;
                                 inst.constraint = new_key;
@@ -1585,7 +1620,11 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
                                 };
                                 if let Some((idx_kind, idx_key)) = indexed_choice
                                     && let Some(idx_row) = environment.constraint(idx_key)
-                                    && !clobbers_live_unit(idx_row, &inst.clobbers)
+                                    && !clobbers_live_unit(
+                                        idx_row,
+                                        &inst.implicit_defs,
+                                        &inst.clobbers,
+                                    )
                                 {
                                     inst.kind = idx_kind;
                                     inst.constraint = idx_key;
@@ -1726,7 +1765,11 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
                                 };
                                 if let Some((new_kind, new_key)) = choice
                                     && let Some(new_row) = environment.constraint(new_key)
-                                    && !clobbers_live_unit(new_row, &inst.clobbers)
+                                    && !clobbers_live_unit(
+                                        new_row,
+                                        &inst.implicit_defs,
+                                        &inst.clobbers,
+                                    )
                                 {
                                     inst.kind = new_kind;
                                     inst.constraint = new_key;
@@ -1760,7 +1803,7 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
                             .operands
                             .iter()
                             .all(|o| o.tied_to.is_none() && o.fixed_view.is_none())
-                        && !clobbers_live_unit(add_row, &inst.clobbers)
+                        && !clobbers_live_unit(add_row, &inst.implicit_defs, &inst.clobbers)
                     {
                         let a = inst.operands[0].virtual_register;
                         let b = inst.operands[1].virtual_register;
@@ -2046,6 +2089,9 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
         && has_sign_extend_consumer
         && let Some(copy_row) = environment.constraint(keys.copy_i64)
         && copy_row.operands.len() == 2
+        && copy_row.implicit_uses.is_empty()
+        && copy_row.implicit_defs.is_empty()
+        && copy_row.clobbers.is_empty()
         && copy_row
             .operands
             .iter()
@@ -2077,9 +2123,14 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
                     _ => None,
                 };
                 if let Some(w) = sext_bytes
+                    && can_fold(inst)
                     && inst.operands.len() == 2
+                    && inst.implicit_uses.is_empty()
+                    && inst.implicit_defs.is_empty()
                     && inst.operands[0].access == RegisterOperandAccess::Use
                     && inst.operands[1].access == RegisterOperandAccess::Def
+                    && inst.operands[0].class == copy_row.operands[0].class
+                    && inst.operands[1].class == copy_row.operands[1].class
                     && inst
                         .operands
                         .iter()
@@ -2123,7 +2174,11 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
         let mut any_upgraded = false;
         for block in &mut function.blocks {
             for inst in &mut block.instructions {
-                if inst.operands.len() != 3
+                if !can_fold(inst)
+                    || inst.operands.len() != 3
+                    || !inst.implicit_uses.is_empty()
+                    || !inst.implicit_defs.is_empty()
+                    || !inst.clobbers.is_empty()
                     || inst
                         .operands
                         .iter()
@@ -2629,10 +2684,13 @@ pub(super) fn fold_x86_scalar_memory_alu_operands(
             let (width, byte_offset, base, loaded, is_protected) = {
                 let load = &block.instructions[load_idx];
                 if load.operands.len() != 2
+                    || !load.implicit_uses.is_empty()
+                    || !load.implicit_defs.is_empty()
+                    || !load.clobbers.is_empty()
                     || load
                         .operands
                         .iter()
-                        .any(|o| o.fixed_view.is_some() || o.tied_to.is_some())
+                        .any(|o| o.fixed_view.is_some() || o.tied_to.is_some() || o.early_clobber)
                 {
                     continue;
                 }
@@ -3232,6 +3290,388 @@ mod tests {
                 byte_offset: 0,
                 byte_size: 1,
             }
+        );
+    }
+
+    #[test]
+    fn fold_load_store_addressing_modes_respects_cross_block_live_flags_and_protected_sext_loads() {
+        let env = baseline_target_register_environment(NativeTarget::linux_x64()).unwrap();
+        let keys = env.selected_keys();
+        let gpr = env.constraint(keys.materialize_i64).unwrap().operands[0].class;
+        let ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+        let flags_units = env
+            .constraint(keys.compare_i64)
+            .unwrap()
+            .implicit_defs
+            .clone();
+        let frame_address_key = keys.frame_address.unwrap();
+        let load64_key = keys.load64.unwrap();
+        let local_slot = LocalStorageSlotId::Structural {
+            operation: semantic_vocabulary::OperationId::new(1).unwrap(),
+            place: semantic_vocabulary::PlaceId::new(1).unwrap(),
+        };
+
+        let make_cross_block_flags_fn = |succ_reads_flags: bool| {
+            let v_arg = VirtualRegisterId(0);
+            let v_ptr = VirtualRegisterId(1);
+            let v_loaded = VirtualRegisterId(2);
+            let v_bool = VirtualRegisterId(3);
+            let b0 = SelectedBlock {
+                id: SelectedBlockId(0),
+                origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                instructions: vec![
+                    SelectedInstruction {
+                        id: SelectedInstructionId(1),
+                        kind: SelectedInstructionKind::FrameAddress {
+                            slot: FrameStorageSlotId::Local(local_slot),
+                            byte_offset: 0,
+                        },
+                        constraint: frame_address_key,
+                        operands: make_operands(
+                            env.constraint(frame_address_key).unwrap(),
+                            &[v_ptr],
+                        ),
+                        implicit_uses: env
+                            .constraint(frame_address_key)
+                            .unwrap()
+                            .implicit_uses
+                            .clone(),
+                        implicit_defs: vec![],
+                        clobbers: env.constraint(frame_address_key).unwrap().clobbers.clone(),
+                        provenance: SelectedInstructionProvenance::default(),
+                    },
+                    SelectedInstruction {
+                        id: SelectedInstructionId(2),
+                        kind: SelectedInstructionKind::CompareI64Zero,
+                        constraint: keys.compare_i64_zero,
+                        operands: make_operands(
+                            env.constraint(keys.compare_i64_zero).unwrap(),
+                            &[v_arg],
+                        ),
+                        implicit_uses: vec![],
+                        implicit_defs: flags_units.clone(),
+                        clobbers: vec![],
+                        provenance: SelectedInstructionProvenance::default(),
+                    },
+                    SelectedInstruction {
+                        id: SelectedInstructionId(3),
+                        kind: SelectedInstructionKind::Load64 { byte_offset: 0 },
+                        constraint: load64_key,
+                        operands: make_operands(
+                            env.constraint(load64_key).unwrap(),
+                            &[v_ptr, v_loaded],
+                        ),
+                        implicit_uses: vec![],
+                        implicit_defs: vec![],
+                        clobbers: vec![],
+                        provenance: SelectedInstructionProvenance::default(),
+                    },
+                ],
+                terminator: SelectedTerminator::Jump {
+                    instruction: SelectedInstruction {
+                        id: SelectedInstructionId(4),
+                        kind: SelectedInstructionKind::Jump,
+                        constraint: keys.jump,
+                        operands: vec![],
+                        implicit_uses: vec![],
+                        implicit_defs: vec![],
+                        clobbers: vec![],
+                        provenance: SelectedInstructionProvenance::default(),
+                    },
+                    successor: SelectedSuccessor {
+                        role: SelectedSuccessorRole::Semantic,
+                        psi_edge: Some(EdgeId::new(1).unwrap()),
+                        block: SelectedBlockId(1),
+                        source_target: BlockId::new(2).unwrap(),
+                        bindings: vec![],
+                        structural_bindings: vec![],
+                        structural_case: None,
+                        work: vec![],
+                    },
+                },
+            };
+            let b1_insts = if succ_reads_flags {
+                vec![SelectedInstruction {
+                    id: SelectedInstructionId(5),
+                    kind: SelectedInstructionKind::MaterializeBooleanEqual,
+                    constraint: keys.materialize_boolean,
+                    operands: make_operands(
+                        env.constraint(keys.materialize_boolean).unwrap(),
+                        &[v_bool],
+                    ),
+                    implicit_uses: flags_units.clone(),
+                    implicit_defs: vec![],
+                    clobbers: vec![],
+                    provenance: SelectedInstructionProvenance::default(),
+                }]
+            } else {
+                vec![]
+            };
+            let b1 = SelectedBlock {
+                id: SelectedBlockId(1),
+                origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
+                instructions: b1_insts,
+                terminator: SelectedTerminator::Return {
+                    instruction: SelectedInstruction {
+                        id: SelectedInstructionId(6),
+                        kind: SelectedInstructionKind::ReturnUnit,
+                        constraint: keys.return_unit,
+                        operands: vec![],
+                        implicit_uses: vec![],
+                        implicit_defs: vec![],
+                        clobbers: vec![],
+                        provenance: SelectedInstructionProvenance::default(),
+                    },
+                    psi_return_edge: EdgeId::new(2).unwrap(),
+                },
+            };
+            SelectedFunction {
+                contracts: std::sync::Arc::new(SelectedFunctionContracts {
+                    machine: MachineId::new(1).unwrap(),
+                    attachment: None,
+                    provenance: target_vocabulary::TerminalPsiProvenance::default(),
+                    structural: None,
+                    local_storage_slots: vec![SelectedLocalStorageSlot {
+                        id: local_slot,
+                        byte_size: 8,
+                        alignment: 8,
+                    }],
+                    outgoing_arguments: vec![],
+                    calls: vec![],
+                    normalized_foreign_calls: vec![],
+                    memory_accesses: vec![],
+                    boundary_settlements: vec![],
+                    structural_block_parameters: vec![],
+                    virtual_registers: vec![
+                        VirtualRegister {
+                            id: v_arg,
+                            class: gpr,
+                            scalar_type: ty,
+                            origin: VirtualRegisterOrigin::EntryParameter {
+                                source_value: ValueId::new(1).unwrap(),
+                                parameter_index: 0,
+                            },
+                            definition_site: None,
+                            entry_fixed_view: None,
+                        },
+                        VirtualRegister {
+                            id: v_ptr,
+                            class: gpr,
+                            scalar_type: ty,
+                            origin: VirtualRegisterOrigin::InstructionScratch {
+                                instruction: SelectedInstructionId(1),
+                                operand: 0,
+                            },
+                            definition_site: None,
+                            entry_fixed_view: None,
+                        },
+                        VirtualRegister {
+                            id: v_loaded,
+                            class: gpr,
+                            scalar_type: ty,
+                            origin: VirtualRegisterOrigin::InstructionScratch {
+                                instruction: SelectedInstructionId(3),
+                                operand: 1,
+                            },
+                            definition_site: None,
+                            entry_fixed_view: None,
+                        },
+                        VirtualRegister {
+                            id: v_bool,
+                            class: gpr,
+                            scalar_type: ty,
+                            origin: VirtualRegisterOrigin::InstructionScratch {
+                                instruction: SelectedInstructionId(5),
+                                operand: 0,
+                            },
+                            definition_site: None,
+                            entry_fixed_view: None,
+                        },
+                    ],
+                }),
+                entry_block: SelectedBlockId(0),
+                blocks: vec![b0, b1].into(),
+            }
+        };
+
+        // 1a. Live flags in successor block must prevent folding Load64 -> Load64Frame on x86-64.
+        let mut func_live = make_cross_block_flags_fn(true);
+        assert!(
+            !fold_load_store_addressing_modes(&mut func_live, &env, &keys, gpr, |_| false),
+            "must not fold Load64 into flag-clobbering Load64Frame when successor reads flags"
+        );
+        assert!(matches!(
+            func_live.blocks[0].instructions[2].kind,
+            SelectedInstructionKind::Load64 { byte_offset: 0 }
+        ));
+
+        // 1b. Dead flags in successor allow folding Load64 -> Load64Frame.
+        let mut func_dead = make_cross_block_flags_fn(false);
+        assert!(
+            fold_load_store_addressing_modes(&mut func_dead, &env, &keys, gpr, |_| false),
+            "should fold Load64 into Load64Frame when flags are dead in successor"
+        );
+        assert!(matches!(
+            func_dead.blocks[0].instructions[2].kind,
+            SelectedInstructionKind::Load64Frame { byte_offset: 0, .. }
+        ));
+
+        // 2. Protected StructuralObservation indexed load must not be upgraded into signed LoadIndexed.
+        let load8_indexed_key = keys.load8_indexed.unwrap();
+        let make_sext_fn = |structural_obs: bool| {
+            let v_base = VirtualRegisterId(0);
+            let v_idx = VirtualRegisterId(1);
+            let v_raw = VirtualRegisterId(2);
+            let v_sext = VirtualRegisterId(3);
+            let raw_origin = if structural_obs {
+                VirtualRegisterOrigin::StructuralObservation {
+                    instruction: SelectedInstructionId(1),
+                    place: semantic_vocabulary::PlaceId::new(1).unwrap(),
+                    byte_offset: 0,
+                }
+            } else {
+                VirtualRegisterOrigin::InstructionScratch {
+                    instruction: SelectedInstructionId(1),
+                    operand: 2,
+                }
+            };
+            SelectedFunction {
+                contracts: std::sync::Arc::new(SelectedFunctionContracts {
+                    machine: MachineId::new(1).unwrap(),
+                    attachment: None,
+                    provenance: target_vocabulary::TerminalPsiProvenance::default(),
+                    structural: None,
+                    local_storage_slots: vec![],
+                    outgoing_arguments: vec![],
+                    calls: vec![],
+                    normalized_foreign_calls: vec![],
+                    memory_accesses: vec![],
+                    boundary_settlements: vec![],
+                    structural_block_parameters: vec![],
+                    virtual_registers: vec![
+                        VirtualRegister {
+                            id: v_base,
+                            class: gpr,
+                            scalar_type: ty,
+                            origin: VirtualRegisterOrigin::EntryParameter {
+                                source_value: ValueId::new(1).unwrap(),
+                                parameter_index: 0,
+                            },
+                            definition_site: None,
+                            entry_fixed_view: None,
+                        },
+                        VirtualRegister {
+                            id: v_idx,
+                            class: gpr,
+                            scalar_type: ty,
+                            origin: VirtualRegisterOrigin::EntryParameter {
+                                source_value: ValueId::new(3).unwrap(),
+                                parameter_index: 1,
+                            },
+                            definition_site: None,
+                            entry_fixed_view: None,
+                        },
+                        VirtualRegister {
+                            id: v_raw,
+                            class: gpr,
+                            scalar_type: ty,
+                            origin: raw_origin,
+                            definition_site: None,
+                            entry_fixed_view: None,
+                        },
+                        VirtualRegister {
+                            id: v_sext,
+                            class: gpr,
+                            scalar_type: ty,
+                            origin: VirtualRegisterOrigin::InstructionScratch {
+                                instruction: SelectedInstructionId(2),
+                                operand: 1,
+                            },
+                            definition_site: None,
+                            entry_fixed_view: None,
+                        },
+                    ],
+                }),
+                entry_block: SelectedBlockId(0),
+                blocks: vec![SelectedBlock {
+                    id: SelectedBlockId(0),
+                    origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                    instructions: vec![
+                        SelectedInstruction {
+                            id: SelectedInstructionId(1),
+                            kind: SelectedInstructionKind::Load8Indexed,
+                            constraint: load8_indexed_key,
+                            operands: make_operands(
+                                env.constraint(load8_indexed_key).unwrap(),
+                                &[v_base, v_idx, v_raw],
+                            ),
+                            implicit_uses: vec![],
+                            implicit_defs: vec![],
+                            clobbers: vec![],
+                            provenance: SelectedInstructionProvenance::default(),
+                        },
+                        SelectedInstruction {
+                            id: SelectedInstructionId(2),
+                            kind: SelectedInstructionKind::SignExtendI8,
+                            constraint: keys.extend_integer_word,
+                            operands: make_operands(
+                                env.constraint(keys.extend_integer_word).unwrap(),
+                                &[v_raw, v_sext],
+                            ),
+                            implicit_uses: vec![],
+                            implicit_defs: vec![],
+                            clobbers: env
+                                .constraint(keys.extend_integer_word)
+                                .unwrap()
+                                .clobbers
+                                .clone(),
+                            provenance: SelectedInstructionProvenance::default(),
+                        },
+                    ],
+                    terminator: SelectedTerminator::Return {
+                        instruction: SelectedInstruction {
+                            id: SelectedInstructionId(3),
+                            kind: SelectedInstructionKind::ReturnUnit,
+                            constraint: keys.return_unit,
+                            operands: vec![],
+                            implicit_uses: vec![],
+                            implicit_defs: vec![],
+                            clobbers: vec![],
+                            provenance: SelectedInstructionProvenance::default(),
+                        },
+                        psi_return_edge: EdgeId::new(1).unwrap(),
+                    },
+                }]
+                .into(),
+            }
+        };
+
+        let mut func_obs = make_sext_fn(true);
+        assert!(
+            !fold_load_store_addressing_modes(&mut func_obs, &env, &keys, gpr, |_| false),
+            "must not upgrade protected StructuralObservation Load8Indexed into signed LoadIndexed"
+        );
+        assert_eq!(
+            func_obs.blocks[0].instructions[0].kind,
+            SelectedInstructionKind::Load8Indexed
+        );
+
+        let mut func_plain = make_sext_fn(false);
+        assert!(
+            fold_load_store_addressing_modes(&mut func_plain, &env, &keys, gpr, |_| false),
+            "should upgrade unprotected Load8Indexed + SignExtendI8 into signed LoadIndexed"
+        );
+        assert!(matches!(
+            func_plain.blocks[0].instructions[0].kind,
+            SelectedInstructionKind::LoadIndexed {
+                byte_size: 1,
+                signed: true,
+                ..
+            }
+        ));
+        assert_eq!(
+            func_plain.blocks[0].instructions[1].kind,
+            SelectedInstructionKind::CopyI64
         );
     }
 }
