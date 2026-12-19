@@ -5997,7 +5997,9 @@ machine classify_calls(
     expected_calls: u64,
     review: CallReview
 ) -> ExecutionCalls {
-    let allow_catalog: bool = review in CallReview::Execution && expected_calls == 0;
+    // The scan includes dormant bodies. A local descriptor call can
+    // coexist with a provider slot elsewhere in the same inventory.
+    let allow_catalog: bool = review in CallReview::Execution;
     let count: u64 = summary.counts.machine_count;
     let descriptors: u64 = summary.counts.callable_descriptor_count;
     transition {
@@ -6019,7 +6021,7 @@ machine classify_calls(
             let outstanding: u64 = stats.obligations -| reviewed;
             match {
                 !stats.out_ok || stats.rows == 0 || reviewed > stats.obligations -> ExecutionCalls::Refused,
-                outstanding == expected_calls && stats.has_slots == (expected_calls != 0) -> ExecutionCalls::Ready,
+                outstanding == expected_calls && stats.boundary_calls == expected_calls && stats.has_slots == (expected_calls != 0) -> ExecutionCalls::Ready,
                 allow_catalog && expected_calls == 0 && stats.has_slots && stats.boundary_calls != 0 && outstanding == stats.boundary_calls ->
                     ExecutionCalls::NeedsProviders,
                 _ -> ExecutionCalls::Refused
