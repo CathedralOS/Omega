@@ -107,36 +107,46 @@ pub(crate) fn required_result_multiplicity(
     .and_then(|row| row.schema().required_result_multiplicity())
 }
 
+#[derive(Clone, Copy, Default)]
+pub(super) struct DispositionState {
+    visiting: bool,
+    pub(super) contains_nominal_cleanup: bool,
+}
+
 pub(super) fn prepare_disposition(
     types: &[StructuralTypeDeclaration],
     module: Option<&terminal_psi::TerminalModule>,
     ty: StructuralTypeId,
     rows: &mut [Option<bool>],
-    visiting: &mut [bool],
+    state: &mut [DispositionState],
 ) -> Result<bool, Error> {
     let raw = index(ty.get())?;
     if let Some(answer) = rows.get(raw).copied().flatten() {
         return Ok(answer);
     }
-    if *visiting
+    if state
         .get(raw)
         .ok_or(Error::malformed("disposition type is outside the catalog"))?
+        .visiting
     {
         return Ok(false);
     }
-    visiting[raw] = true;
+    state[raw].visiting = true;
     let declaration = &types[raw];
+    let mut contains_nominal_cleanup = declaration.nominal_cleanup.is_some();
     // A consuming pattern may end this wrapper while leaving its children
     // live. Prepare their dispositions even when this wrapper is linear.
     for (_, field) in declaration.shape.fields_with_case() {
         if !field.relevance.is_erased()
             && let Some(child) = field.field_type.as_structural()
         {
-            prepare_disposition(types, module, child, rows, visiting)?;
+            prepare_disposition(types, module, child, rows, state)?;
+            contains_nominal_cleanup |= state[index(child.get())?].contains_nominal_cleanup;
         }
     }
     if let terminal_psi::StructuralTypeShape::FixedArray { element, .. } = declaration.shape {
-        prepare_disposition(types, module, element, rows, visiting)?;
+        prepare_disposition(types, module, element, rows, state)?;
+        contains_nominal_cleanup |= state[index(element.get())?].contains_nominal_cleanup;
     }
     let supported = if declaration.is_copyable() && declaration.nominal_cleanup.is_some() {
         false
@@ -161,7 +171,7 @@ pub(super) fn prepare_disposition(
         && let StructuralTypeShape::FixedArray { element, length } = declaration.shape
         && length.literal().is_some()
     {
-        prepare_disposition(types, module, element, rows, visiting)?
+        prepare_disposition(types, module, element, rows, state)?
     } else if declaration.multiplicity == terminal_psi::StructuralMultiplicity::Linear
         || declaration.owns_linear_claim
     {
@@ -197,7 +207,7 @@ pub(super) fn prepare_disposition(
                     || !child_decl.descriptor_cleanup;
                 let child_ok = match rows.get(child_raw).copied().flatten() {
                     Some(answer) => answer,
-                    None => prepare_disposition(types, module, child, rows, visiting)?,
+                    None => prepare_disposition(types, module, child, rows, state)?,
                 };
                 if !child_ok {
                     complete = false;
@@ -209,7 +219,8 @@ pub(super) fn prepare_disposition(
     } else {
         false
     };
-    visiting[raw] = false;
+    state[raw].visiting = false;
+    state[raw].contains_nominal_cleanup = contains_nominal_cleanup;
     rows[raw] = Some(supported);
     Ok(supported)
 }

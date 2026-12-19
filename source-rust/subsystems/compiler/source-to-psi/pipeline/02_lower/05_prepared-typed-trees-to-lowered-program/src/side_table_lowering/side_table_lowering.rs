@@ -1687,6 +1687,7 @@ pub struct SideTableLoweredConformanceMember {
 }
 
 pub struct PreparedProviderSelection {
+    pub composition_mode: semantic_vocabulary::source_selections::CompositionMode,
     pub target_name: String, // Target profile name when `selected` is true.
     pub schema_name: String, // Boundary service schema identity.
     pub schema_application: Option<String>, // Canonical applied service identity when parameterized.
@@ -1722,6 +1723,7 @@ pub struct SideTableProviderMethodInput<'a> {
 /// verifies every conformance and emits canonical `provider_candidates`
 /// alongside `service_schemas`, `provider_selections`, and `calling_policy_requests`.
 pub struct SideTableProviderSelectionInput<'a> {
+    pub composition_mode: semantic_vocabulary::source_selections::CompositionMode,
     pub target_name: &'a str, // Target profile name; required non-empty when `selected` is true.
     pub schema_name: &'a str, // Boundary schema identity; empty entries are skipped.
     pub schema_application: Option<&'a str>, // Canonical applied schema identity, if parameterized.
@@ -1861,6 +1863,7 @@ fn attach_prepared_providers(
         .filter(|(_, methods)| !methods.is_empty())
         .map(|(sel, methods)| SideTableProviderSelectionInput {
             target_name: sel.target_name.as_str(),
+            composition_mode: sel.composition_mode,
             schema_name: sel.schema_name.as_str(),
             schema_application: sel.schema_application.as_deref(),
             trait_symbol_id: sel.trait_symbol_id,
@@ -1894,8 +1897,8 @@ fn attach_prepared_providers(
             semantic_vocabulary::compiler_evaluation::DeclarationCustody::Missing,
             sources.map(|files| (roots, files)),
         );
-        attach_provider_policies(elaboration, &provider_inputs).map_err(unsupported)?;
     }
+    attach_provider_policies(elaboration, &provider_inputs).map_err(unsupported)?;
     Ok(())
 }
 
@@ -2722,8 +2725,7 @@ fn attach_provider_contracts(
             elaboration.module.interfaces.provider_selections.push(
                 terminal_psi::TerminalProviderSelection {
                     target: selection.target_name.to_owned(),
-                    composition_mode:
-                        semantic_vocabulary::source_selections::CompositionMode::Fused,
+                    composition_mode: selection.composition_mode,
                     schema_declaration,
                     schema_application,
                     provider_declaration,
@@ -3067,6 +3069,29 @@ fn attach_provider_policies(
     let mut identities = std::mem::take(&mut elaboration.module.identities).into_builder();
     let mut updated_calling = false;
     for selection in selections {
+        if (!selection.selected
+            || selection.exported
+            || selection.composition_mode
+                == semantic_vocabulary::source_selections::CompositionMode::Independent)
+            && selection.calling_policy.is_none()
+        {
+            // Independent boundaries need a calling signature even without a custom policy.
+            for boundary in selection
+                .methods
+                .iter()
+                .filter_map(|method| method.boundary_id)
+            {
+                native_services::ensure_default_calling_abi(
+                    &mut elaboration.module,
+                    &mut identities,
+                    boundary,
+                    selection
+                        .schema_application
+                        .unwrap_or(selection.schema_name),
+                    &mut updated_calling,
+                )?;
+            }
+        }
         if selection.selected
             && let Some(policy_machine) = selection.calling_policy
         {
@@ -4272,6 +4297,23 @@ fn lower_from_side_tables_internal(
         });
 
         declarations.push(PlannedDeclaration {
+            // A separately compiled provider has different local MachineIds.
+            // Use the qualified declaration and source position for a concrete
+            // member. Instantiations still require their specialization identity.
+            member_path: match (&nominal, plan.source) {
+                (Some(owner), context::MachineSource::ConformanceMember { .. })
+                    if context.plan_type_args(plan).is_empty()
+                        && context.plan_type_arg_refs(Some(*plan)).is_empty()
+                        && context.plan_const_overrides(plan).is_empty() =>
+                {
+                    Some(format!(
+                        "side_table::{}#{}",
+                        owner.identity(Some(state)),
+                        machine.name.source_span().span.start
+                    ))
+                }
+                _ => None,
+            },
             scalar,
             origin: Some(crate::SourceOrigin::of(machine.name.source_span())),
             machine: plan.machine_id,
@@ -4282,6 +4324,7 @@ fn lower_from_side_tables_internal(
     }
     if let Some(name) = initializer_name {
         declarations.push(PlannedDeclaration {
+            member_path: None,
             machine: entry,
             origin: None,
             name,
@@ -4292,6 +4335,7 @@ fn lower_from_side_tables_internal(
     }
     for (check_id, short_name, span) in unused_domain_checks {
         declarations.push(PlannedDeclaration {
+            member_path: None,
             machine: check_id,
             origin: Some(crate::SourceOrigin::of(span)),
             name: short_name,
@@ -7111,6 +7155,7 @@ fn queue_native_callback_conformances(
 /// The storage proof needs the original declaration of each machine before
 /// it can authorize decomposition of a record with a selected cleanup.
 pub(crate) struct PlannedDeclaration<'source> {
+    member_path: Option<String>,
     machine: MachineId, // Lowered `MachineId` that this declaration row describes.
     pub(crate) origin: Option<crate::SourceOrigin>, // Authored span of the machine name; `None` for synthetic initializer wrappers.
     pub(crate) name: &'source str, // Machine (or constant) name from `SyntaxTrees`.
@@ -7120,6 +7165,12 @@ pub(crate) struct PlannedDeclaration<'source> {
 }
 
 impl PlannedDeclaration<'_> {
+    fn declaration_path(&self) -> String {
+        self.member_path
+            .clone()
+            .unwrap_or_else(|| format!("side_table::{}#{}", self.name, self.machine.get()))
+    }
+
     pub(crate) fn require_service_envelope(&mut self) {
         self.scalar = None;
     }
@@ -7141,7 +7192,7 @@ impl PlannedDeclaration<'_> {
                 identities.intern(&source.callable),
             );
         }
-        let path = format!("side_table::{}#{}", self.name, self.machine.get());
+        let path = self.declaration_path();
         (
             identities.intern(&path),
             identities.intern(&format!("machine {path}")),
@@ -7180,7 +7231,7 @@ impl PlannedDeclaration<'_> {
         let nominal = self.nominal.as_ref()?;
         let owner_str = nominal.identity(None);
         let entry_str = nominal.identity(Some(self.state));
-        let path = format!("side_table::{}#{}", self.name, self.machine.get());
+        let path = self.declaration_path();
         let callable_str = format!("machine {path}");
         let owner_id = identities.intern(&owner_str);
         let callable_id = identities.intern(&callable_str);

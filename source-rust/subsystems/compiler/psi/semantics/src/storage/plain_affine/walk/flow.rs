@@ -1016,6 +1016,15 @@ impl<'a> Analysis<'a> {
             for action in supplied {
                 if let TerminalAffineCleanupAction::RetireHome(place) = action {
                     explicit_retirements.insert(*place);
+                } else if let TerminalAffineCleanupAction::InvokeOwned(cleanup) = action
+                    && cleanup.subject.path.is_empty()
+                    && self
+                        .root(cleanup.subject.place)?
+                        .is_some_and(|root| root.lexical_cleanup)
+                {
+                    // A whole nominal invocation consumes the home directly. On
+                    // recheck it replaces the arm exit retirement from lowering.
+                    explicit_retirements.insert(cleanup.subject.place);
                 }
             }
             let block_index = index(block_id.get())?;
@@ -1090,7 +1099,11 @@ impl<'a> Analysis<'a> {
                         }
                         continue;
                     }
-                    let read_there = pinned || needed.is_some_and(|needed| needed.contains(place));
+                    // A named destructor is itself a use at scope exit. Explicit retirements,
+                    // consumed regions and join frontiers still end the home earlier.
+                    let read_there = pinned
+                        || (root.lexical_cleanup && target.is_some())
+                        || needed.is_some_and(|needed| needed.contains(place));
                     let there = owned_there.map(|there| there.regions[raw].as_ref());
                     let still_owed = !read_there
                         && target.is_some()

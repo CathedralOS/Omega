@@ -257,6 +257,7 @@ pub(super) fn walk(
     let mut placed_transfers = false;
     let mut has_referent_field_move = false;
     let mut decomposes = false;
+    let mut local_homes = IdSet::new();
     for operation in machine.operations() {
         if !placed_transfers
             && let Some(module) = module
@@ -287,6 +288,12 @@ pub(super) fn walk(
             terminal_psi::OperationKind::DecomposeStructuralValue { .. }
         );
         if let Some(result) = operation.result.as_structural() {
+            if matches!(
+                operation.kind,
+                terminal_psi::OperationKind::EstablishStructuralLocal {}
+            ) {
+                local_homes.insert(result.place);
+            }
             if !result.qualifications.is_empty()
                 || !result.additional_input_qualifications.is_empty()
                 || !result.qualification_establishments.is_empty()
@@ -532,6 +539,7 @@ pub(super) fn walk(
             || retirement_region
             || borrowed_descriptor_header;
         roots.push(needs_region.then_some(Root {
+            lexical_cleanup: local_homes.contains(place.id),
             structural_type: ty,
             owned,
             affine: tracked,
@@ -548,15 +556,17 @@ pub(super) fn walk(
     }
     // Precompute cleanup flags for affine types once before walking blocks.
     let mut dispositions = vec![None; types.len()];
-    let mut active_dispositions = vec![false; types.len()];
-    for root in roots.iter().flatten().filter(|root| root.affine) {
+    let mut disposition_state = vec![permissions::DispositionState::default(); types.len()];
+    for root in roots.iter_mut().flatten().filter(|root| root.affine) {
         prepare_disposition(
             types,
             module,
             root.structural_type,
             &mut dispositions,
-            &mut active_dispositions,
+            &mut disposition_state,
         )?;
+        root.lexical_cleanup &=
+            disposition_state[index(root.structural_type.get())?].contains_nominal_cleanup;
     }
     // Validate every successor edge's access and types before the copyable-storage fast path.
     for block in &machine.blocks {

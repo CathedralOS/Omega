@@ -451,6 +451,7 @@ impl<'a> Lowering<'a> {
             selected: Vec::new(),
             observed: Vec::new(),
             statement_temporaries: Vec::new(),
+            lexical_homes: Vec::new(),
             scalar_subjects: Vec::new(),
             slot_types: std::borrow::Cow::Borrowed(slot_types),
             slot_homes: &[],
@@ -868,6 +869,8 @@ struct Lowering<'a> {
     /// `OwnedTemporary` roots created during the current statement, retired in
     /// reverse order if the statement does not keep a reference into them.
     statement_temporaries: Vec<PlaceId>,
+    /// Named homes that may require executable cleanup in the current arm.
+    lexical_homes: Vec<PlaceId>,
     scalar_subjects: Vec<(arena::Handle<crate::body::CompletedValueCapture>, ValueId)>,
     /// Declared `ValueType` for each local slot.
     slot_types: std::borrow::Cow<'a, [ValueType]>,

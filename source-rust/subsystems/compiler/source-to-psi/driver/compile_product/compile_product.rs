@@ -2321,6 +2321,7 @@ fn compile_product_for_extent_target(
                 .map(|graph| resolve_provider_application_type_args(&mut typed, graph))
                 .unwrap_or_default();
             prepared_provider_selections.push(PreparedProviderSelection {
+                composition_mode: selection.composition_mode,
                 target_name: target_name.to_owned(),
                 schema_name: schema_name.clone(),
                 schema_application: selection.subject.application.clone(),
@@ -3578,6 +3579,7 @@ pub(super) fn collect_user_providers(
         };
         provider_conformance_symbols.push((conf_sym.raw(), true));
         prepared_provider_selections.push(PreparedProviderSelection {
+            composition_mode: semantic_vocabulary::source_selections::CompositionMode::Fused,
             target_name: String::new(),
             schema_name,
             schema_application: None,

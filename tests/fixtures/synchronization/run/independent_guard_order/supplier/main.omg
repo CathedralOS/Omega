@@ -24,7 +24,7 @@ machine hold<'storage>(lock: @'storage Lock, home: @'storage Lock) -> Guard<'sto
 machine nested(first: @Lock, second: @Lock) terminates? {
     let outer: Guard = hold(first, first);
     let inner: Guard = hold(second, second);
-    let retained: Guard = move outer;
+    // Scope exit releases inner before outer, even without further reads.
 }
 
 public boundary trait Protect {
