@@ -9869,3 +9869,297 @@ public machine test_record_view_whole_element_copy()
     require_true(op.constant == 12u64 && op.constant_high == 3u64);
     require_true(op.runtime_index.value == 5u64 && op.runtime_index.obligation == 9u64 && op.runtime_index.extent == 0u64);
 }
+
+public machine test_byte_sequence_literal_decode_and_aliasing()
+    satisfies ScalarMachineBodyTests::run
+    crashes? Trap
+{
+    mutable locals: |homes|::Locals;
+    locals.count = 4u64;
+    locals.total = 6u64;
+    let u8_wire: |places|::ScalarTypeWire = |body|::scalar_type_to_wire(|body|::unsigned_type(8));
+    let lit_template: |homes|::Place = |homes|::Place {
+        storage: 7u64,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        first: 0u64,
+        count: 2u64,
+        byte_view: true,
+        byte_literal: true,
+        element_storage: 1u64,
+        view_element: u8_wire,
+        ..
+    };
+    locals.slots[0] = lit_template;
+    locals.slots[1] = lit_template;
+    locals.slots[1].first = 2u64;
+    // Slot 3: regular non-literal byte_view (destination for subslice).
+    locals.slots[2] = lit_template;
+    locals.slots[2].byte_literal = false;
+    locals.slots[2].first = 4u64;
+    locals.slots[2].producer = 55u64;
+    // Slot 4: regular non-literal byte_view (for negative twin 5).
+    locals.slots[3] = locals.slots[2];
+    locals.slots[3].producer = 56u64;
+
+    mutable literals: [u8; 8];
+    mutable literal_count: u64 = 0u64;
+
+    // Encode payload for "omega" -> place wire ID 1, 0 qualifications.
+    // Payload (after opcode tag): dest_id(8B LE) + len(4B LE) + bytes(5B) + quals_count(4B LE) = 21 bytes.
+    let wire_omega: [u8; 21] = [
+        1u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        5u8,
+        0u8,
+        0u8,
+        0u8,
+        111u8,
+        109u8,
+        101u8,
+        103u8,
+        97u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+
+    // Positive 1: valid byte-sequence literal establishes place 1, copies bytes, and does not open a reference.
+    mutable pos: |cursor|::Cursor = |cursor|::Cursor { offset: 0u64 };
+    mutable op: |body|::ScalarOperation = |body|::ScalarOperation {
+        id: 10u64,
+        kind: |structural|::OP_ESTABLISH_BYTE_SEQUENCE_LITERAL,
+        result: |body|::ScalarValue { id: 0u64, scalar_type: |body|::unit_result_type() },
+        ..
+    };
+    require_true(|body|::read_byte_sequence_literal(@wire_omega[..], @mutable pos, @mutable op, @mutable locals, @mutable literals[..], @mutable literal_count));
+    require_true(pos.offset == wire_omega.length && literal_count == 5u64);
+    require_true(op.left == 1u64 && op.right == 0u64 && op.constant == 0u64 && op.constant_high == 5u64);
+    require_true(literals[0] == 111u8 && literals[4] == 97u8);
+    require_true(locals.slots[0].live && locals.established == 1u64 && !|homes|::has_open_views(@locals));
+
+    // Negative twin 1: re-establishing place 1 fails closed.
+    pos.offset = 0u64;
+    op = |body|::ScalarOperation {
+        id: 11u64,
+        kind: |structural|::OP_ESTABLISH_BYTE_SEQUENCE_LITERAL,
+        result: |body|::ScalarValue { id: 0u64, scalar_type: |body|::unit_result_type() },
+        ..
+    };
+    require_true(!|body|::read_byte_sequence_literal(@wire_omega[..], @mutable pos, @mutable op, @mutable locals, @mutable literals[..], @mutable literal_count));
+    require_true(literal_count == 5u64);
+
+    // Negative twin 2: non-empty qualifications fails closed.
+    let wire_qualified: [u8; 29] = [
+        2u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        2u8,
+        0u8,
+        0u8,
+        0u8,
+        104u8,
+        105u8,
+        1u8,
+        0u8,
+        0u8,
+        0u8,
+        7u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    pos.offset = 0u64;
+    require_true(!|body|::read_byte_sequence_literal(
+        @wire_qualified[..26],
+        @mutable pos,
+        @mutable op,
+        @mutable locals,
+        @mutable literals[..],
+        @mutable literal_count
+    ));
+
+    // Negative twin 3: byte_literal permits only shared borrows and cannot be released.
+    require_true(|homes|::pass_record(@mutable locals, 1u64, |tags|::ACCESS_SHARED_BORROW));
+    require_true(!|homes|::pass_record(@mutable locals, 1u64, |tags|::ACCESS_MUTABLE_BORROW));
+    require_true(!|homes|::pass_record(@mutable locals, 1u64, |tags|::ACCESS_OWNED));
+    require_true(!|homes|::finish_reference(@mutable locals, 1u64, false));
+
+    // Negative twin 4: literal pool overflow fails closed (pool has 3 bytes remaining, literal needs 4).
+    let wire_overflow: [u8; 20] = [
+        2u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        4u8,
+        0u8,
+        0u8,
+        0u8,
+        65u8,
+        66u8,
+        67u8,
+        68u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    pos.offset = 0u64;
+    require_true(!|body|::read_byte_sequence_literal(
+        @wire_overflow[..],
+        @mutable pos,
+        @mutable op,
+        @mutable locals,
+        @mutable literals[..],
+        @mutable literal_count
+    ));
+    require_true(!locals.slots[1].live && literal_count == 5u64);
+
+    // Negative twin 5: non-literal byte_view place (wire ID 4) fails closed.
+    let wire_non_lit: [u8; 17] = [
+        4u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        1u8,
+        0u8,
+        0u8,
+        0u8,
+        120u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    pos.offset = 0u64;
+    require_true(!|body|::read_byte_sequence_literal(
+        @wire_non_lit[..],
+        @mutable pos,
+        @mutable op,
+        @mutable locals,
+        @mutable literals[..],
+        @mutable literal_count
+    ));
+
+    // Positive 2: subslicing a byte_literal succeeds and establishing an empty literal while a view is open succeeds.
+    let subslice_wire: [u8; 45] = [
+        1u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        |tags|::ACCESS_SHARED_BORROW,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        1u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        3u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        2u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        9u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    let sub_produced: |results|::DecodeOperationResult = |results|::DecodeOperationResult {
+        code: |results|::OK,
+        prefix: |results|::OperationResultPrefix {
+            slot_id: 3u64,
+            structural_type: 7u64,
+            multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED
+        },
+        ..
+    };
+    mutable sub_op: |body|::ScalarOperation = |body|::ScalarOperation {
+        id: 55u64,
+        kind: |structural|::OP_BYTE_SEQUENCE_SUBSLICE,
+        result: |body|::ScalarValue { id: 0u64, scalar_type: |body|::unit_result_type() },
+        ..
+    };
+    pos.offset = 0u64;
+    require_true(|body|::subslice(@subslice_wire[..], @mutable pos, @mutable sub_op, @mutable locals, @sub_produced));
+    require_true(|homes|::is_open_view(@locals, 3u64));
+
+    let wire_empty: [u8; 16] = [
+        2u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    pos.offset = 0u64;
+    op = |body|::ScalarOperation {
+        id: 12u64,
+        kind: |structural|::OP_ESTABLISH_BYTE_SEQUENCE_LITERAL,
+        result: |body|::ScalarValue { id: 0u64, scalar_type: |body|::unit_result_type() },
+        ..
+    };
+    require_true(|body|::read_byte_sequence_literal(@wire_empty[..], @mutable pos, @mutable op, @mutable locals, @mutable literals[..], @mutable literal_count));
+    require_true(pos.offset == wire_empty.length && op.left == 2u64 && op.constant == 5u64 && op.constant_high == 0u64 && literal_count == 5u64);
+    require_true(|homes|::finish_reference(@mutable locals, 3u64, false));
+}

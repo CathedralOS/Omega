@@ -251,6 +251,7 @@ machine pack_call_arguments(
 machine lower_one_scalar_op(
     types: @|value_types|::ValueTypeTable,
     records: @|inputs|::Table,
+    literals: @[u8],
     arguments: @[u64],
     op: |scalar_body|::ScalarOperation,
     dest_cursor: u64,
@@ -263,6 +264,10 @@ machine lower_one_scalar_op(
     let op_kind: u8 = op.kind;
     let mapped_result_type: u8 = map_scalar_type(op.result.scalar_type);
     match {
+        op_kind == |structural|::OP_ESTABLISH_BYTE_SEQUENCE_LITERAL -> {
+            let step: |record_fields|::FieldStep = |record_fields|::lower_byte_literal(literals, locals, op, dest_cursor, out_input);
+            ScalarOpEmitOutcome { ok: step.ok, next_dest: step.next_dest }
+        },
         |scalar_body|::local_record_operation(op_kind) -> {
             let step: |record_fields|::FieldStep = |record_fields|::lower(
                 records,
@@ -487,6 +492,7 @@ machine translate_scalar_ops(
     machine_id: u64,
     ops: @[|scalar_body|::ScalarOperation],
     records: @|inputs|::Table,
+    literals: @[u8],
     arguments: @[u64],
     op_start: u64,
     dest_cursor: u64,
@@ -503,7 +509,7 @@ machine translate_scalar_ops(
         false -> ScalarOpEmitOutcome { ok: true, next_dest: dest_cursor },
         true -> {
             let op: |scalar_body|::ScalarOperation = ops[op_start + offset];
-            let step: ScalarOpEmitOutcome = lower_one_scalar_op(types, records, arguments, op, dest_cursor, locals, in_entry_chain, out_input);
+            let step: ScalarOpEmitOutcome = lower_one_scalar_op(types, records, literals, arguments, op, dest_cursor, locals, in_entry_chain, out_input);
             transition step.ok && step.next_dest >= dest_cursor && step.next_dest <= OP_CAPACITY && (op.obligation == 0 || bind_checked_integer(
                     machine_id,
                     op,
@@ -517,6 +523,7 @@ machine translate_scalar_ops(
                         machine_id,
                         ops,
                         records,
+                        literals,
                         arguments,
                         op_start,
                         step.next_dest,
@@ -917,11 +924,16 @@ machine translate_blocks(
                     },
                 false -> {
                     let op_start: u64 = local_op_start;
+                    let literal_limit: u64 = match blocks_table.literal_count <= blocks_table.literals.length {
+                        true -> blocks_table.literal_count,
+                        false -> blocks_table.literals.length
+                    };
                     let ops_out: ScalarOpEmitOutcome = translate_scalar_ops(
                         types,
                         machine_id,
                         ops,
                         @blocks_table.records,
+                        @blocks_table.literals[..literal_limit],
                         arguments,
                         op_start,
                         op_cursor,

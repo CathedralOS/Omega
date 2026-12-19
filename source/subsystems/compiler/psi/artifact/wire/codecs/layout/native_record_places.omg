@@ -324,6 +324,7 @@ public data Place [copy] {
     count: u64;
     primitive: bool;
     byte_view: bool;
+    byte_literal: bool;
     view_mutable: bool;
     view_element: |places|::ScalarTypeWire;
     view_field_first: u64;
@@ -1068,6 +1069,18 @@ machine read_places(
                 kind.tag == |places|::PLACE_BLOCK_PARAMETER && kind.id_a != 0 -> {
                     locals.slots[index] = Place { block: kind.id_a, position: kind.ordinal_or_pos, .. };
                     read_places(bytes, pos, records, locals, index + 1, remaining - 1)
+                },
+                kind.tag == |places|::PLACE_BYTE_SEQUENCE_LITERAL && kind.id_a != 0 -> {
+                    mutable literal: Place = Place { .. };
+                    transition describe(bytes, records, locals, kind.id_a, @mutable literal) && literal.byte_view && !literal.view_mutable && literal.count == 2
+                            && literal.view_field_count == 0 {
+                        false -> false,
+                        true -> {
+                            literal.byte_literal = true;
+                            locals.slots[index] = literal;
+                            read_places(bytes, pos, records, locals, index + 1, remaining - 1)
+                        }
+                    }
                 },
                 kind.tag != |places|::PLACE_OPERATION_RESULT -> false,
                 place.count == 0 && !describe(bytes, records, locals, kind.id_b, @mutable place) -> false,
@@ -2023,6 +2036,26 @@ public machine establish(
     }
 }
 
+public machine establish_byte_literal(
+    locals: @mutable Locals,
+    id: u64
+) -> bool {
+    transition {
+        id == 0 || id > locals.count || id > locals.slots.length || locals.established >= locals.slots.length -> false,
+        _ -> {
+            let row: Place = locals.slots[id - 1];
+            transition {
+                !row.byte_literal || !row.byte_view || row.view_mutable || row.count != 2 || row.block != 0 || row.live || row.multiplicity != |tags|::MULTIPLICITY_UNRESTRICTED ->
+                    false,
+                _ -> {
+                    activate(locals, id, row);
+                    true
+                }
+            }
+        }
+    }
+}
+
 // A block place names its block and position. Its type is declared by
 // the formal. An incoming whole record must already supply that layout.
 public machine block_parameter(
@@ -2342,7 +2375,8 @@ public machine bind_copy(
                 // Copy the descriptor, never its backing. The caller releases
                 // the new reference independently of the borrowed parameter.
                 home.byte_view -> {
-                    transition home.count == 2 && locals.open_reference == 0 && !open_view_conflicts_borrow(locals, source, false) && is_shared(locals, source) {
+                    transition home.count == 2 && locals.open_reference == 0 && !open_view_conflicts_borrow(locals, source, false) && (is_shared(locals, source)
+                            || (value.byte_literal && (!locals.closed || |sets|::contains (locals.copies, source)))) {
                         false -> false,
                         true -> {
                             locals.slots[destination - 1].origin = source;
@@ -2397,8 +2431,8 @@ public machine stable_record(
         false -> false,
         true -> {
             let row: Place = locals.slots[place - 1];
-            !is_write_only(locals, place) && row.live && row.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED && row.case_count == 0 && row.count > 0
-                && (row.extent == 0 || row.rank > 1) && (!locals.closed || |sets|::contains (locals.copies, place))
+            !is_write_only(locals, place) && row.live && !row.byte_literal && row.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED && row.case_count == 0
+                && row.count > 0 && (row.extent == 0 || row.rank > 1) && (!locals.closed || |sets|::contains (locals.copies, place))
         }
     }
 }
@@ -2859,6 +2893,7 @@ public machine pass_record(
             let home: Place = locals.slots[place - 1];
             transition {
                 !home.live || home.referent != 0 -> false,
+                home.byte_literal -> access == |tags|::ACCESS_SHARED_BORROW && (!locals.closed || |sets|::contains (locals.copies, place)),
                 home.element.tag != 0 && loan -> pass_array(locals, place, access),
                 home.element.tag == 0 && (home.count == 0 || (home.extent != 0 && home.rank == 0)) -> false,
                 home.case_count != 0 && !live_sum(locals, place) -> false,

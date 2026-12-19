@@ -4897,3 +4897,140 @@ public machine test_record_view_whole_element_copy_lowering(
     );
     require_ok(s4.ok && s4.next_dest == 24);
 }
+
+public machine test_byte_sequence_literal_lowering(
+    bufs: @mutable RecordFieldTestBufs
+)
+    satisfies RecordFieldTests::run
+    crashes? Trap
+{
+    mutable locals: |places|::LocalFields;
+    let addr_type: |scalar_body|::ScalarType = |scalar_body|::address_type();
+    let u64_type: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64u16);
+    let unit_type: |scalar_body|::ScalarType = |scalar_body|::unit_result_type();
+
+    // Place 1: byte_view (fields 0..2: addr, u64). Place 2: byte_view (fields 2..4: addr, u64).
+    // Place 3: non-view record (fields 4..6: addr, u64) for negative twin.
+    locals.layout.first[0] = 0u8;
+    locals.layout.first[1] = 2u8;
+    locals.layout.first[2] = 4u8;
+    locals.layout.fields[0] = addr_type;
+    locals.layout.fields[1] = u64_type;
+    locals.layout.fields[2] = addr_type;
+    locals.layout.fields[3] = u64_type;
+    locals.layout.fields[4] = addr_type;
+    locals.layout.fields[5] = u64_type;
+    locals.layout.field_count = 6u64;
+    locals.layout.byte_views = |sets|::set(|sets|::set(|sets|::PlaceSet { .. }, 1u64, true), 2u64, true);
+    locals.next_register = 10u64;
+
+    // 13-byte literal: "Hello, world!" (splits cleanly into 8B + 4B + 1B aligned stores).
+    let pool: [u8; 13] = [
+        72u8,
+        101u8,
+        108u8,
+        108u8,
+        111u8,
+        44u8,
+        32u8,
+        119u8,
+        111u8,
+        114u8,
+        108u8,
+        100u8,
+        33u8
+    ];
+
+    // Negative twin 1: out-of-bounds literal slice fails closed.
+    let oob_op: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+        id: 1u64,
+        kind: |structural|::OP_ESTABLISH_BYTE_SEQUENCE_LITERAL,
+        left: 1u64,
+        constant: 4u64,
+        constant_high: 10u64,
+        result: |scalar_body|::ScalarValue { scalar_type: unit_type, .. },
+        ..
+    };
+    require_ok(!|places|::lower_byte_literal(@pool[..], @mutable locals, oob_op, 0u64, @mutable bufs.bridge_workspace.input_program).ok);
+
+    // Negative twin 2: non-byte-view destination place (place 3) fails closed.
+    let non_view_op: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+        id: 2u64,
+        kind: |structural|::OP_ESTABLISH_BYTE_SEQUENCE_LITERAL,
+        left: 3u64,
+        constant: 0u64,
+        constant_high: 4u64,
+        result: |scalar_body|::ScalarValue { scalar_type: unit_type, .. },
+        ..
+    };
+    require_ok(!|places|::lower_byte_literal(@pool[..], @mutable locals, non_view_op, 0u64, @mutable bufs.bridge_workspace.input_program).ok);
+
+    // Positive 1: 13-byte literal emits FRAME_ADDRESS(13) + 3*(CONST_INT, STORE_FIELD) + CONST_INT(13) = 8 ops.
+    let lit_op: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+        id: 3u64,
+        kind: |structural|::OP_ESTABLISH_BYTE_SEQUENCE_LITERAL,
+        left: 1u64,
+        constant: 0u64,
+        constant_high: 13u64,
+        result: |scalar_body|::ScalarValue { scalar_type: unit_type, .. },
+        ..
+    };
+    let s1: |places|::FieldStep = |places|::lower_byte_literal(@pool[..], @mutable locals, lit_op, 0u64, @mutable bufs.bridge_workspace.input_program);
+    require_ok(s1.ok && s1.next_dest == 8u64);
+    let op_frame: |abstract_ir|::AdmittedOpInput = bufs.bridge_workspace.input_program.operations[0];
+    let op_c0: |abstract_ir|::AdmittedOpInput = bufs.bridge_workspace.input_program.operations[1];
+    let op_st0: |abstract_ir|::AdmittedOpInput = bufs.bridge_workspace.input_program.operations[2];
+    let op_c1: |abstract_ir|::AdmittedOpInput = bufs.bridge_workspace.input_program.operations[3];
+    let op_st1: |abstract_ir|::AdmittedOpInput = bufs.bridge_workspace.input_program.operations[4];
+    let op_c2: |abstract_ir|::AdmittedOpInput = bufs.bridge_workspace.input_program.operations[5];
+    let op_st2: |abstract_ir|::AdmittedOpInput = bufs.bridge_workspace.input_program.operations[6];
+    let op_len: |abstract_ir|::AdmittedOpInput = bufs.bridge_workspace.input_program.operations[7];
+    require_ok(op_frame.operation_kind == |abstract_ir|::ADMIT_OP_FRAME_ADDRESS && op_frame.local_storage_bytes == 13u16);
+    require_ok(op_c0.operation_kind == |abstract_ir|::ADMIT_OP_CONST_INT && op_c0.immediate_magnitude == 0x77202c6f6c6c6548u64);
+    require_ok(op_st0.operation_kind == |abstract_ir|::ADMIT_OP_STORE_FIELD && op_st0.storage_byte_offset == 0u32 && op_st0.storage_access_bytes == 8u8);
+    require_ok(op_c1.operation_kind == |abstract_ir|::ADMIT_OP_CONST_INT && op_c1.immediate_magnitude == 0x646c726fu64);
+    require_ok(op_st1.operation_kind == |abstract_ir|::ADMIT_OP_STORE_FIELD && op_st1.storage_byte_offset == 8u32 && op_st1.storage_access_bytes == 4u8);
+    require_ok(op_c2.operation_kind == |abstract_ir|::ADMIT_OP_CONST_INT && op_c2.immediate_magnitude == 33u64);
+    require_ok(op_st2.operation_kind == |abstract_ir|::ADMIT_OP_STORE_FIELD && op_st2.storage_byte_offset == 12u32 && op_st2.storage_access_bytes == 1u8);
+    require_ok(op_len.operation_kind == |abstract_ir|::ADMIT_OP_CONST_INT && op_len.immediate_magnitude == 13u64);
+
+    // Negative twin 3: double-establishing place 1 fails closed.
+    require_ok(!|places|::lower_byte_literal(@pool[..], @mutable locals, lit_op, 8u64, @mutable bufs.bridge_workspace.input_program).ok);
+
+    // Positive 2: empty byte literal (0 bytes) allocates 1-byte frame slot + CONST_INT(0) = 2 ops.
+    let empty_op: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+        id: 4u64,
+        kind: |structural|::OP_ESTABLISH_BYTE_SEQUENCE_LITERAL,
+        left: 2u64,
+        constant: 13u64,
+        constant_high: 0u64,
+        result: |scalar_body|::ScalarValue { scalar_type: unit_type, .. },
+        ..
+    };
+    let s2: |places|::FieldStep = |places|::lower_byte_literal(@pool[..], @mutable locals, empty_op, 8u64, @mutable bufs.bridge_workspace.input_program);
+    require_ok(s2.ok && s2.next_dest == 10u64);
+    require_ok(bufs.bridge_workspace.input_program.operations[8].operation_kind == |abstract_ir|::ADMIT_OP_FRAME_ADDRESS && bufs.bridge_workspace.input_program.operations[8].local_storage_bytes == 1u16);
+    require_ok(bufs.bridge_workspace.input_program.operations[9].operation_kind == |abstract_ir|::ADMIT_OP_CONST_INT && bufs.bridge_workspace.input_program.operations[9].immediate_magnitude == 0u64);
+
+    // Reading length field (position 1) of place 1 forwards the length register.
+    mutable args: [u64; 1];
+    let read_len: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+        id: 5u64,
+        kind: |structural|::OP_SCALAR_STRUCTURAL_FIELD,
+        left: 1u64,
+        constant: 1u64,
+        result: |scalar_body|::ScalarValue { id: 99u64, scalar_type: u64_type },
+        ..
+    };
+    let s3: |places|::FieldStep = |places|::lower(
+        @bufs.publish_input.blocks.records,
+        @args[..0],
+        @mutable locals,
+        read_len,
+        |abstract_ir|::SCALAR_TYPE_U64,
+        false,
+        10u64,
+        @mutable bufs.bridge_workspace.input_program
+    );
+    require_ok(s3.ok && s3.next_dest == 11u64);
+}
