@@ -198,6 +198,7 @@ fn is_inst_unprotected(inst: &SelectedInstruction, protected: &ProtectedSets) ->
     inst.operands.iter().all(|op| {
         op.fixed_view.is_none()
             && op.tied_to.is_none()
+            && !op.early_clobber
             && (!check_abi
                 || protected
                     .abi_transport_vregs
@@ -1092,6 +1093,14 @@ mod tests {
         assert!(
             !cse_same_block_address_offsets_and_immediates(&mut func_unclaimed_work),
             "must not merge duplicate MaterializeI64 with unclaimed provenance.work site"
+        );
+
+        // Negative twin: duplicate MaterializeI64 with early_clobber operand must not be deleted.
+        let mut func_early_clobber = make_func(false, false);
+        func_early_clobber.blocks[0].instructions[1].operands[0].early_clobber = true;
+        assert!(
+            !cse_same_block_address_offsets_and_immediates(&mut func_early_clobber),
+            "must not eliminate duplicate MaterializeI64 carrying an early_clobber operand"
         );
 
         // Positive/negative twin for split_aarch64_large_address_offsets with SpillAddress.
