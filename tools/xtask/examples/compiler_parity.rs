@@ -556,6 +556,59 @@ machine build(builder: @mutable BuildPlan) {{
         failures
     }
 
+    // The hosted and Alpha compiler entries share a name but live in
+    // different modules. Neither binding order nor the name picks the body.
+    fn entry_modules(dir: &Path, compilers: &[PathBuf]) -> usize {
+        let mut failures = 0;
+        for (index, cli) in compilers.iter().enumerate() {
+            for wrong in [false, true] {
+                let case = dir.join(format!("entries-{index}-{wrong}"));
+                fs::create_dir(&case).unwrap();
+                let primary = "Build::bind(builder, linux_x86_64::ProgramEntry, |app|::start);";
+                let other = "Build::bind(builder, alpha_bootstrap::ProgramEntry, |alt|::start);";
+                let (first, second) = if wrong {
+                    (primary, other)
+                } else {
+                    (other, primary)
+                };
+                fs::write(
+                    case.join("build.omg"),
+                    format!(
+                        r#"use main.omg as app;
+use alternate.omg as alt;
+machine build(builder: @mutable BuildPlan) {{
+    builder.product = BuildProduct::Application {{ name: "entries" }};
+    {first}
+    {second}
+}}"#
+                    ),
+                )
+                .unwrap();
+                for (file, trap) in [("main.omg", wrong), ("alternate.omg", !wrong)] {
+                    let body = if trap {
+                        "public machine start() crashes? Trap { crash Trap; }"
+                    } else {
+                        "public machine start() {}"
+                    };
+                    fs::write(case.join(file), body).unwrap();
+                }
+                failures += calls(&case, cli, "build.omg", wrong);
+                failures += interchange(&case, "build.omg", cli, compilers, wrong);
+                fs::write(case.join("alternate.omg"), "machine other() {}").unwrap();
+                let refused = run(
+                    &case,
+                    cli,
+                    &["--check", "--target", "linux_x86_64", "build.omg"],
+                );
+                if refused.status.code() != Some(1) || !message(&refused).contains("|alt|::start") {
+                    eprintln!("{cli:?} lost the unselected entry diagnostic: {refused:?}");
+                    failures += 1;
+                }
+            }
+        }
+        failures
+    }
+
     fn check_products(dir: &Path, compilers: &[PathBuf]) -> usize {
         let mut failures = 0;
         let mut total = 0;
@@ -1909,6 +1962,7 @@ machine build(builder: @mutable BuildPlan) {{
     } else {
         let dir = root.0.join("source");
         fs::create_dir(&dir).unwrap();
+        failures += entry_modules(&dir, &args);
         failures += source_diagnostics(&dir, &args);
         failures += preconditions(&dir, &args);
         failures += declaration_checks(&dir, &args);

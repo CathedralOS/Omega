@@ -303,8 +303,20 @@ public machine assemble(
     used: u64,
     output: @mutable |prelude|::PreparedSources
 ) -> bool {
+    assemble_standalone(0, requests, files, count, bytes, used, output)
+}
+
+public machine assemble_standalone(
+    private_count: u64,
+    requests: @|authored|::EntryImports,
+    files: @mutable [|custody|::SourceFile],
+    count: u64,
+    bytes: @mutable [u8],
+    used: u64,
+    output: @mutable |prelude|::PreparedSources
+) -> bool {
     mutable empty: [|graph|::PackageKeyDigest; 1];
-    collect(Owner::Standalone, @empty[..0], 0, requests, files, count, bytes, used, output)
+    collect(Owner::Standalone, @empty[..0], private_count, requests, files, count, bytes, used, output)
 }
 
 machine installed_only(

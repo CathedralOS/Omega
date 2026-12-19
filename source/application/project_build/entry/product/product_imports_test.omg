@@ -95,8 +95,15 @@ public machine test_only_the_executed_alias_selects_a_deferred_local_file()
     roots.rows[1] = roots.rows[0];
     roots.rows[1].implementation = |symbols|::intern_name(@mutable roots.names, "|app|::start");
     check(|product|::select_local(source, 0, 1, @items[..], @members[..], @roots, @mutable output) in |product|::Selection::Local);
-    check(output.count == 1 && output.local_count == 1);
+    check(output.count == 2 && output.local_count == 1 && output.edges[1].ordinal == 1);
     roots.rows[1].implementation = |symbols|::intern_name(@mutable roots.names, "|old|::other");
+    check(|product|::select_local(source, 0, 1, @items[..], @members[..], @roots, @mutable output) in |product|::Selection::Local);
+    check(output.count == 2 && output.local_count == 2 && output.edges[0].ordinal == 1 && output.edges[1].ordinal == 0);
+    check(output.used == 19 && |bytes|::bytes_equal(@output.paths[12..19], "old.omg"));
+    roots.rows[1].source_id = 1;
+    refused(source, @items[..], @members[..], @roots, @mutable output);
+    roots.rows[1] = roots.rows[0];
+    roots.rows[1].implementation = |symbols|::intern_name(@mutable roots.names, "|absent|::other");
     refused(source, @items[..], @members[..], @roots, @mutable output);
     roots.count = 1;
     roots.rows[0].source_id = 9;

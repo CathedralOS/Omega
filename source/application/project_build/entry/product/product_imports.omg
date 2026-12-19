@@ -18,8 +18,8 @@ public data Selection [copy] {
     case Refused;
 }
 
-// One local Product page. Keep unsupported combinations closed before
-// opening any file, including roots from another Build page or alias.
+// Keep one occurrence per executed binding, in order. Multiple aliases
+// and slots can share a captured file. Validate the entire set before I/O.
 public machine select_local(
     source: @[u8],
     source_id: u64,
@@ -33,24 +33,11 @@ public machine select_local(
     transition {
         roots.count == 0 || roots.count > roots.rows.length -> Selection::Refused,
         !valid_imports(source, source_id, generation, items, members) -> Selection::Refused,
-        _ -> {
-            let first: @[u8] = |executed|::path(@roots.names, roots.rows[0].implementation);
-            let i: u64 = find(source, items, first, 0);
-            transition i < items.length {
-                false -> Selection::Refused,
-                true -> {
-                    let item: |imports|::UseItem = items[i];
-                    let begin: u64 = item.alias.source_span.span.start;
-                    let end: u64 = item.alias.source_span.span.end;
-                    transition {
-                        begin >= end || end > source.length -> Selection::Refused,
-                        !all_local(roots, source_id, source.length, @source[begin..end], 0) -> Selection::Refused,
-                        !request(source, source_id, generation, item, members, i, false, output) -> Selection::Refused,
-                        _ -> Selection::Local { ordinal: i }
-                    }
-                }
-            }
-        }
+        !collect(source, source_id, generation, items, members, roots, output, 0) -> {
+            |authored|::reset(output);
+            Selection::Refused
+        },
+        _ -> Selection::Local { ordinal: output.edges[0].ordinal }
     }
 }
 
@@ -409,11 +396,14 @@ machine find(
     }
 }
 
-machine all_local(
-    roots: @|executed|::Executed,
+machine collect(
+    source: @[u8],
     source_id: u64,
-    length: u64,
-    alias: @[u8],
+    generation: u32,
+    items: @[|imports|::UseItem],
+    members: @[|ids|::Identifier],
+    roots: @|executed|::Executed,
+    output: @mutable |authored|::EntryImports,
     i: u64
 ) -> bool
     requires i <= roots.count
@@ -421,13 +411,15 @@ machine all_local(
 {
     transition {
         i == roots.count -> true,
-        i >= roots.rows.length -> false,
+        i >= roots.rows.length || i >= output.edges.length -> false,
         _ -> {
             let row: |tickets|::Request = roots.rows[i];
+            let ordinal: u64 = find(source, items, |executed|::path(@roots.names, row.implementation), 0);
             transition {
-                row.source_id != source_id || row.start >= row.end || row.end > length -> false,
-                member(|executed|::path(@roots.names, row.implementation), alias).length == 0 -> false,
-                _ -> all_local(roots, source_id, length, alias, i + 1)
+                row.source_id != source_id || row.start >= row.end || row.end > source.length -> false,
+                ordinal >= items.length || !request(source, source_id, generation, items[ordinal], members, ordinal, false, output) -> false,
+                output.count != i + 1 || !(output.edges[i].target in |authored|::Target::Local) -> false,
+                _ -> collect(source, source_id, generation, items, members, roots, output, i + 1)
             }
         }
     }
