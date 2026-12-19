@@ -430,7 +430,7 @@ impl<'a> super::super::Storage<'a> {
             }
         }
         let mut exact = parts.is_empty();
-        let mut has_provider = false;
+        let mut providers = Vec::new();
         let mut literals = Vec::new();
         for origin in remaining {
             if let DescriptorSourceOrigin::Backing(bound) = &origin
@@ -543,7 +543,7 @@ impl<'a> super::super::Storage<'a> {
                 }
                 DescriptorSourceOrigin::Provider(_) => {
                     exact = false;
-                    has_provider = true;
+                    providers.push(origin);
                     continue;
                 }
                 DescriptorSourceOrigin::Backing(DescriptorCallOrigin::Invocation { .. }) => {
@@ -557,7 +557,7 @@ impl<'a> super::super::Storage<'a> {
         }
         // Keep the descriptor fallback for an empty payload with no other
         // storage. Pure literal and provider results were handled above.
-        if parts.is_empty() && !has_provider && literals.is_empty() {
+        if parts.is_empty() && providers.is_empty() && literals.is_empty() {
             parts.push(Backing::direct(raw.clone()));
         }
         let storage = if parts.is_empty() {
@@ -565,7 +565,20 @@ impl<'a> super::super::Storage<'a> {
         } else {
             Some(Backing::union(raw, parts).map_err(|detail| self.foreign(concerns, detail))?)
         };
-        let provider = has_provider.then(provider_access);
+        let provider = (!providers.is_empty()).then(provider_access);
+        // A joined provider view carries its own grant. The input the call
+        // keeps alive only owes its lifetime, and need not own those bytes.
+        if storage.is_some() && provider == Some(StructuralAccess::SharedBorrow) {
+            let descriptor = query.exact_location().ok_or_else(|| {
+                self.unsupported(concerns, "joined provider view needs an exact descriptor")
+            })?;
+            let grant = references
+                .provider_access_for_origins(self.module, self.lowered, &descriptor, &providers)
+                .map_err(|reason| self.loan_source_refusal(concerns, reason))?;
+            if grant != provider {
+                return Err(self.foreign(concerns, "joined view lacks its provider permission"));
+            }
+        }
         if provider.is_none() && literals.is_empty() {
             exact &= storage
                 .as_ref()

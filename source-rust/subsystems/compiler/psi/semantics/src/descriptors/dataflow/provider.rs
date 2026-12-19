@@ -58,12 +58,24 @@ impl DescriptorAnalysis<'_> {
         else {
             return Ok(None);
         };
+        self.provider_access_for_origins(module, machine, descriptor, &origins)
+    }
+
+    /// Check a provider's grant independently of storage alternatives at a join.
+    /// The caller supplies the provider origins of this exact descriptor.
+    pub fn provider_access_for_origins(
+        &self,
+        module: &terminal_psi::TerminalModule,
+        machine: &terminal_psi::TerminalMachine,
+        descriptor: &DescriptorLocation,
+        origins: &[DescriptorSourceOrigin],
+    ) -> Result<Option<terminal_psi::StructuralAccess>, &'static str> {
         crate::references::reference_completion::provider_loan_access_indexed(
             module,
             &self.dataflow.type_index,
             machine,
             descriptor,
-            &origins,
+            origins,
         )
     }
 }

@@ -581,10 +581,13 @@ impl LoanRegion {
             }
         }
 
-        // 2. Provider component: exact parent identity was already checked
-        //    through descriptor flow; verify access attenuation.
+        // 2. A mixed shared view already proved its independent provider grant
+        //    at payload capture. The storage parent covers the storage alternatives.
+        //    Any inherited provider permission must still attenuate, and a writable
+        //    provider child always requires a matching parent permission.
         if let Some(child_provider) = self.provider {
-            let mut matched_provider = false;
+            let mut matched_provider =
+                self.storage.is_some() && child_provider == StructuralAccess::SharedBorrow;
             for (owner_index, owner) in owners.iter().enumerate() {
                 if let Some(parent_provider) = owner.provider {
                     if !provider_permits(parent_provider, child_provider) {
