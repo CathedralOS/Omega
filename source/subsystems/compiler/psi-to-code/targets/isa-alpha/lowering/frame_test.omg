@@ -9189,6 +9189,269 @@ public machine test_alpha_direct_register_ops_and_aliasing()
     }
 }
 
+public machine test_alpha_direct_mem_offsets_compares_and_mul_add_shifted()
+    crashes? Trap
+{
+    mutable func: |bound|::BoundFunctionEntry;
+    mutable code: [u8; 256];
+    let i64_min: u64 = 9223372036854775808u64;
+    let i64_max: u64 = 9223372036854775807u64;
+    let neg_one: u64 = 18446744073709551615u64;
+
+    // 1. Direct non-zero-offset 8-byte and 1-byte STORE_MEM / LOAD_MEM (16 bytes each, including aliased dst==left).
+    mutable mem_seq: [|bound|::BoundInstructionEntry; 5];
+    mem_seq[0u64] = |bound|::BoundInstructionEntry {
+        opcode: |selected|::SEL_OP_STORE_MEM,
+        destination_preg: |bound|::PHYS_REG_NONE,
+        source_left_preg: 16u8,
+        source_right_preg: 17u8,
+        memory_offset: 8u32,
+        memory_width_bytes: 8u8,
+        ..
+    };
+    mem_seq[1u64] = |bound|::BoundInstructionEntry {
+        opcode: |selected|::SEL_OP_LOAD_MEM,
+        destination_preg: 18u8,
+        source_left_preg: 16u8,
+        source_right_preg: |bound|::PHYS_REG_NONE,
+        memory_offset: 8u32,
+        memory_width_bytes: 8u8,
+        ..
+    };
+    mem_seq[2u64] = |bound|::BoundInstructionEntry {
+        opcode: |selected|::SEL_OP_MOV_IMM64,
+        destination_preg: 19u8,
+        source_left_preg: |bound|::PHYS_REG_NONE,
+        source_right_preg: |bound|::PHYS_REG_NONE,
+        immediate_value: 205u64, // 0xCD
+        ..
+    };
+    mem_seq[3u64] = |bound|::BoundInstructionEntry {
+        opcode: |selected|::SEL_OP_STORE_MEM,
+        destination_preg: |bound|::PHYS_REG_NONE,
+        source_left_preg: 16u8,
+        source_right_preg: 19u8,
+        memory_offset: 8u32,
+        memory_width_bytes: 1u8,
+        ..
+    };
+    mem_seq[4u64] = |bound|::BoundInstructionEntry {
+        opcode: |selected|::SEL_OP_LOAD_MEM,
+        destination_preg: 16u8,
+        source_left_preg: 16u8,
+        source_right_preg: |bound|::PHYS_REG_NONE,
+        memory_offset: 8u32,
+        memory_width_bytes: 1u8,
+        ..
+    };
+    mutable mem_tape: |tape|::Tape;
+    emit_seq(@mutable mem_tape, @mutable code[..], @func, @mem_seq[..], 16u8);
+    let mem_len: u64 = mem_tape.length;
+    // 16 (STORE +8) + 16 (LOAD +8) + 10 (IMM) + 16 (STOREB +8) + 16 (LOADB +8) + 2 (HALT) = 76 bytes.
+    require_true(mem_len == 76u64);
+    mem_tape.length = 0u64;
+    mem_tape.writing = true;
+    emit_seq(@mutable mem_tape, @mutable code[..], @func, @mem_seq[..], 16u8);
+    require_true(mem_tape.length == mem_len);
+    run_expect(@code[..], mem_len, 64u64, 4660u64, 16u8, 205u64);
+    run_expect(@code[..], mem_len, 64u64, 4660u64, 18u8, 4660u64);
+
+    // 2. Direct COMPARE_RR across all 5 predicates (non-aliased 31B/53B and aliased 34B/53B + 2B HALT).
+    // EQ (0): non-aliased (33 B) and aliased dst==left (36 B).
+    check_cmp_rr(@func, @mutable code[..], 0u8, 18u8, 33u64, 42u64, 42u64, 1u64);
+    check_cmp_rr(@func, @mutable code[..], 0u8, 18u8, 33u64, 42u64, 43u64, 0u64);
+    check_cmp_rr(@func, @mutable code[..], 0u8, 16u8, 36u64, 42u64, 42u64, 1u64);
+    // Signed LT (1) & LE (3): -1 <s 1, i64_min <s i64_max.
+    check_cmp_rr(@func, @mutable code[..], 1u8, 18u8, 33u64, neg_one, 1u64, 1u64);
+    check_cmp_rr(@func, @mutable code[..], 1u8, 17u8, 36u64, 1u64, neg_one, 0u64);
+    check_cmp_rr(@func, @mutable code[..], 3u8, 18u8, 33u64, neg_one, neg_one, 1u64);
+    check_cmp_rr(@func, @mutable code[..], 3u8, 16u8, 36u64, i64_max, i64_min, 0u64);
+    // Unsigned LT (2) & LE (4): 1 <u -1, i64_max <u i64_min (53 B + 2 B HALT = 55 B, even when aliased!).
+    check_cmp_rr(@func, @mutable code[..], 2u8, 18u8, 55u64, neg_one, 1u64, 0u64);
+    check_cmp_rr(@func, @mutable code[..], 2u8, 16u8, 55u64, i64_max, i64_min, 1u64);
+    check_cmp_rr(@func, @mutable code[..], 4u8, 17u8, 55u64, i64_min, i64_min, 1u64);
+    check_cmp_rr(@func, @mutable code[..], 4u8, 16u8, 55u64, neg_one, i64_max, 0u64);
+
+    // 3. Direct COMPARE_RI across all 5 predicates (non-aliased 41B/54B and aliased 44B/54B + 2B HALT).
+    check_cmp_ri(@func, @mutable code[..], 0u8, 18u8, 43u64, 42u64, 42u64, 1u64);
+    check_cmp_ri(@func, @mutable code[..], 0u8, 16u8, 46u64, 42u64, 41u64, 0u64);
+    check_cmp_ri(@func, @mutable code[..], 1u8, 18u8, 43u64, neg_one, 0u64, 1u64);
+    check_cmp_ri(@func, @mutable code[..], 3u8, 16u8, 46u64, i64_max, i64_max, 1u64);
+    // Unsigned immediate with compile-time bias folding across 0, i64_max, i64_min, u64::MAX (54 B + 2 B = 56 B).
+    check_cmp_ri(@func, @mutable code[..], 2u8, 18u8, 56u64, i64_max, i64_min, 1u64);
+    check_cmp_ri(@func, @mutable code[..], 2u8, 16u8, 56u64, i64_min, i64_max, 0u64);
+    check_cmp_ri(@func, @mutable code[..], 2u8, 16u8, 56u64, neg_one, neg_one, 0u64);
+    check_cmp_ri(@func, @mutable code[..], 4u8, 18u8, 56u64, neg_one, neg_one, 1u64);
+    check_cmp_ri(@func, @mutable code[..], 4u8, 16u8, 56u64, 0u64, 0u64, 1u64);
+    check_cmp_ri(@func, @mutable code[..], 4u8, 16u8, 56u64, 1u64, 0u64, 0u64);
+
+    // Invalid compare predicates fail closed.
+    mutable bad_op: |bound|::BoundInstructionEntry = |bound|::BoundInstructionEntry {
+        opcode: |selected|::SEL_OP_ALPHA_COMPARE_RR,
+        auxiliary_kind: 5u8,
+        destination_preg: 18u8,
+        source_left_preg: 16u8,
+        source_right_preg: 17u8,
+        ..
+    };
+    mutable bad_t: |tape|::Tape;
+    require_true(!|operations|::emit(@mutable bad_t, @mutable code[..], @func, @bad_op));
+    bad_op.opcode = |selected|::SEL_OP_ALPHA_COMPARE_RI;
+    bad_t.length = 0u64;
+    require_true(!|operations|::emit(@mutable bad_t, @mutable code[..], @func, @bad_op));
+
+    // 4. Direct SEL_OP_MUL_ADD_SHIFTED: factor = (1 + (1 << 2)) << 1 = 10.
+    // dst == left -> 13 B (+ 2 B HALT = 15 B); dst != left -> 16 B (+ 2 B HALT = 18 B).
+    mutable mas: |bound|::BoundInstructionEntry = |bound|::BoundInstructionEntry {
+        opcode: |selected|::SEL_OP_MUL_ADD_SHIFTED,
+        auxiliary_kind: 2u8,
+        shift_amount: 1u8,
+        destination_preg: 16u8,
+        source_left_preg: 16u8,
+        source_right_preg: |bound|::PHYS_REG_NONE,
+        ..
+    };
+    let mas_alias_len: u64 = emit_one(@func, @mas, @mutable code[..], 16u8);
+    require_true(mas_alias_len == 15u64);
+    run_expect(@code[..], mas_alias_len, 4u64, 0u64, 16u8, 40u64);
+    mas.destination_preg = 18u8;
+    let mas_sep_len: u64 = emit_one(@func, @mas, @mutable code[..], 18u8);
+    require_true(mas_sep_len == 18u64);
+    run_expect(@code[..], mas_sep_len, 4u64, 0u64, 18u8, 40u64);
+    mas.auxiliary_kind = 0u8;
+    bad_t.length = 0u64;
+    require_true(!|operations|::emit(@mutable bad_t, @mutable code[..], @func, @mas));
+
+    machine run_expect(
+        buf: @[u8],
+        len: u64,
+        r16_val: u64,
+        r17_val: u64,
+        out_reg: u8,
+        expected: u64
+    )
+        crashes? Trap
+    {
+        transition len <= buf.length {
+            false -> {
+                crash Trap;
+            },
+            true -> {
+                let run: AlphaRunOutcome = eval_alpha_tape(buf, len, r16_val, r17_val, out_reg);
+                require_true(run.ok && run.value == expected);
+            }
+        }
+    }
+
+    machine emit_one(
+        fn_entry: @|bound|::BoundFunctionEntry,
+        inst: @|bound|::BoundInstructionEntry,
+        out_buf: @mutable [u8],
+        halt_reg: u8
+    ) -> u64
+        crashes? Trap
+    {
+        mutable t: |tape|::Tape;
+        require_true(|operations|::emit(@mutable t, out_buf, fn_entry, inst));
+        |tape|::byte(@mutable t, out_buf, |tape|::HALT);
+        |tape|::byte(@mutable t, out_buf, halt_reg);
+        let total: u64 = t.length;
+        require_true(total <= out_buf.length);
+        t.length = 0u64;
+        t.writing = true;
+        require_true(|operations|::emit(@mutable t, out_buf, fn_entry, inst));
+        |tape|::byte(@mutable t, out_buf, |tape|::HALT);
+        |tape|::byte(@mutable t, out_buf, halt_reg);
+        require_true(t.length == total);
+        total
+    }
+
+    machine emit_seq(
+        t: @mutable |tape|::Tape,
+        out_buf: @mutable [u8],
+        fn_entry: @|bound|::BoundFunctionEntry,
+        insts: @[|bound|::BoundInstructionEntry],
+        halt_reg: u8
+    )
+        crashes? Trap
+    {
+        step_emit(t, out_buf, fn_entry, insts, 0u64);
+        |tape|::byte(t, out_buf, |tape|::HALT);
+        |tape|::byte(t, out_buf, halt_reg);
+
+        machine step_emit(
+            tape_ref: @mutable |tape|::Tape,
+            buf: @mutable [u8],
+            func_ref: @|bound|::BoundFunctionEntry,
+            rows: @[|bound|::BoundInstructionEntry],
+            inst_index: u64
+        )
+            requires inst_index <= rows.length
+            terminates by rows.length - inst_index
+            crashes? Trap
+        {
+            transition inst_index < rows.length {
+                false -> {},
+                true -> {
+                    require_true(|operations|::emit(tape_ref, buf, func_ref, @rows[inst_index]));
+                    step_emit(tape_ref, buf, func_ref, rows, inst_index + 1u64)
+                }
+            }
+        }
+    }
+
+    machine check_cmp_rr(
+        fn_entry: @|bound|::BoundFunctionEntry,
+        out_buf: @mutable [u8],
+        predicate: u8,
+        dst_reg: u8,
+        expected_len: u64,
+        r16_val: u64,
+        r17_val: u64,
+        expected_val: u64
+    )
+        crashes? Trap
+    {
+        let inst: |bound|::BoundInstructionEntry = |bound|::BoundInstructionEntry {
+            opcode: |selected|::SEL_OP_ALPHA_COMPARE_RR,
+            auxiliary_kind: predicate,
+            destination_preg: dst_reg,
+            source_left_preg: 16u8,
+            source_right_preg: 17u8,
+            ..
+        };
+        let len: u64 = emit_one(fn_entry, @inst, out_buf, dst_reg);
+        require_true(len == expected_len);
+        run_expect(@out_buf[..], len, r16_val, r17_val, dst_reg, expected_val);
+    }
+
+    machine check_cmp_ri(
+        fn_entry: @|bound|::BoundFunctionEntry,
+        out_buf: @mutable [u8],
+        predicate: u8,
+        dst_reg: u8,
+        expected_len: u64,
+        r16_val: u64,
+        imm: u64,
+        expected_val: u64
+    )
+        crashes? Trap
+    {
+        let inst: |bound|::BoundInstructionEntry = |bound|::BoundInstructionEntry {
+            opcode: |selected|::SEL_OP_ALPHA_COMPARE_RI,
+            auxiliary_kind: predicate,
+            destination_preg: dst_reg,
+            source_left_preg: 16u8,
+            source_right_preg: |bound|::PHYS_REG_NONE,
+            immediate_value: imm,
+            ..
+        };
+        let len: u64 = emit_one(fn_entry, @inst, out_buf, dst_reg);
+        require_true(len == expected_len);
+        run_expect(@out_buf[..], len, r16_val, 0u64, dst_reg, expected_val);
+    }
+}
+
 public machine test_alpha_frame_cases()
     satisfies AlphaFrameTests::run
     crashes? Trap
@@ -9235,4 +9498,5 @@ public machine test_alpha_frame_cases()
     test_alpha_console_read_slice_service();
     test_alpha_compaction_stepping_fallthrough_and_parallel_copies();
     test_alpha_direct_register_ops_and_aliasing();
+    test_alpha_direct_mem_offsets_compares_and_mul_add_shifted();
 }
