@@ -1379,11 +1379,12 @@ impl<'input> SideTableTyper<'input> {
                         .find(|binding| binding.name_text == name)
                         .is_some_and(|binding| !binding.is_parameter);
                     if is_local_non_param {
-                        self.record_refusal(
+                        self.record_diagnostic(
                             TypeRefusalKind::BorrowTarget,
                             self.ast.expressions.source_span(expression),
                             Some(return_type),
                             None,
+                            format!("cannot return a borrow of local `{name}` because its storage ends when this machine returns"),
                         );
                     }
                 }

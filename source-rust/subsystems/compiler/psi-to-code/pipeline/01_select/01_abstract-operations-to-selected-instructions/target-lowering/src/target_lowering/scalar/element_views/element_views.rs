@@ -923,16 +923,24 @@ pub(super) fn activation_claim_backing(
 }
 
 fn live_aggregate_backing(
+    structural_types: &StructuralTypeLookup<'_>,
     homes: &DenseIdMap<PlaceId, TargetStructuralHomeRequirement>,
     place: PlaceId,
 ) -> Option<(StructuralTypeId, TargetStructuralArgumentSource)> {
     let home = homes.get(&place)?;
+    use legalized_operations::structural_inputs::structural_reference_input::collection_views::linear_array_backing;
+    let linear_array = home.multiplicity() == terminal_psi::StructuralMultiplicity::Linear
+        && structural_types
+            .get(home.structural_type())
+            .copied()
+            .is_some_and(linear_array_backing);
     if home.place() != place
         || home.access() != StructuralAccess::Owned
-        || !matches!(
-            home.multiplicity(),
-            terminal_psi::nonlinear_multiplicity_pair_pattern!()
-        )
+        || (!linear_array
+            && !matches!(
+                home.multiplicity(),
+                terminal_psi::nonlinear_multiplicity_pair_pattern!()
+            ))
         || home.has_claims()
     {
         return None;

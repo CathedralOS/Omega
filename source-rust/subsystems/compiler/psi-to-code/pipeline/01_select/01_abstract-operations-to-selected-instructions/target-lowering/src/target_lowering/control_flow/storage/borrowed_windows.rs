@@ -170,7 +170,20 @@ pub(crate) fn store_field(
     );
     let full_path = field_path(types, geometry_type, geometry_path, *field)
         .ok_or(LoweringError::unsupported_control_flow(function.machine))?;
-    let (field_type, shape, byte_offset, indices) =
+    let (field_type, shape, byte_offset, indices) = if referent.is_none()
+        && let Some(parameter) = function.arrival_parameter(destination.place())
+    {
+        // Incoming slice descriptors carry their access on the parameter.
+        // Use the runtime selector and stride of the borrowed backing.
+        crate::target_lowering::structural_layout::runtime_borrowed_projection_at(
+            destination.structural_type(),
+            parameter.access,
+            &full_path,
+            disposition.required_access(),
+            None,
+            types,
+        )?
+    } else {
         crate::target_lowering::structural_layout::reference_referent_projection(
             destination.structural_type(),
             &{
@@ -181,7 +194,8 @@ pub(crate) fn store_field(
             disposition.required_access(),
             crate::target_lowering::structural_layout::ReferenceEndpoint::Storage(None),
             types,
-        )?;
+        )?
+    };
     let indices = super::scalar_sources::runtime_indices(
         indices,
         function,

@@ -76,7 +76,9 @@ pub(crate) fn source(
                 identity,
                 TargetStructuralArgumentSource::EstablishedByteView { psi_operation },
             )
-        } else if let Some(backing) = live_aggregate_backing(backings.homes, source.place) {
+        } else if let Some(backing) =
+            live_aggregate_backing(structural_types, backings.homes, source.place)
+        {
             backing
         } else if let Some(backing) =
             activation_claim_backing(structural_types, backings.homes, source.place)

@@ -550,7 +550,10 @@ pub(crate) struct ByteScanner<'source> {
 
 impl<'source> ByteScanner<'source> {
     fn new(source: &'source str) -> Self {
-        Self { source, offset: 0 }
+        Self {
+            source,
+            offset: if source.starts_with('\u{feff}') { 3 } else { 0 },
+        }
     }
 
     #[inline(always)]

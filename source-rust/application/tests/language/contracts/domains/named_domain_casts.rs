@@ -924,3 +924,17 @@ fn nested_membership_refuses_an_uncheckable_parent() {
         "{report}"
     );
 }
+
+#[test]
+fn domain_integer_literal_comparison_preserves_the_qualification() {
+    let source = r#"domain u32::Small requires self <= 100u32;
+machine read(now: u32 in Small) -> bool { now > 100u32 }
+machine main() crashes? Trap {
+    let now: u32 in Small = 99u32 as +Small;
+    match read(now) { true -> { crash Trap; }, false -> {} }
+}
+"#;
+    assert_source_silent_return(source);
+    let (output, report) = check_source(&source.replace("now > 100u32", "now + 1u32 > 100u32"));
+    assert_eq!(output.status.code(), Some(1), "{report}");
+}

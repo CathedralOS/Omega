@@ -2,6 +2,14 @@
 
 use super::*;
 
+/// A view takes the address of the owned array without transferring its
+/// elements. Their linear obligations stay with the owner across the loan.
+pub fn linear_array_backing(declaration: &terminal_psi::StructuralTypeDeclaration) -> bool {
+    declaration.multiplicity == terminal_psi::StructuralMultiplicity::Linear
+        && !declaration.owns_linear_claim
+        && matches!(declaration.shape, StructuralTypeShape::FixedArray { .. })
+}
+
 pub struct ProjectedCollection<'types> {
     pub shape: std::borrow::Cow<'types, StructuralTypeShape>,
     pub offset: u32, // Byte offset from the enclosing storage region root.
@@ -142,7 +150,10 @@ pub fn collection_view_region_geometry(
             )
         )
         || !(source.multiplicity == StructuralMultiplicity::Unrestricted
-            || (source.multiplicity == StructuralMultiplicity::Affine
+            || ((source.multiplicity == StructuralMultiplicity::Affine
+                || (source.multiplicity == StructuralMultiplicity::Linear
+                    && find_structural_type(declarations, source.structural_type)
+                        .is_some_and(linear_array_backing)))
                 && source.access == StructuralAccess::Owned
                 && matches!(
                     argument.access,

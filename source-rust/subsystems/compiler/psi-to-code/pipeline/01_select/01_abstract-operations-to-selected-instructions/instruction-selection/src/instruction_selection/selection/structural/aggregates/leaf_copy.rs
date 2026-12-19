@@ -8,7 +8,8 @@ use crate::instruction_selection::selection::construction::scalar_graph::structu
 use crate::instruction_selection::selection::construction::scalar_graph::structural::local_storage;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::provenance;
 use crate::instruction_selection::structural_inputs::structural_reference_input::{
-    case_projection, leaf_copy_geometry, reference_formation_geometry_at, reference_source_geometry,
+    case_projection, leaf_copy_geometry, reference_formation_geometry_at,
+    reference_source_geometry_at,
 };
 use selected_instructions::VirtualRegisterId;
 
@@ -834,9 +835,16 @@ pub(crate) fn reseat(
         *field,
     )
     .ok_or(invalid())?;
-    let geometry =
-        reference_source_geometry(destination.structural_type(), &projection.path, types)
-            .ok_or(invalid())?;
+    let geometry = reference_source_geometry_at(
+        destination.structural_type(),
+        crate::instruction_selection::selection::arrival_parameter_input::parameter(
+            source,
+            destination.place(),
+        ),
+        &projection.path,
+        types,
+    )
+    .ok_or(invalid())?;
     if geometry.byte_offset != *byte_offset
         || !crate::instruction_selection::structural_inputs::runtime_indices_match(
             indices,

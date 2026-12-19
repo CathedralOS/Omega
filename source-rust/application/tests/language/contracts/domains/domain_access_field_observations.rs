@@ -681,3 +681,19 @@ fn resident_access_lifecycle_refuses_forged_vacancy_and_unproved_no_wrap() {
         );
     }
 }
+
+#[test]
+fn equality_cannot_observe_an_inaccessible_field() {
+    let source = SOURCE.replace("data Pair {", "data Pair [copy] {").replace(
+        "machine select(",
+        "machine compare(first: Pair in Restricted, second: Pair in Restricted) -> bool { first == second }\nmachine select(",
+    );
+    let (output, report) = program::invoke(&source, &["--check"]);
+    assert_eq!(output.status.code(), Some(1), "{report}");
+    assert!(
+        report.contains("equality reads the whole value")
+            && report.contains("inaccessible")
+            && !report.contains("ForeignIdentity"),
+        "{report}"
+    );
+}

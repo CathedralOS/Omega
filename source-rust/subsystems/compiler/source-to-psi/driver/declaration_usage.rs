@@ -243,9 +243,28 @@ impl DeclarationUsageAdvisories {
                 add_sym_edge(owner_idx, symbol_id);
             }
         }
-        // Keep prepared closed-call targets reachable from their callers' enclosing items,
-        // or directly reachable when no enclosing expression span is attached.
-        let _ = prepared;
+        // Cleanup selections and static machine arguments have no ordinary call expression.
+        for (span, symbol) in resolved.static_machine_uses() {
+            if let Some(owner) = enclosing_item(span) {
+                add_sym_edge(owner, symbol.raw());
+            }
+        }
+        for call in &prepared.closed_calls {
+            if let prepared_source::side_table::PreparedCallTarget::Machine { spec_id } =
+                call.target
+                && let Some(caller) = prepared.specialization(call.caller_spec)
+                && let Some(target) = prepared.specialization(spec_id)
+            {
+                let symbol = caller.declaration_symbol_id;
+                let start = sym_to_items.partition_point(|&(candidate, _)| candidate < symbol);
+                for &(candidate, owner) in &sym_to_items[start..] {
+                    if candidate != symbol {
+                        break;
+                    }
+                    add_sym_edge(owner, target.declaration_symbol_id);
+                }
+            }
+        }
 
         while let Some(current) = queue.pop() {
             for &next in &edges[current] {

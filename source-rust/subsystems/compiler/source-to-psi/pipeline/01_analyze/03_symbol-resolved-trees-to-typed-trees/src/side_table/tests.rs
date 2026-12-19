@@ -5224,3 +5224,29 @@ fn closed_boolean_fields_retain_their_width_after_type_substitution() {
             .any(|r| r.kind == TypeRefusalKind::TypeMismatch)
     );
 }
+
+#[test]
+fn domain_integer_literal_comparisons_are_read_only() {
+    for operator in ["==", "!=", "<", ">", "<=", ">="] {
+        for (left, right) in [("now", "100u32"), ("100u32", "now")] {
+            let source = format!(
+                "domain u32::Small requires self <= 100u32; machine read(now: u32 in Small) -> bool {{ {left} {operator} {right} }}"
+            );
+            let typed = parse_resolve_and_type(&source);
+            assert!(typed.is_ok(), "{source}: {:?}", typed.refusals());
+        }
+    }
+    for expression in ["now == other", "now + 1u32 == other"] {
+        let source = format!(
+            "domain u32::Small; machine read(now: u32 in Small, other: u32) -> bool {{ {expression} }}"
+        );
+        let typed = parse_resolve_and_type(&source);
+        assert!(
+            typed
+                .refusals()
+                .iter()
+                .any(|reason| reason.kind == TypeRefusalKind::TypeMismatch),
+            "{source}"
+        );
+    }
+}

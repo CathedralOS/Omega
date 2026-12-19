@@ -340,7 +340,9 @@ impl<'a> SideTableContext<'a> {
             .map(|(_, witness)| witness)
             .collect();
         let (shape, field_names, case_names, case_field_names) = shape_result?;
-        if !witnesses.is_empty() && multiplicity != StructuralMultiplicity::Linear {
+        if multiplicity == StructuralMultiplicity::Unrestricted
+            || (!witnesses.is_empty() && multiplicity != StructuralMultiplicity::Linear)
+        {
             let has_linear_field = match &shape {
                 StorageShape::Record(fields) => fields.iter().any(|field| {
                     matches!(
@@ -369,7 +371,11 @@ impl<'a> SideTableContext<'a> {
                 return Err(crate::reject(
                     machine_id,
                     crate::SourceOrigin::of(definition.name.source_span()),
-                    "a linear field in an existential package requires a [linear] package",
+                    if multiplicity == StructuralMultiplicity::Unrestricted {
+                        "a [copy] declaration cannot contain a [linear] field because copying it would duplicate ownership"
+                    } else {
+                        "a linear field in an existential package requires a [linear] package"
+                    },
                 ));
             }
         }

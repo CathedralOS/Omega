@@ -1016,6 +1016,68 @@ impl<'a> SideTableContext<'a> {
         Ok(qualification)
     }
 
+    // A direct mutable slice carries permission on the parameter, not in
+    // the descriptor. The descriptor borrows the elements, so it has no
+    // linear cleanup of its own even when the owned slice is linear.
+    pub(crate) fn lower_parameter_carrier(
+        &mut self,
+        machine_id: MachineId,
+        type_reference: TypeReferenceHandle,
+        type_id: TypeId,
+        spec_type_args: &[u32],
+    ) -> Checked<Option<ValueType>> {
+        if self.slice_reference_access(type_id) != Some(language_core::ReferenceAccess::Mutable) {
+            return self.lower_type_for_reference(
+                machine_id,
+                type_reference,
+                type_id,
+                spec_type_args,
+            );
+        }
+        let inner = self
+            .typed
+            .type_pool
+            .row(type_id)
+            .and_then(|row| TypeId::new(row.data_first))
+            .ok_or_else(|| {
+                refuse(
+                    machine_id,
+                    Construct::Machine,
+                    Unserved::Type("missing slice referent"),
+                )
+            })?;
+        let mut carrier =
+            self.lower_type_for_reference(machine_id, type_reference, inner, spec_type_args)?;
+        if let Some(ValueType::Record(record_id, _, _)) = &mut carrier
+            && let Some(record) = self.records.get(*record_id)
+            && matches!(record.shape, StorageShape::ElementView { access: None, .. })
+            && record.multiplicity == StructuralMultiplicity::Linear
+        {
+            let identity = format!("borrowed#{}", record.identity);
+            let existing = self
+                .records
+                .iter()
+                .find_map(|(id, row)| (row.identity == identity).then_some(id));
+            *record_id = if let Some(id) = existing {
+                id
+            } else {
+                let descriptor = RecordType {
+                    identity,
+                    multiplicity: StructuralMultiplicity::Affine,
+                    ..record.clone()
+                };
+                self.record_metadata.push(LoweredRecordMetadata {
+                    owner: None,
+                    field_names: Vec::new(),
+                    case_names: Vec::new(),
+                    case_field_names: CaseFieldNames::new(),
+                });
+                self.records.push(descriptor)
+            };
+        }
+        Ok(carrier)
+    }
+
     pub(crate) fn lower_type_for_reference(
         &mut self,
         machine_id: MachineId,
