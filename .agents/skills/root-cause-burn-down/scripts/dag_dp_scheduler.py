@@ -261,6 +261,26 @@ def pick_best_host(node: Node, hosts: dict[str, HostSpec], load_alpha: float) ->
     return best, best_teff
 
 
+def evaluate_circuit_breakers(lane_telemetry: dict[str, dict]) -> dict[str, list[str]]:
+    """Flag lanes where >= 2 smell signals trip (fragmentation, bloat, churn)."""
+    tripped: dict[str, list[str]] = {}
+    for lane, stats in lane_telemetry.items():
+        reasons: list[str] = []
+        items = int(stats.get("failing_items", 0))
+        sites = int(stats.get("distinct_sites", 0))
+        if items > 50 and sites * 10 > items * 7:
+            reasons.append(f"fragmentation={sites}/{items} ({sites / items:.2f})")
+        loc_per_fix = float(stats.get("loc_per_fix", 0.0))
+        if loc_per_fix > 30.0:
+            reasons.append(f"bloat={loc_per_fix:.0f} LOC/fix")
+        churn = int(stats.get("module_churn", 0))
+        if churn >= 4:
+            reasons.append(f"churn={churn} consecutive PRs")
+        if len(reasons) >= 2:
+            tripped[lane] = reasons
+    return tripped
+
+
 def schedule_frontier(
     nodes: dict[str, Node],
     score: dict[str, float],
@@ -268,7 +288,9 @@ def schedule_frontier(
     pin_caps: dict[str, int],
     max_total_workers: int,
     load_alpha: float,
+    tripped_lanes: dict[str, list[str]] | None = None,
 ):
+    tripped_lanes = tripped_lanes or {}
     active_pins: dict[str, int] = defaultdict(int)
     active_writes: set[str] = set()
     active_count = 0
@@ -296,6 +318,9 @@ def schedule_frontier(
     for node in ready:
         if active_count >= max_total_workers:
             skipped.append((node.id, f"global cap ({max_total_workers})"))
+            continue
+        if node.pin_group in tripped_lanes:
+            skipped.append((node.id, f"CIRCUIT BREAKER ({node.pin_group}): {', '.join(tripped_lanes[node.pin_group])}"))
             continue
         if active_pins[node.pin_group] >= pin_caps.get(node.pin_group, 99):
             skipped.append((node.id, f"pin cap ({node.pin_group})"))
@@ -375,6 +400,7 @@ def main() -> int:
     raw_nodes = {entry["id"]: parse_node(entry) for entry in spec["nodes"]}
     nodes = coalesce_leaves(raw_nodes, int(spec.get("b_min_weight", 25)))
     topo, unlock, depth, score = run_bottom_up_dp(nodes)
+    tripped_lanes = evaluate_circuit_breakers(spec.get("lane_telemetry", {}))
     picked, skipped = schedule_frontier(
         nodes,
         score,
@@ -382,6 +408,7 @@ def main() -> int:
         spec.get("pin_caps", {"none": 99, "bootstrap-pins": 2, "stage05": 2}),
         int(spec.get("max_total_workers", 4)),
         float(spec.get("load_alpha", 0.75)),
+        tripped_lanes,
     )
 
     print("HOST FLEET CAPACITY (post-dispatch):")
@@ -414,6 +441,10 @@ def main() -> int:
             f"  + {node.id} -> {host.name} (T_eff={t_eff:.2f}, pin={node.pin_group}, "
             f"W={node.weight}, Score={score[node.id]:.1f}): {node.desc}"
         )
+    if tripped_lanes:
+        print("\nCIRCUIT BREAKER ALERTS (RUN 1-WORKER HIDDEN-HUB AUDIT FIRST):")
+        for lane, reasons in tripped_lanes.items():
+            print(f"  ! lane={lane}: {', '.join(reasons)}")
     if skipped:
         print("HELD BACK:")
         for node_id, reason in skipped:
