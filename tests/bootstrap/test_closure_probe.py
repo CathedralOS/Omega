@@ -12,14 +12,17 @@ from independent import closure_probe as probe
 
 
 class ClosureProbeTests(unittest.TestCase):
-    def test_source_text_packet_preserves_file_and_dependency(self):
+    def test_source_text_packet_preserves_files_and_dependency(self):
         wire, count, locations = probe.packet(*probe.LADDER[0])
         self.assertEqual(count, 2)
-        self.assertEqual(struct.unpack_from("<3I", wire, 8), (2, 1, 2))
+        self.assertEqual(struct.unpack_from("<3I", wire, 8), (2, 1, 3))
         arena = wire[-struct.unpack_from("<I", wire, 32)[0]:]
-        start, end, path = locations[1]
-        self.assertEqual(path, "source/foundation/source-text/source_text.omg")
-        self.assertEqual(arena[start:end], (probe.construct.ROOT / path).read_bytes())
+        self.assertCountEqual([path for _, _, path in locations[1:]], [
+            "source/foundation/source-text/float_literal.omg",
+            "source/foundation/source-text/source_text.omg",
+        ])
+        for start, end, path in locations[1:]:
+            self.assertEqual(arena[start:end], (probe.construct.ROOT / path).read_bytes())
         self.assertIn(b"|subject|::span_len(", arena)
 
     def test_backend_packet_includes_implicit_core_and_transitive_sources(self):
@@ -52,7 +55,9 @@ class ClosureProbeTests(unittest.TestCase):
 
     def test_histogram_counts_zero_and_repeated_offsets_only_on_refusal(self):
         case = probe.LADDER[0]
-        start = probe.packet(*case)[2][1][0]
+        _, _, locations = probe.packet(*case)
+        start = next(start for start, _, path in locations
+                     if path == "source/foundation/source-text/source_text.omg")
         replies = [(0, struct.pack("<BiI", 0, code, offset))
                    for code, offset in [(1, 0), (2, start), (3, start)]]
         replies.append((0, struct.pack("<Bi", 0, 3)))
