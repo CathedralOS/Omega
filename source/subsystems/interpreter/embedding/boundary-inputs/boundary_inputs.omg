@@ -246,3 +246,17 @@ public machine bi_validate_structural_input_indices(
 ) -> |avi|::InputIndexValidationResult {
     |avi|::validate_structural_input_indices(argument_count, scalar_fields, boolean_fields, primitive_value_arguments, byte_array_arguments)
 }
+
+public machine bi_entry_scratch_acquire(
+    slot: @mutable |sc|::EntryScratchSlot
+) -> |sc|::EntryDescriptionHeader {
+    |sc|::entry_scratch_acquire(slot)
+}
+
+public machine bi_entry_scratch_release(
+    slot: @mutable |sc|::EntryScratchSlot,
+    entry: @mutable |sc|::EntryDescriptionHeader,
+    leaf_byte_size: u64
+) -> bool {
+    |sc|::entry_scratch_release(slot, entry, leaf_byte_size)
+}

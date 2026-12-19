@@ -1228,3 +1228,111 @@ public machine validate_immutable_byte_contents(
             }
     }
 }
+
+// ---------------------------------------------------------------------------
+// Per-worker EntryDescription leaf-scratch reuse (`#21667`, `contents.rs`)
+// ---------------------------------------------------------------------------
+
+// Maximum idle leaf-scratch bytes retained per worker (`8 << 20` = 8 MiB).
+public const ENTRY_SCRATCH_MAX_IDLE_BYTES: u64 = 8388608u64;
+
+public data EntryScratchSlot [copy] {
+    has_buffer: bool;
+    buffer_id: u64;
+    capacity_leaves: u64;
+}
+
+public data EntryDescriptionHeader [copy] {
+    buffer_id: u64;
+    capacity_leaves: u64;
+    leaf_count: u64;
+    requires_erased_establishment: bool;
+    requires_atomic_storage: bool;
+}
+
+public machine entry_scratch_slot_empty(
+) -> EntryScratchSlot
+    reaches none
+{
+    EntryScratchSlot { has_buffer: false, buffer_id: 0u64, capacity_leaves: 0u64 }
+}
+
+// Mirrors `(8 << 20) / size_of::<StorageLeaf>()` (`contents.rs::EntryDescription::drop`).
+public machine entry_scratch_max_idle_leaves(
+    leaf_byte_size: u64
+) -> u64
+    reaches none
+{
+    match leaf_byte_size == 0u64 {
+        true -> 0u64,
+        false -> ENTRY_SCRATCH_MAX_IDLE_BYTES / leaf_byte_size
+    }
+}
+
+// Mirrors `EntryDescription::new`: takes exclusive ownership of the worker's
+// idle leaf buffer (leaving the slot empty for any nested sequence validation)
+// and initializes leaf_count and establishment/atomic flags fresh.
+public machine entry_scratch_acquire(
+    slot: @mutable EntryScratchSlot
+) -> EntryDescriptionHeader
+    reaches none
+{
+    match slot.has_buffer {
+        false ->
+            EntryDescriptionHeader {
+                buffer_id: 0u64,
+                capacity_leaves: 0u64,
+                leaf_count: 0u64,
+                requires_erased_establishment: false,
+                requires_atomic_storage: false
+            },
+        true -> {
+            let taken_id: u64 = slot.buffer_id;
+            let taken_cap: u64 = slot.capacity_leaves;
+            slot.has_buffer = false;
+            slot.buffer_id = 0u64;
+            slot.capacity_leaves = 0u64;
+            EntryDescriptionHeader {
+                buffer_id: taken_id,
+                capacity_leaves: taken_cap,
+                leaf_count: 0u64,
+                requires_erased_establishment: false,
+                requires_atomic_storage: false
+            }
+        }
+    }
+}
+
+// Mirrors `EntryDescription::drop`: clears leaves/flags, refuses to retain
+// idle buffers larger than 8 MiB, and keeps whichever of the returning buffer
+// or an already-parked idle buffer has larger capacity. Returns `true` when
+// `entry`'s buffer is retained in `slot`.
+public machine entry_scratch_release(
+    slot: @mutable EntryScratchSlot,
+    entry: @mutable EntryDescriptionHeader,
+    leaf_byte_size: u64
+) -> bool
+    reaches none
+{
+    let cap: u64 = entry.capacity_leaves;
+    let buf_id: u64 = entry.buffer_id;
+    entry.leaf_count = 0u64;
+    entry.requires_erased_establishment = false;
+    entry.requires_atomic_storage = false;
+    entry.buffer_id = 0u64;
+    entry.capacity_leaves = 0u64;
+    let max_leaves: u64 = entry_scratch_max_idle_leaves(leaf_byte_size);
+    match cap == 0u64 || cap > max_leaves {
+        true -> false,
+        false ->
+            match slot.has_buffer && slot.capacity_leaves > cap {
+                true -> false,
+                false -> {
+                    slot.has_buffer = true;
+                    slot.buffer_id = buf_id;
+                    slot.capacity_leaves = cap;
+                    true
+                }
+            }
+    }
+}
