@@ -5,6 +5,7 @@
 // - `catalog.omg`                — catalog indexing
 // - `member.omg`                 — frozen member file and entry lookup
 
+use {wire}/hashes/digest_encoder.omg as dde;
 use {wire}/hashes/sha256.omg as sha;
 use bundled_store_and_prep.omg as bs;
 use catalog.omg as cat;
@@ -50,6 +51,54 @@ public machine encode_verified_envelope_into(
     ensures result.total_len <= out.length
 {
     |bs|::encode_verified_envelope_into(h, key, payload, out)
+}
+
+public machine hash_capture_v4(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    entries: @[|bs|::CapturedTreeEntry],
+    pool: @[u8]
+) -> u8 {
+    |bs|::hash_capture_v4(enc, entries, pool)
+}
+
+public machine payload_digest_v4(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    magic: @[u8],
+    key: @[u8; 32],
+    payload: @[u8]
+) -> [u8; 32] {
+    |bs|::payload_digest_v4(enc, magic, key, payload)
+}
+
+public machine encode_verified_envelope_v4_into(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    key: @[u8; 32],
+    payload: @[u8],
+    out: @mutable [u8]
+) -> |bs|::EnvelopeEncodeResult
+    ensures result.total_len <= out.length
+{
+    |bs|::encode_verified_envelope_v4_into(enc, key, payload, out)
+}
+
+public machine verify_envelope_v4(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    expected_key: @[u8; 32],
+    envelope: @[u8],
+    envelope_len: u64
+) -> u8
+    requires envelope_len <= envelope.length
+{
+    |bs|::verify_envelope_v4(enc, expected_key, envelope, envelope_len)
+}
+
+public machine validate_bundled_handoff_identity(
+    root_package_id: u64,
+    expected_purpose: u8,
+    expected_target: u32,
+    handoff: |bs|::BundledHandoffIdentity
+) -> u8 {
+    |bs|::validate_bundled_handoff_identity(root_package_id, expected_purpose, expected_target, handoff)
 }
 
 public machine load_retained_revision_slice(

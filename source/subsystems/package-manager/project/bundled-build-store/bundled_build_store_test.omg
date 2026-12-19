@@ -1,5 +1,6 @@
 // Functional tests for `pm_bundled_build_store`.
 
+use {wire}/hashes/digest_encoder.omg as dde;
 use {wire}/hashes/sha256.omg as sha;
 use bundled_build_store.omg as entry;
 use bundled_store_and_prep.omg as bs;
@@ -946,4 +947,141 @@ public machine test_unbounded_bundled_store_and_prep_slices(
     // Negative twin: undersized policy output (20 < 24) fails closed.
     mutable short_pol: [u32; 20];
     require_true(!|entry|::collect_policy_targets_into(@req16[..], @lock_t16[..], @mutable short_pol[..]).ok);
+}
+
+machine digests_equal_32(
+    a: @[u8; 32],
+    b: @[u8; 32],
+    idx: u64
+) -> bool
+    requires idx <= 32u64
+    terminates by 32u64 - idx
+{
+    transition idx < 32u64 {
+        false -> true,
+        true ->
+            match a[idx] == b[idx] {
+                false -> false,
+                true -> digests_equal_32(a, b, idx + 1u64)
+            }
+    }
+}
+
+public machine test_omgbund4_blake3_capture_and_verified_envelope(
+    bufs: @mutable StoreTestBufs
+)
+    satisfies BundledBuildStoreTests::run
+    crashes? Trap
+{
+    // 1. Captured source tree commitment (`hash_capture_v4`):
+    //    pool = "src" (0..3) | "src/a.omg" (3..12) | "hello" (12..17) | "src/empty" (17..26) | "src/link" (26..34) | "a.omg" (34..39)
+    let pool: [u8; 39] = "srcsrc/a.omghellosrc/emptysrc/linka.omg";
+    mutable entries: [|bs|::CapturedTreeEntry; 4] = [
+        |bs|::CapturedTreeEntry {
+            path_start: 0u64,
+            path_len: 3u64,
+            node_kind: |bs|::CAPTURE_NODE_DIRECTORY,
+            executable: false,
+            data_start: 0u64,
+            data_len: 0u64
+        },
+        |bs|::CapturedTreeEntry {
+            path_start: 3u64,
+            path_len: 9u64,
+            node_kind: |bs|::CAPTURE_NODE_FILE,
+            executable: true,
+            data_start: 12u64,
+            data_len: 5u64
+        },
+        |bs|::CapturedTreeEntry {
+            path_start: 17u64,
+            path_len: 9u64,
+            node_kind: |bs|::CAPTURE_NODE_FILE,
+            executable: false,
+            data_start: 0u64,
+            data_len: 0u64
+        },
+        |bs|::CapturedTreeEntry {
+            path_start: 26u64,
+            path_len: 8u64,
+            node_kind: |bs|::CAPTURE_NODE_SYMLINK,
+            executable: false,
+            data_start: 34u64,
+            data_len: 5u64
+        }
+    ];
+
+    mutable enc: |dde|::DomainDigestEncoder;
+    |dde|::dde_init(@mutable enc, "omega-bundled-build-store-v2");
+    |dde|::dde_byte(@mutable enc, 0u8);
+    require_true(|entry|::hash_capture_v4(@mutable enc, @entries[..], @pool[..]) == |bs|::STORE_OK);
+    let dig_a: [u8; 32] = |dde|::dde_finish(@enc);
+
+    // Deterministic re-hash matches identically.
+    |dde|::dde_init(@mutable enc, "omega-bundled-build-store-v2");
+    |dde|::dde_byte(@mutable enc, 0u8);
+    require_true(|entry|::hash_capture_v4(@mutable enc, @entries[..], @pool[..]) == |bs|::STORE_OK);
+    let dig_b: [u8; 32] = |dde|::dde_finish(@enc);
+    require_true(digests_equal_32(@dig_a, @dig_b, 0u64));
+
+    // Flipping executable flag changes capture digest.
+    entries[1u64].executable = false;
+    |dde|::dde_init(@mutable enc, "omega-bundled-build-store-v2");
+    |dde|::dde_byte(@mutable enc, 0u8);
+    require_true(|entry|::hash_capture_v4(@mutable enc, @entries[..], @pool[..]) == |bs|::STORE_OK);
+    let dig_no_exec: [u8; 32] = |dde|::dde_finish(@enc);
+    require_true(!digests_equal_32(@dig_a, @dig_no_exec, 0u64));
+
+    // Empty file vs directory at same path produce distinct digests.
+    entries[1u64].executable = true;
+    entries[2u64].node_kind = |bs|::CAPTURE_NODE_DIRECTORY;
+    |dde|::dde_init(@mutable enc, "omega-bundled-build-store-v2");
+    |dde|::dde_byte(@mutable enc, 0u8);
+    require_true(|entry|::hash_capture_v4(@mutable enc, @entries[..], @pool[..]) == |bs|::STORE_OK);
+    let dig_dir_instead: [u8; 32] = |dde|::dde_finish(@enc);
+    require_true(!digests_equal_32(@dig_a, @dig_dir_instead, 0u64));
+
+    // Negative twin: unknown node_kind or OOB span fails closed with ERR_INVALID_CAPTURE_NODE.
+    entries[2u64].node_kind = 9u8;
+    require_true(|entry|::hash_capture_v4(@mutable enc, @entries[..], @pool[..]) == |bs|::ERR_INVALID_CAPTURE_NODE);
+    entries[2u64].node_kind = |bs|::CAPTURE_NODE_FILE;
+    entries[2u64].data_start = 38u64;
+    entries[2u64].data_len = 5u64;
+    require_true(|entry|::hash_capture_v4(@mutable enc, @entries[..], @pool[..]) == |bs|::ERR_INVALID_CAPTURE_NODE);
+
+    // 2. OMGBUND4 key-bound BLAKE3 envelope round-trip + tamper refusals.
+    bufs.key[0u64] = 0x11u8;
+    bufs.key[31u64] = 0x22u8;
+    let payload: [u8; 16] = "bundled-v4-entry";
+    mutable env_buf: [u8; 128];
+    let enc_res: |bs|::EnvelopeEncodeResult = |entry|::encode_verified_envelope_v4_into(@mutable enc, @bufs.key, @payload[..], @mutable env_buf[..]);
+    require_true(enc_res.err == |bs|::STORE_OK && enc_res.total_len == 88u64);
+    require_true(|entry|::verify_envelope_v4(@mutable enc, @bufs.key, @env_buf[..], 88u64) == |bs|::STORE_OK);
+
+    // Tampering payload, magic, or expected key fails closed with ERR_VERIFICATION_FAILED.
+    env_buf[87u64] = env_buf[87u64] ^ 1u8;
+    require_true(|entry|::verify_envelope_v4(@mutable enc, @bufs.key, @env_buf[..], 88u64) == |bs|::ERR_VERIFICATION_FAILED);
+    env_buf[87u64] = env_buf[87u64] ^ 1u8;
+
+    env_buf[7u64] = 50u8; // '2' instead of '4' -> OMGBUND2 fails key-bound digest check
+    require_true(|entry|::verify_envelope_v4(@mutable enc, @bufs.key, @env_buf[..], 88u64) == |bs|::ERR_VERIFICATION_FAILED);
+    env_buf[7u64] = 52u8; // restore '4'
+
+    mutable other_key: [u8; 32] = bufs.key;
+    other_key[0u64] = 0x99u8;
+    require_true(|entry|::verify_envelope_v4(@mutable enc, @other_key, @env_buf[..], 88u64) == |bs|::ERR_VERIFICATION_FAILED);
+
+    // Truncated envelope fails closed with ERR_INVALID_LENGTH.
+    require_true(|entry|::verify_envelope_v4(@mutable enc, @bufs.key, @env_buf[..], 71u64) == |bs|::ERR_INVALID_LENGTH);
+
+    // 3. Bundled handoff identity validation (`BundledStoreRecord::read` parity).
+    let good_handoff: |bs|::BundledHandoffIdentity = |bs|::BundledHandoffIdentity {
+        package_id: 42u64,
+        purpose: |bs|::PURPOSE_PRODUCT,
+        target: 7u32
+    };
+    require_true(|entry|::validate_bundled_handoff_identity(42u64, |bs|::PURPOSE_PRODUCT, 7u32, good_handoff) == |bs|::STORE_OK);
+    require_true(|entry|::validate_bundled_handoff_identity(43u64, |bs|::PURPOSE_PRODUCT, 7u32, good_handoff) == |bs|::ERR_HANDOFF_MISMATCH);
+    require_true(|entry|::validate_bundled_handoff_identity(42u64, |bs|::PURPOSE_BUILD, 7u32, good_handoff) == |bs|::ERR_HANDOFF_MISMATCH);
+    require_true(|entry|::validate_bundled_handoff_identity(42u64, |bs|::PURPOSE_PRODUCT, 8u32, good_handoff) == |bs|::ERR_HANDOFF_MISMATCH);
 }
