@@ -97,7 +97,9 @@ fn validate_incoming_location(
     let (location, opaque) = match location {
         StructuralSourceLocation::IncomingBorrowedPointer { location } => (location, false),
         StructuralSourceLocation::IncomingOpaquePointer { location } => (location, true),
-        _ => return Err(invalid()),
+        StructuralSourceLocation::Stack { .. }
+        | StructuralSourceLocation::IncomingIndirectPointer { .. }
+        | StructuralSourceLocation::IncomingIndirectStackPointer { .. } => return Err(invalid()),
     };
     let scalar_descriptor =
         placement.shape.class == calling_conventions::ValueClass::BorrowedScalarReference;
@@ -183,21 +185,28 @@ pub(in crate::function_fragments) fn validate_settlements(
                 .get(cursor)
                 .ok_or(Error::Mismatch("missing structural settlement"))?;
             cursor += 1;
-            let selected_instructions::SelectedBoundarySettlementPayload::ClaimCompletion(expected) =
-                &located.settlement
-            else {
-                match located.settlement {
-                    selected_instructions::SelectedBoundarySettlementPayload::HostedExitProcessI32 { .. } => {
-                        process_exit::validate(source, placed.machine, located, actual)?
-                    }
-                    _ => {
-                        let frame = frames
-                            .get_or_insert_with(|| source::frame_index(source))
-                            .unique(placed.machine, "shared frame has no unique function geometry")?;
-                        byte_output::validate(source, placed.machine, frame, located, actual)?
-                    }
+            let expected = match &located.settlement {
+                selected_instructions::SelectedBoundarySettlementPayload::ClaimCompletion(
+                    expected,
+                ) => expected,
+                selected_instructions::SelectedBoundarySettlementPayload::HostedExitProcessI32 {
+                    ..
+                } => {
+                    process_exit::validate(source, placed.machine, located, actual)?;
+                    continue;
                 }
-                continue;
+                selected_instructions::SelectedBoundarySettlementPayload::HostedWriteByteI32 {
+                    ..
+                } => {
+                    let frame = frames
+                        .get_or_insert_with(|| source::frame_index(source))
+                        .unique(
+                            placed.machine,
+                            "shared frame has no unique function geometry",
+                        )?;
+                    byte_output::validate(source, placed.machine, frame, located, actual)?;
+                    continue;
+                }
             };
             let row = &actual.settlement;
             validate_settlement_position(fragment, located, row.code_offset)?;

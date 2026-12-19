@@ -80,7 +80,17 @@ impl FixedActivationLayout {
         let expected_policy = CallingPolicy::native_for_target(target);
         let expected_shadow = match expected_policy {
             CallingPolicy::MicrosoftX64 => 32,
-            _ => 0,
+            CallingPolicy::SystemVAMD64
+            | CallingPolicy::Aapcs64
+            | CallingPolicy::LinuxSyscallX86_64
+            | CallingPolicy::LinuxSyscallAarch64
+            | CallingPolicy::DarwinAapcs64
+            | CallingPolicy::Wasm32Core
+            | CallingPolicy::Wasm64Core
+            | CallingPolicy::WasmCanonicalAbi
+            | CallingPolicy::Alpha
+            | CallingPolicy::RiscvLp64d
+            | CallingPolicy::LinuxSyscallRiscv64 => 0,
         };
         if !matches!(
             target.architecture,

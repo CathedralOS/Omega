@@ -332,7 +332,10 @@ fn physical_stack_facts(artifact: &ObjectArtifact) -> PhysicalStackProgram {
                     {
                         LocalStackExtent::HostedInstruction { known_bytes }
                     }
-                    other => other,
+                    other @ LocalStackExtent::Finite(_)
+                    | other @ LocalStackExtent::HostedInstruction { .. }
+                    | other @ LocalStackExtent::Conflicting
+                    | other @ LocalStackExtent::Unaccounted => other,
                 };
                 let mut calls = Vec::with_capacity(
                     function.unit_call_stacks.len() + function.scalar_call_stacks.len(),

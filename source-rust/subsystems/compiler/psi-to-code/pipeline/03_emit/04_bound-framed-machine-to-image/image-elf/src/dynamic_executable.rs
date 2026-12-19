@@ -180,7 +180,20 @@ fn emit_dynamic_bytes(
     let (machine, format) = match plan.target {
         TargetProfile::LinuxX64 => (EM_X86_64, "elf64-x86-64-dynamic-executable"),
         TargetProfile::LinuxArm64 => (EM_AARCH64, "elf64-aarch64-dynamic-executable"),
-        _ => {
+        TargetProfile::MacosArm64
+        | TargetProfile::MacosX64
+        | TargetProfile::WindowsX64
+        | TargetProfile::WindowsArm64
+        | TargetProfile::UefiX64
+        | TargetProfile::CrossPlatformCli
+        | TargetProfile::LocalUnchecked
+        | TargetProfile::AlphaBootstrap
+        | TargetProfile::Wasm32Wasi
+        | TargetProfile::Wasm32Freestanding
+        | TargetProfile::Wasm32WasiP2
+        | TargetProfile::Wasm64Wasi
+        | TargetProfile::Wasm64Freestanding
+        | TargetProfile::LinuxRiscv64 => {
             return Err(Diagnostic::error(
                 "dynamic ELF emission requires an exact Linux x86-64 or AArch64 target",
             )

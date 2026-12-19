@@ -119,7 +119,20 @@ pub(crate) fn classify_import_relocations(
             R_AARCH64_JUMP_SLOT,
             R_AARCH64_ABS64,
         ),
-        _ => {
+        TargetProfile::MacosArm64
+        | TargetProfile::MacosX64
+        | TargetProfile::WindowsX64
+        | TargetProfile::WindowsArm64
+        | TargetProfile::UefiX64
+        | TargetProfile::CrossPlatformCli
+        | TargetProfile::LocalUnchecked
+        | TargetProfile::AlphaBootstrap
+        | TargetProfile::Wasm32Wasi
+        | TargetProfile::Wasm32Freestanding
+        | TargetProfile::Wasm32WasiP2
+        | TargetProfile::Wasm64Wasi
+        | TargetProfile::Wasm64Freestanding
+        | TargetProfile::LinuxRiscv64 => {
             return Err(Diagnostic::error(
                 "ELF procedure linkage requires an exact Linux x86-64 or AArch64 profile",
             )
@@ -245,7 +258,20 @@ fn validate_call_site(
             )?;
             relocation.offset
         }
-        _ => unreachable!(),
+        TargetProfile::MacosArm64
+        | TargetProfile::MacosX64
+        | TargetProfile::WindowsX64
+        | TargetProfile::WindowsArm64
+        | TargetProfile::UefiX64
+        | TargetProfile::CrossPlatformCli
+        | TargetProfile::LocalUnchecked
+        | TargetProfile::AlphaBootstrap
+        | TargetProfile::Wasm32Wasi
+        | TargetProfile::Wasm32Freestanding
+        | TargetProfile::Wasm32WasiP2
+        | TargetProfile::Wasm64Wasi
+        | TargetProfile::Wasm64Freestanding
+        | TargetProfile::LinuxRiscv64 => unreachable!(),
     };
     Ok(DirectImportCallSite {
         instruction_offset,
@@ -465,13 +491,39 @@ pub(crate) fn resolve_dynamic_relocations(
                 ));
             }
         }
-        _ => unreachable!(),
+        TargetProfile::MacosArm64
+        | TargetProfile::MacosX64
+        | TargetProfile::WindowsX64
+        | TargetProfile::WindowsArm64
+        | TargetProfile::UefiX64
+        | TargetProfile::CrossPlatformCli
+        | TargetProfile::LocalUnchecked
+        | TargetProfile::AlphaBootstrap
+        | TargetProfile::Wasm32Wasi
+        | TargetProfile::Wasm32Freestanding
+        | TargetProfile::Wasm32WasiP2
+        | TargetProfile::Wasm64Wasi
+        | TargetProfile::Wasm64Freestanding
+        | TargetProfile::LinuxRiscv64 => unreachable!(),
     }
 
     let call_kind = match plan.target {
         TargetProfile::LinuxX64 => FixupKind::X86PcRelative32,
         TargetProfile::LinuxArm64 => FixupKind::Aarch64Branch26,
-        _ => unreachable!(),
+        TargetProfile::MacosArm64
+        | TargetProfile::MacosX64
+        | TargetProfile::WindowsX64
+        | TargetProfile::WindowsArm64
+        | TargetProfile::UefiX64
+        | TargetProfile::CrossPlatformCli
+        | TargetProfile::LocalUnchecked
+        | TargetProfile::AlphaBootstrap
+        | TargetProfile::Wasm32Wasi
+        | TargetProfile::Wasm32Freestanding
+        | TargetProfile::Wasm32WasiP2
+        | TargetProfile::Wasm64Wasi
+        | TargetProfile::Wasm64Freestanding
+        | TargetProfile::LinuxRiscv64 => unreachable!(),
     };
     for slot in &plan.linkage.slots {
         for site in &slot.call_sites {
@@ -644,7 +696,8 @@ fn collect_plt_operands(
             ImportOperandKind::Aarch64Page21 => FixupKind::Aarch64Page21,
             ImportOperandKind::Aarch64PageOffset12 { scale: 3 } => FixupKind::Aarch64Load64Low12,
             ImportOperandKind::Aarch64PageOffset12 { scale: 0 } => FixupKind::Aarch64AddLow12,
-            _ => {
+            ImportOperandKind::X86SignedOrdinal32
+            | ImportOperandKind::Aarch64PageOffset12 { .. } => {
                 return Err(Diagnostic::error("unsupported encoded ELF import operand")
                     .with_refusal_kind(diagnostics::NativeRefusalKind::ElfImageEmissionFailed));
             }
@@ -663,7 +716,10 @@ fn collect_plt_operands(
                 FixupTarget::GotPltHeaderWord { word_index: 2 }
             }
             ImportOperandTarget::ResolverEntry if ordinal.is_some() => FixupTarget::PltHeader,
-            _ => {
+            ImportOperandTarget::LoaderContext
+            | ImportOperandTarget::LoaderResolver
+            | ImportOperandTarget::ResolverEntry
+            | ImportOperandTarget::BindingOrdinal => {
                 return Err(Diagnostic::error(
                     "encoded ELF import operand has an invalid symbolic target",
                 )

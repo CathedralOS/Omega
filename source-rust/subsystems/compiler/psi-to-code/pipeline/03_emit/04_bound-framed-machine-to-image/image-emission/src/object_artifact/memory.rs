@@ -127,7 +127,41 @@ impl ObjectArtifact {
                 MachineEncodedMemoryEffect::TemporaryStackStorageV1 { .. } => {
                     rows[i].temporary_sites += 1
                 }
-                _ => {}
+                MachineEncodedMemoryEffect::NoneV1
+                | MachineEncodedMemoryEffect::ReadActivationStackV1 { .. }
+                | MachineEncodedMemoryEffect::WriteReturnAddressBelowStackPointerV1 { .. }
+                | MachineEncodedMemoryEffect::ReadPointerV1 { .. }
+                | MachineEncodedMemoryEffect::WriteFrameStorageV1 { .. }
+                | MachineEncodedMemoryEffect::ReadIndexedPointerV1 { .. }
+                | MachineEncodedMemoryEffect::HostedWriteByteV1 { .. }
+                | MachineEncodedMemoryEffect::WritePointerV1 { .. }
+                | MachineEncodedMemoryEffect::PackedBinary16BytesV1 { .. }
+                | MachineEncodedMemoryEffect::PackedUnary16To16BytesV1 { .. }
+                | MachineEncodedMemoryEffect::PackedUnary8To16BytesV1 { .. }
+                | MachineEncodedMemoryEffect::PackedUnary16To8BytesV1 { .. }
+                | MachineEncodedMemoryEffect::PackedUnary4To16BytesV1 { .. }
+                | MachineEncodedMemoryEffect::PackedUnary16To4BytesV1 { .. }
+                | MachineEncodedMemoryEffect::PackedVectorLoadBytesV1 { .. }
+                | MachineEncodedMemoryEffect::PackedVectorStoreBytesV1 { .. }
+                | MachineEncodedMemoryEffect::PackedTernary16BytesV1 { .. }
+                | MachineEncodedMemoryEffect::ReadFrameStorageV1 { .. }
+                | MachineEncodedMemoryEffect::AtomicPointerV1 { .. }
+                | MachineEncodedMemoryEffect::ScanByteSequenceV1 { .. }
+                | MachineEncodedMemoryEffect::CompareByteSequencesV1 { .. }
+                | MachineEncodedMemoryEffect::ReadEncodedScalarV1 { .. }
+                | MachineEncodedMemoryEffect::WriteEncodedScalarV1 { .. }
+                | MachineEncodedMemoryEffect::AtomicFenceV1
+                | MachineEncodedMemoryEffect::ReadTableFieldV1 { .. }
+                | MachineEncodedMemoryEffect::PrivateCallbackMaterializationV1
+                | MachineEncodedMemoryEffect::WriteFixedPointerV1 { .. }
+                | MachineEncodedMemoryEffect::TaskRegisterActivationV1 { .. }
+                | MachineEncodedMemoryEffect::SegmentDescriptorReloadV1 { .. }
+                | MachineEncodedMemoryEffect::WriteIndexedPointerV1 { .. }
+                | MachineEncodedMemoryEffect::InstalledInterruptCpuCheckV1 { .. }
+                | MachineEncodedMemoryEffect::InstalledInterruptTaskCommitV1 { .. }
+                | MachineEncodedMemoryEffect::InstalledInterruptTablePublicationV1 { .. }
+                | MachineEncodedMemoryEffect::CatalogFenceV1
+                | MachineEncodedMemoryEffect::ReadScaledIndexV1 { .. } => {}
             }
         }
         Some(rows)

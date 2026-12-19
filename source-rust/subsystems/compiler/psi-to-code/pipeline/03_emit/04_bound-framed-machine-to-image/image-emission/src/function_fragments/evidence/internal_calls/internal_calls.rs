@@ -429,7 +429,10 @@ pub(super) fn place_calls(
             | target_vocabulary::CallSiteOwner::CleanupAction { edge, .. } => {
                 machine_code::SemanticCodeSite::Edge(edge)
             }
-            _ => return Err(Error::Mismatch("Unit call has no attributed span")),
+            target_vocabulary::CallSiteOwner::ExternalCompletion(_)
+            | target_vocabulary::CallSiteOwner::Installation { .. } => {
+                return Err(Error::Mismatch("Unit call has no attributed span"));
+            }
         };
         let attribution = site_lookup
             .find(site)

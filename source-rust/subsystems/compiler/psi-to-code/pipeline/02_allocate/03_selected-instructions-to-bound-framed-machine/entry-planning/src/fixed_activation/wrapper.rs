@@ -87,7 +87,12 @@ pub fn plan_call(
         } => Some((worker, storage)),
         Action::Step { worker, .. } => Some((worker, TerminalActivationStorage::Fixed)),
         Action::StepSplit { worker, .. } => Some((worker, TerminalActivationStorage::Split)),
-        _ => None,
+        Action::Park { .. }
+        | Action::Resume { .. }
+        | Action::ParkLease { .. }
+        | Action::OpenLease { .. }
+        | Action::LeaseGet { .. }
+        | Action::ResumeLease { .. } => None,
     };
     let mut transfer = None;
     let mut entry_bridge = None;

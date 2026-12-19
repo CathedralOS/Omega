@@ -51,7 +51,20 @@ fn data_slot_import_relocations_emit_exact_general_rela_rows() {
             match target {
                 TargetProfile::LinuxX64 => 1,
                 TargetProfile::LinuxArm64 => 257,
-                _ => unreachable!(),
+                TargetProfile::MacosArm64
+                | TargetProfile::MacosX64
+                | TargetProfile::WindowsX64
+                | TargetProfile::WindowsArm64
+                | TargetProfile::UefiX64
+                | TargetProfile::CrossPlatformCli
+                | TargetProfile::LocalUnchecked
+                | TargetProfile::AlphaBootstrap
+                | TargetProfile::Wasm32Wasi
+                | TargetProfile::Wasm32Freestanding
+                | TargetProfile::Wasm32WasiP2
+                | TargetProfile::Wasm64Wasi
+                | TargetProfile::Wasm64Freestanding
+                | TargetProfile::LinuxRiscv64 => unreachable!(),
             }
         );
         assert_eq!(r_addend, 12);
@@ -126,7 +139,20 @@ fn got_plt_header_words_and_import_custody_match_target_abi() {
                     .virtual_address
             ),
             TargetProfile::LinuxArm64 => assert_eq!(got0, 0),
-            _ => unreachable!(),
+            TargetProfile::MacosArm64
+            | TargetProfile::MacosX64
+            | TargetProfile::WindowsX64
+            | TargetProfile::WindowsArm64
+            | TargetProfile::UefiX64
+            | TargetProfile::CrossPlatformCli
+            | TargetProfile::LocalUnchecked
+            | TargetProfile::AlphaBootstrap
+            | TargetProfile::Wasm32Wasi
+            | TargetProfile::Wasm32Freestanding
+            | TargetProfile::Wasm32WasiP2
+            | TargetProfile::Wasm64Wasi
+            | TargetProfile::Wasm64Freestanding
+            | TargetProfile::LinuxRiscv64 => unreachable!(),
         }
         assert_eq!(resolved.import_data_regions.regions.len(), IMPORTS.len());
     }

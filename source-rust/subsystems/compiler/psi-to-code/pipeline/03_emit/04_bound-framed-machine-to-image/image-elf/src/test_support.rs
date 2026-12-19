@@ -8,7 +8,20 @@ pub(crate) fn interpreter(target: TargetProfile) -> NormalizedElfInterpreterPlan
     let interpreter_path = match target {
         TargetProfile::LinuxX64 => b"/lib64/ld-linux-x86-64.so.2".as_slice(),
         TargetProfile::LinuxArm64 => b"/lib/ld-linux-aarch64.so.1".as_slice(),
-        _ => unreachable!(),
+        TargetProfile::MacosArm64
+        | TargetProfile::MacosX64
+        | TargetProfile::WindowsX64
+        | TargetProfile::WindowsArm64
+        | TargetProfile::UefiX64
+        | TargetProfile::CrossPlatformCli
+        | TargetProfile::LocalUnchecked
+        | TargetProfile::AlphaBootstrap
+        | TargetProfile::Wasm32Wasi
+        | TargetProfile::Wasm32Freestanding
+        | TargetProfile::Wasm32WasiP2
+        | TargetProfile::Wasm64Wasi
+        | TargetProfile::Wasm64Freestanding
+        | TargetProfile::LinuxRiscv64 => unreachable!(),
     };
     normalize_elf_interpreter_plan(interpreter_path.to_vec(), target).unwrap()
 }
@@ -221,7 +234,20 @@ pub(crate) fn insert_text_call_relocations(
                     .copy_from_slice(&[0, 0, 0, 0x94]);
                 (instruction_offset, RelocationKind::Aarch64Branch26)
             }
-            _ => unreachable!(),
+            TargetProfile::MacosArm64
+            | TargetProfile::MacosX64
+            | TargetProfile::WindowsX64
+            | TargetProfile::WindowsArm64
+            | TargetProfile::UefiX64
+            | TargetProfile::CrossPlatformCli
+            | TargetProfile::LocalUnchecked
+            | TargetProfile::AlphaBootstrap
+            | TargetProfile::Wasm32Wasi
+            | TargetProfile::Wasm32Freestanding
+            | TargetProfile::Wasm32WasiP2
+            | TargetProfile::Wasm64Wasi
+            | TargetProfile::Wasm64Freestanding
+            | TargetProfile::LinuxRiscv64 => unreachable!(),
         };
         image
             .relocation_table
@@ -279,6 +305,19 @@ pub(crate) fn import_fixture_interpreter_path(target: TargetProfile) -> &'static
     match target {
         TargetProfile::LinuxX64 => b"/lib64/ld-linux-\xfc-x86-64.so.2",
         TargetProfile::LinuxArm64 => b"/lib/ld-linux-\xfb-aarch64.so.1",
-        _ => unreachable!("import fixture uses a Linux target"),
+        TargetProfile::MacosArm64
+        | TargetProfile::MacosX64
+        | TargetProfile::WindowsX64
+        | TargetProfile::WindowsArm64
+        | TargetProfile::UefiX64
+        | TargetProfile::CrossPlatformCli
+        | TargetProfile::LocalUnchecked
+        | TargetProfile::AlphaBootstrap
+        | TargetProfile::Wasm32Wasi
+        | TargetProfile::Wasm32Freestanding
+        | TargetProfile::Wasm32WasiP2
+        | TargetProfile::Wasm64Wasi
+        | TargetProfile::Wasm64Freestanding
+        | TargetProfile::LinuxRiscv64 => unreachable!("import fixture uses a Linux target"),
     }
 }

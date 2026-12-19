@@ -297,6 +297,9 @@ pub fn plan(
                 footprint.add_states(ceiling, ceiling);
             }
             record_row_effects(&mut footprint)?;
+            // Subset dispatch over the 600+ variant ISA `MachineAlternativeFamily` catalog for
+            // control/segment/FX/MSR families whose architectural state extends beyond `record_row_effects`.
+            #[allow(clippy::wildcard_enum_match_arm)]
             match row.alternative.key.family {
                 MachineAlternativeFamily::CodeSegmentReload
                 | MachineAlternativeFamily::DataSegmentReload => {

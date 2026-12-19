@@ -582,7 +582,9 @@ fn windows_x86_64_and_unix_arm64_hosted_receivers_stay_valid() {
             EntrySymbol::PrivateRam(0) => ram,
             EntrySymbol::ObservationHeader(0) => hdr,
             EntrySymbol::Import(i) => import_syms[i],
-            other => panic!("unexpected symbol {other:?}"),
+            other @ EntrySymbol::PrivateRam(_) | other @ EntrySymbol::ObservationHeader(_) => {
+                panic!("unexpected symbol {other:?}")
+            }
         };
         image
             .relocation_table

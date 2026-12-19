@@ -47,7 +47,9 @@ fn stack_switch_replay_rejects_changed_backing_call_restore_and_completion() {
                 }
                 EntrySymbol::Scratch => pointers.push((fixup.offset, storage.scratch)),
                 EntrySymbol::StackTop => pointers.push((fixup.offset, storage.stack_top)),
-                _ => panic!("unexpected unit entry relocation"),
+                EntrySymbol::PrivateRam(_)
+                | EntrySymbol::ObservationHeader(_)
+                | EntrySymbol::Import(_) => panic!("unexpected unit entry relocation"),
             }
         }
         for (field, symbol) in pointers {
