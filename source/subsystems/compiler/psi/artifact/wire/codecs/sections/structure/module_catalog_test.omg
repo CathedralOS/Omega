@@ -1052,7 +1052,14 @@ public machine test_machine_operations_resolve_only_live_callables()
             @mutable goals[..0]
         );
         match valid {
-            true -> require_true(result.status == |codec|::CODEC_OK && result.machine_count == 1 && result.next == bytes.length),
+            true -> {
+                require_true(result.status == |codec|::CODEC_OK && result.machine_count == 1 && result.next == bytes.length);
+                let selected: u64 = match scope {
+                    |body|::CallableScope::Detached -> 0,
+                    |body|::CallableScope::Module { contracts, descriptors } -> 1
+                };
+                require_true(machines[0].body.selected.limit == selected && machines[0].body.selected.words[0] == selected);
+            },
             false -> require_true(result.status == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL && result.machine_count == 0 && result.next == 38)
         }
     }

@@ -1,3 +1,4 @@
+use codecs/sections/structure/machine_body_catalog.omg as machine_body;
 use codecs/layout/record_inputs.omg as inputs;
 use {psi_wire_machine_wire}/machine_wire.omg as formation;
 use {psi_declaration_encoding}/declarations/invocations.omg;
@@ -589,7 +590,7 @@ machine admissible_tables(
         && c.access_view_plan_count == 0 && c.access_lifecycle_plan_count == 0 && c.access_view_input_count == 0 && c.reborrow_restored_call_use_count == 0
         && c.calling_signature_count == 0 && (installed || (c.provider_selection_count == 0 && c.provider_candidate_count == 0)) && c.provider_export_count == 0
         && c.opaque_representation_count == 0 && c.unoptimized_behavior_count == c.machine_count && c.external_provider_count == 0 && c.provider_instance_requirements_count == 0
-        && c.callable_contract_count == 0 && c.callable_descriptor_count == 0 && c.machine_envelope_count == c.machine_count && c.float_meaning_projection_count == 0
+        && (selected || (c.callable_contract_count == 0 && c.callable_descriptor_count == 0)) && c.machine_envelope_count == c.machine_count && c.float_meaning_projection_count == 0
         && c.float_meaning_equality_count == 0 && c.proposition_declaration_count == 0 && c.proposition_application_count == 0 && c.evidence_term_count == 0
         && c.evidence_contract_lane_count == 0 && c.proof_output_call_count == 0 && c.proof_recursive_component_catalog_count == 0 && c.suspension_call_plan_declared_count == 0
         && c.suspension_call_site_count == 0 && c.suspension_call_plan_count == 0 && c.operation_crash_contract_count == 0 && c.target_layout_application_count == 0
@@ -709,7 +710,9 @@ public machine bind_program_graph(
         bodies.length != 0 && (!checked_installation(graph, @tables.boundary_machines[..counts.boundary_machine_count], bodies, 0) || !link_calls(graph, @tables.boundary_machines[..counts.boundary_machine_count], bodies, 0)) ->
             false,
         root == 0 && !selected_seals(@all, count, evidence, checked, 0) -> false,
-        root != 0 && !select_closure(graph, root, evidence, checked) -> false,
+        count > tables.machines.length || counts.callable_descriptor_count > tables.callable_descriptors.length -> false,
+        root != 0 && !select_closure(graph, root, evidence, checked, @tables.machines[..count], @tables.callable_descriptors[..counts.callable_descriptor_count]) ->
+            false,
         counts.service_count > tables.services.length || counts.concrete_reach_count > tables.concrete_reach.length -> false,
         !installed_services(@tables.concrete_reach[..counts.concrete_reach_count], @tables.boundary_machines[..counts.boundary_machine_count], 0) -> false,
         _ -> bind_machines(bytes, tables, identities, counts.service_count, graph, root, @tables.concrete_reach[..counts.concrete_reach_count], 0)
@@ -747,7 +750,9 @@ machine enqueue(
 machine visit(
     selection: @mutable Selection,
     graph: @ScalarGraph,
-    index: u64
+    index: u64,
+    machines: @[|catalog|::MachineEntryRow],
+    descriptors: @[|ccat|::MachineDescriptorRow]
 ) -> bool
     requires index <= selection.queue.length
     terminates by selection.queue.length - index
@@ -767,10 +772,33 @@ machine visit(
                         (index == 0 && row.entry_requires) || row.decl.machine != slot + 1 || start > graph.call_count || size > graph.call_count - start ->
                             false,
                         !append_calls(selection, graph, start, size) -> false,
-                        _ -> visit(selection, graph, index + 1)
+                        slot >= machines.length || !append_selections(selection, @machines[slot].body.selected, descriptors, graph.count, 0) -> false,
+                        _ -> visit(selection, graph, index + 1, machines, descriptors)
                     }
                 }
             }
+        }
+    }
+
+    // SelectMachine keeps the target even if the callable is never
+    // invoked. Its selection consumes no proof-call ordinal.
+    machine append_selections(
+        selection: @mutable Selection,
+        selected: @|machine_body|::DescriptorSet,
+        descriptors: @[|ccat|::MachineDescriptorRow],
+        count: u64,
+        index: u64
+    ) -> bool
+        requires index <= selected.limit
+        terminates by selected.limit - index
+    {
+        let word: u64 = index / 64;
+        transition {
+            index == selected.limit -> true,
+            index >= descriptors.length || word >= selected.words.length -> false,
+            (selected.words[word] & (1u64 << (index % 64))) != 0 && (descriptors[index].descriptor_id != index + 1 || !enqueue(selection, descriptors[index].machine_id, count)) ->
+                false,
+            _ -> append_selections(selection, selected, descriptors, count, index + 1)
         }
     }
 
@@ -839,12 +867,14 @@ public machine select_closure(
     graph: @mutable ScalarGraph,
     root: u64,
     evidence: @[|prefix|::IdentitySlot],
-    checked: @[|seals|::GoalLink]
+    checked: @[|seals|::GoalLink],
+    machines: @[|catalog|::MachineEntryRow],
+    descriptors: @[|ccat|::MachineDescriptorRow]
 ) -> bool {
     mutable selection: Selection = Selection { .. };
     transition {
         graph.count > graph.rows.length || !enqueue(@mutable selection, root, graph.count) -> false,
-        !visit(@mutable selection, graph, 0) || !selected_seals(@selection, graph.count, evidence, checked, 0) -> false,
+        !visit(@mutable selection, graph, 0, machines, descriptors) || !selected_seals(@selection, graph.count, evidence, checked, 0) -> false,
         _ -> {
             graph.has_entry_requirements = false;
             compact(graph, @selection, 0, 0, 0);
