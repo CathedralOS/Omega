@@ -107,11 +107,21 @@ impl Tape {
             return Err("Alpha requires a parameterless unit program entry".into());
         }
 
+        Self::begin_entry_with_constants(plan.entry, &[])
+    }
+
+    pub(crate) fn begin_entry_with_constants(
+        entry: MachineId,
+        constant_inits: &[Instruction],
+    ) -> Result<Self, String> {
         let mut tape = encoding::Tape::default();
         tape.append(&[
             Instruction::Imm(FRAME, STACK_ORIGIN),
             Instruction::Imm(STRIDE, WORD_BYTES),
-            Instruction::Call(Label::Function(plan.entry)),
+        ])?;
+        tape.append(constant_inits)?;
+        tape.append(&[
+            Instruction::Call(Label::Function(entry)),
             Instruction::Halt(RESULT),
         ])?;
         Ok(tape)

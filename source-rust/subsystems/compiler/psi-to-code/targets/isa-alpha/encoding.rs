@@ -7,6 +7,8 @@ use semantic_vocabulary::{BlockId, MachineId};
 // @Volatile: must match the seed loader's maximum raw tape size in
 // `bootstrap/alpha/SEMANTICS.md`.
 const MAX_TAPE_BYTES: usize = 16_777_212;
+const FIRST_CONSTANT_POOL: u8 = 32;
+const CONSTANT_POOL_COUNT: usize = 96; // R32..R127 are unused by selection, binding, and staging.
 
 #[derive(Default)]
 pub(crate) struct Tape {
@@ -182,6 +184,176 @@ impl Tape {
         self.bytes.extend_from_slice(header);
         self.fixups.push((self.bytes.len(), target));
         self.bytes.extend([0; 8]);
+    }
+
+    /// Compact bound physical Alpha instructions using global constant-pool
+    /// registers (`R2` for `WORD_BYTES = 8`, plus up to 96 hot 64-bit constants
+    /// in `R32..R127`) and fallthrough jump elision. Returns `(startup_inits,
+    /// compacted_code)` where `startup_inits` must execute once before entry.
+    pub(crate) fn compact_code(code: Vec<Instruction>) -> (Vec<Instruction>, Vec<Instruction>) {
+        // 1. Count immediate frequencies without hashing (sort + run-length count).
+        let mut immediates: Vec<u64> = code
+            .iter()
+            .filter_map(|&instruction| match instruction {
+                Instruction::Imm(_, bits) if bits != super::WORD_BYTES => Some(bits),
+                _ => None,
+            })
+            .collect();
+        immediates.sort_unstable();
+
+        let mut ranked: Vec<(usize, u64)> = Vec::new();
+        let mut scan = 0usize;
+        while scan < immediates.len() {
+            let bits = immediates[scan];
+            let mut end = scan + 1;
+            while end < immediates.len() && immediates[end] == bits {
+                end += 1;
+            }
+            let count = end - scan;
+            // Each startup `Imm` costs 10 bytes and each pooled use saves at least 7 bytes.
+            if count >= 2 {
+                ranked.push((count, bits));
+            }
+            scan = end;
+        }
+        // Deterministic ordering: highest frequency first, tie-break by value ascending.
+        ranked.sort_unstable_by(|left, right| {
+            right.0.cmp(&left.0).then_with(|| left.1.cmp(&right.1))
+        });
+        ranked.truncate(CONSTANT_POOL_COUNT);
+
+        let mut startup = Vec::with_capacity(ranked.len());
+        let mut pool: Vec<(u64, Register)> = Vec::with_capacity(ranked.len() + 1);
+        pool.push((super::WORD_BYTES, super::STRIDE));
+        for (slot, &(_, bits)) in ranked.iter().enumerate() {
+            let register = Register::Fixed(FIRST_CONSTANT_POOL + slot as u8);
+            startup.push(Instruction::Imm(register, bits));
+            pool.push((bits, register));
+        }
+        pool.sort_unstable_by_key(|&(bits, _)| bits);
+
+        let lookup_constant = |bits: u64| -> Option<Register> {
+            pool.binary_search_by_key(&bits, |&(key, _)| key)
+                .ok()
+                .map(|index| pool[index].1)
+        };
+
+        let is_scratch =
+            |register: Register| -> bool { matches!(register, Register::Fixed(3 | 4 | 5 | 8)) };
+
+        let is_unconditionally_killed_by =
+            |register: Register, next: Option<&Instruction>| -> bool {
+                match next {
+                    Some(&Instruction::Imm(destination, _)) => destination == register,
+                    Some(&Instruction::Mov(destination, source)) => {
+                        destination == register && source != register
+                    }
+                    Some(&Instruction::Load(destination, address))
+                    | Some(&Instruction::LoadByte(destination, address)) => {
+                        destination == register && address != register
+                    }
+                    Some(&Instruction::Return | &Instruction::Trap) => true,
+                    Some(&Instruction::Halt(result)) => result != register,
+                    Some(&Instruction::Call(Label::Function(_))) => true,
+                    _ => false,
+                }
+            };
+
+        // 2. Rewrite `Imm` via constant-pool registers (folding single-use straight-line
+        //    scratch ops) and elide fallthrough jumps and self-moves.
+        let mut compacted = Vec::with_capacity(code.len());
+        let mut index = 0usize;
+        while index < code.len() {
+            let instruction = code[index];
+            if let Instruction::Jump(target) = instruction {
+                let mut lookahead = index + 1;
+                let mut is_fallthrough = false;
+                while let Some(&Instruction::Label(label)) = code.get(lookahead) {
+                    if label == target {
+                        is_fallthrough = true;
+                        break;
+                    }
+                    lookahead += 1;
+                }
+                if is_fallthrough {
+                    index += 1;
+                    continue;
+                }
+            }
+            if let Instruction::Mov(destination, source) = instruction
+                && destination == source
+            {
+                index += 1;
+                continue;
+            }
+            if let Instruction::Imm(destination, bits) = instruction
+                && let Some(const_register) = lookup_constant(bits)
+            {
+                // Fold straight-line `Imm(scratch, K); Op(target, scratch)` when `scratch`
+                // is immediately killed at `index + 2`. Never fold branches because the
+                // taken path does not execute `index + 2`.
+                if is_scratch(destination)
+                    && is_unconditionally_killed_by(destination, code.get(index + 2))
+                {
+                    let folded = match code.get(index + 1).copied() {
+                        Some(Instruction::Add(target, source))
+                            if source == destination && target != destination =>
+                        {
+                            Some(Instruction::Add(target, const_register))
+                        }
+                        Some(Instruction::Sub(target, source))
+                            if source == destination && target != destination =>
+                        {
+                            Some(Instruction::Sub(target, const_register))
+                        }
+                        Some(Instruction::Mul(target, source))
+                            if source == destination && target != destination =>
+                        {
+                            Some(Instruction::Mul(target, const_register))
+                        }
+                        Some(Instruction::Div(target, source))
+                            if source == destination && target != destination =>
+                        {
+                            Some(Instruction::Div(target, const_register))
+                        }
+                        Some(Instruction::Mod(target, source))
+                            if source == destination && target != destination =>
+                        {
+                            Some(Instruction::Mod(target, const_register))
+                        }
+                        Some(Instruction::Mov(target, source))
+                            if source == destination && target != destination =>
+                        {
+                            Some(Instruction::Mov(target, const_register))
+                        }
+                        Some(Instruction::Store(address, source))
+                            if source == destination && address != destination =>
+                        {
+                            Some(Instruction::Store(address, const_register))
+                        }
+                        Some(Instruction::StoreByte(address, source))
+                            if source == destination && address != destination =>
+                        {
+                            Some(Instruction::StoreByte(address, const_register))
+                        }
+                        _ => None,
+                    };
+                    if let Some(folded_instruction) = folded {
+                        compacted.push(folded_instruction);
+                        index += 2;
+                        continue;
+                    }
+                }
+                if destination != const_register {
+                    compacted.push(Instruction::Mov(destination, const_register));
+                }
+                index += 1;
+                continue;
+            }
+            compacted.push(instruction);
+            index += 1;
+        }
+        (startup, compacted)
     }
 
     pub(crate) fn finish(mut self) -> Result<Vec<u8>, String> {
