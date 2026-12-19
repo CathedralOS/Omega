@@ -1,5 +1,10 @@
-// Unified package entrypoints for `07_checked-program-to-psi/production/production_and_build`.
-// Wires `build_custody.omg` and `production_verification.omg` behind a single package facade.
+// Package entry point for Stage 07 `production/production_and_build`.
+//
+// Directory map:
+// - `production_and_build.omg`: package entry point wiring build custody and production verification.
+// - `build_custody.omg`: build receiver verification against source records.
+// - `production_verification.omg`: production admission and verification checks.
+// - `production_and_build_test.omg`: Psi + native verification suite.
 
 use build_custody.omg as bc;
 use production_verification.omg as pv;

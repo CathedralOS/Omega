@@ -6,7 +6,7 @@ use {compiler_checked_output}/counts.omg as output;
 
 use validation.omg as val;
 use supply_resolution.omg as res;
-use provider_supply_entrypoints.omg as entry;
+use provider_supply.omg as entry;
 
 public data Trap {}
 

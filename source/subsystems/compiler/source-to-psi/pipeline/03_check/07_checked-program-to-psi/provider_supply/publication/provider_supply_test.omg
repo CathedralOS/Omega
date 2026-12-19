@@ -1,6 +1,6 @@
 use validation.omg;
 use supply_resolution.omg as resolution;
-use publication_entrypoints.omg as entry;
+use publication.omg as entry;
 
 public trait Stage07PublicationProviderSupplyTests {
     machine run()

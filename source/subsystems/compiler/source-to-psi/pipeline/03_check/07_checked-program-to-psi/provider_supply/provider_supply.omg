@@ -1,3 +1,12 @@
+// Package entry point for Stage 07 `provider_supply`.
+//
+// Directory map:
+// - `provider_supply.omg`: package entry point wiring provider supply resolution and validation.
+// - `supply_resolution.omg`: supply selection and demanded-requirement sorting.
+// - `validation.omg`: provider supply validation checks.
+// - `publication/`: publication-side provider supply subpackage.
+// - `provider_supply_test.omg`: Psi + native verification suite.
+
 use supply_resolution.omg as res;
 use validation.omg as val;
 

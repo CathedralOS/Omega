@@ -1,5 +1,10 @@
-// Unified package entrypoints for `07_checked-program-to-psi/source/selection_publication/publication_questions`.
-// Wires `declarations.omg` and `questions.omg` behind a single package facade.
+// Package entry point for Stage 07 `source/selection_publication/publication_questions`.
+//
+// Directory map:
+// - `publication_questions.omg`: package entry point wiring selection declaration and question helpers.
+// - `declarations.omg`: selection purpose resolution and declaration metadata.
+// - `questions.omg`: selection publication question construction and checks.
+// - `selection_questions_test.omg`: Psi + native verification suite.
 
 use declarations.omg as decl;
 use questions.omg as q;

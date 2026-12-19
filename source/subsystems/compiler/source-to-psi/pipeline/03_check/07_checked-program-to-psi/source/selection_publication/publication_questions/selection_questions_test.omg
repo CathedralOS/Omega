@@ -1,6 +1,6 @@
 use declarations.omg;
 use questions.omg;
-use selection_questions_entrypoints.omg as ep;
+use publication_questions.omg as ep;
 
 public trait Stage07PublicationSelectionQuestionsTests {
     machine run()

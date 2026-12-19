@@ -1,3 +1,11 @@
+// Package entry point for Stage 07 `provider_supply/publication`.
+//
+// Directory map:
+// - `publication.omg`: package entry point wiring publication provider supply resolution and validation.
+// - `supply_resolution.omg`: publication supply candidate choice.
+// - `validation.omg`: publication symbol identity and supply validation.
+// - `provider_supply_test.omg`: Psi + native verification suite.
+
 use supply_resolution.omg as resolution;
 use validation.omg;
 
