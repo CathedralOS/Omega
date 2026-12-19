@@ -1,9 +1,9 @@
-use structural_qualifications.omg as sq;
-use default_requirements.omg as dr;
-use default_operations.omg as dop;
-use machine_validation.omg as mv;
-use operation_permissions.omg as op;
-use structural_qualifications_entrypoints.omg as sqe;
+use model/structural_qualifications.omg as sq;
+use model/default_requirements.omg as dr;
+use rules/default_operations.omg as dop;
+use rules/machine_validation.omg as mv;
+use rules/operation_permissions.omg as op;
+use qualifications.omg as sqe;
 
 public trait PsiSemanticsStructuralQualificationsTests {
     machine run()

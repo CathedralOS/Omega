@@ -2,7 +2,7 @@
 // evaluation, call-restored domains, and zero-active case suffix check.
 // Mirrors `source-rust/subsystems/compiler/psi/semantics/src/structural/declarations/structural_qualifications/default_requirements.rs`.
 
-use structural_qualifications.omg as sq;
+use model/structural_qualifications.omg as sq;
 
 public const DEMAND_SNAPSHOT: u8 = 0u8;
 public const DEMAND_RESTORATION: u8 = 1u8;

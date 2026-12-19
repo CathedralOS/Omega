@@ -3,8 +3,8 @@
 // displayed container path stripping, and owner partial-write demand.
 // Mirrors `source-rust/subsystems/compiler/psi/semantics/src/structural/declarations/structural_qualifications/default_operations.rs`.
 
-use structural_qualifications.omg as sq;
-use default_requirements.omg as dr;
+use model/structural_qualifications.omg as sq;
+use model/default_requirements.omg as dr;
 
 public data ContainerLengthResult [copy] {
     has_container: bool;
