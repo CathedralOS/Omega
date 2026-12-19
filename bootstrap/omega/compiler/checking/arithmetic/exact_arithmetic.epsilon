@@ -670,6 +670,25 @@ machine OmegaScalarCompiler::exact_shift_bits(
     machine proved(bits: i32, maximum: i32) {
         transition self.prove_bound(source, state_index, before, row.right, 0, maximum, self.value_guard.condition, self.value_guard.truth) {
             1 -> refine_count(bits, maximum)
+            _ -> proved_unsigned_upper(bits, maximum)
+        }
+    }
+    machine proved_unsigned_upper(bits: i32, maximum: i32) {
+        transition omega_unsigned_width(self.cell_types[98304 + row.right]) > 0 {
+            true -> check_unsigned_count(bits, maximum, self.expr_u64_upper(source, state_index, before, row.right,
+                self.value_guard.condition, self.value_guard.truth, 16))
+            _ -> -1
+        }
+    }
+    machine check_unsigned_count(bits: i32, maximum: i32, upper: OmegaWordUpper) {
+        transition upper {
+            OmegaWordUpper::AtMost{low, high} -> accept_unsigned_count(bits, maximum, low, high)
+            _ -> -1
+        }
+    }
+    machine accept_unsigned_count(bits: i32, maximum: i32, low: i32, high: i32) {
+        transition (high == 0) && (low >= 0) && (low <= maximum) {
+            true -> refine_count(bits, low)
             _ -> -1
         }
     }
@@ -2137,6 +2156,42 @@ machine OmegaScalarCompiler::expr_u64_upper(
             OmegaCheckedValueKind::WidthBoundArithmetic -> binary(carrier, self.parser.binary_expressions[self.parser.expressions[expression].payload0])
             OmegaCheckedValueKind::ExactSubtraction -> binary(carrier, self.parser.binary_expressions[self.parser.expressions[expression].payload0])
             OmegaCheckedValueKind::WordOperation -> binary(carrier, self.parser.binary_expressions[self.parser.expressions[expression].payload0])
+            OmegaCheckedValueKind::WrappingArithmetic -> policy_binary(carrier, 0, self.parser.expressions[expression])
+            OmegaCheckedValueKind::WrappingPrimitive -> policy_binary(carrier, 0, self.parser.expressions[expression])
+            OmegaCheckedValueKind::SaturatingPrimitive -> policy_binary(carrier, 1, self.parser.expressions[expression])
+            _ -> carrier
+        }
+    }
+    machine policy_binary(carrier: OmegaWordUpper, saturating: i32, expr: OmegaExpressionSyntax) {
+        transition expr.kind {
+            OmegaExpressionKind::Binary -> policy_op(carrier, saturating, self.parser.binary_expressions[expr.payload0])
+            OmegaExpressionKind::PolicyBinary{rule} -> policy_op(carrier, saturating, self.parser.binary_expressions[expr.payload0])
+            _ -> carrier
+        }
+    }
+    // Unsigned wrapping/saturating + and * cannot overflow their carrier when
+    // the exact upper bound fits in `carrier`; clamping via omega_word_upper_min
+    // falls back to `carrier` whenever wrap or saturation is possible. Wrapping
+    // subtraction can underflow to `carrier`, whereas saturating subtraction and
+    // wrapping right shift never exceed their left operand.
+    machine policy_op(carrier: OmegaWordUpper, saturating: i32, row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Add -> omega_word_upper_min(carrier, omega_u64_add_upper(
+                self.expr_u64_upper(source, state_index, before, row.left, guard, truth, depth - 1),
+                self.expr_u64_upper(source, state_index, before, row.right, guard, truth, depth - 1)))
+            OmegaBinaryOperatorKind::Multiply -> omega_word_upper_min(carrier, omega_u64_mul_upper(
+                self.expr_u64_upper(source, state_index, before, row.left, guard, truth, depth - 1),
+                self.expr_u64_upper(source, state_index, before, row.right, guard, truth, depth - 1)))
+            OmegaBinaryOperatorKind::Subtract -> policy_subtract(carrier, saturating, row)
+            OmegaBinaryOperatorKind::ShiftRight -> omega_word_upper_min(carrier,
+                self.expr_u64_upper(source, state_index, before, row.left, guard, truth, depth - 1))
+            _ -> carrier
+        }
+    }
+    machine policy_subtract(carrier: OmegaWordUpper, saturating: i32, row: OmegaBinaryExpressionSyntax) {
+        transition saturating {
+            1 -> omega_word_upper_min(carrier,
+                self.expr_u64_upper(source, state_index, before, row.left, guard, truth, depth - 1))
             _ -> carrier
         }
     }
