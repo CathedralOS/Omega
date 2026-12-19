@@ -8404,3 +8404,59 @@ machine main() -> u64 {
     .expect("generic structural domain specialized for distinct carriers must publish");
     assert_sealed_psi_artifact(&artifact);
 }
+
+#[test]
+fn declaration_only_product_checks_as_inventory_and_stays_non_executable() {
+    let mut sources = crate::source_inputs::SourceMap::default();
+    let build_id = sources
+        .add_checked_instance(
+            PathBuf::from("build.omg"),
+            "machine build() {}\n",
+            PathBuf::from("."),
+            None,
+            source_admission::SourceOrigin::User,
+            source_admission::SourceResolutionStratum::Base,
+            source_provenance::DependencyScope::Build,
+        )
+        .source_id;
+    let main_id = sources
+        .add_checked_instance(
+            PathBuf::from("main.omg"),
+            "public data Table {\n    value: u8;\n}\n",
+            PathBuf::from("."),
+            None,
+            source_admission::SourceOrigin::User,
+            source_admission::SourceResolutionStratum::Base,
+            source_provenance::DependencyScope::Product,
+        )
+        .source_id;
+    let parsed =
+        crate::ParsedStageSources::parse(Arc::new(sources), vec![build_id, main_id], Vec::new())
+            .expect("declaration-only package source must parse");
+    let stage = crate::StageSource {
+        parsed: Box::new(parsed),
+        product: standalone_product_inputs(),
+    };
+    let mut timings = artifacts::compile_timings::CompileTimings::default();
+    let compiled =
+        crate::compile_product::compile_product_via_side_tables(&stage, None, None, &mut timings)
+            .expect("declaration-only product must pass inventory review");
+    let module = compiled.psi.semantic_module();
+    assert!(module.entry.is_none());
+    assert!(module.machines.is_empty());
+    // Fail-closed negative twins: executable publication, interpreter, and
+    // native lowering must continue to refuse the declaration-only module.
+    assert!(
+        terminal_codec::admit_psi_publication(module)
+            .unwrap_err()
+            .contains("tag 255")
+    );
+    assert_eq!(
+        terminal_codec::first_unreviewed_row(module, None),
+        Some((0, 255))
+    );
+    assert_eq!(
+        terminal_codec::first_unreviewed_publication_row(module, None),
+        Some((0, 255))
+    );
+}

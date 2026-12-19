@@ -2150,6 +2150,15 @@ fn compile_product_for_extent_target(
             service_owners,
         });
     } else {
+        // An entryless declaration-only module (for example `BuildProduct::Package`
+        // or a standalone declaration file checked with `--check`) has no concrete
+        // machines to execute. Route it through `PublicationPurpose::PackageReview`
+        // so `review_package_inventory` still checks every global synchronization
+        // obligation while `admit_psi_publication` / `publish_invocation` continue
+        // to refuse executable publication or dispatch.
+        if elaboration.module.entry.is_none() && elaboration.module.machines.is_empty() {
+            extra_root_machines.prepare_inventory(&mut elaboration);
+        }
         drop(typed);
     }
 
