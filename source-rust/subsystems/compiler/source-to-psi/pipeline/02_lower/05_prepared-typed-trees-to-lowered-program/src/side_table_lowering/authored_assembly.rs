@@ -2278,9 +2278,9 @@ fn emit_assignment(
     if let ExpressionKind::Slot(slot) = target_expr.kind {
         if lowerer.scope.is_borrowed(slot) || lowerer.scope.is_homed(slot) {
             let slot_home = if lowerer.scope.is_homed(slot)
-                && let Some(ValueType::Scalar(scalar, _)) = target_expr.result
+                && let Some(ValueType::Scalar(scalar, qualification)) = target_expr.result
             {
-                Some(format!("{scalar:?}"))
+                Some(lowerer.context.scalar_home_identity(scalar, qualification))
             } else {
                 None
             };
