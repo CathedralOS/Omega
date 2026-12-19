@@ -230,6 +230,20 @@ impl IntrinsicService {
 
 /// Concrete specialization of a generic `boundary trait` method recorded during Pass 3e.
 #[derive(Debug, Clone)]
+pub(crate) struct LoweredNativeCallback {
+    pub(crate) registrar_boundary: BoundaryMachineId,
+    pub(crate) generic_formal_ordinal: u32,
+    pub(crate) static_machine_ordinal: u32,
+    pub(crate) binder_id: semantic_vocabulary::StaticMachineBinderId,
+    pub(crate) native_ordinal: u32,
+    pub(crate) inbound_boundary: BoundaryMachineId,
+    pub(crate) inbound_trait_symbol: u32,
+    pub(crate) inbound_owner_name: String,
+    pub(crate) inbound_method_name: String,
+    pub(crate) body_machine: MachineId,
+}
+
+#[derive(Debug, Clone)]
 pub(crate) struct SpecializedBoundaryMethod {
     pub requirement: super::BoundaryRequirement,
     pub boundary_id: BoundaryMachineId,

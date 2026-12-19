@@ -978,7 +978,7 @@ pub(super) fn register_specialized_generic_boundary_methods(
                 }
             };
 
-            let method_type_params: Vec<(bool, bool)> = context
+            let method_type_params: Vec<(bool, bool, bool)> = context
                 .syntax
                 .items
                 .type_parameters(
@@ -993,12 +993,16 @@ pub(super) fn register_specialized_generic_boundary_methods(
                     (
                         matches!(tp.kind, syntax_trees::item::TypeParameterKind::Const { .. }),
                         matches!(tp.kind, syntax_trees::item::TypeParameterKind::Value { .. }),
+                        matches!(
+                            tp.kind,
+                            syntax_trees::item::TypeParameterKind::Machine { .. }
+                        ),
                     )
                 })
                 .collect();
 
             // Runtime value parameters travel as trailing call arguments, not static type args.
-            for (method_index, &(_, is_value_param)) in method_type_params.iter().enumerate() {
+            for (method_index, &(_, is_value_param, _)) in method_type_params.iter().enumerate() {
                 let idx = receiver_args.len() + method_index;
                 if idx < total_params && is_value_param {
                     satisfied_erased_const[idx] = true;
@@ -1012,17 +1016,18 @@ pub(super) fn register_specialized_generic_boundary_methods(
                 if idx >= total_params {
                     break;
                 }
-                let (is_const_param, is_value_param) = method_type_params
+                let (is_const_param, is_value_param, is_machine_param) = method_type_params
                     .get(method_index)
                     .copied()
-                    .unwrap_or((false, false));
+                    .unwrap_or((false, false, false));
                 if is_value_param {
                     satisfied_erased_const[idx] = true;
                     continue;
                 }
-                if let Some(application) = context
-                    .typed
-                    .applied_call_argument(call_slot, method_index as u32)
+                if !is_machine_param
+                    && let Some(application) = context
+                        .typed
+                        .applied_call_argument(call_slot, method_index as u32)
                 {
                     type_args[idx] = application.raw();
                     satisfied_erased_const[idx] = is_const_param;
@@ -1081,6 +1086,14 @@ pub(super) fn register_specialized_generic_boundary_methods(
                     })
                     && let Some(&caller_raw) = caller_spec_args.get(caller_idx)
                 {
+                    if is_machine_param
+                        && (prepared_source::side_table::decode_spec_callable(caller_raw).is_some()
+                            || (caller_raw & 0x4000_0000) != 0)
+                    {
+                        type_args[idx] = caller_raw;
+                        satisfied_erased_const[idx] = true;
+                        continue;
+                    }
                     if is_const_param {
                         if let Some(val) = caller_const_overrides
                             .iter()
@@ -1132,7 +1145,7 @@ pub(super) fn register_specialized_generic_boundary_methods(
                         continue;
                     }
                 }
-                if is_const_param
+                if (is_const_param || is_machine_param)
                     && let Some(symbol) = context
                         .resolved
                         .static_argument_symbol(context.dense_index, static_arg)
@@ -1291,6 +1304,7 @@ pub(super) fn register_specialized_generic_boundary_methods(
                         requirement,
                         boundary: id,
                     });
+                ensure_native_callback_inbound_boundaries(context, bootstrap_machine, sig_handle);
                 context.specialized_boundary_methods.push(
                     super::super::context::SpecializedBoundaryMethod {
                         requirement,
@@ -1304,6 +1318,126 @@ pub(super) fn register_specialized_generic_boundary_methods(
             };
             context.bind_call_site_boundary(scope, call_slot, boundary_id);
         }
+    }
+}
+
+/// Ensure every inbound callback boundary referenced by a registrar's
+/// `native callback ... from <Binder>` parameter is lowered into
+/// `context.boundaries` even when no Omega body calls it directly.
+fn ensure_native_callback_inbound_boundaries(
+    context: &mut SideTableContext<'_>,
+    bootstrap_machine: MachineId,
+    registrar_signature: syntax_trees::item::StateSignatureHandle,
+) {
+    let state_sig = context.syntax.items.state_signature(registrar_signature);
+    if state_sig.native_callback_parameters.is_empty() {
+        return;
+    }
+    let callback_binders: Vec<String> = state_sig
+        .native_callback_parameters
+        .iter()
+        .map(|parameter| parameter.binder.as_str(context.syntax).to_owned())
+        .collect();
+    let inbound_members: Vec<SymbolId> = context
+        .syntax
+        .items
+        .type_parameters(state_sig.type_parameters)
+        .iter()
+        .filter_map(|parameter| {
+            let binder_name = parameter.name.as_str(context.syntax);
+            if !callback_binders.iter().any(|name| name == binder_name) {
+                return None;
+            }
+            match parameter.kind {
+                syntax_trees::item::TypeParameterKind::Const { type_reference } => context
+                    .resolved
+                    .type_symbol(context.dense_index, type_reference),
+                syntax_trees::item::TypeParameterKind::Machine {
+                    contract: Some(syntax_trees::item::MachineParameterContract::Nominal { .. }),
+                } => {
+                    let param_symbol = context
+                        .resolved
+                        .parameter_symbol(parameter.name.source_span())?;
+                    context
+                        .resolved
+                        .nominal_contracts
+                        .iter()
+                        .find(|&&(candidate, _)| candidate == param_symbol)
+                        .map(|&(_, target)| target)
+                }
+                _ => None,
+            }
+        })
+        .collect();
+
+    for member_symbol in inbound_members {
+        if context.boundary_for_symbol(member_symbol.raw()).is_some() {
+            continue;
+        }
+        let target_info = context
+            .syntax
+            .root_item_handles()
+            .iter()
+            .find_map(|&item_handle| {
+                let Item::Trait(trait_def) = context.syntax.items.item(item_handle) else {
+                    return None;
+                };
+                if !trait_def.is_boundary {
+                    return None;
+                }
+                let owner_symbol = context
+                    .resolved
+                    .item_symbol(context.dense_index, item_handle)?;
+                let sig_handle = context
+                    .syntax
+                    .items
+                    .state_signatures(trait_def.machines)
+                    .iter()
+                    .copied()
+                    .find(|&candidate| {
+                        context.resolved.boundary_member(candidate) == Some(member_symbol)
+                    })?;
+                let trait_name = trait_def.name.as_str(context.syntax).to_owned();
+                let method_name = context
+                    .syntax
+                    .items
+                    .state_signature(sig_handle)
+                    .name
+                    .as_str(context.syntax)
+                    .to_owned();
+                Some((owner_symbol, trait_name, sig_handle, method_name))
+            });
+        let Some((owner_symbol, trait_name, sig_handle, method_name)) = target_info else {
+            continue;
+        };
+        let Some(inbound_boundary) = register_boundary_trait_method(
+            context,
+            bootstrap_machine,
+            &trait_name,
+            &method_name,
+            sig_handle,
+            &[],
+            None,
+            None,
+        ) else {
+            continue;
+        };
+        context.bind_boundary_member(member_symbol, inbound_boundary);
+        let service = context
+            .intern_service_key(super::super::context::ServiceKey::Declaration(owner_symbol));
+        if let Some(row) = context.boundaries.rows.get_mut(inbound_boundary) {
+            row.owning_service = Some(service);
+        }
+        context
+            .lowered_requirements
+            .push(super::super::LoweredRequirement {
+                service,
+                requirement: super::super::BoundaryRequirement {
+                    owner: owner_symbol,
+                    signature: sig_handle,
+                },
+                boundary: inbound_boundary,
+            });
     }
 }
 

@@ -1598,32 +1598,32 @@ fn packed_f32x8_arithmetic_fma_splat_and_hsum_agree_across_engines_and_targets()
 
     let source = format!(
         r#"
-asm machine compute_splat_f32x8(dst: @write [f32; 8], v0: @[f32; 1]) {{
+asm machine compute_splat_f32x8(dst: @write [f32; 8], v0: @[f32; 1]) crashes? Trap {{
     splat_f32x8 $dst, v0;
     ret;
 }}
 
-asm machine compute_add_f32x8(dst: @write [f32; 8], v0: @[f32; 8], v1: @[f32; 8]) {{
+asm machine compute_add_f32x8(dst: @write [f32; 8], v0: @[f32; 8], v1: @[f32; 8]) crashes? Trap {{
     add_f32x8 $dst, v0, v1;
     ret;
 }}
 
-asm machine compute_sub_f32x8(dst: @write [f32; 8], v0: @[f32; 8], v1: @[f32; 8]) {{
+asm machine compute_sub_f32x8(dst: @write [f32; 8], v0: @[f32; 8], v1: @[f32; 8]) crashes? Trap {{
     sub_f32x8 $dst, v0, v1;
     ret;
 }}
 
-asm machine compute_mul_f32x8(dst: @write [f32; 8], v0: @[f32; 8], v1: @[f32; 8]) {{
+asm machine compute_mul_f32x8(dst: @write [f32; 8], v0: @[f32; 8], v1: @[f32; 8]) crashes? Trap {{
     mul_f32x8 $dst, v0, v1;
     ret;
 }}
 
-asm machine compute_fma_f32x8(dst: @write [f32; 8], v0: @[f32; 8], v1: @[f32; 8], v2: @[f32; 8]) {{
+asm machine compute_fma_f32x8(dst: @write [f32; 8], v0: @[f32; 8], v1: @[f32; 8], v2: @[f32; 8]) crashes? Trap {{
     fma_f32x8 $dst, v0, v1, v2;
     ret;
 }}
 
-asm machine compute_hsum_f32x8(dst: @write [f32; 1], v0: @[f32; 8]) {{
+asm machine compute_hsum_f32x8(dst: @write [f32; 1], v0: @[f32; 8]) crashes? Trap {{
     hsum_f32x8 $dst, v0;
     ret;
 }}
@@ -1849,32 +1849,32 @@ fn packed_f32x8_vec256_promotion_loop_and_chain_pass_every_validator() {
 
     let source = format!(
         r#"
-asm machine compute_splat_f32x8(dst: @write [f32; 8], v0: @[f32; 1]) {{
+asm machine compute_splat_f32x8(dst: @write [f32; 8], v0: @[f32; 1]) crashes? Trap {{
     splat_f32x8 $dst, v0;
     ret;
 }}
 
-asm machine compute_mul_f32x8(dst: @write [f32; 8], v0: @[f32; 8], v1: @[f32; 8]) {{
+asm machine compute_mul_f32x8(dst: @write [f32; 8], v0: @[f32; 8], v1: @[f32; 8]) crashes? Trap {{
     mul_f32x8 $dst, v0, v1;
     ret;
 }}
 
-asm machine compute_sub_f32x8(dst: @write [f32; 8], v0: @[f32; 8], v1: @[f32; 8]) {{
+asm machine compute_sub_f32x8(dst: @write [f32; 8], v0: @[f32; 8], v1: @[f32; 8]) crashes? Trap {{
     sub_f32x8 $dst, v0, v1;
     ret;
 }}
 
-asm machine compute_fma_f32x8(dst: @write [f32; 8], v0: @[f32; 8], v1: @[f32; 8], v2: @[f32; 8]) {{
+asm machine compute_fma_f32x8(dst: @write [f32; 8], v0: @[f32; 8], v1: @[f32; 8], v2: @[f32; 8]) crashes? Trap {{
     fma_f32x8 $dst, v0, v1, v2;
     ret;
 }}
 
-asm machine compute_hsum_f32x8(dst: @write [f32; 1], v0: @[f32; 8]) {{
+asm machine compute_hsum_f32x8(dst: @write [f32; 1], v0: @[f32; 8]) crashes? Trap {{
     hsum_f32x8 $dst, v0;
     ret;
 }}
 
-asm machine compute_add_f32x8(dst: @write [f32; 8], v0: @[f32; 8], v1: @[f32; 8]) {{
+asm machine compute_add_f32x8(dst: @write [f32; 8], v0: @[f32; 8], v1: @[f32; 8]) crashes? Trap {{
     add_f32x8 $dst, v0, v1;
     ret;
 }}
