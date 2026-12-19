@@ -4142,3 +4142,158 @@ public machine test_embedded_record_array_view_borrow_offsets_member_address(
         @mutable bufs.bridge_workspace.input_program
     ).ok);
 }
+
+public machine test_record_init_from_zeroed_scalar_array_field(
+    bufs: @mutable RecordFieldTestBufs
+)
+    satisfies RecordFieldTests::run
+    crashes? Trap
+{
+    let u64_type: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64);
+    let u8_type: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(8);
+    let unit_type: |scalar_body|::ScalarType = |scalar_body|::unit_result_type();
+
+    mutable locals: |places|::LocalFields;
+    // Place 1: zeroed [u8; 4]. Place 2: Buf { len: u64, bytes: [u8; 4] } -> 5 flat fields.
+    locals.layout.array_elements[0] = u8_type;
+    locals.layout.first[1] = 0;
+    locals.layout.fields[0] = u64_type;
+    locals.layout.fields[1] = u8_type;
+    locals.layout.fields[2] = u8_type;
+    locals.layout.fields[3] = u8_type;
+    locals.layout.fields[4] = u8_type;
+    locals.next_register = 10;
+
+    mutable args: [u64; 1] = [3u64];
+    let zero_arr: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+        id: 1,
+        kind: |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL,
+        left: 1,
+        right: 4,
+        constant: 0,
+        result: |scalar_body|::ScalarValue { scalar_type: unit_type, .. },
+        ..
+    };
+    let s1: |places|::FieldStep = |places|::lower(
+        @bufs.publish_input.blocks.records,
+        @args[..],
+        @mutable locals,
+        zero_arr,
+        |abstract_ir|::SCALAR_TYPE_UNIT,
+        true,
+        0,
+        @mutable bufs.bridge_workspace.input_program
+    );
+    require_ok(s1.ok && s1.next_dest == 0 && locals.arrays[0].live && locals.arrays[0].extent == 4);
+
+    bufs.publish_input.blocks.records.count = 0;
+    mutable span: |inputs|::Span;
+    require_ok(|inputs|::append(
+        @mutable bufs.publish_input.blocks.records,
+        @mutable span,
+        |inputs|::Input {
+            place: 1,
+            storage: 10,
+            count: 4,
+            access: |selectors|::ACCESS_OWNED,
+            destination_field: 1,
+            ..
+        }
+    ));
+
+    let init_rec: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+        id: 2,
+        kind: |structural|::OP_ESTABLISH_RECORD,
+        left: 2,
+        right: 1,
+        constant: 5,
+        argument_start: 0,
+        argument_count: 1,
+        record_arguments: span,
+        result: |scalar_body|::ScalarValue { scalar_type: unit_type, .. },
+        ..
+    };
+    let s2: |places|::FieldStep = |places|::lower(
+        @bufs.publish_input.blocks.records,
+        @args[..],
+        @mutable locals,
+        init_rec,
+        |abstract_ir|::SCALAR_TYPE_UNIT,
+        true,
+        s1.next_dest,
+        @mutable bufs.bridge_workspace.input_program
+    );
+    // Lazy zeroing emits zero extra instructions for the 4 zeroed byte fields.
+    require_ok(s2.ok && s2.next_dest == 0);
+
+    // Reading len (field 0) forwards vreg 3; reading bytes[2] (field 3) emits zero constant.
+    let read_len: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+        id: 3,
+        kind: |structural|::OP_SCALAR_STRUCTURAL_FIELD,
+        left: 2,
+        constant: 0,
+        result: |scalar_body|::ScalarValue { id: 4, scalar_type: u64_type },
+        ..
+    };
+    let s3: |places|::FieldStep = |places|::lower(
+        @bufs.publish_input.blocks.records,
+        @args[..],
+        @mutable locals,
+        read_len,
+        |abstract_ir|::SCALAR_TYPE_U64,
+        true,
+        s2.next_dest,
+        @mutable bufs.bridge_workspace.input_program
+    );
+    require_ok(s3.ok && s3.next_dest == 1);
+    require_ok(bufs.bridge_workspace.input_program.operations[0].operation_kind == |abstract_ir|::ADMIT_OP_COPY_VALUE);
+    require_ok(bufs.bridge_workspace.input_program.operations[0].left_value_id == 3);
+
+    let read_byte: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+        id: 4,
+        kind: |structural|::OP_SCALAR_STRUCTURAL_FIELD,
+        left: 2,
+        constant: 3,
+        result: |scalar_body|::ScalarValue { id: 5, scalar_type: u8_type },
+        ..
+    };
+    let s4: |places|::FieldStep = |places|::lower(
+        @bufs.publish_input.blocks.records,
+        @args[..],
+        @mutable locals,
+        read_byte,
+        |abstract_ir|::SCALAR_TYPE_U64,
+        true,
+        s3.next_dest,
+        @mutable bufs.bridge_workspace.input_program
+    );
+    require_ok(s4.ok && s4.next_dest == 2);
+    require_ok(bufs.bridge_workspace.input_program.operations[1].operation_kind == |abstract_ir|::ADMIT_OP_CONST_INT);
+    require_ok(bufs.bridge_workspace.input_program.operations[1].immediate_magnitude == 0);
+
+    // Negative twin: mismatched source array extent (3 != 4) fails closed.
+    locals.arrays[0].extent = 3;
+    let bad_init: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+        id: 5,
+        kind: |structural|::OP_ESTABLISH_RECORD,
+        left: 3,
+        right: 1,
+        constant: 5,
+        argument_start: 0,
+        argument_count: 1,
+        record_arguments: span,
+        result: |scalar_body|::ScalarValue { scalar_type: unit_type, .. },
+        ..
+    };
+    locals.layout.first[2] = 0;
+    require_ok(!|places|::lower(
+        @bufs.publish_input.blocks.records,
+        @args[..],
+        @mutable locals,
+        bad_init,
+        |abstract_ir|::SCALAR_TYPE_UNIT,
+        true,
+        s4.next_dest,
+        @mutable bufs.bridge_workspace.input_program
+    ).ok);
+}
