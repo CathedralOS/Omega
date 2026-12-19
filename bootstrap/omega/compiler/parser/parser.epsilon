@@ -7852,6 +7852,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         self.match_frames[frame].saved_local_name_start = self.local_data_name_start;
         self.match_frames[frame].saved_local_name_end = self.local_data_name_end;
         self.match_frames[frame].saved_local_is_mutable = self.local_data_is_mutable;
+        self.match_frames[frame].saved_local_has_initial_value = self.local_data_has_initial_value;
         self.match_frames[frame].saved_local_type_reference = self.local_data_type_reference;
         self.match_frames[frame].saved_assignment_target = self.assignment_target_expression;
         self.match_frames[frame].saved_statement_start = self.statement_start;
@@ -8780,6 +8781,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         self.local_data_name_start = frame.saved_local_name_start;
         self.local_data_name_end = frame.saved_local_name_end;
         self.local_data_is_mutable = frame.saved_local_is_mutable;
+        self.local_data_has_initial_value = frame.saved_local_has_initial_value;
         self.local_data_type_reference = frame.saved_local_type_reference;
         self.assignment_target_expression = frame.saved_assignment_target;
         self.statement_start = frame.saved_statement_start;
@@ -8908,6 +8910,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         self.local_data_name_start = frame.saved_local_name_start;
         self.local_data_name_end = frame.saved_local_name_end;
         self.local_data_is_mutable = frame.saved_local_is_mutable;
+        self.local_data_has_initial_value = frame.saved_local_has_initial_value;
         self.local_data_type_reference = frame.saved_local_type_reference;
         self.assignment_target_expression = frame.saved_assignment_target;
         self.statement_start = frame.saved_statement_start;

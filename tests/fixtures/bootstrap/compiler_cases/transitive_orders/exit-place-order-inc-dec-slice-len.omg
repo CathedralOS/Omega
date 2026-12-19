@@ -1,0 +1,66 @@
+data Entry [copy] { id: u64; tag: u8; payload: u64; }
+data State [copy] { first_id: u64; count: u64; }
+
+machine shift_right(buf: @mutable [Entry], pos: u64, count: u64)
+    requires pos <= count && count < buf.length
+{
+    buf[count] = buf[pos];
+}
+
+machine shift_left(buf: @mutable [Entry], pos: u64, new_count: u64)
+    requires pos <= new_count && new_count < buf.length
+{
+    buf[pos] = buf[new_count];
+}
+
+machine insert_entry(state: @mutable State, buf: @mutable [Entry], entry: Entry) -> bool
+    requires state.count <= buf.length
+    ensures state.count <= buf.length
+{
+    match state.count < buf.length {
+        true -> {
+            let current: u64 = state.count;
+            shift_right(buf, 0u64, current);
+            buf[current] = entry;
+            state.count = current + 1u64;
+            true
+        },
+        _ -> false
+    }
+}
+
+machine remove_entry(state: @mutable State, buf: @mutable [Entry]) -> u64
+    requires state.count <= buf.length
+    ensures state.count <= buf.length
+{
+    let current: u64 = state.count;
+    match current > 0u64 {
+        true -> {
+            let next: u64 = current - 1u64;
+            shift_left(buf, 0u64, next);
+            state.count = next;
+            next
+        },
+        _ -> 0u64
+    }
+}
+
+machine main() -> u8 {
+    mutable state: State = State { first_id: 0u64, count: 0u64 };
+    mutable buf: [Entry; 2];
+    let item: Entry = Entry { id: 7u64, tag: 1u8, payload: 9u64 };
+    let ok1: bool = insert_entry(@mutable state, @mutable buf[..], item);
+    let ok2: bool = match state.count <= 2u64 {
+        true -> insert_entry(@mutable state, @mutable buf[..], item),
+        _ -> false
+    };
+    let ok3: bool = match state.count <= 2u64 {
+        true -> insert_entry(@mutable state, @mutable buf[..], item),
+        _ -> true
+    };
+    let after_rem: u64 = match state.count <= 2u64 {
+        true -> remove_entry(@mutable state, @mutable buf[..]),
+        _ -> 99u64
+    };
+    match ok1 && ok2 && !ok3 && after_rem == 1u64 && state.count == 1u64 { true -> 42u8, _ -> 1u8 }
+}

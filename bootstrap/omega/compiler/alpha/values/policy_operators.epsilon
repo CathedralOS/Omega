@@ -71,12 +71,169 @@ machine OmegaScalarCompiler::emit_shift_residue(@mutable self, width: i32, count
 }
 
 // Unsigned saturating arithmetic clamps addition at MAX(width) and subtraction
-// at 0. For u64 addition, wrapping sum s < a (unsigned) iff a + b >= 2^64.
+// at 0. Signed saturating arithmetic clamps into [-2^(width-1), 2^(width-1)-1].
 machine OmegaScalarCompiler::emit_saturating_primitive(@mutable self, expression: i32,
     row: OmegaBinaryExpressionSyntax) -> i32 {
     transition self.emit_word_operands(expression, row) {
-        1 -> operation()
+        1 -> dispatch_sign(omega_signed_width(self.cell_types[98304 + expression]))
         _ -> 0
+    }
+    machine dispatch_sign(signed_width: i32) {
+        transition signed_width > 0 {
+            true -> signed_operation(signed_width)
+            _ -> operation()
+        }
+    }
+    machine signed_operation(width: i32) {
+        transition width {
+            64 -> signed_op64()
+            32 -> signed_subword(0, 2147483647, -2147483648, -1)
+            16 -> signed_subword(0, 32767, -32768, -1)
+            8 -> signed_subword(0, 127, -128, -1)
+            _ -> self.tape.fail_internal(expression)
+        }
+    }
+    machine signed_subword(max_hi: i32, max_lo: i32, min_lo: i32, min_hi: i32) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Add -> signed_subword_emit(3, max_lo, max_hi, min_lo, min_hi)
+            OmegaBinaryOperatorKind::Subtract -> signed_subword_emit(4, max_lo, max_hi, min_lo, min_hi)
+            OmegaBinaryOperatorKind::Multiply -> signed_subword_emit(5, max_lo, max_hi, min_lo, min_hi)
+            _ -> self.tape.fail_internal(expression)
+        }
+    }
+    machine signed_subword_emit(opcode: i32, max_lo: i32, max_hi: i32, min_lo: i32, min_hi: i32) {
+        let clamp_hi: i32 = self.tape.new_label();
+        let clamp_lo: i32 = self.tape.new_label();
+        let done: i32 = self.tape.new_label();
+        return (clamp_hi >= 0) && (clamp_lo >= 0) && (done >= 0) &&
+            (self.tape.emit_rr(opcode, 0, 2) == 1) &&
+            (self.tape.emit_imm(3, max_lo, max_hi) == 1) &&
+            (self.tape.emit_rrx_label(15, 3, 0, clamp_hi) == 1) &&
+            (self.tape.emit_imm(4, min_lo, min_hi) == 1) &&
+            (self.tape.emit_rrx_label(15, 0, 4, clamp_lo) == 1) &&
+            (self.tape.emit_jump_label(12, done) == 1) &&
+            (self.tape.define_label(clamp_hi) == 1) &&
+            (self.tape.emit_rr(2, 0, 3) == 1) &&
+            (self.tape.emit_jump_label(12, done) == 1) &&
+            (self.tape.define_label(clamp_lo) == 1) &&
+            (self.tape.emit_rr(2, 0, 4) == 1) &&
+            (self.tape.define_label(done) == 1);
+    }
+    machine signed_op64() {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Add -> signed_add64(
+                self.tape.new_label(), self.tape.new_label(), self.tape.new_label(), self.tape.new_label())
+            OmegaBinaryOperatorKind::Subtract -> signed_sub64(
+                self.tape.new_label(), self.tape.new_label(), self.tape.new_label(), self.tape.new_label())
+            OmegaBinaryOperatorKind::Multiply -> signed_mul64(
+                self.tape.new_label(), self.tape.new_label(), self.tape.new_label(), self.tape.new_label(),
+                self.tape.new_label(), self.tape.new_label(), self.tape.new_label(), self.tape.new_label(),
+                self.tape.new_label(), self.tape.new_label(), self.tape.new_label())
+            _ -> self.tape.fail_internal(expression)
+        }
+    }
+    // For i64 a +| b: when b < 0, underflow iff a < a + b; when b >= 0, overflow iff a + b < a.
+    machine signed_add64(b_neg: i32, clamp_hi: i32, clamp_lo: i32, done: i32) {
+        return (b_neg >= 0) && (clamp_hi >= 0) && (clamp_lo >= 0) && (done >= 0) &&
+            (self.tape.emit_rr(2, 3, 0) == 1) &&
+            (self.tape.emit_imm(4, 0, 0) == 1) &&
+            (self.tape.emit_rr(3, 0, 2) == 1) &&
+            (self.tape.emit_rrx_label(15, 2, 4, b_neg) == 1) &&
+            (self.tape.emit_rrx_label(15, 0, 3, clamp_hi) == 1) &&
+            (self.tape.emit_jump_label(12, done) == 1) &&
+            (self.tape.define_label(b_neg) == 1) &&
+            (self.tape.emit_rrx_label(15, 3, 0, clamp_lo) == 1) &&
+            (self.tape.emit_jump_label(12, done) == 1) &&
+            (self.tape.define_label(clamp_hi) == 1) &&
+            (self.tape.emit_imm(0, -1, 2147483647) == 1) &&
+            (self.tape.emit_jump_label(12, done) == 1) &&
+            (self.tape.define_label(clamp_lo) == 1) &&
+            (self.tape.emit_imm(0, 0, -2147483648) == 1) &&
+            (self.tape.define_label(done) == 1);
+    }
+    // For i64 a -| b: when b < 0, overflow iff a - b < a; when b >= 0, underflow iff a < a - b.
+    machine signed_sub64(b_neg: i32, clamp_hi: i32, clamp_lo: i32, done: i32) {
+        return (b_neg >= 0) && (clamp_hi >= 0) && (clamp_lo >= 0) && (done >= 0) &&
+            (self.tape.emit_rr(2, 3, 0) == 1) &&
+            (self.tape.emit_imm(4, 0, 0) == 1) &&
+            (self.tape.emit_rr(4, 0, 2) == 1) &&
+            (self.tape.emit_rrx_label(15, 2, 4, b_neg) == 1) &&
+            (self.tape.emit_rrx_label(15, 3, 0, clamp_lo) == 1) &&
+            (self.tape.emit_jump_label(12, done) == 1) &&
+            (self.tape.define_label(b_neg) == 1) &&
+            (self.tape.emit_rrx_label(15, 0, 3, clamp_hi) == 1) &&
+            (self.tape.emit_jump_label(12, done) == 1) &&
+            (self.tape.define_label(clamp_hi) == 1) &&
+            (self.tape.emit_imm(0, -1, 2147483647) == 1) &&
+            (self.tape.emit_jump_label(12, done) == 1) &&
+            (self.tape.define_label(clamp_lo) == 1) &&
+            (self.tape.emit_imm(0, 0, -2147483648) == 1) &&
+            (self.tape.define_label(done) == 1);
+    }
+    // For i64 a *| b: compute sign parity in r5 and unsigned product |a| * |b|,
+    // checking u64 overflow via unsigned division (p / |a| == |b|) then clamping
+    // the magnitude into [0, 2^63-1] (positive) or [0, 2^63] (negative).
+    machine signed_mul64(
+        a_pos: i32, b_pos: i32, no_u64_ovf: i32, neg_res: i32,
+        clamp_sign: i32, clamp_hi: i32, clamp_lo: i32, ret_zero: i32, done: i32,
+        a_neg: i32, b_neg: i32
+    ) {
+        return (a_pos >= 0) && (b_pos >= 0) && (no_u64_ovf >= 0) && (neg_res >= 0) &&
+            (clamp_sign >= 0) && (clamp_hi >= 0) && (clamp_lo >= 0) && (ret_zero >= 0) &&
+            (done >= 0) && (a_neg >= 0) && (b_neg >= 0) &&
+            (self.tape.emit_rx_label(13, 0, done) == 1) &&
+            (self.tape.emit_rx_label(13, 2, ret_zero) == 1) &&
+            (self.tape.emit_imm(5, 0, 0) == 1) &&
+            (self.tape.emit_imm(6, 0, 0) == 1) &&
+            (self.tape.emit_rrx_label(15, 0, 6, a_neg) == 1) &&
+            (self.tape.emit_jump_label(12, a_pos) == 1) &&
+            (self.tape.define_label(a_neg) == 1) &&
+            (self.tape.emit_imm(7, 0, 0) == 1) &&
+            (self.tape.emit_rr(4, 7, 0) == 1) &&
+            (self.tape.emit_rr(2, 0, 7) == 1) &&
+            (self.tape.emit_imm(5, 1, 0) == 1) &&
+            (self.tape.define_label(a_pos) == 1) &&
+            (self.tape.emit_rrx_label(15, 2, 6, b_neg) == 1) &&
+            (self.tape.emit_jump_label(12, b_pos) == 1) &&
+            (self.tape.define_label(b_neg) == 1) &&
+            (self.tape.emit_imm(7, 0, 0) == 1) &&
+            (self.tape.emit_rr(4, 7, 2) == 1) &&
+            (self.tape.emit_rr(2, 2, 7) == 1) &&
+            (self.tape.emit_imm(7, 1, 0) == 1) &&
+            (self.tape.emit_rr(4, 7, 5) == 1) &&
+            (self.tape.emit_rr(2, 5, 7) == 1) &&
+            (self.tape.define_label(b_pos) == 1) &&
+            (self.tape.emit_rr(2, 3, 2) == 1) &&
+            (self.tape.emit_rr(2, 2, 0) == 1) &&
+            (self.tape.emit_rr(5, 0, 3) == 1) &&
+            (self.tape.emit_rr(2, 4, 0) == 1) &&
+            (self.emit_word_helper(OmegaBinaryOperatorKind::Divide) == 1) &&
+            (self.tape.emit_rrx_label(16, 0, 3, no_u64_ovf) == 1) &&
+            (self.tape.define_label(clamp_sign) == 1) &&
+            (self.tape.emit_rx_label(14, 5, clamp_lo) == 1) &&
+            (self.tape.define_label(clamp_hi) == 1) &&
+            (self.tape.emit_imm(0, -1, 2147483647) == 1) &&
+            (self.tape.emit_jump_label(12, done) == 1) &&
+            (self.tape.define_label(no_u64_ovf) == 1) &&
+            (self.tape.emit_rx_label(14, 5, neg_res) == 1) &&
+            (self.tape.emit_imm(6, 0, 0) == 1) &&
+            (self.tape.emit_rrx_label(15, 4, 6, clamp_hi) == 1) &&
+            (self.tape.emit_rr(2, 0, 4) == 1) &&
+            (self.tape.emit_jump_label(12, done) == 1) &&
+            (self.tape.define_label(neg_res) == 1) &&
+            (self.tape.emit_imm(6, 0, -2147483648) == 1) &&
+            (self.tape.emit_rrx_label(16, 4, 6, clamp_lo) == 1) &&
+            (self.tape.emit_imm(6, 0, 0) == 1) &&
+            (self.tape.emit_rrx_label(15, 4, 6, clamp_lo) == 1) &&
+            (self.tape.emit_imm(0, 0, 0) == 1) &&
+            (self.tape.emit_rr(4, 0, 4) == 1) &&
+            (self.tape.emit_jump_label(12, done) == 1) &&
+            (self.tape.define_label(clamp_lo) == 1) &&
+            (self.tape.emit_imm(0, 0, -2147483648) == 1) &&
+            (self.tape.emit_jump_label(12, done) == 1) &&
+            (self.tape.define_label(ret_zero) == 1) &&
+            (self.tape.emit_imm(0, 0, 0) == 1) &&
+            (self.tape.define_label(done) == 1);
     }
     machine operation() {
         transition row.operator {

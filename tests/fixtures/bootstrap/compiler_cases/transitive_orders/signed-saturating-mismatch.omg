@@ -1,0 +1,4 @@
+machine main() -> u8 {
+    let bad: i64 = 1i64 +| 1u64;
+    match bad == 2i64 { true -> 42u8, _ -> 1u8 }
+}

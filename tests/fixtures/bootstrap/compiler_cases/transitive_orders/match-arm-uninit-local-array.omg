@@ -1,0 +1,29 @@
+data State { block: [u8; 4]; }
+
+machine read4(bytes: @[u8; 4]) -> [u32; 2] {
+    [bytes[0u64] as u32, bytes[1u64] as u32]
+}
+
+machine copy4(src: @[u8; 4], dst: @mutable [u8; 4]) {
+    dst[0u64] = src[0u64];
+    dst[1u64] = src[1u64];
+}
+
+machine select_words(state: @State, valid: u64) -> u32 {
+    let words: [u32; 2] = match valid == 4u64 {
+        true -> read4(@state.block),
+        _ -> {
+            mutable padded: [u8; 4];
+            copy4(@state.block, @mutable padded);
+            read4(@padded)
+        }
+    };
+    words[0u64] +| words[1u64]
+}
+
+machine main() -> u8 {
+    let state: State = State { block: [10u8, 32u8, 0u8, 0u8] };
+    let direct: u32 = select_words(@state, 4u64);
+    let copied: u32 = select_words(@state, 2u64);
+    match direct == 42u32 && copied == 42u32 { true -> 42u8, _ -> 1u8 }
+}
