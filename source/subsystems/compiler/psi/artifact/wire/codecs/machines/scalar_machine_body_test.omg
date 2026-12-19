@@ -5854,3 +5854,34 @@ public machine test_whole_replacement_needs_matching_owned_storage_and_covers_ev
     require_true(|homes|::replace_record(@mutable locals, 1, @source));
     require_true(locals.written_parameters == 24 && |sets|::contains (locals.retire, 2));
 }
+
+public machine test_fixed_row_position_checks_every_dimension_before_flattening()
+    satisfies ScalarMachineBodyTests::run
+    crashes? Trap
+{
+    mutable home: |homes|::Place;
+    home.rank = 3;
+    home.dimensions[0] = 2;
+    home.dimensions[1] = 3;
+    home.dimensions[2] = 4;
+    home.count = 24;
+    mutable path: |homes|::FieldPath;
+    path.len = 3;
+    path.segments[0] = |paths|::CanonicalStructuralSegment { tag: |paths|::SEG_FIXED_INDEX, value: 1 };
+    path.segments[1] = |paths|::CanonicalStructuralSegment { tag: |paths|::SEG_FIXED_INDEX, value: 2 };
+    path.segments[2] = |paths|::CanonicalStructuralSegment { tag: |paths|::SEG_FIXED_INDEX, value: 3 };
+    require_true(|homes|::row_position(@home, @path, 64) == 23);
+    path.segments[0].value = 0;
+    path.segments[1].value = 3;
+    require_true(|homes|::row_position(@home, @path, 64) == 64);
+    path.segments[1].value = 1;
+    path.segments[2].value = 4;
+    require_true(|homes|::row_position(@home, @path, 64) == 64);
+    path.segments[2].value = 0;
+    require_true(|homes|::row_position(@home, @path, 64) == 4);
+    path.len = 2;
+    require_true(|homes|::row_position(@home, @path, 64) == 64);
+    path.len = 3;
+    path.segments[1].tag = |paths|::SEG_FIELD;
+    require_true(|homes|::row_position(@home, @path, 64) == 64);
+}

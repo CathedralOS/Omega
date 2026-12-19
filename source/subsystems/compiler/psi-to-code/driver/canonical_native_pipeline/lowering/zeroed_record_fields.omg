@@ -388,7 +388,8 @@ machine write_field(
 // Later writes to the original place cannot affect a projected read.
 machine initialize_elements(
     locals: @mutable LocalFields,
-    operations: @mutable [|ir|::AdmittedOpInput],
+    arguments: @[u64],
+    program: @mutable |ir|::AdmittedNativeInputProgram,
     cursor: @mutable u64,
     destination: u64,
     width: u64,
@@ -407,19 +408,57 @@ machine initialize_elements(
                 slot >= locals.layout.element_sources.length -> false,
                 _ -> {
                     let source: u64 = locals.layout.element_sources[slot] as u64;
-                    transition source != 0 && source != destination && copy_record(
-                            locals,
-                            operations,
-                            cursor,
-                            destination,
-                            source,
-                            element *| width,
-                            0,
-                            width,
-                            0
-                        ) {
+                    let start: u64 = element *| width;
+                    let ok: bool = match {
+                        source == 0 || source == destination || source > locals.arrays.length -> false,
+                        locals.arrays[source - 1].live -> scalar_row(locals, arguments, program, cursor, destination, source, start, width, 0),
+                        _ -> copy_record(locals, @mutable program.operations[..], cursor, destination, source, start, 0, width, 0)
+                    };
+                    transition ok {
                         false -> false,
-                        true -> initialize_elements(locals, operations, cursor, destination, width, count, element + 1)
+                        true -> initialize_elements(locals, arguments, program, cursor, destination, width, count, element + 1)
+                    }
+                }
+            }
+        }
+    }
+
+    // A row may come from initializer registers, an implicit zero, or
+    // incoming storage. Read it with the ordinary fixed-index operation.
+    machine scalar_row(
+        locals: @mutable LocalFields,
+        arguments: @[u64],
+        program: @mutable |ir|::AdmittedNativeInputProgram,
+        cursor: @mutable u64,
+        destination: u64,
+        source: u64,
+        start: u64,
+        width: u64,
+        column: u64
+    ) -> bool
+        requires column <= width
+        terminates by width - column
+    {
+        let id: u64 = locals.next_register;
+        transition {
+            column == width -> true,
+            id == 0 || id >= |ir|::MAX_ABSTRACT_VREGS || source == 0 || source > locals.arrays.length || source > locals.layout.array_elements.length -> false,
+            _ -> {
+                let home: ArrayHome = locals.arrays[source - 1];
+                let scalar: |body|::ScalarType = locals.layout.array_elements[source - 1];
+                let field: LocalField = field_at(locals, destination, start +| column);
+                transition {
+                    (home.extent as u64) != width || field.place == 0 || !|body|::same_type(scalar, |body|::local_field_type(@locals.layout, destination, field.position)) ->
+                        false,
+                    _ -> {
+                        locals.next_register = id + 1;
+                        let value: |body|::ScalarValue = |body|::ScalarValue { id: id, scalar_type: scalar };
+                        let step: FieldStep = load_element(locals, home, arguments, source, column, value, field_type(scalar), $cursor, program);
+                        $cursor = step.next_dest;
+                        transition step.ok && store_field(locals, field, id) {
+                            false -> false,
+                            true -> scalar_row(locals, arguments, program, cursor, destination, source, start, width, column + 1)
+                        }
                     }
                 }
             }
@@ -496,50 +535,52 @@ machine load_element(
     locals: @mutable LocalFields,
     home: ArrayHome,
     arguments: @[u64],
-    op: |body|::ScalarOperation,
+    place: u64,
+    index: u64,
+    result: |body|::ScalarValue,
     result_type: u8,
     dest: u64,
     out_input: @mutable |ir|::AdmittedNativeInputProgram
 ) -> FieldStep {
     let rejected: FieldStep = FieldStep { ok: false, next_dest: dest };
-    let geometry: |abi|::ValueShape = field_geometry(op.result.scalar_type);
+    let geometry: |abi|::ValueShape = field_geometry(result.scalar_type);
     let width: u64 = geometry.byte_size as u64;
     let stride: u64 = |zeroed|::compute_aligned_stride(width, geometry.alignment as u64);
     let extent: u64 = home.extent as u64;
     transition {
-        !home.live || op.constant >= extent || extent > 4294967295u64 / 8u64 || op.right != 0 -> rejected,
-        op.result.id == 0 || op.result.id >= |ir|::MAX_ABSTRACT_VREGS || width == 0 || width > 8 || stride == 0 || stride > 8 -> rejected,
-        op.left > 0 && op.left <= locals.homes.length && locals.homes[op.left - 1].count != 0 ->
-            load_field(locals, field_at(locals, op.left, op.constant), op.result.id, result_type, dest, out_input),
-        op.left > 0 && op.left <= locals.homes.length && home.first_value == 0 && locals.homes[op.left - 1].address != 0 -> {
+        !home.live || index >= extent || extent > 4294967295u64 / 8u64 -> rejected,
+        result.id == 0 || result.id >= |ir|::MAX_ABSTRACT_VREGS || width == 0 || width > 8 || stride == 0 || stride > 8 -> rejected,
+        place > 0 && place <= locals.homes.length && locals.homes[place - 1].count != 0 ->
+            load_field(locals, field_at(locals, place, index), result.id, result_type, dest, out_input),
+        place > 0 && place <= locals.homes.length && home.first_value == 0 && locals.homes[place - 1].address != 0 -> {
             let field: LocalField = LocalField {
-                address: locals.homes[op.left - 1].address,
+                address: locals.homes[place - 1].address,
                 byte_size: geometry.byte_size,
-                byte_offset: (op.constant * stride) as u32,
+                byte_offset: (index * stride) as u32,
                 ..
             };
-            read_address(locals, field, op.result.scalar_type, op.result.id, result_type, dest, @mutable out_input.operations[..])
+            read_address(locals, field, result.scalar_type, result.id, result_type, dest, @mutable out_input.operations[..])
         },
         home.first_value != 0 -> {
             let base: u64 = (home.first_value as u64) - 1;
             transition {
-                base >= arguments.length || op.constant >= arguments.length - base -> rejected,
+                base >= arguments.length || index >= arguments.length - base -> rejected,
                 _ -> {
-                    let value: u64 = arguments[base + op.constant];
+                    let value: u64 = arguments[base + index];
                     transition value != 0 && value < |ir|::MAX_ABSTRACT_VREGS {
-                        true -> emit_read(op.result.id, result_type, dest, true, value, op.result.scalar_type, @mutable out_input.operations[..]),
+                        true -> emit_read(result.id, result_type, dest, true, value, result.scalar_type, @mutable out_input.operations[..]),
                         false -> rejected
                     }
                 }
             }
         },
         _ -> {
-            let offset: u64 = op.constant * stride;
+            let offset: u64 = index * stride;
             let leaves: [|zeroed|::ZeroedLeafSpec; 1] = [|zeroed|::ZeroedLeafSpec { kind: |zeroed|::LEAF_ARRAY_SCALAR, base_offset: offset, width_bytes: width,.. }];
             mutable stores: [|zeroed|::ZeroedStoreOp; 1];
             let plan: |zeroed|::ZeroedStorePlan = |zeroed|::plan_zeroed_stores(@leaves[..], @mutable stores[..]);
             transition plan.valid && plan.store_count == 1 && stores[0].byte_offset == offset && stores[0].width_bytes == width {
-                true -> emit_read(op.result.id, result_type, dest, false, 0, op.result.scalar_type, @mutable out_input.operations[..]),
+                true -> emit_read(result.id, result_type, dest, false, 0, result.scalar_type, @mutable out_input.operations[..]),
                 false -> rejected
             }
         }
@@ -1888,7 +1929,10 @@ public machine lower(
             indexed_read(locals, op, result_type, dest, @mutable out_input.operations[..]),
         op.kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED -> {
             let array: ArrayHome = locals.arrays[op.left - 1];
-            load_element(locals, array, arguments, op, result_type, dest, out_input)
+            transition op.right == 0 {
+                true -> load_element(locals, array, arguments, op.left, op.constant, op.result, result_type, dest, out_input),
+                false -> rejected
+            }
         },
         |body|::storage_observation(op.kind) && result_type == |ir|::SCALAR_TYPE_U64 ->
             observe(locals, arguments, op, in_entry_chain, dest, @mutable out_input.operations[..]),
@@ -1918,7 +1962,8 @@ public machine lower(
             mutable cursor: u64 = dest;
             let ok: bool = unit && establish(locals, op.left, op.constant *| op.right) && initialize_elements(
                 locals,
-                @mutable out_input.operations[..],
+                arguments,
+                out_input,
                 @mutable cursor,
                 op.left,
                 op.right,

@@ -3096,3 +3096,49 @@ public machine test_replacing_a_live_record_with_implicit_zeros_overwrites_previ
     require_ok(first.operation_kind == |abstract_ir|::ADMIT_OP_CONST_INT && first.immediate_magnitude == 0 && first.result_value_id == 4);
     require_ok(last.operation_kind == |abstract_ir|::ADMIT_OP_CONST_INT && last.immediate_magnitude == 0 && last.result_value_id == 5);
 }
+
+public machine test_scalar_rows_follow_source_order_and_preserve_zero_elements(
+    bufs: @mutable RecordFieldTestBufs
+)
+    satisfies RecordFieldTests::run
+    crashes? Trap
+{
+    mutable locals: |places|::LocalFields;
+    let word: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64);
+    locals.layout.array_elements[0] = word;
+    locals.layout.array_elements[1] = word;
+    locals.arrays[0] = |places|::ArrayHome { live: true, extent: 2, first_value: 0 };
+    locals.arrays[1] = |places|::ArrayHome { live: true, extent: 2, first_value: 1 };
+    locals.layout.fields[0] = word;
+    locals.layout.fields[1] = word;
+    locals.layout.fields[2] = word;
+    locals.layout.fields[3] = word;
+    locals.layout.element_sources[0] = 2;
+    locals.layout.element_sources[1] = 1;
+    locals.next_register = 4;
+    let args: [u64; 2] = [2, 1];
+    let op: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+        id: 3,
+        kind: |structural|::OP_ESTABLISH_STRUCTURAL_ARRAY,
+        result: |scalar_body|::ScalarValue { scalar_type: |scalar_body|::unit_result_type(), .. },
+        left: 3,
+        right: 2,
+        constant: 2,
+        ..
+    };
+    let step: |places|::FieldStep = |places|::lower(
+        @bufs.publish_input.blocks.records,
+        @args[..],
+        @mutable locals,
+        op,
+        0,
+        true,
+        0,
+        @mutable bufs.bridge_workspace.input_program
+    );
+    require_ok(step.ok && step.next_dest == 4);
+    require_ok(bufs.bridge_workspace.input_program.operations[0].left_value_id == 2);
+    require_ok(bufs.bridge_workspace.input_program.operations[1].left_value_id == 1);
+    require_ok(bufs.bridge_workspace.input_program.operations[2].operation_kind == |abstract_ir|::ADMIT_OP_CONST_INT);
+    require_ok(bufs.bridge_workspace.input_program.operations[3].operation_kind == |abstract_ir|::ADMIT_OP_CONST_INT);
+}
