@@ -201,7 +201,7 @@ machine OmegaScalarCompiler::entry_order_path(
     // left == -1 asks whether any nonnegative entry operand was strictly smaller.
     machine reached(edge_id: i32, root: i32, root_offset: i32, root_field: i32, evidence: i32) {
         transition (((left == -1) && (root_field < 0) && ((root_offset == 0) || (root_offset == 8))) ||
-            ((left == root) && (left_offset == root_offset) && (root_field < 0))) && (evidence >= strict) {
+            ((left >= 0) && (left == root) && (left_offset == root_offset))) && (evidence >= strict) {
             true -> 1
             _ -> visit(edge_id, root, root_offset, root_field, evidence)
         }
