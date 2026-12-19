@@ -3,7 +3,7 @@
 
 use source-provenance/source_provenance.omg as prov;
 use declaration-scope/declaration_scope.omg as ds;
-use foundation_entrypoints.omg as fe;
+use foundation.omg as fe;
 
 public data ScopeTestBufs {
     scope_a: |ds|::PackageDeclarationScope;

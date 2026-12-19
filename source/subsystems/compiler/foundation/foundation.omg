@@ -1,6 +1,24 @@
-// Unified entrypoints for `compiler_foundation` modules across check-site,
-// compiler-identity, declaration-identity, hash-table, measurements, numerics,
-// semantic-records (proofs, scalars, storage), and worker-budget.
+// Package entry point for `compiler_foundation` (`source/subsystems/compiler/foundation`).
+//
+// Directory map:
+// - `foundation_wiring.omg`    — compiler foundation cross-module wiring helpers
+// - `hash_table.omg`           — foundation hash table helpers
+// - `check-site/`              — check-site coordinates and provenance
+// - `checked-output/`          — checked output records
+// - `compiler-identity/`       — compiler identity vocabulary
+// - `declaration-identity/`    — builtin, primitive, and declaration identities
+// - `declaration-scope/`       — declaration scoping records
+// - `graphs/`                  — reachability and graph algorithms
+// - `hash-table/`              — FNV hash table subpackage
+// - `language-core/`           — core vocabulary, build ops, bundled files, intrinsics, source semantics
+// - `measurements/`            — compile timings and counters
+// - `numeric-literals/`        — numeric literal parsing
+// - `numerics/`                — integer/float semantics, bounds, carriers, intrinsics, predicates
+// - `optimization-selections/` — optimization selection policies
+// - `semantic-records/`        — proof, scalar, and storage semantic records
+// - `source-provenance/`       — source spans and provenance
+// - `test-selection/`          — test group/tag selection
+// - `worker-budget/`           — worker execution budgets
 
 use {compiler_hash_table}/fnv_table.omg as fnv_ht;
 use check-site/check_site.omg as cs;

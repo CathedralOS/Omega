@@ -5,7 +5,7 @@ use declaration-identity/builtin.omg as bi;
 use declaration-identity/primitive.omg as pr;
 use declaration-identity/symbol.omg as sym;
 use declaration-identity/fnv_table.omg as fnv;
-use foundation_entrypoints.omg as fe;
+use foundation.omg as fe;
 
 public trait DeclIdTests {
     machine run()

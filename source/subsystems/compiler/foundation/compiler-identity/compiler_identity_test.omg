@@ -1,7 +1,7 @@
 // Unit & parity tests for `compiler_identity.omg`.
 
 use compiler-identity/compiler_identity.omg as ci;
-use foundation_entrypoints.omg as fe;
+use foundation.omg as fe;
 
 public data CompilerIdentityTestBufs {
     id_a: |ci|::CompilerIdentity;

@@ -7,7 +7,7 @@ use numerics/integer_carrier.omg as ic;
 use numerics/integer_policy.omg as ip;
 use numerics/integer_bounds.omg as ib;
 use numerics/scalar_predicates.omg as sp;
-use foundation_entrypoints.omg as fe;
+use foundation.omg as fe;
 use numerics/float_projection.omg as fp;
 use numerics/core_integer_operators.omg as cio;
 use numerics/intrinsics.omg as intr;

@@ -4,7 +4,7 @@
 
 use {compiler_checked_output}/counts.omg as out_counts;
 use {compiler_hash_table}/fnv_table.omg as fnv_tbl;
-use foundation_entrypoints.omg as fe;
+use foundation.omg as fe;
 
 public const SPAN_COLLECT_OK: u8 = 0u8;
 public const SPAN_COLLECT_TRUNCATED: u8 = 1u8;

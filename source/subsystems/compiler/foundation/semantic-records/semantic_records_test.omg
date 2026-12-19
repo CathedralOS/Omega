@@ -26,7 +26,7 @@ use semantic-records/proofs/propositions.omg as pr;
 use numerics/integer_carrier.omg as ic;
 use numerics/float_projection.omg as fp;
 use numerics/float_semantics.omg as fs;
-use foundation_entrypoints.omg as fe;
+use foundation.omg as fe;
 
 public data SemanticRecordsTestBufs {
     buf: [u8; 128];

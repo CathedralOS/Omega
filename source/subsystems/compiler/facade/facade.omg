@@ -1,6 +1,10 @@
-// Canonical package entrypoint facade for `source/subsystems/compiler/facade/`.
-// Wires all three modules (`request_outcome.omg`, `runtime_consent.omg`, and
-// `compiler.omg`) behind a single package-level boundary.
+// Package entry point for `compiler_facade` (`source/subsystems/compiler/facade`).
+//
+// Directory map:
+// - `compiler.omg`           — main compiler request facade
+// - `request_outcome.omg`    — refusal and request outcome classification
+// - `runtime_consent.omg`    — runtime consent admission checks
+// - `standalone_request.omg` — standalone compilation request orchestration
 
 use request_outcome.omg as outcome;
 use runtime_consent.omg as consent;

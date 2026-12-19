@@ -1,6 +1,6 @@
 use worker-budget/worker_budget.omg as wb;
 use worker-budget/parallel.omg as par;
-use foundation_entrypoints.omg as fe;
+use foundation.omg as fe;
 
 public data BudgetTestBufs {
     pool: |wb|::BudgetPoolState;
