@@ -1,6 +1,6 @@
 // Propagate proved `ValueRange` intervals across single-def SSA instructions via a bounded CSR worklist and extract static compare-flag outcomes for `SelectI64`.
 
-use super::egraph;
+use super::egraph::{self, VectorLaneWidth};
 use super::emit_rows::integer_value_to_u64;
 use super::rewrites::KnownFlagOutcome;
 use register_model::RegisterOperandAccess;
@@ -14,6 +14,7 @@ pub(in crate::aegraph) fn propagate_function_vreg_ranges(
     def_count: &[u32],
     is_vec128: &[bool],
     ranges: &mut [Option<operation_evidence::value_ranges::ValueRange>],
+    range_lanes: &mut [VectorLaneWidth],
 ) {
     use operation_evidence::value_ranges::ValueRange;
     use std::collections::VecDeque;
@@ -32,28 +33,55 @@ pub(in crate::aegraph) fn propagate_function_vreg_ranges(
     };
 
     let derive_range = |inst: &SelectedInstruction,
-                        ranges: &[Option<ValueRange>]|
-     -> Option<ValueRange> {
+                        ranges: &[Option<ValueRange>],
+                        range_lanes: &[VectorLaneWidth]|
+     -> Option<(ValueRange, VectorLaneWidth)> {
         let get = |op_idx: usize| -> Option<ValueRange> {
             let idx = inst.operands.get(op_idx)?.virtual_register.0 as usize;
             ranges.get(idx).copied().flatten()
         };
+        let get_lane = |op_idx: usize, expected: VectorLaneWidth| -> Option<ValueRange> {
+            let idx = inst.operands.get(op_idx)?.virtual_register.0 as usize;
+            let lane = range_lanes
+                .get(idx)
+                .copied()
+                .unwrap_or(VectorLaneWidth::Any);
+            if lane.compatible_with(expected) {
+                ranges.get(idx).copied().flatten()
+            } else {
+                None
+            }
+        };
+        let scalar = |range: Option<ValueRange>| range.map(|r| (r, VectorLaneWidth::Any));
+        let lane16 = |range: Option<ValueRange>| range.map(|r| (r, VectorLaneWidth::Lane16));
+        let lane32 = |range: Option<ValueRange>| range.map(|r| (r, VectorLaneWidth::Lane32));
         #[allow(clippy::wildcard_enum_match_arm)]
         // Only pure, side-effect-free single-def scalar/vector ops propagate ranges.
         match inst.kind {
-            SelectedInstructionKind::MaterializeI64 { value } => integer_value_to_u64(value)
-                .and_then(|c| ValueRange::new(i128::from(c), i128::from(c))),
-            SelectedInstructionKind::CopyI64 | SelectedInstructionKind::PackedCopy128Reg => get(0),
-            SelectedInstructionKind::ZeroExtendU8 => egraph::low_bits_range(get(0), 8),
-            SelectedInstructionKind::ZeroExtendU16 => egraph::low_bits_range(get(0), 16),
-            SelectedInstructionKind::ZeroExtendU32 => egraph::low_bits_range(get(0), 32),
-            SelectedInstructionKind::SignExtendI8 => ValueRange::new(-128, 127),
-            SelectedInstructionKind::SignExtendI16 => Some(i16_carrier),
-            SelectedInstructionKind::SignExtendI32 => Some(i32_carrier),
-            SelectedInstructionKind::BitwiseAndI64Mask { width } => {
-                egraph::low_bits_range(get(0), width)
+            SelectedInstructionKind::MaterializeI64 { value } => scalar(
+                integer_value_to_u64(value)
+                    .and_then(|c| ValueRange::new(i128::from(c), i128::from(c))),
+            ),
+            SelectedInstructionKind::CopyI64 => scalar(get(0)),
+            SelectedInstructionKind::PackedCopy128Reg => {
+                let idx = inst.operands.first()?.virtual_register.0 as usize;
+                let range = ranges.get(idx).copied().flatten()?;
+                let lane = range_lanes
+                    .get(idx)
+                    .copied()
+                    .unwrap_or(VectorLaneWidth::Any);
+                Some((range, lane))
             }
-            SelectedInstructionKind::BitwiseAndI64 => match (get(0), get(1)) {
+            SelectedInstructionKind::ZeroExtendU8 => scalar(egraph::low_bits_range(get(0), 8)),
+            SelectedInstructionKind::ZeroExtendU16 => scalar(egraph::low_bits_range(get(0), 16)),
+            SelectedInstructionKind::ZeroExtendU32 => scalar(egraph::low_bits_range(get(0), 32)),
+            SelectedInstructionKind::SignExtendI8 => scalar(ValueRange::new(-128, 127)),
+            SelectedInstructionKind::SignExtendI16 => scalar(Some(i16_carrier)),
+            SelectedInstructionKind::SignExtendI32 => scalar(Some(i32_carrier)),
+            SelectedInstructionKind::BitwiseAndI64Mask { width } => {
+                scalar(egraph::low_bits_range(get(0), width))
+            }
+            SelectedInstructionKind::BitwiseAndI64 => scalar(match (get(0), get(1)) {
                 (Some(ra), Some(rb)) if ra.min >= 0 || rb.min >= 0 => {
                     Some(ra.bitwise_and(rb, u64_carrier))
                 }
@@ -64,9 +92,9 @@ pub(in crate::aegraph) fn propagate_function_vreg_ranges(
                     ValueRange::new(0, rb.max)
                 }
                 _ => None,
-            },
+            }),
             SelectedInstructionKind::ExtractBitsU64 { shift, width } => {
-                egraph::extracted_range(get(0), shift, width)
+                scalar(egraph::extracted_range(get(0), shift, width))
             }
             SelectedInstructionKind::ShiftRightU64Immediate { shift }
                 if (1..=63).contains(&shift) =>
@@ -75,9 +103,9 @@ pub(in crate::aegraph) fn propagate_function_vreg_ranges(
                     && r.min >= 0
                     && r.max <= u64_carrier.max
                 {
-                    ValueRange::new(r.min >> shift, r.max >> shift)
+                    scalar(ValueRange::new(r.min >> shift, r.max >> shift))
                 } else {
-                    ValueRange::new(0, i128::from(u64::MAX >> shift))
+                    scalar(ValueRange::new(0, i128::from(u64::MAX >> shift)))
                 }
             }
             SelectedInstructionKind::ShiftRightI64Immediate { shift }
@@ -87,22 +115,27 @@ pub(in crate::aegraph) fn propagate_function_vreg_ranges(
                     && r.min >= i128::from(i64::MIN)
                     && r.max <= i128::from(i64::MAX)
                 {
-                    ValueRange::new(
+                    scalar(ValueRange::new(
                         i128::from((r.min as i64) >> shift),
                         i128::from((r.max as i64) >> shift),
-                    )
+                    ))
                 } else {
                     None
                 }
             }
-            SelectedInstructionKind::PackedMaterializeZero => ValueRange::new(0, 0),
-            SelectedInstructionKind::PackedWidenU8x8ToI16x8Reg => ValueRange::new(0, 255),
+            SelectedInstructionKind::PackedMaterializeZero => scalar(ValueRange::new(0, 0)),
+            SelectedInstructionKind::PackedWidenU8x8ToI16x8Reg => lane16(ValueRange::new(0, 255)),
             SelectedInstructionKind::PackedWidenLowI16x8ToI32x4Reg
-            | SelectedInstructionKind::PackedWidenHighI16x8ToI32x4Reg => get(0)
-                .filter(|r| r.min >= i16_carrier.min && r.max <= i16_carrier.max)
-                .or(Some(i16_carrier)),
-            SelectedInstructionKind::PackedPackI32x4PairToI16x8SaturatingReg => {
-                match (get(0), get(1)) {
+            | SelectedInstructionKind::PackedWidenHighI16x8ToI32x4Reg => lane32(
+                get_lane(0, VectorLaneWidth::Lane16)
+                    .filter(|r| r.min >= i16_carrier.min && r.max <= i16_carrier.max)
+                    .or(Some(i16_carrier)),
+            ),
+            SelectedInstructionKind::PackedPackI32x4PairToI16x8SaturatingReg => lane16(
+                match (
+                    get_lane(0, VectorLaneWidth::Lane32),
+                    get_lane(1, VectorLaneWidth::Lane32),
+                ) {
                     (Some(rl), Some(rh))
                         if rl.min >= i32_carrier.min
                             && rl.max <= i32_carrier.max
@@ -116,95 +149,125 @@ pub(in crate::aegraph) fn propagate_function_vreg_ranges(
                         )
                     }
                     _ => Some(i16_carrier),
-                }
-            }
-            SelectedInstructionKind::PackedAddI16x8Reg => match (get(0), get(1)) {
-                (Some(ra), Some(rb)) => Some(ra.add_wrapping(rb, i16_carrier)),
-                _ => Some(i16_carrier),
-            },
-            SelectedInstructionKind::PackedSubI16x8Reg => match (get(0), get(1)) {
-                (Some(ra), Some(rb)) => Some(ra.sub_wrapping(rb, i16_carrier)),
-                _ => Some(i16_carrier),
-            },
-            SelectedInstructionKind::PackedMulI16x8Reg => match (get(0), get(1)) {
-                (Some(ra), Some(rb)) => Some(ra.mul_wrapping(rb, i16_carrier)),
-                _ => Some(i16_carrier),
-            },
-            SelectedInstructionKind::PackedSaturatingAddI16x8Reg => match (get(0), get(1)) {
-                (Some(ra), Some(rb))
-                    if ra.min >= i16_carrier.min
-                        && ra.max <= i16_carrier.max
-                        && rb.min >= i16_carrier.min
-                        && rb.max <= i16_carrier.max =>
-                {
-                    Some(ra.saturating_add(rb, i16_carrier))
-                }
-                _ => Some(i16_carrier),
-            },
-            SelectedInstructionKind::PackedSaturatingSubI16x8Reg => match (get(0), get(1)) {
-                (Some(ra), Some(rb))
-                    if ra.min >= i16_carrier.min
-                        && ra.max <= i16_carrier.max
-                        && rb.min >= i16_carrier.min
-                        && rb.max <= i16_carrier.max =>
-                {
-                    Some(ra.saturating_sub(rb, i16_carrier))
-                }
-                _ => Some(i16_carrier),
-            },
+                },
+            ),
+            SelectedInstructionKind::PackedAddI16x8Reg => lane16(
+                match (
+                    get_lane(0, VectorLaneWidth::Lane16),
+                    get_lane(1, VectorLaneWidth::Lane16),
+                ) {
+                    (Some(ra), Some(rb)) => Some(ra.add_wrapping(rb, i16_carrier)),
+                    _ => Some(i16_carrier),
+                },
+            ),
+            SelectedInstructionKind::PackedSubI16x8Reg => lane16(
+                match (
+                    get_lane(0, VectorLaneWidth::Lane16),
+                    get_lane(1, VectorLaneWidth::Lane16),
+                ) {
+                    (Some(ra), Some(rb)) => Some(ra.sub_wrapping(rb, i16_carrier)),
+                    _ => Some(i16_carrier),
+                },
+            ),
+            SelectedInstructionKind::PackedMulI16x8Reg => lane16(
+                match (
+                    get_lane(0, VectorLaneWidth::Lane16),
+                    get_lane(1, VectorLaneWidth::Lane16),
+                ) {
+                    (Some(ra), Some(rb)) => Some(ra.mul_wrapping(rb, i16_carrier)),
+                    _ => Some(i16_carrier),
+                },
+            ),
+            SelectedInstructionKind::PackedSaturatingAddI16x8Reg => lane16(
+                match (
+                    get_lane(0, VectorLaneWidth::Lane16),
+                    get_lane(1, VectorLaneWidth::Lane16),
+                ) {
+                    (Some(ra), Some(rb))
+                        if ra.min >= i16_carrier.min
+                            && ra.max <= i16_carrier.max
+                            && rb.min >= i16_carrier.min
+                            && rb.max <= i16_carrier.max =>
+                    {
+                        Some(ra.saturating_add(rb, i16_carrier))
+                    }
+                    _ => Some(i16_carrier),
+                },
+            ),
+            SelectedInstructionKind::PackedSaturatingSubI16x8Reg => lane16(
+                match (
+                    get_lane(0, VectorLaneWidth::Lane16),
+                    get_lane(1, VectorLaneWidth::Lane16),
+                ) {
+                    (Some(ra), Some(rb))
+                        if ra.min >= i16_carrier.min
+                            && ra.max <= i16_carrier.max
+                            && rb.min >= i16_carrier.min
+                            && rb.max <= i16_carrier.max =>
+                    {
+                        Some(ra.saturating_sub(rb, i16_carrier))
+                    }
+                    _ => Some(i16_carrier),
+                },
+            ),
             SelectedInstructionKind::PackedShiftRightArithmeticI16x8Reg { count }
                 if (1..=16).contains(&count) =>
             {
-                if let Some(ra) = get(0)
+                if let Some(ra) = get_lane(0, VectorLaneWidth::Lane16)
                     && ra.min >= i16_carrier.min
                     && ra.max <= i16_carrier.max
                 {
                     let shift = count.min(15);
-                    ValueRange::new(
+                    lane16(ValueRange::new(
                         i128::from((ra.min as i16) >> shift),
                         i128::from((ra.max as i16) >> shift),
-                    )
+                    ))
                 } else {
-                    Some(i16_carrier)
+                    lane16(Some(i16_carrier))
                 }
             }
             SelectedInstructionKind::PackedAddU32x4Reg => {
-                if let (Some(ra), Some(rb)) = (get(0), get(1))
-                    && let (Some(lo), Some(hi)) =
-                        (ra.min.checked_add(rb.min), ra.max.checked_add(rb.max))
+                if let (Some(ra), Some(rb)) = (
+                    get_lane(0, VectorLaneWidth::Lane32),
+                    get_lane(1, VectorLaneWidth::Lane32),
+                ) && let (Some(lo), Some(hi)) =
+                    (ra.min.checked_add(rb.min), ra.max.checked_add(rb.max))
                     && lo >= i32_carrier.min
                     && hi <= i32_carrier.max
                 {
-                    ValueRange::new(lo, hi)
+                    lane32(ValueRange::new(lo, hi))
                 } else {
                     None
                 }
             }
             SelectedInstructionKind::PackedSubI32x4Reg => {
-                if let (Some(ra), Some(rb)) = (get(0), get(1))
-                    && let (Some(lo), Some(hi)) =
-                        (ra.min.checked_sub(rb.max), ra.max.checked_sub(rb.min))
+                if let (Some(ra), Some(rb)) = (
+                    get_lane(0, VectorLaneWidth::Lane32),
+                    get_lane(1, VectorLaneWidth::Lane32),
+                ) && let (Some(lo), Some(hi)) =
+                    (ra.min.checked_sub(rb.max), ra.max.checked_sub(rb.min))
                     && lo >= i32_carrier.min
                     && hi <= i32_carrier.max
                 {
-                    ValueRange::new(lo, hi)
+                    lane32(ValueRange::new(lo, hi))
                 } else {
                     None
                 }
             }
             SelectedInstructionKind::PackedMulI32x4Reg => {
-                if let (Some(ra), Some(rb)) = (get(0), get(1))
-                    && let (Some(p1), Some(p2), Some(p3), Some(p4)) = (
-                        ra.min.checked_mul(rb.min),
-                        ra.min.checked_mul(rb.max),
-                        ra.max.checked_mul(rb.min),
-                        ra.max.checked_mul(rb.max),
-                    )
-                {
+                if let (Some(ra), Some(rb)) = (
+                    get_lane(0, VectorLaneWidth::Lane32),
+                    get_lane(1, VectorLaneWidth::Lane32),
+                ) && let (Some(p1), Some(p2), Some(p3), Some(p4)) = (
+                    ra.min.checked_mul(rb.min),
+                    ra.min.checked_mul(rb.max),
+                    ra.max.checked_mul(rb.min),
+                    ra.max.checked_mul(rb.max),
+                ) {
                     let lo = p1.min(p2).min(p3).min(p4);
                     let hi = p1.max(p2).max(p3).max(p4);
                     if lo >= i32_carrier.min && hi <= i32_carrier.max {
-                        ValueRange::new(lo, hi)
+                        lane32(ValueRange::new(lo, hi))
                     } else {
                         None
                     }
@@ -215,14 +278,14 @@ pub(in crate::aegraph) fn propagate_function_vreg_ranges(
             SelectedInstructionKind::PackedShiftRightArithmeticI32x4Reg { count }
                 if (1..=31).contains(&count) =>
             {
-                if let Some(ra) = get(0)
+                if let Some(ra) = get_lane(0, VectorLaneWidth::Lane32)
                     && ra.min >= i32_carrier.min
                     && ra.max <= i32_carrier.max
                 {
-                    ValueRange::new(
+                    lane32(ValueRange::new(
                         i128::from((ra.min as i32) >> count),
                         i128::from((ra.max as i32) >> count),
-                    )
+                    ))
                 } else {
                     None
                 }
@@ -308,17 +371,25 @@ pub(in crate::aegraph) fn propagate_function_vreg_ranges(
                     propagators.push((inst, dst_u32, src0, src1));
                 }
             }
-            if let Some(new_r) = derive_range(inst, ranges) {
-                let updated = match ranges[dst_idx] {
-                    Some(existing) => Some(if is_vec128.get(dst_idx).copied().unwrap_or(false) {
-                        egraph::refine_unknown_vector_lane_range(existing, new_r)
-                    } else {
-                        egraph::refine_word_range(existing, new_r)
-                    }),
-                    None => Some(new_r),
+            if let Some((new_r, new_lane)) = derive_range(inst, ranges, range_lanes) {
+                let (updated, updated_lane) = if is_vec128.get(dst_idx).copied().unwrap_or(false) {
+                    egraph::merge_lane_tagged_range(
+                        ranges[dst_idx],
+                        range_lanes[dst_idx],
+                        new_r,
+                        new_lane,
+                        None,
+                    )
+                } else {
+                    let merged = match ranges[dst_idx] {
+                        Some(existing) => Some(egraph::refine_word_range(existing, new_r)),
+                        None => Some(new_r),
+                    };
+                    (merged, VectorLaneWidth::Any)
                 };
-                if updated != ranges[dst_idx] {
+                if updated != ranges[dst_idx] || updated_lane != range_lanes[dst_idx] {
                     ranges[dst_idx] = updated;
+                    range_lanes[dst_idx] = updated_lane;
                     if !in_worklist[dst_idx] {
                         in_worklist[dst_idx] = true;
                         worklist.push_back(dst_u32);
@@ -382,17 +453,25 @@ pub(in crate::aegraph) fn propagate_function_vreg_ranges(
         for &prop_u32 in &watch_propagators[start..end] {
             let (inst, dst_u32, _, _) = propagators[prop_u32 as usize];
             let dst_idx = dst_u32 as usize;
-            if let Some(new_r) = derive_range(inst, ranges) {
-                let updated = match ranges[dst_idx] {
-                    Some(existing) => Some(if is_vec128.get(dst_idx).copied().unwrap_or(false) {
-                        egraph::refine_unknown_vector_lane_range(existing, new_r)
-                    } else {
-                        egraph::refine_word_range(existing, new_r)
-                    }),
-                    None => Some(new_r),
+            if let Some((new_r, new_lane)) = derive_range(inst, ranges, range_lanes) {
+                let (updated, updated_lane) = if is_vec128.get(dst_idx).copied().unwrap_or(false) {
+                    egraph::merge_lane_tagged_range(
+                        ranges[dst_idx],
+                        range_lanes[dst_idx],
+                        new_r,
+                        new_lane,
+                        None,
+                    )
+                } else {
+                    let merged = match ranges[dst_idx] {
+                        Some(existing) => Some(egraph::refine_word_range(existing, new_r)),
+                        None => Some(new_r),
+                    };
+                    (merged, VectorLaneWidth::Any)
                 };
-                if updated != ranges[dst_idx] {
+                if updated != ranges[dst_idx] || updated_lane != range_lanes[dst_idx] {
                     ranges[dst_idx] = updated;
+                    range_lanes[dst_idx] = updated_lane;
                     if !in_worklist[dst_idx] && pop_counts[dst_idx] < 4 {
                         in_worklist[dst_idx] = true;
                         worklist.push_back(dst_u32);
@@ -443,5 +522,132 @@ pub(in crate::aegraph) fn known_flag_outcome_from_compare(
             Some(KnownFlagOutcome { lhs: c, rhs: imm })
         }
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::aegraph::tests::build_single_block_fn;
+    use operation_evidence::value_ranges::ValueRange;
+    use register_model::{RegisterClassId, RegisterConstraintKey};
+    use selected_instructions::{
+        SelectedInstructionId, SelectedInstructionProvenance, SelectedOperand, VirtualRegisterId,
+    };
+    use target::NativeTarget;
+
+    fn make_vec_inst(
+        id: u32,
+        kind: SelectedInstructionKind,
+        uses: &[u32],
+        def: u32,
+        vec_class: RegisterClassId,
+    ) -> SelectedInstruction {
+        let mut operands: Vec<SelectedOperand> = uses
+            .iter()
+            .enumerate()
+            .map(|(index, &v)| SelectedOperand {
+                operand: index as u16,
+                virtual_register: VirtualRegisterId(v),
+                class: vec_class,
+                access: RegisterOperandAccess::Use,
+                fixed_view: None,
+                tied_to: None,
+                early_clobber: false,
+            })
+            .collect();
+        operands.push(SelectedOperand {
+            operand: uses.len() as u16,
+            virtual_register: VirtualRegisterId(def),
+            class: vec_class,
+            access: RegisterOperandAccess::Def,
+            fixed_view: None,
+            tied_to: None,
+            early_clobber: false,
+        });
+        SelectedInstruction {
+            id: SelectedInstructionId(id),
+            kind,
+            constraint: RegisterConstraintKey::instruction(0),
+            operands,
+            implicit_uses: Vec::new(),
+            implicit_defs: Vec::new(),
+            clobbers: Vec::new(),
+            provenance: SelectedInstructionProvenance::default(),
+        }
+    }
+
+    #[test]
+    fn vreg_range_propagation_tracks_vector_lane_width_across_copies() {
+        let target = NativeTarget::linux_arm64();
+        let vec_class = RegisterClassId(1);
+        let instructions = vec![
+            // v1 = widen u8x8 -> i16x8: Lane16 `[0, 255]`
+            make_vec_inst(
+                0,
+                SelectedInstructionKind::PackedWidenU8x8ToI16x8Reg,
+                &[0],
+                1,
+                vec_class,
+            ),
+            // v2 = copy v1: preserves Lane16 `[0, 255]`
+            make_vec_inst(
+                1,
+                SelectedInstructionKind::PackedCopy128Reg,
+                &[1],
+                2,
+                vec_class,
+            ),
+            // v3 = pack_sat i32x4(v2, v2) -> i16x8: cross-width, MUST widen to full i16
+            make_vec_inst(
+                2,
+                SelectedInstructionKind::PackedPackI32x4PairToI16x8SaturatingReg,
+                &[2, 2],
+                3,
+                vec_class,
+            ),
+            // v4 = widen_low i16x8(v2) -> i32x4: matching Lane16 -> Lane32 `[0, 255]`
+            make_vec_inst(
+                3,
+                SelectedInstructionKind::PackedWidenLowI16x8ToI32x4Reg,
+                &[2],
+                4,
+                vec_class,
+            ),
+            // v5 = pack_sat i32x4(v4, v4) -> i16x8: matching Lane32 -> Lane16 `[0, 255]`
+            make_vec_inst(
+                4,
+                SelectedInstructionKind::PackedPackI32x4PairToI16x8SaturatingReg,
+                &[4, 4],
+                5,
+                vec_class,
+            ),
+        ];
+        let (function, _, _, _) =
+            build_single_block_fn(target, 1, 5, instructions, VirtualRegisterId(5));
+        let def_count = [0u32, 1, 1, 1, 1, 1];
+        let is_vec128 = [true; 6];
+        let mut ranges = vec![None; 6];
+        let mut range_lanes = vec![VectorLaneWidth::Any; 6];
+
+        propagate_function_vreg_ranges(
+            &function,
+            &def_count,
+            &is_vec128,
+            &mut ranges,
+            &mut range_lanes,
+        );
+
+        let i16_full = ValueRange::new(i128::from(i16::MIN), i128::from(i16::MAX)).unwrap();
+        assert_eq!(ranges[1], ValueRange::new(0, 255));
+        assert_eq!(range_lanes[1], VectorLaneWidth::Lane16);
+        assert_eq!(ranges[2], ValueRange::new(0, 255));
+        assert_eq!(range_lanes[2], VectorLaneWidth::Lane16);
+        assert_eq!(ranges[3], Some(i16_full));
+        assert_eq!(range_lanes[3], VectorLaneWidth::Lane16);
+        assert_eq!(ranges[4], ValueRange::new(0, 255));
+        assert_eq!(range_lanes[4], VectorLaneWidth::Lane32);
+        assert_eq!(ranges[5], ValueRange::new(0, 255));
+        assert_eq!(range_lanes[5], VectorLaneWidth::Lane16);
     }
 }

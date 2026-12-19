@@ -4,11 +4,11 @@ use super::admission::is_pure_aegraph_inst;
 #[cfg(feature = "dag-profile")]
 use super::dag_profile;
 use super::dp_extract::TargetCostModel;
-use super::egraph;
+use super::egraph::{self, VectorLaneWidth};
 use super::emit_rows::{EmitRows, integer_value_to_u64};
 use super::entry_ranges::EntryRanges;
 use super::liveness::{FunctionImplicitLiveness, LiveImplicitUnits};
-use super::region::{RegionScratch, optimize_pure_region};
+use super::region::{RegionScratch, optimize_pure_region_with_lanes};
 #[cfg(feature = "dag-trial")]
 use super::trial;
 use super::visibility;
@@ -259,7 +259,14 @@ pub(super) fn optimize_graph_body(
     // Forward single-def SSA interval propagation across blocks and pure-region
     // barriers so loop bodies and multi-region blocks preserve proved scalar and
     // SIMD lane ranges on `External` / `ExternalVec` leaves.
-    propagate_function_vreg_ranges(function, &def_count, &is_vec128, &mut entry_ranges);
+    let mut entry_range_lanes = vec![VectorLaneWidth::Any; vreg_cap];
+    propagate_function_vreg_ranges(
+        function,
+        &def_count,
+        &is_vec128,
+        &mut entry_ranges,
+        &mut entry_range_lanes,
+    );
 
     // Sorted barrier instruction IDs from memory_accesses, boundary_settlements,
     // normalized_foreign_calls, and non-entry-live-in virtual registers whose
@@ -378,17 +385,26 @@ pub(super) fn optimize_graph_body(
                     continue;
                 }
                 let previous = entry_ranges[index];
-                let refined = match previous {
-                    Some(existing) => Some(if is_vec128[index] {
-                        egraph::refine_unknown_vector_lane_range(existing, bound)
-                    } else {
-                        egraph::refine_word_range(existing, bound)
-                    }),
-                    None => Some(bound),
+                let previous_lane = entry_range_lanes[index];
+                let (refined, refined_lane) = if is_vec128[index] {
+                    egraph::merge_lane_tagged_range(
+                        previous,
+                        previous_lane,
+                        bound,
+                        VectorLaneWidth::Any,
+                        None,
+                    )
+                } else {
+                    let merged = match previous {
+                        Some(existing) => Some(egraph::refine_word_range(existing, bound)),
+                        None => Some(bound),
+                    };
+                    (merged, VectorLaneWidth::Any)
                 };
-                if refined != previous {
-                    saved_ranges.push((index, previous));
+                if refined != previous || refined_lane != previous_lane {
+                    saved_ranges.push((index, previous, previous_lane));
                     entry_ranges[index] = refined;
+                    entry_range_lanes[index] = refined_lane;
                 }
             }
         }
@@ -513,13 +529,14 @@ pub(super) fn optimize_graph_body(
                  register_id: &mut u32,
                  registers: &mut Vec<VirtualRegister>,
                  #[cfg(any(feature = "dag-profile", feature = "dag-bytes"))] trace: bool| {
-                    optimize_pure_region(
+                    optimize_pure_region_with_lanes(
                         input,
                         known_flags,
                         vreg_cap,
                         &total_uses,
                         &known_consts,
                         &entry_ranges,
+                        Some(&entry_range_lanes),
                         &is_vec128,
                         &emit_rows,
                         model,
@@ -649,13 +666,14 @@ pub(super) fn optimize_graph_body(
         ) {
             // Private scratch and an early return before emission. The replay
             // is solely a comparison of graph costs, never a legal schedule.
-            let _ = optimize_pure_region(
+            let _ = optimize_pure_region_with_lanes(
                 &joined,
                 None,
                 vreg_cap,
                 &total_uses,
                 &known_consts,
                 &entry_ranges,
+                Some(&entry_range_lanes),
                 &is_vec128,
                 &emit_rows,
                 model,
@@ -669,8 +687,9 @@ pub(super) fn optimize_graph_body(
                 None,
             );
         }
-        for (index, previous) in saved_ranges.drain(..).rev() {
+        for (index, previous, previous_lane) in saved_ranges.drain(..).rev() {
             entry_ranges[index] = previous;
+            entry_range_lanes[index] = previous_lane;
         }
         if let Some(insts) = new_block_insts {
             function.blocks[block_idx].instructions = insts;

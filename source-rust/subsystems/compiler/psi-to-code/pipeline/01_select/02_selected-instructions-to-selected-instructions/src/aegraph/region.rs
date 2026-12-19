@@ -118,6 +118,8 @@ impl RegionScratch {
     }
 }
 
+#[cfg(test)]
+#[allow(clippy::too_many_arguments)]
 pub(super) fn optimize_pure_region(
     region: &[SelectedInstruction],
     known_flags: Option<KnownFlagOutcome>,
@@ -125,6 +127,49 @@ pub(super) fn optimize_pure_region(
     total_uses: &[u32],
     known_consts: &[Option<u64>],
     entry_ranges: &[Option<operation_evidence::value_ranges::ValueRange>],
+    is_vec128: &[bool],
+    emit_rows: &EmitRows<'_>,
+    model: &TargetCostModel,
+    gpr64_class: RegisterClassId,
+    next_inst_id: &mut u32,
+    next_vreg_id: &mut u32,
+    new_scratch_vregs: &mut Vec<VirtualRegister>,
+    scratch: &mut RegionScratch,
+    #[cfg(feature = "dag-profile")] profile: Option<&mut dag_profile::Block>,
+    #[cfg(feature = "dag-bytes")] capture: Option<&mut byte_capture::Capture>,
+) -> Option<(Vec<SelectedInstruction>, i64)> {
+    optimize_pure_region_with_lanes(
+        region,
+        known_flags,
+        vreg_cap,
+        total_uses,
+        known_consts,
+        entry_ranges,
+        None,
+        is_vec128,
+        emit_rows,
+        model,
+        gpr64_class,
+        next_inst_id,
+        next_vreg_id,
+        new_scratch_vregs,
+        scratch,
+        #[cfg(feature = "dag-profile")]
+        profile,
+        #[cfg(feature = "dag-bytes")]
+        capture,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn optimize_pure_region_with_lanes(
+    region: &[SelectedInstruction],
+    known_flags: Option<KnownFlagOutcome>,
+    vreg_cap: usize,
+    total_uses: &[u32],
+    known_consts: &[Option<u64>],
+    entry_ranges: &[Option<operation_evidence::value_ranges::ValueRange>],
+    entry_range_lanes: Option<&[super::egraph::VectorLaneWidth]>,
     is_vec128: &[bool],
     emit_rows: &EmitRows<'_>,
     model: &TargetCostModel,
@@ -221,7 +266,10 @@ pub(super) fn optimize_pure_region(
                 eg.add_equivalent(c, ENode::Const(val));
             }
             if let Some(range) = entry_ranges[idx] {
-                eg.refine_value_range(c, range);
+                let lane = entry_range_lanes
+                    .and_then(|lanes| lanes.get(idx).copied())
+                    .unwrap_or(super::egraph::VectorLaneWidth::Any);
+                eg.refine_value_range_with_lane(c, range, lane);
             }
             let canon = eg.find(c);
             vreg_to_class[idx] = canon.0;
