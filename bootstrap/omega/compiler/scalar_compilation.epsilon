@@ -452,7 +452,10 @@ data OmegaScalarCompiler {
     rank_limit_offsets: [i32; 32768];
     rank_limit_fields: [i32; 32768];
     rank_scales: [i32; 32768];
+    rank_scale_highs: [i32; 32768];
     rank_offsets: [i32; 32768];
+    rank_extra_slots: [i32; 32768];
+    rank_extra_scales: [i32; 32768];
     // -1 = omitted, 0 = blocks false, 1 = blocks. A private omitted
     // bound infers. The published envelope is distinct from its call marker.
     block_bounds: [i32; 16384];
@@ -5883,7 +5886,10 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         self.rank_limit_offsets[index] = 0;
         self.rank_limit_fields[index] = -1;
         self.rank_scales[index] = 1;
+        self.rank_scale_highs[index] = 0;
         self.rank_offsets[index] = 0;
+        self.rank_extra_slots[index] = -1;
+        self.rank_extra_scales[index] = 0;
         self.result_bound_min[index] = -1;
         self.result_bound_max[index] = -1;
         self.result_bound_flags[index] = 0;
