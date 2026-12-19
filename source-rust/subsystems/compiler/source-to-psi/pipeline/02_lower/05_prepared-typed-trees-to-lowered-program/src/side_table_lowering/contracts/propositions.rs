@@ -260,7 +260,14 @@ pub(super) fn lower_proposition(
                 Some(expr_handle),
             ) {
                 let mut parts = Vec::new();
-                expand_domain_facts(context, scope, membership.value, domain_def, &mut parts)?;
+                expand_domain_facts_with_args(
+                    context,
+                    scope,
+                    membership.value,
+                    domain_def,
+                    membership.domain_arguments,
+                    &mut parts,
+                )?;
                 return if parts.is_empty() {
                     Ok(Proposition::Truth)
                 } else {

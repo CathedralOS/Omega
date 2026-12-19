@@ -299,14 +299,54 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         else {
             return false;
         };
+        let ref_access = *ref_access;
         if matches!(value.kind, ExpressionKind::Borrow { .. }) {
+            value.result = Some(expected_ty);
+            return true;
+        }
+        if let ExpressionKind::Match {
+            ref mut arms,
+            ref mut default,
+            ..
+        } = value.kind
+        {
+            let mut all_coerced = !arms.is_empty() || default.is_some();
+            for (_, arm_expr) in arms.iter_mut() {
+                if arm_expr.result != Some(expected_ty)
+                    && !self.coerce_reference_field_value(arm_expr, expected_ty, arm_expr.source)
+                {
+                    all_coerced = false;
+                }
+            }
+            if let Some(default_expr) = default.as_mut()
+                && default_expr.result != Some(expected_ty)
+                && !self.coerce_reference_field_value(
+                    default_expr,
+                    expected_ty,
+                    default_expr.source,
+                )
+            {
+                all_coerced = false;
+            }
+            if all_coerced {
+                value.result = Some(expected_ty);
+                return true;
+            }
+        }
+        if let ExpressionKind::Block {
+            value: Some(ref mut tail),
+            ..
+        } = value.kind
+            && (tail.result == Some(expected_ty)
+                || self.coerce_reference_field_value(tail, expected_ty, tail.source))
+        {
             value.result = Some(expected_ty);
             return true;
         }
         if let ExpressionKind::Slot(slot) = value.kind
             && self.scope.is_borrowed(slot)
         {
-            let access = match *ref_access {
+            let access = match ref_access {
                 terminal_psi::StructuralAccess::SharedBorrow => {
                     language_core::ReferenceAccess::Shared
                 }
@@ -473,11 +513,26 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             return Ok(None);
         };
         let mut const_bindings = Vec::new();
-        let type_params = self
+        let width_param_name =
+            super::super::contracts::domain_width_param_name(self.context, domain_def);
+        if let Some(binding) = super::super::contracts::domain_width_const_binding(
+            self.context,
+            domain_def,
+            scalar_type,
+        ) {
+            const_bindings.push(binding);
+        }
+        let type_params: Vec<_> = self
             .context
             .syntax
             .items
-            .type_parameters(domain_def.type_parameters);
+            .type_parameters(domain_def.type_parameters)
+            .iter()
+            .filter(|param| {
+                width_param_name.as_deref() != Some(param.name.as_str(self.context.syntax))
+            })
+            .cloned()
+            .collect();
         let domain_args = self
             .context
             .syntax
@@ -528,15 +583,27 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 ExpressionNode::Integer(literal),
                 ValueType::Scalar(scalar @ ScalarType::Integer(_), qual),
             ) => {
-                if let Some(coerced) = integer_value_from_literal(literal, target_ty) {
+                let coerced_kind =
+                    if let Some(coerced) = integer_value_from_literal(literal, target_ty) {
+                        Some(ExpressionKind::Integer(coerced))
+                    } else if let Some(big) = literal.value_bignum()
+                        && scalar
+                            .as_integer()
+                            .is_some_and(|int_type| int_type.admits_big(&big))
+                    {
+                        Some(ExpressionKind::WideInteger(Box::new(big)))
+                    } else {
+                        None
+                    };
+                if let Some(coerced_kind) = coerced_kind {
                     if qual.is_none() {
-                        expr.kind = ExpressionKind::Integer(coerced);
+                        expr.kind = coerced_kind;
                         expr.result = Some(target_ty);
                     } else {
                         let source = expr.source;
                         expr.kind = ExpressionKind::Requalify(Box::new(Expression {
                             call_context: None,
-                            kind: ExpressionKind::Integer(coerced),
+                            kind: coerced_kind,
                             result: Some(ValueType::plain(scalar)),
                             source,
                         }));

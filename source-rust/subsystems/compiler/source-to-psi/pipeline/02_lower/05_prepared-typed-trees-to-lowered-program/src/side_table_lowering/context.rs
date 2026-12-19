@@ -206,9 +206,16 @@ pub(super) struct SelectedProviderMethod {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ScalarAppEntry {
+    LayoutObservation(StructuralTypeId, terminal_psi::LayoutMeasurement),
+    Evaluate(MachineId),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum IntrinsicService {
     MachineControl,
     PortIo,
+    InterruptControl,
 }
 
 impl IntrinsicService {
@@ -216,6 +223,7 @@ impl IntrinsicService {
         match self {
             Self::MachineControl => "MachineControl",
             Self::PortIo => "PortIo",
+            Self::InterruptControl => "InterruptControl",
         }
     }
 }
@@ -748,7 +756,7 @@ pub(crate) struct SideTableContext<'a> {
     pub(super) scalar_applications: Vec<crate::qualifications::ScalarApplication>,
     /// Deferred `size_of::<T>()` / `align_of::<T>()` layout observations emitted as
     /// `ScalarApplication::LayoutObservation` rows on `TerminalModule`.
-    pub(super) layout_observations: Vec<(StructuralTypeId, terminal_psi::LayoutMeasurement)>,
+    pub(super) layout_observations: Vec<ScalarAppEntry>,
     /// Issued domains appearing in lowered types and casts. Contract-only
     /// occurrences are collected from the completed signatures.
     pub(super) issued_domains: Vec<(crate::body::DomainInstance, Option<crate::body::ValueType>)>,

@@ -1149,22 +1149,30 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         )
                 );
                 if needs_ref_wrap && let Some(op_ty) = operand.result {
-                    let ref_rec = self.context.intern_reference_record(
-                        self.machine_id,
-                        op_ty,
-                        terminal_psi::StructuralAccess::SharedBorrow,
-                    )?;
-                    operand = Expression {
-                        call_context: None,
-                        source: operand.source,
-                        result: Some(ValueType::record(ref_rec)),
-                        kind: ExpressionKind::Borrow {
-                            access: language_core::ReferenceAccess::Shared,
-                            place: Box::new(operand),
-                            home: None,
-                            window: None,
-                        },
+                    let ref_access = match operand.kind {
+                        ExpressionKind::Borrow { access, .. } => {
+                            crate::lower::places::borrowed_access(access)
+                        }
+                        _ => terminal_psi::StructuralAccess::SharedBorrow,
                     };
+                    let ref_rec =
+                        self.context
+                            .intern_reference_record(self.machine_id, op_ty, ref_access)?;
+                    if matches!(operand.kind, ExpressionKind::Borrow { .. }) {
+                        operand.result = Some(ValueType::record(ref_rec));
+                    } else {
+                        operand = Expression {
+                            call_context: None,
+                            source: operand.source,
+                            result: Some(ValueType::record(ref_rec)),
+                            kind: ExpressionKind::Borrow {
+                                access: language_core::ReferenceAccess::Shared,
+                                place: Box::new(operand),
+                                home: None,
+                                window: None,
+                            },
+                        };
+                    }
                 }
                 (operand, None)
             }

@@ -118,23 +118,50 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         ty
                     }
                     _ => {
-                        let sign = if literal.is_negative() {
-                            IntegerSign::Signed
-                        } else {
-                            IntegerSign::Unsigned
-                        };
-                        let default_int = IntegerType::new(sign, 64).expect("i64/u64");
+                        let default_int = literal
+                            .landing()
+                            .and_then(|landing| {
+                                let sign = if landing.landed_type.is_signed() {
+                                    IntegerSign::Signed
+                                } else {
+                                    IntegerSign::Unsigned
+                                };
+                                match landing.landed_type.bit_width() {
+                                    Some(bits) => u16::try_from(bits)
+                                        .ok()
+                                        .and_then(|b| IntegerType::new(sign, b).ok()),
+                                    None => Some(IntegerType::unbounded(sign)),
+                                }
+                            })
+                            .unwrap_or_else(|| {
+                                let sign = if literal.is_negative() {
+                                    IntegerSign::Signed
+                                } else {
+                                    IntegerSign::Unsigned
+                                };
+                                IntegerType::new(sign, 64).expect("i64/u64")
+                            });
                         ValueType::plain(ScalarType::Integer(default_int))
                     }
                 };
-                let integer_value = integer_value_from_literal(&literal, effective_type)
-                    .ok_or_else(|| {
-                        refuse(
-                            self.machine_id,
-                            Construct::Machine,
-                            Unserved::Expression("integer literal exceeds i128/u128 carrier"),
-                        )
-                    })?;
+                let literal_kind = if let Some(integer_value) =
+                    integer_value_from_literal(&literal, effective_type)
+                {
+                    ExpressionKind::Integer(integer_value)
+                } else if let Some(big) = literal.value_bignum()
+                    && effective_type
+                        .scalar()
+                        .and_then(|scalar| scalar.as_integer())
+                        .is_some_and(|int_type| int_type.admits_big(&big))
+                {
+                    ExpressionKind::WideInteger(Box::new(big))
+                } else {
+                    return Err(refuse(
+                        self.machine_id,
+                        Construct::Machine,
+                        Unserved::Expression("integer literal exceeds i128/u128 carrier"),
+                    ));
+                };
                 if let ValueType::Scalar(scalar, qual) = effective_type
                     && !qual.is_none()
                 {
@@ -142,7 +169,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         call_context: None,
                         kind: ExpressionKind::Requalify(Box::new(Expression {
                             call_context: None,
-                            kind: ExpressionKind::Integer(integer_value),
+                            kind: literal_kind,
                             result: Some(ValueType::plain(scalar)),
                             source,
                         })),
@@ -152,7 +179,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 }
                 Ok(Expression {
                     call_context: None,
-                    kind: ExpressionKind::Integer(integer_value),
+                    kind: literal_kind,
                     result: Some(effective_type),
                     source,
                 })
@@ -517,13 +544,22 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             (None, rt) => rt,
                         };
                         let mut contract = default_index_contract(CollectionPrimitive::ReadArray);
-                        if let terminal_psi::ArrayExtent::Literal(array_len) = length {
-                            let u64_ty = IntegerType::new(IntegerSign::Unsigned, 64).expect("u64");
-                            contract.extent = ScalarTerm::integer_literal(
-                                u64_ty,
-                                bignum::BigInt::from(array_len),
-                            )
-                            .ok();
+                        let u64_ty = IntegerType::new(IntegerSign::Unsigned, 64).expect("u64");
+                        match length {
+                            terminal_psi::ArrayExtent::Literal(array_len) => {
+                                contract.extent = ScalarTerm::integer_literal(
+                                    u64_ty,
+                                    bignum::BigInt::from(array_len),
+                                )
+                                .ok();
+                            }
+                            terminal_psi::ArrayExtent::Application(application) => {
+                                contract.extent = Some(ScalarTerm::Application {
+                                    application,
+                                    scalar_type: ScalarType::Integer(u64_ty),
+                                });
+                            }
+                            terminal_psi::ArrayExtent::Parameter { .. } => {}
                         }
                         let contract = Box::new(contract);
                         Ok(Expression {

@@ -284,6 +284,35 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         substitute_generic_param_type(self.context, ty, self.spec_type_args);
                     self.context
                         .lower_type(self.machine_id, concrete, self.spec_type_args)?
+                } else if cast.target_type.is_valid()
+                    && let syntax_trees::types::TypeReferenceNode::Named(ident) = self
+                        .context
+                        .syntax
+                        .type_references
+                        .type_reference(cast.target_type)
+                {
+                    let name = ident.as_str(self.context.syntax);
+                    match name {
+                        "bool" => Some(ValueType::plain(ScalarType::Boolean)),
+                        _ => {
+                            let (sign, rest) = if let Some(rest) = name.strip_prefix('u') {
+                                (IntegerSign::Unsigned, rest)
+                            } else if let Some(rest) = name.strip_prefix('i') {
+                                (IntegerSign::Signed, rest)
+                            } else {
+                                return Ok(Expression {
+                                    call_context: None,
+                                    kind: ExpressionKind::Cast(Box::new(operand)),
+                                    result: None,
+                                    source,
+                                });
+                            };
+                            rest.parse::<u16>()
+                                .ok()
+                                .and_then(|bits| IntegerType::new(sign, bits).ok())
+                                .map(|int_ty| ValueType::plain(ScalarType::Integer(int_ty)))
+                        }
+                    }
                 } else {
                     None
                 }

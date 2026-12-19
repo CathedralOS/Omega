@@ -444,7 +444,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     {
                         self.check_implementation_regions(&init_expr, expected)?;
                     }
-                    let init_is_ref_descriptor = matches!(
+                    let mut init_is_ref_descriptor = matches!(
                         init_expr.result,
                         Some(ValueType::Record(rec_id, _, _))
                             if matches!(
@@ -452,6 +452,26 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                 Some(StorageShape::Reference { .. })
                             )
                     );
+                    if is_ref
+                        && !is_stored_ref_local
+                        && !init_is_ref_descriptor
+                        && matches!(
+                            init_expr.kind,
+                            ExpressionKind::Match { .. } | ExpressionKind::Block { .. }
+                        )
+                        && let Some(local_access) = self.scope.borrowed_access(slot)
+                    {
+                        let ref_rec = self.context.intern_reference_record(
+                            self.machine_id,
+                            value_type,
+                            crate::lower::places::borrowed_access(local_access),
+                        )?;
+                        let ref_ty = ValueType::record(ref_rec);
+                        let init_source = init_expr.source;
+                        if self.coerce_reference_field_value(&mut init_expr, ref_ty, init_source) {
+                            init_is_ref_descriptor = true;
+                        }
+                    }
                     if is_slice_view_local {
                         let source = init_expr.source;
                         self.coerce_reference_field_value(&mut init_expr, value_type, source);
