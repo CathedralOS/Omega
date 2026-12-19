@@ -25,10 +25,11 @@ mod fixed_layouts;
 mod calls;
 pub(crate) mod side_table;
 pub use side_table::{
-    SideTableContext, SideTableEvaluatedValues, SideTableExecutionRequest, SideTableSettledValues,
-    build_time_value_to_prepared_const, decode_access_plan_from_side_tables,
-    evaluate_demanded_values_from_side_tables, execute_invocation_from_side_tables,
-    lower_invocation_from_side_tables, prepare_constants_from_side_tables,
+    ConstantProviderInputs, SideTableContext, SideTableEvaluatedValues, SideTableExecutionRequest,
+    SideTableSettledValues, build_time_value_to_prepared_const,
+    decode_access_plan_from_side_tables, evaluate_demanded_values_from_side_tables,
+    execute_invocation_from_side_tables, lower_invocation_from_side_tables,
+    prepare_constants_from_side_tables, prepare_constants_from_side_tables_with_providers,
     prepare_domain_access_plans_from_side_tables, prepare_fixed_layouts_from_side_tables,
     settle_demanded_layout_storage_plans_from_side_tables,
     settle_layout_storage_plans_from_side_tables, settle_side_table_demands,

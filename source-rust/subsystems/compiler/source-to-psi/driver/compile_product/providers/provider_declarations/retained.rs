@@ -180,6 +180,7 @@ fn rejoin_in_scope_from_side_tables(
             subject,
             provider,
             target: entry.target,
+            composition_mode: entry.composition_mode,
             source_span: source_text::SourceSpan::default(),
         });
     }

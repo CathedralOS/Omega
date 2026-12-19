@@ -93,12 +93,39 @@ pub fn evaluate_constants_from_side_tables(
 /// calls to prepared pure compile-time helper machines, installs
 /// their evaluated results into `prepared`, and
 /// returns the complete validated [`SideTableEvaluatedConstant`] roster.
+/// Target and provider selections available while settling provider-dependent
+/// `const` initializers directly from additive side-tables.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ConstantProviderInputs<'a> {
+    pub targets: &'a [&'a str],
+    pub explicit: &'a [crate::compile_product::provider_declarations::SideTableProviderSelection],
+    pub defaults: &'a [crate::compile_product::provider_declarations::SideTableProviderSelection],
+}
+
 pub fn prepare_constants_from_side_tables(
     syntax: &SyntaxTrees,
     dense_index: &DenseSyntaxIndex,
     resolved: &ResolvedSideTable,
     typed: &TypedSideTable,
     prepared: &mut PreparedSideTable,
+) -> Result<Vec<SideTableEvaluatedConstant>, Vec<Diagnostic>> {
+    prepare_constants_from_side_tables_with_providers(
+        syntax,
+        dense_index,
+        resolved,
+        typed,
+        prepared,
+        ConstantProviderInputs::default(),
+    )
+}
+
+pub fn prepare_constants_from_side_tables_with_providers(
+    syntax: &SyntaxTrees,
+    dense_index: &DenseSyntaxIndex,
+    resolved: &ResolvedSideTable,
+    typed: &TypedSideTable,
+    prepared: &mut PreparedSideTable,
+    provider_inputs: ConstantProviderInputs<'_>,
 ) -> Result<Vec<SideTableEvaluatedConstant>, Vec<Diagnostic>> {
     let mut settled_calls = false;
     let mut pending_values = false;
@@ -116,6 +143,72 @@ pub fn prepare_constants_from_side_tables(
         // The initializer is the checked caller. Seed its compilation from
         // a prepared callee, and let lowering root all of its applications.
         let entry_specialization = prepared.initializer_callees(symbol_id).next();
+        let name = constant.name.as_str(syntax);
+        let provider_plan = collect_constant_provider_plan(
+            name,
+            syntax,
+            dense_index,
+            resolved,
+            prepared,
+            constant.value(),
+            symbol_id,
+            provider_inputs,
+        )?;
+        if let Some((provider_conformance_symbols, prepared_provider_selections)) = provider_plan {
+            let context = SideTableContext {
+                syntax,
+                dense_index,
+                resolved,
+                typed,
+                prepared,
+            };
+            let evaluated = match crate::compile_time_invocations::calls::side_table::execute_initializer_with_providers(
+                &context,
+                entry_specialization,
+                item_handle,
+                &provider_conformance_symbols,
+                &prepared_provider_selections,
+            ) {
+                Ok(value) => value,
+                Err(mut diagnostics) => {
+                    for diagnostic in &mut diagnostics {
+                        diagnostic
+                            .source_span
+                            .get_or_insert(constant.name.source_span());
+                        let context = match diagnostic.refusal_kind {
+                            Some(RefusalKind::Checking(
+                                CheckingRefusalKind::UnprovedCrashCoverage,
+                            )) => {
+                                "constant evaluation requires proof that no crash route can occur before execution: "
+                            }
+                            _ => "",
+                        };
+                        diagnostic
+                            .message
+                            .insert_str(0, &format!("constant `{name}` evaluation: {context}"));
+                    }
+                    return Err(diagnostics);
+                }
+            };
+            let value_id = crate::compile_time_invocations::build_time_value_to_prepared_const(
+                prepared, &evaluated,
+            )
+            .ok_or_else(|| {
+                vec![
+                    Diagnostic::error(
+                        "evaluated compile-time constant has no side-table constant encoding",
+                    )
+                    .with_refusal_kind(DriverRefusalKind::CompileTimeInvocationFailed),
+                ]
+            })?;
+            prepared.record_symbol_const(symbol_id, value_id);
+            prepared.set_const_eval_state(
+                symbol_id,
+                prepared_source::side_table::ConstEvalState::Evaluated,
+            );
+            settled_calls = true;
+            continue;
+        }
         if entry_specialization.is_none()
             && !matches!(
                 syntax.expressions.expression(constant.value()),
@@ -291,4 +384,300 @@ fn type_is_unrestricted_const_carrier(context: &SideTableContext<'_>, type_id: T
         return false;
     };
     !matches!(row.kind, TypeKind::Reference | TypeKind::Slice)
+}
+
+type ConstantProviderPlan = (
+    Vec<(u32, bool)>,
+    Vec<prepared_typed_trees_to_lowered_program::side_table_lowering::PreparedProviderSelection>,
+);
+
+struct BoundaryMemberLookup {
+    member_symbol: u32,
+    trait_symbol: u32,
+    trait_handle: syntax_trees::item::ItemHandle,
+    trait_name: String,
+    method_name: String,
+}
+
+fn collect_constant_provider_plan(
+    constant_name: &str,
+    syntax: &SyntaxTrees,
+    dense_index: &DenseSyntaxIndex,
+    resolved: &ResolvedSideTable,
+    prepared: &PreparedSideTable,
+    initializer_expression: syntax_trees::expression::ExpressionHandle,
+    constant_symbol: u32,
+    provider_inputs: ConstantProviderInputs<'_>,
+) -> Result<Option<ConstantProviderPlan>, Vec<Diagnostic>> {
+    use prepared_typed_trees_to_lowered_program::side_table_lowering::{
+        DeclaredBoundaryMethod, PreparedProviderSelection,
+    };
+    use semantic_vocabulary::source_selections::CompositionMode;
+    use syntax_trees::expression::ExpressionNode;
+    use syntax_trees::item::ConformanceMember;
+    use syntax_trees::visit::{visit_expression_tree, visit_machine_expressions};
+
+    let mut boundary_members: Vec<BoundaryMemberLookup> = Vec::new();
+    for &handle in &syntax.roots.items {
+        let Item::Trait(definition) = syntax.items.item(handle) else {
+            continue;
+        };
+        if !definition.is_boundary {
+            continue;
+        }
+        let Some(trait_symbol) = resolved.item_symbol(dense_index, handle) else {
+            continue;
+        };
+        let trait_name = definition.name.as_str(syntax).to_owned();
+        for &sig_handle in syntax.items.state_signatures(definition.machines) {
+            let Some(member_symbol) = resolved.boundary_member(sig_handle) else {
+                continue;
+            };
+            let method_name = syntax
+                .items
+                .state_signature(sig_handle)
+                .name
+                .as_str(syntax)
+                .to_owned();
+            boundary_members.push(BoundaryMemberLookup {
+                member_symbol: member_symbol.raw(),
+                trait_symbol: trait_symbol.raw(),
+                trait_handle: handle,
+                trait_name: trait_name.clone(),
+                method_name,
+            });
+        }
+    }
+    if boundary_members.is_empty() {
+        return Ok(None);
+    }
+    boundary_members.sort_unstable_by_key(|row| row.member_symbol);
+
+    let find_boundary_call = |expr: syntax_trees::expression::ExpressionHandle| -> Option<usize> {
+        let ExpressionNode::Call(call) = syntax.expressions.expression(expr) else {
+            return None;
+        };
+        let callee_symbol = resolved
+            .expression_symbol(dense_index, expr)
+            .or_else(|| {
+                call.callee
+                    .is_valid()
+                    .then(|| resolved.expression_symbol(dense_index, call.callee))
+                    .flatten()
+            })?
+            .raw();
+        boundary_members
+            .binary_search_by_key(&callee_symbol, |row| row.member_symbol)
+            .ok()
+    };
+
+    let mut pending_indices: Vec<usize> = Vec::new();
+    visit_expression_tree(syntax, initializer_expression, &mut |expr| {
+        if let Some(index) = find_boundary_call(expr)
+            && !pending_indices.contains(&index)
+        {
+            pending_indices.push(index);
+        }
+    });
+    for spec_id in prepared.initializer_callees(constant_symbol) {
+        let Some(spec) = prepared.specialization(spec_id) else {
+            continue;
+        };
+        let Some(&machine_handle) = syntax.roots.items.iter().find(|&&handle| {
+            resolved
+                .item_symbol(dense_index, handle)
+                .is_some_and(|sym| sym.raw() == spec.declaration_symbol_id)
+        }) else {
+            continue;
+        };
+        if let Item::Machine(machine) = syntax.items.item(machine_handle) {
+            visit_machine_expressions(syntax, machine, None, &|_| None, &mut |expr| {
+                if let Some(index) = find_boundary_call(expr)
+                    && !pending_indices.contains(&index)
+                {
+                    pending_indices.push(index);
+                }
+            });
+        }
+    }
+    if pending_indices.is_empty() {
+        return Ok(None);
+    }
+
+    let mut effective_targets: Vec<&str> = provider_inputs.targets.to_vec();
+    if effective_targets.is_empty() {
+        for row in provider_inputs
+            .explicit
+            .iter()
+            .chain(provider_inputs.defaults.iter())
+        {
+            if let Some(target) = row.target {
+                let name = target.canonical_name();
+                if !effective_targets.contains(&name) {
+                    effective_targets.push(name);
+                }
+            }
+        }
+    }
+    if effective_targets.is_empty() {
+        effective_targets.push("portable");
+    }
+    let anchor_target = effective_targets[0];
+
+    let mut provider_conformance_symbols: Vec<(u32, bool)> = Vec::new();
+    let mut prepared_provider_selections: Vec<PreparedProviderSelection> = Vec::new();
+    let mut visited_traits: Vec<u32> = Vec::new();
+    let mut cursor = 0usize;
+
+    while cursor < pending_indices.len() {
+        let lookup = &boundary_members[pending_indices[cursor]];
+        cursor += 1;
+        if visited_traits.contains(&lookup.trait_symbol) {
+            continue;
+        }
+        visited_traits.push(lookup.trait_symbol);
+
+        let requirement = format!("{}::{}", lookup.trait_name, lookup.method_name);
+        let select_for_target = |target_name: &str| {
+            provider_inputs
+                .explicit
+                .iter()
+                .chain(provider_inputs.defaults.iter())
+                .find(|row| {
+                    row.subject.symbol.raw() == lookup.trait_symbol
+                        && row
+                            .target
+                            .is_none_or(|chosen| chosen.canonical_name() == target_name)
+                })
+        };
+
+        let first = select_for_target(anchor_target);
+        if let Some(row) = first
+            && row.composition_mode == CompositionMode::Independent
+        {
+            return Err(vec![
+                Diagnostic::error(format!(
+                    "constant `{constant_name}` requires a checked implementation; provider `{}` on `{anchor_target}` requires separate component approval",
+                    row.provider.path
+                ))
+                .with_refusal_kind(DriverRefusalKind::ConstantProviderInvalid),
+            ]);
+        }
+
+        for &other_target in &effective_targets[1..] {
+            let other = select_for_target(other_target);
+            if let Some(row) = other
+                && row.composition_mode == CompositionMode::Independent
+            {
+                return Err(vec![
+                    Diagnostic::error(format!(
+                        "constant `{constant_name}` requires a checked implementation; provider `{}` on `{other_target}` requires separate component approval",
+                        row.provider.path
+                    ))
+                    .with_refusal_kind(DriverRefusalKind::ConstantProviderInvalid),
+                ]);
+            }
+            let agrees = first
+                .zip(other)
+                .is_some_and(|(left, right)| left.provider.symbol == right.provider.symbol);
+            if !agrees {
+                return Err(vec![
+                    Diagnostic::error(format!(
+                        "constant `{constant_name}` requires one checked provider for `{requirement}`: `{anchor_target}` selects `{}` and `{other_target}` selects `{}`",
+                        first.map_or("<no unique checked provider>", |row| row.provider.path.as_str()),
+                        other.map_or("<no unique checked provider>", |row| row.provider.path.as_str()),
+                    ))
+                    .with_refusal_kind(DriverRefusalKind::ConstantProviderInvalid),
+                ]);
+            }
+        }
+
+        let Some(chosen) = first else {
+            return Err(vec![
+                Diagnostic::error(format!(
+                    "constant `{constant_name}` requires a checked provider for `{requirement}`; `{anchor_target}` has no unique checked implementation"
+                ))
+                .with_refusal_kind(DriverRefusalKind::ConstantProviderInvalid),
+            ]);
+        };
+
+        let conf_symbol = chosen.provider.symbol.raw();
+        let Some(&conf_handle) = syntax.roots.items.iter().find(|&&handle| {
+            resolved
+                .item_symbol(dense_index, handle)
+                .is_some_and(|sym| sym.raw() == conf_symbol)
+        }) else {
+            return Err(vec![
+                Diagnostic::error(format!(
+                    "constant `{constant_name}` requires a checked provider for `{requirement}`; `{anchor_target}` has no unique checked implementation"
+                ))
+                .with_refusal_kind(DriverRefusalKind::ConstantProviderInvalid),
+            ]);
+        };
+        let Item::Conformance(conformance) = syntax.items.item(conf_handle) else {
+            return Err(vec![
+                Diagnostic::error(format!(
+                    "constant `{constant_name}` requires a checked provider for `{requirement}`; `{anchor_target}` has no unique checked implementation"
+                ))
+                .with_refusal_kind(DriverRefusalKind::ConstantProviderInvalid),
+            ]);
+        };
+        let Item::Trait(trait_def) = syntax.items.item(lookup.trait_handle) else {
+            continue;
+        };
+        let methods = DeclaredBoundaryMethod::for_trait_with_parents(
+            syntax,
+            dense_index,
+            resolved,
+            chosen.subject.symbol,
+            trait_def,
+        )
+        .map_err(|reason| {
+            vec![
+                Diagnostic::error(reason)
+                    .with_refusal_kind(DriverRefusalKind::ConstantProviderInvalid),
+            ]
+        })?;
+        let provider_name = conformance
+            .alias
+            .as_ref()
+            .map(|alias| alias.as_str(syntax))
+            .unwrap_or(&chosen.provider.path)
+            .to_owned();
+        if !provider_conformance_symbols
+            .iter()
+            .any(|&(sym, _)| sym == conf_symbol)
+        {
+            provider_conformance_symbols.push((conf_symbol, true));
+        }
+        prepared_provider_selections.push(PreparedProviderSelection {
+            target_name: anchor_target.to_owned(),
+            schema_name: lookup.trait_name.clone(),
+            trait_symbol_id: lookup.trait_symbol,
+            provider_name,
+            conformance_symbol_id: conf_symbol,
+            package: None,
+            custody: semantic_vocabulary::compiler_evaluation::DeclarationCustody::UnownedUser,
+            selected: true,
+            methods,
+        });
+
+        for member in syntax.items.conformance_members(conformance.members) {
+            let ConformanceMember::Machine(machine) = member else {
+                continue;
+            };
+            visit_machine_expressions(syntax, machine, None, &|_| None, &mut |expr| {
+                if let Some(index) = find_boundary_call(expr)
+                    && !pending_indices.contains(&index)
+                {
+                    pending_indices.push(index);
+                }
+            });
+        }
+    }
+
+    Ok(Some((
+        provider_conformance_symbols,
+        prepared_provider_selections,
+    )))
 }

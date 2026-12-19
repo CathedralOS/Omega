@@ -1162,11 +1162,27 @@ fn compile_product_for_extent_target(
         );
     // Pure initializer calls are deferred by scalar folding. Execute them as
     // checked Psi before product reachability can treat them as runtime calls.
-    let settle_result = crate::driver::prepare_typed_source::settle_stage04_side_table_constants(
-        &typed,
-        &mut prepared_side_table,
-        &request.compile_time_requests,
-    );
+    let settle_result =
+        crate::driver::prepare_typed_source::settle_stage04_side_table_constants_with_providers(
+            &typed,
+            &mut prepared_side_table,
+            &request.compile_time_requests,
+            crate::compile_time_invocations::ConstantProviderInputs {
+                targets,
+                explicit: &prepared_product.providers,
+                defaults: &prepared_product.default_providers,
+            },
+        );
+    if let Err(ref diagnostics) = settle_result
+        && diagnostics.iter().any(|diagnostic| {
+            diagnostic.refusal_kind
+                == Some(diagnostics::RefusalKind::Driver(
+                    diagnostics::DriverRefusalKind::ConstantProviderInvalid,
+                ))
+        })
+    {
+        return Err(settle_result.unwrap_err());
+    }
     let has_unresolved_array_extent = typed.typed.type_pool.array_extents.iter().any(|extent| {
         matches!(
             extent,
@@ -2630,7 +2646,7 @@ fn side_table_provider_to_selection(
             authored_path: selection.provider.path.clone(),
         },
         record_constants: Vec::new(),
-        composition_mode: semantic_vocabulary::source_selections::CompositionMode::Fused,
+        composition_mode: selection.composition_mode,
         origin,
     })
 }

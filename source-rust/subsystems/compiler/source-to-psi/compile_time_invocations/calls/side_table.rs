@@ -6,8 +6,10 @@ use diagnostics::{Diagnostic, DriverRefusalKind};
 use lowered_program_to_checked_program::{ProofWorkPolicy, judge_publication};
 use optimization::PsiOptimizationSelections;
 use prepared_source::side_table::{PreparedCallTarget, SpecId};
+use prepared_typed_trees_to_lowered_program::side_table_lowering::PreparedProviderSelection;
 use prepared_typed_trees_to_lowered_program::{
     SideTableLoweringInput, lower_from_side_tables_entry_only, lower_from_side_tables_initializer,
+    lower_from_side_tables_initializer_with_providers,
 };
 use symbol_resolved_trees_to_typed_trees::LATE_CODE_LAYOUT_REASON;
 use terminal_check_tables::compilation::CompilationForPublication;
@@ -205,6 +207,53 @@ pub(crate) fn execute_initializer(
     CompiledSideTableInvocation::from_elaboration(elaboration)?.execute(&[], &[])
 }
 
+pub(crate) fn execute_initializer_with_providers(
+    context: &SideTableContext<'_>,
+    entry_specialization: Option<SpecId>,
+    item: syntax_trees::item::ItemHandle,
+    provider_conformance_symbols: &[(u32, bool)],
+    prepared_provider_selections: &[PreparedProviderSelection],
+) -> Result<BuildTimeValue, Vec<Diagnostic>> {
+    if !context.prepared.is_ok() {
+        return Err(context
+            .prepared
+            .refusals()
+            .iter()
+            .map(|refusal| {
+                Diagnostic::error(format!(
+                    "compile-time side-table preparation refused ({:?})",
+                    refusal.kind
+                ))
+                .with_refusal_kind(DriverRefusalKind::CompileTimeInvocationFailed)
+            })
+            .collect());
+    }
+    let input = SideTableLoweringInput {
+        syntax: context.syntax,
+        dense_index: context.dense_index,
+        resolved: context.resolved,
+        typed: context.typed,
+        prepared: context.prepared,
+        entry_specialization,
+    };
+    let elaboration = lower_from_side_tables_initializer_with_providers(
+        input,
+        item,
+        provider_conformance_symbols,
+        prepared_provider_selections,
+    )
+    .map_err(|refusal| {
+        vec![
+            Diagnostic::error(format!(
+                "compile-time side-table lowering refused ({:?}: {})",
+                refusal.reason, refusal.detail
+            ))
+            .with_refusal_kind(DriverRefusalKind::CompileTimeInvocationFailed),
+        ]
+    })?;
+    CompiledSideTableInvocation::from_elaboration(elaboration)?.execute(&[], &[])
+}
+
 fn execute_produced(
     produced: &checked_program_to_psi::ProducedTerminalProgram,
     scalar_arguments: &[TerminalScalarValue],
@@ -243,13 +292,53 @@ fn execute_produced(
             layouts.map(|layouts| (machines, layouts))
         })
         .transpose()?;
+    let provider_installation = if !view.module().interfaces.provider_candidates.is_empty()
+        && !view.module().interfaces.boundary_machines.is_empty()
+    {
+        let module = view.module();
+        let mut selections = Vec::with_capacity(module.interfaces.provider_candidates.len());
+        for candidate in &module.interfaces.provider_candidates {
+            let provider_identity = module
+                .identities
+                .text(candidate.provider_identity)
+                .ok_or_else(|| {
+                    invocation_err(
+                        "side-table invocation provider candidate lost its identity".to_owned(),
+                    )
+                })?
+                .to_owned();
+            let provider_declaration = module
+                .identities
+                .text(candidate.provider_declaration.identity())
+                .ok_or_else(|| {
+                    invocation_err(
+                        "side-table invocation provider candidate lost its declaration".to_owned(),
+                    )
+                })?
+                .to_owned();
+            selections.push(psi_provider_selections::ProviderInstallationSelection {
+                boundary: candidate.boundary,
+                provider_identity,
+                provider_declaration,
+                candidate: candidate.candidate,
+            });
+        }
+        Some(
+            psi_provider_selections::admit_provider_execution_installation(view, &selections)
+                .map_err(|error| {
+                    invocation_err(format!("side-table invocation providers: {error:?}"))
+                })?,
+        )
+    } else {
+        None
+    };
     let supplies = program
         .admit_runtime_supplies(TerminalRuntimeSupplyRequest {
             native_code_layouts: None,
             x86_flags: None,
             memory_ordering: None,
             entry: None,
-            installation: None,
+            installation: provider_installation.as_ref(),
             host_imports: &[],
             external_completions: &[],
             target_machines: layout_target_pair.as_ref().map(|(machines, _)| machines),

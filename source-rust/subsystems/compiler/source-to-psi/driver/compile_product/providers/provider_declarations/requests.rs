@@ -44,70 +44,75 @@ pub fn collect_product_provider_selections_from_side_tables(
         declared,
         operation,
     )?;
-    let resolve_request = |request: &ProductDeclarationRequest,
-                           target: Option<
-        semantic_vocabulary::source_selections::ProductTarget,
-    >|
-     -> Result<SideTableProviderSelection, Vec<Diagnostic>> {
-        request.validate_shape().map_err(|reason| {
-            refusal(
-                request,
-                DriverRefusalKind::BuildRequestOperandInvalid,
-                reason,
-            )
-        })?;
-        let [subject_operand, provider_operand] = request.operands.as_ref() else {
-            return Err(refusal(
-                request,
-                DriverRefusalKind::BuildRequestOperandInvalid,
-                "provider selection requires one subject and one provider operand",
-            ));
+    let resolve_request =
+        |request: &ProductDeclarationRequest,
+         target: Option<semantic_vocabulary::source_selections::ProductTarget>,
+         composition_mode: semantic_vocabulary::source_selections::CompositionMode|
+         -> Result<SideTableProviderSelection, Vec<Diagnostic>> {
+            request.validate_shape().map_err(|reason| {
+                refusal(
+                    request,
+                    DriverRefusalKind::BuildRequestOperandInvalid,
+                    reason,
+                )
+            })?;
+            let [subject_operand, provider_operand] = request.operands.as_ref() else {
+                return Err(refusal(
+                    request,
+                    DriverRefusalKind::BuildRequestOperandInvalid,
+                    "provider selection requires one subject and one provider operand",
+                ));
+            };
+            let Some(subject) = resolve_provider_operand_in_syntax(
+                syntax,
+                dense_index,
+                resolved,
+                names,
+                subject_operand,
+                true,
+            ) else {
+                return Err(refusal(
+                    request,
+                    DriverRefusalKind::BuildRequestOperandInvalid,
+                    format!(
+                        "cannot select provider subject `{}` here; it must name one visible boundary trait",
+                        subject_operand.path
+                    ),
+                ));
+            };
+            let Some(provider) = resolve_provider_operand_in_syntax(
+                syntax,
+                dense_index,
+                resolved,
+                names,
+                provider_operand,
+                false,
+            ) else {
+                return Err(refusal(
+                    request,
+                    DriverRefusalKind::BuildRequestOperandInvalid,
+                    format!(
+                        "cannot select provider operand `{}` here; it must name one visible provider declaration",
+                        provider_operand.path
+                    ),
+                ));
+            };
+            Ok(SideTableProviderSelection {
+                subject,
+                provider,
+                target,
+                composition_mode,
+                source_span: request.source_span,
+            })
         };
-        let Some(subject) = resolve_provider_operand_in_syntax(
-            syntax,
-            dense_index,
-            resolved,
-            names,
-            subject_operand,
-            true,
-        ) else {
-            return Err(refusal(
-                request,
-                DriverRefusalKind::BuildRequestOperandInvalid,
-                format!(
-                    "cannot select provider subject `{}` here; it must name one visible boundary trait",
-                    subject_operand.path
-                ),
-            ));
-        };
-        let Some(provider) = resolve_provider_operand_in_syntax(
-            syntax,
-            dense_index,
-            resolved,
-            names,
-            provider_operand,
-            false,
-        ) else {
-            return Err(refusal(
-                request,
-                DriverRefusalKind::BuildRequestOperandInvalid,
-                format!(
-                    "cannot select provider operand `{}` here; it must name one visible provider declaration",
-                    provider_operand.path
-                ),
-            ));
-        };
-        Ok(SideTableProviderSelection {
-            subject,
-            provider,
-            target,
-            source_span: request.source_span,
-        })
-    };
     // Validate every authored request upfront so malformed declarations fail
     // closed even when a Build branch did not execute them.
     for row in authored.rows() {
-        resolve_request(row.request, None)?;
+        resolve_request(
+            row.request,
+            None,
+            semantic_vocabulary::source_selections::CompositionMode::Fused,
+        )?;
     }
     let mut selections = Vec::new();
     for event in executed
@@ -122,7 +127,13 @@ pub fn collect_product_provider_selections_from_side_tables(
             ));
         }
         let row = authored.lookup_executed(event)?;
-        let selection = resolve_request(row.request, event.target)?;
+        let selection = resolve_request(
+            row.request,
+            event.target,
+            event
+                .composition
+                .unwrap_or(semantic_vocabulary::source_selections::CompositionMode::Fused),
+        )?;
         if !selections.contains(&selection) {
             selections.push(selection);
         }

@@ -104,6 +104,20 @@ pub(crate) fn settle_stage04_side_table_constants(
     prepared: &mut prepared_source::side_table::PreparedSideTable,
     compile_time_requests: &[crate::compile_time_invocations::side_table::SideTableExecutionRequest],
 ) -> Result<(), Vec<Diagnostic>> {
+    settle_stage04_side_table_constants_with_providers(
+        typed,
+        prepared,
+        compile_time_requests,
+        crate::compile_time_invocations::ConstantProviderInputs::default(),
+    )
+}
+
+pub(crate) fn settle_stage04_side_table_constants_with_providers(
+    typed: &symbol_resolved_trees_to_typed_trees::TypedSyntaxProgram,
+    prepared: &mut prepared_source::side_table::PreparedSideTable,
+    compile_time_requests: &[crate::compile_time_invocations::side_table::SideTableExecutionRequest],
+    provider_inputs: crate::compile_time_invocations::ConstantProviderInputs<'_>,
+) -> Result<(), Vec<Diagnostic>> {
     use prepared_source::side_table::PrepareRefusalKind;
 
     let has_fatal_refusal = prepared
@@ -148,13 +162,15 @@ pub(crate) fn settle_stage04_side_table_constants(
             compile_time_requests,
         )?;
     }
-    let const_result = crate::compile_time_invocations::prepare_constants_from_side_tables(
-        &typed.ast,
-        &typed.dense_index,
-        &typed.resolved,
-        &typed.typed,
-        prepared,
-    );
+    let const_result =
+        crate::compile_time_invocations::prepare_constants_from_side_tables_with_providers(
+            &typed.ast,
+            &typed.dense_index,
+            &typed.resolved,
+            &typed.typed,
+            prepared,
+            provider_inputs,
+        );
     for refusal in deferred_non_const {
         if refusal.related_symbol_id == 0
             || prepared

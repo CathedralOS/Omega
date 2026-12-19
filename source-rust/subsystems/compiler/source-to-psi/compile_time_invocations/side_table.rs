@@ -30,7 +30,10 @@ use crate::compile_time_invocations::BuildTimeValue;
 
 pub use super::calls::side_table::execute_side_table_invocation as execute_invocation_from_side_tables;
 pub use super::calls::side_table::lower_side_table_invocation as lower_invocation_from_side_tables;
-pub use super::constants::side_table::prepare_constants_from_side_tables;
+pub use super::constants::side_table::{
+    ConstantProviderInputs, prepare_constants_from_side_tables,
+    prepare_constants_from_side_tables_with_providers,
+};
 pub use super::domain_access_plans::side_table::decode_returned_access_plan_from_side_tables as decode_access_plan_from_side_tables;
 pub use super::domain_access_plans::side_table::prepare_domain_access_plans_from_side_tables;
 pub use super::fixed_layouts::side_table::prepare_fixed_layouts_from_side_tables;

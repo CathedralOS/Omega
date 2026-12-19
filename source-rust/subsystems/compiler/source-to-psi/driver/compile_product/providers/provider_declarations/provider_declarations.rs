@@ -257,6 +257,7 @@ pub(crate) fn form_provider_selection_from_side_tables(
             subject: slot,
             provider,
             target,
+            composition_mode,
             source_span,
         },
         subject_kind,
