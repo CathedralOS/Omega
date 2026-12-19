@@ -247,7 +247,25 @@ pub(crate) fn lower_selected_module(
             .collect::<Result<Vec<_>, _>>()?
     };
     if fuse_loops {
-        loop_fusion::fuse_tail_chained_loop_machines(&mut functions, entry);
+        let mut exposed_machines: Vec<semantic_vocabulary::MachineId> = module
+            .interfaces
+            .provider_candidates
+            .iter()
+            .enumerate()
+            .filter(|(position, _)| {
+                scope.is_none_or(|scope| scope.contains_candidate_position(*position))
+            })
+            .map(|(_, candidate)| candidate.candidate)
+            .collect();
+        exposed_machines.extend(
+            module
+                .execution
+                .callables
+                .descriptors
+                .iter()
+                .map(|descriptor| descriptor.machine),
+        );
+        loop_fusion::fuse_tail_chained_loop_machines(&mut functions, entry, &exposed_machines);
     }
     if hoist_loop_lengths {
         for function in &mut functions {
