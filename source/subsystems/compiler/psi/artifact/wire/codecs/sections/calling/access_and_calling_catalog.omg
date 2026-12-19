@@ -174,7 +174,14 @@ public data ReborrowRestoredCallUseRow [copy] {
 public data BoundaryMachineRow [copy] {
     declaration_suspends: bool;
     declaration_blocks: bool;
+    // Each span begins at the list count. Fixed reach is part of the
+    // contract. The published ceiling and synchronous entries follow it.
+    fixed_reach_start: u64;
+    fixed_reach_count: u64;
     ceiling_start: u64;
+    ceiling_count: u64;
+    synchronous_start: u64;
+    synchronous_count: u64;
     start: u64;
     end: u64;
     boundary_id: u64;
@@ -1936,20 +1943,19 @@ machine read_boundary_machine_tail(
         true -> skip_content_guarantees(reader, bytes),
         false -> root_introductions_status
     };
-    let fixed_reach_status: u8 = match content_guarantees_status == |codec|::CODEC_OK {
-        true -> skip_strictly_increasing_ids(reader, bytes),
-        false -> content_guarantees_status
+    row.fixed_reach_start = reader.offset;
+    let fixed: |wire|::ReadU64Result = match content_guarantees_status == |codec|::CODEC_OK {
+        true -> ordered_ids(reader, bytes),
+        false -> |wire|::ReadU64Result { status: content_guarantees_status, value: 0 }
     };
-    match fixed_reach_status != |codec|::CODEC_OK {
-        true -> fixed_reach_status,
+    match fixed.status != |codec|::CODEC_OK {
+        true -> fixed.status,
         false -> {
-            // Each of the eleven validated lists above has a u32 count.
-            // Any payload means a qualification, membership, proposition,
-            // output, content guarantee or fixed reach must be discharged.
+            row.fixed_reach_count = fixed.value;
             row.has_contract_clauses = reader.offset -| clauses_start != 11 * 4;
-            // Expose a scalar-only contract only when the five preceding
-            // and four following qualification, output and reach lists are empty.
-            row.predicates = match requires_start -| clauses_start == 5 * 4 && reader.offset -| ensures_end == 4 * 4 {
+            // Fixed reach has its own check at installation. Keep predicates
+            // only when all qualification, output and content lists are empty.
+            row.predicates = match requires_start -| clauses_start == 5 * 4 && row.fixed_reach_start -| ensures_end == 3 * 4 {
                 true ->
                     |contracts|::ScalarPredicates {
                         requires_start: requires_start,
@@ -1968,14 +1974,17 @@ machine read_boundary_machine_tail(
                         true -> owning_service.status,
                         false -> {
                             row.ceiling_start = reader.offset;
-                            let ceiling_status: u8 = skip_strictly_increasing_ids(reader, bytes);
-                            let sync_status: u8 = match ceiling_status == |codec|::CODEC_OK {
-                                true -> skip_strictly_increasing_ids(reader, bytes),
-                                false -> ceiling_status
+                            let ceiling: |wire|::ReadU64Result = ordered_ids(reader, bytes);
+                            row.ceiling_count = ceiling.value;
+                            row.synchronous_start = reader.offset;
+                            let sync: |wire|::ReadU64Result = match ceiling.status == |codec|::CODEC_OK {
+                                true -> ordered_ids(reader, bytes),
+                                false -> ceiling
                             };
-                            match sync_status != |codec|::CODEC_OK {
-                                true -> sync_status,
+                            match sync.status != |codec|::CODEC_OK {
+                                true -> sync.status,
                                 false -> {
+                                    row.synchronous_count = sync.value;
                                     row.service_reach_is_installation_bound = installation_bound.value;
                                     row.has_owning_service = owning_service.present;
                                     row.owning_service = owning_service.value;
@@ -2547,7 +2556,7 @@ machine skip_call_result(
                 false -> type_status
             };
             let quals_status: u8 = match mult_status == |codec|::CODEC_OK {
-                true -> skip_strictly_increasing_ids(reader, bytes),
+                true -> ordered_ids(reader, bytes).status,
                 false -> mult_status
             };
             let projected_status: u8 = match quals_status == |codec|::CODEC_OK {
@@ -4447,15 +4456,18 @@ machine skip_non_zero_ids(
     }
 }
 
-machine skip_strictly_increasing_ids(
+machine ordered_ids(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8]
-) -> u8 {
-    let id_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 8u64);
-    match id_count.status != |codec|::CODEC_OK {
-        true -> id_count.status,
-        false -> skip_strictly_increasing_id_entries(reader, bytes, id_count.value, false, 0u64)
-    }
+) -> |wire|::ReadU64Result {
+    mutable count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 8u64);
+    match count.status == |codec|::CODEC_OK {
+        true -> {
+            count.status = skip_strictly_increasing_id_entries(reader, bytes, count.value, false, 0u64);
+        },
+        false -> {}
+    };
+    count
 }
 
 machine skip_strictly_increasing_id_entries(

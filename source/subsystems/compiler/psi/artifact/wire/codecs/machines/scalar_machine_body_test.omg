@@ -3936,6 +3936,18 @@ public machine test_native_service_reach_matches_both_contract_lists()
     raw[490] = 8;
     require_true(!read_services(@raw[..], 486));
 
+    // No authored list. Keep the nonempty published reach and require
+    // the independent envelope to match it exactly.
+    mutable inferred: [u8; 486];
+    require_true(|bytes|::write_bytes(@mutable inferred[..], 0, @tick[..408]).ok);
+    require_true(|bytes|::write_bytes(@mutable inferred[..], 408, reach).ok);
+    require_true(|bytes|::write_bytes(@mutable inferred[..], 420, @tick[412..]).ok);
+    require_true(|bytes|::write_bytes(@mutable inferred[..], 474, reach).ok);
+    require_true(read_services(@inferred[..], 474));
+    require_true(!read_services(@inferred[..], 0));
+    inferred[412] = 8;
+    require_true(!read_services(@inferred[..], 474));
+
     machine read_services(
         encoded: @[u8],
         services: u64
@@ -3970,7 +3982,7 @@ public machine test_native_service_reach_matches_both_contract_lists()
             @rows[..0],
             |body|::ContractSpans { services: services, .. }
         );
-        result.ok && result.next_offset == 486
+        result.ok && result.next_offset +| 12 == encoded.length
     }
 }
 

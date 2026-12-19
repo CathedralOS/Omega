@@ -4,6 +4,7 @@ use foundation_validation/values/declaration_foundations/declaration_foundations
 use codecs/sections/contracts/service_reach_catalog.omg as services;
 use {psi_declaration_encoding}/declarations/places.omg;
 use codecs/sections/calling/callable_and_contract_catalog.omg as callable;
+use codecs/sections/calling/access_and_calling_catalog.omg as access;
 use foundation_validation/foundation_validation.omg as identities;
 use {psi_declaration_encoding}/wire.omg;
 use {psi_declaration_encoding}/error.omg as codec;
@@ -18,17 +19,55 @@ public machine validate_references(
     tables: @|catalog|::ModuleCatalogTables
 ) -> bool {
     counts.callable_contract_count <= tables.callable_contracts.length && counts.machine_envelope_count <= tables.machine_envelopes.length && counts.machine_count <= tables.machines.length
-        && counts.service_count <= tables.services.length && contracts(
+        && counts.service_count <= tables.services.length && counts.boundary_machine_count <= tables.boundary_machines.length && boundaries(
         bytes,
-        names,
+        @tables.services[..counts.service_count],
+        @tables.boundary_machines[..counts.boundary_machine_count],
+        0
+    ) && contracts(bytes, names, tables, @tables.services[..counts.service_count], counts.callable_contract_count) && envelopes(
+        bytes,
         tables,
         @tables.services[..counts.service_count],
-        counts.callable_contract_count
-    ) && envelopes(bytes, tables, @tables.services[..counts.service_count], counts.machine_count, counts.machine_envelope_count) && descriptors(
-        bytes,
-        counts,
-        tables
-    )
+        counts.machine_count,
+        counts.machine_envelope_count
+    ) && descriptors(bytes, counts, tables)
+}
+
+// The decoder checked the order and framing of all three lists. Resolve
+// their IDs against the live service inventory before any provider is chosen.
+machine boundaries(
+    bytes: @[u8],
+    known: @[|services|::ServiceDeclarationRow],
+    rows: @[|access|::BoundaryMachineRow],
+    index: u64
+) -> bool
+    requires index <= rows.length
+    terminates by rows.length - index
+{
+    transition index == rows.length {
+        true -> true,
+        false -> {
+            let row: |access|::BoundaryMachineRow = rows[index];
+            transition {
+                !|declarations|::valid_installation_reach(row.requirement_kind, row.service_reach_is_installation_bound, row.fixed_reach_count) -> false,
+                |declarations|::validate_service_owner(known, row.requirement_kind, row.has_owning_service, row.owning_service) != |declarations|::OK -> false,
+                !listed(bytes, known, row.fixed_reach_start, row.fixed_reach_count) || !listed(bytes, known, row.ceiling_start, row.ceiling_count) || !listed(bytes, known, row.synchronous_start, row.synchronous_count) ->
+                    false,
+                _ -> boundaries(bytes, known, rows, index + 1)
+            }
+        }
+    }
+
+    machine listed(
+        bytes: @[u8],
+        known: @[|services|::ServiceDeclarationRow],
+        start: u64,
+        count: u64
+    ) -> bool {
+        mutable reader: |wire|::WireReader = |wire|::WireReader { offset: start +| 4 };
+        mutable unused: |wire|::WireReader;
+        count <= known.length && reach_ids(bytes, known, @mutable reader, @mutable unused, false, count)
+    }
 }
 
 machine contracts(

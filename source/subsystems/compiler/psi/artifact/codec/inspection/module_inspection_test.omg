@@ -1902,6 +1902,68 @@ public machine test_callable_rows_resolve_against_live_names_and_declarations(
     }
 }
 
+public machine test_boundary_service_references_use_the_live_inventory(
+    bufs: @mutable ModuleInspectionTestBufs
+)
+    satisfies ModuleInspectionTests::run
+    crashes? Trap
+{
+    mutable counts: |catalog|::ModuleSectionCounts = |catalog|::zero_module_section_counts();
+    counts.boundary_machine_count = 1;
+    counts.service_count = 2;
+    bufs.tables.services[0].service_id = 3;
+    bufs.tables.services[1].service_id = 7;
+    bufs.tables.boundary_machines[0] = |calling|::BoundaryMachineRow {
+        requirement_kind: |calling|::BOUNDARY_REQUIREMENT_TRAIT,
+        has_owning_service: true,
+        owning_service: 3,
+        fixed_reach_start: 0,
+        fixed_reach_count: 1,
+        ceiling_start: 12,
+        ceiling_count: 1,
+        synchronous_start: 24,
+        synchronous_count: 1,
+        ..
+    };
+    mutable ids: [u8; 36];
+    ids[0] = 1;
+    ids[4] = 3;
+    ids[12] = 1;
+    ids[16] = 7;
+    ids[24] = 1;
+    ids[28] = 7;
+    require_ok(valid(@ids[..], bufs, @counts));
+    require_ok(!valid(@ids[..35], bufs, @counts));
+    ids[4] = 2;
+    require_ok(!valid(@ids[..], bufs, @counts));
+    ids[4] = 3;
+    ids[16] = 2;
+    require_ok(!valid(@ids[..], bufs, @counts));
+    counts.service_count = 1;
+    ids[16] = 3;
+    require_ok(!valid(@ids[..], bufs, @counts));
+    counts.service_count = 2;
+    bufs.tables.boundary_machines[0].owning_service = 4;
+    require_ok(!valid(@ids[..], bufs, @counts));
+    bufs.tables.boundary_machines[0].owning_service = 3;
+    bufs.tables.boundary_machines[0].service_reach_is_installation_bound = true;
+    require_ok(!valid(@ids[..], bufs, @counts));
+    bufs.tables.boundary_machines[0].fixed_reach_count = 0;
+    require_ok(valid(@ids[..], bufs, @counts));
+    bufs.tables.boundary_machines[0].requirement_kind = 0;
+    require_ok(!valid(@ids[..], bufs, @counts));
+    bufs.tables.boundary_machines[0].service_reach_is_installation_bound = false;
+    require_ok(!valid(@ids[..], bufs, @counts));
+
+    machine valid(
+        bytes: @[u8],
+        bufs: @ModuleInspectionTestBufs,
+        counts: @|catalog|::ModuleSectionCounts
+    ) -> bool {
+        |mi|::validate_declaration_references(bytes, @bufs.identities[..1], counts, @bufs.tables)
+    }
+}
+
 public machine test_invocation_positions_follow_the_complete_signature(
     bufs: @mutable ModuleInspectionTestBufs
 )
