@@ -299,6 +299,22 @@ machine OmegaScalarCompiler::check_local_initial_value(@mutable self, source: @[
         }
     }
     machine shared_backing(floor: i32) {
+        transition (omega_shared_slice_element(kind) > 0) &&
+            (self.view_backed_by(local.initial_value, OmegaViewOrigin::SharedIncoming) == 0) &&
+            (self.loan_count == floor + 1) && (self.loan_access[floor] == 0) {
+            true -> shared_loan_kind(floor)
+            _ -> shared_rewind(floor)
+        }
+    }
+    machine shared_loan_kind(floor: i32) {
+        transition self.value_kinds[local.initial_value] {
+            OmegaCheckedValueKind::SliceSubrange -> 1
+            OmegaCheckedValueKind::SliceRange -> 1
+            OmegaCheckedValueKind::ForwardedReference -> 1
+            _ -> shared_rewind(floor)
+        }
+    }
+    machine shared_rewind(floor: i32) {
         self.loan_count = floor;
         transition ((omega_slice_element(kind) == 0) && (self.reference_target(kind) <= 0)) ||
             (self.view_backed_by(local.initial_value, OmegaViewOrigin::SharedIncoming) == 1) {

@@ -36498,6 +36498,348 @@ public machine main() -> u8 { 0u8 }
     )
 
 
+def operand_facts_diff_rank_rf_len_alias_scoped_shared_slice_disj_nonzero_and_widened_sum_cases():
+    pos_operand_facts_diff_rank = b"""
+data Cursor [copy] {
+    pos: u64;
+    end: u64;
+}
+
+machine advance(c: Cursor) -> Cursor {
+    transition c.pos < c.end {
+        true -> Cursor { pos: c.pos + 1u64, end: c.end },
+        false -> c
+    }
+}
+
+machine allow_step(x: u64) -> bool {
+    x > 0u64
+}
+
+machine scan(c: Cursor) -> u64
+    terminates by c.end - c.pos
+    requires c.pos <= c.end
+{
+    let next: Cursor = advance(c);
+    transition allow_step(next.pos) && next.pos <= next.end && next.end - next.pos < c.end - c.pos {
+        true -> scan(next),
+        false -> c.pos
+    }
+}
+
+public machine main() -> u8 {
+    let c: Cursor = Cursor { pos: 1u64, end: 6u64 };
+    transition scan(c) == 6u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+    pos_rf_len_alias_index = b"""
+data Pos [copy] {
+    index: u64;
+    found: bool;
+}
+
+machine find_pos(entries: @[u64], key: u64) -> Pos
+    ensures result.index <= entries.length
+{
+    transition entries.length > 0u64 && entries[0] == key {
+        true -> Pos { index: 0u64, found: true },
+        false -> Pos { index: entries.length, found: false }
+    }
+}
+
+machine write_slot(entries: @mutable [u64], count: u64, key: u64, val: u64) -> u64
+    requires count <= entries.length
+{
+    let pos: Pos = find_pos(@entries[0..count], key);
+    let idx: u64 = pos.index;
+    match count < entries.length {
+        true -> {
+            entries[idx] = val;
+            count + 1u64
+        },
+        false -> count
+    }
+}
+
+public machine main() -> u8 {
+    mutable arr: [u64; 4] = [1u64, 2u64, 0u64, 0u64];
+    let n: u64 = write_slot(@mutable arr[0..4], 2u64, 99u64, 42u64);
+    transition n == 3u64 && arr[2] == 42u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+    pos_scoped_shared_slice = b"""
+machine first_or_zero(items: @[u64]) -> u64 {
+    transition items.length > 0u64 {
+        true -> items[0],
+        false -> 0u64
+    }
+}
+
+machine update_after_view(stack: @mutable [u64], len: u64, flag: bool) -> u64
+    requires len <= stack.length && stack.length > 0u64
+{
+    transition true {
+        true -> {
+            let observed: u64 = match flag {
+                false -> 0u64,
+                true -> {
+                    let members: @[u64] = @stack[0u64..len];
+                    let v: u64 = first_or_zero(members);
+                    v
+                }
+            };
+            stack[0] = 42u64;
+            observed
+        }
+    }
+}
+
+public machine main() -> u8 {
+    mutable arr: [u64; 3] = [19u64, 20u64, 21u64];
+    let obs: u64 = update_after_view(@mutable arr[0..3], 2u64, true);
+    transition obs == 19u64 && arr[0] == 42u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+    pos_disj_nonzero_entry = b"""
+data JoinEntry [copy] {
+    type_handle: u32;
+    tag: u32;
+}
+
+machine scan_join(entries: @[u32], cursor: u64, chosen: JoinEntry, acc: u64) -> u64
+    requires cursor <= entries.length
+    requires cursor != 0u64 || chosen.type_handle == 0u32
+    requires acc <= cursor
+    terminates by entries.length - cursor
+{
+    transition cursor == entries.length {
+        true -> acc,
+        false -> {
+            let h: u32 = entries[cursor];
+            let next_i: u64 = cursor + 1u64;
+            transition {
+                chosen.type_handle == 0u32 -> scan_join(entries, next_i, JoinEntry { type_handle: h, tag: 1u32 }, acc),
+                _ -> {
+                    let next_acc: u64 = match acc == 0u64 {
+                        true -> 2u64,
+                        false -> acc + 1u64
+                    };
+                    scan_join(entries, next_i, chosen, next_acc)
+                }
+            }
+        }
+    }
+}
+
+public machine main() -> u8 {
+    let items: [u32; 3] = [7u32, 8u32, 9u32];
+    let r: u64 = scan_join(@items[0..3], 0u64, JoinEntry { .. }, 0u64);
+    transition r == 3u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+    pos_widened_sum_ceiling = b"""
+machine appended_count(used: u32, count: u64) -> u32
+    requires count <= 4294967295u64 - (used as u64)
+{
+    match used < 4294967295u32 && count > 0u64 {
+        false -> 0u32,
+        true -> count as u32
+    }
+}
+
+machine insert_handles(used: u32, items: @[u64]) -> u32
+    requires items.length <= 4294967295u64 - (used as u64)
+{
+    appended_count(used, items.length)
+}
+
+public machine main() -> u8 {
+    let items: [u64; 3] = [10u64, 20u64, 30u64];
+    let c: u32 = insert_handles(10u32, @items[0..3]);
+    transition c == 3u32 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+    neg_operand_facts_diff_not_strict = b"""
+data Cursor [copy] {
+    pos: u64;
+    end: u64;
+}
+
+machine advance(c: Cursor) -> Cursor { c }
+machine allow_step(x: u64) -> bool { x > 0u64 }
+
+machine bad_scan(c: Cursor) -> u64
+    terminates by c.end - c.pos
+    requires c.pos <= c.end
+{
+    let next: Cursor = advance(c);
+    transition allow_step(next.pos) && next.pos <= next.end && next.end - next.pos <= c.end - c.pos {
+        true -> bad_scan(next),
+        false -> c.pos
+    }
+}
+
+public machine main() -> u8 { 0u8 }
+"""
+    neg_rf_len_alias_not_strict = b"""
+data Pos [copy] {
+    index: u64;
+    found: bool;
+}
+
+machine find_pos(entries: @[u64]) -> Pos
+    ensures result.index <= entries.length
+{
+    Pos { index: entries.length, found: false }
+}
+
+machine bad_write(entries: @mutable [u64], count: u64) -> u64
+    requires count <= entries.length
+{
+    let pos: Pos = find_pos(@entries[0..count]);
+    let idx: u64 = pos.index;
+    entries[idx] = 1u64;
+    count
+}
+
+public machine main() -> u8 { 0u8 }
+"""
+    neg_scoped_shared_slice_alias_write = b"""
+machine first_or_zero(items: @[u64]) -> u64 {
+    transition items.length > 0u64 {
+        true -> items[0],
+        false -> 0u64
+    }
+}
+
+machine bad_alias_write(stack: @mutable [u64], len: u64) -> u64
+    requires len <= stack.length && stack.length > 0u64
+{
+    let members: @[u64] = @stack[0u64..len];
+    stack[0] = 99u64;
+    first_or_zero(members)
+}
+
+public machine main() -> u8 { 0u8 }
+"""
+    neg_scoped_shared_slice_alias_call = b"""
+machine first_or_zero(items: @[u64]) -> u64 {
+    transition items.length > 0u64 {
+        true -> items[0],
+        false -> 0u64
+    }
+}
+
+machine bump(s: @mutable [u64]) {
+    transition s.length > 0u64 {
+        true -> { s[0] = 1u64; },
+        false -> {}
+    }
+}
+
+machine bad_alias_call(stack: @mutable [u64], len: u64) -> u64
+    requires len <= stack.length
+{
+    let members: @[u64] = @stack[0u64..len];
+    bump(stack);
+    first_or_zero(members)
+}
+
+public machine main() -> u8 { 0u8 }
+"""
+    neg_disj_nonzero_bad_call = b"""
+data JoinEntry [copy] {
+    type_handle: u32;
+    tag: u32;
+}
+
+machine need_guard(cursor: u64, chosen: JoinEntry) -> u64
+    requires cursor != 0u64 || chosen.type_handle == 0u32
+{
+    cursor
+}
+
+machine bad_caller() -> u64 {
+    need_guard(0u64, JoinEntry { type_handle: 5u32, tag: 1u32 })
+}
+
+public machine main() -> u8 { 0u8 }
+"""
+    neg_disj_nonzero_unguarded_sub = b"""
+data JoinEntry [copy] {
+    type_handle: u32;
+    tag: u32;
+}
+
+machine bad_sub(cursor: u64, chosen: JoinEntry) -> u64
+    requires cursor != 0u64 || chosen.type_handle == 0u32
+{
+    cursor - 1u64
+}
+
+public machine main() -> u8 { 0u8 }
+"""
+    neg_widened_sum_missing_req = b"""
+machine appended_count(used: u32, count: u64) -> u32
+    requires count <= 4294967295u64 - (used as u64)
+{
+    count as u32
+}
+
+machine bad_caller(used: u32, items: @[u64]) -> u32 {
+    appended_count(used, items.length)
+}
+
+public machine main() -> u8 { 0u8 }
+"""
+
+    p1, _, _, _ = encode([("app", 0)], [], [(0, pos_operand_facts_diff_rank)], 0, b"main", paths=["main.omg"])
+    p2, _, _, _ = encode([("app", 0)], [], [(0, pos_rf_len_alias_index)], 0, b"main", paths=["main.omg"])
+    p3, _, _, _ = encode([("app", 0)], [], [(0, pos_scoped_shared_slice)], 0, b"main", paths=["main.omg"])
+    p4, _, _, _ = encode([("app", 0)], [], [(0, pos_disj_nonzero_entry)], 0, b"main", paths=["main.omg"])
+    p5, _, _, _ = encode([("app", 0)], [], [(0, pos_widened_sum_ceiling)], 0, b"main", paths=["main.omg"])
+    n1, _, _, n1r = encode([("app", 0)], [], [(0, neg_operand_facts_diff_not_strict)], 0, b"main", paths=["main.omg"])
+    n2, _, _, n2r = encode([("app", 0)], [], [(0, neg_rf_len_alias_not_strict)], 0, b"main", paths=["main.omg"])
+    n3, _, _, n3r = encode([("app", 0)], [], [(0, neg_scoped_shared_slice_alias_write)], 0, b"main", paths=["main.omg"])
+    n4, _, _, n4r = encode([("app", 0)], [], [(0, neg_scoped_shared_slice_alias_call)], 0, b"main", paths=["main.omg"])
+    n5, _, _, n5r = encode([("app", 0)], [], [(0, neg_disj_nonzero_bad_call)], 0, b"main", paths=["main.omg"])
+    n6, _, _, n6r = encode([("app", 0)], [], [(0, neg_disj_nonzero_unguarded_sub)], 0, b"main", paths=["main.omg"])
+    n7, _, _, n7r = encode([("app", 0)], [], [(0, neg_widened_sum_missing_req)], 0, b"main", paths=["main.omg"])
+    return (
+        [
+            ("operand-facts-diff-rank-pr170", p1, 42),
+            ("rf-len-alias-index-pr170", p2, 42),
+            ("scoped-shared-slice-pr170", p3, 42),
+            ("disj-nonzero-entry-pr170", p4, 42),
+            ("widened-sum-ceiling-pr170", p5, 42),
+        ],
+        [
+            ("operand-facts-diff-not-strict-refused-pr170", n1, (2, n1r[0][1] + neg_operand_facts_diff_not_strict.index(b"bad_scan(next)"))),
+            ("rf-len-alias-not-strict-refused-pr170", n2, (2, n2r[0][1] + neg_rf_len_alias_not_strict.index(b"entries[idx]"))),
+            ("scoped-shared-slice-alias-write-refused-pr170", n3, (1, n3r[0][1] + neg_scoped_shared_slice_alias_write.index(b"machine bad_alias_write"))),
+            ("scoped-shared-slice-alias-call-refused-pr170", n4, (1, n4r[0][1] + neg_scoped_shared_slice_alias_call.index(b"machine bad_alias_call"))),
+            ("disj-nonzero-bad-call-refused-pr170", n5, (2, n5r[0][1] + neg_disj_nonzero_bad_call.rindex(b"need_guard(0u64"))),
+            ("disj-nonzero-unguarded-sub-refused-pr170", n6, (2, n6r[0][1] + neg_disj_nonzero_unguarded_sub.index(b"- 1u64"))),
+            ("widened-sum-missing-req-refused-pr170", n7, (2, n7r[0][1] + neg_widened_sum_missing_req.rindex(b"appended_count(used"))),
+        ],
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -37020,6 +37362,9 @@ if __name__ == "__main__":
     cd_pr169_pos, cd_pr169_neg = chained_diff_add_alias_field_rec_order_rfield_upper_and_rec_diff_rank_cases()
     programs.extend(cd_pr169_pos)
     refusals.extend(cd_pr169_neg)
+    of_pr170_pos, of_pr170_neg = operand_facts_diff_rank_rf_len_alias_scoped_shared_slice_disj_nonzero_and_widened_sum_cases()
+    programs.extend(of_pr170_pos)
+    refusals.extend(of_pr170_neg)
     run_cases(__doc__, programs, refusals)
 
 

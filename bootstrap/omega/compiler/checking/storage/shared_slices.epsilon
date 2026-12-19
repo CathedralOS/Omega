@@ -4574,7 +4574,17 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
         transition self.value_kinds[init_expr] {
             OmegaCheckedValueKind::Call -> rf_len_call(lroot, init_expr, fld, self.value_payloads[init_expr],
                 self.parser.call_expressions[self.parser.expressions[init_expr].payload0])
+            OmegaCheckedValueKind::Place -> rf_len_init_place(fld, init_expr)
             _ -> rf_len_struct_upper(lroot, fld, init_expr)
+        }
+    }
+    machine rf_len_init_place(fld: i32, init_expr: i32) {
+        transition (fld < 0) && (self.place_fields[init_expr] >= 0) &&
+            (self.place_indirect[init_expr] == 0) &&
+            (self.place_roots[init_expr] >= 65536) && (self.place_roots[init_expr] < 81920) {
+            true -> rf_len_local(self.place_roots[init_expr], self.place_fields[init_expr],
+                self.parser.local_data_statements[self.place_roots[init_expr] - 65536])
+            _ -> rf_len_struct_upper(-1, fld, init_expr)
         }
     }
     machine rf_len_call(lroot: i32, origin: i32, fld: i32, callee: i32, crow: OmegaCallExpressionSyntax) {

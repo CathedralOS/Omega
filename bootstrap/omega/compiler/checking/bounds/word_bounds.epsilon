@@ -650,11 +650,20 @@ machine OmegaScalarCompiler::prove_word_place(
     machine bound(index: i32, row: OmegaEntryBound) {
         transition row.kind {
             OmegaEntryBoundKind::UnsignedCeiling -> check(index, row)
+            OmegaEntryBoundKind::SumCeiling -> check_sum(index, row)
             OmegaEntryBoundKind::InclusiveOrder -> check_order(index, row, 0)
             OmegaEntryBoundKind::StrictOrder -> check_order(index, row, 1)
             OmegaEntryBoundKind::ConditionalOrder{flag_slot, flag_want, bound_strict} ->
                 check_cond_order(index, row, flag_slot, flag_want, bound_strict)
             OmegaEntryBoundKind::EqualOrder -> check_eq(index, row)
+            _ -> next(index + 1)
+        }
+    }
+    machine check_sum(index: i32, row: OmegaEntryBound) {
+        transition ((((row.root == root) && (row.offset == offset) && (row.field == field)) ||
+                ((row.right == root) && (row.right_offset == offset) && (row.right_field == field))) &&
+            (omega_word_at_most(row.maximum, row.ceiling_high, maximum, cap_high) == 1)) {
+            true -> 1
             _ -> next(index + 1)
         }
     }
@@ -664,7 +673,7 @@ machine OmegaScalarCompiler::prove_word_place(
         let gval: i32 = (is_bool * flag_want) + ((1 - is_bool) * row.minimum);
         let gfield: i32 = row.maximum;
         let goff: i32 = (gfield >= 0) * row.ceiling_high;
-        transition (row.root == root) && (row.offset == offset) && (row.field == field) && (row.right_field < 0) &&
+        transition (bound_strict != 3) && (row.root == root) && (row.offset == offset) && (row.field == field) && (row.right_field < 0) &&
             (self.preserve_entry_place(state_index, before, flag_slot, goff) == 1) &&
             (self.place_cond_guard_discharged(state_index, before, flag_slot, goff, gfield,
                 self.cond_guard_place_type(flag_slot, gfield), is_ne, gval, guard, truth) == 1) {
@@ -762,10 +771,19 @@ machine OmegaScalarCompiler::entry_word_ceiling_depth(
     machine bound(index: i32, row: OmegaEntryBound) {
         transition row.kind {
             OmegaEntryBoundKind::UnsignedCeiling -> check(index, row.root, row.offset, row.maximum, row.ceiling_high)
+            OmegaEntryBoundKind::SumCeiling -> check_sum(index, row)
             OmegaEntryBoundKind::Interval -> check_interval(index, row)
             OmegaEntryBoundKind::InclusiveOrder -> check_order(index, row, 0)
             OmegaEntryBoundKind::StrictOrder -> check_order(index, row, 1)
             OmegaEntryBoundKind::EqualOrder -> check_eq(index, row)
+            _ -> next(index + 1)
+        }
+    }
+    machine check_sum(index: i32, row: OmegaEntryBound) {
+        transition ((((row.root == root) && (row.offset == offset) && (row.field < 0)) ||
+                ((row.right == root) && (row.right_offset == offset) && (row.right_field < 0))) &&
+            (omega_word_at_most(row.maximum, row.ceiling_high, maximum, cap_high) == 1)) {
+            true -> 1
             _ -> next(index + 1)
         }
     }
