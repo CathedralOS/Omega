@@ -1276,6 +1276,14 @@ pub(super) fn register_specialized_generic_boundary_methods(
                     super::super::context::ServiceKey::Declaration(owner)
                 };
                 let service = context.intern_service_key(service_key);
+                if !context
+                    .build_protocols
+                    .iter()
+                    .any(|(protocol_id, _)| *protocol_id == id)
+                    && let Some(row) = context.boundaries.rows.get_mut(id)
+                {
+                    row.owning_service = Some(service);
+                }
                 context
                     .lowered_requirements
                     .push(super::super::LoweredRequirement {

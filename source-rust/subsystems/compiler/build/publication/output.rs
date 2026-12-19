@@ -1037,9 +1037,12 @@ impl CompletedProduct {
         let root = self
             .retained_native_program()
             .ok_or("native publication requires a retained Psi program")?;
-        terminal_codec::admit_psi_publication(root.psi_artifact().semantic_module())?;
+        // Native publication writes an executable image, not a portable `.psi`
+        // file. Checked local fences are already verified under `Admission::Native`
+        // during lowering; keep `admit_psi_publication` for saved `.psi` images.
+        terminal_codec::admit_psi_preparation(root.psi_artifact().semantic_module())?;
         for component in components {
-            terminal_codec::admit_psi_publication(component.artifact().semantic_module())?;
+            terminal_codec::admit_psi_preparation(component.artifact().semantic_module())?;
         }
         if !components.is_empty() && self.retained_alpha_tape().is_some() {
             return Err("Alpha tapes cannot include linked components".into());
