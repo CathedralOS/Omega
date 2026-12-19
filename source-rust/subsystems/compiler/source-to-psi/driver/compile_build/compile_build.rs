@@ -641,7 +641,10 @@ impl SideTableBuildInterval {
         let (checked, _advisories) = timings
             .record_result_counted(
                 artifacts::compile_timings::source::CHECK,
-                || judge_publication(lowered, Default::default(), ProofWorkPolicy::default()),
+                || {
+                    artifacts::compile_timings::counters::record_compile_time_judgment();
+                    judge_publication(lowered, Default::default(), ProofWorkPolicy::default())
+                },
                 |result| match result {
                     Ok(_) => artifacts::compile_timings::BoundaryCounts::new(
                         lowered_instructions,
@@ -816,7 +819,10 @@ impl SideTableBuildInterval {
         let (_checked, _advisories) = timings
             .record_result_counted(
                 artifacts::compile_timings::source::CHECK,
-                || judge_publication(lowered, Default::default(), ProofWorkPolicy::default()),
+                || {
+                    artifacts::compile_timings::counters::record_compile_time_judgment();
+                    judge_publication(lowered, Default::default(), ProofWorkPolicy::default())
+                },
                 |result| match result {
                     Ok(_) => artifacts::compile_timings::BoundaryCounts::new(
                         lowered_instructions,

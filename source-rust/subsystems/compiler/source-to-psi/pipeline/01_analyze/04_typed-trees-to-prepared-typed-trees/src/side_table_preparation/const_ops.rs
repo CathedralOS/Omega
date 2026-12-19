@@ -189,6 +189,7 @@ pub(super) fn integer_landing_refusal(
     typed: &TypedSideTable,
     slot: u32,
     value: i128,
+    denominator: i128,
     fractional: bool,
 ) -> Option<(PrepareRefusalKind, String)> {
     use numerics::integer_carrier::FixedInteger;
@@ -196,21 +197,34 @@ pub(super) fn integer_landing_refusal(
     if coercion.kind != typed_trees::side_table::CoercionKind::UntypedIntMaterialize {
         return None;
     }
-    let width = u64::from(integer_carrier_bit_width(coercion.target_type, typed)?);
     let row = unwrap_carrier_type_row(coercion.target_type, typed)?;
-    let carrier = if row.data_first == 1 {
+    if row.kind != TypeKind::Int {
+        return None;
+    }
+    let signed = row.data_first == 1;
+    if fractional {
+        let sign = if signed { "i" } else { "u" };
+        let destination = match row.data_second {
+            0 => sign.to_owned(),
+            width => format!("{sign}{width}"),
+        };
+        let detail = if denominator == 1 {
+            format!(
+                "this part of an anonymous calculation is fractional, and the calculation lands its exact value {value} in `{destination}` without `as`. Implicit integer conversion requires integral arithmetic at every step. Use an explicit cast around the full calculation or type an operand for integer division."
+            )
+        } else {
+            format!(
+                "the exact value {value}/{denominator} is fractional and cannot land in `{destination}`. Type an operand for integer division. Typing only the destination does not request integer division."
+            )
+        };
+        return Some((PrepareRefusalKind::NonConstExpression, detail));
+    }
+    let width = u64::from(integer_carrier_bit_width(coercion.target_type, typed)?);
+    let carrier = if signed {
         FixedInteger::signed(width)
     } else {
         FixedInteger::unsigned(width)
     };
-    if fractional {
-        return Some((
-            PrepareRefusalKind::NonConstExpression,
-            format!(
-                "this part of an anonymous calculation is fractional, and the calculation lands its exact value {value} in `{carrier}` without `as`. Use an explicit cast for an integral final value."
-            ),
-        ));
-    }
     let fits = match carrier.bounds_i128() {
         Some((minimum, maximum)) => (minimum..=maximum).contains(&value),
         None => carrier.admits(&bignum::BigInt::from_i128(value)),

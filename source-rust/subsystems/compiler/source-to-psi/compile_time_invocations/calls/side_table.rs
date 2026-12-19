@@ -41,6 +41,9 @@ struct SideTableInvocationCompilation {
 
 impl SideTableInvocationCompilation {
     fn from_elaboration(elaboration: Elaboration) -> Self {
+        artifacts::compile_timings::counters::record_lowered_machines(
+            elaboration.module.machines.len(),
+        );
         let prepared = PreparedCompilation {
             root_purpose: RootPurpose::Execution,
             synchronization_providers: Vec::new(),
@@ -150,6 +153,7 @@ pub struct CompiledSideTableInvocation {
 impl CompiledSideTableInvocation {
     fn from_elaboration(elaboration: Elaboration) -> Result<Self, Vec<Diagnostic>> {
         let compilation = SideTableInvocationCompilation::from_elaboration(elaboration);
+        artifacts::compile_timings::counters::record_compile_time_judgment();
         let (checked, _advisories) = judge_publication(
             compilation,
             PsiOptimizationSelections::default(),

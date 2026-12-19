@@ -740,6 +740,9 @@ impl SideTableLoweredCompilation {
         >,
         root_purpose: RootPurpose,
     ) -> Self {
+        artifacts::compile_timings::counters::record_lowered_machines(
+            elaboration.module.machines.len(),
+        );
         let prepared = PreparedCompilation {
             root_purpose,
             synchronization_providers: Vec::new(),
