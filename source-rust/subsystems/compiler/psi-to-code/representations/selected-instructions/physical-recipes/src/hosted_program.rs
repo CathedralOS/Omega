@@ -56,7 +56,7 @@ impl<R> HostedProgramContext<R> {
         match &self.backing {
             HostedStackBacking::Receiver { receipt, .. }
             | HostedStackBacking::LinuxArguments(receipt) => Some(receipt),
-            _ => None,
+            HostedStackBacking::Loader | HostedStackBacking::Owned(_) => None,
         }
     }
 }

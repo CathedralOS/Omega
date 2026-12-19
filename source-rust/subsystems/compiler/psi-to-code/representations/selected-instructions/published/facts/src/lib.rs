@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+#![deny(clippy::wildcard_enum_match_arm)]
 
 // Issuer-sealed analysis facts produced by selected optimization (`SelectedFacts`,
 // `SelectedFactsParts`). After liveness, live-range, and optional allocation-legality

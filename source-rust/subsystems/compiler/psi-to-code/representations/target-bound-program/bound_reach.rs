@@ -1,5 +1,6 @@
 //! Reach, storage geometry and scalar inputs bound to one native entry.
 
+#![deny(clippy::wildcard_enum_match_arm)]
 // We bind one selected native entry's reachable machines, boundaries, and
 // callbacks (`ExecutionReach`) to a single canonical artifact and target
 // profile. `TargetBoundReach::bind` derives the closed owned-sequence bounds,
@@ -16,7 +17,6 @@
 // This crate validates and retains target-bound reach and provider custody; it
 // does not run reachability traversal itself, select native instructions, or
 // emit object files.
-
 #![forbid(unsafe_code)]
 
 #[path = "issuer/src/lib.rs"]

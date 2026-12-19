@@ -46,14 +46,23 @@ pub fn bind_selected_program_entry_call(
         block
             .operations
             .iter()
-            .filter_map(|operation| match &operation.kind {
-                terminal_psi::OperationKind::BoundaryCall { boundary, .. } => Some(*boundary),
-                _ => None,
+            .filter_map(|operation| {
+                if let terminal_psi::OperationKind::BoundaryCall { boundary, .. } = &operation.kind
+                {
+                    Some(*boundary)
+                } else {
+                    None
+                }
             })
-            .chain(match &block.terminator {
-                terminal_psi::Terminator::ExternalCompletion { boundary, .. } => Some(*boundary),
-                _ => None,
-            })
+            .chain(
+                if let terminal_psi::Terminator::ExternalCompletion { boundary, .. } =
+                    &block.terminator
+                {
+                    Some(*boundary)
+                } else {
+                    None
+                },
+            )
     }) {
         if selected.is_some_and(|(_, _, previous_boundary)| previous_boundary == boundary_id) {
             continue;

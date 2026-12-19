@@ -1,3 +1,4 @@
+#![deny(clippy::wildcard_enum_match_arm)]
 // Stage 04 publication bundle pairing legalized instructions with emission facts and private references.
 //
 // `NativeBodyPlan` keeps a body's `PreparedInstructionSelection`, its

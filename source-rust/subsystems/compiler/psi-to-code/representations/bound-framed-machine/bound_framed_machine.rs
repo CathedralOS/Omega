@@ -1,3 +1,4 @@
+#![deny(clippy::wildcard_enum_match_arm)]
 // We bind a checked `PlannedFunctionBody`, its shared installation resources, bound
 // fixed-activation calls, and `BoundEncodingRequirements` into `BoundFunctionBody` at stage 09
 // (installation binding) before stage 11 encodes them. Construction requires the `BindingIssuer`

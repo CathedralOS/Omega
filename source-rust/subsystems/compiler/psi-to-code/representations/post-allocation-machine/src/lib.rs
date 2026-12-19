@@ -1,3 +1,4 @@
+#![deny(clippy::wildcard_enum_match_arm)]
 // Anchor for the post-allocation physical machine representation that sits
 // between register home assignment and concrete machine-code encoding.
 //
@@ -25,7 +26,6 @@
 // adapter effect tests in `adapters.rs`, identity-encoding tests in
 // `program.rs`, and the synthetic fixture in `test_support.rs` (behind
 // `feature = "test-support"`).
-
 #![forbid(unsafe_code)]
 
 pub(crate) use ::wire::digest_encoder;

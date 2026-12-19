@@ -1,3 +1,5 @@
+#![deny(clippy::wildcard_enum_match_arm)]
+
 // Physical stack extents and call edges retained after register allocation,
 // together with whole-program stack demand composition.
 //

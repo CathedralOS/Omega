@@ -364,15 +364,25 @@ fn visit_iterative(
                     composition.commitments.push(*commitment);
                     bytes.get()
                 }
-                extent => {
-                    if let ForeignStackExtent::CompilerImport(import) = extent {
-                        composition.compiler_imports.push(*import);
+                ForeignStackExtent::CompilerImport(import) => {
+                    composition.compiler_imports.push(*import);
+                    if u64::from(call.caller_live_bytes) > frame.peak {
+                        frame.peak = u64::from(call.caller_live_bytes);
+                        frame.peak_callee = None;
                     }
-                    if let ForeignStackExtent::Hosted { receipt } = extent {
-                        composition
-                            .hosted
-                            .push(receipt.ok_or(Error::InvalidPrivateFunctionIdentity)?);
+                    continue;
+                }
+                ForeignStackExtent::Hosted { receipt } => {
+                    composition
+                        .hosted
+                        .push(receipt.ok_or(Error::InvalidPrivateFunctionIdentity)?);
+                    if u64::from(call.caller_live_bytes) > frame.peak {
+                        frame.peak = u64::from(call.caller_live_bytes);
+                        frame.peak_callee = None;
                     }
+                    continue;
+                }
+                ForeignStackExtent::None => {
                     if u64::from(call.caller_live_bytes) > frame.peak {
                         frame.peak = u64::from(call.caller_live_bytes);
                         frame.peak_callee = None;

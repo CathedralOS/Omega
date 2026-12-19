@@ -130,16 +130,18 @@ impl ScalarDemand<'_> {
                         .kind
                         .storage_uses_with_arguments(needs_argument_storage)
                     {
-                        let storage = match &operation.kind {
-                            terminal_psi::OperationKind::CallMachine {
-                                structural_arguments,
-                                ..
-                            } => call_argument_storage(storage, structural_arguments, |index| {
+                        let storage = if let terminal_psi::OperationKind::CallMachine {
+                            structural_arguments,
+                            ..
+                        } = &operation.kind
+                        {
+                            call_argument_storage(storage, structural_arguments, |index| {
                                 package_sites
                                     .borrowed_argument(machine.id, operation.id, index)
                                     .is_some()
-                            }),
-                            _ => storage,
+                            })
+                        } else {
+                            storage
                         };
                         terminal_semantics::storage_operand_dependencies(
                             machine,

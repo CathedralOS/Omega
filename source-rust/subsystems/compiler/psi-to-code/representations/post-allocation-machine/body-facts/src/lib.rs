@@ -1,3 +1,5 @@
+#![deny(clippy::wildcard_enum_match_arm)]
+
 // Anchor for post-selection body facts carried through framing and encoding
 // after source graphs are dropped.
 //

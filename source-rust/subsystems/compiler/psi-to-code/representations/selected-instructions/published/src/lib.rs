@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+#![deny(clippy::wildcard_enum_match_arm)]
 
 // Completed selected-program handoff (`SelectedBody`) from selected optimization into
 // register allocation. `SelectedBody::new` requires `SelectedBodyIssuer` and binds

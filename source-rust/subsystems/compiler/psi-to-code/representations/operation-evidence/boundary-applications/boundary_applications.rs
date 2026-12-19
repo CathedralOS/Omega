@@ -1,3 +1,4 @@
+#![deny(clippy::wildcard_enum_match_arm)]
 // Boundary-operator application coverage pairing published Terminal Psi demands
 // with their native realizations and by-value opaque representation commitments.
 //
@@ -14,7 +15,6 @@
 // does not select providers, specialize bodies, or emit call instructions.
 // `source_guards.rs` enforces that native boundary records carry interned
 // identity indices rather than raw `String` identity fields.
-
 #![forbid(unsafe_code)]
 
 pub mod coverage;

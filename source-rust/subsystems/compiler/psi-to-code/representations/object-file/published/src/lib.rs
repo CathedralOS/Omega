@@ -1,3 +1,4 @@
+#![deny(clippy::wildcard_enum_match_arm)]
 // Published object representations crossing the boundary from stage 14
 // (`object-file`) to stage 15 (`image-emission` and `native-artifact`).
 //

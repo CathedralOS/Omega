@@ -1,3 +1,4 @@
+#![deny(clippy::wildcard_enum_match_arm)]
 // Object plans, symbol and section naming rules, target policy rows, and
 // relocation-free object validation shared between stage 14 (`object-file`)
 // and stage 15 (`image-emission`).
@@ -14,7 +15,6 @@
 // Scope boundary: this crate defines object-level plans, canonical symbol naming,
 // and structural validation only. Emitting ELF/Mach-O/COFF container bytes and
 // rebasing object-relative offsets into final images live in stage 15.
-
 #![forbid(unsafe_code)]
 
 mod names;
