@@ -668,7 +668,11 @@ pub(super) fn plan_call_boundary_and_loop_hoists(
             }
             idom
         };
-        if block_loop_depth[preheader] >= block_loop_depth[header] {
+        if block_loop_depth[preheader] >= block_loop_depth[header]
+            || is_call_or_heavy_clobber(terminator_instruction(
+                &function.blocks[preheader].terminator,
+            ))
+        {
             continue;
         }
         // Verify at least one hoistable reloaded use exists inside `members`.
@@ -697,6 +701,7 @@ pub(super) fn plan_call_boundary_and_loop_hoists(
     candidate_loops.sort_by(|a, b| b.1.len().cmp(&a.1.len()).then_with(|| a.0.cmp(&b.0)));
 
     let mut claimed = vec![false; block_count];
+    let mut is_hoist_preheader = vec![false; block_count];
     let mut hoisted_loop_reloads: Vec<HoistedLoopReload> = Vec::new();
     for (preheader, members) in candidate_loops {
         if claimed[preheader] || members.iter().any(|&b| claimed[b]) {
@@ -709,7 +714,8 @@ pub(super) fn plan_call_boundary_and_loop_hoists(
                 use_positions[b].unpinned.clear();
                 hoisted_any = true;
             }
-            if use_positions[b].end_of_block
+            if !is_hoist_preheader[b]
+                && use_positions[b].end_of_block
                 && block_has_unpinned_end_use(&function.blocks[b], register)
                 && !block_has_fixed_or_structural_end_use(&function.blocks[b], register)
             {
@@ -726,6 +732,7 @@ pub(super) fn plan_call_boundary_and_loop_hoists(
         // Mark `preheader` as reading the spill slot at end-of-block so
         // `slot::assign` and `unit_effects` account for the hoisted reload.
         use_positions[preheader].end_of_block = true;
+        is_hoist_preheader[preheader] = true;
         hoisted_loop_reloads.push(HoistedLoopReload {
             preheader_block: preheader,
             member_blocks: members,
@@ -735,5 +742,211 @@ pub(super) fn plan_call_boundary_and_loop_hoists(
     CallBoundaryPlan {
         retained_end_of_block,
         hoisted_loop_reloads,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use selected_instructions::{
+        SelectedBlock, SelectedBlockOrigin, SelectedBlocks, SelectedFunctionContracts,
+        SelectedInstructionProvenance, SelectedOperand, SelectedSuccessor, SelectedSuccessorRole,
+        SelectedTerminator,
+    };
+    use semantic_vocabulary::{BlockId, EdgeId, IntegerSign, IntegerType, MachineId, ScalarType};
+    use std::sync::Arc;
+
+    #[test]
+    fn loop_hoist_rejects_preheader_with_clobbering_terminator() {
+        let machine = MachineId::new(1).unwrap();
+        let i64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Signed, 64).unwrap());
+        let gpr = register_model::RegisterClassId(0);
+        let victim_reg = VirtualRegisterId(0);
+        let mk_inst = |id: u32, kind: SelectedInstructionKind, operands: Vec<SelectedOperand>| {
+            SelectedInstruction {
+                id: SelectedInstructionId(id),
+                kind,
+                constraint: register_model::RegisterConstraintKey::instruction(1),
+                operands,
+                implicit_uses: Vec::new(),
+                implicit_defs: Vec::new(),
+                clobbers: Vec::new(),
+                provenance: SelectedInstructionProvenance::default(),
+            }
+        };
+        let op = |operand: u16, reg: u32, access: RegisterOperandAccess| SelectedOperand {
+            operand,
+            virtual_register: VirtualRegisterId(reg),
+            class: gpr,
+            access,
+            fixed_view: None,
+            tied_to: None,
+            early_clobber: false,
+        };
+        let succ = |block: u32, edge: u32| SelectedSuccessor {
+            role: SelectedSuccessorRole::Semantic,
+            block: SelectedBlockId(block),
+            source_target: BlockId::new(u64::from(block + 1)).unwrap(),
+            psi_edge: Some(EdgeId::new(u64::from(edge)).unwrap()),
+            bindings: Vec::new(),
+            structural_bindings: Vec::new(),
+            structural_case: None,
+            work: Vec::new(),
+        };
+
+        let victim = VirtualRegister {
+            id: victim_reg,
+            class: gpr,
+            scalar_type: i64_ty,
+            origin: VirtualRegisterOrigin::InstructionResult {
+                instruction: SelectedInstructionId(0),
+                source_value: semantic_vocabulary::ValueId::new(1).unwrap(),
+            },
+            entry_fixed_view: None,
+            definition_site: None,
+        };
+        let mut b1_term = mk_inst(11, SelectedInstructionKind::Jump, Vec::new());
+        b1_term.clobbers = vec![
+            register_model::RegisterUnitId(0),
+            register_model::RegisterUnitId(1),
+            register_model::RegisterUnitId(2),
+            register_model::RegisterUnitId(3),
+        ];
+        // B0 (defines r0) -> B1 (preheader with clobbering terminator) -> B2 (self-loop reading r0) -> B3 (return).
+        let clobbering_preheader_fn = SelectedFunction {
+            contracts: Arc::new(SelectedFunctionContracts {
+                machine,
+                attachment: None,
+                provenance: target_vocabulary::TerminalPsiProvenance::default(),
+                structural: None,
+                structural_block_parameters: Vec::new(),
+                local_storage_slots: Vec::new(),
+                outgoing_arguments: Vec::new(),
+                calls: Vec::new(),
+                normalized_foreign_calls: Vec::new(),
+                memory_accesses: Vec::new(),
+                boundary_settlements: Vec::new(),
+                virtual_registers: vec![victim.clone()],
+            }),
+            entry_block: SelectedBlockId(0),
+            blocks: SelectedBlocks::from(vec![
+                SelectedBlock {
+                    id: SelectedBlockId(0),
+                    origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                    instructions: vec![mk_inst(
+                        0,
+                        SelectedInstructionKind::CopyI64,
+                        vec![
+                            op(0, 99, RegisterOperandAccess::Use),
+                            op(1, 0, RegisterOperandAccess::Def),
+                        ],
+                    )],
+                    terminator: SelectedTerminator::Jump {
+                        instruction: mk_inst(10, SelectedInstructionKind::Jump, Vec::new()),
+                        successor: succ(1, 1),
+                    },
+                },
+                SelectedBlock {
+                    id: SelectedBlockId(1),
+                    origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
+                    instructions: Vec::new(),
+                    terminator: SelectedTerminator::Jump {
+                        instruction: b1_term,
+                        successor: succ(2, 3),
+                    },
+                },
+                SelectedBlock {
+                    id: SelectedBlockId(2),
+                    origin: SelectedBlockOrigin::Source(BlockId::new(3).unwrap()),
+                    instructions: vec![mk_inst(
+                        1,
+                        SelectedInstructionKind::CopyI64,
+                        vec![
+                            op(0, 0, RegisterOperandAccess::Use),
+                            op(1, 1, RegisterOperandAccess::Def),
+                        ],
+                    )],
+                    terminator: SelectedTerminator::ConditionalBranch {
+                        instruction: mk_inst(
+                            12,
+                            SelectedInstructionKind::BranchIfNonZeroI64,
+                            vec![op(0, 1, RegisterOperandAccess::Use)],
+                        ),
+                        when_nonzero: succ(2, 4),
+                        when_zero: succ(3, 5),
+                    },
+                },
+                SelectedBlock {
+                    id: SelectedBlockId(3),
+                    origin: SelectedBlockOrigin::Source(BlockId::new(4).unwrap()),
+                    instructions: Vec::new(),
+                    terminator: SelectedTerminator::Return {
+                        instruction: mk_inst(13, SelectedInstructionKind::ReturnUnit, Vec::new()),
+                        psi_return_edge: EdgeId::new(6).unwrap(),
+                    },
+                },
+            ]),
+        };
+
+        let dominance = BlockDominance::of_function(0, &clobbering_preheader_fn).unwrap();
+        let definitions = vec![StorageDefinition {
+            block_index: 0,
+            position: StoragePosition::AfterInstruction(SelectedInstructionId(0)),
+            register: victim_reg,
+        }];
+        let definition_anchors = vec![super::super::encode_definition_anchor(Some(0)).unwrap()];
+        let dedicated_tie_uses = super::super::SparseBlockLists::empty();
+        let mut use_positions = vec![
+            slot::BlockUsePositions::default(),
+            slot::BlockUsePositions::default(),
+            slot::BlockUsePositions {
+                unpinned: vec![0],
+                pinned: Vec::new(),
+                dedicated: Vec::new(),
+                end_of_block: false,
+            },
+            slot::BlockUsePositions::default(),
+        ];
+        let mut retained_uses = Vec::new();
+        let plan = plan_call_boundary_and_loop_hoists(
+            &clobbering_preheader_fn,
+            victim_reg,
+            &victim,
+            &definitions,
+            &definition_anchors,
+            &dedicated_tie_uses,
+            &dominance,
+            &mut use_positions,
+            &mut retained_uses,
+        );
+        assert!(
+            plan.hoisted_loop_reloads.is_empty(),
+            "must not hoist reload before a clobbering preheader terminator"
+        );
+        assert_eq!(use_positions[2].unpinned, vec![0]);
+
+        // Control: clearing the terminator clobbers allows hoisting into preheader B1.
+        let mut clean_blocks: Vec<SelectedBlock> =
+            clobbering_preheader_fn.blocks.iter().cloned().collect();
+        clean_blocks[1].terminator = SelectedTerminator::Jump {
+            instruction: mk_inst(11, SelectedInstructionKind::Jump, Vec::new()),
+            successor: succ(2, 3),
+        };
+        let mut clean_fn = clobbering_preheader_fn;
+        clean_fn.blocks = SelectedBlocks::from(clean_blocks);
+        let clean_plan = plan_call_boundary_and_loop_hoists(
+            &clean_fn,
+            victim_reg,
+            &victim,
+            &definitions,
+            &definition_anchors,
+            &dedicated_tie_uses,
+            &dominance,
+            &mut use_positions,
+            &mut retained_uses,
+        );
+        assert_eq!(clean_plan.hoisted_loop_reloads.len(), 1);
+        assert_eq!(clean_plan.hoisted_loop_reloads[0].preheader_block, 1);
+        assert!(use_positions[1].end_of_block);
     }
 }

@@ -329,7 +329,7 @@ fn collect_slot_address_registers(
     if address_registers.is_empty() {
         return address_registers;
     }
-    // Propagate through pure pointer copies and constant offsets until fixed point.
+    // Propagate through pure pointer copies, constant offsets, and edge bindings until fixed point.
     loop {
         let mut changed = false;
         for block in function.blocks.iter() {
@@ -355,6 +355,34 @@ fn collect_slot_address_registers(
                     {
                         address_registers.push(operand.virtual_register);
                         changed = true;
+                    }
+                }
+            }
+            for succ in terminator_successors(&block.terminator) {
+                for binding in &succ.bindings {
+                    if let selected_instructions::SelectedValueTransport::Registers {
+                        argument,
+                        parameter,
+                    } = binding.transport
+                        && address_registers.contains(&argument)
+                        && !address_registers.contains(&parameter)
+                    {
+                        address_registers.push(parameter);
+                        changed = true;
+                    }
+                }
+                if let Some(case) = &succ.structural_case {
+                    for payload in &case.payloads {
+                        if let selected_instructions::SelectedCasePayloadTransport::Registers {
+                            argument,
+                            parameter,
+                        } = payload.transport
+                            && address_registers.contains(&argument)
+                            && !address_registers.contains(&parameter)
+                        {
+                            address_registers.push(parameter);
+                            changed = true;
+                        }
                     }
                 }
             }
@@ -396,6 +424,22 @@ pub fn verify_spill_reload_not_clobbered(
     victim_boundaries: &[SelectedInstructionId],
     victim_reloads: &[(usize, SelectedInstructionId)],
 ) -> Result<(), PostAllocationInvariantError> {
+    verify_spill_reload_not_clobbered_with_block_starts(
+        function,
+        slot,
+        victim_boundaries,
+        &[],
+        victim_reloads,
+    )
+}
+
+pub(crate) fn verify_spill_reload_not_clobbered_with_block_starts(
+    function: &SelectedFunction,
+    slot: LocalStorageSlotId,
+    victim_boundaries: &[SelectedInstructionId],
+    victim_block_start_boundaries: &[usize],
+    victim_reloads: &[(usize, SelectedInstructionId)],
+) -> Result<(), PostAllocationInvariantError> {
     if victim_reloads.is_empty() {
         return Ok(());
     }
@@ -416,6 +460,10 @@ pub fn verify_spill_reload_not_clobbered(
             Some(set) => set.contains(id.0),
             None => victim_boundaries.contains(&id),
         }
+    };
+    let is_block_start_boundary = |block_idx: usize| -> bool {
+        !victim_block_start_boundaries.is_empty()
+            && victim_block_start_boundaries.contains(&block_idx)
     };
 
     let mut predecessors: Option<(Vec<u32>, Vec<u32>)> = None;
@@ -461,6 +509,10 @@ pub fn verify_spill_reload_not_clobbered(
                     });
                 }
             }
+        }
+
+        if !safe_in_block && is_block_start_boundary(block_idx) {
+            safe_in_block = true;
         }
 
         if safe_in_block {
@@ -525,7 +577,7 @@ pub fn verify_spill_reload_not_clobbered(
                     });
                 }
             }
-            if !hit_boundary {
+            if !hit_boundary && !is_block_start_boundary(pred_idx) {
                 let pstart = pred_offsets[pred_idx] as usize;
                 let pend = pred_offsets[pred_idx + 1] as usize;
                 for &next_pred_u32 in &pred_edges[pstart..pend] {
@@ -1339,5 +1391,280 @@ mod tests {
             let invalid = RegisterViewId(u16::try_from(model.views.len()).unwrap_or(u16::MAX));
             assert!(!footprints.contains_view(model, invalid));
         }
+    }
+
+    #[test]
+    fn verify_spill_reload_block_start_boundary_catches_later_store_and_edge_propagated_address() {
+        use selected_instructions::{
+            SelectedBlock, SelectedBlockId, SelectedBlockOrigin, SelectedBlocks,
+            SelectedFunctionContracts, SelectedInstruction, SelectedInstructionKind,
+            SelectedInstructionProvenance, SelectedLocalStorageSlot, SelectedOperand,
+            SelectedSuccessor, SelectedSuccessorRole, SelectedTerminator, SelectedValueBinding,
+            SelectedValueTransport,
+        };
+        use semantic_vocabulary::{BlockId, EdgeId, IntegerSign, IntegerType, ScalarType, ValueId};
+        use std::sync::Arc;
+        use target_vocabulary::ValueBinding;
+
+        let machine = MachineId::new(1).expect("nonzero machine");
+        let spill_slot = LocalStorageSlotId::Spill {
+            register: VirtualRegisterId(0),
+        };
+        let i64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Signed, 64).unwrap());
+        let mk_inst = |id: u32, kind: SelectedInstructionKind, operands: Vec<SelectedOperand>| {
+            SelectedInstruction {
+                id: SelectedInstructionId(id),
+                kind,
+                constraint: test_constraint(),
+                operands,
+                implicit_uses: Vec::new(),
+                implicit_defs: Vec::new(),
+                clobbers: Vec::new(),
+                provenance: SelectedInstructionProvenance::default(),
+            }
+        };
+        let op = |operand: u16, reg: u32, access: register_model::RegisterOperandAccess| {
+            SelectedOperand {
+                operand,
+                virtual_register: VirtualRegisterId(reg),
+                class: register_model::RegisterClassId(0),
+                access,
+                fixed_view: None,
+                tied_to: None,
+                early_clobber: false,
+            }
+        };
+        let mk_succ =
+            |block: u32, edge: u32, bindings: Vec<SelectedValueBinding>| SelectedSuccessor {
+                role: SelectedSuccessorRole::Semantic,
+                block: SelectedBlockId(block),
+                source_target: BlockId::new(u64::from(block + 1)).unwrap(),
+                psi_edge: Some(EdgeId::new(u64::from(edge)).unwrap()),
+                bindings,
+                structural_bindings: Vec::new(),
+                structural_case: None,
+                work: Vec::new(),
+            };
+
+        // Block 0 (entry): clobbering store to `spill_slot` -> jumps to Block 1
+        // Block 1: has a block-start boundary AND a later clobbering store (inst 1) -> jumps to Block 2
+        // Block 2: reloads `spill_slot` (inst 3)
+        let mk_fn = |b1_has_clobber: bool| {
+            let mut b1_insts = Vec::new();
+            if b1_has_clobber {
+                b1_insts.push(mk_inst(
+                    1,
+                    SelectedInstructionKind::Store64 {
+                        slot: FrameStorageSlotId::Local(spill_slot),
+                        byte_offset: 0,
+                    },
+                    vec![op(0, 1, register_model::RegisterOperandAccess::Use)],
+                ));
+            }
+            SelectedFunction {
+                contracts: Arc::new(SelectedFunctionContracts {
+                    machine,
+                    attachment: None,
+                    provenance: target_vocabulary::TerminalPsiProvenance::default(),
+                    structural: None,
+                    structural_block_parameters: Vec::new(),
+                    local_storage_slots: vec![SelectedLocalStorageSlot {
+                        id: spill_slot,
+                        byte_size: 8,
+                        alignment: 8,
+                    }],
+                    outgoing_arguments: Vec::new(),
+                    calls: Vec::new(),
+                    normalized_foreign_calls: Vec::new(),
+                    memory_accesses: Vec::new(),
+                    boundary_settlements: Vec::new(),
+                    virtual_registers: Vec::new(),
+                }),
+                entry_block: SelectedBlockId(0),
+                blocks: SelectedBlocks::from(vec![
+                    SelectedBlock {
+                        id: SelectedBlockId(0),
+                        origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                        instructions: vec![mk_inst(
+                            0,
+                            SelectedInstructionKind::Store64 {
+                                slot: FrameStorageSlotId::Local(spill_slot),
+                                byte_offset: 0,
+                            },
+                            vec![op(0, 0, register_model::RegisterOperandAccess::Use)],
+                        )],
+                        terminator: SelectedTerminator::Jump {
+                            instruction: mk_inst(10, SelectedInstructionKind::Jump, Vec::new()),
+                            successor: mk_succ(1, 1, Vec::new()),
+                        },
+                    },
+                    SelectedBlock {
+                        id: SelectedBlockId(1),
+                        origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
+                        instructions: b1_insts,
+                        terminator: SelectedTerminator::Jump {
+                            instruction: mk_inst(11, SelectedInstructionKind::Jump, Vec::new()),
+                            successor: mk_succ(2, 2, Vec::new()),
+                        },
+                    },
+                    SelectedBlock {
+                        id: SelectedBlockId(2),
+                        origin: SelectedBlockOrigin::Source(BlockId::new(3).unwrap()),
+                        instructions: vec![mk_inst(
+                            3,
+                            SelectedInstructionKind::Load64Frame {
+                                slot: FrameStorageSlotId::Local(spill_slot),
+                                byte_offset: 0,
+                            },
+                            vec![op(0, 2, register_model::RegisterOperandAccess::Def)],
+                        )],
+                        terminator: SelectedTerminator::Return {
+                            instruction: mk_inst(
+                                12,
+                                SelectedInstructionKind::ReturnUnit,
+                                Vec::new(),
+                            ),
+                            psi_return_edge: EdgeId::new(3).unwrap(),
+                        },
+                    },
+                ]),
+            }
+        };
+
+        // Block 1 has a block-start boundary AND a later clobber (inst 1): MUST fail!
+        assert_eq!(
+            verify_spill_reload_not_clobbered_with_block_starts(
+                &mk_fn(true),
+                spill_slot,
+                &[],
+                &[1],
+                &[(2, SelectedInstructionId(3))],
+            ),
+            Err(PostAllocationInvariantError::ClobberedSpillReload {
+                machine,
+                slot: spill_slot,
+                reload_instruction: SelectedInstructionId(3),
+                clobbering_store: SelectedInstructionId(1),
+            })
+        );
+
+        // Without the later clobber in Block 1, Block 1's block-start boundary cleanly
+        // shields Block 2's reload from Block 0's earlier store.
+        assert_eq!(
+            verify_spill_reload_not_clobbered_with_block_starts(
+                &mk_fn(false),
+                spill_slot,
+                &[],
+                &[1],
+                &[(2, SelectedInstructionId(3))],
+            ),
+            Ok(())
+        );
+
+        // Edge-binding propagation of a FrameAddress into a successor block's indirect store.
+        let edge_addr_fn = SelectedFunction {
+            contracts: Arc::new(SelectedFunctionContracts {
+                machine,
+                attachment: None,
+                provenance: target_vocabulary::TerminalPsiProvenance::default(),
+                structural: None,
+                structural_block_parameters: Vec::new(),
+                local_storage_slots: vec![SelectedLocalStorageSlot {
+                    id: spill_slot,
+                    byte_size: 8,
+                    alignment: 8,
+                }],
+                outgoing_arguments: Vec::new(),
+                calls: Vec::new(),
+                normalized_foreign_calls: Vec::new(),
+                memory_accesses: Vec::new(),
+                boundary_settlements: Vec::new(),
+                virtual_registers: Vec::new(),
+            }),
+            entry_block: SelectedBlockId(0),
+            blocks: SelectedBlocks::from(vec![
+                SelectedBlock {
+                    id: SelectedBlockId(0),
+                    origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                    instructions: vec![
+                        mk_inst(
+                            0,
+                            SelectedInstructionKind::Store64 {
+                                slot: FrameStorageSlotId::Local(spill_slot),
+                                byte_offset: 0,
+                            },
+                            vec![op(0, 0, register_model::RegisterOperandAccess::Use)],
+                        ),
+                        mk_inst(
+                            1,
+                            SelectedInstructionKind::FrameAddress {
+                                slot: FrameStorageSlotId::Local(spill_slot),
+                                byte_offset: 0,
+                            },
+                            vec![op(0, 10, register_model::RegisterOperandAccess::Def)],
+                        ),
+                    ],
+                    terminator: SelectedTerminator::Jump {
+                        instruction: mk_inst(10, SelectedInstructionKind::Jump, Vec::new()),
+                        successor: mk_succ(
+                            1,
+                            1,
+                            vec![SelectedValueBinding {
+                                semantic: ValueBinding {
+                                    argument: ValueId::new(1).unwrap(),
+                                    parameter: ValueId::new(2).unwrap(),
+                                    scalar_type: i64_ty,
+                                },
+                                transport: SelectedValueTransport::Registers {
+                                    argument: VirtualRegisterId(10),
+                                    parameter: VirtualRegisterId(11),
+                                },
+                            }],
+                        ),
+                    },
+                },
+                SelectedBlock {
+                    id: SelectedBlockId(1),
+                    origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
+                    instructions: vec![
+                        mk_inst(
+                            2,
+                            SelectedInstructionKind::PackedStore256 { byte_offset: 0 },
+                            vec![
+                                op(0, 11, register_model::RegisterOperandAccess::Use),
+                                op(1, 1, register_model::RegisterOperandAccess::Use),
+                            ],
+                        ),
+                        mk_inst(
+                            3,
+                            SelectedInstructionKind::Load64Frame {
+                                slot: FrameStorageSlotId::Local(spill_slot),
+                                byte_offset: 0,
+                            },
+                            vec![op(0, 2, register_model::RegisterOperandAccess::Def)],
+                        ),
+                    ],
+                    terminator: SelectedTerminator::Return {
+                        instruction: mk_inst(11, SelectedInstructionKind::ReturnUnit, Vec::new()),
+                        psi_return_edge: EdgeId::new(2).unwrap(),
+                    },
+                },
+            ]),
+        };
+
+        assert_eq!(
+            verify_spill_reload_not_clobbered(
+                &edge_addr_fn,
+                spill_slot,
+                &[SelectedInstructionId(0)],
+                &[(1, SelectedInstructionId(3))],
+            ),
+            Err(PostAllocationInvariantError::ClobberedSpillReload {
+                machine,
+                slot: spill_slot,
+                reload_instruction: SelectedInstructionId(3),
+                clobbering_store: SelectedInstructionId(2),
+            })
+        );
     }
 }

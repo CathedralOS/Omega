@@ -212,6 +212,8 @@ pub(crate) fn apply_runtime_spills_batch(
     let mut next_register = batch[0].1.first_register;
     let mut reused_boundaries: Vec<SlotEntryTable<selected_instructions::SelectedInstructionId>> =
         (0..batch.len()).map(|_| SlotEntryTable::new()).collect();
+    let mut reused_block_start_boundaries: Vec<SlotEntryTable<usize>> =
+        (0..batch.len()).map(|_| SlotEntryTable::new()).collect();
     let mut reused_reloads: Vec<
         SlotEntryTable<(usize, selected_instructions::SelectedInstructionId)>,
     > = (0..batch.len()).map(|_| SlotEntryTable::new()).collect();
@@ -250,7 +252,6 @@ pub(crate) fn apply_runtime_spills_batch(
                 }
                 let (block_id, old_instructions, mut terminator) =
                     blocks.take_block_contents(block_index);
-                let terminator_id = super::control(&terminator).0.id;
                 let old_len = old_instructions.len();
                 let has_settlements = boundary_settlements
                     .iter()
@@ -409,13 +410,15 @@ pub(crate) fn apply_runtime_spills_batch(
                             &instructions,
                         ) {
                             if store_slot != admitted.assignment.private {
-                                let boundary_id = instructions
-                                    .last()
-                                    .map(|inst| inst.id)
-                                    .unwrap_or(terminator_id);
-                                reused_boundaries[s_idx]
-                                    .entry_mut(store_slot)
-                                    .push(boundary_id);
+                                if let Some(last) = instructions.last() {
+                                    reused_boundaries[s_idx]
+                                        .entry_mut(store_slot)
+                                        .push(last.id);
+                                } else {
+                                    reused_block_start_boundaries[s_idx]
+                                        .entry_mut(store_slot)
+                                        .push(block_index);
+                                }
                             }
                             continue;
                         }
@@ -555,13 +558,19 @@ pub(crate) fn apply_runtime_spills_batch(
     )?;
     // Verify every reload from a shared (non-private) spill slot against that
     // spill's own write boundaries before returning the batch-rewritten plan.
-    for (spill_reloads, spill_boundaries) in reused_reloads.iter().zip(&reused_boundaries) {
+    for ((spill_reloads, spill_boundaries), spill_block_starts) in reused_reloads
+        .iter()
+        .zip(&reused_boundaries)
+        .zip(&reused_block_start_boundaries)
+    {
         for (slot, reloads) in &spill_reloads.entries {
             let boundaries = spill_boundaries.get(*slot);
-            crate::allocation::verify_spill_reload_not_clobbered(
+            let block_start_boundaries = spill_block_starts.get(*slot);
+            crate::allocation::invariants::verify_spill_reload_not_clobbered_with_block_starts(
                 &transformed.functions[function_index],
                 *slot,
                 boundaries,
+                block_start_boundaries,
                 reloads,
             )
             .map_err(|_| RuntimeSpillError::ClobberedSpillReload)?;
@@ -859,6 +868,7 @@ pub(crate) fn apply_runtime_spill(
     let private_slot = admitted.assignment.private;
     let mut reused_boundaries: SlotEntryTable<selected_instructions::SelectedInstructionId> =
         SlotEntryTable::new();
+    let mut reused_block_start_boundaries: SlotEntryTable<usize> = SlotEntryTable::new();
     let mut reused_reloads: SlotEntryTable<(usize, selected_instructions::SelectedInstructionId)> =
         SlotEntryTable::new();
     transformed
@@ -1187,13 +1197,15 @@ pub(crate) fn apply_runtime_spill(
                                                     .elided_stores
                                                     .contains(&definition_index)
                                             {
-                                                let boundary_id = instructions
-                                                    .last()
-                                                    .map(|inst| inst.id)
-                                                    .unwrap_or(terminator_id);
-                                                reused_boundaries
-                                                    .entry_mut(store_slot)
-                                                    .push(boundary_id);
+                                                if let Some(last) = instructions.last() {
+                                                    reused_boundaries
+                                                        .entry_mut(store_slot)
+                                                        .push(last.id);
+                                                } else {
+                                                    reused_block_start_boundaries
+                                                        .entry_mut(store_slot)
+                                                        .push(block_index);
+                                                }
                                             }
                                         }
                                     }
@@ -1298,13 +1310,15 @@ pub(crate) fn apply_runtime_spill(
                                                 .contains(&definition_index)
                                         {
                                             if store_slot != private_slot {
-                                                let boundary_id = instructions
-                                                    .last()
-                                                    .map(|inst| inst.id)
-                                                    .unwrap_or(terminator_id);
-                                                reused_boundaries
-                                                    .entry_mut(store_slot)
-                                                    .push(boundary_id);
+                                                if let Some(last) = instructions.last() {
+                                                    reused_boundaries
+                                                        .entry_mut(store_slot)
+                                                        .push(last.id);
+                                                } else {
+                                                    reused_block_start_boundaries
+                                                        .entry_mut(store_slot)
+                                                        .push(block_index);
+                                                }
                                             }
                                             continue;
                                         }
@@ -1325,13 +1339,15 @@ pub(crate) fn apply_runtime_spill(
                                             instructions,
                                         ) {
                                             if store_slot != private_slot {
-                                                let boundary_id = instructions
-                                                    .last()
-                                                    .map(|inst| inst.id)
-                                                    .unwrap_or(terminator_id);
-                                                reused_boundaries
-                                                    .entry_mut(store_slot)
-                                                    .push(boundary_id);
+                                                if let Some(last) = instructions.last() {
+                                                    reused_boundaries
+                                                        .entry_mut(store_slot)
+                                                        .push(last.id);
+                                                } else {
+                                                    reused_block_start_boundaries
+                                                        .entry_mut(store_slot)
+                                                        .push(block_index);
+                                                }
                                             }
                                             continue;
                                         }
@@ -1682,10 +1698,12 @@ pub(crate) fn apply_runtime_spill(
     // to cross a clobbering write to that slot before we return the plan.
     for (slot, reloads) in &reused_reloads.entries {
         let boundaries = reused_boundaries.get(*slot);
-        crate::allocation::verify_spill_reload_not_clobbered(
+        let block_start_boundaries = reused_block_start_boundaries.get(*slot);
+        crate::allocation::invariants::verify_spill_reload_not_clobbered_with_block_starts(
             &transformed.functions[function_index],
             *slot,
             boundaries,
+            block_start_boundaries,
             reloads,
         )
         .map_err(|_| RuntimeSpillError::ClobberedSpillReload)?;
