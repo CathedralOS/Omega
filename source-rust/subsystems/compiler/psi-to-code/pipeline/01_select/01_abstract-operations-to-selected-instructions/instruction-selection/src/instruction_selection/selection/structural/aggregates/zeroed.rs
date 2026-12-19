@@ -357,9 +357,12 @@ mod tests {
         );
         let packed_stores: Vec<u32> = kinds
             .iter()
-            .filter_map(|k| match *k {
-                SelectedInstructionKind::PackedStore128 { byte_offset } => Some(byte_offset),
-                _ => None,
+            .filter_map(|k| {
+                if let SelectedInstructionKind::PackedStore128 { byte_offset } = *k {
+                    Some(byte_offset)
+                } else {
+                    None
+                }
             })
             .collect();
         assert_eq!(packed_stores, vec![0]);
@@ -384,16 +387,22 @@ mod tests {
         );
         let offsets48_256: Vec<u32> = kinds48
             .iter()
-            .filter_map(|k| match *k {
-                SelectedInstructionKind::PackedStore256 { byte_offset } => Some(byte_offset),
-                _ => None,
+            .filter_map(|k| {
+                if let SelectedInstructionKind::PackedStore256 { byte_offset } = *k {
+                    Some(byte_offset)
+                } else {
+                    None
+                }
             })
             .collect();
         let offsets48_128: Vec<u32> = kinds48
             .iter()
-            .filter_map(|k| match *k {
-                SelectedInstructionKind::PackedStore128 { byte_offset } => Some(byte_offset),
-                _ => None,
+            .filter_map(|k| {
+                if let SelectedInstructionKind::PackedStore128 { byte_offset } = *k {
+                    Some(byte_offset)
+                } else {
+                    None
+                }
             })
             .collect();
         assert_eq!(offsets48_256, vec![0]);
@@ -408,9 +417,12 @@ mod tests {
         );
         let offsets64: Vec<u32> = kinds64
             .iter()
-            .filter_map(|k| match *k {
-                SelectedInstructionKind::PackedStore256 { byte_offset } => Some(byte_offset),
-                _ => None,
+            .filter_map(|k| {
+                if let SelectedInstructionKind::PackedStore256 { byte_offset } = *k {
+                    Some(byte_offset)
+                } else {
+                    None
+                }
             })
             .collect();
         assert_eq!(offsets64, vec![0, 32]);
@@ -424,9 +436,12 @@ mod tests {
         );
         let offsets256: Vec<u32> = kinds256
             .iter()
-            .filter_map(|k| match *k {
-                SelectedInstructionKind::PackedStore256 { byte_offset } => Some(byte_offset),
-                _ => None,
+            .filter_map(|k| {
+                if let SelectedInstructionKind::PackedStore256 { byte_offset } = *k {
+                    Some(byte_offset)
+                } else {
+                    None
+                }
             })
             .collect();
         assert_eq!(offsets256, (0..8).map(|i| i * 32).collect::<Vec<_>>());
@@ -448,9 +463,12 @@ mod tests {
             );
             let offsets_arm: Vec<u32> = kinds_arm
                 .iter()
-                .filter_map(|k| match *k {
-                    SelectedInstructionKind::PackedStore128 { byte_offset } => Some(byte_offset),
-                    _ => None,
+                .filter_map(|k| {
+                    if let SelectedInstructionKind::PackedStore128 { byte_offset } = *k {
+                        Some(byte_offset)
+                    } else {
+                        None
+                    }
                 })
                 .collect();
             assert_eq!(

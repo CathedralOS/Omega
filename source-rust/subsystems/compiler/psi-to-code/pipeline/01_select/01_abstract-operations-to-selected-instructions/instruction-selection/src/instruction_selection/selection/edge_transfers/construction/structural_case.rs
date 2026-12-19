@@ -281,7 +281,9 @@ pub(crate) fn snapshot(
                     SelectedInstructionKind::BitsToFloat64,
                     constraints.keys.bits_to_float64.ok_or_else(invalid)?,
                 ),
-                _ => return Err(invalid()),
+                semantic_vocabulary::ClosedScalarType::Boolean
+                | semantic_vocabulary::ClosedScalarType::Integer(_)
+                | semantic_vocabulary::ClosedScalarType::Callable(_) => return Err(invalid()),
             };
             let conversion =
                 SelectedInstructionId((*next_instruction).try_into().map_err(|_| invalid())?);

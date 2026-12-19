@@ -593,6 +593,10 @@ pub(crate) fn build(
                     if last.operands.first().map(|op| op.virtual_register) != Some(input) {
                         return None;
                     }
+                    #[allow(
+                        clippy::wildcard_enum_match_arm,
+                        reason = "subset dispatch over full 595+ variant SelectedInstructionKind ISA catalog"
+                    )]
                     match last.kind {
                         SelectedInstructionKind::MaterializeBooleanEqual => Some((
                             BranchPredicate::Equal,
@@ -1524,6 +1528,10 @@ pub(crate) fn plan_branch_with_uses<'a>(
         {
             (Some(operand), Some((constant, constant_operation)), invert)
         } else {
+            #[allow(
+                clippy::wildcard_enum_match_arm,
+                reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
+            )]
             match &row.kind {
                 LegalizedScalarInstructionKind::Compare {
                     operand_type,
@@ -1608,6 +1616,10 @@ fn materialized_branch_compare_index(
                 is_required,
             ) && !absorbed_constants.contains(&row.operation)
         })?;
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
+    )]
     match row.kind {
         LegalizedScalarInstructionKind::Compare {
             predicate: Comparison::LessOrEqual,
@@ -3146,7 +3158,24 @@ mod tests {
                     let instruction = match &terminator {
                         SelectedTerminator::ConditionalBranchZero { instruction, .. }
                         | SelectedTerminator::ConditionalBranch { instruction, .. } => instruction,
-                        _ => panic!("unexpected Boolean branch {terminator:?}"),
+                        SelectedTerminator::EliminateEmpty { .. }
+                        | SelectedTerminator::InvokeNoNormal { .. }
+                        | SelectedTerminator::OperationInvokeNoNormal { .. }
+                        | SelectedTerminator::OperationTrap { .. }
+                        | SelectedTerminator::Crash { .. }
+                        | SelectedTerminator::PrivilegeExit { .. }
+                        | SelectedTerminator::HostedExitProcess { .. }
+                        | SelectedTerminator::Jump { .. }
+                        | SelectedTerminator::ConditionalBranchU64LessThan { .. }
+                        | SelectedTerminator::ConditionalBranchI64LessThan { .. }
+                        | SelectedTerminator::ConditionalBranchU64GreaterOrEqual { .. }
+                        | SelectedTerminator::ConditionalBranchI64GreaterOrEqual { .. }
+                        | SelectedTerminator::ConditionalBranchU64LessOrEqual { .. }
+                        | SelectedTerminator::ConditionalBranchU64GreaterThan { .. }
+                        | SelectedTerminator::Return { .. }
+                        | SelectedTerminator::TailCall { .. } => {
+                            panic!("unexpected Boolean branch {terminator:?}")
+                        }
                     };
                     let mut operations = vec![OperationId::new(2).unwrap()];
                     if negate {

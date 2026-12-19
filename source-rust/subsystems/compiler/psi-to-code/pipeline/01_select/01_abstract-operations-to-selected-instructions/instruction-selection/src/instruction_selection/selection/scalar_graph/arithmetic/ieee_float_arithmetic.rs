@@ -280,7 +280,11 @@ impl NativeFloatRegKeys {
         }
         let max_live_gpr_shadows = match architecture {
             target::Architecture::X86_64 => MAX_LIVE_GPR_SHADOWS_X86_64,
-            _ => MAX_LIVE_GPR_SHADOWS_AARCH64,
+            target::Architecture::Aarch64
+            | target::Architecture::Wasm32
+            | target::Architecture::Wasm64
+            | target::Architecture::Alpha
+            | target::Architecture::Riscv64 => MAX_LIVE_GPR_SHADOWS_AARCH64,
         };
         Some(Self {
             vec128_class,
@@ -341,7 +345,11 @@ pub(crate) fn encodable_float_constant(
     let bits = u64::try_from(bits).ok()?;
     match architecture {
         target::Architecture::X86_64 => (bits == 0).then_some((format, 0)),
-        _ => {
+        target::Architecture::Aarch64
+        | target::Architecture::Wasm32
+        | target::Architecture::Wasm64
+        | target::Architecture::Alpha
+        | target::Architecture::Riscv64 => {
             selected_instructions::instructions::aarch64_scalar_float_immediate_encoding(
                 format, bits,
             )?;
@@ -420,7 +428,20 @@ fn classify_supported_float_op(
             | Rel::Greater
             | Rel::GreaterOrEqual,
         ) => Some(SupportedFloatOp::Compare),
-        _ => None,
+        FloatOp::DirectedBinary { .. }
+        | FloatOp::DirectedSquareRoot { .. }
+        | FloatOp::DirectedFusedMultiplyAdd { .. }
+        | FloatOp::Negate
+        | FloatOp::FromInteger(_)
+        | FloatOp::TruncateToInteger { .. }
+        | FloatOp::MultiplyThenAdd
+        | FloatOp::FusedMultiplyAdd
+        | FloatOp::IsNan
+        | FloatOp::IsInfinite
+        | FloatOp::IsFinite
+        | FloatOp::IsNormal
+        | FloatOp::IsSubnormal
+        | FloatOp::Classify => None,
     }
 }
 
@@ -748,6 +769,10 @@ impl ScalarFloatPlan {
                 } else {
                     0
                 };
+                #[allow(
+                    clippy::wildcard_enum_match_arm,
+                    reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
+                )]
                 let call_ref = match &instruction.kind {
                     LegalizedScalarInstructionKind::Call(call) => Some(call),
                     _ => None,
@@ -793,10 +818,27 @@ impl ScalarFloatPlan {
                             value,
                             scalar_type,
                         } if is_scalar_ieee_float(scalar_type) => Some(value),
-                        _ => None,
+                        legalized_operations::LegalizedScalarReturnValue::Unit
+                        | legalized_operations::LegalizedScalarReturnValue::SharedDescriptor {
+                            ..
+                        }
+                        | legalized_operations::LegalizedScalarReturnValue::StructuralParameter {
+                            ..
+                        }
+                        | legalized_operations::LegalizedScalarReturnValue::Structural { .. }
+                        | legalized_operations::LegalizedScalarReturnValue::Value { .. } => None,
                     }
                 }
-                _ => None,
+                LegalizedScalarTerminator::EliminateEmpty { .. }
+                | LegalizedScalarTerminator::InvokeNoNormal { .. }
+                | LegalizedScalarTerminator::ExternalCompletion { .. }
+                | LegalizedScalarTerminator::Crash { .. }
+                | LegalizedScalarTerminator::PrivilegeExit { .. }
+                | LegalizedScalarTerminator::StructuralCase { .. }
+                | LegalizedScalarTerminator::Return(_)
+                | LegalizedScalarTerminator::ReturnCleanup { .. }
+                | LegalizedScalarTerminator::Jump { .. }
+                | LegalizedScalarTerminator::Conditional { .. } => None,
             };
             let last_seg = last_segments[block_index];
             let block_len = block.instructions.len();
@@ -839,7 +881,11 @@ impl ScalarFloatPlan {
         //    well within the target's allocatable vector/FP registers.
         let max_pure_vec_live = match target.architecture {
             target::Architecture::X86_64 => MAX_PURE_VEC_LIVE_X86_64,
-            _ => MAX_PURE_VEC_LIVE_AARCH64,
+            target::Architecture::Aarch64
+            | target::Architecture::Wasm32
+            | target::Architecture::Wasm64
+            | target::Architecture::Alpha
+            | target::Architecture::Riscv64 => MAX_PURE_VEC_LIVE_AARCH64,
         };
         let intra_block_cap = max_pure_vec_live.saturating_sub(entry_vec_only_values.len());
         let intra_block_cap_u8 = u8::try_from(intra_block_cap).unwrap_or(u8::MAX);
@@ -1084,6 +1130,10 @@ fn analyze_float64_values(
             }
             let inst_u32 = index as u32;
             let is_supported_fp = classify_supported_float_op(instruction, target).is_some();
+            #[allow(
+                clippy::wildcard_enum_match_arm,
+                reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
+            )]
             let call_ref = match &instruction.kind {
                 LegalizedScalarInstructionKind::Call(call) => Some(call),
                 _ => None,
@@ -1209,7 +1259,14 @@ fn analyze_float64_values(
                 handle_successor(when_true, &mut candidates);
                 handle_successor(when_false, &mut candidates);
             }
-            _ => {
+            LegalizedScalarTerminator::EliminateEmpty { .. }
+            | LegalizedScalarTerminator::InvokeNoNormal { .. }
+            | LegalizedScalarTerminator::ExternalCompletion { .. }
+            | LegalizedScalarTerminator::Crash { .. }
+            | LegalizedScalarTerminator::PrivilegeExit { .. }
+            | LegalizedScalarTerminator::StructuralCase { .. }
+            | LegalizedScalarTerminator::Return(_)
+            | LegalizedScalarTerminator::ReturnCleanup { .. } => {
                 visit_terminator_live_values(&block.terminator, required_values, |value| {
                     mark_unsupported(&mut candidates, value);
                 });
@@ -1246,7 +1303,11 @@ fn analyze_float64_values(
             MAX_FLOAT64_INTRA_BLOCK_X86_64,
             MAX_FLOAT64_ENTRY_PARAMS_X86_64,
         ),
-        _ => (
+        target::Architecture::Aarch64
+        | target::Architecture::Wasm32
+        | target::Architecture::Wasm64
+        | target::Architecture::Alpha
+        | target::Architecture::Riscv64 => (
             MAX_FLOAT64_BLOCK_PARAMS_AARCH64,
             MAX_FLOAT64_INTRA_BLOCK_AARCH64,
             MAX_FLOAT64_ENTRY_PARAMS_AARCH64,
@@ -1803,7 +1864,11 @@ pub(crate) fn emit_branch_compare(
             semantic_vocabulary::IeeeFloatComparisonOperation::Less
                 | semantic_vocabulary::IeeeFloatComparisonOperation::LessOrEqual
         ),
-        _ => matches!(
+        target::Architecture::Aarch64
+        | target::Architecture::Wasm32
+        | target::Architecture::Wasm64
+        | target::Architecture::Alpha
+        | target::Architecture::Riscv64 => matches!(
             cmp,
             semantic_vocabulary::IeeeFloatComparisonOperation::Greater
                 | semantic_vocabulary::IeeeFloatComparisonOperation::GreaterOrEqual

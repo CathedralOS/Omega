@@ -42,6 +42,10 @@ impl<'a, 'b> SourceGeometry<'a, 'b> {
         let mut stores_by_place = Vec::new();
         for row in function.instructions() {
             instructions_by_op.push((row.operation, row));
+            #[allow(
+                clippy::wildcard_enum_match_arm,
+                reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
+            )]
             match &row.kind {
                 I::StoreStructuralField { destination, .. } => {
                     stores_by_place.push((destination.place(), row));
@@ -435,6 +439,10 @@ fn access_coordinates(
     let row = geometry
         .instruction(operation)
         .ok_or(SelectedInstructionError::custody())?;
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
+    )]
     let coordinates = match &row.kind {
         I::ByteSequenceRead { source, .. } => vec![source.clone()],
         I::ActivateTaskRegister {
@@ -631,6 +639,10 @@ fn collect_calls(
             let row = geometry
                 .instruction(producer)
                 .ok_or(SelectedInstructionError::custody())?;
+            #[allow(
+                clippy::wildcard_enum_match_arm,
+                reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
+            )]
             match &row.kind {
                 I::NormalizedForeignCall(call)
                     if matches!(
@@ -1007,7 +1019,14 @@ fn collect_calls(
                     {
                         return Err(SelectedInstructionError::custody());
                     }
-                    _ => {}
+                    T::EliminateEmpty { .. }
+                    | T::InvokeNoNormal { .. }
+                    | T::ExternalCompletion { .. }
+                    | T::Crash { .. }
+                    | T::PrivilegeExit { .. }
+                    | T::StructuralCase { .. }
+                    | T::Return(_)
+                    | T::ReturnCleanup { .. } => {}
                 }
             }
             if arrivals == 0 {
@@ -1017,7 +1036,9 @@ fn collect_calls(
         StructuralPlaceKind::Parameter { .. }
         | StructuralPlaceKind::ByteSequenceLiteral { .. }
         | StructuralPlaceKind::TrivialAffineLocal { .. } => visited.origin(),
-        _ => return Err(SelectedInstructionError::custody()),
+        StructuralPlaceKind::Result | StructuralPlaceKind::ProviderAttachment { .. } => {
+            return Err(SelectedInstructionError::custody());
+        }
     }
     visited.leave();
     Ok(())
@@ -1190,7 +1211,15 @@ fn contains_borrowed_storage(
         terminal_psi::StructuralTypeShape::FixedArray { element, .. } => {
             contains_borrowed_storage(types, *element, visited)
         }
-        shape => shape
+        shape @ terminal_psi::StructuralTypeShape::Opaque
+        | shape @ terminal_psi::StructuralTypeShape::BorrowingOpaque { .. }
+        | shape @ terminal_psi::StructuralTypeShape::PrimitiveScalar(_)
+        | shape @ terminal_psi::StructuralTypeShape::Record { .. }
+        | shape @ terminal_psi::StructuralTypeShape::Sum { .. }
+        | shape @ terminal_psi::StructuralTypeShape::Mixed { .. }
+        | shape @ terminal_psi::StructuralTypeShape::TargetSum { .. }
+        | shape @ terminal_psi::StructuralTypeShape::AtomicCell(_)
+        | shape @ terminal_psi::StructuralTypeShape::TypeParameter => shape
             .direct_fields()
             .into_iter()
             .flatten()
@@ -1237,6 +1266,10 @@ fn stored_sources(
     {
         let row = geometry.stores_by_place[store_index].1;
         store_index += 1;
+        #[allow(
+            clippy::wildcard_enum_match_arm,
+            reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
+        )]
         let (destination, field, value) = match &row.kind {
             I::StoreStructuralField {
                 destination,

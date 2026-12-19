@@ -1797,6 +1797,10 @@ fn fuse_compare_zero_branches_fuses_on_aarch64_and_skips_nonzero_or_x86_64() {
         let gpr_class = super::row(&catalog, keys.copy_i64).unwrap().operands[0].class;
         let i64_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
         let v_in = VirtualRegisterId(0);
+        #[allow(
+            clippy::wildcard_enum_match_arm,
+            reason = "test dispatches over full 595+ variant SelectedInstructionKind ISA catalog"
+        )]
         let cmp_key = match cmp_kind {
             SelectedInstructionKind::CompareI64Zero => keys.compare_i64_zero,
             SelectedInstructionKind::CompareI64Immediate { .. } => keys.compare_i64_immediate,
@@ -2690,6 +2694,10 @@ fn fuses_complementary_shifts_into_rotate_right_and_skips_invalid_forms() {
             &catalog,
         )
         .unwrap();
+        #[allow(
+            clippy::wildcard_enum_match_arm,
+            reason = "test dispatches over full 595+ variant SelectedInstructionKind ISA catalog"
+        )]
         let comb_key = match combiner {
             SelectedInstructionKind::WrappingAddI64 => keys.add_i64,
             _ => keys.subtract_i64,

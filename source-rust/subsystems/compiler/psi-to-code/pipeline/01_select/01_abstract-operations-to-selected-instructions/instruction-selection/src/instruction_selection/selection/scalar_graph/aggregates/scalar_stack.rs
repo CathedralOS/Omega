@@ -155,7 +155,9 @@ pub(crate) fn invocation_argument(
             operations: invocation_site.operation().into_iter().collect(),
             edges: match invocation_site {
                 semantic_vocabulary::InvocationSite::ExternalCompletion(edge) => vec![edge],
-                _ => Vec::new(),
+                semantic_vocabulary::InvocationSite::Operation(_)
+                | semantic_vocabulary::InvocationSite::InvokeNoNormal(_)
+                | semantic_vocabulary::InvocationSite::Cleanup { .. } => Vec::new(),
             },
             values: vec![value],
             ..Default::default()

@@ -116,6 +116,10 @@ pub(super) fn emit_f32x8(
     );
     let vector_bytes = if wide { 64u32 } else { 32 };
     let geometry = source.geometry();
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
+    )]
     let (result, raw_inputs, input_count): (
         &terminal_psi::StructuralOperationResult,
         [Option<(&terminal_psi::StructuralArgument, u32, PackedFloatRole)>; 3],
@@ -237,6 +241,10 @@ pub(super) fn emit_f32x8(
         let (_, selected) =
             terminal_semantics::canonical_static_projection(geometry.iter(), root, &argument.path)
                 .ok_or_else(invalid)?;
+        #[allow(
+            clippy::wildcard_enum_match_arm,
+            reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
+        )]
         let valid_type = match &row.kind {
             LegalizedScalarInstructionKind::PackedFloatUnary { operation, .. } => {
                 terminal_semantics::packed_float_unary_operand_type(
@@ -306,6 +314,10 @@ pub(super) fn emit_f32x8(
             .contains(target::X86TargetFeature::Avx512f)
     {
         use selected_instructions::MachineSemanticKind as Semantic;
+        #[allow(
+            clippy::wildcard_enum_match_arm,
+            reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
+        )]
         let (kind, semantic) = match row.kind {
             LegalizedScalarInstructionKind::PackedFloatBinary {
                 operation: Bin::AddF32x16,
@@ -372,6 +384,10 @@ pub(super) fn emit_f32x8(
             )?;
             Ok(v)
         };
+        #[allow(
+            clippy::wildcard_enum_match_arm,
+            reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
+        )]
         match &row.kind {
             LegalizedScalarInstructionKind::PackedFloatUnary {
                 operation: Un::SplatF32x8,
@@ -475,7 +491,7 @@ pub(super) fn emit_f32x8(
                     SelectedInstructionKind::PackedConvertI32x8ToF32x8Reg,
                     selected_instructions::MachineSemanticKind::PackedConvertI32x8ToF32x8Reg,
                 ),
-                _ => unreachable!(),
+                Un::SplatF32x8 | Un::HsumF32x8 | Un::SqrtF32x4 | Un::SqrtF64x2 | Un::ConvertI32x4ToF32x4 | Un::ConvertF16x4ToF32x4 | Un::ConvertF16x8ToF32x8 | Un::ConvertF32x4ToF16x4 | Un::ConvertF32x8ToF16x8 | Un::ConvertF32x4ToI32x4Saturating | Un::NegF32x4 | Un::ShuffleF32x4 { .. } | Un::AbsF32x4 | Un::AbsF64x2 | Un::NegF64x2 | Un::HsumF32x4 | Un::HminF32x4 | Un::HmaxF32x4 | Un::HsumF64x2 | Un::HminF64x2 | Un::HmaxF64x2 | Un::LoadLeF32x4 | Un::StoreLeF32x4 | Un::LoadLeF64x2 | Un::StoreLeF64x2 => unreachable!(),
             };
                 let reg_key = builder
                     .constraints
@@ -546,7 +562,24 @@ pub(super) fn emit_f32x8(
                             )
                             .ok_or_else(invalid)?,
                     ),
-                    _ => unreachable!(),
+                    Bin::AddF32x4
+                    | Bin::SubF32x4
+                    | Bin::MulF32x4
+                    | Bin::DivF32x4
+                    | Bin::AddF64x2
+                    | Bin::SubF64x2
+                    | Bin::MulF64x2
+                    | Bin::DivF64x2
+                    | Bin::CmpEqF32x4
+                    | Bin::CmpLtF32x4
+                    | Bin::CmpLeF32x4
+                    | Bin::CmpEqF64x2
+                    | Bin::CmpLtF64x2
+                    | Bin::CmpLeF64x2
+                    | Bin::MinF32x4
+                    | Bin::MaxF32x4
+                    | Bin::MinF64x2
+                    | Bin::MaxF64x2 => unreachable!(),
                 };
                 let vl = emit_load256(builder, 0)?;
                 let vr = emit_load256(builder, 1)?;
@@ -633,6 +666,10 @@ fn emit_f32_chunks_128(
         .ok_or_else(invalid)?;
     let load32_gpr = builder.constraints.keys.load32.ok_or_else(invalid)?;
     let gpr_ty = gpr_u64_scalar_type();
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
+    )]
     match &row.kind {
         LegalizedScalarInstructionKind::PackedFloatUnary {
             operation: Un::SplatF32x8,
@@ -757,7 +794,31 @@ fn emit_f32_chunks_128(
                         .packed_convert_i32x4_to_f32x4_reg
                         .ok_or_else(invalid)?,
                 ),
-                _ => unreachable!(),
+                Un::SplatF32x8
+                | Un::HsumF32x8
+                | Un::SqrtF32x4
+                | Un::SqrtF64x2
+                | Un::ConvertI32x4ToF32x4
+                | Un::ConvertF16x4ToF32x4
+                | Un::ConvertF16x8ToF32x8
+                | Un::ConvertF32x4ToF16x4
+                | Un::ConvertF32x8ToF16x8
+                | Un::ConvertF32x4ToI32x4Saturating
+                | Un::NegF32x4
+                | Un::ShuffleF32x4 { .. }
+                | Un::AbsF32x4
+                | Un::AbsF64x2
+                | Un::NegF64x2
+                | Un::HsumF32x4
+                | Un::HminF32x4
+                | Un::HmaxF32x4
+                | Un::HsumF64x2
+                | Un::HminF64x2
+                | Un::HmaxF64x2
+                | Un::LoadLeF32x4
+                | Un::StoreLeF32x4
+                | Un::LoadLeF64x2
+                | Un::StoreLeF64x2 => unreachable!(),
             };
             let (s_ptr, s_place, s_off, _) = input_ptrs[0];
             for half in (0..vector_bytes).step_by(16) {
@@ -836,7 +897,24 @@ fn emit_f32_chunks_128(
                         .packed_max_f32x4_reg
                         .ok_or_else(invalid)?,
                 ),
-                _ => unreachable!(),
+                Bin::AddF32x4
+                | Bin::SubF32x4
+                | Bin::MulF32x4
+                | Bin::DivF32x4
+                | Bin::AddF64x2
+                | Bin::SubF64x2
+                | Bin::MulF64x2
+                | Bin::DivF64x2
+                | Bin::CmpEqF32x4
+                | Bin::CmpLtF32x4
+                | Bin::CmpLeF32x4
+                | Bin::CmpEqF64x2
+                | Bin::CmpLtF64x2
+                | Bin::CmpLeF64x2
+                | Bin::MinF32x4
+                | Bin::MaxF32x4
+                | Bin::MinF64x2
+                | Bin::MaxF64x2 => unreachable!(),
             };
             let (l_ptr, l_place, l_off, _) = input_ptrs[0];
             let (r_ptr, r_place, r_off, _) = input_ptrs[1];

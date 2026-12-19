@@ -123,7 +123,8 @@ pub(crate) fn build(
                 operation_operands::values::AbstractFunctionResult::Scalar(result) => {
                     result.scalar_type
                 }
-                _ => integer,
+                operation_operands::values::AbstractFunctionResult::Unit
+                | operation_operands::values::AbstractFunctionResult::Structural(_) => integer,
             };
             for _ in &placement.locations {
                 let position = operands.len();

@@ -15,6 +15,10 @@ pub(crate) fn emit(
     row: &LegalizedScalarInstruction,
     builder: &mut Builder<'_>,
 ) -> Result<(), SelectedInstructionError> {
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
+    )]
     let (
         destination,
         value,
@@ -279,6 +283,10 @@ pub(crate) fn emit(
             value.value,
         );
     }
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
+    )]
     let codec = match &row.kind {
         LegalizedScalarInstructionKind::StructuralScalarFieldStore { path, field, .. } => {
             scalar_field_codec(destination.structural_type(), path, *field, declarations)

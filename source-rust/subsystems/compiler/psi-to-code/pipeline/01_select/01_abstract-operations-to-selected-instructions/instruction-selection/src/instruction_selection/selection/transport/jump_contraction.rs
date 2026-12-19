@@ -200,7 +200,15 @@ fn prune_unreachable_blocks(
         VirtualRegisterOrigin::BlockParameter { block, .. } => {
             live_blocks.get(block.0 as usize).copied().unwrap_or(false)
         }
-        _ => true,
+        VirtualRegisterOrigin::ActivationOwner
+        | VirtualRegisterOrigin::InstructionScratch { .. }
+        | VirtualRegisterOrigin::StructuralObservation { .. }
+        | VirtualRegisterOrigin::ScalarAbiAddress { .. }
+        | VirtualRegisterOrigin::SpillAddress { .. }
+        | VirtualRegisterOrigin::StructuralParameter { .. }
+        | VirtualRegisterOrigin::AbiTransport { .. }
+        | VirtualRegisterOrigin::EntryParameter { .. }
+        | VirtualRegisterOrigin::InstructionResult { .. } => true,
     });
     if let Some(flags) = register_flags {
         selected_instructions::compaction::prune_dead_metadata_with_register_flags(function, flags);
@@ -625,17 +633,38 @@ fn contract_inner(
                             e_pos,
                         } => {
                             let e_id = function.blocks[e_pos].id;
-                            let (mut e_prov, mut new_succ) =
-                                match &function.blocks[e_pos].terminator {
-                                    SelectedTerminator::Jump {
-                                        instruction,
-                                        successor,
-                                    } => (
-                                        instruction.provenance.clone().into_data(),
-                                        successor.clone(),
-                                    ),
-                                    _ => unreachable!(),
-                                };
+                            let (mut e_prov, mut new_succ) = match &function.blocks[e_pos]
+                                .terminator
+                            {
+                                SelectedTerminator::Jump {
+                                    instruction,
+                                    successor,
+                                } => (
+                                    instruction.provenance.clone().into_data(),
+                                    successor.clone(),
+                                ),
+                                SelectedTerminator::EliminateEmpty { .. }
+                                | SelectedTerminator::InvokeNoNormal { .. }
+                                | SelectedTerminator::OperationInvokeNoNormal { .. }
+                                | SelectedTerminator::OperationTrap { .. }
+                                | SelectedTerminator::Crash { .. }
+                                | SelectedTerminator::PrivilegeExit { .. }
+                                | SelectedTerminator::HostedExitProcess { .. }
+                                | SelectedTerminator::ConditionalBranch { .. }
+                                | SelectedTerminator::ConditionalBranchZero { .. }
+                                | SelectedTerminator::ConditionalBranchU64LessThan { .. }
+                                | SelectedTerminator::ConditionalBranchI64LessThan { .. }
+                                | SelectedTerminator::ConditionalBranchU64GreaterOrEqual {
+                                    ..
+                                }
+                                | SelectedTerminator::ConditionalBranchI64GreaterOrEqual {
+                                    ..
+                                }
+                                | SelectedTerminator::ConditionalBranchU64LessOrEqual { .. }
+                                | SelectedTerminator::ConditionalBranchU64GreaterThan { .. }
+                                | SelectedTerminator::Return { .. }
+                                | SelectedTerminator::TailCall { .. } => unreachable!(),
+                            };
                             let b_pos = id_to_pos
                                 .get(new_succ.block.0 as usize)
                                 .copied()
@@ -683,7 +712,27 @@ fn contract_inner(
                                     instruction.provenance.clone().into_data(),
                                     successor.clone(),
                                 ),
-                                _ => unreachable!(),
+                                SelectedTerminator::EliminateEmpty { .. }
+                                | SelectedTerminator::InvokeNoNormal { .. }
+                                | SelectedTerminator::OperationInvokeNoNormal { .. }
+                                | SelectedTerminator::OperationTrap { .. }
+                                | SelectedTerminator::Crash { .. }
+                                | SelectedTerminator::PrivilegeExit { .. }
+                                | SelectedTerminator::HostedExitProcess { .. }
+                                | SelectedTerminator::ConditionalBranch { .. }
+                                | SelectedTerminator::ConditionalBranchZero { .. }
+                                | SelectedTerminator::ConditionalBranchU64LessThan { .. }
+                                | SelectedTerminator::ConditionalBranchI64LessThan { .. }
+                                | SelectedTerminator::ConditionalBranchU64GreaterOrEqual {
+                                    ..
+                                }
+                                | SelectedTerminator::ConditionalBranchI64GreaterOrEqual {
+                                    ..
+                                }
+                                | SelectedTerminator::ConditionalBranchU64LessOrEqual { .. }
+                                | SelectedTerminator::ConditionalBranchU64GreaterThan { .. }
+                                | SelectedTerminator::Return { .. }
+                                | SelectedTerminator::TailCall { .. } => unreachable!(),
                             };
                             let e_work = std::mem::take(&mut new_succ.work);
                             let e_edge = new_succ.psi_edge;
@@ -710,19 +759,41 @@ fn contract_inner(
                         Action::FoldDirect { a_pos, b_pos } => {
                             let a_id = function.blocks[a_pos].id;
                             let b_id = function.blocks[b_pos].id;
-                            let (mut a_prov, a_edge, a_work, bindings) =
-                                match &function.blocks[a_pos].terminator {
-                                    SelectedTerminator::Jump {
-                                        instruction,
-                                        successor,
-                                    } => (
-                                        instruction.provenance.clone().into_data(),
-                                        successor.psi_edge,
-                                        successor.work.clone(),
-                                        successor.bindings.clone(),
-                                    ),
-                                    _ => unreachable!(),
-                                };
+                            let (mut a_prov, a_edge, a_work, bindings) = match &function.blocks
+                                [a_pos]
+                                .terminator
+                            {
+                                SelectedTerminator::Jump {
+                                    instruction,
+                                    successor,
+                                } => (
+                                    instruction.provenance.clone().into_data(),
+                                    successor.psi_edge,
+                                    successor.work.clone(),
+                                    successor.bindings.clone(),
+                                ),
+                                SelectedTerminator::EliminateEmpty { .. }
+                                | SelectedTerminator::InvokeNoNormal { .. }
+                                | SelectedTerminator::OperationInvokeNoNormal { .. }
+                                | SelectedTerminator::OperationTrap { .. }
+                                | SelectedTerminator::Crash { .. }
+                                | SelectedTerminator::PrivilegeExit { .. }
+                                | SelectedTerminator::HostedExitProcess { .. }
+                                | SelectedTerminator::ConditionalBranch { .. }
+                                | SelectedTerminator::ConditionalBranchZero { .. }
+                                | SelectedTerminator::ConditionalBranchU64LessThan { .. }
+                                | SelectedTerminator::ConditionalBranchI64LessThan { .. }
+                                | SelectedTerminator::ConditionalBranchU64GreaterOrEqual {
+                                    ..
+                                }
+                                | SelectedTerminator::ConditionalBranchI64GreaterOrEqual {
+                                    ..
+                                }
+                                | SelectedTerminator::ConditionalBranchU64LessOrEqual { .. }
+                                | SelectedTerminator::ConditionalBranchU64GreaterThan { .. }
+                                | SelectedTerminator::Return { .. }
+                                | SelectedTerminator::TailCall { .. } => unreachable!(),
+                            };
                             a_prov.edges.extend(a_edge);
                             a_prov.work.extend(a_work);
                             let copies = emit_binding_copies(
@@ -794,31 +865,73 @@ fn contract_inner(
                             let a_id = function.blocks[a_pos].id;
                             let e_id = function.blocks[e_pos].id;
                             let b_id = function.blocks[b_pos].id;
-                            let (mut combined, a_edge, a_work) =
-                                match &function.blocks[a_pos].terminator {
-                                    SelectedTerminator::Jump {
-                                        instruction,
-                                        successor,
-                                    } => (
-                                        instruction.provenance.clone().into_data(),
-                                        successor.psi_edge,
-                                        successor.work.clone(),
-                                    ),
-                                    _ => unreachable!(),
-                                };
-                            let (e_prov, e_edge, e_work, bindings) =
-                                match &function.blocks[e_pos].terminator {
-                                    SelectedTerminator::Jump {
-                                        instruction,
-                                        successor,
-                                    } => (
-                                        instruction.provenance.clone().into_data(),
-                                        successor.psi_edge,
-                                        successor.work.clone(),
-                                        successor.bindings.clone(),
-                                    ),
-                                    _ => unreachable!(),
-                                };
+                            let (mut combined, a_edge, a_work) = match &function.blocks[a_pos]
+                                .terminator
+                            {
+                                SelectedTerminator::Jump {
+                                    instruction,
+                                    successor,
+                                } => (
+                                    instruction.provenance.clone().into_data(),
+                                    successor.psi_edge,
+                                    successor.work.clone(),
+                                ),
+                                SelectedTerminator::EliminateEmpty { .. }
+                                | SelectedTerminator::InvokeNoNormal { .. }
+                                | SelectedTerminator::OperationInvokeNoNormal { .. }
+                                | SelectedTerminator::OperationTrap { .. }
+                                | SelectedTerminator::Crash { .. }
+                                | SelectedTerminator::PrivilegeExit { .. }
+                                | SelectedTerminator::HostedExitProcess { .. }
+                                | SelectedTerminator::ConditionalBranch { .. }
+                                | SelectedTerminator::ConditionalBranchZero { .. }
+                                | SelectedTerminator::ConditionalBranchU64LessThan { .. }
+                                | SelectedTerminator::ConditionalBranchI64LessThan { .. }
+                                | SelectedTerminator::ConditionalBranchU64GreaterOrEqual {
+                                    ..
+                                }
+                                | SelectedTerminator::ConditionalBranchI64GreaterOrEqual {
+                                    ..
+                                }
+                                | SelectedTerminator::ConditionalBranchU64LessOrEqual { .. }
+                                | SelectedTerminator::ConditionalBranchU64GreaterThan { .. }
+                                | SelectedTerminator::Return { .. }
+                                | SelectedTerminator::TailCall { .. } => unreachable!(),
+                            };
+                            let (e_prov, e_edge, e_work, bindings) = match &function.blocks[e_pos]
+                                .terminator
+                            {
+                                SelectedTerminator::Jump {
+                                    instruction,
+                                    successor,
+                                } => (
+                                    instruction.provenance.clone().into_data(),
+                                    successor.psi_edge,
+                                    successor.work.clone(),
+                                    successor.bindings.clone(),
+                                ),
+                                SelectedTerminator::EliminateEmpty { .. }
+                                | SelectedTerminator::InvokeNoNormal { .. }
+                                | SelectedTerminator::OperationInvokeNoNormal { .. }
+                                | SelectedTerminator::OperationTrap { .. }
+                                | SelectedTerminator::Crash { .. }
+                                | SelectedTerminator::PrivilegeExit { .. }
+                                | SelectedTerminator::HostedExitProcess { .. }
+                                | SelectedTerminator::ConditionalBranch { .. }
+                                | SelectedTerminator::ConditionalBranchZero { .. }
+                                | SelectedTerminator::ConditionalBranchU64LessThan { .. }
+                                | SelectedTerminator::ConditionalBranchI64LessThan { .. }
+                                | SelectedTerminator::ConditionalBranchU64GreaterOrEqual {
+                                    ..
+                                }
+                                | SelectedTerminator::ConditionalBranchI64GreaterOrEqual {
+                                    ..
+                                }
+                                | SelectedTerminator::ConditionalBranchU64LessOrEqual { .. }
+                                | SelectedTerminator::ConditionalBranchU64GreaterThan { .. }
+                                | SelectedTerminator::Return { .. }
+                                | SelectedTerminator::TailCall { .. } => unreachable!(),
+                            };
                             combined.operations.extend(e_prov.operations);
                             combined.values.extend(e_prov.values);
                             combined.edges.extend(a_edge);
@@ -1042,7 +1155,24 @@ fn tail_duplicate_empty_returns(
                     has_return_scalar_candidate = true;
                 }
             }
-            _ => {}
+            SelectedTerminator::EliminateEmpty { .. }
+            | SelectedTerminator::InvokeNoNormal { .. }
+            | SelectedTerminator::OperationInvokeNoNormal { .. }
+            | SelectedTerminator::OperationTrap { .. }
+            | SelectedTerminator::Crash { .. }
+            | SelectedTerminator::PrivilegeExit { .. }
+            | SelectedTerminator::HostedExitProcess { .. }
+            | SelectedTerminator::Jump { .. }
+            | SelectedTerminator::ConditionalBranch { .. }
+            | SelectedTerminator::ConditionalBranchZero { .. }
+            | SelectedTerminator::ConditionalBranchU64LessThan { .. }
+            | SelectedTerminator::ConditionalBranchI64LessThan { .. }
+            | SelectedTerminator::ConditionalBranchU64GreaterOrEqual { .. }
+            | SelectedTerminator::ConditionalBranchI64GreaterOrEqual { .. }
+            | SelectedTerminator::ConditionalBranchU64LessOrEqual { .. }
+            | SelectedTerminator::ConditionalBranchU64GreaterThan { .. }
+            | SelectedTerminator::Return { .. }
+            | SelectedTerminator::TailCall { .. } => {}
         }
         if has_return_scalar_candidate && has_plain_jump {
             break;
@@ -2044,7 +2174,22 @@ pub(crate) fn fuse_compare_zero_branches(
                 instruction.kind == SelectedInstructionKind::ConditionalBranchZero
                     && instruction.operands.is_empty()
             }
-            _ => false,
+            SelectedTerminator::EliminateEmpty { .. }
+            | SelectedTerminator::InvokeNoNormal { .. }
+            | SelectedTerminator::OperationInvokeNoNormal { .. }
+            | SelectedTerminator::OperationTrap { .. }
+            | SelectedTerminator::Crash { .. }
+            | SelectedTerminator::PrivilegeExit { .. }
+            | SelectedTerminator::HostedExitProcess { .. }
+            | SelectedTerminator::Jump { .. }
+            | SelectedTerminator::ConditionalBranchU64LessThan { .. }
+            | SelectedTerminator::ConditionalBranchI64LessThan { .. }
+            | SelectedTerminator::ConditionalBranchU64GreaterOrEqual { .. }
+            | SelectedTerminator::ConditionalBranchI64GreaterOrEqual { .. }
+            | SelectedTerminator::ConditionalBranchU64LessOrEqual { .. }
+            | SelectedTerminator::ConditionalBranchU64GreaterThan { .. }
+            | SelectedTerminator::Return { .. }
+            | SelectedTerminator::TailCall { .. } => false,
         }
     });
     if !has_compare_branch_candidate {
@@ -2120,7 +2265,24 @@ pub(crate) fn fuse_compare_zero_branches(
             {
                 SelectedInstructionKind::BranchIfZeroI64
             }
-            _ => continue,
+            SelectedTerminator::EliminateEmpty { .. }
+            | SelectedTerminator::InvokeNoNormal { .. }
+            | SelectedTerminator::OperationInvokeNoNormal { .. }
+            | SelectedTerminator::OperationTrap { .. }
+            | SelectedTerminator::Crash { .. }
+            | SelectedTerminator::PrivilegeExit { .. }
+            | SelectedTerminator::HostedExitProcess { .. }
+            | SelectedTerminator::Jump { .. }
+            | SelectedTerminator::ConditionalBranch { .. }
+            | SelectedTerminator::ConditionalBranchZero { .. }
+            | SelectedTerminator::ConditionalBranchU64LessThan { .. }
+            | SelectedTerminator::ConditionalBranchI64LessThan { .. }
+            | SelectedTerminator::ConditionalBranchU64GreaterOrEqual { .. }
+            | SelectedTerminator::ConditionalBranchI64GreaterOrEqual { .. }
+            | SelectedTerminator::ConditionalBranchU64LessOrEqual { .. }
+            | SelectedTerminator::ConditionalBranchU64GreaterThan { .. }
+            | SelectedTerminator::Return { .. }
+            | SelectedTerminator::TailCall { .. } => continue,
         };
         let cmp = block.instructions.pop().expect("checked last above");
         let term = terminator_instruction_mut(&mut block.terminator);
@@ -2556,7 +2718,12 @@ fn collect_vreg_def_use_facts(
                     } if (reg.0 as usize) < vreg_count => {
                         uses[reg.0 as usize] = uses[reg.0 as usize].saturating_add(1);
                     }
-                    _ => {}
+                    selected_instructions::SelectedStructuralTransport::Unused
+                    | selected_instructions::SelectedStructuralTransport::ScalarReference {
+                        ..
+                    }
+                    | selected_instructions::SelectedStructuralTransport::WholeValue { .. }
+                    | selected_instructions::SelectedStructuralTransport::Address { .. } => {}
                 }
             }
             if let Some(case) = &succ.structural_case {
@@ -2588,7 +2755,10 @@ fn collect_vreg_def_use_facts(
                             defs[parameter.0 as usize] =
                                 defs[parameter.0 as usize].saturating_add(1);
                         }
-                        _ => {}
+                        selected_instructions::SelectedCasePayloadTransport::Unmaterialized {
+                            ..
+                        }
+                        | selected_instructions::SelectedCasePayloadTransport::Unused => {}
                     }
                 }
             }
@@ -2605,6 +2775,10 @@ fn block_has_rotate_candidate(instructions: &[SelectedInstruction]) -> bool {
     let mut has_shl = false;
     let mut has_shr = false;
     for inst in instructions {
+        #[allow(
+            clippy::wildcard_enum_match_arm,
+            reason = "subset dispatch over full 595+ variant SelectedInstructionKind ISA catalog"
+        )]
         match inst.kind {
             SelectedInstructionKind::ShiftLeftI64Immediate { .. } => has_shl = true,
             SelectedInstructionKind::ShiftRightU64Immediate { .. } => has_shr = true,
@@ -2779,47 +2953,55 @@ fn fuse_rotate_right_inner(
                 continue;
             }
 
-            let inspect_shift =
-                |idx: usize| -> Option<(bool, u8, selected_instructions::SelectedOperand, bool)> {
-                    let inst = &block.instructions[idx];
-                    let (is_left, shift) = match inst.kind {
-                        SelectedInstructionKind::ShiftLeftI64Immediate { shift }
-                            if (1..=63).contains(&shift) =>
-                        {
-                            (true, shift)
-                        }
-                        SelectedInstructionKind::ShiftRightU64Immediate { shift }
-                            if (1..=63).contains(&shift) =>
-                        {
-                            (false, shift)
-                        }
-                        _ => return None,
-                    };
-                    if inst.operands.len() != 2
-                        || !inst.implicit_uses.is_empty()
-                        || !inst.implicit_defs.is_empty()
-                        || !inst.provenance.edges.is_empty()
+            let inspect_shift = |idx: usize| -> Option<(
+                bool,
+                u8,
+                selected_instructions::SelectedOperand,
+                bool,
+            )> {
+                let inst = &block.instructions[idx];
+                #[allow(
+                    clippy::wildcard_enum_match_arm,
+                    reason = "subset dispatch over full 595+ variant SelectedInstructionKind ISA catalog"
+                )]
+                let (is_left, shift) = match inst.kind {
+                    SelectedInstructionKind::ShiftLeftI64Immediate { shift }
+                        if (1..=63).contains(&shift) =>
                     {
-                        return None;
+                        (true, shift)
                     }
-                    let (s0, s1) = (inst.operands[0], inst.operands[1]);
-                    if s0.access != register_model::RegisterOperandAccess::Use
-                        || s1.access != register_model::RegisterOperandAccess::Def
-                        || s0.fixed_view.is_some()
-                        || s1.fixed_view.is_some()
-                        || s0.tied_to.is_some()
-                        || s1.tied_to.is_some()
-                        || !is_expected_class
-                            .get(s0.virtual_register.0 as usize)
-                            .copied()
-                            .unwrap_or(false)
+                    SelectedInstructionKind::ShiftRightU64Immediate { shift }
+                        if (1..=63).contains(&shift) =>
                     {
-                        return None;
+                        (false, shift)
                     }
-                    let has_work_or_obl =
-                        !inst.provenance.work.is_empty() || !inst.provenance.obligations.is_empty();
-                    Some((is_left, shift, s0, has_work_or_obl))
+                    _ => return None,
                 };
+                if inst.operands.len() != 2
+                    || !inst.implicit_uses.is_empty()
+                    || !inst.implicit_defs.is_empty()
+                    || !inst.provenance.edges.is_empty()
+                {
+                    return None;
+                }
+                let (s0, s1) = (inst.operands[0], inst.operands[1]);
+                if s0.access != register_model::RegisterOperandAccess::Use
+                    || s1.access != register_model::RegisterOperandAccess::Def
+                    || s0.fixed_view.is_some()
+                    || s1.fixed_view.is_some()
+                    || s0.tied_to.is_some()
+                    || s1.tied_to.is_some()
+                    || !is_expected_class
+                        .get(s0.virtual_register.0 as usize)
+                        .copied()
+                        .unwrap_or(false)
+                {
+                    return None;
+                }
+                let has_work_or_obl =
+                    !inst.provenance.work.is_empty() || !inst.provenance.obligations.is_empty();
+                Some((is_left, shift, s0, has_work_or_obl))
+            };
 
             let (Some((left0, sh0, src0, work0)), Some((left1, sh1, src1, work1))) =
                 (inspect_shift(i0), inspect_shift(i1))
@@ -2910,7 +3092,11 @@ fn fuse_rotate_right_inner(
                 if src_def_idx < i0.min(i1) && !deleted[src_def_idx] {
                     let p = src_def_idx;
                     let inst = &block.instructions[p];
-                    src_u32_clean = match inst.kind {
+                    #[allow(
+                        clippy::wildcard_enum_match_arm,
+                        reason = "subset dispatch over full 595+ variant SelectedInstructionKind ISA catalog"
+                    )]
+                    let is_clean = match inst.kind {
                         SelectedInstructionKind::ZeroExtendU32
                         | SelectedInstructionKind::ZeroExtendU16
                         | SelectedInstructionKind::ZeroExtendU8
@@ -2925,6 +3111,7 @@ fn fuse_rotate_right_inner(
                         }
                         _ => false,
                     };
+                    src_u32_clean = is_clean;
                     // If `src_reg` is purely a 32-bit mask of an unmasked operand `raw`,
                     // `RotateRightI32Immediate` ignores bits 32..63 so we can feed `raw`
                     // directly and drop the leading mask when `src_reg` has no other uses.
@@ -2936,6 +3123,10 @@ fn fuse_rotate_right_inner(
                         && uses[src_idx] == 2
                         && !pinned_or_tied[src_idx]
                     {
+                        #[allow(
+                            clippy::wildcard_enum_match_arm,
+                            reason = "subset dispatch over full 595+ variant SelectedInstructionKind ISA catalog"
+                        )]
                         let raw_op = match inst.kind {
                             SelectedInstructionKind::ZeroExtendU32
                             | SelectedInstructionKind::BitwiseAndI64Mask { width: 32 }
@@ -2989,6 +3180,10 @@ fn fuse_rotate_right_inner(
                     if !cand.implicit_uses.is_empty() || !cand.implicit_defs.is_empty() {
                         continue;
                     }
+                    #[allow(
+                        clippy::wildcard_enum_match_arm,
+                        reason = "subset dispatch over full 595+ variant SelectedInstructionKind ISA catalog"
+                    )]
                     let matched_dst = match cand.kind {
                         SelectedInstructionKind::ZeroExtendU32
                         | SelectedInstructionKind::BitwiseAndI64Mask { width: 32 }

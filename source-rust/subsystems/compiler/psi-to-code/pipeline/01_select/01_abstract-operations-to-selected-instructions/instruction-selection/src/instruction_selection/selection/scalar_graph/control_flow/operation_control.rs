@@ -54,7 +54,9 @@ fn open_source_block(builder: &mut Builder<'_>) -> Result<BlockId, SelectedInstr
         SelectedBlockOrigin::Source(source) | SelectedBlockOrigin::Operation { source, .. } => {
             source
         }
-        _ => return Err(failure()),
+        SelectedBlockOrigin::CaseDispatch { .. } | SelectedBlockOrigin::EdgeTransfer { .. } => {
+            return Err(failure());
+        }
     };
     if builder.block_body_end.is_some() {
         return Err(failure());

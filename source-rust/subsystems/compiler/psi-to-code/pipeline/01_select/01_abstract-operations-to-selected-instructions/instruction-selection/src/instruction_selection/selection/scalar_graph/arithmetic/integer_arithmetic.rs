@@ -75,7 +75,10 @@ impl<'a> ConstantEntry<'a> {
             {
                 ConstantUse::Single { instruction_index }
             }
-            _ => ConstantUse::Retain,
+            ConstantUse::Unused { .. }
+            | ConstantUse::Single { .. }
+            | ConstantUse::Retain
+            | ConstantUse::Folded(_) => ConstantUse::Retain,
         };
     }
 
@@ -436,6 +439,10 @@ impl<'a> ImmediateConstants<'a> {
         if !self.add_i64_immediate {
             return None;
         }
+        #[allow(
+            clippy::wildcard_enum_match_arm,
+            reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
+        )]
         let index = match &operation.kind {
             LegalizedScalarInstructionKind::ByteSequenceRead { source, index, .. }
             | LegalizedScalarInstructionKind::ByteSequenceWrite {
@@ -520,6 +527,10 @@ impl<'a> ImmediateConstants<'a> {
         operation: &legalized_operations::LegalizedScalarInstruction,
         architecture: target::Architecture,
     ) -> Option<FoldedBitwiseLogicalImmediate<'a>> {
+        #[allow(
+            clippy::wildcard_enum_match_arm,
+            reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
+        )]
         let (left, right, make_kind): (_, _, fn(u64) -> SelectedInstructionKind) = match operation
             .kind
         {
@@ -563,6 +574,10 @@ impl<'a> ImmediateConstants<'a> {
         &self,
         operation: &legalized_operations::LegalizedScalarInstruction,
     ) -> Option<FoldedShiftImmediate<'a>> {
+        #[allow(
+            clippy::wildcard_enum_match_arm,
+            reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
+        )]
         let count = match operation.kind {
             LegalizedScalarInstructionKind::WrappingShiftLeft { count, .. }
             | LegalizedScalarInstructionKind::WrappingShiftRight { count, .. }
@@ -660,7 +675,7 @@ fn decode_u12(value: IntegerValue) -> Option<u16> {
     match value {
         IntegerValue::Unsigned(v) if v <= 4095 => Some(v as u16),
         IntegerValue::Signed(v) if (0..=4095).contains(&v) => Some(v as u16),
-        _ => None,
+        IntegerValue::Signed(_) | IntegerValue::Unsigned(_) => None,
     }
 }
 
@@ -668,7 +683,7 @@ fn decode_u12_plus_one(value: IntegerValue) -> Option<u16> {
     match value {
         IntegerValue::Unsigned(v) if v < 4095 => Some((v + 1) as u16),
         IntegerValue::Signed(v) if (-1..4095).contains(&v) => Some((v + 1) as u16),
-        _ => None,
+        IntegerValue::Signed(_) | IntegerValue::Unsigned(_) => None,
     }
 }
 
@@ -677,7 +692,7 @@ fn decode_signed_u12_delta(value: IntegerValue) -> Option<(bool, u16)> {
         IntegerValue::Unsigned(v) if v <= 4095 => Some((false, v as u16)),
         IntegerValue::Signed(v) if (0..=4095).contains(&v) => Some((false, v as u16)),
         IntegerValue::Signed(v) if (-4095..0).contains(&v) => Some((true, (-v) as u16)),
-        _ => None,
+        IntegerValue::Signed(_) | IntegerValue::Unsigned(_) => None,
     }
 }
 
@@ -698,7 +713,9 @@ fn match_exact_add_subtract_immediate<'a>(
     let addition = match operator {
         legalized_operations::LegalizedExactIntegerOperator::Add => true,
         legalized_operations::LegalizedExactIntegerOperator::Subtract => false,
-        _ => return None,
+        legalized_operations::LegalizedExactIntegerOperator::Divide
+        | legalized_operations::LegalizedExactIntegerOperator::Multiply
+        | legalized_operations::LegalizedExactIntegerOperator::Remainder => return None,
     };
     let result_type = instruction.result?.scalar_type;
     fixed_integer_word(result_type)?;
@@ -810,6 +827,10 @@ fn decode_shift_constant(
     value_bits: u16,
     count_value: IntegerValue,
 ) -> Option<u8> {
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
+    )]
     match kind {
         LegalizedScalarInstructionKind::ExactShiftLeft { .. }
         | LegalizedScalarInstructionKind::ExactShiftRight { .. } => match count_value {
@@ -817,7 +838,7 @@ fn decode_shift_constant(
             IntegerValue::Signed(count) if (0..i128::from(value_bits)).contains(&count) => {
                 Some(count as u8)
             }
-            _ => None,
+            IntegerValue::Signed(_) | IntegerValue::Unsigned(_) => None,
         },
         LegalizedScalarInstructionKind::WrappingShiftLeft { .. }
         | LegalizedScalarInstructionKind::WrappingShiftRight { .. } => match count_value {
@@ -843,6 +864,10 @@ fn match_byte_subslice_index<'a>(
     if !capabilities.add_i64_immediate {
         return None;
     }
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
+    )]
     let (source, index) = match &instruction.kind {
         LegalizedScalarInstructionKind::ByteSequenceRead { source, index, .. }
         | LegalizedScalarInstructionKind::ByteSequenceWrite {
@@ -870,7 +895,7 @@ fn decode_power_of_two_shift(value: IntegerValue, value_bits: u16) -> Option<u8>
     let magnitude = match value {
         IntegerValue::Unsigned(v) if v >= 1 && v.is_power_of_two() => v,
         IntegerValue::Signed(v) if v >= 1 && (v as u128).is_power_of_two() => v as u128,
-        _ => return None,
+        IntegerValue::Signed(_) | IntegerValue::Unsigned(_) => return None,
     };
     let shift = magnitude.trailing_zeros() as u8;
     (u16::from(shift) < value_bits && shift <= 63).then_some(shift)
@@ -889,6 +914,10 @@ fn match_power_of_two_multiply_or_divide<'b, 'a>(
 )> {
     let result = instruction.result?;
     let value_integer = fixed_integer_word(result.scalar_type)?;
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
+    )]
     let (is_divide, candidates): (
         bool,
         [(semantic_vocabulary::ValueId, semantic_vocabulary::ValueId); 2],
@@ -949,6 +978,10 @@ fn match_power_of_two_remainder<'b, 'a>(
     if value_integer.sign() != IntegerSign::Signed {
         return None;
     }
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
+    )]
     let (left, right) = match instruction.kind {
         LegalizedScalarInstructionKind::ExactBinary {
             operator: legalized_operations::LegalizedExactIntegerOperator::Remainder,
@@ -1029,6 +1062,10 @@ fn selected_constant_for(
     let result = instruction.result?;
     let value_integer = fixed_integer_word(result.scalar_type)?;
     let lookup = |value: semantic_vocabulary::ValueId| constants.get(value);
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
+    )]
     match instruction.kind {
         LegalizedScalarInstructionKind::BitwiseAnd { left, right } => {
             for candidate in [right, left] {
@@ -1238,6 +1275,10 @@ pub(crate) fn emit(
             Ok(output)
         }
     };
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
+    )]
     Ok(match &operation.kind {
         LegalizedScalarInstructionKind::Constant(value) => {
             if scalar_type == semantic_vocabulary::ClosedScalarType::Boolean
@@ -1360,6 +1401,10 @@ pub(crate) fn emit(
                 return Err(invalid());
             }
             let output = builder.register(result.value, result.definition_site, scalar_type)?;
+            #[allow(
+                clippy::wildcard_enum_match_arm,
+                reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
+            )]
             builder.emit_integer(
                 match operation.kind {
                     LegalizedScalarInstructionKind::BitwiseOr { .. } => {
@@ -1799,6 +1844,10 @@ pub(crate) fn emit(
             {
                 return Err(invalid());
             }
+            #[allow(
+                clippy::wildcard_enum_match_arm,
+                reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
+            )]
             let (kind, key) = match operation.kind {
                 LegalizedScalarInstructionKind::WrappingSubtract { .. } => (
                     SelectedInstructionKind::WrappingSubtractI64,
@@ -1840,6 +1889,10 @@ pub(crate) fn emit(
                 return Err(invalid());
             }
             let value_integer = fixed_integer_word(scalar_type).ok_or_else(invalid)?;
+            #[allow(
+                clippy::wildcard_enum_match_arm,
+                reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
+            )]
             let proof = match operation.kind {
                 LegalizedScalarInstructionKind::ExactShiftLeft {
                     obligation,
@@ -2841,7 +2894,12 @@ fn trapping_right_type(
         TrappingOperation::ShiftLeft | TrappingOperation::ShiftRight => {
             fixed_integer_word(right_type).is_some()
         }
-        _ => right_type == scalar_type,
+        TrappingOperation::Add
+        | TrappingOperation::Subtract
+        | TrappingOperation::Multiply
+        | TrappingOperation::Divide
+        | TrappingOperation::Remainder
+        | TrappingOperation::Convert { .. } => right_type == scalar_type,
     }
 }
 

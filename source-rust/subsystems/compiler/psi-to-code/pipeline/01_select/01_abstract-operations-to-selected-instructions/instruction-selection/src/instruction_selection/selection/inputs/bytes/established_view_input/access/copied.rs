@@ -34,7 +34,7 @@ pub(crate) fn projected_view(
         let allowed_source = match access {
             A::SharedBorrow => parameter.access != A::WriteOnlyBorrow,
             A::MutableBorrow => parameter.access == A::Owned,
-            _ => false,
+            A::Owned | A::WriteOnlyBorrow => false,
         };
         if !allowed_source || parameter.multiplicity == M::Linear {
             return None;
@@ -61,7 +61,7 @@ pub(crate) fn projected_view(
                 }
             )
         ),
-        _ => false,
+        A::Owned | A::WriteOnlyBorrow => false,
     };
     let (selected, offset, elements, matching_field) = match path {
         operation_operands::structural_stores::StructuralCopyPath::Ordinary(path) => {
@@ -79,7 +79,7 @@ pub(crate) fn projected_view(
                     terminal_semantics::runtime_structural_field(types.iter(), root, path)
                         .is_some_and(field_matches)
                 }
-                _ => false,
+                A::Owned | A::WriteOnlyBorrow => false,
             };
             (
                 geometry.selected,

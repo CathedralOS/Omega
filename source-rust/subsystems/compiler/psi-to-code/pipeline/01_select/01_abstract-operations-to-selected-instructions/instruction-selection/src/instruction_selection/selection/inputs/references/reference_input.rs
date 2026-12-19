@@ -295,6 +295,10 @@ pub(crate) fn establishment(
     function: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
     row: &LegalizedScalarInstruction,
 ) -> Option<ReferenceAddress> {
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
+    )]
     let (result, source, storage, indices, shape, placed) = match &row.kind {
         LegalizedScalarInstructionKind::EstablishReference {
             result,
@@ -379,7 +383,15 @@ pub(crate) fn establishment(
     let byte_offset = geometry.byte_offset;
     let selected = match geometry.selected.as_ref() {
         terminal_psi::StructuralFieldType::Structural(identity) => Some(*identity),
-        field => {
+        field @ terminal_psi::StructuralFieldType::Scalar(_)
+        | field @ terminal_psi::StructuralFieldType::Atomic(_)
+        | field @ terminal_psi::StructuralFieldType::AtomicBoundedInteger(_)
+        | field @ terminal_psi::StructuralFieldType::BoundedInteger(_)
+        | field @ terminal_psi::StructuralFieldType::RefinedScalar(_)
+        | field @ terminal_psi::StructuralFieldType::IeeeFloat(_)
+        | field @ terminal_psi::StructuralFieldType::ByteSequence(_)
+        | field @ terminal_psi::StructuralFieldType::PredicateByteSequence { .. }
+        | field @ terminal_psi::StructuralFieldType::Erased { .. } => {
             let contract = if source.access == StructuralAccess::SharedBorrow {
                 field
                     .shared_observation_type()
@@ -691,7 +703,11 @@ pub(crate) fn borrowed_argument(
                 return None;
             }
         }
-        _ => return None,
+        target_vocabulary::TargetStructuralArgumentSource::EstablishedPrimitiveLocal { .. }
+        | target_vocabulary::TargetStructuralArgumentSource::EstablishedByteView { .. }
+        | target_vocabulary::TargetStructuralArgumentSource::EstablishedElementView { .. } => {
+            return None;
+        }
     }
     let projection = reference_projection(
         root,

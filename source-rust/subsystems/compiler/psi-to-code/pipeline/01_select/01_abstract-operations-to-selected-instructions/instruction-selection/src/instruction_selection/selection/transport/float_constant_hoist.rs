@@ -343,6 +343,10 @@ pub(super) fn hoist_loop_float_constants(
                 if !is_hoistable_inst(inst, term_accepts_prov) {
                     continue;
                 }
+                #[allow(
+                    clippy::wildcard_enum_match_arm,
+                    reason = "subset dispatch over full 595+ variant SelectedInstructionKind ISA catalog"
+                )]
                 match inst.kind {
                     SelectedInstructionKind::MaterializeI64 { value }
                         if inst.operands.len() == 1 =>

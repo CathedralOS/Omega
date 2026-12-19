@@ -29,7 +29,11 @@ pub(crate) fn argument(
             Some(LocalStorageSlotId::StructuralBlockParameter { block, place })
         }
         target_vocabulary::TargetStructuralArgumentSource::Placement(_) => None,
-        _ => return Err(SelectedInstructionError::custody()),
+        target_vocabulary::TargetStructuralArgumentSource::EstablishedPrimitiveLocal { .. }
+        | target_vocabulary::TargetStructuralArgumentSource::EstablishedByteView { .. }
+        | target_vocabulary::TargetStructuralArgumentSource::EstablishedElementView { .. } => {
+            return Err(SelectedInstructionError::custody());
+        }
     };
     if empty_aggregate_placement(&target.destination) && target.shape == target.destination.shape {
         return Ok(Vec::new());

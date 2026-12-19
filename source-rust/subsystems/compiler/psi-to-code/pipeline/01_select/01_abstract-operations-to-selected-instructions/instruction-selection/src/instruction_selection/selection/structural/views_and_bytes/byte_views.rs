@@ -66,7 +66,10 @@ pub(crate) fn write(
                 _ => return Err(invalid()),
             }
         }
-        _ => return Err(invalid()),
+        semantic_vocabulary::ClosedScalarType::Boolean
+        | semantic_vocabulary::ClosedScalarType::Integer(_)
+        | semantic_vocabulary::ClosedScalarType::IeeeFloat(_)
+        | semantic_vocabulary::ClosedScalarType::Callable(_) => return Err(invalid()),
     };
     if !crate::instruction_selection::structural_inputs::runtime_indices_match(
         indices,
@@ -165,6 +168,10 @@ pub(crate) fn byte_observation(
     row: &LegalizedScalarInstruction,
     immediate_constants: &crate::instruction_selection::selection::construction::scalar_graph::arithmetic::integer_arithmetic::ImmediateConstants<'_>,
 ) -> Result<VirtualRegisterId, SelectedInstructionError> {
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
+    )]
     match &row.kind {
         LegalizedScalarInstructionKind::ByteSequenceRead { .. } => {
             byte_sequence_read(function, builder, row, immediate_constants)
@@ -267,7 +274,10 @@ fn byte_sequence_read(
                 _ => return Err(invalid()),
             }
         }
-        _ => return Err(invalid()),
+        semantic_vocabulary::ClosedScalarType::Boolean
+        | semantic_vocabulary::ClosedScalarType::Integer(_)
+        | semantic_vocabulary::ClosedScalarType::IeeeFloat(_)
+        | semantic_vocabulary::ClosedScalarType::Callable(_) => return Err(invalid()),
     };
     if !crate::instruction_selection::structural_inputs::runtime_indices_match(
         indices,
@@ -467,6 +477,10 @@ fn backing_index_for_view<'a>(
     ),
     SelectedInstructionError,
 > {
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
+    )]
     let (index, length, obligation, accepted_fact) = match row.kind {
         LegalizedScalarInstructionKind::ByteSequenceRead {
             index,

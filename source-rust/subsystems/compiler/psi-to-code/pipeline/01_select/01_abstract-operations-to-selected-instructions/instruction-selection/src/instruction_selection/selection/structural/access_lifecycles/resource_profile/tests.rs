@@ -37,7 +37,18 @@ impl Types {
             .iter()
             .filter_map(|declaration| match declaration.shape {
                 StructuralTypeShape::PrimitiveScalar(scalar) => Some((declaration.id, scalar)),
-                _ => None,
+                StructuralTypeShape::Opaque
+                | StructuralTypeShape::BorrowingOpaque { .. }
+                | StructuralTypeShape::Reference { .. }
+                | StructuralTypeShape::ByteSequence(_)
+                | StructuralTypeShape::ElementView { .. }
+                | StructuralTypeShape::Record { .. }
+                | StructuralTypeShape::FixedArray { .. }
+                | StructuralTypeShape::Sum { .. }
+                | StructuralTypeShape::Mixed { .. }
+                | StructuralTypeShape::TargetSum { .. }
+                | StructuralTypeShape::AtomicCell(_)
+                | StructuralTypeShape::TypeParameter => None,
             })
             .collect();
         let lower = |field: &mut StructuralFieldDeclaration| {
@@ -55,7 +66,17 @@ impl Types {
                     .iter_mut()
                     .flat_map(|case| &mut case.fields)
                     .for_each(lower),
-                _ => {}
+                StructuralTypeShape::Opaque
+                | StructuralTypeShape::BorrowingOpaque { .. }
+                | StructuralTypeShape::Reference { .. }
+                | StructuralTypeShape::PrimitiveScalar(_)
+                | StructuralTypeShape::ByteSequence(_)
+                | StructuralTypeShape::ElementView { .. }
+                | StructuralTypeShape::FixedArray { .. }
+                | StructuralTypeShape::Mixed { .. }
+                | StructuralTypeShape::TargetSum { .. }
+                | StructuralTypeShape::AtomicCell(_)
+                | StructuralTypeShape::TypeParameter => {}
             }
         }
     }
@@ -286,7 +307,24 @@ fn run_values(builder: &Builder<'_>, bytes: &mut [u8], scratch_base: u64) -> Vec
                 ));
             }
             SelectedMemoryAccessRole::ReadPlace => {}
-            unexpected => {
+            unexpected @ SelectedMemoryAccessRole::ReadReturnedView { .. }
+            | unexpected @ SelectedMemoryAccessRole::ReadByteSpan { .. }
+            | unexpected @ SelectedMemoryAccessRole::WriteByteSpan { .. }
+            | unexpected @ SelectedMemoryAccessRole::WriteByteSequence { .. }
+            | unexpected @ SelectedMemoryAccessRole::ReadByteSequence { .. }
+            | unexpected @ SelectedMemoryAccessRole::ReadMeasuredSpan { .. }
+            | unexpected @ SelectedMemoryAccessRole::WriteIndexedPrimitive { .. }
+            | unexpected @ SelectedMemoryAccessRole::WriteIndexedStructural { .. }
+            | unexpected @ SelectedMemoryAccessRole::ReadIndexedPrimitive { .. }
+            | unexpected @ SelectedMemoryAccessRole::ReadElementView { .. }
+            | unexpected @ SelectedMemoryAccessRole::WriteElementView { .. }
+            | unexpected @ SelectedMemoryAccessRole::WritePlace
+            | unexpected @ SelectedMemoryAccessRole::ReadBacking
+            | unexpected @ SelectedMemoryAccessRole::WriteBacking
+            | unexpected @ SelectedMemoryAccessRole::ReadBackingSpan
+            | unexpected @ SelectedMemoryAccessRole::WriteBackingSpan
+            | unexpected @ SelectedMemoryAccessRole::WriteOutgoing { .. }
+            | unexpected @ SelectedMemoryAccessRole::AddressOutgoing { .. } => {
                 panic!("profile validation invented a source access: {unexpected:?}")
             }
         }

@@ -28,6 +28,10 @@ impl InvocationArgumentSource for LegalizedScalarInstruction {
         self.operation.into()
     }
     fn invocation_call_plan(&self) -> Option<&calling_conventions::CallPlan> {
+        #[allow(
+            clippy::wildcard_enum_match_arm,
+            reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
+        )]
         match &self.kind {
             legalized_operations::LegalizedScalarInstructionKind::Call(call) => {
                 Some(&call.call_plan)
@@ -45,6 +49,10 @@ impl InvocationArgumentSource for LegalizedScalarInstruction {
         &self.work
     }
     fn invocation_argument_place(&self, position: usize) -> Option<semantic_vocabulary::PlaceId> {
+        #[allow(
+            clippy::wildcard_enum_match_arm,
+            reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
+        )]
         match &self.kind {
             legalized_operations::LegalizedScalarInstructionKind::Call(call) => {
                 match call.arguments.get(position)? {

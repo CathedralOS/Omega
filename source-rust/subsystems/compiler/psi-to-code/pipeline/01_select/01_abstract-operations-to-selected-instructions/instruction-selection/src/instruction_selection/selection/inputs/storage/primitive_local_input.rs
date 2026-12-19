@@ -30,13 +30,19 @@ pub(crate) fn local<'input>(
     let signature = source.structural.as_ref()?;
     let mut candidates = source
         .structural_result_instructions(place)
-        .filter_map(|row| match &row.kind {
+        .filter_map(|row| {
+            #[allow(
+                clippy::wildcard_enum_match_arm,
+                reason = "subset filter over full 110+ variant LegalizedScalarInstructionKind catalog"
+            )]
+            match &row.kind {
             Instruction::EstablishPrimitiveLocal {
                 result,
                 value,
                 shape,
             } => Some((row, result, value, shape)),
             _ => None,
+        }
         });
     let (row, result, value, shape) = candidates.next()?;
     if candidates.next().is_some()
@@ -100,6 +106,10 @@ pub(crate) fn read_storage_codec(
 ) -> Option<runtime_abi::ScalarStorageCodec> {
     let scalar = row.result?.scalar_type;
     source.structural.as_ref()?;
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
+    )]
     match &row.kind {
         Instruction::PrimitiveScalarRead {
             source: place,
@@ -129,6 +139,10 @@ pub(crate) fn read_storage_fragments<'source>(
     row: &legalized_operations::LegalizedScalarInstruction,
 ) -> Option<&'source semantic_vocabulary::AuthoredBitFragments> {
     source.structural.as_ref()?;
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
+    )]
     match &row.kind {
         Instruction::PrimitiveScalarRead {
             source: place,
@@ -194,6 +208,10 @@ pub(crate) fn read_geometry(
         .then_some((*place, geometry.byte_offset, geometry.pointer_slots));
     }
     let scalar = row.result?.scalar_type;
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
+    )]
     match &row.kind {
         Instruction::ByteSequenceLength {
             source: argument,
@@ -372,7 +390,17 @@ pub(crate) fn read_geometry(
                 {
                     StructuralTypeShape::Reference { access, .. } => access,
                     StructuralTypeShape::ElementView { .. } => StructuralAccess::SharedBorrow,
-                    _ => StructuralAccess::Owned,
+                    StructuralTypeShape::Opaque
+                    | StructuralTypeShape::BorrowingOpaque { .. }
+                    | StructuralTypeShape::PrimitiveScalar(_)
+                    | StructuralTypeShape::ByteSequence(_)
+                    | StructuralTypeShape::Record { .. }
+                    | StructuralTypeShape::FixedArray { .. }
+                    | StructuralTypeShape::Sum { .. }
+                    | StructuralTypeShape::Mixed { .. }
+                    | StructuralTypeShape::TargetSum { .. }
+                    | StructuralTypeShape::AtomicCell(_)
+                    | StructuralTypeShape::TypeParameter => StructuralAccess::Owned,
                 };
                 if argument.access != expected_access {
                     return None;
@@ -397,6 +425,10 @@ pub(crate) fn read_geometry(
                 } else {
                     (structural_type, argument.path.as_slice())
                 };
+            #[allow(
+                clippy::wildcard_enum_match_arm,
+                reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
+            )]
             let (offset, _) = match &row.kind {
                 Instruction::StructuralScalarFieldRead {
                     case: Some(case), ..

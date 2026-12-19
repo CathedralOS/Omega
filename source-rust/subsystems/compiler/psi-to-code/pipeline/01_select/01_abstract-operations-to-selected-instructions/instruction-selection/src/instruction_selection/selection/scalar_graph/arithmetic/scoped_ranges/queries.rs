@@ -45,6 +45,10 @@ impl ScopedValueRanges {
         &self,
         instruction: &LegalizedScalarInstruction,
     ) -> Option<ValueId> {
+        #[allow(
+            clippy::wildcard_enum_match_arm,
+            reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
+        )]
         let (left, right, intersection) = match instruction.kind {
             LegalizedScalarInstructionKind::BitwiseAnd { left, right } => (left, right, true),
             LegalizedScalarInstructionKind::BitwiseOr { left, right }
@@ -110,6 +114,10 @@ impl BooleanGuards {
                 if result.scalar_type != ClosedScalarType::Boolean {
                     continue;
                 }
+                #[allow(
+                    clippy::wildcard_enum_match_arm,
+                    reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
+                )]
                 match instruction.kind {
                     LegalizedScalarInstructionKind::Constant(
                         semantic_vocabulary::IntegerValue::Unsigned(raw @ 0..=1),

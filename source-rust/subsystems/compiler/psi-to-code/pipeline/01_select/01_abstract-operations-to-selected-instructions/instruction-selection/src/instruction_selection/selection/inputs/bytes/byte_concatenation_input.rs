@@ -17,6 +17,10 @@ pub(crate) fn owned_type(
 ) -> Option<StructuralTypeId> {
     let signature = function.structural.as_ref()?;
     let mut matching = function.instructions().filter_map(|row| {
+        #[allow(
+            clippy::wildcard_enum_match_arm,
+            reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
+        )]
         let result = match &row.kind {
             LegalizedScalarInstructionKind::EstablishByteSequenceConcatenation {
                 result, ..

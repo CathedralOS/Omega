@@ -253,7 +253,11 @@ pub(crate) fn validate(
                 TargetUnitScalarArgumentSource::IntegerImmediate {
                     scalar_type, value, ..
                 } => semantic_vocabulary::ScalarTerm::integer(*scalar_type, *value).is_err(),
-                _ => false,
+                TargetUnitScalarArgumentSource::IeeeFloatImmediate { .. }
+                | TargetUnitScalarArgumentSource::BlockParameter(_)
+                | TargetUnitScalarArgumentSource::Parameter { .. }
+                | TargetUnitScalarArgumentSource::BooleanImmediate { .. }
+                | TargetUnitScalarArgumentSource::Home(_) => false,
             }
         {
             return Err(invalid!());
@@ -523,7 +527,9 @@ pub(crate) fn validate(
                 terminal_psi::StructuralPathSegment::Referent => {
                     argument.access == terminal_psi::StructuralAccess::Owned
                 }
-                _ => true,
+                terminal_psi::StructuralPathSegment::AllElements
+                | terminal_psi::StructuralPathSegment::FixedRange { .. }
+                | terminal_psi::StructuralPathSegment::RepresentationView { .. } => true,
             }))
             || argument.root_structural_type != root_type
             || argument.structural_type != projected_type

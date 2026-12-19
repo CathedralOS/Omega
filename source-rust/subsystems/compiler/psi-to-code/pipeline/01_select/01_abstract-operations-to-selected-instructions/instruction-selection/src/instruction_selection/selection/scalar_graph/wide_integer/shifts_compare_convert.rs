@@ -669,7 +669,9 @@ pub(crate) fn emit_convert_with_policy(
 ) -> Result<(), SelectedInstructionError> {
     let dst_int = match result.scalar_type {
         ClosedScalarType::Integer(i) => i,
-        _ => return Err(SelectedInstructionError::custody()),
+        ClosedScalarType::Boolean
+        | ClosedScalarType::IeeeFloat(_)
+        | ClosedScalarType::Callable(_) => return Err(SelectedInstructionError::custody()),
     };
     let src_wide = builder.resolve_wide(operand);
     let dst_wide = is_wide_integer(result.scalar_type);

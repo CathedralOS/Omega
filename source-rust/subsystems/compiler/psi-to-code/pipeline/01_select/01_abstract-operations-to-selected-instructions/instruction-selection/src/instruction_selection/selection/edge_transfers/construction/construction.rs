@@ -1034,7 +1034,24 @@ fn maybe_invert_branch_for_fallthrough(
         } if instruction.kind == SelectedInstructionKind::ConditionalBranchU64GreaterThan => {
             Some((taken, fallthrough))
         }
-        _ => None,
+        SelectedTerminator::EliminateEmpty { .. }
+        | SelectedTerminator::InvokeNoNormal { .. }
+        | SelectedTerminator::OperationInvokeNoNormal { .. }
+        | SelectedTerminator::OperationTrap { .. }
+        | SelectedTerminator::Crash { .. }
+        | SelectedTerminator::PrivilegeExit { .. }
+        | SelectedTerminator::HostedExitProcess { .. }
+        | SelectedTerminator::Jump { .. }
+        | SelectedTerminator::ConditionalBranch { .. }
+        | SelectedTerminator::ConditionalBranchZero { .. }
+        | SelectedTerminator::ConditionalBranchU64LessThan { .. }
+        | SelectedTerminator::ConditionalBranchI64LessThan { .. }
+        | SelectedTerminator::ConditionalBranchU64GreaterOrEqual { .. }
+        | SelectedTerminator::ConditionalBranchI64GreaterOrEqual { .. }
+        | SelectedTerminator::ConditionalBranchU64LessOrEqual { .. }
+        | SelectedTerminator::ConditionalBranchU64GreaterThan { .. }
+        | SelectedTerminator::Return { .. }
+        | SelectedTerminator::TailCall { .. } => None,
     };
     let Some((taken, fallthrough)) = pair else {
         return;
@@ -1182,7 +1199,16 @@ fn maybe_invert_branch_for_fallthrough(
                 when_greater,
             }
         }
-        _ => unreachable!(),
+        SelectedTerminator::EliminateEmpty { .. }
+        | SelectedTerminator::InvokeNoNormal { .. }
+        | SelectedTerminator::OperationInvokeNoNormal { .. }
+        | SelectedTerminator::OperationTrap { .. }
+        | SelectedTerminator::Crash { .. }
+        | SelectedTerminator::PrivilegeExit { .. }
+        | SelectedTerminator::HostedExitProcess { .. }
+        | SelectedTerminator::Jump { .. }
+        | SelectedTerminator::Return { .. }
+        | SelectedTerminator::TailCall { .. } => unreachable!(),
     };
 }
 
@@ -1268,7 +1294,25 @@ mod tests {
                 assert_eq!(when_zero.block, SelectedBlockId(3));
                 assert_eq!(when_nonzero.block, SelectedBlockId(2));
             }
-            other => panic!("expected flipped ConditionalBranchZero, got {other:?}"),
+            other @ SelectedTerminator::EliminateEmpty { .. }
+            | other @ SelectedTerminator::InvokeNoNormal { .. }
+            | other @ SelectedTerminator::OperationInvokeNoNormal { .. }
+            | other @ SelectedTerminator::OperationTrap { .. }
+            | other @ SelectedTerminator::Crash { .. }
+            | other @ SelectedTerminator::PrivilegeExit { .. }
+            | other @ SelectedTerminator::HostedExitProcess { .. }
+            | other @ SelectedTerminator::Jump { .. }
+            | other @ SelectedTerminator::ConditionalBranch { .. }
+            | other @ SelectedTerminator::ConditionalBranchU64LessThan { .. }
+            | other @ SelectedTerminator::ConditionalBranchI64LessThan { .. }
+            | other @ SelectedTerminator::ConditionalBranchU64GreaterOrEqual { .. }
+            | other @ SelectedTerminator::ConditionalBranchI64GreaterOrEqual { .. }
+            | other @ SelectedTerminator::ConditionalBranchU64LessOrEqual { .. }
+            | other @ SelectedTerminator::ConditionalBranchU64GreaterThan { .. }
+            | other @ SelectedTerminator::Return { .. }
+            | other @ SelectedTerminator::TailCall { .. } => {
+                panic!("expected flipped ConditionalBranchZero, got {other:?}")
+            }
         }
     }
 
@@ -1332,7 +1376,25 @@ mod tests {
                 assert_eq!(when_not_less.block, SelectedBlockId(3));
                 assert_eq!(when_less.block, SelectedBlockId(2));
             }
-            other => panic!("expected flipped ConditionalBranchU64GreaterOrEqual, got {other:?}"),
+            other @ SelectedTerminator::EliminateEmpty { .. }
+            | other @ SelectedTerminator::InvokeNoNormal { .. }
+            | other @ SelectedTerminator::OperationInvokeNoNormal { .. }
+            | other @ SelectedTerminator::OperationTrap { .. }
+            | other @ SelectedTerminator::Crash { .. }
+            | other @ SelectedTerminator::PrivilegeExit { .. }
+            | other @ SelectedTerminator::HostedExitProcess { .. }
+            | other @ SelectedTerminator::Jump { .. }
+            | other @ SelectedTerminator::ConditionalBranch { .. }
+            | other @ SelectedTerminator::ConditionalBranchZero { .. }
+            | other @ SelectedTerminator::ConditionalBranchU64LessThan { .. }
+            | other @ SelectedTerminator::ConditionalBranchI64LessThan { .. }
+            | other @ SelectedTerminator::ConditionalBranchI64GreaterOrEqual { .. }
+            | other @ SelectedTerminator::ConditionalBranchU64LessOrEqual { .. }
+            | other @ SelectedTerminator::ConditionalBranchU64GreaterThan { .. }
+            | other @ SelectedTerminator::Return { .. }
+            | other @ SelectedTerminator::TailCall { .. } => {
+                panic!("expected flipped ConditionalBranchU64GreaterOrEqual, got {other:?}")
+            }
         }
     }
 
@@ -1371,7 +1433,25 @@ mod tests {
                 assert_eq!(when_not_less.block, SelectedBlockId(3));
                 assert_eq!(when_less.block, SelectedBlockId(2));
             }
-            other => panic!("expected flipped ConditionalBranchU64GreaterOrEqual, got {other:?}"),
+            other @ SelectedTerminator::EliminateEmpty { .. }
+            | other @ SelectedTerminator::InvokeNoNormal { .. }
+            | other @ SelectedTerminator::OperationInvokeNoNormal { .. }
+            | other @ SelectedTerminator::OperationTrap { .. }
+            | other @ SelectedTerminator::Crash { .. }
+            | other @ SelectedTerminator::PrivilegeExit { .. }
+            | other @ SelectedTerminator::HostedExitProcess { .. }
+            | other @ SelectedTerminator::Jump { .. }
+            | other @ SelectedTerminator::ConditionalBranch { .. }
+            | other @ SelectedTerminator::ConditionalBranchZero { .. }
+            | other @ SelectedTerminator::ConditionalBranchU64LessThan { .. }
+            | other @ SelectedTerminator::ConditionalBranchI64LessThan { .. }
+            | other @ SelectedTerminator::ConditionalBranchI64GreaterOrEqual { .. }
+            | other @ SelectedTerminator::ConditionalBranchU64LessOrEqual { .. }
+            | other @ SelectedTerminator::ConditionalBranchU64GreaterThan { .. }
+            | other @ SelectedTerminator::Return { .. }
+            | other @ SelectedTerminator::TailCall { .. } => {
+                panic!("expected flipped ConditionalBranchU64GreaterOrEqual, got {other:?}")
+            }
         }
     }
 

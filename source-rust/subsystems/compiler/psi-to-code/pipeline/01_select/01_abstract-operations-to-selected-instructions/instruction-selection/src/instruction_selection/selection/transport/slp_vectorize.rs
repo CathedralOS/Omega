@@ -126,6 +126,10 @@ use semantic_vocabulary::{IeeeFloatFormat, IntegerSign, IntegerType, ScalarType}
 
 impl Op {
     fn scalar(kind: &Kind, width: u32) -> Option<Self> {
+        #[allow(
+            clippy::wildcard_enum_match_arm,
+            reason = "subset dispatch over full 595+ variant SelectedInstructionKind ISA catalog"
+        )]
         Some(match kind {
             Kind::WrappingAddI64 => Self::Add,
             Kind::WrappingSubtractI64 => Self::Sub,
@@ -140,7 +144,26 @@ impl Op {
                     IeeeFloatArithmeticOperation::Add => Self::FloatAdd,
                     IeeeFloatArithmeticOperation::Subtract => Self::FloatSub,
                     IeeeFloatArithmeticOperation::Multiply => Self::FloatMul,
-                    _ => return None,
+                    IeeeFloatArithmeticOperation::DirectedBinary { .. }
+                    | IeeeFloatArithmeticOperation::DirectedSquareRoot { .. }
+                    | IeeeFloatArithmeticOperation::DirectedFusedMultiplyAdd { .. }
+                    | IeeeFloatArithmeticOperation::Divide
+                    | IeeeFloatArithmeticOperation::Minimum
+                    | IeeeFloatArithmeticOperation::Maximum
+                    | IeeeFloatArithmeticOperation::Negate
+                    | IeeeFloatArithmeticOperation::SquareRoot
+                    | IeeeFloatArithmeticOperation::ConvertFormat
+                    | IeeeFloatArithmeticOperation::FromInteger(_)
+                    | IeeeFloatArithmeticOperation::TruncateToInteger { .. }
+                    | IeeeFloatArithmeticOperation::MultiplyThenAdd
+                    | IeeeFloatArithmeticOperation::FusedMultiplyAdd
+                    | IeeeFloatArithmeticOperation::IsNan
+                    | IeeeFloatArithmeticOperation::IsInfinite
+                    | IeeeFloatArithmeticOperation::IsFinite
+                    | IeeeFloatArithmeticOperation::IsNormal
+                    | IeeeFloatArithmeticOperation::IsSubnormal
+                    | IeeeFloatArithmeticOperation::Classify
+                    | IeeeFloatArithmeticOperation::Compare(_) => return None,
                 }
             }
             _ => return None,
@@ -1175,6 +1198,10 @@ mod tests {
     ) -> Fixture {
         let env = register_environment::baseline_target_register_environment(target).unwrap();
         let k = env.selected_keys();
+        #[allow(
+            clippy::wildcard_enum_match_arm,
+            reason = "test dispatches over full 595+ variant SelectedInstructionKind ISA catalog"
+        )]
         let key = match operation {
             Kind::WrappingAddI64 => k.add_i64,
             Kind::WrappingSubtractI64

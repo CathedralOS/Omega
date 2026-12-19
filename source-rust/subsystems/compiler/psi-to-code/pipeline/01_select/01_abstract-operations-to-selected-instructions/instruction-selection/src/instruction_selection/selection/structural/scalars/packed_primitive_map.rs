@@ -13,6 +13,10 @@ pub(super) fn packed_instruction_primitive(
         PackedFloatBinaryOperation as FB, PackedFloatTernaryOperation as FT,
         PackedFloatUnaryOperation as FU,
     };
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
+    )]
     match kind {
         LegalizedScalarInstructionKind::PackedIntegerBinary { operation, .. } => {
             Some(match operation {
@@ -464,6 +468,10 @@ pub(super) fn packed_reg_equivalent(
     register_model::RegisterConstraintKey,
 )> {
     use SelectedInstructionKind as K;
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
+    )]
     match kind {
         K::PackedAddI16x8 => Some((K::PackedAddI16x8Reg, keys.packed_add_i16x8_reg?)),
         K::PackedSubI16x8 => Some((K::PackedSubI16x8Reg, keys.packed_sub_i16x8_reg?)),
@@ -817,6 +825,10 @@ pub(super) fn packed_consumer_admits_vector(
             && arg.path.is_empty()
             && expected_bytes == target_bytes
     };
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
+    )]
     match &inst.kind {
         LegalizedScalarInstructionKind::PackedIntegerBinary {
             result,
@@ -1629,6 +1641,10 @@ pub(super) fn packed_int_reduce_op(
     op: PackedIntegerUnaryOperation,
 ) -> Option<selected_instructions::PackedIntReduceOp> {
     use selected_instructions::PackedIntReduceOp as R;
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "subset dispatch over packed integer binary/unary operation catalog"
+    )]
     Some(match op {
         PackedIntegerUnaryOperation::ReduceAddU8x16 => R::AddU8x16,
         PackedIntegerUnaryOperation::ReduceMinU8x16 => R::MinU8x16,
@@ -1659,6 +1675,26 @@ pub(super) fn packed_float_reduce_op(
         F::HsumF64x2 => R::SumF64x2,
         F::HminF64x2 => R::MinF64x2,
         F::HmaxF64x2 => R::MaxF64x2,
-        _ => return None,
+        F::SplatF32x8
+        | F::HsumF32x8
+        | F::SqrtF32x4
+        | F::SqrtF64x2
+        | F::ConvertI32x4ToF32x4
+        | F::ConvertF16x4ToF32x4
+        | F::ConvertF16x8ToF32x8
+        | F::ConvertF32x4ToF16x4
+        | F::ConvertF32x8ToF16x8
+        | F::ConvertF32x4ToI32x4Saturating
+        | F::NegF32x4
+        | F::ShuffleF32x4 { .. }
+        | F::AbsF32x4
+        | F::AbsF64x2
+        | F::NegF64x2
+        | F::LoadLeF32x4
+        | F::StoreLeF32x4
+        | F::LoadLeF64x2
+        | F::StoreLeF64x2
+        | F::ConvertF32x8ToI32x8Saturating
+        | F::ConvertI32x8ToF32x8 => return None,
     })
 }

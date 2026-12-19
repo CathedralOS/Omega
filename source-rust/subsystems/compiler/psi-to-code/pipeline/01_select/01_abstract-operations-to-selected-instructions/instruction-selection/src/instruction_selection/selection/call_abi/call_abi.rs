@@ -533,7 +533,10 @@ pub(crate) fn validate(
                 })?;
                 no_normal_key(call, declared_result, environment)
             }
-            _ => return Err(invalid()),
+            target_vocabulary::CallSiteOwner::Operation(_)
+            | target_vocabulary::CallSiteOwner::ExternalCompletion(_)
+            | target_vocabulary::CallSiteOwner::CleanupAction { .. }
+            | target_vocabulary::CallSiteOwner::Installation { .. } => return Err(invalid()),
         }
         .ok_or_else(|| {
             SelectedInstructionError::custody_because(
@@ -782,7 +785,8 @@ pub(crate) fn integer_carrier_normalization(
                 ),
             }
         }
-        _ => SelectedInstructionKind::CopyI64,
+        semantic_vocabulary::ClosedScalarType::IeeeFloat(_)
+        | semantic_vocabulary::ClosedScalarType::Callable(_) => SelectedInstructionKind::CopyI64,
     }
 }
 
@@ -790,6 +794,10 @@ pub(crate) fn normalization_constraint(
     kind: SelectedInstructionKind,
     keys: &SelectedConstraintKeys,
 ) -> RegisterConstraintKey {
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "subset dispatch over full 595+ variant SelectedInstructionKind ISA catalog"
+    )]
     match kind {
         SelectedInstructionKind::ExtendIntegerWord(_) => keys.extend_integer_word,
         _ => keys.copy_i64,
@@ -817,7 +825,7 @@ pub(crate) fn incoming_float_transfer(
             SelectedInstructionKind::Float64ToBits,
             keys.float64_to_bits?,
         )),
-        _ => None,
+        ScalarType::Boolean | ScalarType::Integer(_) | ScalarType::Callable(_) => None,
     }
 }
 
@@ -834,7 +842,7 @@ pub(crate) fn outgoing_float_transfer(
             SelectedInstructionKind::BitsToFloat64,
             keys.bits_to_float64?,
         )),
-        _ => None,
+        ScalarType::Boolean | ScalarType::Integer(_) | ScalarType::Callable(_) => None,
     }
 }
 

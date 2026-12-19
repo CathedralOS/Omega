@@ -76,7 +76,11 @@ pub(crate) fn parameter<'input>(
                     .and_then(|row| row.structural_parameters.get(position as usize))
                     == Some(parameter)
         }
-        _ => false,
+        StructuralPlaceKind::Result
+        | StructuralPlaceKind::OperationResult { .. }
+        | StructuralPlaceKind::ByteSequenceLiteral { .. }
+        | StructuralPlaceKind::ProviderAttachment { .. }
+        | StructuralPlaceKind::TrivialAffineLocal { .. } => false,
     };
     matches.then_some(parameter)
 }

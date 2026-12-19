@@ -14,6 +14,10 @@ pub(crate) fn normalization(
         return Some(register_form_normalization(scalar));
     }
     let target = scalar.as_integer()?;
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
+    )]
     let source = match kind {
         LegalizedScalarInstructionKind::IntegerWiden { source_type, .. }
             if source_type.as_checking().can_widen_to(target.as_checking()) =>
@@ -52,7 +56,9 @@ fn register_form_normalization(
         semantic_vocabulary::ClosedScalarType::IeeeFloat(
             semantic_vocabulary::IeeeFloatFormat::Binary64,
         ) => selected_instructions::SelectedInstructionKind::CopyI64,
-        other => {
+        other @ semantic_vocabulary::ClosedScalarType::Boolean
+        | other @ semantic_vocabulary::ClosedScalarType::Integer(_)
+        | other @ semantic_vocabulary::ClosedScalarType::Callable(_) => {
             crate::instruction_selection::selection::scalar_call_abi::integer_carrier_normalization(
                 other,
             )

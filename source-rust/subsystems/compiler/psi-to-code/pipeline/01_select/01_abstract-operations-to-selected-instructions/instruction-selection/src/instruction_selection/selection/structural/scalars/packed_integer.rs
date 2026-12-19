@@ -235,6 +235,10 @@ pub(crate) fn emit(
         return emit_int256(source, row, builder);
     }
     let geometry = source.geometry();
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
+    )]
     let (result, input_specs, kind, key): (
         &terminal_psi::StructuralOperationResult,
         Vec<(&terminal_psi::StructuralArgument, u32)>,
@@ -1007,6 +1011,10 @@ pub(crate) fn emit(
                     unreachable!("handled by emit_int256")
                 }
             };
+            #[allow(
+                clippy::wildcard_enum_match_arm,
+                reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
+            )]
             let (left_bytes, right_bytes) = match operation {
                 PackedIntegerBinaryOperation::ConcatU8x8
                 | PackedIntegerBinaryOperation::AvgU8x8
@@ -1942,6 +1950,10 @@ pub(crate) fn emit(
         let (_, selected) =
             terminal_semantics::canonical_static_projection(geometry.iter(), root, &argument.path)
                 .ok_or_else(invalid)?;
+        #[allow(
+            clippy::wildcard_enum_match_arm,
+            reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
+        )]
         match &row.kind {
             LegalizedScalarInstructionKind::PackedIntegerBinary { operation, .. } => {
                 let role = if index == 1 {
@@ -2482,6 +2494,10 @@ pub(crate) fn emit(
     let destination = local_storage::address(builder, row, slot, 0, result_shape.byte_size, false)?;
     operands[operand_count] = destination;
     operand_count += 1;
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "subset dispatch over full 595+ variant SelectedInstructionKind ISA catalog"
+    )]
     let scratch_count = match kind {
         SelectedInstructionKind::PackedShuffleGeneralI16x8 { .. }
         | SelectedInstructionKind::PackedMovemaskU8x16
