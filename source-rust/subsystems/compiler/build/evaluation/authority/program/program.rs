@@ -22,6 +22,8 @@
 // Provenance: end-to-end confinement tests (image rebinding, signal/abort
 // handling, timeout, and descendant reaping) live in `tests/confined.rs`.
 
+#![cfg_attr(not(target_os = "linux"), forbid(unsafe_code))]
+#![deny(unsafe_op_in_unsafe_fn)]
 #![deny(clippy::wildcard_enum_match_arm)]
 
 use bounded_process::PrivateFilesystemFiles;
