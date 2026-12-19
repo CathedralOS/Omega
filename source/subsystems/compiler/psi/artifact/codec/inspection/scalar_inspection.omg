@@ -1,3 +1,4 @@
+use {psi_artifact_wire}/codecs/machines/scalar_requirements.omg as conditions;
 use {psi_artifact_wire}/codecs/machines/record_obligations.omg as obligations;
 use {psi_artifact_wire}/codecs/sections/contracts/prelude_and_proof_scope_catalog.omg as prelude;
 use {psi_artifact_wire}/codecs/machines/scalar_intervals.omg as ranges;
@@ -732,6 +733,19 @@ machine check_calls(
                             match !recursive {
                                 true -> {
                                     caller_ops[operation_index].returned = callee.body.result_bound.fields;
+                                    let start: u64 = callee.first_parameter;
+                                    let end: u64 = start +| callee.body.parameter_count;
+                                    let stop: u64 = op.argument_start +| op.argument_count;
+                                    match start <= end && end <= params.length && op.argument_start <= stop && stop <= arguments.length && !(callee.body.result_bound.expression in |conditions|::Term::Invalid) {
+                                        true -> {
+                                            caller_ops[operation_index].result_expression = |scalar|::substitute(
+                                                callee.body.result_bound.expression,
+                                                @params[start..end],
+                                                @arguments[op.argument_start..stop]
+                                            );
+                                        },
+                                        false -> {}
+                                    };
                                 },
                                 false -> {}
                             };

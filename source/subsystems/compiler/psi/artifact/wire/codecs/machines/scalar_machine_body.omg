@@ -314,6 +314,8 @@ public data ScalarOperation [copy] {
     selection: |callbacks|::Selection;
     // Derived only after checking operand visibility. Never read from the wire.
     result_interval: |ranges|::ScalarInterval;
+    // A checked nonrecursive call can identify its result in caller SSA.
+    result_expression: |conditions|::Term;
     returned: |returns|::Span;
     data_domain: |obligations|::Obligation;
     runtime_index: RuntimeIndex;
@@ -3546,6 +3548,23 @@ machine crash_promise(
     flag.ok && flag.value <= 1
 }
 
+machine typed(
+    params: @[ScalarValue],
+    n: u64,
+    term: |conditions|::Term,
+    ty: ScalarType
+) -> bool {
+    let id: u64 = |conditions|::formal_id(term);
+    transition {
+        id != 0 && !same_type(parameter_type(params, n, id), |conditions|::input_type(term, ty)) -> false,
+        _ ->
+            match term {
+                |conditions|::Term::Additive { right,.. } -> same_type(parameter_type(params, n, right), ty),
+                _ -> true
+            }
+    }
+}
+
 // Intersect clauses on the result binder once. Guarantees on borrowed
 // places are evaluated separately at each normal exit.
 public data ResultBound [copy] {
@@ -3553,8 +3572,8 @@ public data ResultBound [copy] {
     // result range can be attached to the SSA result of a call.
     writes: |conditions|::Conditions;
     fields: |returns|::Span;
-    // Nonzero when the result must be this formal, not merely a value in its range.
-    forwarded: u64;
+    // Equality also constrains the expression returned on each normal path.
+    expression: |conditions|::Term;
     present: bool;
     count: u64;
     range: |ranges|::ScalarInterval;
@@ -3599,11 +3618,11 @@ machine normal_clauses(
             mutable bound: ResultBound = ResultBound { present: true, count: count, range: full, .. };
             transition {
                 !intersect(bytes, pos, locals, result, body.declared_must_crash, @mutable bound, count) -> false,
-                bound.forwarded != 0 && !same_type(parameter_type(params, body.parameter_count, bound.forwarded), result.scalar_type) -> false,
+                !typed(params, body.parameter_count, bound.expression, result.scalar_type) -> false,
                 _ -> {
-                    match bound.forwarded != 0 {
+                    match !(bound.expression in |conditions|::Term::Invalid) {
                         true -> {
-                            bound.range = narrow(@body.requirements, |conditions|::Term::Value { id: bound.forwarded }, bound.range, body.requirements.count);
+                            bound.range = narrow(@body.requirements, bound.expression, bound.range, body.requirements.count);
                         },
                         false -> {}
                     };
@@ -3695,16 +3714,17 @@ machine normal_clauses(
                         bound.range = |ranges|::constrain(bound.range, prop.relation, upper, integer_literal(bits, prop.ty.signed));
                         bound.range.valid && bound.range.lo <= bound.range.hi
                     },
-                    |conditions|::Term::Value { id } -> {
-                        transition prop.relation == |proposition|::EQUAL && id != result.id && (bound.forwarded == 0 || bound.forwarded == id) {
-                            false -> false,
-                            true -> {
-                                bound.forwarded = id;
+                    _ -> {
+                        transition {
+                            prop.relation != |proposition|::EQUAL -> false,
+                            !(other in |conditions|::Term::Value) && !(other in |conditions|::Term::Additive) -> false,
+                            !(bound.expression in |conditions|::Term::Invalid) && !|conditions|::same(bound.expression, other) -> false,
+                            _ -> {
+                                bound.expression = other;
                                 true
                             }
                         }
-                    },
-                    _ -> false
+                    }
                 }
         }
     }
@@ -3779,8 +3799,37 @@ machine structural_returns(
     }
 }
 
-// A result binder is separate from the SSA value returned on each edge.
-// Every normal return must witness the entire declared range.
+// Exact operations name their operands in this body. Linked calls carry
+// the callee equation with those same caller identities substituted.
+machine returns_expression(
+    expected: |conditions|::Term,
+    ops: @[ScalarOperation],
+    value: u64
+) -> bool {
+    transition {
+        expected in |conditions|::Term::Invalid -> true,
+        |conditions|::value_id(expected) == value -> true,
+        _ -> {
+            let slot: u64 = producer(ops, ops.length, value);
+            transition {
+                slot >= ops.length -> false,
+                direct_call(ops[slot].kind) -> |conditions|::same(expected, ops[slot].result_expression),
+                ops[slot].kind == |structural|::OP_EXACT_INTEGER_ADD || ops[slot].kind == |structural|::OP_EXACT_INTEGER_SUBTRACT ->
+                    |conditions|::same(
+                        expected,
+                        |conditions|::Term::Additive {
+                            left: ops[slot].left,
+                            right: ops[slot].right,
+                            subtract: ops[slot].kind == |structural|::OP_EXACT_INTEGER_SUBTRACT
+                        }
+                    ),
+                _ -> false
+            }
+        }
+    }
+}
+
+// Every normal edge must satisfy both the range and any exact equation.
 public machine proves_normal_bound(
     bytes: @[u8],
     body: @ScalarBodyResult,
@@ -3848,7 +3897,7 @@ public machine proves_normal_bound(
                             false -> incoming
                         };
                         transition {
-                            !checked || (body.result_bound.forwarded != 0 && body.result_bound.forwarded != value) -> false,
+                            !checked || end > ops.length || !returns_expression(body.result_bound.expression, @ops[..end], value) -> false,
                             value == 0 || value == body.result.id || !actual.valid || !same_type(actual.ty, required.ty) -> false,
                             actual.lo > actual.hi || actual.lo < required.lo || actual.hi > required.hi -> false,
                             _ -> returns(bytes, body, table, arguments, params, ops, slot + 1, true)
@@ -3925,23 +3974,6 @@ machine requirements(
     let start: u64 = pos.offset;
     body.requirements.count = count;
     size.ok && count <= body.requirements.rows.length && clauses(bytes, pos, params, n, locals, formals, @mutable body.requirements.rows[..], 0, count, start)
-
-    machine typed(
-        params: @[ScalarValue],
-        n: u64,
-        term: |conditions|::Term,
-        ty: ScalarType
-    ) -> bool {
-        let id: u64 = |conditions|::formal_id(term);
-        transition {
-            id != 0 && !same_type(parameter_type(params, n, id), |conditions|::input_type(term, ty)) -> false,
-            _ ->
-                match term {
-                    |conditions|::Term::Additive { right,.. } -> same_type(parameter_type(params, n, right), ty),
-                    _ -> true
-                }
-        }
-    }
 
     machine clauses(
         bytes: @[u8],
@@ -7426,7 +7458,30 @@ machine satisfies_range(
     }
 }
 
-// Substitute the actuals of this invocation, using only earlier operations.
+// Requirements and result equations use the same formal-to-actual binding.
+public machine substitute(
+    term: |conditions|::Term,
+    params: @[ScalarValue],
+    args: @[u64]
+) -> |conditions|::Term {
+    let first: u64 = parameter_position(params, params.length, |conditions|::formal_id(term));
+    transition {
+        first >= params.length || first >= args.length || args[first] == 0 -> |conditions|::Term::Invalid,
+        _ ->
+            match term {
+                |conditions|::Term::Value { .. } -> |conditions|::Term::Value { id: args[first] },
+                |conditions|::Term::Additive { right, subtract,.. } -> {
+                    let second: u64 = parameter_position(params, params.length, right);
+                    transition second < params.length && second < args.length && args[second] != 0 {
+                        true -> |conditions|::Term::Additive { left: args[first], right: args[second], subtract: subtract },
+                        false -> |conditions|::Term::Invalid
+                    }
+                },
+                _ -> |conditions|::Term::Invalid
+            }
+    }
+}
+
 machine proves_call(
     table: @ScalarBlocks,
     caller: @ScalarBodyResult,
@@ -7483,6 +7538,7 @@ machine proves_call(
             |conditions|::Term::Invalid -> |conditions|::Term::Invalid,
             |conditions|::Term::Returned { .. } -> |conditions|::Term::Invalid,
             |conditions|::Term::Constant { .. } -> term,
+            |conditions|::Term::Additive { .. } -> substitute(term, params, args),
             |conditions|::Term::Field { place, slot } -> {
                 let input: |inputs|::Input = record_input(@table.records, inputs, place, slot, 1);
                 |field_sources|::source(table, caller, arguments, prior, input.place, slot +| (input.projection.position -| 1), block)
@@ -7495,13 +7551,6 @@ machine proves_call(
                         let value: u64 = args[index];
                         let source: u64 = producer(prior, prior.length, value);
                         transition term {
-                            |conditions|::Term::Additive { right, subtract,.. } -> {
-                                let second: u64 = parameter_position(params, params.length, right);
-                                transition second < params.length && second < args.length && args[second] != 0 {
-                                    true -> |conditions|::Term::Additive { left: value, right: args[second], subtract: subtract },
-                                    false -> |conditions|::Term::Invalid
-                                }
-                            },
                             |conditions|::Term::Indexed { place, first, count, width,.. } -> {
                                 let input: |inputs|::Input = record_input(@table.records, inputs, place, first, count);
                                 let start: u64 = first +| (input.projection.position -| 1);

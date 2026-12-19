@@ -2403,7 +2403,7 @@ public machine test_rust_identity_result_bound()
     identity[381] = 1;
     require_true(|bytes|::write_bytes(@mutable identity[..], 393, @encoded[376..393]).ok);
     let forwarded: |body|::ScalarBodyResult = decode_row(2, @identity[..]);
-    require_true(forwarded.ok && forwarded.next_offset == identity.length && forwarded.result_bound.forwarded == 1);
+    require_true(forwarded.ok && forwarded.next_offset == identity.length && |conditions|::value_id(forwarded.result_bound.expression) == 1);
     identity[381] = 2;
     require_true(!decode_row(2, @identity[..]).ok);
     identity[375] = 2;
@@ -3379,7 +3379,7 @@ public machine test_normal_bound_uses_only_the_guard_reaching_each_return()
     require_true(|body|::proves_normal_bound(@bytes_in[..], @row, @table, @params[..], @ops[..], @args[..]));
     // The constant on the first edge satisfies the range but is not the input.
     mutable identity: |body|::ScalarBodyResult = row;
-    identity.result_bound.forwarded = 1;
+    identity.result_bound.expression = |conditions|::Term::Value { id: 1 };
     require_true(!|body|::proves_normal_bound(@bytes_in[..], @identity, @table, @params[..], @ops[..], @args[..]));
     table.rows[2].exit = |body|::ScalarExit::Return { edge: 3, value: 1 };
     require_true(!|body|::proves_normal_bound(@bytes_in[..], @row, @table, @params[..], @ops[..], @args[..]));
@@ -6579,4 +6579,63 @@ public machine test_only_a_preserving_call_can_forward_a_prior_field()
     require_true(|conditions|::same(|sources|::source(@table, @caller, @args[..], @ops[..], 1, 1, 0), |conditions|::Term::Constant { bits: 0 }));
     ops[1].record_result.place = 1;
     require_true(|sources|::source(@table, @caller, @args[..], @ops[..], 1, 1, 0) in |conditions|::Term::Invalid);
+}
+
+public machine test_exact_result_tracks_the_expression_at_each_call()
+    satisfies ScalarMachineBodyTests::run
+    crashes? Trap
+{
+    let word: |body|::ScalarType = |body|::signed_type(32);
+    let source: |conditions|::Term = |conditions|::Term::Additive { left: 2, right: 1, subtract: true };
+    mutable params: [|body|::ScalarValue; 2];
+    params[0] = |body|::ScalarValue { id: 1, scalar_type: word };
+    params[1] = |body|::ScalarValue { id: 2, scalar_type: word };
+    let args: [u64; 2] = [2, 1];
+    let expected: |conditions|::Term = |conditions|::Term::Additive { left: 1, right: 2, subtract: true };
+    let linked: |conditions|::Term = |body|::substitute(source, @params[..], @args[..]);
+    require_true(|conditions|::same(expected, linked));
+    require_true(|body|::substitute(source, @params[..], @args[..1]) in |conditions|::Term::Invalid);
+    mutable table: |body|::ScalarBlocks;
+    |body|::reset_blocks(@mutable table);
+    table.count = 1;
+    table.rows[0] = |body|::ScalarBlock {
+        id: 1,
+        op_count: 1,
+        exit: |body|::ScalarExit::Return { edge: 1, value: 4 },
+        ..
+    };
+    let full: |ranges|::ScalarInterval = |ranges|::full_range(word);
+    let row: |body|::ScalarBodyResult = |body|::ScalarBodyResult {
+        entry_block: 1,
+        block_count: 1,
+        parameter_count: 2,
+        operation_count: 1,
+        result: |body|::ScalarValue { id: 3, scalar_type: word },
+        result_bound: |body|::ResultBound {
+            present: true,
+            count: 1,
+            range: full,
+            expression: expected,
+            ..
+        },
+        ..
+    };
+    mutable ops: [|body|::ScalarOperation; 1];
+    ops[0] = |body|::ScalarOperation {
+        kind: |structural|::OP_EXACT_INTEGER_SUBTRACT,
+        left: 1,
+        right: 2,
+        result: |body|::ScalarValue { id: 4, scalar_type: word },
+        result_interval: full,
+        ..
+    };
+    mutable input: [u8; 0];
+    require_true(|body|::proves_normal_bound(@input[..], @row, @table, @params[..], @ops[..], @args[..]));
+    ops[0].kind = |body|::WRAPPING_INTEGER_SUBTRACT;
+    require_true(!|body|::proves_normal_bound(@input[..], @row, @table, @params[..], @ops[..], @args[..]));
+    ops[0].kind = |body|::SCALAR_CALL;
+    ops[0].result_expression = source;
+    require_true(!|body|::proves_normal_bound(@input[..], @row, @table, @params[..], @ops[..], @args[..]));
+    ops[0].result_expression = linked;
+    require_true(|body|::proves_normal_bound(@input[..], @row, @table, @params[..], @ops[..], @args[..]));
 }
