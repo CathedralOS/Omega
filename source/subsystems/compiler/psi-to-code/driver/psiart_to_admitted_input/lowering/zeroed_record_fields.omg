@@ -1984,6 +1984,7 @@ machine store_element(
     locals: @mutable LocalFields,
     op: |body|::ScalarOperation,
     dest: u64,
+    entry: bool,
     operations: @mutable [|ir|::AdmittedOpInput]
 ) -> FieldStep {
     let rejected: FieldStep = FieldStep { ok: false, next_dest: dest };
@@ -1991,9 +1992,55 @@ machine store_element(
     let value: u64 = op.right;
     let index: |body|::RuntimeIndex = op.runtime_index;
     let dynamic: bool = index.value != 0;
+    let member: bool = index.field != 0;
     transition {
         place == 0 || place > locals.homes.length || place > locals.arrays.length || place > locals.layout.array_elements.length -> rejected,
         value == 0 || value >= |ir|::MAX_ABSTRACT_VREGS -> rejected,
+        member -> {
+            let first: LocalField = field_at(locals, place, index.field -| 1);
+            let scalar: |body|::ScalarType = |body|::local_field_type(@locals.layout, place, index.field -| 1);
+            let geometry: |abi|::ValueShape = field_geometry(scalar);
+            let width: u64 = geometry.byte_size as u64;
+            let stride: u64 = |zeroed|::compute_aligned_stride(width, geometry.alignment as u64);
+            mutable cursor: u64 = dest;
+            let record: u64 = match dynamic && first.place != 0 && index.extent != 0 && index.extent <= locals.homes[place - 1].count -| first.position {
+                true -> record_address(locals, place, entry, operations, @mutable cursor),
+                false -> 0
+            };
+            let reg: u64 = locals.next_register;
+            let pointer: u64 = match stride == 1 {
+                true -> reg,
+                false -> reg +| 2
+            };
+            let mul_at: u64 = cursor +| 1;
+            let at: u64 = cursor +| (pointer -| reg);
+            transition {
+                !dynamic || index.measurement != 0 || index.obligation == 0 || index.value >= |ir|::MAX_ABSTRACT_VREGS -> rejected,
+                record == 0 || width == 0 || width > 8 || stride == 0 || stride > 8 -> rejected,
+                cursor >= operations.length || at >= operations.length -> rejected,
+                stride != 1 && mul_at >= operations.length -> rejected,
+                reg == 0 || pointer >= |ir|::MAX_ABSTRACT_VREGS -> rejected,
+                _ -> {
+                    let offset: u64 = match stride == 1 {
+                        true -> index.value,
+                        false -> {
+                            operations[cursor] = constant(reg, stride);
+                            operations[mul_at] = address_math(op.id, |ir|::ADMIT_OP_MUL, reg +| 1, index.value, reg);
+                            reg +| 1
+                        }
+                    };
+                    operations[at] = address_math(op.id, |ir|::ADMIT_OP_ADD, pointer, record, offset);
+                    locals.next_register = pointer +| 1;
+                    let field: LocalField = LocalField {
+                        address: pointer,
+                        byte_offset: first.byte_offset,
+                        byte_size: geometry.byte_size,
+                        ..
+                    };
+                    access_field(operations, at +| 1, field, value, 0, |ir|::SCALAR_TYPE_UNIT)
+                }
+            }
+        },
         _ -> {
             let array: ArrayHome = locals.arrays[place - 1];
             let scalar: |body|::ScalarType = locals.layout.array_elements[place - 1];
@@ -2019,8 +2066,7 @@ machine store_element(
                         }
                     }
                 },
-                index.field != 0 || index.measurement != 0 || index.extent != extent || index.obligation == 0 || index.value >= |ir|::MAX_ABSTRACT_VREGS ->
-                    rejected,
+                index.measurement != 0 || index.extent != extent || index.obligation == 0 || index.value >= |ir|::MAX_ABSTRACT_VREGS -> rejected,
                 _ -> {
                     let reg: u64 = locals.next_register;
                     let pointer: u64 = match stride == 1 {
@@ -2160,7 +2206,8 @@ public machine lower(
             rejected,
         op.left == 0 || (op.argument_count != 0 && !|body|::local_constructor(op.kind)) || op.callee != 0 -> rejected,
         op.left > locals.arrays.length -> rejected,
-        unit && op.kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED -> store_element(locals, op, dest, @mutable out_input.operations[..]),
+        unit && op.kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED ->
+            store_element(locals, op, dest, in_entry_chain, @mutable out_input.operations[..]),
         op.kind == |structural|::OP_BYTE_SEQUENCE_READ || (op.kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED && op.runtime_index.value != 0) ->
             indexed_read(locals, op, result_type, dest, in_entry_chain, @mutable out_input.operations[..]),
         op.kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED -> {
