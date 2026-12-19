@@ -604,6 +604,7 @@ fn verify_target_source_correspondence(
                         )
                 ),
                 TargetControlTerminator::Conditional {
+                    condition_source,
                     when_true,
                     when_false,
                     ..
@@ -612,13 +613,20 @@ fn verify_target_source_correspondence(
                         &source_terminal.operation,
                         source_terminal.successors.as_slice(),
                     ),
-                    (AbstractOperation::Conditional { .. }, [source_true, source_false])
-                        if edge_matches(
+                    (
+                        AbstractOperation::Conditional {
+                            condition: source_condition,
+                            ..
+                        },
+                        [source_true, source_false],
+                    ) if source_condition == condition_source
+                        && edge_matches(
                             when_true.psi_edge,
                             when_true.target,
                             &when_true.work,
                             source_true,
-                        ) && edge_matches(
+                        )
+                        && edge_matches(
                             when_false.psi_edge,
                             when_false.target,
                             &when_false.work,
@@ -644,30 +652,70 @@ fn verify_target_source_correspondence(
                     AbstractOperation::ReturnUnit { psi_edge: source_edge, .. }
                         if source_edge == psi_edge
                 ),
-                TargetControlTerminator::ReturnScalar { psi_edge, .. } => matches!(
+                TargetControlTerminator::ReturnScalar {
+                    psi_edge,
+                    source_value,
+                    ..
+                } => matches!(
                     &source_terminal.operation,
-                    AbstractOperation::Return { psi_edge: source_edge, .. }
-                        if source_edge == psi_edge
+                    AbstractOperation::Return {
+                        psi_edge: source_edge,
+                        value: abstract_value,
+                        ..
+                    } if source_edge == psi_edge && abstract_value == source_value
                 ),
                 TargetControlTerminator::ReturnStructural { psi_edge, .. } => matches!(
                     &source_terminal.operation,
                     AbstractOperation::ReturnStructural { psi_edge: source_edge, .. }
                         if source_edge == psi_edge
                 ),
-                TargetControlTerminator::Crash { psi_edge, .. } => matches!(
+                TargetControlTerminator::Crash {
+                    psi_edge,
+                    cause,
+                    site_guard,
+                    frontier_lower_bound,
+                } => matches!(
                     &source_terminal.operation,
-                    AbstractOperation::Crash { psi_edge: source_edge, .. }
-                        if source_edge == psi_edge
+                    AbstractOperation::Crash {
+                        psi_edge: source_edge,
+                        cause: source_cause,
+                        site_guard: source_guard,
+                        frontier_lower_bound: source_frontier,
+                    } if source_edge == psi_edge
+                        && source_cause == cause
+                        && source_guard == site_guard
+                        && source_frontier == frontier_lower_bound
                 ),
-                TargetControlTerminator::PrivilegeExit { psi_edge, .. } => matches!(
+                TargetControlTerminator::PrivilegeExit {
+                    psi_edge,
+                    machine_control,
+                    interrupt_control,
+                    kind,
+                    ..
+                } => matches!(
                     &source_terminal.operation,
-                    AbstractOperation::PrivilegeExit { psi_edge: source_edge, .. }
-                        if source_edge == psi_edge
+                    AbstractOperation::PrivilegeExit {
+                        psi_edge: source_edge,
+                        machine_control: source_machine_control,
+                        interrupt_control: source_interrupt_control,
+                        kind: source_kind,
+                        ..
+                    } if source_edge == psi_edge
+                        && source_machine_control == machine_control
+                        && source_interrupt_control == interrupt_control
+                        && source_kind == kind
                 ),
-                TargetControlTerminator::EliminateEmpty { psi_edge, .. } => matches!(
+                TargetControlTerminator::EliminateEmpty {
+                    psi_edge,
+                    source,
+                    path,
+                } => matches!(
                     &source_terminal.operation,
-                    AbstractOperation::EliminateEmpty { psi_edge: source_edge, .. }
-                        if source_edge == psi_edge
+                    AbstractOperation::EliminateEmpty {
+                        psi_edge: source_edge,
+                        source: source_place,
+                        path: source_path,
+                    } if source_edge == psi_edge && source_place == source && source_path == path
                 ),
                 TargetControlTerminator::InvokeNoNormal {
                     psi_edge, callee, ..
@@ -680,14 +728,20 @@ fn verify_target_source_correspondence(
                     } if source_edge == psi_edge && source_callee == callee
                 ),
                 TargetControlTerminator::ExternalCompletion {
-                    psi_edge, boundary, ..
+                    psi_edge,
+                    boundary,
+                    kind,
+                    ..
                 } => matches!(
                     &source_terminal.operation,
                     AbstractOperation::ExternalCompletion {
                         psi_edge: source_edge,
                         boundary: source_boundary,
+                        kind: source_kind,
                         ..
-                    } if source_edge == psi_edge && source_boundary == boundary
+                    } if source_edge == psi_edge
+                        && source_boundary == boundary
+                        && source_kind == kind
                 ),
             };
             if !terminator_ok {
