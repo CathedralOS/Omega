@@ -1,13 +1,16 @@
-// Package facade wiring all 15 `backend_isa_aarch64` modules
-// (`el1_cpu_features`, `floating_control`, `hosted_sequences`,
-// `selected_form_encoding`, 5 `encoding/*`, 3 `memory/*`, and 3 `packed/*`)
-// behind a single package entrypoint.
+// AArch64 ISA encoding entry point (`backend_isa_aarch64`).
+//
+// Directory map:
+// - `encoding/`: selected-form, scalar/float/system, calls/jumps/memory, callback, CPU feature, and immediate-offset encodings
+// - `memory/`: byte loops/IEEE float, frame protocol, and memory operations
+// - `packed/`: NEON SIMD, register, and memory operations
+// - `system/`: EL1 CPU features (`el1_cpu_features.omg`), FPCR control (`floating_control.omg`), and hosted syscalls (`hosted_sequences.omg`)
 
 use {compiler_psi}/layouts/geometry/scalar_fragments.omg as sf;
-use el1_cpu_features.omg as el1;
-use floating_control.omg as fc;
-use hosted_sequences.omg as hs;
-use selected_form_encoding.omg as sfe;
+use system/el1_cpu_features.omg as el1;
+use system/floating_control.omg as fc;
+use system/hosted_sequences.omg as hs;
+use encoding/selected_form_encoding.omg as sfe;
 use encoding/callback_field_encoding.omg as cfe;
 use encoding/calls_jumps_and_memory_forms.omg as cjm;
 use encoding/cpu_features_encoding.omg as cpu;

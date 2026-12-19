@@ -35,8 +35,8 @@ use {backend_isa_aarch64}/encoding/callback_field_encoding.omg as aarch64_callba
 use {backend_isa_aarch64}/encoding/calls_jumps_and_memory_forms.omg as aarch64_calls_jumps;
 use {backend_isa_aarch64}/memory/frame_protocol.omg as aarch64_isa_frame;
 use {backend_isa_aarch64}/encoding/immediate_offset.omg as aarch64_immediate_offset;
-use {backend_isa_aarch64}/selected_form_encoding.omg as aarch64_selected_form;
-use {backend_isa_aarch64}/isa_aarch64_entrypoints.omg as aarch64_isa_entry;
+use {backend_isa_aarch64}/encoding/selected_form_encoding.omg as aarch64_selected_form;
+use {backend_isa_aarch64}/isa_aarch64.omg as aarch64_isa_entry;
 use refusals.omg;
 
 public data IsaEncodingScratch {

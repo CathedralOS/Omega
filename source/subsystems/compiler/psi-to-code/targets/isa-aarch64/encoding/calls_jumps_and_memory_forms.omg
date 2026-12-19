@@ -5,7 +5,7 @@
 
 use {wire}/codec_bytes.omg as cb;
 use encoding/immediate_offset.omg as io;
-use selected_form_encoding.omg as sfe;
+use encoding/selected_form_encoding.omg as sfe;
 use encoding/scalar_float_and_system_forms.omg as sfs;
 
 // Frame memory form kinds (`encode_aarch64_selected_frame_form`).
