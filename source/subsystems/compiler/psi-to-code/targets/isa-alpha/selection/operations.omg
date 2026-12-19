@@ -982,6 +982,13 @@ machine store_mem_le_bytes(
     }
 }
 
+machine is_allocatable_register(
+    reg: u8,
+    spill: u16
+) -> bool {
+    spill == 0u16 && reg >= 16u8 && reg < 32u8
+}
+
 // Little-endian memory store of right operand to `left + op.memory_offset`.
 // Supports 1..=8 byte widths (including packed 3/5/6/7-byte aggregate transfers).
 machine store_mem(
@@ -997,6 +1004,14 @@ machine store_mem(
     transition {
         op.destination_preg != |bound|::PHYS_REG_NONE || op.destination_spill_slot != |bound|::SPILL_SLOT_NONE -> false,
         width > 8u8 -> false,
+        op.memory_offset == 0u32 && (width == 8u8 || width == 1u8) && is_allocatable_register(op.source_left_preg, op.source_left_spill_slot) && is_allocatable_register(op.source_right_preg, op.source_right_spill_slot) -> {
+            let store_opcode: u8 = match width == 8u8 {
+                true -> |tape|::STORE,
+                false -> |tape|::STOREB
+            };
+            |tape|::pair(t, out, store_opcode, op.source_left_preg, op.source_right_preg);
+            true
+        },
         !|frame|::read_home(t, out, func, op.source_left_preg, op.source_left_spill_slot, 5) -> false,
         !|frame|::read_home(t, out, func, op.source_right_preg, op.source_right_spill_slot, 6) -> false,
         _ -> {
@@ -1507,6 +1522,163 @@ machine calculate(
     }
 }
 
+const DIRECT_FALLBACK: u8 = 0u8;
+const DIRECT_EMITTED: u8 = 1u8;
+const DIRECT_REJECTED: u8 = 2u8;
+
+// Fast-path direct register emission when the destination (and source operands)
+// are already resident in allocatable physical registers `R16..R31`, avoiding
+// intermediate `R5`/`R6`/`R7` bounce moves.
+machine emit_direct_register(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    func: @|bound|::BoundFunctionEntry,
+    op: @|bound|::BoundInstructionEntry
+) -> u8 {
+    let dst_reg: u8 = op.destination_preg;
+    transition !is_allocatable_register(dst_reg, op.destination_spill_slot) {
+        true -> DIRECT_FALLBACK,
+        false -> {
+            let code: u8 = op.opcode;
+            let left_reg: u8 = op.source_left_preg;
+            let right_reg: u8 = op.source_right_preg;
+            let left_in_reg: bool = is_allocatable_register(left_reg, op.source_left_spill_slot);
+            let right_in_reg: bool = is_allocatable_register(right_reg, op.source_right_spill_slot);
+            transition {
+                code == |selected|::SEL_OP_MOV_IMM64 -> {
+                    |tape|::immediate(t, out, dst_reg, op.immediate_value);
+                    DIRECT_EMITTED
+                },
+                code == |selected|::SEL_OP_FRAME_ADDRESS -> {
+                    transition op.source_left_preg != |bound|::PHYS_REG_NONE || op.source_left_spill_slot != |bound|::SPILL_SLOT_NONE || op.source_right_preg != |bound|::PHYS_REG_NONE
+                            || op.source_right_spill_slot != |bound|::SPILL_SLOT_NONE {
+                        true -> DIRECT_REJECTED,
+                        false ->
+                            match |frame|::frame_address(t, out, func, op.memory_offset as u64, dst_reg) {
+                                true -> DIRECT_EMITTED,
+                                false -> DIRECT_REJECTED
+                            }
+                    }
+                },
+                code == |selected|::SEL_OP_RESULT_POINTER || (code == |selected|::SEL_OP_COPY_I64 && func.indirect_result && op.source_left_preg == 0u8 && op.source_left_spill_slot == |bound|::SPILL_SLOT_NONE) -> {
+                    transition !func.indirect_result || op.source_left_spill_slot != |bound|::SPILL_SLOT_NONE || (op.source_left_preg != |bound|::PHYS_REG_NONE
+                            && op.source_left_preg != 0u8) || op.source_right_preg != |bound|::PHYS_REG_NONE || op.source_right_spill_slot != |bound|::SPILL_SLOT_NONE {
+                        true -> DIRECT_REJECTED,
+                        false -> {
+                            |tape|::pair(t, out, |tape|::MOV, dst_reg, 0u8);
+                            DIRECT_EMITTED
+                        }
+                    }
+                },
+                code == |selected|::SEL_OP_COPY_I64 && left_in_reg -> {
+                    match dst_reg != left_reg {
+                        true -> |tape|::pair(t, out, |tape|::MOV, dst_reg, left_reg),
+                        false -> {}
+                    };
+                    DIRECT_EMITTED
+                },
+                code == |selected|::SEL_OP_ALPHA_BOOL_NOT && left_in_reg && dst_reg != left_reg -> {
+                    |tape|::immediate(t, out, dst_reg, 1u64);
+                    |tape|::pair(t, out, |tape|::SUB, dst_reg, left_reg);
+                    DIRECT_EMITTED
+                },
+                code == |selected|::SEL_OP_NEG && left_in_reg && dst_reg != left_reg -> {
+                    |tape|::immediate(t, out, dst_reg, 0u64);
+                    |tape|::pair(t, out, |tape|::SUB, dst_reg, left_reg);
+                    DIRECT_EMITTED
+                },
+                code == |selected|::SEL_OP_LOAD_MEM && left_in_reg && op.memory_offset == 0u32 -> {
+                    let width: u8 = match op.memory_width_bytes == 0u8 {
+                        true -> 8u8,
+                        false -> op.memory_width_bytes
+                    };
+                    transition {
+                        op.source_right_preg != |bound|::PHYS_REG_NONE || op.source_right_spill_slot != |bound|::SPILL_SLOT_NONE || width > 8u8 ->
+                            DIRECT_REJECTED,
+                        width == 8u8 -> {
+                            |tape|::pair(t, out, |tape|::LOAD, dst_reg, left_reg);
+                            DIRECT_EMITTED
+                        },
+                        width == 1u8 -> {
+                            |tape|::pair(t, out, |tape|::LOADB, dst_reg, left_reg);
+                            DIRECT_EMITTED
+                        },
+                        _ -> DIRECT_FALLBACK
+                    }
+                },
+                (code == |selected|::SEL_OP_ADD_RR || code == |selected|::SEL_OP_SUB_RR || code == |selected|::SEL_OP_MUL_RR) && op.auxiliary_kind == |selected|::SEL_ARITH_WRAPPING && left_in_reg && right_in_reg -> {
+                    let arith_opcode: u8 = match code {
+                        |selected|::SEL_OP_ADD_RR -> |tape|::ADD,
+                        |selected|::SEL_OP_SUB_RR -> |tape|::SUB,
+                        _ -> |tape|::MUL
+                    };
+                    transition {
+                        dst_reg == left_reg -> {
+                            |tape|::pair(t, out, arith_opcode, dst_reg, right_reg);
+                            DIRECT_EMITTED
+                        },
+                        dst_reg != right_reg -> {
+                            |tape|::pair(t, out, |tape|::MOV, dst_reg, left_reg);
+                            |tape|::pair(t, out, arith_opcode, dst_reg, right_reg);
+                            DIRECT_EMITTED
+                        },
+                        arith_opcode != |tape|::SUB -> {
+                            // Commutative `ADD`/`MUL` when `dst == right`: operate in place.
+                            |tape|::pair(t, out, arith_opcode, dst_reg, left_reg);
+                            DIRECT_EMITTED
+                        },
+                        _ -> {
+                            // Non-commutative `SUB` with `dst == right`: stage `left` in R7.
+                            |tape|::pair(t, out, |tape|::MOV, 7u8, left_reg);
+                            |tape|::pair(t, out, |tape|::SUB, 7u8, right_reg);
+                            |tape|::pair(t, out, |tape|::MOV, dst_reg, 7u8);
+                            DIRECT_EMITTED
+                        }
+                    }
+                },
+                (code == |selected|::SEL_OP_ADD_RI || code == |selected|::SEL_OP_SUB_RI || code == |selected|::SEL_OP_MUL_RI) && op.auxiliary_kind == |selected|::SEL_ARITH_WRAPPING && left_in_reg -> {
+                    let imm: u64 = op.immediate_value;
+                    transition {
+                        (code == |selected|::SEL_OP_ADD_RI || code == |selected|::SEL_OP_SUB_RI) && imm == 0u64 -> {
+                            match dst_reg != left_reg {
+                                true -> |tape|::pair(t, out, |tape|::MOV, dst_reg, left_reg),
+                                false -> {}
+                            };
+                            DIRECT_EMITTED
+                        },
+                        code == |selected|::SEL_OP_MUL_RI && imm == 1u64 -> {
+                            match dst_reg != left_reg {
+                                true -> |tape|::pair(t, out, |tape|::MOV, dst_reg, left_reg),
+                                false -> {}
+                            };
+                            DIRECT_EMITTED
+                        },
+                        code == |selected|::SEL_OP_MUL_RI && imm == 0u64 -> {
+                            |tape|::immediate(t, out, dst_reg, 0u64);
+                            DIRECT_EMITTED
+                        },
+                        _ -> {
+                            let arith_opcode: u8 = match code {
+                                |selected|::SEL_OP_ADD_RI -> |tape|::ADD,
+                                |selected|::SEL_OP_SUB_RI -> |tape|::SUB,
+                                _ -> |tape|::MUL
+                            };
+                            match dst_reg != left_reg {
+                                true -> |tape|::pair(t, out, |tape|::MOV, dst_reg, left_reg),
+                                false -> {}
+                            };
+                            |tape|::immediate(t, out, 6u8, imm);
+                            |tape|::pair(t, out, arith_opcode, dst_reg, 6u8);
+                            DIRECT_EMITTED
+                        }
+                    }
+                },
+                _ -> DIRECT_FALLBACK
+            }
+        }
+    }
+}
+
 public machine emit(
     t: @mutable |tape|::Tape,
     out: @mutable [u8],
@@ -1516,7 +1688,14 @@ public machine emit(
     transition {
         op.opcode == |selected|::SEL_OP_NOP -> true,
         op.opcode == |selected|::SEL_OP_STORE_MEM -> store_mem(t, out, func, op),
-        _ -> calculate(t, out, func, op) && |frame|::write_home(t, out, func, op.destination_preg, op.destination_spill_slot, 7)
+        _ -> {
+            let direct: u8 = emit_direct_register(t, out, func, op);
+            transition {
+                direct == DIRECT_EMITTED -> true,
+                direct == DIRECT_REJECTED -> false,
+                _ -> calculate(t, out, func, op) && |frame|::write_home(t, out, func, op.destination_preg, op.destination_spill_slot, 7)
+            }
+        }
     }
 }
 
