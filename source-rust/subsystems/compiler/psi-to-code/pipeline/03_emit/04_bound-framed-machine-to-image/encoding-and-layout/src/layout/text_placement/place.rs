@@ -190,7 +190,9 @@ pub(crate) fn place_fixed_frame(
                             );
                         }
                     }
-                    let callee_section_offset = if trampolines.is_empty() {
+                    let callee_section_offset = if trampolines.is_empty()
+                        || instruction.bytes.is_empty()
+                    {
                         offsets.get(callee).ok_or(
                             RelocationFreeTextSectionPlacementError::MissingInternalMachineTarget(
                                 callee,

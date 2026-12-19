@@ -157,7 +157,7 @@ public machine test_adjacent_aarch64_tail_fallthrough_elision_and_admission()
     require_ok(|tpv|::allows_adjacent_tail_elision(true, true, false, false));
     require_ok(!|tpv|::allows_adjacent_tail_elision(false, true, false, false));
     require_ok(!|tpv|::allows_adjacent_tail_elision(true, false, false, false));
-    require_ok(!|tpv|::allows_adjacent_tail_elision(true, true, true, false));
+    require_ok(|tpv|::allows_adjacent_tail_elision(true, true, true, false));
     require_ok(!|tpv|::allows_adjacent_tail_elision(true, true, false, true));
 
     // 2. Happy path: 12-byte fragment (block offset 4, len 8, tail B #0 at offset 8 -> shrinks to 4/8).

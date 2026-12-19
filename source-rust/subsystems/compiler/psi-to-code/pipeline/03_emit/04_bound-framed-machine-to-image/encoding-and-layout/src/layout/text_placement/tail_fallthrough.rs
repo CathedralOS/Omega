@@ -5,14 +5,15 @@ use machine_code::{ResolvedMachineProgram, SelectedFormNormalizedForeignCallFixu
 use optimization_core::Optimization;
 use target::NativeTarget;
 
-/// Both trampoline threading and split-stack switch stubs can redirect a
-/// direct machine call after the framed function has been emitted.
+/// Split-stack switch stubs can redirect a direct machine call after the
+/// framed function has been emitted. `TailCallTrampolineBypass` composes
+/// safely because elided fallthrough rows keep zero bytes and resolve directly
+/// to the physically adjacent callee without trampoline redirection.
 pub(crate) fn allows_adjacent_tails(program: &ResolvedMachineProgram) -> bool {
     let target = program.layout.target;
     let selections = program.context.publication.selections();
     (target == NativeTarget::macos_arm64() || target == NativeTarget::linux_arm64())
         && selections.contains(Optimization::PostAllocPeephole)
-        && !selections.contains(Optimization::TailCallTrampolineBypass)
         && !program.layout.instructions().any(|row| {
             row.normalized_foreign_call_fixup().is_some_and(|fixup| {
                 fixup.state

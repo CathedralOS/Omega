@@ -681,7 +681,8 @@ public machine allows_adjacent_tail_elision(
     tail_call_trampoline_bypass_enabled: bool,
     has_unresolved_fixed_activation_fixup: bool
 ) -> bool {
-    is_macos_or_linux_arm64 && post_alloc_peephole_enabled && !tail_call_trampoline_bypass_enabled && !has_unresolved_fixed_activation_fixup
+    let _: bool = tail_call_trampoline_bypass_enabled;
+    is_macos_or_linux_arm64 && post_alloc_peephole_enabled && !has_unresolved_fixed_activation_fixup
 }
 
 // 1:1 port of `tail_fallthrough::elide_adjacent_tail` legality checks and size updates.
