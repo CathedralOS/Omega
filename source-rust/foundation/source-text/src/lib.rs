@@ -127,11 +127,42 @@ impl<'source> LineCursor<'source> {
     }
 }
 
-#[derive(Clone, record_storage::Record)]
+#[derive(Clone)]
 pub struct SourceBytes {
     storage: Arc<Vec<u8>>, // Backing buffer kept alive across views; empty views share one static Arc.
     start: usize,          // Inclusive byte offset within `storage`; always `<= end`.
     end: usize,            // Exclusive byte offset within `storage`; always `<= storage.len()`.
+}
+
+impl record_storage::Record for SourceBytes {
+    fn write(
+        &self,
+        output: &mut record_storage::RecordWriter,
+    ) -> Result<(), record_storage::RecordError> {
+        output.record(|output| {
+            self.storage.write(output)?;
+            self.start.write(output)?;
+            self.end.write(output)
+        })
+    }
+
+    fn read<Context>(
+        input: &mut record_storage::RecordReader<'_, Context>,
+    ) -> Result<Self, record_storage::RecordError> {
+        input.record(|input| {
+            let storage = Arc::<Vec<u8>>::read(input)?;
+            let start = usize::read(input)?;
+            let end = usize::read(input)?;
+            if start > end || end > storage.len() {
+                return Err(input.error("source byte range exceeds backing storage"));
+            }
+            Ok(Self {
+                storage,
+                start,
+                end,
+            })
+        })
+    }
 }
 
 impl SourceBytes {
@@ -412,5 +443,31 @@ mod tests {
             display_literal_bytes(&[b'\\', b'"', b'\n', b'\r', b'\t', 0x00, 0x1f, 0x7f, 0xff]),
             "\"\\\\\\\"\\n\\r\\t\\x00\\x1f\\x7f\\xff\""
         );
+    }
+
+    #[test]
+    fn source_bytes_record_roundtrip_and_rejects_out_of_bounds_ranges() {
+        let limits = record_storage::RecordLimits::default();
+        let storage = Arc::new(b"hello world".to_vec());
+        let first = SourceBytes::from_shared(Arc::clone(&storage), 0..5);
+        let second = SourceBytes::from_shared(storage, 6..11);
+        let encoded = record_storage::encode(&(first.clone(), second.clone()), limits).unwrap();
+        let (decoded_first, decoded_second): (SourceBytes, SourceBytes) =
+            record_storage::decode(&encoded, limits).unwrap();
+        assert_eq!(decoded_first.as_ref(), b"hello");
+        assert_eq!(decoded_second.as_ref(), b"world");
+        assert!(Arc::ptr_eq(&decoded_first.storage, &decoded_second.storage));
+
+        // Corrupt records with inverted or out-of-bounds ranges must fail closed instead of
+        // constructing a `SourceBytes` whose `Deref` panics.
+        for (start, end) in [(4usize, 2usize), (0, 6), (6, 6), (usize::MAX, usize::MAX)] {
+            let raw = (Arc::new(b"abcde".to_vec()), start, end);
+            let corrupt_bytes = record_storage::encode(&raw, limits).unwrap();
+            let err = record_storage::decode::<SourceBytes>(&corrupt_bytes, limits).unwrap_err();
+            assert!(
+                err.reason.contains("source byte range"),
+                "unexpected error for range {start}..{end}: {err}"
+            );
+        }
     }
 }
