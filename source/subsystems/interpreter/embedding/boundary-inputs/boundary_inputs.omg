@@ -236,3 +236,13 @@ public machine bi_type_contents_mark_non_requiring_slice(
 {
     |sfbc|::type_contents_mark_non_requiring_slice(known_words, visited_words);
 }
+
+public machine bi_validate_structural_input_indices(
+    argument_count: u64,
+    scalar_fields: @[|avi|::ArgumentFieldRef],
+    boolean_fields: @[|avi|::ArgumentFieldRef],
+    primitive_value_arguments: @[u64],
+    byte_array_arguments: @[u64]
+) -> |avi|::InputIndexValidationResult {
+    |avi|::validate_structural_input_indices(argument_count, scalar_fields, boolean_fields, primitive_value_arguments, byte_array_arguments)
+}

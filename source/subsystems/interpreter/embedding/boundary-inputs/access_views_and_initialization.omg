@@ -21,6 +21,10 @@ public const INIT_STATUS_OK: u8 = 0u8;
 public const INIT_STATUS_ERASED_FIELD_INVALID: u8 = 1u8;
 public const INIT_STATUS_ZERO_INITIALIZED_INVALID: u8 = 2u8;
 public const INIT_STATUS_CONTENTS_OVERLAP_OR_MISSING: u8 = 3u8;
+public const INIT_STATUS_SCALAR_FIELD_ARG_INVALID: u8 = 4u8;
+public const INIT_STATUS_BOOLEAN_FIELD_ARG_INVALID: u8 = 5u8;
+public const INIT_STATUS_PRIMITIVE_VALUE_ARG_INVALID: u8 = 6u8;
+public const INIT_STATUS_BYTE_ARRAY_ARG_INVALID: u8 = 7u8;
 
 public const LEAF_KIND_SCALAR: u8 = 0u8;
 public const LEAF_KIND_CASE: u8 = 1u8;
@@ -393,6 +397,106 @@ public data ErasedFieldEntry [copy] {
     carrier_name_length: u64;
 }
 
+public data ArgumentFieldRef [copy] {
+    argument_index: u64;
+    field_id: u64;
+}
+
+public data InputIndexValidationResult [copy] {
+    status: u8;
+    argument_index: u64;
+    field_id: u64;
+}
+
+machine check_field_refs_in_range_loop(
+    argument_count: u64,
+    fields: @[ArgumentFieldRef],
+    index: u64,
+    error_status: u8
+) -> InputIndexValidationResult
+    requires index <= fields.length
+    terminates by fields.length - index
+{
+    match index < fields.length {
+        false -> InputIndexValidationResult { status: INIT_STATUS_OK, argument_index: 0u64, field_id: 0u64 },
+        true -> {
+            let entry: ArgumentFieldRef = fields[index];
+            match entry.argument_index < argument_count {
+                false -> InputIndexValidationResult {
+                        status: error_status,
+                        argument_index: entry.argument_index,
+                        field_id: entry.field_id
+                    },
+                true -> check_field_refs_in_range_loop(argument_count, fields, index + 1u64, error_status)
+            }
+        }
+    }
+}
+
+machine check_u64_indices_in_range_loop(
+    argument_count: u64,
+    indices: @[u64],
+    index: u64,
+    error_status: u8
+) -> InputIndexValidationResult
+    requires index <= indices.length
+    terminates by indices.length - index
+{
+    match index < indices.length {
+        false -> InputIndexValidationResult { status: INIT_STATUS_OK, argument_index: 0u64, field_id: 0u64 },
+        true -> {
+            let arg_index: u64 = indices[index];
+            match arg_index < argument_count {
+                false -> InputIndexValidationResult {
+                        status: error_status,
+                        argument_index: arg_index,
+                        field_id: 0u64
+                    },
+                true -> check_u64_indices_in_range_loop(argument_count, indices, index + 1u64, error_status)
+            }
+        }
+    }
+}
+
+/// Validates that every scalar field, boolean field, primitive value, and byte
+/// array input names an in-range structural argument index (`< argument_count`),
+/// matching `initialization.rs::validate` (`#23373`).
+public machine validate_structural_input_indices(
+    argument_count: u64,
+    scalar_fields: @[ArgumentFieldRef],
+    boolean_fields: @[ArgumentFieldRef],
+    primitive_value_arguments: @[u64],
+    byte_array_arguments: @[u64]
+) -> InputIndexValidationResult {
+    let scalar_res: InputIndexValidationResult = check_field_refs_in_range_loop(argument_count, scalar_fields, 0u64, INIT_STATUS_SCALAR_FIELD_ARG_INVALID);
+    match scalar_res.status != INIT_STATUS_OK {
+        true -> scalar_res,
+        false -> {
+            let bool_res: InputIndexValidationResult = check_field_refs_in_range_loop(
+                argument_count,
+                boolean_fields,
+                0u64,
+                INIT_STATUS_BOOLEAN_FIELD_ARG_INVALID
+            );
+            match bool_res.status != INIT_STATUS_OK {
+                true -> bool_res,
+                false -> {
+                    let prim_res: InputIndexValidationResult = check_u64_indices_in_range_loop(
+                        argument_count,
+                        primitive_value_arguments,
+                        0u64,
+                        INIT_STATUS_PRIMITIVE_VALUE_ARG_INVALID
+                    );
+                    match prim_res.status != INIT_STATUS_OK {
+                        true -> prim_res,
+                        false -> check_u64_indices_in_range_loop(argument_count, byte_array_arguments, 0u64, INIT_STATUS_BYTE_ARRAY_ARG_INVALID)
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine u64_slice_contains_loop(
     values: @[u64],
     value_count: u64,
@@ -482,8 +586,7 @@ machine root_overlaps_prior_initializer_loop(
         true -> {
             let prior: InitializerEntry = initializers[prior_index];
             match prior.argument_index < argument_count {
-                false ->
-                    root_overlaps_prior_initializer_loop(segments, argument_places, argument_count, initializers, stop_index, prior_index + 1u64, root_place),
+                false -> true,
                 true ->
                     match places_overlap_without_cloning(segments, root_place, argument_places[prior.argument_index]) {
                         true -> true,
@@ -576,6 +679,60 @@ public machine validate_structural_input_initialization(
         false -> erased_status,
         true ->
             validate_initializers_loop(segments, argument_places, argument_count, initializers, initializer_count, 0u64, other_input_places, other_input_count)
+    }
+}
+
+/// Combined `#23373` initialization entry validator: rejects out-of-range
+/// scalar/boolean/primitive/byte-array input indices before validating erased
+/// fields and initializer overlaps.
+public machine validate_structural_input_initialization_checked(
+    segments: @[u32],
+    argument_places: @[PathSliceRange],
+    argument_count: u64,
+    scalar_fields: @[ArgumentFieldRef],
+    boolean_fields: @[ArgumentFieldRef],
+    primitive_value_arguments: @[u64],
+    byte_array_arguments: @[u64],
+    zero_initialized_arguments: @[u64],
+    zero_count: u64,
+    erased_fields: @[ErasedFieldEntry],
+    erased_count: u64,
+    initializers: @[InitializerEntry],
+    initializer_count: u64,
+    other_input_places: @[PathSliceRange],
+    other_input_count: u64
+) -> InputIndexValidationResult
+    requires argument_count <= argument_places.length
+    requires zero_count <= zero_initialized_arguments.length
+    requires erased_count <= erased_fields.length
+    requires initializer_count <= initializers.length
+    requires other_input_count <= other_input_places.length
+{
+    let idx_res: InputIndexValidationResult = validate_structural_input_indices(
+        argument_count,
+        scalar_fields,
+        boolean_fields,
+        primitive_value_arguments,
+        byte_array_arguments
+    );
+    match idx_res.status != INIT_STATUS_OK {
+        true -> idx_res,
+        false -> {
+            let init_status: u8 = validate_structural_input_initialization(
+                segments,
+                argument_places,
+                argument_count,
+                zero_initialized_arguments,
+                zero_count,
+                erased_fields,
+                erased_count,
+                initializers,
+                initializer_count,
+                other_input_places,
+                other_input_count
+            );
+            InputIndexValidationResult { status: init_status, argument_index: 0u64, field_id: 0u64 }
+        }
     }
 }
 
