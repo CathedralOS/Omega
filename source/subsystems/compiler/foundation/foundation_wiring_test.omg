@@ -30,7 +30,7 @@ use semantic-records/proofs/proof_terms.omg as pterm;
 use semantic-records/proofs/propositions.omg as props;
 use semantic-records/scalars/scalar_terms.omg as sterms;
 use semantic-records/storage/value_ids.omg as vids;
-use foundation_entrypoints.omg as fe;
+use foundation.omg as fe;
 use foundation_wiring.omg as fw;
 use declaration-identity/symbol.omg as sym;
 use declaration-scope/declaration_scope.omg as dscope;

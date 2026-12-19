@@ -6,7 +6,7 @@
 
 use language-core/bundled_files.omg;
 use language-core/machine/cpu_features.omg;
-use foundation_entrypoints.omg as fe;
+use foundation.omg as fe;
 use language-core/machine/inline_assembly.omg as inline_asm;
 use language-core/machine/native_arch.omg;
 use language-core/intrinsics/packed_integer_intrinsics.omg as packed_intrinsics;

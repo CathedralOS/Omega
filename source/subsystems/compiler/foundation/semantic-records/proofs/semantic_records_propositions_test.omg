@@ -13,7 +13,7 @@ use semantic-records/storage/value_ids.omg;
 use semantic-records/scalars/value_operations.omg;
 use semantic-records/proofs/proof_terms_ops.omg;
 use semantic-records/proofs/propositions.omg as props_mod;
-use foundation_entrypoints.omg as fe;
+use foundation.omg as fe;
 
 public data PropositionsTestBufs {
     scalars_a: |scalar_terms|::FullScalarArena;

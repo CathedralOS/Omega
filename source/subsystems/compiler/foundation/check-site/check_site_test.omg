@@ -1,7 +1,7 @@
 // Unit & parity tests for `check_site.omg`.
 
 use check-site/check_site.omg as cs;
-use foundation_entrypoints.omg as fe;
+use foundation.omg as fe;
 
 public data CheckSiteTestBufs {
     a: |cs|::CompilerCheckSite;

@@ -5,7 +5,7 @@
 use measurements/source.omg as ms;
 use measurements/counters.omg as mc;
 use measurements/compile_timings.omg as ct;
-use foundation_entrypoints.omg as fe;
+use foundation.omg as fe;
 
 const KIND_FILES: [u8; 5] = "files";
 const KIND_BYTES: [u8; 5] = "bytes";

@@ -1,7 +1,7 @@
 use request_outcome.omg as outcome;
 use runtime_consent.omg as consent;
 use compiler.omg as facade;
-use facade_entrypoints.omg as entrypoints;
+use facade.omg as entrypoints;
 use {wire}/codec_bytes.omg;
 use {wire}/hashes/digest_encoder.omg;
 use {compiler_build_manifest_planner}/manifest_planner.omg;

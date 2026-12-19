@@ -2,7 +2,7 @@
 // Ports every unit test from `source-rust/subsystems/compiler/foundation/graphs/src/reach.rs`.
 
 use graphs/reach.omg as rch;
-use foundation_entrypoints.omg as fe;
+use foundation.omg as fe;
 
 public data ReachTestBufs {
     ws: |rch|::ReachWorkspace;

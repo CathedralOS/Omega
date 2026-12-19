@@ -3,7 +3,7 @@
 
 use hash_table.omg as ht;
 use {compiler_hash_table}/fnv_table.omg as fnv_ht;
-use foundation_entrypoints.omg as fe;
+use foundation.omg as fe;
 
 public data FoundationHashTableTestBufs {
     small_buckets: [|fnv_ht|::FnvBucketEntry; 8];

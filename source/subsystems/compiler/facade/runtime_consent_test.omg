@@ -1,4 +1,4 @@
-use facade_entrypoints.omg as entrypoints;
+use facade.omg as entrypoints;
 use runtime_consent.omg as consent;
 
 public trait RuntimeConsentTests {
