@@ -2686,7 +2686,7 @@ fn lower_from_side_tables_internal(
             semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 64)
                 .expect("u64"),
         );
-        for (index, &(subject, measurement)) in context.layout_observations.iter().enumerate() {
+        for (index, entry_row) in context.layout_observations.iter().enumerate() {
             let expected_id = u64::try_from(index + 1)
                 .ok()
                 .and_then(semantic_vocabulary::ScalarApplicationId::new)
@@ -2697,14 +2697,23 @@ fn lower_from_side_tables_internal(
                         Unserved::Declaration("scalar application identity overflow"),
                     )
                 })?;
-            let inserted = elaboration.module.scalars.scalar_applications.insert(
-                terminal_psi::ScalarApplication::LayoutObservation {
-                    subject,
-                    measurement,
-                    semantics_version: terminal_psi::LayoutMeasurement::SEMANTICS_VERSION,
-                    scalar_type: u64_scalar,
-                },
-            );
+            let app = match *entry_row {
+                context::ScalarAppEntry::LayoutObservation(subject, measurement) => {
+                    terminal_psi::ScalarApplication::LayoutObservation {
+                        subject,
+                        measurement,
+                        semantics_version: terminal_psi::LayoutMeasurement::SEMANTICS_VERSION,
+                        scalar_type: u64_scalar,
+                    }
+                }
+                context::ScalarAppEntry::Evaluate(machine_id) => {
+                    terminal_psi::ScalarApplication::Evaluate {
+                        entry: terminal_psi::TargetMachineCallable::Machine(machine_id),
+                        scalar_type: u64_scalar,
+                    }
+                }
+            };
+            let inserted = elaboration.module.scalars.scalar_applications.insert(app);
             if inserted != Ok(expected_id) {
                 return Err(refuse(
                     entry,
@@ -3367,6 +3376,34 @@ fn lower_from_side_tables_internal(
                 }
                 if let Some(ref declared) = machine.declared_service_reach {
                     machine.published_service_ceiling = declared.clone();
+                } else {
+                    let mut inferred_services = Vec::new();
+                    for block in &machine.blocks {
+                        for op in &block.operations {
+                            match op.kind {
+                                terminal_psi::OperationKind::PortWrite { service, .. }
+                                | terminal_psi::OperationKind::GlobalDescriptorTable {
+                                    service,
+                                    ..
+                                } => inferred_services.push(service),
+                                terminal_psi::OperationKind::RegisterAccess {
+                                    service: Some(service),
+                                    ..
+                                } => inferred_services.push(service),
+                                _ => {}
+                            }
+                        }
+                        if let terminal_psi::Terminator::PrivilegeExit {
+                            machine_control,
+                            interrupt_control,
+                            ..
+                        } = &block.terminator
+                        {
+                            inferred_services.push(*machine_control);
+                            inferred_services.push(*interrupt_control);
+                        }
+                    }
+                    machine.published_service_ceiling.extend(inferred_services);
                 }
                 machine.published_synchronous_entries.sort_unstable();
                 machine.published_synchronous_entries.dedup();
@@ -4018,6 +4055,12 @@ fn lower_from_side_tables_internal(
             machine_envelopes
                 .iter()
                 .flatten()
+                .flat_map(|entry| entry.envelope.service_reach.iter().copied()),
+        )
+        .chain(
+            machine_envelopes
+                .iter()
+                .flatten()
                 .flat_map(|entry| entry.envelope.invocations.iter())
                 .filter_map(|invocation| match invocation {
                     terminal_psi::TerminalCallableInvocation::Service(service_id) => {
@@ -4130,24 +4173,50 @@ fn lower_from_side_tables_internal(
                             _ => None,
                         }
                     }
-                    context::ServiceKey::Intrinsic(service) => {
-                        Some((service.name().to_owned(), None, Vec::new(), None))
-                    }
+                    context::ServiceKey::Intrinsic(service) => Some((
+                        service.name().to_owned(),
+                        language_core::bundled_files::BundledFile::CoreAssembly
+                            .core_revision_digest(),
+                        Vec::new(),
+                        None,
+                    )),
                     context::ServiceKey::Unresolved(_) => None,
                 });
-            if let Some((ref name, Some(revision), ref parent_keys, _)) = service_decl_info {
+            let is_core_assembly_service = matches!(
+                service_decl_info
+                    .as_ref()
+                    .map(|(n, r, _, _)| (n.as_str(), r.is_some())),
+                Some((
+                    "MachineControl"
+                        | "PortIo"
+                        | "InterruptControl"
+                        | "InterruptEntry"
+                        | "RootMemoryAccess",
+                    false
+                ))
+            );
+            if let Some((ref name, revision_opt, ref parent_keys, _)) = service_decl_info
+                && (revision_opt.is_some() || is_core_assembly_service)
+            {
                 use application_identity::type_identity::encoding::{
                     CoordinateTag, atom, byte_atom, compound,
                 };
                 use application_identity::type_identity::vocabulary::{NameForm, OwnerForm};
                 let app_str = terminal_psi::core_marker_service_application(name.as_str());
-                let decl_str = compound(
-                    NameForm::Nominal,
-                    [
-                        byte_atom(OwnerForm::ToolchainSource, revision),
-                        atom(CoordinateTag::Path, name.as_str()),
-                    ],
-                );
+                let decl_str = if let Some(revision) = revision_opt {
+                    compound(
+                        NameForm::Nominal,
+                        [
+                            byte_atom(OwnerForm::ToolchainSource, revision),
+                            atom(CoordinateTag::Path, name.as_str()),
+                        ],
+                    )
+                } else {
+                    compound(
+                        NameForm::Nominal,
+                        [atom(CoordinateTag::Path, name.as_str())],
+                    )
+                };
                 let identity = identities.intern(&app_str);
                 let declaration_id = identities.intern(&decl_str);
                 let mut parents = Vec::new();
@@ -6361,7 +6430,12 @@ fn core_marker_revision(
         | CoreVocabulary::StandardInputService
         | CoreVocabulary::StandardOutputService
         | CoreVocabulary::StandardErrorService
-        | CoreVocabulary::ProcessArgumentsService => file.core_revision_digest(),
+        | CoreVocabulary::ProcessArgumentsService
+        | CoreVocabulary::MachineControlService
+        | CoreVocabulary::PortIoService
+        | CoreVocabulary::InterruptControlService
+        | CoreVocabulary::InterruptEntryService
+        | CoreVocabulary::RootMemoryAccessService => file.core_revision_digest(),
         _ => None,
     }
 }

@@ -1016,7 +1016,35 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     source,
                 }))
             }
-            PreparedConstValue::NullaryCase { .. } => Ok(None),
+            PreparedConstValue::NullaryCase { symbol_id } => {
+                let Some(ValueType::Record(record_id, _, _)) = result_type else {
+                    return Ok(None);
+                };
+                let Some(sym) = symbol_resolved_trees::side_table::SymbolId::new(symbol_id) else {
+                    return Ok(None);
+                };
+                let Some((owner, ordinal)) = self.context.resolved.variant_owner(sym) else {
+                    return Ok(None);
+                };
+                let Some(metadata) = self.context.record_metadata_for(record_id) else {
+                    return Ok(None);
+                };
+                if metadata.owner != Some(owner) || (ordinal as usize) >= metadata.case_names.len()
+                {
+                    return Ok(None);
+                }
+                Ok(Some(Expression {
+                    call_context: None,
+                    kind: ExpressionKind::Case {
+                        mutable_omission: None,
+                        case: ordinal as usize,
+                        fields: Vec::new(),
+                        erased: Vec::new(),
+                    },
+                    result: result_type,
+                    source,
+                }))
+            }
             PreparedConstValue::EvaluatedRef { index } => {
                 let Some(expected_ty) = result_type else {
                     return Ok(None);

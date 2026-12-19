@@ -268,6 +268,66 @@ impl<'a> SideTableContext<'a> {
                     _ => None,
                 }
             }
+            syntax_trees::expression::ExpressionNode::Call(call) => {
+                let callee_sym = self
+                    .resolved
+                    .expression_symbol(self.dense_index, call.callee)?;
+                let item_handle = self.item_for_symbol(callee_sym.raw())?;
+                let syntax_trees::item::Item::Machine(machine_decl) =
+                    self.syntax.items.item(item_handle)
+                else {
+                    return None;
+                };
+                if !machine_decl.contracts.is_empty() {
+                    return None;
+                }
+                let [state_handle] = self.syntax.items.state_handles(machine_decl.states) else {
+                    return None;
+                };
+                let state = self.syntax.items.state(*state_handle);
+                let [stmt_handle] = self.syntax.items.statements(state.statements) else {
+                    return None;
+                };
+                let syntax_trees::statement::StatementNode::Expression(body_expr) =
+                    self.syntax.statements.statement(*stmt_handle)
+                else {
+                    return None;
+                };
+                let params = self.syntax.items.state_parameters(state.parameters);
+                let arg_handles = self.syntax.expressions.expression_handles(call.arguments);
+                if params.len() != arg_handles.len() {
+                    return None;
+                }
+                let mut evaluated_args = Vec::with_capacity(arg_handles.len());
+                for &arg_handle in arg_handles {
+                    evaluated_args.push(self.evaluate_extent_expression(
+                        arg_handle,
+                        use_alias_const_params,
+                        depth + 1,
+                        specialization,
+                    )?);
+                }
+                if let syntax_trees::expression::ExpressionNode::Name { members, .. } =
+                    self.syntax.expressions.expression(*body_expr)
+                    && let [ident] = self.syntax.expressions.identifier_path_members(*members)
+                {
+                    let name = ident.as_str(self.syntax);
+                    if let Some(pos) = params.iter().position(|&p| {
+                        self.syntax
+                            .items
+                            .state_parameter(p)
+                            .name
+                            .as_str(self.syntax)
+                            == name
+                    }) {
+                        return Some(evaluated_args[pos]);
+                    }
+                }
+                if params.is_empty() {
+                    return self.evaluate_extent_expression(*body_expr, false, depth + 1, None);
+                }
+                None
+            }
             _ => None,
         }
     }
@@ -445,6 +505,40 @@ impl<'a> SideTableContext<'a> {
             && declaration.machines.is_empty()
             && declaration.type_parameters.is_empty())
         .then_some((file.path.as_path(), file.source.as_ref(), span))
+    }
+
+    pub(in super::super) fn resolve_assembly_service_key(
+        &self,
+        service: IntrinsicService,
+    ) -> ServiceKey {
+        let target_name = service.name();
+        if let Some(sources) = self.sources {
+            for (slot_index, maybe_item) in self.symbol_to_item.iter().enumerate() {
+                let Some(item_handle) = maybe_item else {
+                    continue;
+                };
+                let symbol_raw = (slot_index + 1) as u32;
+                if let syntax_trees::item::Item::Trait(trait_def) =
+                    self.syntax.items.item(*item_handle)
+                    && trait_def.is_boundary
+                    && trait_def.is_public
+                    && trait_def.machines.is_empty()
+                    && trait_def.type_parameters.is_empty()
+                    && trait_def.name.as_str(self.syntax) == target_name
+                    && let Some(file) = sources.get(trait_def.name.source_span().source_id)
+                    && file.origin == source_admission::SourceOrigin::Toolchain
+                    && file.path.file_name().and_then(|n| n.to_str()) == Some("assembly.omg")
+                    && self.resolved.intrinsic(symbol_raw)
+                        != Some(
+                            symbol_resolved_trees::side_table::IntrinsicDeclaration::MachineControl,
+                        )
+                    && let Some(sym) = SymbolId::new(symbol_raw)
+                {
+                    return ServiceKey::Declaration(sym);
+                }
+            }
+        }
+        ServiceKey::Intrinsic(service)
     }
 
     pub(in super::super) fn intern_service_key(
@@ -643,9 +737,8 @@ impl<'a> SideTableContext<'a> {
                 if self.resolved.intrinsic(owner.raw())
                     == Some(symbol_resolved_trees::side_table::IntrinsicDeclaration::MachineControl)
                 {
-                    services.push(self.intern_service_key(ServiceKey::Intrinsic(
-                        IntrinsicService::MachineControl,
-                    )));
+                    let key = self.resolve_assembly_service_key(IntrinsicService::MachineControl);
+                    services.push(self.intern_service_key(key));
                     continue;
                 }
                 let applied_args = self.applied_service_args(handle, param_names, &canonical_env);

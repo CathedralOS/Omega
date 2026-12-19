@@ -705,13 +705,8 @@ impl<'a> SideTableContext<'a> {
         subject: StructuralTypeId,
         measurement: terminal_psi::LayoutMeasurement,
     ) -> Checked<semantic_vocabulary::ScalarApplicationId> {
-        if let Some(existing_index) =
-            self.layout_observations
-                .iter()
-                .position(|&(existing_subject, existing_measurement)| {
-                    existing_subject == subject && existing_measurement == measurement
-                })
-        {
+        let target = ScalarAppEntry::LayoutObservation(subject, measurement);
+        if let Some(existing_index) = self.layout_observations.iter().position(|&e| e == target) {
             return u64::try_from(existing_index + 1)
                 .ok()
                 .and_then(semantic_vocabulary::ScalarApplicationId::new)
@@ -723,7 +718,38 @@ impl<'a> SideTableContext<'a> {
                     )
                 });
         }
-        self.layout_observations.push((subject, measurement));
+        self.layout_observations.push(target);
+        u64::try_from(self.layout_observations.len())
+            .ok()
+            .and_then(semantic_vocabulary::ScalarApplicationId::new)
+            .ok_or_else(|| {
+                refuse(
+                    machine_id,
+                    Construct::Machine,
+                    Unserved::Call("scalar application identity overflow"),
+                )
+            })
+    }
+
+    pub(crate) fn intern_evaluate_scalar_application(
+        &mut self,
+        machine_id: MachineId,
+        callee: MachineId,
+    ) -> Checked<semantic_vocabulary::ScalarApplicationId> {
+        let target = ScalarAppEntry::Evaluate(callee);
+        if let Some(existing_index) = self.layout_observations.iter().position(|&e| e == target) {
+            return u64::try_from(existing_index + 1)
+                .ok()
+                .and_then(semantic_vocabulary::ScalarApplicationId::new)
+                .ok_or_else(|| {
+                    refuse(
+                        machine_id,
+                        Construct::Machine,
+                        Unserved::Call("scalar application identity overflow"),
+                    )
+                });
+        }
+        self.layout_observations.push(target);
         u64::try_from(self.layout_observations.len())
             .ok()
             .and_then(semantic_vocabulary::ScalarApplicationId::new)

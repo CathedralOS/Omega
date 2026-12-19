@@ -639,14 +639,27 @@ impl<'a> SideTableContext<'a> {
                 }) {
                 application.instance
             } else {
-                let parameters = self
+                let width_param_name =
+                    super::super::contracts::domain_width_param_name(self, definition);
+                let parameters: Vec<_> = self
                     .syntax
                     .items
-                    .type_parameters(definition.type_parameters);
+                    .type_parameters(definition.type_parameters)
+                    .iter()
+                    .filter(|param| {
+                        width_param_name.as_deref() != Some(param.name.as_str(self.syntax))
+                    })
+                    .cloned()
+                    .collect();
                 if parameters.len() != arguments.len() {
                     return Err(unsupported());
                 }
                 let mut bindings = Vec::new();
+                if let Some(binding) =
+                    super::super::contracts::domain_width_const_binding(self, definition, scalar)
+                {
+                    bindings.push(binding);
+                }
                 for (parameter, &value) in parameters.iter().zip(&arguments) {
                     let syntax_trees::item::TypeParameterKind::Const { type_reference } =
                         parameter.kind
@@ -2521,18 +2534,18 @@ impl<'a> SideTableContext<'a> {
                 Unserved::Type("array type missing element TypeId"),
             )
         })?;
-        let extent_value = match self.typed.type_pool.array_extent(type_id) {
-            FixedArrayExtent::Literal(length) => length,
+        let array_extent = match self.typed.type_pool.array_extent(type_id) {
+            FixedArrayExtent::Literal(length) => terminal_psi::ArrayExtent::Literal(length),
             FixedArrayExtent::ConstParameter { symbol_slot } => {
                 let resolved_const = SymbolId::new(symbol_slot)
                     .and_then(|symbol| self.extent_for_symbol(machine_id, symbol, spec_type_args));
-                resolved_const.ok_or_else(|| {
+                terminal_psi::ArrayExtent::Literal(resolved_const.ok_or_else(|| {
                     refuse(
                         machine_id,
                         Construct::Machine,
                         Unserved::Type("unresolved const-parameter array extent"),
                     )
-                })?
+                })?)
             }
             FixedArrayExtent::Expression {
                 expression_slot, ..
@@ -2557,13 +2570,32 @@ impl<'a> SideTableContext<'a> {
                             Some((machine_id, spec_type_args)),
                         )
                     });
-                resolved_expr.ok_or_else(|| {
-                    refuse(
+                if let Some(length) = resolved_expr {
+                    terminal_psi::ArrayExtent::Literal(length)
+                } else if let Some(handle) = self
+                    .dense_index
+                    .expressions
+                    .handle_at(expression_slot as usize)
+                    && let syntax_trees::expression::ExpressionNode::Call(call) =
+                        self.syntax.expressions.expression(handle)
+                    && call.arguments.is_empty()
+                    && let Some(callee_sym) = self
+                        .resolved
+                        .expression_symbol(self.dense_index, call.callee)
+                    && let Some(callee_machine) = self
+                        .selected_machine_id(callee_sym)
+                        .or_else(|| self.machine_for_symbol(callee_sym.raw()))
+                {
+                    let app_id =
+                        self.intern_evaluate_scalar_application(machine_id, callee_machine)?;
+                    terminal_psi::ArrayExtent::Application(app_id)
+                } else {
+                    return Err(refuse(
                         machine_id,
                         Construct::Machine,
                         Unserved::Type("array extent missing or symbolic on side-table path"),
-                    )
-                })?
+                    ));
+                }
             }
             _ => {
                 return Err(refuse(
@@ -2626,10 +2658,10 @@ impl<'a> SideTableContext<'a> {
                 ));
             }
         };
-        let record_id = self.intern_fixed_array_record(
+        let record_id = self.intern_fixed_array_record_extent(
             element_record_id,
             qualification,
-            extent_value,
+            array_extent,
             array_multiplicity,
         );
         if element_reference.is_none() && spec_type_args.is_empty() {

@@ -4,17 +4,87 @@ use super::*;
 
 /// Lowers `domain ... requires ...` predicates for an `as +Domain` domain-entry cast
 /// into canonical `ExpressionKind::Establish` clauses with `self` bound to `ValueId(1)`.
+pub(in super::super) fn domain_width_param_name(
+    context: &SideTableContext<'_>,
+    domain_def: &DomainDefinition,
+) -> Option<String> {
+    if !domain_def.target_type.is_valid() {
+        return None;
+    }
+    let syntax_trees::types::TypeReferenceNode::Generic {
+        base_name,
+        arguments,
+        ..
+    } = context
+        .syntax
+        .type_references
+        .type_reference(domain_def.target_type)
+    else {
+        return None;
+    };
+    if !matches!(base_name.as_str(context.syntax), "u" | "i") {
+        return None;
+    }
+    let [width_arg] = context
+        .syntax
+        .type_references
+        .type_reference_handles(*arguments)
+    else {
+        return None;
+    };
+    match context.syntax.type_references.type_reference(*width_arg) {
+        syntax_trees::types::TypeReferenceNode::Named(ident) => {
+            Some(ident.as_str(context.syntax).to_owned())
+        }
+        syntax_trees::types::TypeReferenceNode::ConstExpression(width_expr) => {
+            let ExpressionNode::Name { members, .. } =
+                context.syntax.expressions.expression(*width_expr)
+            else {
+                return None;
+            };
+            let [ident] = context.syntax.expressions.identifier_path_members(*members) else {
+                return None;
+            };
+            Some(ident.as_str(context.syntax).to_owned())
+        }
+        _ => None,
+    }
+}
+
+pub(in super::super) fn domain_width_const_binding(
+    context: &SideTableContext<'_>,
+    domain_def: &DomainDefinition,
+    scalar_type: ScalarType,
+) -> Option<(String, ScalarTerm, ScalarType)> {
+    let ScalarType::Integer(int_type) = scalar_type else {
+        return None;
+    };
+    let bits = int_type.bits()?;
+    let name = domain_width_param_name(context, domain_def)?;
+    let u64_ty = IntegerType::new(IntegerSign::Unsigned, 64).expect("u64");
+    let term = ScalarTerm::integer_literal(u64_ty, bignum::BigInt::from(bits)).ok()?;
+    Some((name, term, ScalarType::Integer(u64_ty)))
+}
+
 pub(crate) fn lower_domain_entry_clauses(
     context: &SideTableContext<'_>,
     machine_id: MachineId,
     spec_type_args: &[u32],
     domain_def: &DomainDefinition,
     scalar_type: ScalarType,
-    const_bindings: Vec<(String, ScalarTerm, ScalarType)>,
+    mut const_bindings: Vec<(String, ScalarTerm, ScalarType)>,
 ) -> Checked<Vec<Proposition>> {
     let facts: Vec<ProofFact> = context.syntax.items.proof_facts(domain_def.facts).to_vec();
     if facts.is_empty() {
         return Ok(Vec::new());
+    }
+    if let Some((width_name, term, ty)) =
+        domain_width_const_binding(context, domain_def, scalar_type)
+        && !const_bindings
+            .iter()
+            .any(|(name, _, _)| name == &width_name)
+    {
+        const_bindings.push((width_name, term, ty));
     }
     let scope =
         ClauseScope::for_domain_entry(machine_id, spec_type_args, scalar_type, const_bindings);
@@ -39,7 +109,11 @@ pub(in super::super) fn domain_predicate(
 ) -> Checked<Proposition> {
     let clauses = match carrier {
         ValueType::Scalar(scalar, _) => {
-            let scope = ClauseScope::for_domain_entry(machine, &[], scalar, Vec::new());
+            let mut bindings = Vec::new();
+            if let Some(binding) = domain_width_const_binding(context, definition, scalar) {
+                bindings.push(binding);
+            }
+            let scope = ClauseScope::for_domain_entry(machine, &[], scalar, bindings);
             let mut clauses = Vec::new();
             lower_qualified_facts(context, &scope, definition, Some(carrier), &mut clauses)?;
             clauses
@@ -663,7 +737,14 @@ pub(super) fn lower_membership_fact_into(
     if let Some(domain_def) =
         resolve_membership_domain(context, domain_members, membership.value, None)
     {
-        return expand_domain_facts(context, scope, membership.value, domain_def, out);
+        return expand_domain_facts_with_args(
+            context,
+            scope,
+            membership.value,
+            domain_def,
+            membership.domain_arguments,
+            out,
+        );
     }
     let domain_name = domain_members
         .iter()
@@ -716,11 +797,12 @@ pub(super) fn try_lower_structural_case_membership(
     })
 }
 
-pub(super) fn expand_domain_facts(
+pub(super) fn expand_domain_facts_with_args(
     context: &SideTableContext<'_>,
     scope: &ClauseScope<'_>,
     value_expr: ExpressionHandle,
     domain_def: &DomainDefinition,
+    domain_arguments: arena::HandleSpan<syntax_trees::types::TypeReferenceHandle>,
     out: &mut Vec<Proposition>,
 ) -> Checked<()> {
     // Conditional propositions cannot unconditionally grant membership.
@@ -735,7 +817,14 @@ pub(super) fn expand_domain_facts(
     {
         return Err(super::super::access::unsupported(scope.machine_id));
     }
-    expand_carrier_predicates(context, scope, value_expr, domain_def, out)
+    expand_carrier_predicates_with_args(
+        context,
+        scope,
+        value_expr,
+        domain_def,
+        domain_arguments,
+        out,
+    )
 }
 
 pub(super) fn expand_carrier_predicates(
@@ -745,11 +834,29 @@ pub(super) fn expand_carrier_predicates(
     domain_def: &DomainDefinition,
     out: &mut Vec<Proposition>,
 ) -> Checked<()> {
+    expand_carrier_predicates_with_args(
+        context,
+        scope,
+        value_expr,
+        domain_def,
+        arena::HandleSpan::empty(),
+        out,
+    )
+}
+
+pub(super) fn expand_carrier_predicates_with_args(
+    context: &SideTableContext<'_>,
+    scope: &ClauseScope<'_>,
+    value_expr: ExpressionHandle,
+    domain_def: &DomainDefinition,
+    domain_arguments: arena::HandleSpan<syntax_trees::types::TypeReferenceHandle>,
+    out: &mut Vec<Proposition>,
+) -> Checked<()> {
     let facts: Vec<ProofFact> = context.syntax.items.proof_facts(domain_def.facts).to_vec();
     if facts.is_empty() {
         return Ok(());
     }
-    let domain_scope = if let Some((root_place, path, record_id)) =
+    let mut domain_scope = if let Some((root_place, path, record_id)) =
         resolve_structural_place(context, scope, value_expr)
     {
         scope.with_self_structural(root_place, path, record_id)
@@ -757,6 +864,37 @@ pub(super) fn expand_carrier_predicates(
         let (subject_term, subject_scalar) = lower_scalar_term(context, scope, value_expr, None)?;
         scope.with_self_scalar(subject_term, subject_scalar)
     };
+    if !domain_arguments.is_empty() {
+        let type_params = context
+            .syntax
+            .items
+            .type_parameters(domain_def.type_parameters);
+        let arg_handles = context
+            .syntax
+            .type_references
+            .type_reference_handles(domain_arguments);
+        for (param, &arg_ref) in type_params.iter().zip(arg_handles.iter()) {
+            let syntax_trees::item::TypeParameterKind::Const { type_reference } = param.kind else {
+                continue;
+            };
+            let syntax_trees::types::TypeReferenceNode::ConstExpression(arg_expr) =
+                context.syntax.type_references.type_reference(arg_ref)
+            else {
+                continue;
+            };
+            let param_scalar = context
+                .type_reference_type(type_reference)
+                .and_then(|ty| context.integer_type(ty))
+                .map(ScalarType::Integer);
+            if let Ok((term, scalar)) = lower_scalar_term(context, scope, *arg_expr, param_scalar) {
+                domain_scope.const_bindings.push((
+                    param.name.as_str(context.syntax).to_owned(),
+                    term,
+                    scalar,
+                ));
+            }
+        }
+    }
     for fact in facts {
         lower_proof_fact(context, &domain_scope, fact, out)?;
     }

@@ -783,7 +783,7 @@ pub(super) struct BodyLowerer<'a, 'ctx> {
     pub(super) source: MachineSource,
     state_index: usize,
     pub(super) machine_id: MachineId,
-    active_spec: Option<SpecId>,
+    pub(super) active_spec: Option<SpecId>,
     active_synthetic_spec: Option<usize>,
     pub(super) spec_type_args: &'a [u32],
     pub(super) scope: &'a mut SlotScope,

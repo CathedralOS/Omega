@@ -798,11 +798,26 @@ impl<'a> SideTableContext<'a> {
         length: u64,
         multiplicity: StructuralMultiplicity,
     ) -> StructuralTypeId {
+        self.intern_fixed_array_record_extent(
+            element,
+            qualification,
+            ArrayExtent::Literal(length),
+            multiplicity,
+        )
+    }
+
+    pub(crate) fn intern_fixed_array_record_extent(
+        &mut self,
+        element: StructuralTypeId,
+        qualification: Qualification,
+        length: ArrayExtent,
+        multiplicity: StructuralMultiplicity,
+    ) -> StructuralTypeId {
         for (existing_id, record) in self.records.iter() {
             if let StorageShape::FixedArray {
                 element: existing_elem,
                 qualification: existing_qual,
-                length: ArrayExtent::Literal(existing_len),
+                length: existing_len,
             } = record.shape
                 && existing_elem == element
                 && existing_qual == qualification
@@ -811,8 +826,13 @@ impl<'a> SideTableContext<'a> {
                 return existing_id;
             }
         }
+        let len_label = match length {
+            ArrayExtent::Literal(n) => format!("{n}"),
+            ArrayExtent::Application(app) => format!("app#{}", app.get()),
+            ArrayExtent::Parameter { .. } => "param".to_owned(),
+        };
         let identity = format!(
-            "[#{}{}; {length}]",
+            "[#{}{}; {len_label}]",
             element.get(),
             self.qualification_identity_suffix(qualification),
         );
@@ -823,7 +843,7 @@ impl<'a> SideTableContext<'a> {
             shape: StorageShape::FixedArray {
                 element,
                 qualification,
-                length: ArrayExtent::Literal(length),
+                length,
             },
             requires: Vec::new(),
             authored_layout: None,
