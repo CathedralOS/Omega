@@ -210,6 +210,10 @@ pub(super) fn fold_boolean_branches(
             .iter()
             .any(|s| matches!(s.role, SelectedSuccessorRole::OperationContinuation { .. }));
         let term_inst = terminator_instruction(&block.terminator);
+        let term_work_claim_ok = term_inst.provenance.work_settles_only_claimed_sites();
+        let mut work_barrier_after = term_inst.provenance.has_any_obligations()
+            || term_inst.kind.is_call_or_barrier()
+            || term_inst.kind.effect().may_trap;
         let term_reads_flags = term_inst
             .implicit_uses
             .iter()
@@ -227,6 +231,8 @@ pub(super) fn fold_boolean_branches(
         for idx in (0..block.instructions.len()).rev() {
             let inst = &block.instructions[idx];
             let not_mem = !has_mem_accesses || !mem_access_insts.contains(inst.id.0);
+            let work_movable = inst.provenance.work.is_empty()
+                || (can_transfer_to_term && term_work_claim_ok && !work_barrier_after);
             if is_materialize_boolean(&inst.kind) && inst.operands.len() == 1 {
                 let dst = inst.operands[0].virtual_register;
                 if use_counts.get(dst.0).copied().unwrap_or(0) == 0
@@ -234,10 +240,11 @@ pub(super) fn fold_boolean_branches(
                     && !origin_index.has_other(inst.id, dst)
                     && not_mem
                     && has_unpinned_operands(inst)
+                    && inst.implicit_defs.is_empty()
                     && inst.provenance.edges.is_empty()
                     && !inst.provenance.has_any_obligations()
                     && inst.provenance.work_settles_only_claimed_sites()
-                    && (can_transfer_to_term || inst.provenance.work.is_empty())
+                    && work_movable
                 {
                     remove_indices.push(idx);
                     continue;
@@ -248,10 +255,11 @@ pub(super) fn fold_boolean_branches(
                     && !origin_index.has_any(inst.id)
                     && not_mem
                     && has_unpinned_operands(inst)
+                    && inst.implicit_defs.iter().all(|u| flag_units.contains(u))
                     && inst.provenance.edges.is_empty()
                     && !inst.provenance.has_any_obligations()
                     && inst.provenance.work_settles_only_claimed_sites()
-                    && (can_transfer_to_term || inst.provenance.work.is_empty())
+                    && work_movable
                 {
                     remove_indices.push(idx);
                     continue;
@@ -263,6 +271,12 @@ pub(super) fn fold_boolean_branches(
                 || inst.clobbers.iter().any(|u| flag_units.contains(u))
             {
                 nzcv_live = false;
+            }
+            if inst.kind.is_call_or_barrier()
+                || inst.kind.effect().may_trap
+                || inst.provenance.has_any_obligations()
+            {
+                work_barrier_after = true;
             }
         }
         if !remove_indices.is_empty() {
@@ -4721,5 +4735,126 @@ mod liveness_worklist_tests {
             wrap_add.operands[0].virtual_register, v_abi_frag,
             "copy propagation should still forward AbiTransport copies into non-exact BitwiseXorI64"
         );
+    }
+
+    #[test]
+    fn fold_boolean_branches_does_not_move_work_across_barrier_or_trap() {
+        use operation_evidence::provenance::{PsiProvenance, WorkSettlement};
+        use register_environment::baseline_target_register_environment;
+        use selected_instructions::{
+            SelectedBlock, SelectedBlockId, SelectedBlockOrigin, SelectedFunctionContracts,
+            SelectedInstructionId, SelectedInstructionKind, SelectedInstructionProvenance,
+            SelectedOperand, SelectedTerminator, VirtualRegister, VirtualRegisterOrigin,
+        };
+        use semantic_vocabulary::{
+            BlockId, EdgeId, IntegerSign, IntegerType, MachineId, OperationId, ScalarType, ValueId,
+        };
+        use target::NativeTarget;
+
+        let env = baseline_target_register_environment(NativeTarget::linux_arm64()).unwrap();
+        let keys = env.selected_keys();
+        let cmp0_row = env.constraint(keys.compare_i64_zero).unwrap();
+        let gpr = cmp0_row.operands[0].class;
+        let u64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+
+        let build = |with_fence: bool| {
+            let op_id = OperationId::new(1).unwrap();
+            let mut cmp_prov = SelectedInstructionProvenance::default();
+            cmp_prov.operations.push(op_id);
+            cmp_prov.work.push(WorkSettlement {
+                site: PsiProvenance::Operation(op_id),
+                units: 1,
+            });
+            let mut insts = vec![SelectedInstruction {
+                id: SelectedInstructionId(1),
+                kind: SelectedInstructionKind::CompareI64Zero,
+                constraint: keys.compare_i64_zero,
+                operands: vec![SelectedOperand {
+                    operand: 0,
+                    virtual_register: VirtualRegisterId(0),
+                    access: RegisterOperandAccess::Use,
+                    class: gpr,
+                    fixed_view: None,
+                    tied_to: None,
+                    early_clobber: false,
+                }],
+                implicit_uses: cmp0_row.implicit_uses.clone(),
+                implicit_defs: cmp0_row.implicit_defs.clone(),
+                clobbers: cmp0_row.clobbers.clone(),
+                provenance: cmp_prov,
+            }];
+            if with_fence {
+                insts.push(SelectedInstruction {
+                    id: SelectedInstructionId(2),
+                    kind: SelectedInstructionKind::AtomicFence,
+                    constraint: keys.jump,
+                    operands: Vec::new(),
+                    implicit_uses: Vec::new(),
+                    implicit_defs: Vec::new(),
+                    clobbers: Vec::new(),
+                    provenance: SelectedInstructionProvenance::default(),
+                });
+            }
+            SelectedFunction {
+                contracts: std::sync::Arc::new(SelectedFunctionContracts {
+                    machine: MachineId::new(1).unwrap(),
+                    attachment: None,
+                    provenance: target_vocabulary::TerminalPsiProvenance::default(),
+                    structural: None,
+                    local_storage_slots: Vec::new(),
+                    outgoing_arguments: Vec::new(),
+                    calls: Vec::new(),
+                    normalized_foreign_calls: Vec::new(),
+                    memory_accesses: Vec::new(),
+                    boundary_settlements: Vec::new(),
+                    structural_block_parameters: Vec::new(),
+                    virtual_registers: vec![VirtualRegister {
+                        id: VirtualRegisterId(0),
+                        class: gpr,
+                        scalar_type: u64_ty,
+                        origin: VirtualRegisterOrigin::EntryParameter {
+                            source_value: ValueId::new(1).unwrap(),
+                            parameter_index: 0,
+                        },
+                        definition_site: None,
+                        entry_fixed_view: None,
+                    }],
+                }),
+                entry_block: SelectedBlockId(0),
+                blocks: vec![SelectedBlock {
+                    id: SelectedBlockId(0),
+                    origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                    instructions: insts,
+                    terminator: SelectedTerminator::Return {
+                        instruction: SelectedInstruction {
+                            id: SelectedInstructionId(3),
+                            kind: SelectedInstructionKind::ReturnUnit,
+                            constraint: keys.return_unit,
+                            operands: Vec::new(),
+                            implicit_uses: Vec::new(),
+                            implicit_defs: Vec::new(),
+                            clobbers: Vec::new(),
+                            provenance: SelectedInstructionProvenance::default(),
+                        },
+                        psi_return_edge: EdgeId::new(1).unwrap(),
+                    },
+                }]
+                .into(),
+            }
+        };
+
+        let mut clean = build(false);
+        assert!(
+            fold_boolean_branches(&mut clean, &env, |_| false),
+            "dead work-bearing CompareI64Zero without barrier should fold onto Return"
+        );
+        assert!(clean.blocks[0].instructions.is_empty());
+
+        let mut fenced = build(true);
+        assert!(
+            !fold_boolean_branches(&mut fenced, &env, |_| false),
+            "dead work-bearing CompareI64Zero must not move work across AtomicFence"
+        );
+        assert_eq!(fenced.blocks[0].instructions.len(), 2);
     }
 }
