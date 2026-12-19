@@ -418,6 +418,23 @@ fn euclids_step_without_its_law_is_refused() {
 }
 
 #[test]
+fn core_rat_constructors_reduce_using_gcd_positive() {
+    let (output, report) = check("core_rat/pass/constructors");
+    assert_eq!(output.status.code(), Some(0), "{report}");
+}
+
+#[test]
+fn gcd_positive_without_its_law_is_refused() {
+    let (output, report) = check("core_rat/fail/gcd_positive_without_its_law");
+    assert_eq!(output.status.code(), Some(1), "{report}");
+    assert!(
+        report.contains("cannot prove ensures contract for `gcd_positive_at`")
+            && report.contains(UNPROVED),
+        "{report}"
+    );
+}
+
+#[test]
 fn a_machine_that_recurses_on_a_computed_value_of_local_data_is_refused() {
     // `Peano` is the program's own data, so no natural order checks the
     // descent of `drain(before(a))`.

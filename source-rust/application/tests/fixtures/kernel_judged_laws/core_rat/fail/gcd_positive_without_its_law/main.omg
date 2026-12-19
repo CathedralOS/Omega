@@ -1,0 +1,14 @@
+// Negative twin of `core_rat/pass/constructors`: drops the `gcd_positive` citation.
+use {omega}/language/core/math/nat.omg;
+
+machine gcd_positive_at(numerator: |nat|::Nat, denominator: |nat|::Nat)
+requires
+    |nat|::Positive(denominator)
+ensures
+    |nat|::Positive(|nat|::gcd(numerator, denominator))
+{
+}
+
+data Main { }
+
+machine entry_start() { }
