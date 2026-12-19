@@ -1,5 +1,9 @@
-// Unified package entrypoints for Stage 03 entry-planning hosted entry stubs
-// and Windows internet auxiliary export lowering.
+// Hosted entry planning entry point (`entry_planning_hosted`).
+//
+// Directory map:
+// - `hosted.omg`: entry facade
+// - `hosted_entry.omg`: hosted entry stubs
+// - `windows_internet.omg`: Windows internet auxiliary export lowering
 
 use hosted_entry.omg as he;
 use windows_internet.omg as wi;

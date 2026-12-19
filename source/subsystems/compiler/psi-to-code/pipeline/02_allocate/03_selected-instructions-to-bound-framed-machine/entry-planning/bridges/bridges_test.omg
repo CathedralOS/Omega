@@ -1,6 +1,6 @@
 use bridge_values.omg as bv;
 use native_foreign_bridge.omg as nf;
-use bridges_entrypoints.omg as ep;
+use bridges.omg as ep;
 
 public trait EntryBridgesTests {
     machine run()

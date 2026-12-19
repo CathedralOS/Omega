@@ -2,7 +2,7 @@ use {backend_target}/target_profile.omg as tp;
 use bridge_values.omg as bv;
 use activation_and_imports.omg as ai;
 use entry_planning_envelope.omg as env;
-use entry_planning_entrypoints.omg as entry;
+use entry_planning.omg as entry;
 
 public data EntryTestBufs {
     alloc: |bv|::FrameAllocator;

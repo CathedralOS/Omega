@@ -1,3 +1,9 @@
+// Body CPU state entry point (`body_cpu`).
+//
+// Directory map:
+// - `body_cpu.omg`: body CPU state footprints and planned call effects
+// - `callable_entry.omg`: callable entry transport planning
+//
 // Stage 03 closed selected instruction and frame CPU-state footprint planning.
 // 1:1 port of source-rust/.../entry-planning/src/body_cpu.rs with stack-inline
 // 256-bit machine visited bitset and caller-owned flat worklist/instruction tables.

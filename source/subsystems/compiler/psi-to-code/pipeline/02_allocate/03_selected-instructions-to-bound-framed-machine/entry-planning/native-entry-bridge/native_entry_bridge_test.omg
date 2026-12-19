@@ -1,6 +1,5 @@
 use protocol.omg as pr;
 use native_entry_bridge.omg as neb;
-use native_entry_bridge_entrypoints.omg as ep;
 
 public data Trap {}
 
@@ -741,10 +740,10 @@ public machine test_native_entry_bridge_entrypoints_wiring()
     satisfies NativeEntryBridgeTests::run
     crashes? Trap
 {
-    assert_true(|ep|::native_entry_bridge_is_vector_reg(|pr|::REG_VEC_BASE));
-    assert_true(!|ep|::native_entry_bridge_is_vector_reg(|pr|::REG_X86_RAX));
-    assert_true(|ep|::native_entry_bridge_is_pow2_u16(16u16));
-    assert_true(!|ep|::native_entry_bridge_is_pow2_u16(3u16));
+    assert_true(|pr|::is_vector_reg(|pr|::REG_VEC_BASE));
+    assert_true(!|pr|::is_vector_reg(|pr|::REG_X86_RAX));
+    assert_true(|pr|::is_pow2_u16(16u16));
+    assert_true(!|pr|::is_pow2_u16(3u16));
 
     let empty_p: [|pr|::ValuePlacementSpec; 0] = [];
     let empty_j: [|neb|::ParameterJoinSpec; 0] = [];
@@ -776,7 +775,7 @@ public machine test_native_entry_bridge_entrypoints_wiring()
         },
         stack_commit_granule: 0u64
     };
-    let bad_res: |neb|::BridgePlanResult = |ep|::native_entry_bridge_plan(bad_req, @empty_p[..], @empty_p[..], @empty_j[..], 0u64, @mutable ops[..]);
+    let bad_res: |neb|::BridgePlanResult = |neb|::plan_native_entry_bridge(bad_req, @empty_p[..], @empty_p[..], @empty_j[..], 0u64, @mutable ops[..]);
     assert_true(bad_res.status != |pr|::NEB_OK);
 
     let ok_req: |neb|::NativeEntryBridgeRequestSpec = |neb|::NativeEntryBridgeRequestSpec {
@@ -806,6 +805,6 @@ public machine test_native_entry_bridge_entrypoints_wiring()
         },
         stack_commit_granule: 4096u64
     };
-    let ok_res: |neb|::BridgePlanResult = |ep|::native_entry_bridge_plan(ok_req, @empty_p[..], @empty_p[..], @empty_j[..], 0u64, @mutable ops[..]);
+    let ok_res: |neb|::BridgePlanResult = |neb|::plan_native_entry_bridge(ok_req, @empty_p[..], @empty_p[..], @empty_j[..], 0u64, @mutable ops[..]);
     assert_true(ok_res.status == |pr|::NEB_OK);
 }
