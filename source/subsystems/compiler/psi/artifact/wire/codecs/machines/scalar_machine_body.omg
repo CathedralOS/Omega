@@ -2223,14 +2223,33 @@ machine record_arguments(
     }
 }
 
+machine aliases_open_view(
+    locals: @|local_records|::Locals,
+    current: u64,
+    place: u64,
+    remaining: u64
+) -> bool
+    terminates by remaining
+{
+    transition {
+        remaining == 0 -> true,
+        current == 0 || current > locals.slots.length -> false,
+        current == place -> true,
+        !locals.slots[current - 1].byte_view -> false,
+        _ -> aliases_open_view(locals, locals.slots[current - 1].origin, place, remaining - 1)
+    }
+}
+
 machine pass_argument(
     locals: @mutable |local_records|::Locals,
     source: @|operands|::StructuralArgument,
     input: @mutable |inputs|::Input
 ) -> bool {
     let place: u64 = source.place;
+    let disjoint_from_open_view: bool = locals.open_reference == 0 || (locals.open_reference <= locals.slots.length && locals.slots[locals.open_reference - 1].byte_view
+        && !aliases_open_view(locals, locals.open_reference, place, locals.slots.length));
     transition {
-        locals.open_reference == 0 && source.path.len != 0 -> {
+        disjoint_from_open_view && source.path.len != 0 -> {
             mutable path: |local_records|::FieldPath;
             let status: u8 = |local_records|::operand_field_path(@source.path, @mutable path);
             transition {
@@ -2276,7 +2295,7 @@ machine pass_argument(
                 }
             }
         },
-        locals.open_reference == 0 -> |local_records|::pass_record(locals, place, source.access),
+        disjoint_from_open_view -> |local_records|::pass_record(locals, place, source.access),
         place == 0 || place > locals.slots.length || locals.open_reference != place -> false,
         locals.slots[place - 1].byte_view ->
             source.path.len == 0 && locals.slots[place - 1].live && (source.access == |tags|::ACCESS_SHARED_BORROW || (locals.slots[place - 1].view_mutable
@@ -2674,7 +2693,7 @@ public machine establish_byte_view(
     }
 }
 
-machine read_operands(
+public machine read_operands(
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor,
     op: @mutable ScalarOperation,
@@ -2750,7 +2769,7 @@ machine read_operands(
             write_element_view(bytes, pos, op, locals) && (locals.open_reference == 0 || op.left == locals.open_reference),
         locals.open_reference != 0 && (op.kind == |structural|::OP_BYTE_SEQUENCE_READ || op.kind == |storage_ops|::OP_ELEMENT_VIEW_READ || op.kind == |storage_ops|::OP_ELEMENT_VIEW_READ_PROJECTED || op.kind == |structural|::OP_BYTE_SEQUENCE_LENGTH || op.kind == |structural|::OP_ELEMENT_VIEW_LENGTH) && locals.open_reference <= locals.slots.length && locals.slots[locals.open_reference - 1].byte_view ->
             read_collection(bytes, pos, op, locals) && op.left == locals.open_reference,
-        locals.open_reference != 0 && (storage_operation(op.kind) || (unit_operation(op.kind) && op.kind != UNIT_CALL)) -> false,
+        locals.open_reference != 0 && ((storage_operation(op.kind) && !returns_record(op.kind)) || (unit_operation(op.kind) && op.kind != UNIT_CALL)) -> false,
         locals.open_reference != 0 && op.kind != |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED && (local_record_operation(op.kind) || op.kind == |structural|::OP_PRIMITIVE_SCALAR_READ) ->
             false,
         op.kind == |structural|::OP_ESTABLISH_ELEMENT_VIEW || op.kind == |structural|::OP_ESTABLISH_MUTABLE_ELEMENT_VIEW ->
@@ -2768,21 +2787,26 @@ machine read_operands(
                     let place: u64 = produced.prefix.slot_id;
                     let home: |local_records|::Place = |local_records|::establish(produced, op.id, locals);
                     let record: |inputs|::RecordResult = record_result(layout, place, place, home);
-                    locals.ordered = locals.ordered || !entry;
-                    // A linked return substitutes the callee's declared origins
-                    // for this operation result. Keep its local ID until then.
-                    match record.reference && place > 0 && place <= locals.slots.length {
-                        true -> {
-                            locals.open_reference = place;
-                            locals.slots[place - 1].origin = place;
-                            locals.slots[place - 1].from_call = true;
-                        },
-                        false -> {}
-                    };
-                    op.record_result = record;
-                    op.result.scalar_type = result_carrier(layout, record);
-                    op.kind = SCALAR_CALL;
-                    home.live && record.storage != 0 && (home.case_count == 0 || |local_records|::bind_sum(locals, place))
+                    transition locals.open_reference != 0 && record.reference {
+                        true -> false,
+                        false -> {
+                            locals.ordered = locals.ordered || !entry;
+                            // A linked return substitutes the callee's declared origins
+                            // for this operation result. Keep its local ID until then.
+                            match record.reference && place > 0 && place <= locals.slots.length {
+                                true -> {
+                                    locals.open_reference = place;
+                                    locals.slots[place - 1].origin = place;
+                                    locals.slots[place - 1].from_call = true;
+                                },
+                                false -> {}
+                            };
+                            op.record_result = record;
+                            op.result.scalar_type = result_carrier(layout, record);
+                            op.kind = SCALAR_CALL;
+                            home.live && record.storage != 0 && (home.case_count == 0 || |local_records|::bind_sum(locals, place))
+                        }
+                    }
                 }
             }
         },
