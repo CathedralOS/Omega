@@ -34302,6 +34302,426 @@ public machine main() -> u8 {
     return pos, neg
 
 
+def signed_cast_divmod_equation_and_index_proof_cases():
+    """PR #164: signed widening/narrowing casts, joint div/rem guard, record-field strict order, widened snapshot, match sentinel, <=/!= sum, active match local, and equation word upper."""
+    def pos_case(name, src):
+        wire, _, _, _ = encode([("app", 0)], [], [(0, src)], 0, b"main", paths=["main.omg"])
+        return (name, wire, 42)
+
+    def neg_case(name, src, status, needle):
+        wire, _, _, rows = encode([("app", 0)], [], [(0, src)], 0, b"main", paths=["main.omg"])
+        return (name, wire, (status, rows[0][1] + src.index(needle)))
+
+    pos_signed_mul_and_casts = b"""public machine compute_disp(cur_disp: i32, base_off: u32, idx_delta: i32, scale: u8) -> i32 {
+    let scaled: i64 = (idx_delta as i64) * (scale as i64);
+    let total: i64 = (cur_disp as i64) + (base_off as i64) + scaled;
+    match total >= -2147483648i64 && total <= 2147483647i64 {
+        true -> total as i32,
+        false -> 0i32
+    }
+}
+
+public machine narrow_u32(value: i64) -> u32 {
+    match value >= 0i64 && value <= 4294967295i64 {
+        true -> value as u32,
+        false -> 0u32
+    }
+}
+
+public machine main() -> u8 {
+    let d: i32 = compute_disp(10i32, 8u32, 3i32, 8u8);
+    let u: u32 = narrow_u32(3000000000i64);
+    match d == 42i32 && u == 3000000000u32 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+
+    neg_i64_to_i32_missing_lo = b"""public machine bad_narrow(total: i64) -> i32 {
+    match total <= 2147483647i64 {
+        true -> total as i32,
+        false -> 0i32
+    }
+}
+
+public machine main() -> u8 {
+    let x: i32 = bad_narrow(42i64);
+    match x == 42i32 { true -> 42u8, false -> 1u8 }
+}
+"""
+
+    neg_i64_to_u32_above_max = b"""public machine bad_narrow_u32(value: i64) -> u32 {
+    match value >= 0i64 && value <= 4294967296i64 {
+        true -> value as u32,
+        false -> 0u32
+    }
+}
+
+public machine main() -> u8 {
+    let x: u32 = bad_narrow_u32(42i64);
+    match x == 42u32 { true -> 42u8, false -> 1u8 }
+}
+"""
+
+    pos_joint_div_rem_guard = b"""public machine safe_div_rem(val: i64, lits: @[i64], idx: u64) -> i64
+    requires idx < lits.length
+{
+    let lit: i64 = lits[idx];
+    let i64_min: i64 = -9223372036854775807i64 - 1i64;
+    transition lit == 0i64 || (val == i64_min && lit == -1i64) {
+        true -> 0i64,
+        false -> {
+            transition val % lit != 0i64 {
+                true -> 1i64,
+                false -> val / lit
+            }
+        }
+    }
+}
+
+public machine main() -> u8 {
+    let lits: [i64; 1] = [2i64];
+    match safe_div_rem(84i64, @lits[..], 0u64) == 42i64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+
+    neg_div_rem_missing_min_guard = b"""public machine bad_rem(val: i64, lits: @[i64], idx: u64) -> i64
+    requires idx < lits.length
+{
+    let lit: i64 = lits[idx];
+    transition lit == 0i64 {
+        true -> 0i64,
+        false -> val % lit
+    }
+}
+
+public machine main() -> u8 {
+    let lits: [i64; 1] = [2i64];
+    match bad_rem(84i64, @lits[..], 0u64) == 0i64 { true -> 42u8, false -> 1u8 }
+}
+"""
+
+    pos_field_order_strict_slice = b"""public data Header { slot_count: u64; other_count: u64; }
+
+public machine read_slot(header: Header, slots: @[u64], slot_offset: u64) -> u64
+    requires slot_offset <= header.slot_count && header.slot_count <= slots.length
+{
+    match slot_offset == header.slot_count {
+        true -> 0u64,
+        false -> slots[slot_offset]
+    }
+}
+
+public machine main() -> u8 {
+    let h: Header = Header { slot_count: 2u64, other_count: 0u64 };
+    let slots: [u64; 2] = [42u64, 7u64];
+    match read_slot(h, @slots[..], 0u64) == 42u64 { true -> 42u8, false -> 1u8 }
+}
+"""
+
+    neg_field_order_wrong_field = b"""public data Header { slot_count: u64; other_count: u64; }
+
+public machine bad_read_slot(header: Header, slots: @[u64], slot_offset: u64) -> u64
+    requires slot_offset <= header.other_count && header.slot_count <= slots.length
+{
+    match slot_offset == header.other_count {
+        true -> 0u64,
+        false -> slots[slot_offset]
+    }
+}
+
+public machine main() -> u8 {
+    let h: Header = Header { slot_count: 1u64, other_count: 2u64 };
+    let slots: [u64; 2] = [42u64, 7u64];
+    match bad_read_slot(h, @slots[..], 0u64) == 42u64 { true -> 42u8, false -> 1u8 }
+}
+"""
+
+    pos_widened_cast_snapshot = b"""public data ArenaHeader { count: u32; }
+
+public machine push_term(header: @mutable ArenaHeader, terms: @mutable [u64], value: u64) -> u32 {
+    match (header.count as u64) >= terms.length || header.count >= 4294967294u32 {
+        true -> 4294967295u32,
+        _ -> {
+            let term_id: u32 = header.count;
+            terms[term_id as u64] = value;
+            header.count = term_id + 1u32;
+            term_id
+        }
+    }
+}
+
+public machine main() -> u8 {
+    mutable h: ArenaHeader = ArenaHeader { count: 0u32 };
+    mutable terms: [u64; 2] = [0u64, 0u64];
+    let id: u32 = push_term(@mutable h, @mutable terms[..], 42u64);
+    match id == 0u32 && terms[0u64] == 42u64 { true -> 42u8, false -> 1u8 }
+}
+"""
+
+    neg_widened_cast_mutated_before_snapshot = b"""public data ArenaHeader { count: u32; }
+
+public machine bad_push_term(header: @mutable ArenaHeader, terms: @mutable [u64], value: u64) -> u32 {
+    match (header.count as u64) >= terms.length || header.count >= 4294967294u32 {
+        true -> 4294967295u32,
+        _ -> {
+            header.count = header.count + 1u32;
+            let term_id: u32 = header.count;
+            terms[term_id as u64] = value;
+            term_id
+        }
+    }
+}
+
+public machine main() -> u8 {
+    mutable h: ArenaHeader = ArenaHeader { count: 0u32 };
+    mutable terms: [u64; 2] = [0u64, 0u64];
+    let id: u32 = bad_push_term(@mutable h, @mutable terms[..], 42u64);
+    match id == 1u32 { true -> 42u8, false -> 1u8 }
+}
+"""
+
+    pos_match_sentinel_call_index = b"""const NO_VAL_ID: u64 = 18446744073709551615u64;
+
+machine find_slot(table: @[u64], len: u64) -> u64
+    requires len <= table.length
+    ensures result == NO_VAL_ID || result < len
+{
+    match len == 0u64 {
+        true -> NO_VAL_ID,
+        false -> 0u64
+    }
+}
+
+public machine read_flag(table: @[u64], len: u64, enabled: bool) -> u64
+    requires len <= table.length
+{
+    let slot: u64 = match enabled {
+        true -> find_slot(table, len),
+        false -> NO_VAL_ID
+    };
+    match slot != NO_VAL_ID {
+        true -> table[slot],
+        false -> 0u64
+    }
+}
+
+public machine main() -> u8 {
+    let table: [u64; 2] = [42u64, 9u64];
+    match read_flag(@table[..], 2u64, true) == 42u64 { true -> 42u8, false -> 1u8 }
+}
+"""
+
+    neg_match_sentinel_wrong_guard = b"""const NO_VAL_ID: u64 = 18446744073709551615u64;
+
+machine find_slot(table: @[u64], len: u64) -> u64
+    requires len <= table.length
+    ensures result == NO_VAL_ID || result < len
+{
+    match len == 0u64 {
+        true -> NO_VAL_ID,
+        false -> 0u64
+    }
+}
+
+public machine bad_read_flag(table: @[u64], len: u64, enabled: bool) -> u64
+    requires len <= table.length
+{
+    let slot: u64 = match enabled {
+        true -> find_slot(table, len),
+        false -> NO_VAL_ID
+    };
+    match slot != 0u64 {
+        true -> table[slot],
+        false -> 0u64
+    }
+}
+
+public machine main() -> u8 {
+    let table: [u64; 2] = [42u64, 9u64];
+    match bad_read_flag(@table[..], 2u64, true) == 0u64 { true -> 42u8, false -> 1u8 }
+}
+"""
+
+    pos_sum_le_ne_upgrade = b"""public data TextSpan { offset: u64; len: u64; }
+
+public machine boundary_byte(pool: @[u8], candidate: TextSpan, prefix: TextSpan) -> u8 {
+    transition candidate.offset <= pool.length && prefix.offset <= pool.length {
+        false -> 0u8,
+        true -> {
+            let c_avail: u64 = pool.length - candidate.offset;
+            transition candidate.len <= c_avail {
+                false -> 0u8,
+                true -> {
+                    transition candidate.len < prefix.len {
+                        true -> 0u8,
+                        _ -> {
+                            transition candidate.len == prefix.len {
+                                true -> 0u8,
+                                _ -> {
+                                    let boundary: u64 = candidate.offset + prefix.len;
+                                    pool[boundary]
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine main() -> u8 {
+    let pool: [u8; 4] = [1u8, 2u8, 42u8, 4u8];
+    let c: TextSpan = TextSpan { offset: 1u64, len: 2u64 };
+    let p: TextSpan = TextSpan { offset: 0u64, len: 1u64 };
+    boundary_byte(@pool[..], c, p)
+}
+"""
+
+    neg_sum_le_without_ne = b"""public data TextSpan { offset: u64; len: u64; }
+
+public machine bad_boundary_byte(pool: @[u8], candidate: TextSpan, prefix: TextSpan) -> u8 {
+    transition candidate.offset <= pool.length && prefix.offset <= pool.length {
+        false -> 0u8,
+        true -> {
+            let c_avail: u64 = pool.length - candidate.offset;
+            transition candidate.len <= c_avail {
+                false -> 0u8,
+                true -> {
+                    transition candidate.len < prefix.len {
+                        true -> 0u8,
+                        _ -> {
+                            let boundary: u64 = candidate.offset + prefix.len;
+                            pool[boundary]
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine main() -> u8 {
+    let pool: [u8; 4] = [1u8, 2u8, 42u8, 4u8];
+    let c: TextSpan = TextSpan { offset: 1u64, len: 2u64 };
+    let p: TextSpan = TextSpan { offset: 0u64, len: 1u64 };
+    bad_boundary_byte(@pool[..], c, p)
+}
+"""
+
+    pos_active_match_local_index = b"""public machine write_owner(has_owner: bool, owner_val: u64, out: @mutable [u64]) -> u64 {
+    let owner_pkg: u64 = match has_owner {
+        true -> 1u64,
+        _ -> 0u64
+    };
+    let pkgs_fit: bool = owner_pkg <= out.length;
+    transition !pkgs_fit {
+        true -> 0u64,
+        _ -> {
+            transition has_owner {
+                true -> {
+                    out[0u64] = owner_val;
+                    out[0u64]
+                },
+                _ -> 0u64
+            }
+        }
+    }
+}
+
+public machine main() -> u8 {
+    mutable out: [u64; 1] = [0u64];
+    match write_owner(true, 42u64, @mutable out[..]) == 42u64 { true -> 42u8, false -> 1u8 }
+}
+"""
+
+    neg_active_match_local_wrong_arm = b"""public machine bad_write_owner(has_owner: bool, owner_val: u64, out: @mutable [u64]) -> u64 {
+    let owner_pkg: u64 = match has_owner {
+        true -> 1u64,
+        _ -> 0u64
+    };
+    let pkgs_fit: bool = owner_pkg <= out.length;
+    transition !pkgs_fit {
+        true -> 0u64,
+        _ -> {
+            transition has_owner {
+                true -> 0u64,
+                _ -> {
+                    out[0u64] = owner_val;
+                    out[0u64]
+                }
+            }
+        }
+    }
+}
+
+public machine main() -> u8 {
+    mutable out: [u64; 1] = [0u64];
+    match bad_write_owner(false, 42u64, @mutable out[..]) == 42u64 { true -> 42u8, false -> 1u8 }
+}
+"""
+
+    pos_equation_word_upper = b"""const MAX_BLOCKS: u64 = 100000u64;
+
+public machine measure_step(blocks: @[u64], stride: u64, unvisited: u64, sp: u64) -> u64
+    requires blocks.length <= MAX_BLOCKS && stride == blocks.length + 1u64 && unvisited <= blocks.length && sp <= blocks.length
+{
+    let cur_measure: u64 = stride * unvisited + sp;
+    cur_measure
+}
+
+public machine main() -> u8 {
+    let blocks: [u64; 5] = [1u64, 2u64, 3u64, 4u64, 5u64];
+    match measure_step(@blocks[..], 6u64, 5u64, 0u64) == 30u64 &&
+        measure_step(@blocks[..], 6u64, 5u64, 5u64) == 35u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+
+    neg_equation_word_upper_unbounded = b"""public machine bad_measure_step(blocks: @[u64], stride: u64, unvisited: u64, sp: u64) -> u64
+    requires stride == blocks.length + 1u64 && unvisited <= blocks.length && sp <= blocks.length
+{
+    let cur_measure: u64 = stride * unvisited + sp;
+    cur_measure
+}
+
+public machine main() -> u8 {
+    let blocks: [u64; 5] = [1u64, 2u64, 3u64, 4u64, 5u64];
+    match bad_measure_step(@blocks[..], 6u64, 5u64, 5u64) == 35u64 { true -> 42u8, false -> 1u8 }
+}
+"""
+
+    return (
+        [
+            pos_case("pr164-signed-mul-and-narrow-casts", pos_signed_mul_and_casts),
+            pos_case("pr164-joint-div-rem-guard", pos_joint_div_rem_guard),
+            pos_case("pr164-field-order-strict-slice", pos_field_order_strict_slice),
+            pos_case("pr164-widened-cast-snapshot", pos_widened_cast_snapshot),
+            pos_case("pr164-match-sentinel-call-index", pos_match_sentinel_call_index),
+            pos_case("pr164-sum-le-ne-upgrade", pos_sum_le_ne_upgrade),
+            pos_case("pr164-active-match-local-index", pos_active_match_local_index),
+            pos_case("pr164-equation-word-upper", pos_equation_word_upper),
+        ],
+        [
+            neg_case("pr164-neg-i64-to-i32-missing-lo", neg_i64_to_i32_missing_lo, 2, b"total as i32"),
+            neg_case("pr164-neg-i64-to-u32-above-max", neg_i64_to_u32_above_max, 2, b"value as u32"),
+            neg_case("pr164-neg-div-rem-missing-min-guard", neg_div_rem_missing_min_guard, 2, b"% lit"),
+            neg_case("pr164-neg-field-order-wrong-field", neg_field_order_wrong_field, 2, b"slots[slot_offset]"),
+            neg_case("pr164-neg-widened-cast-mutated-before-snapshot", neg_widened_cast_mutated_before_snapshot, 2, b"terms[term_id as u64]"),
+            neg_case("pr164-neg-match-sentinel-wrong-guard", neg_match_sentinel_wrong_guard, 2, b"table[slot]"),
+            neg_case("pr164-neg-sum-le-without-ne", neg_sum_le_without_ne, 2, b"pool[boundary]"),
+            neg_case("pr164-neg-active-match-local-wrong-arm", neg_active_match_local_wrong_arm, 2, b"out[0u64]"),
+            neg_case("pr164-neg-equation-word-upper-unbounded", neg_equation_word_upper_unbounded, 2, b"* unvisited"),
+        ],
+    )
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -34803,6 +35223,9 @@ if __name__ == "__main__":
     cv_pr165_pos, cv_pr165_neg = contracts_subword_cyclic_wide_field_and_joined_exit_cases()
     programs.extend(cv_pr165_pos)
     refusals.extend(cv_pr165_neg)
+    ai_pr164_pos, ai_pr164_neg = signed_cast_divmod_equation_and_index_proof_cases()
+    programs.extend(ai_pr164_pos)
+    refusals.extend(ai_pr164_neg)
     run_cases(__doc__, programs, refusals)
 
 

@@ -1450,7 +1450,41 @@ machine OmegaScalarCompiler::transitive_guard_lower_ordered(
     let m: i32 = self.unwrap_unsigned_widening(subject);
     transition self.value_kinds[u] {
         OmegaCheckedValueKind::Place -> mid_kind(u, m)
+        OmegaCheckedValueKind::Literal -> lit_match_local(self.value_payloads[u], m)
         _ -> 0
+    }
+    machine lit_match_local(uval: i32, m: i32) {
+        let orig: i32 = self.immutable_value_source(m);
+        transition (uval >= 0) && (orig != m) {
+            true -> lit_match_kind(uval, orig)
+            _ -> 0
+        }
+    }
+    machine lit_match_kind(uval: i32, orig: i32) {
+        transition self.value_kinds[orig] {
+            OmegaCheckedValueKind::MatchExpr -> lit_match_row(uval, self.parser.expressions[orig], (strength == 1) && (strict == 0))
+            _ -> 0
+        }
+    }
+    machine lit_match_row(uval: i32, row: OmegaExpressionSyntax, need_strict: i32) {
+        transition (row.payload0 >= 0) && (row.payload1 >= 0) {
+            true -> lit_match_arm(uval, row, self.parser.match_arms[row.payload0], need_strict)
+            _ -> 0
+        }
+    }
+    machine lit_match_arm(uval: i32, row: OmegaExpressionSyntax, choice: OmegaValueMatchArm, need_strict: i32) {
+        transition choice.next_arm < 0 {
+            true -> lit_match_select(uval, row, choice, need_strict)
+            _ -> 0
+        }
+    }
+    machine lit_match_select(uval: i32, row: OmegaExpressionSyntax, choice: OmegaValueMatchArm, need_strict: i32) {
+        let tval: i32 = self.interval_literal(choice.value);
+        let fval: i32 = self.interval_literal(row.payload1);
+        return ((tval >= 0) && (uval + need_strict <= tval) &&
+                (self.active_scope_proves(choice.condition, 1, stable_only) == 1)) ||
+            ((fval >= 0) && (uval + need_strict <= fval) &&
+                (self.active_scope_proves(choice.condition, 0, stable_only) == 1));
     }
     machine mid_kind(u: i32, m: i32) {
         transition self.value_kinds[m] {
@@ -1519,8 +1553,16 @@ machine OmegaScalarCompiler::transitive_guard_lower_ordered(
               (self.parameter_types[left] / 100000 == 5))) &&
             ((self.parser.machine_parameters[self.parameter_syntax_row(right)].is_mutable == 0) ||
              ((right_off == 8) && (omega_slice_element(self.parameter_types[right]) > 0) &&
-              (self.parameter_types[right] / 100000 == 5))) {
-            true -> self.entry_order_path(state, left, left_off, right, right_off, -1, next_strength)
+              (self.parameter_types[right] / 100000 == 5))) &&
+            (self.entry_order_path(state, left, left_off, right, right_off, -1, next_strength) == 1) {
+            true -> 1
+            _ -> upgrade_neq(u, m, next_strength)
+        }
+    }
+    machine upgrade_neq(u: i32, m: i32, next_strength: i32) {
+        transition (next_strength == 1) &&
+            (self.guard_pair_not_equal(u, m, scope, scope_truth, stable_only) == 1) {
+            true -> query(u, m, 0)
             _ -> 0
         }
     }
@@ -3340,10 +3382,10 @@ machine OmegaScalarCompiler::guard_place_equals_target(
     machine signed_direct(source_expr: i32, lit_expr: i32) {
         return (target < 0) && (self.signed_i32_literal_ok(lit_expr) == 1) &&
             (self.signed_i32_literal_value(lit_expr) == target) &&
-            (self.guard_place(source_expr, root, offset) == 1);
+            ((self.guard_place(expr, root, offset) == 1) || (self.guard_place(source_expr, root, offset) == 1));
     }
     machine direct(source_expr: i32, val: i32) {
-        transition (self.guard_place(source_expr, root, offset) == 1) && (val == target) {
+        transition ((self.guard_place(expr, root, offset) == 1) || (self.guard_place(source_expr, root, offset) == 1)) && (val == target) {
             true -> 1
             _ -> shifted(source_expr, val)
         }
