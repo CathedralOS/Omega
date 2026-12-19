@@ -182,6 +182,107 @@ machine write_build_ctx_label(
     }
 }
 
+// Exact decimal digit width of `value` (1..20), matching `value.checked_ilog10().unwrap_or(0) + 1`.
+public machine u64_decimal_digits(
+    value: u64
+) -> u64
+    ensures result >= 1u64 && result <= 20u64
+{
+    count_digits(value, 1u64)
+
+    machine count_digits(
+        remaining: u64,
+        digits: u64
+    ) -> u64
+        requires digits >= 1u64 && digits <= 20u64
+        ensures result >= 1u64 && result <= 20u64
+        terminates by 20u64 - digits
+    {
+        transition remaining >= 10u64 && digits < 20u64 {
+            true -> count_digits(remaining / 10u64, digits + 1u64),
+            false -> digits
+        }
+    }
+}
+
+// Byte length produced by `write_display_diagnostic_path` after stripping Windows verbatim prefixes.
+public machine display_diagnostic_path_len(
+    pool: @[u8],
+    path_span: |st|::Span
+) -> u64 {
+    let start: u64 = path_span.start;
+    let end: u64 = path_span.end;
+    match start <= end && end <= pool.length {
+        true ->
+            match end >= 4u64 && start <= end - 4u64 && pool[start] == 92u8 && pool[start + 1u64] == 92u8 && pool[start + 2u64] == 63u8 && pool[start + 3u64] == 92u8 {
+                true ->
+                    match end >= 8u64 && start <= end - 8u64 && pool[start + 4u64] == 85u8 && pool[start + 5u64] == 78u8 && pool[start + 6u64] == 67u8
+                            && pool[start + 7u64] == 92u8 {
+                        true -> (end - (start + 8u64)) + 2u64,
+                        _ -> end - (start + 4u64)
+                    },
+                _ -> end - start
+            },
+        _ -> 0u64
+    }
+}
+
+// Exact byte length of `write_located_message`, matching Rust `text.rs::located_message` capacity sizing (`#21571`).
+public machine located_message_len(
+    pool: @[u8],
+    path_span: |st|::Span,
+    position: |st|::SourcePosition,
+    message_len: u64
+) -> u64 {
+    let path_len: u64 = display_diagnostic_path_len(pool, path_span);
+    let fixed_len: u64 = u64_decimal_digits(position.line) + u64_decimal_digits(position.column) + 4u64;
+    let max_u64: u64 = 18446744073709551615u64;
+    let with_path: u64 = match path_len <= max_u64 - fixed_len {
+        true -> path_len + fixed_len,
+        false -> max_u64
+    };
+    match message_len <= max_u64 - with_path {
+        true -> with_path + message_len,
+        false -> max_u64
+    }
+}
+
+// Render `"<display_path>:<line>:<column>: <message>"` directly into `output` (`text.rs::located_message`).
+public machine write_located_message(
+    pool: @[u8],
+    path_span: |st|::Span,
+    position: |st|::SourcePosition,
+    message: @[u8],
+    output: @mutable [u8],
+    write_offset: u64
+) -> FormatOut {
+    let after_path: FormatOut = write_display_diagnostic_path(pool, path_span, output, write_offset);
+    let after_c1: FormatOut = match after_path.ok {
+        true -> write_byte(58u8, output, after_path.next_pos),
+        _ -> after_path
+    };
+    let after_line: FormatOut = match after_c1.ok {
+        true -> write_u64_dec(position.line, output, after_c1.next_pos),
+        _ -> after_c1
+    };
+    let after_c2: FormatOut = match after_line.ok {
+        true -> write_byte(58u8, output, after_line.next_pos),
+        _ -> after_line
+    };
+    let after_col: FormatOut = match after_c2.ok {
+        true -> write_u64_dec(position.column, output, after_c2.next_pos),
+        _ -> after_c2
+    };
+    let after_sep: FormatOut = match after_col.ok {
+        true -> write_two_bytes(58u8, 32u8, output, after_col.next_pos),
+        _ -> after_col
+    };
+    match after_sep.ok {
+        true -> write_slice(message, output, after_sep.next_pos),
+        _ -> after_sep
+    }
+}
+
 // Strip Windows extended-length verbatim prefixes (`\\?\` and `\\?\UNC\`).
 public machine write_display_diagnostic_path(
     pool: @[u8],
@@ -507,6 +608,39 @@ public machine write_one_diagnostic(
     write_offset: u64
 ) -> FormatOut {
     write_bounded_diagnostic_with_limit(pool, diagnostic, MAXIMUM_MESSAGE_BYTES, output, write_offset)
+}
+
+// Render every diagnostic in `diagnostics` with bounded escaping (`text.rs::write_bounded_diagnostics`).
+public machine write_bounded_diagnostics(
+    pool: @[u8],
+    diagnostics: @[|diag|::Diagnostic],
+    output: @mutable [u8],
+    write_offset: u64
+) -> FormatOut {
+    loop_bounded(pool, diagnostics, 0u64, output, write_offset)
+
+    machine loop_bounded(
+        pool: @[u8],
+        diagnostics: @[|diag|::Diagnostic],
+        diagnostic_index: u64,
+        output: @mutable [u8],
+        write_offset: u64
+    ) -> FormatOut
+        requires diagnostic_index <= diagnostics.length
+        terminates by diagnostics.length - diagnostic_index
+    {
+        transition diagnostic_index < diagnostics.length {
+            true -> {
+                let current: |diag|::Diagnostic = diagnostics[diagnostic_index];
+                let after_one: FormatOut = write_one_diagnostic(pool, @current, output, write_offset);
+                match after_one.ok {
+                    true -> loop_bounded(pool, diagnostics, diagnostic_index + 1u64, output, after_one.next_pos),
+                    _ -> after_one
+                }
+            },
+            false -> FormatOut { ok: true, next_pos: write_offset }
+        }
+    }
 }
 
 // Write every escaped message byte without truncation (`text.rs::write_full_diagnostic`).
