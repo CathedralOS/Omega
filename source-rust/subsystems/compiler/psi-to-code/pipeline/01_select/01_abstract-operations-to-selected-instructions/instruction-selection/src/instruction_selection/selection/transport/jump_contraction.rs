@@ -2226,14 +2226,18 @@ pub(crate) fn fuse_compare_zero_branches(
         return Ok(());
     }
     let constraint_row = row(catalog, branch_if_zero_key)?;
+    if constraint_row.operands.len() != 1
+        || constraint_row.operands[0].access != register_model::RegisterOperandAccess::Use
+        || constraint_row.operands[0].fixed_view.is_some()
+        || constraint_row.operands[0].tied_to.is_some()
+        || constraint_row.operands[0].early_clobber
+    {
+        return Ok(());
+    }
     let implicit_uses = constraint_row.implicit_uses.clone();
     let implicit_defs = constraint_row.implicit_defs.clone();
     let clobbers = constraint_row.clobbers.clone();
-    let expected_class = constraint_row
-        .operands
-        .first()
-        .ok_or_else(SelectedInstructionError::custody)?
-        .class;
+    let expected_class = constraint_row.operands[0].class;
     let mut mem_inst_ids: Vec<SelectedInstructionId> = function
         .memory_accesses
         .iter()
@@ -2265,6 +2269,11 @@ pub(crate) fn fuse_compare_zero_branches(
                 }
         ) || last.operands.len() != 1
             || last.operands[0].access != register_model::RegisterOperandAccess::Use
+            || last.operands[0].fixed_view.is_some()
+            || last.operands[0].tied_to.is_some()
+            || last.operands[0].early_clobber
+            || last.operands[0].class != expected_class
+            || !last.implicit_uses.is_empty()
             || last.provenance.has_any_obligations()
             || mem_inst_ids.binary_search(&last.id).is_ok()
             || origin_index.has_any(last.id)
@@ -2289,13 +2298,19 @@ pub(crate) fn fuse_compare_zero_branches(
         let new_kind = match &block.terminator {
             SelectedTerminator::ConditionalBranch { instruction, .. }
                 if instruction.kind == SelectedInstructionKind::ConditionalBranchNonZero
-                    && instruction.operands.is_empty() =>
+                    && instruction.operands.is_empty()
+                    && instruction.clobbers.is_empty()
+                    && !instruction.provenance.has_any_obligations()
+                    && mem_inst_ids.binary_search(&instruction.id).is_err() =>
             {
                 SelectedInstructionKind::BranchIfNonZeroI64
             }
             SelectedTerminator::ConditionalBranchZero { instruction, .. }
                 if instruction.kind == SelectedInstructionKind::ConditionalBranchZero
-                    && instruction.operands.is_empty() =>
+                    && instruction.operands.is_empty()
+                    && instruction.clobbers.is_empty()
+                    && !instruction.provenance.has_any_obligations()
+                    && mem_inst_ids.binary_search(&instruction.id).is_err() =>
             {
                 SelectedInstructionKind::BranchIfZeroI64
             }
@@ -2400,10 +2415,17 @@ fn fuse_multiply_add_inner(
     };
     let constraint_row = row(catalog, madd_key)?;
     if constraint_row.operands.len() != 4
+        || constraint_row.operands[0].access != register_model::RegisterOperandAccess::Use
+        || constraint_row.operands[1].access != register_model::RegisterOperandAccess::Use
+        || constraint_row.operands[2].access != register_model::RegisterOperandAccess::Use
+        || constraint_row.operands[3].access != register_model::RegisterOperandAccess::Def
         || constraint_row
             .operands
             .iter()
-            .any(|op| op.fixed_view.is_some() || op.tied_to.is_some())
+            .any(|op| op.fixed_view.is_some() || op.tied_to.is_some() || op.early_clobber)
+        || !constraint_row.implicit_uses.is_empty()
+        || !constraint_row.implicit_defs.is_empty()
+        || !constraint_row.clobbers.is_empty()
     {
         return Ok(());
     }
@@ -2445,6 +2467,7 @@ fn fuse_multiply_add_inner(
     let origin_index =
         selected_instructions::compaction::OriginInstructionIndex::from_function(function);
     let mut settlement_remaps: Vec<(SelectedBlockId, Vec<u32>)> = Vec::new();
+    let mut rehomed_scratch_defs: Vec<(SelectedInstructionId, VirtualRegisterId)> = Vec::new();
     let mut deleted: Vec<bool> = Vec::new();
     let mut block_settlement_indices: Vec<usize> = Vec::new();
     let mut any_fused = false;
@@ -2499,6 +2522,12 @@ fn fuse_multiply_add_inner(
                     || o0.tied_to.is_some()
                     || o1.tied_to.is_some()
                     || o2.tied_to.is_some()
+                    || o0.early_clobber
+                    || o1.early_clobber
+                    || o2.early_clobber
+                    || o0.class != expected_class
+                    || o1.class != expected_class
+                    || o2.class != expected_class
                 {
                     continue;
                 }
@@ -2586,6 +2615,13 @@ fn fuse_multiply_add_inner(
                             && a0.tied_to.is_none()
                             && a1.tied_to.is_none()
                             && a2.tied_to.is_none()
+                            && !a0.early_clobber
+                            && !a1.early_clobber
+                            && !a2.early_clobber
+                            && a0.class == expected_class
+                            && a1.class == expected_class
+                            && a2.class == expected_class
+                            && !origin_index.has_other(cand.id, a2.virtual_register)
                             && is_expected_class
                                 .get(addend_op.virtual_register.0 as usize)
                                 .copied()
@@ -2622,6 +2658,7 @@ fn fuse_multiply_add_inner(
                             dst_inst.implicit_defs = implicit_defs.clone();
                             dst_inst.clobbers = clobbers.clone();
                             dst_inst.provenance = merged_prov;
+                            rehomed_scratch_defs.push((dst_inst.id, a2.virtual_register));
                             deleted[i] = true;
                             block_changed = true;
                             any_fused = true;
@@ -2676,6 +2713,28 @@ fn fuse_multiply_add_inner(
     drop(contracts_ref);
 
     if any_fused {
+        for (inst_id, dst_reg) in rehomed_scratch_defs {
+            let vreg_idx = function
+                .virtual_registers
+                .get(dst_reg.0 as usize)
+                .filter(|v| v.id == dst_reg)
+                .map(|_| dst_reg.0 as usize)
+                .or_else(|| {
+                    function
+                        .virtual_registers
+                        .iter()
+                        .position(|v| v.id == dst_reg)
+                });
+            if let Some(idx) = vreg_idx
+                && let VirtualRegisterOrigin::InstructionScratch {
+                    instruction,
+                    operand,
+                } = &mut function.virtual_registers[idx].origin
+                && *instruction == inst_id
+            {
+                *operand = 3;
+            }
+        }
         if !settlement_remaps.is_empty() {
             let contracts = std::sync::Arc::make_mut(&mut function.contracts);
             for settlement in &mut contracts.boundary_settlements {
@@ -2707,11 +2766,28 @@ fn collect_vreg_def_use_facts(
     let vreg_count = function.virtual_registers.len();
     let mut defs = vec![0u32; vreg_count];
     let mut uses = vec![0u32; vreg_count];
-    let mut pinned_or_tied: Vec<bool> = function
-        .virtual_registers
-        .iter()
-        .map(|reg| reg.entry_fixed_view.is_some())
-        .collect();
+    let mut pinned_or_tied = vec![false; vreg_count];
+    for reg in &function.virtual_registers {
+        let idx = reg.id.0 as usize;
+        if idx < vreg_count {
+            if reg.entry_fixed_view.is_some() {
+                pinned_or_tied[idx] = true;
+            }
+            if reg.origin.is_entry_defined() || reg.entry_fixed_view.is_some() {
+                defs[idx] = defs[idx].saturating_add(1);
+            }
+        }
+        if let VirtualRegisterOrigin::SpillAddress { register, .. } = reg.origin {
+            if (register.0 as usize) < vreg_count {
+                uses[register.0 as usize] = uses[register.0 as usize].saturating_add(1);
+                pinned_or_tied[register.0 as usize] = true;
+            }
+            if idx < vreg_count {
+                uses[idx] = uses[idx].saturating_add(1);
+                pinned_or_tied[idx] = true;
+            }
+        }
+    }
     let is_expected_class: Vec<bool> = function
         .virtual_registers
         .iter()
@@ -2727,7 +2803,7 @@ fn collect_vreg_def_use_facts(
             if idx >= defs.len() {
                 continue;
             }
-            if op.fixed_view.is_some() || op.tied_to.is_some() {
+            if op.fixed_view.is_some() || op.tied_to.is_some() || op.early_clobber {
                 pinned_or_tied[idx] = true;
             }
             match op.access {
@@ -2911,7 +2987,7 @@ fn fuse_rotate_right_inner(
         || ror_row
             .operands
             .iter()
-            .any(|op| op.fixed_view.is_some() || op.tied_to.is_some())
+            .any(|op| op.fixed_view.is_some() || op.tied_to.is_some() || op.early_clobber)
         || !ror_row.implicit_uses.is_empty()
         || !ror_row.implicit_defs.is_empty()
     {
@@ -2949,6 +3025,7 @@ fn fuse_rotate_right_inner(
         selected_instructions::compaction::OriginInstructionIndex::from_function(function);
     let has_settlements = !function.contracts.boundary_settlements.is_empty();
     let mut settlement_remaps: Vec<(selected_instructions::SelectedBlockId, Vec<u32>)> = Vec::new();
+    let mut rehomed_scratch_defs: Vec<(SelectedInstructionId, VirtualRegisterId)> = Vec::new();
     let mut deleted: Vec<bool> = Vec::new();
     let mut block_settlement_indices: Vec<usize> = Vec::new();
     let mut single_def_pos = vec![usize::MAX; vreg_count];
@@ -3012,6 +3089,12 @@ fn fuse_rotate_right_inner(
                     || o0.tied_to.is_some()
                     || o1.tied_to.is_some()
                     || o2.tied_to.is_some()
+                    || o0.early_clobber
+                    || o1.early_clobber
+                    || o2.early_clobber
+                    || o0.class != expected_class
+                    || o1.class != expected_class
+                    || o2.class != expected_class
                     || o0.virtual_register == o1.virtual_register
                     || !is_expected_class
                         .get(o2.virtual_register.0 as usize)
@@ -3085,6 +3168,10 @@ fn fuse_rotate_right_inner(
                     || s1.fixed_view.is_some()
                     || s0.tied_to.is_some()
                     || s1.tied_to.is_some()
+                    || s0.early_clobber
+                    || s1.early_clobber
+                    || s0.class != expected_class
+                    || s1.class != expected_class
                     || !is_expected_class
                         .get(s0.virtual_register.0 as usize)
                         .copied()
@@ -3155,16 +3242,21 @@ fn fuse_rotate_right_inner(
                         continue;
                     }
                     let inst = &block.instructions[p];
-                    if inst.operands.len() == 1
-                        && inst.operands[0].access == register_model::RegisterOperandAccess::Def
-                        && inst.operands[0].virtual_register == vreg
+                    if inst
+                        .operands
+                        .iter()
+                        .any(|op| op.access.writes() && op.virtual_register == vreg)
                     {
-                        return matches!(
-                            inst.kind,
-                            SelectedInstructionKind::MaterializeI64 {
-                                value: semantic_vocabulary::IntegerValue::Unsigned(0xffff_ffff),
-                            }
-                        );
+                        return inst.operands.len() == 1
+                            && inst.operands[0].access
+                                == register_model::RegisterOperandAccess::Def
+                            && inst.operands[0].virtual_register == vreg
+                            && matches!(
+                                inst.kind,
+                                SelectedInstructionKind::MaterializeI64 {
+                                    value: semantic_vocabulary::IntegerValue::Unsigned(0xffff_ffff),
+                                }
+                            );
                     }
                 }
                 false
@@ -3266,8 +3358,10 @@ fn fuse_rotate_right_inner(
                             _ => None,
                         };
                         if let Some(rop) = raw_op
-                            && rop.fixed_view.is_none()
-                            && rop.tied_to.is_none()
+                            && inst.operands.iter().all(|op| {
+                                op.fixed_view.is_none() && op.tied_to.is_none() && !op.early_clobber
+                            })
+                            && rop.class == expected_class
                             && is_expected_class
                                 .get(rop.virtual_register.0 as usize)
                                 .copied()
@@ -3334,8 +3428,9 @@ fn fuse_rotate_right_inner(
                         _ => None,
                     };
                     if let Some(mdst) = matched_dst {
-                        if mdst.fixed_view.is_none()
-                            && mdst.tied_to.is_none()
+                        if cand.operands.iter().all(|op| {
+                            op.fixed_view.is_none() && op.tied_to.is_none() && !op.early_clobber
+                        }) && mdst.class == expected_class
                             && is_expected_class
                                 .get(mdst.virtual_register.0 as usize)
                                 .copied()
@@ -3499,6 +3594,12 @@ fn fuse_rotate_right_inner(
                 }
             }
 
+            if origin_index.has_other(
+                block.instructions[target_idx].id,
+                target_dst.virtual_register,
+            ) {
+                continue;
+            }
             let mut merged_prov = block.instructions[target_idx].provenance.clone();
             if del0 {
                 merge_provenance(&mut merged_prov, &block.instructions[i0].provenance);
@@ -3536,6 +3637,7 @@ fn fuse_rotate_right_inner(
             dst_inst.implicit_defs = implicit_defs.clone();
             dst_inst.clobbers = clobbers.clone();
             dst_inst.provenance = merged_prov;
+            rehomed_scratch_defs.push((dst_inst.id, target_dst.virtual_register));
             if del0 {
                 deleted[i0] = true;
             }
@@ -3584,6 +3686,28 @@ fn fuse_rotate_right_inner(
     drop(contracts_ref);
 
     if any_fused {
+        for (inst_id, dst_reg) in rehomed_scratch_defs {
+            let vreg_idx = function
+                .virtual_registers
+                .get(dst_reg.0 as usize)
+                .filter(|v| v.id == dst_reg)
+                .map(|_| dst_reg.0 as usize)
+                .or_else(|| {
+                    function
+                        .virtual_registers
+                        .iter()
+                        .position(|v| v.id == dst_reg)
+                });
+            if let Some(idx) = vreg_idx
+                && let VirtualRegisterOrigin::InstructionScratch {
+                    instruction,
+                    operand,
+                } = &mut function.virtual_registers[idx].origin
+                && *instruction == inst_id
+            {
+                *operand = 1;
+            }
+        }
         if !settlement_remaps.is_empty() {
             let contracts = std::sync::Arc::make_mut(&mut function.contracts);
             for settlement in &mut contracts.boundary_settlements {

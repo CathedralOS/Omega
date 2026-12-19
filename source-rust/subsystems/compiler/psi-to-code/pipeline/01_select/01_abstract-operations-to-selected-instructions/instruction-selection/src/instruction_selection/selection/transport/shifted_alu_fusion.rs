@@ -15,6 +15,7 @@ fn merge_provenance(
     extra: &SelectedInstructionProvenance,
 ) {
     if extra.operations.is_empty()
+        && extra.values.is_empty()
         && extra.edges.is_empty()
         && extra.work.is_empty()
         && !extra.has_any_obligations()
@@ -28,6 +29,15 @@ fn merge_provenance(
                 target.operations.sort_unstable();
             }
             target.operations.dedup();
+        }
+    }
+    if !extra.values.is_empty() {
+        target.values.extend(extra.values.iter().copied());
+        if target.values.len() > 1 {
+            if !target.values.is_sorted() {
+                target.values.sort_unstable();
+            }
+            target.values.dedup();
         }
     }
     if !extra.edges.is_empty() {
@@ -156,7 +166,7 @@ fn fuse_shifted_alu_inner(
         || add_row
             .operands
             .iter()
-            .any(|op| op.fixed_view.is_some() || op.tied_to.is_some())
+            .any(|op| op.fixed_view.is_some() || op.tied_to.is_some() || op.early_clobber)
         || !add_row.implicit_uses.is_empty()
         || !add_row.implicit_defs.is_empty()
     {
@@ -220,7 +230,7 @@ fn fuse_shifted_alu_inner(
             if idx >= defs.len() {
                 continue;
             }
-            if op.fixed_view.is_some() || op.tied_to.is_some() {
+            if op.fixed_view.is_some() || op.tied_to.is_some() || op.early_clobber {
                 pinned_or_tied[idx] = true;
             }
             match op.access {
@@ -394,6 +404,12 @@ fn fuse_shifted_alu_inner(
                             || o0.tied_to.is_some()
                             || o1.tied_to.is_some()
                             || o2.tied_to.is_some()
+                            || o0.early_clobber
+                            || o1.early_clobber
+                            || o2.early_clobber
+                            || o0.class != expected_class
+                            || o1.class != expected_class
+                            || o2.class != expected_class
                             || !is_expected_class
                                 .get(o0.virtual_register.0 as usize)
                                 .copied()
@@ -521,8 +537,12 @@ fn fuse_shifted_alu_inner(
                 && inst.operands[0].access == RegisterOperandAccess::Use
                 && inst.operands[0].fixed_view.is_none()
                 && inst.operands[0].tied_to.is_none()
+                && !inst.operands[0].early_clobber
                 && inst.operands[1].fixed_view.is_none()
                 && inst.operands[1].tied_to.is_none()
+                && !inst.operands[1].early_clobber
+                && inst.operands[0].class == expected_class
+                && inst.operands[1].class == expected_class
                 && is_expected_class
                     .get(inst.operands[0].virtual_register.0 as usize)
                     .copied()
@@ -1132,5 +1152,53 @@ mod tests {
         );
         fuse_shifted_alu(&mut unclaimed_fn, &c, &cat).unwrap();
         assert_eq!(unclaimed_fn.blocks[0].instructions.len(), 2);
+    }
+
+    #[test]
+    fn fuse_shifted_alu_preserves_provenance_values_and_rejects_early_clobber() {
+        let (mut func, c, cat) = build_fn(
+            NativeTarget::macos_arm64(),
+            SelectedInstructionKind::ShiftRightU64Immediate { shift: 29 },
+            SelectedInstructionKind::BitwiseXorI64,
+            true,
+            false,
+        );
+        let shift_val = ValueId::new(77).unwrap();
+        func.blocks[0].instructions[0]
+            .provenance
+            .values
+            .push(shift_val);
+        fuse_shifted_alu(&mut func, &c, &cat).unwrap();
+        assert_eq!(func.blocks[0].instructions.len(), 1);
+        assert!(matches!(
+            func.blocks[0].instructions[0].kind,
+            SelectedInstructionKind::ShiftedAluI64 {
+                op: ShiftedAluOp::BitwiseXor,
+                shift_kind: ShiftDirection::RightUnsigned,
+                shift: 29,
+            }
+        ));
+        assert!(
+            func.blocks[0].instructions[0]
+                .provenance
+                .values
+                .contains(&shift_val),
+            "deleted shift provenance.values must be preserved on fused ShiftedAluI64"
+        );
+
+        let (mut early_clobber_fn, c, cat) = build_fn(
+            NativeTarget::macos_arm64(),
+            SelectedInstructionKind::ShiftRightU64Immediate { shift: 29 },
+            SelectedInstructionKind::BitwiseXorI64,
+            true,
+            false,
+        );
+        early_clobber_fn.blocks[0].instructions[0].operands[1].early_clobber = true;
+        fuse_shifted_alu(&mut early_clobber_fn, &c, &cat).unwrap();
+        assert_eq!(
+            early_clobber_fn.blocks[0].instructions.len(),
+            2,
+            "shift with early_clobber operand must not fuse"
+        );
     }
 }
