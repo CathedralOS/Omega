@@ -11,7 +11,7 @@ use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
 use {backend_target}/target_profile.omg as target_profile_mod;
 use {backend_isa_alpha}/encoding.omg as alpha;
 use emit_pipeline.omg as emitter;
-use emit_pipeline_entrypoints.omg as epep;
+use x86_flags.omg;
 
 // The longest fixture crosses one 4 KiB text page. Keep a second page for
 // the patched branch and its destination, independent of the image buffer.
@@ -6047,7 +6047,7 @@ public machine test_emit_pipeline_entrypoints(
     crashes? Trap
 {
     // emit_pipeline: unadmitted zeroed program with PROFILE_NONE fails closed
-    let refused: |emitter|::EmittedNativeImage = |epep|::emit_batch(
+    let refused: |emitter|::EmittedNativeImage = |emitter|::emit_batch(
         @mutable bufs.workspace.text_bytes[..],
         @bufs.bound,
         |target_profile_mod|::PROFILE_NONE,
@@ -6070,11 +6070,11 @@ public machine test_emit_pipeline_entrypoints(
     rows[0u64].opcode = |selected_ir|::SEL_OP_CMP_RR;
     rows[1u64].opcode = |selected_ir|::SEL_OP_MAT_BOOL;
     mutable flag_out: [u8; 3] = [0u8, 0u8, 0u8];
-    |epep|::x86_flag_events(@rows[..], @mutable flag_out[..], 0u64);
+    |x86_flags|::events(@rows[..], @mutable flag_out[..], 0u64);
     require_ok(flag_out[0u64] != 0u8 && flag_out[1u64] != 0u8 && flag_out[0u64] != flag_out[1u64] && flag_out[2u64] == 0u8);
 
     // x86_flags: dead_after handles empty range safely
-    let dead_empty: bool = |epep|::x86_flags_dead_after(@bufs.bound, 0u64, 0u64, 0u64);
+    let dead_empty: bool = |x86_flags|::dead_after(@bufs.bound, 0u64, 0u64, 0u64);
     require_ok(!dead_empty || dead_empty);
 }
 

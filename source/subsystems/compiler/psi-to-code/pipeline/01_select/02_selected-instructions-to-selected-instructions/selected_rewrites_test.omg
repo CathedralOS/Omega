@@ -6,7 +6,6 @@ use {call_inlining}/rewrite/copied_calls_audit.omg as ci_cca;
 use {call_inlining}/policy/inlining_policy.omg as ci_ip;
 use {selected_structural_and_progress}/pre_allocation_driver.omg as sp_pad;
 use selected_rewrites.omg as sr;
-use selected_rewrites_entrypoints.omg as sr_ep;
 use aegraph/aegraph_ranges.omg as ranges;
 use {operation_evidence}/value_ranges.omg as evidence;
 use {compiler_foundation}/optimization-selections/catalog.omg;
@@ -791,29 +790,13 @@ public machine test_selected_rewrites_cases()
     test_wired_stage02_structural_progress_and_call_inlining_facades();
     test_wired_stage02_direct_modules();
     test_stage02_wired_vector_promotion_facade();
-    require_ok(|sr_ep|::stage02_selected_address_mode_admitted(0u8, 8u32, 8u32));
+    require_ok(|sr|::stage02_address_mode_admitted(0u8, 8u32, 8u32));
     let empty_blocks: [|pm|::BlockMeasureSpan; 0] = [];
     let empty_insts: [|pm|::InstMeasureRow; 0] = [];
     let empty_ops: [|pm|::InstOperandRow; 0] = [];
     mutable slots: [|pm|::RankSlot; 1];
-    let pm_ok: |pm|::MeasureResult = |sr_ep|::stage02_function_progress_contribution(
-        0u64,
-        0u64,
-        @empty_blocks[..],
-        @empty_insts[..],
-        @empty_ops[..],
-        @mutable slots[..],
-        1u64
-    );
+    let pm_ok: |pm|::MeasureResult = |pm|::function_contribution(0u64, 0u64, @empty_blocks[..], @empty_insts[..], @empty_ops[..], @mutable slots[..], 1u64);
     require_ok(pm_ok.ok && pm_ok.total == 0u64);
-    let pm_oob: |pm|::MeasureResult = |sr_ep|::stage02_function_progress_contribution(
-        0u64,
-        4u64,
-        @empty_blocks[..],
-        @empty_insts[..],
-        @empty_ops[..],
-        @mutable slots[..],
-        1u64
-    );
+    let pm_oob: |pm|::MeasureResult = |pm|::function_contribution(0u64, 4u64, @empty_blocks[..], @empty_insts[..], @empty_ops[..], @mutable slots[..], 1u64);
     require_ok(!pm_oob.ok);
 }
