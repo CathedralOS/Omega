@@ -1,3 +1,4 @@
+use {psi_artifact_wire}/codecs/sections/contracts/proof_and_crash_catalog.omg as proof_crash;
 use {psi_artifact_wire}/codecs/machines/scalar_requirements.omg as conditions;
 use {psi_artifact_wire}/codecs/machines/record_obligations.omg as obligations;
 use {psi_artifact_wire}/codecs/sections/contracts/prelude_and_proof_scope_catalog.omg as prelude;
@@ -266,7 +267,7 @@ machine close_scalar(
                 module.entry in |prefix|::CallableEntry::None -> InspectionStatus::MissingEntry { fingerprint: module.identity.program_fingerprint },
                 !|report|::matches_sync_obligation_count(bytes, module, @scratch.tables, scratch.graph.boundary_call_count) ->
                     InspectionStatus::UnsupportedShape,
-                !bodies(bytes, @scratch.tables.qualifications, native_admission, @artifact[module.sections.pub_evidence_start..module.sections.pub_evidence_start + module.sections.pub_evidence_len], keys, @scratch.goals[..checked], @mutable work, @scratch.tables.structural_types[..record_count], @scratch.tables.scalar_invariant_offsets[..], @scratch.graph, identities, parameters, operations, arguments, @mutable scratch.summary, @mutable reach.heads[..], 0, 0, 0, 0) ->
+                !bodies(bytes, @scratch.tables.qualifications, native_admission, @artifact[module.sections.pub_evidence_start..module.sections.pub_evidence_start + module.sections.pub_evidence_len], keys, @scratch.goals[..checked], @mutable work, @scratch.tables.structural_types[..record_count], @scratch.tables.scalar_invariants[..], @scratch.graph, identities, parameters, operations, arguments, @mutable scratch.summary, @mutable reach.heads[..], 0, 0, 0, 0) ->
                     InspectionStatus::UnsupportedShape,
                 !call_rows(@scratch.graph, @scratch.summary, @mutable reach, 0) || !linked(bytes, @scratch.graph, @mutable reach, @scratch.summary, parameters, operations, arguments, 0) ->
                     InspectionStatus::UnsupportedShape,
@@ -296,7 +297,7 @@ machine bodies(
     goals: @[|evidence|::GoalLink],
     work: @mutable |loading|::LoadAccount,
     storage: @[|record_types|::StructuralRow],
-    invariant_offsets: @[u64],
+    invariants: @[|proof_crash|::InvariantSpan],
     graph: @|scope|::ScalarGraph,
     identities: @[|prefix|::IdentitySlot],
     parameters: @mutable [|scalar|::ScalarValue],
@@ -324,7 +325,7 @@ machine bodies(
             let count: u64 = machine_row.call_count;
             transition {
                 first > graph.sites.length || count > graph.sites.length - first -> false,
-                owner == 0 || owner > invariant_offsets.length || (invariant_offsets[owner - 1] != 0 && !machine_row.owns_obligations) -> false,
+                owner == 0 || owner > invariants.length || (invariants[owner - 1].end != 0 && !machine_row.owns_obligations) -> false,
                 _ -> {
                     let body: |scalar|::ScalarBodyResult = checked_body(
                         bytes,
@@ -346,7 +347,7 @@ machine bodies(
                         || body.has_data_obligations;
                     let arrival_only: bool = machine_row.owns_obligations && !needs_owner && !body.has_safety_obligations && body.crash_exit_count == 0
                         && !body.has_trapping_integer;
-                    let declared_invariant: bool = invariant_offsets[owner - 1] != 0;
+                    let declared_invariant: bool = invariants[owner - 1].end != 0;
                     transition {
                         machine_row.entry_requires != (body.requirements.count != 0) -> false,
                         !body.ok || body.next_offset != machine_row.decl.machine_end || body.parameter_count > pc - first_parameter || body.operation_count > oc - first_operation ->
@@ -359,11 +360,11 @@ machine bodies(
                         // as well as explicit exits. A declaration alone is insufficient.
                         // Older scalar writers omitted owners for crash sites.
                         needs_owner && !machine_row.owns_obligations -> false,
-                        body.result_bound.present && invariant_offsets[owner - 1] != 0 -> false,
+                        body.result_bound.present && declared_invariant -> false,
                         // Argument transfers already passed check_transfer. An explicit
                         // predicate still needs its own edge and substitution proof.
                         arrival_only && !declared_invariant && !body.has_runtime_arrival -> false,
-                        declared_invariant && !|scalar|::proves_dispatch_arrival(bytes, invariant_offsets, owner, @summary.blocks, @body, @operations[first_operation..oc], arguments) ->
+                        declared_invariant && !|scalar|::proves_dispatch_arrival(bytes, invariants, owner, @summary.blocks, @body, @operations[first_operation..oc], arguments) ->
                             false,
                         _ -> {
                             summary.machines[machine_index] = MachineSummary {
@@ -381,7 +382,7 @@ machine bodies(
                                 goals,
                                 work,
                                 storage,
-                                invariant_offsets,
+                                invariants,
                                 graph,
                                 identities,
                                 parameters,

@@ -1,3 +1,4 @@
+use codecs/sections/contracts/proof_and_crash_catalog.omg as proof_crash;
 use codecs/structural/structural_stores.omg as stores;
 use codecs/machines/record_requirements.omg as record_rules;
 use codecs/machines/integer_predicates.omg as predicates;
@@ -6,7 +7,7 @@ use codecs/machines/closed_callbacks.omg as callbacks;
 use codecs/machines/scalar_policies.omg as policies;
 use codecs/sections/contracts/prelude_and_proof_scope_catalog.omg as prelude;
 use codecs/machines/record_obligations.omg as obligations;
-use codecs/machines/structural_guarantees.omg as guarantees;
+use codecs/machines/edge_predicates.omg as guarantees;
 use foundation_validation/foundation_validation.omg as foundation;
 use codecs/layout/record_write_frames.omg as frames;
 use {psi_declaration_encoding}/declarations/structural_fields.omg as paths;
@@ -3844,7 +3845,8 @@ machine structural_returns(
                     let edge: |guarantees|::Witness = |guarantees|::Witness {
                         source: source,
                         parameter: parameter,
-                        expected: fact.expected
+                        expected: fact.expected,
+                        ..
                     };
                     pos.offset = start;
                     let stop: u64 = row.first_op +| row.op_count;
@@ -5650,12 +5652,12 @@ public machine declared_crash(
     (cause == 1 && (mask & CRASH_MASK_TRAP) != 0) || (cause == 2 && (mask & CRASH_MASK_ABORT) != 0)
 }
 
-// Rust records an ArrivalInvariant when a jump establishes a scalar
-// predicate at the destination. Bind its single formal to the argument
-// on that edge, independently of the proof plan's owner bit.
+// The catalog groups arrivals by owner, then by header. Check each
+// predicate against the actual transferred on its unique incoming jump.
+// Operation seals have already been bound to their checked sites.
 public machine proves_dispatch_arrival(
     bytes: @[u8],
-    offsets: @[u64],
+    spans: @[|proof_crash|::InvariantSpan],
     owner: u64,
     table: @ScalarBlocks,
     body: @ScalarBodyResult,
@@ -5663,31 +5665,139 @@ public machine proves_dispatch_arrival(
     arguments: @[u64]
 ) -> bool {
     transition {
-        owner == 0 || owner > offsets.length || offsets[owner - 1] == 0 || offsets[owner - 1] >= bytes.length -> false,
-        !supports_scalar_output(body) || body.cyclic || body.tail_count != 0 || body.operation_count > ops.length -> false,
+        owner == 0 || owner > spans.length || !body.ok || body.cyclic || body.tail_count != 0 || body.operation_count > ops.length -> false,
+        !simple_frame(body) -> false,
         _ -> {
-            mutable pos: |cursor|::Cursor = |cursor|::Cursor { offset: offsets[owner - 1] };
-            let machine_id: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, @mutable pos);
-            let header: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, @mutable pos);
+            let span: |proof_crash|::InvariantSpan = spans[owner - 1];
+            let prior: u64 = body.call_obligation_count +| body.reference_obligation_count +| body.crash_exit_count;
+            let checked: u64 = checked_sites(@ops[..body.operation_count], prior, 0, 0, 0);
             mutable empty: |local_records|::Locals;
-            let goal: |conditions|::Comparison = |conditions|::read(bytes, @empty, 0, @mutable pos);
-            transition {
-                !machine_id.ok || machine_id.value != owner || !header.ok || header.value == 0 || header.value == body.entry_block -> false,
-                goal.relation == 0 || !count_is(bytes, @mutable pos, 1) -> false,
-                _ -> {
-                    let edge: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, @mutable pos);
-                    let obligation: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, @mutable pos);
-                    // Rust numbers arrivals by EdgeId after all calls and exits.
-                    // Joins have no invariant row, but each edge passing runtime
-                    // arguments still consumes one obligation.
-                    let prior: u64 = body.call_obligation_count +| body.reference_obligation_count +| body.crash_exit_count;
-                    let before: u64 = earlier_arrivals(table, body.first_block, body.block_count, edge.value, 0);
-                    let slot: u64 = block_index(table, body, header.value, body.block_count);
-                    edge.ok && edge.value != 0 && obligation.ok && obligation.value == prior +| before +| 1 && body.last_call_obligation <= prior
-                        && header_parameter(table, slot, goal) && proven_jump(table, body, ops, arguments, header.value, edge.value, goal)
+            span.start != 0 && span.start < span.end && span.end <= bytes.length && body.last_call_obligation <= prior +| checked && checked <= body.operation_count
+                && body.has_safety_obligations == (checked != 0) && headers(
+                @bytes[span.start..span.end],
+                owner,
+                table,
+                body,
+                @ops[..body.operation_count],
+                arguments,
+                @empty,
+                prior +| checked,
+                0,
+                0,
+                body.block_count
+            )
+        }
+    }
+
+    // Checked arithmetic owns one obligation per operation. Walk in
+    // execution-table order so duplicate IDs never inflate the count.
+    machine checked_sites(
+        ops: @[ScalarOperation],
+        prior: u64,
+        i: u64,
+        last: u64,
+        count: u64
+    ) -> u64
+        requires i <= ops.length
+        terminates by ops.length - i
+    {
+        transition {
+            i == ops.length ->
+                match last <= prior +| count {
+                    true -> count,
+                    false -> ops.length +| 1
+                },
+            ops[i].runtime_index.obligation != 0 -> ops.length +| 1,
+            ops[i].obligation == 0 -> checked_sites(ops, prior, i + 1, last, count),
+            ops[i].obligation <= last || !native_checked_integer(ops[i].kind) -> ops.length +| 1,
+            _ -> checked_sites(ops, prior, i + 1, ops[i].obligation, count +| 1)
+        }
+    }
+
+    machine headers(
+        bytes: @[u8],
+        owner: u64,
+        table: @ScalarBlocks,
+        body: @ScalarBodyResult,
+        ops: @[ScalarOperation],
+        arguments: @[u64],
+        empty: @|local_records|::Locals,
+        prior: u64,
+        offset: u64,
+        previous: u64,
+        left: u64
+    ) -> bool
+        terminates by left
+    {
+        mutable pos: |cursor|::Cursor = |cursor|::Cursor { offset: offset };
+        let machine_id: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, @mutable pos);
+        let header: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, @mutable pos);
+        transition {
+            left == 0 || !machine_id.ok || machine_id.value != owner || !header.ok || header.value <= previous || header.value == body.entry_block -> false,
+            !arrival(bytes, @mutable pos, empty, table, body, ops, arguments, prior, header.value) -> false,
+            pos.offset == bytes.length -> true,
+            _ -> headers(bytes, owner, table, body, ops, arguments, empty, prior, pos.offset, header.value, left - 1)
+        }
+    }
+
+    machine arrival(
+        bytes: @[u8],
+        pos: @mutable |cursor|::Cursor,
+        empty: @|local_records|::Locals,
+        table: @ScalarBlocks,
+        body: @ScalarBodyResult,
+        ops: @[ScalarOperation],
+        arguments: @[u64],
+        prior: u64,
+        header: u64
+    ) -> bool {
+        let source: u64 = unique_predecessor(table, body, header);
+        let slot: u64 = block_index(table, body, header, body.block_count);
+        transition {
+            source >= MAX_BLOCKS || slot >= table.count || slot >= table.rows.length -> false,
+            _ -> {
+                let row: ScalarBlock = table.rows[source];
+                let target: ScalarBlock = table.rows[slot];
+                let jump: ScalarSuccessor = match row.exit {
+                    ScalarExit::Jump { successor } -> successor,
+                    _ -> ScalarSuccessor { .. }
+                };
+                let argument: u64 = jump.argument_start;
+                let formal: u64 = target.first_param;
+                transition {
+                    jump.target != header || jump.argument_count != 1 || argument >= arguments.length || argument >= body.argument_end -> false,
+                    target.param_count != 1 || formal >= table.param_count || formal >= table.params.length -> false,
+                    _ -> {
+                        let edge: |guarantees|::Witness = binding(table, body, ops, row.id, table.params[formal], arguments[argument]);
+                        edge.parameter != 0 && |guarantees|::predicate(bytes, empty, pos, edge) && count_is(bytes, pos, 1) && arrival_id(
+                            bytes,
+                            pos,
+                            table,
+                            body,
+                            source,
+                            jump.edge,
+                            prior
+                        )
+                    }
                 }
             }
         }
+    }
+
+    machine arrival_id(
+        bytes: @[u8],
+        pos: @mutable |cursor|::Cursor,
+        table: @ScalarBlocks,
+        body: @ScalarBodyResult,
+        source: u64,
+        edge: u64,
+        prior: u64
+    ) -> bool {
+        let id: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
+        let obligation: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
+        // Joins without predicates still consume arrival IDs.
+        let before: u64 = earlier_arrivals(table, body.first_block, body.block_count, edge, 0);
+        id.ok && id.value != 0 && id.value == edge && unique_edge_source(table, body, edge, 0, MAX_BLOCKS) == source && obligation.ok && obligation.value == prior +| before +| 1
     }
 
     machine earlier_arrivals(
@@ -5723,78 +5833,43 @@ public machine proves_dispatch_arrival(
         }
     }
 
-    machine proven_jump(
-        table: @ScalarBlocks,
-        body: @ScalarBodyResult,
-        ops: @[ScalarOperation],
-        arguments: @[u64],
-        header: u64,
-        edge: u64,
-        goal: |conditions|::Comparison
-    ) -> bool
-        requires body.operation_count <= ops.length
-    {
-        let source: u64 = unique_edge_source(table, body, edge, 0, MAX_BLOCKS);
-        transition source < MAX_BLOCKS && source == unique_predecessor(table, body, header) {
-            false -> false,
-            true -> {
-                let row: ScalarBlock = table.rows[source];
-                match row.exit {
-                    ScalarExit::Jump { successor } ->
-                        match successor.target == header && successor.argument_count == 1 && successor.argument_start < arguments.length && successor.argument_start < body.argument_end {
-                            false -> false,
-                            true -> {
-                                establishes(table, body, ops, row.id, arguments[successor.argument_start], goal)
-                            }
-                        },
-                    _ -> false
-                }
-            }
-        }
-    }
-
-    machine establishes(
+    machine binding(
         table: @ScalarBlocks,
         body: @ScalarBodyResult,
         ops: @[ScalarOperation],
         block: u64,
-        value: u64,
-        goal: |conditions|::Comparison
-    ) -> bool
-        requires body.operation_count <= ops.length
-    {
-        let prior: @[ScalarOperation] = @ops[..body.operation_count];
-        let source: u64 = producer(prior, prior.length, value);
-        let term: |conditions|::Term = scalar_actual(prior, source, value);
+        formal: ScalarValue,
+        value: u64
+    ) -> |guarantees|::Witness {
+        let source: u64 = producer(ops, ops.length, value);
+        let actual: |conditions|::Term = scalar_actual(ops, source, value);
+        let invalid: |guarantees|::Witness = |guarantees|::Witness { .. };
         transition {
-            value == 0 || (source < prior.length && !same_type(prior[source].result.scalar_type, goal.ty)) -> false,
-            term in |conditions|::Term::Constant -> {
-                mutable bound: |conditions|::Comparison = goal;
-                match goal.left in |conditions|::Term::Value {
-                    true -> {
-                        bound.left = term;
-                    },
-                    false -> {
-                        bound.right = term;
-                    }
-                };
-                |conditions|::proved(@body.requirements, bound)
-            },
-            !is_boolean(goal.ty) -> false,
+            value == 0 || (source < ops.length && !same_type(ops[source].result.scalar_type, formal.scalar_type)) -> invalid,
+            actual in |conditions|::Term::Constant -> |guarantees|::Witness {
+                    parameter: formal.id,
+                    carrier: formal.scalar_type,
+                    actual: actual,
+                    ..
+                },
+            !is_boolean(formal.scalar_type) -> invalid,
             _ -> {
                 let branch: BooleanGuard = branch_fact(table, body, ops, block, body.block_count, BooleanGuard { .. });
                 let fact: BooleanGuard = normalize_guard(ops, body.operation_count, branch);
-                let actual: BooleanGuard = BooleanGuard {
-                    value: value,
-                    expected: |conditions|::same(goal.right, |conditions|::Term::Constant { bits: 1 })
-                };
-                let claim: BooleanGuard = normalize_guard(ops, body.operation_count, actual);
-                fact.value != 0 && claim.value != 0 && fact.expected == claim.expected && (fact.value == claim.value || repeated_literal(
-                    ops,
-                    body.operation_count,
-                    fact.value,
-                    claim.value
-                ))
+                let claim: BooleanGuard = normalize_guard(ops, body.operation_count, BooleanGuard { value: value, expected: true });
+                transition fact.value != 0 && claim.value != 0 && (fact.value == claim.value || repeated_literal(
+                        ops,
+                        body.operation_count,
+                        fact.value,
+                        claim.value
+                    )) {
+                    true -> |guarantees|::Witness {
+                            parameter: formal.id,
+                            expected: fact.expected == claim.expected,
+                            ..
+                        },
+                    false -> invalid
+                }
             }
         }
     }
@@ -5812,30 +5887,6 @@ public machine proves_dispatch_arrival(
         let b: u64 = producer(ops, count, second);
         a < ops.length && b < ops.length && ops[a].kind == BOOLEAN_CONSTANT && ops[b].kind == BOOLEAN_CONSTANT && is_boolean(ops[a].result.scalar_type)
             && is_boolean(ops[b].result.scalar_type) && ops[a].constant <= 1 && ops[a].constant == ops[b].constant
-    }
-
-    // read_with_records already checked SSA, arity and types on every
-    // transfer. Only the indexed header binds this invariant's formal.
-    // Earlier joins can carry independent runtime arguments.
-    machine header_parameter(
-        table: @ScalarBlocks,
-        slot: u64,
-        goal: |conditions|::Comparison
-    ) -> bool {
-        transition slot < table.count && slot < table.rows.length {
-            false -> false,
-            true -> {
-                let row: ScalarBlock = table.rows[slot];
-                let start: u64 = row.first_param;
-                let formal: u64 = match {
-                    goal.right in |conditions|::Term::Constant -> |conditions|::value_id(goal.left),
-                    !is_boolean(goal.ty) && goal.left in |conditions|::Term::Constant -> |conditions|::value_id(goal.right),
-                    _ -> 0
-                };
-                formal != 0 && row.param_count == 1 && start < table.param_count && start < table.params.length && table.params[start].id == formal
-                    && same_type(table.params[start].scalar_type, goal.ty)
-            }
-        }
     }
 }
 
@@ -6309,8 +6360,13 @@ public machine valid_leaf(
 public machine supports_scalar_output(
     body: @ScalarBodyResult
 ) -> bool {
-    body.ok && !body.has_guarded_call && |crash_routes|::unconditional(body.routes) && body.has_empty_write_frame && !body.has_trapping_integer
-        && !body.has_safety_obligations
+    body.ok && simple_frame(body) && !body.has_safety_obligations
+}
+
+machine simple_frame(
+    body: @ScalarBodyResult
+) -> bool {
+    !body.has_guarded_call && |crash_routes|::unconditional(body.routes) && body.has_empty_write_frame && !body.has_trapping_integer
 }
 
 public machine supports_native_output(

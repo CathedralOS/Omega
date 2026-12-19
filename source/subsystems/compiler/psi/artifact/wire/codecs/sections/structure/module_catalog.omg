@@ -203,7 +203,7 @@ public data SemanticModuleResult [copy] {
 public const MAX_STRUCTURAL_TYPES: u64 = 512;
 
 public data ModuleCatalogTables {
-    scalar_invariant_offsets: [u64; 512];
+    scalar_invariants: [|proof_crash|::InvariantSpan; 512];
     qualifications: |prelude|::QualificationRows;
     proof_scope_start: u64;
     proof_scope_end: u64;
@@ -765,12 +765,12 @@ machine decode_module_middle_stages(
                             counts.declaration_envelope_count = callables_result.declaration_envelope_count;
                             let proof_offset: u64 = callables_result.next;
                             // Stage 10: proof_and_crash (lines 218-232)
-                            tables.scalar_invariant_offsets = zero_value::<[u64; 512]>();
+                            tables.scalar_invariants = zero_value::<[|proof_crash|::InvariantSpan; 512]>();
                             let proof_result: |proof_crash|::ProofAndCrashCatalogsResult = |proof_crash|::index_proof_and_crash_catalogs(
                                 bytes,
                                 proof_offset,
                                 @mutable tables.path_scratch[..],
-                                @mutable tables.scalar_invariant_offsets[..]
+                                @mutable tables.scalar_invariants[..]
                             );
                             match proof_result.status != |codec|::CODEC_OK {
                                 true -> failed_module_catalog(proof_result.status, SECTION_PROOF_AND_CRASH, proof_offset, origin_offset),

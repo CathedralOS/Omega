@@ -1,3 +1,4 @@
+use codecs/sections/contracts/proof_and_crash_catalog.omg as proof_crash;
 use codecs/machines/record_obligations.omg as obligations;
 use codecs/machines/closed_callbacks.omg as callbacks;
 use {psi_callable_encoding}/machine_declarations.omg as decl;
@@ -5,7 +6,7 @@ use codecs/machines/scalar_policies.omg as policies;
 use codecs/sections/contracts/prelude_and_proof_scope_catalog.omg as prelude;
 use codecs/machines/integer_predicates.omg as predicates;
 use codecs/machines/record_requirements.omg as record_rules;
-use codecs/machines/structural_guarantees.omg as guarantees;
+use codecs/machines/edge_predicates.omg as guarantees;
 use codecs/machines/structural_cases.omg as cases;
 use {psi_wire_machine_wire}/machine_wire.omg as formation;
 use {psi_declaration_encoding}/declarations/places.omg;
@@ -2881,7 +2882,7 @@ public machine test_literal_arrival()
         4,
         "\x01\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\x01\0\0\0\x05\x01\0\0\0\x01\x02\0\0\0\0\0\0\0\x02\x02\x40\0\x01\0\0\0\x03\x02\x40\0\x02\x04\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\x01\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0"
     ).ok);
-    mutable offsets: [u64; 1] = [4];
+    mutable spans: [|proof_crash|::InvariantSpan; 1] = [|proof_crash|::InvariantSpan { start: 4, end: proof.length }];
     let ty: |body|::ScalarType = |body|::unsigned_type(64);
     mutable rows: |body|::ScalarBlocks;
     rows.count = 2;
@@ -2920,27 +2921,89 @@ public machine test_literal_arrival()
         argument_end: 1,
         ..
     };
-    require_true(|body|::proves_dispatch_arrival(@proof[..], @offsets[..], 1, @rows, @checked, @ops[..], @arguments[..]));
+    require_true(|body|::proves_dispatch_arrival(@proof[..], @spans[..], 1, @rows, @checked, @ops[..], @arguments[..]));
     ops[0].constant = 4;
-    require_true(!|body|::proves_dispatch_arrival(@proof[..], @offsets[..], 1, @rows, @checked, @ops[..], @arguments[..]));
+    require_true(!|body|::proves_dispatch_arrival(@proof[..], @spans[..], 1, @rows, @checked, @ops[..], @arguments[..]));
     proof[24] = 6;
-    require_true(|body|::proves_dispatch_arrival(@proof[..], @offsets[..], 1, @rows, @checked, @ops[..], @arguments[..]));
+    require_true(|body|::proves_dispatch_arrival(@proof[..], @spans[..], 1, @rows, @checked, @ops[..], @arguments[..]));
     ops[0].constant = 5;
-    require_true(!|body|::proves_dispatch_arrival(@proof[..], @offsets[..], 1, @rows, @checked, @ops[..], @arguments[..]));
+    require_true(!|body|::proves_dispatch_arrival(@proof[..], @spans[..], 1, @rows, @checked, @ops[..], @arguments[..]));
     ops[0].constant = 3;
     proof[30] = 1;
-    require_true(!|body|::proves_dispatch_arrival(@proof[..], @offsets[..], 1, @rows, @checked, @ops[..], @arguments[..]));
+    require_true(!|body|::proves_dispatch_arrival(@proof[..], @spans[..], 1, @rows, @checked, @ops[..], @arguments[..]));
     proof[30] = 2;
     rows.params[0].scalar_type = |body|::signed_type(64);
-    require_true(!|body|::proves_dispatch_arrival(@proof[..], @offsets[..], 1, @rows, @checked, @ops[..], @arguments[..]));
+    require_true(!|body|::proves_dispatch_arrival(@proof[..], @spans[..], 1, @rows, @checked, @ops[..], @arguments[..]));
     rows.params[0].scalar_type = ty;
     ops[0].result.scalar_type = |body|::unsigned_type(32);
-    require_true(!|body|::proves_dispatch_arrival(@proof[..], @offsets[..], 1, @rows, @checked, @ops[..], @arguments[..]));
+    require_true(!|body|::proves_dispatch_arrival(@proof[..], @spans[..], 1, @rows, @checked, @ops[..], @arguments[..]));
     ops[0].result.scalar_type = ty;
     arguments[0] = 2;
-    require_true(!|body|::proves_dispatch_arrival(@proof[..], @offsets[..], 1, @rows, @checked, @ops[..], @arguments[..]));
+    require_true(!|body|::proves_dispatch_arrival(@proof[..], @spans[..], 1, @rows, @checked, @ops[..], @arguments[..]));
     arguments[0] = 1;
-    require_true(!|body|::proves_dispatch_arrival(@proof[..86], @offsets[..], 1, @rows, @checked, @ops[..], @arguments[..]));
+    require_true(!|body|::proves_dispatch_arrival(@proof[..86], @spans[..], 1, @rows, @checked, @ops[..], @arguments[..]));
+
+    // Keep the first header, then prove !(value 4 < 3) on the second
+    // jump. The checked subtraction consumes obligation 1 before both.
+    mutable pair: [u8; 180];
+    require_true(|bytes|::write_bytes(@mutable pair[..], 0, @proof[..]).ok);
+    pair[79] = 2;
+    require_true(|bytes|::write_bytes(
+        @mutable pair[..],
+        87,
+        "\x01\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\x03\0\0\0\x05\x01\0\0\0\x01\x04\0\0\0\0\0\0\0\x02\x02\x40\0\x01\0\0\0\x03\x02\x40\0\x02\x03\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x02\x08\0\0\0\0\x01\0\0\0\x01\0\0\0\x02\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0"
+    ).ok);
+    spans[0].end = pair.length;
+    rows.count = 3;
+    rows.param_count = 2;
+    rows.params[1] = |body|::ScalarValue { id: 4, scalar_type: ty };
+    rows.rows[1].op_count = 1;
+    rows.rows[1].exit = |body|::ScalarExit::Jump {
+        successor: |body|::ScalarSuccessor { edge: 2, target: 3, argument_start: 1, argument_count: 1, .. }
+    };
+    rows.rows[2] = |body|::ScalarBlock {
+        id: 3,
+        first_op: 2,
+        first_param: 1,
+        param_count: 1,
+        exit: |body|::ScalarExit::ReturnUnit { edge: 3 },
+        ..
+    };
+    mutable mixed: |body|::ScalarBodyResult = checked;
+    mixed.block_count = 3;
+    mixed.operation_count = 2;
+    mixed.has_safety_obligations = true;
+    mixed.argument_end = 2;
+    mutable both: [|body|::ScalarOperation; 2];
+    both[0] = ops[0];
+    both[1] = |body|::ScalarOperation {
+        id: 2,
+        result: |body|::ScalarValue { id: 3, scalar_type: ty },
+        kind: |structural|::OP_EXACT_INTEGER_SUBTRACT,
+        left: 2,
+        right: 1,
+        obligation: 1,
+        ..
+    };
+    mutable transfers: [u64; 2] = [1, 1];
+    require_true(|body|::proves_dispatch_arrival(@pair[..], @spans[..], 1, @rows, @mixed, @both[..], @transfers[..]));
+    both[0].constant = 2;
+    require_true(!|body|::proves_dispatch_arrival(@pair[..], @spans[..], 1, @rows, @mixed, @both[..], @transfers[..]));
+    both[0].constant = 5;
+    require_true(!|body|::proves_dispatch_arrival(@pair[..], @spans[..], 1, @rows, @mixed, @both[..], @transfers[..]));
+    both[0].constant = 3;
+    both[1].obligation = 2;
+    require_true(!|body|::proves_dispatch_arrival(@pair[..], @spans[..], 1, @rows, @mixed, @both[..], @transfers[..]));
+    both[1].obligation = 1;
+    pair[113] = 2;
+    require_true(!|body|::proves_dispatch_arrival(@pair[..], @spans[..], 1, @rows, @mixed, @both[..], @transfers[..]));
+    pair[113] = 4;
+    pair[172] = 2;
+    require_true(!|body|::proves_dispatch_arrival(@pair[..], @spans[..], 1, @rows, @mixed, @both[..], @transfers[..]));
+    pair[172] = 3;
+    require_true(|body|::proves_dispatch_arrival(@pair[..], @spans[..], 1, @rows, @mixed, @both[..], @transfers[..]));
+    spans[0].end = 179;
+    require_true(!|body|::proves_dispatch_arrival(@pair[..], @spans[..], 1, @rows, @mixed, @both[..], @transfers[..]));
 }
 
 public machine test_dispatch_arrival()
@@ -2953,7 +3016,7 @@ public machine test_dispatch_arrival()
         0,
         "\x01\0\0\0\x01\0\0\0\0\0\0\0\x04\0\0\0\0\0\0\0\x01\0\0\0\x04\x01\0\0\0\x01\x07\0\0\0\0\0\0\0\x01\x01\0\0\0\x02\x01\x01\0\0\0\x04\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0"
     ).ok);
-    mutable offsets: [u64; 1] = [4];
+    mutable spans: [|proof_crash|::InvariantSpan; 1] = [|proof_crash|::InvariantSpan { start: 4, end: proof.length }];
     let flag: |body|::ScalarType = |body|::boolean_type();
     mutable rows: |body|::ScalarBlocks;
     rows.count = 4;
@@ -3006,7 +3069,7 @@ public machine test_dispatch_arrival()
         argument_end: 1,
         ..
     };
-    require_true(|body|::proves_dispatch_arrival(@proof[..], @offsets[..], 1, @rows, @checked, @ops[..], @arguments[..]));
+    require_true(|body|::proves_dispatch_arrival(@proof[..], @spans[..], 1, @rows, @checked, @ops[..], @arguments[..]));
     // A preceding Boolean join supplies the dispatch selector. The
     // invariant must still name the formal on block 4, never block 1.
     mutable joined: |body|::ScalarBodyResult = checked;
@@ -3026,7 +3089,7 @@ public machine test_dispatch_arrival()
         },
         ..
     };
-    require_true(|body|::proves_dispatch_arrival(@proof[..], @offsets[..], 1, @rows, @joined, @ops[..], @transfers[..]));
+    require_true(|body|::proves_dispatch_arrival(@proof[..], @spans[..], 1, @rows, @joined, @ops[..], @transfers[..]));
     // Row order does not determine the obligation. Edge 3 precedes
     // the declared arrival on edge 4. Edge 6 follows it.
     rows.rows[1].exit = |body|::ScalarExit::ReturnUnit { edge: 7 };
@@ -3035,13 +3098,13 @@ public machine test_dispatch_arrival()
         when_true: |body|::ScalarSuccessor { edge: 3, target: 1, argument_start: 1, argument_count: 1 },
         when_false: |body|::ScalarSuccessor { edge: 6, target: 1, argument_start: 1, argument_count: 1 }
     };
-    require_true(!|body|::proves_dispatch_arrival(@proof[..], @offsets[..], 1, @rows, @joined, @ops[..], @transfers[..]));
+    require_true(!|body|::proves_dispatch_arrival(@proof[..], @spans[..], 1, @rows, @joined, @ops[..], @transfers[..]));
     proof[57] = 3;
-    require_true(!|body|::proves_dispatch_arrival(@proof[..], @offsets[..], 1, @rows, @joined, @ops[..], @transfers[..]));
+    require_true(!|body|::proves_dispatch_arrival(@proof[..], @spans[..], 1, @rows, @joined, @ops[..], @transfers[..]));
     proof[57] = 2;
-    require_true(|body|::proves_dispatch_arrival(@proof[..], @offsets[..], 1, @rows, @joined, @ops[..], @transfers[..]));
+    require_true(|body|::proves_dispatch_arrival(@proof[..], @spans[..], 1, @rows, @joined, @ops[..], @transfers[..]));
     proof[30] = 4;
-    require_true(!|body|::proves_dispatch_arrival(@proof[..], @offsets[..], 1, @rows, @joined, @ops[..], @transfers[..]));
+    require_true(!|body|::proves_dispatch_arrival(@proof[..], @spans[..], 1, @rows, @joined, @ops[..], @transfers[..]));
     proof[30] = 7;
     proof[57] = 1;
     rows.rows[1].exit = |body|::ScalarExit::ReturnUnit { edge: 3 };
@@ -3055,21 +3118,21 @@ public machine test_dispatch_arrival()
     mixed.last_call_obligation = 1;
     mixed.call_obligation_count = 1;
     mixed.crash_exit_count = 1;
-    require_true(!|body|::proves_dispatch_arrival(@proof[..], @offsets[..], 1, @rows, @mixed, @ops[..], @arguments[..]));
+    require_true(!|body|::proves_dispatch_arrival(@proof[..], @spans[..], 1, @rows, @mixed, @ops[..], @arguments[..]));
     proof[57] = 2;
-    require_true(!|body|::proves_dispatch_arrival(@proof[..], @offsets[..], 1, @rows, @mixed, @ops[..], @arguments[..]));
+    require_true(!|body|::proves_dispatch_arrival(@proof[..], @spans[..], 1, @rows, @mixed, @ops[..], @arguments[..]));
     proof[57] = 3;
-    require_true(|body|::proves_dispatch_arrival(@proof[..], @offsets[..], 1, @rows, @mixed, @ops[..], @arguments[..]));
+    require_true(|body|::proves_dispatch_arrival(@proof[..], @spans[..], 1, @rows, @mixed, @ops[..], @arguments[..]));
     // A separately established reference adds one loan before the
     // arrival. Reusing the arrival ID for that loan is invalid.
     mixed.reference_obligation_count = 1;
-    require_true(!|body|::proves_dispatch_arrival(@proof[..], @offsets[..], 1, @rows, @mixed, @ops[..], @arguments[..]));
+    require_true(!|body|::proves_dispatch_arrival(@proof[..], @spans[..], 1, @rows, @mixed, @ops[..], @arguments[..]));
     proof[57] = 4;
-    require_true(|body|::proves_dispatch_arrival(@proof[..], @offsets[..], 1, @rows, @mixed, @ops[..], @arguments[..]));
+    require_true(|body|::proves_dispatch_arrival(@proof[..], @spans[..], 1, @rows, @mixed, @ops[..], @arguments[..]));
     mixed.reference_obligation_count = 0;
     proof[57] = 3;
     mixed.last_call_obligation = 3;
-    require_true(!|body|::proves_dispatch_arrival(@proof[..], @offsets[..], 1, @rows, @mixed, @ops[..], @arguments[..]));
+    require_true(!|body|::proves_dispatch_arrival(@proof[..], @spans[..], 1, @rows, @mixed, @ops[..], @arguments[..]));
     proof[57] = 1;
     // A direct Boolean selector produces a second literal at dispatch.
     // Keep the branch and arrival distinct and vary just the copied value.
@@ -3096,16 +3159,16 @@ public machine test_dispatch_arrival()
     rows.rows[2].first_op = 1;
     rows.rows[2].op_count = 3;
     rows.rows[3].first_op = 4;
-    require_true(|body|::proves_dispatch_arrival(@proof[..], @offsets[..], 1, @rows, @extended, @repeated[..], @arguments[..]));
+    require_true(|body|::proves_dispatch_arrival(@proof[..], @spans[..], 1, @rows, @extended, @repeated[..], @arguments[..]));
     repeated[1].constant = 1;
-    require_true(!|body|::proves_dispatch_arrival(@proof[..], @offsets[..], 1, @rows, @extended, @repeated[..], @arguments[..]));
+    require_true(!|body|::proves_dispatch_arrival(@proof[..], @spans[..], 1, @rows, @extended, @repeated[..], @arguments[..]));
     repeated[0].constant = 1;
-    require_true(|body|::proves_dispatch_arrival(@proof[..], @offsets[..], 1, @rows, @extended, @repeated[..], @arguments[..]));
+    require_true(|body|::proves_dispatch_arrival(@proof[..], @spans[..], 1, @rows, @extended, @repeated[..], @arguments[..]));
     repeated[1].kind = |body|::INTEGER_CONSTANT;
-    require_true(!|body|::proves_dispatch_arrival(@proof[..], @offsets[..], 1, @rows, @extended, @repeated[..], @arguments[..]));
+    require_true(!|body|::proves_dispatch_arrival(@proof[..], @spans[..], 1, @rows, @extended, @repeated[..], @arguments[..]));
     repeated[1].kind = |body|::BOOLEAN_CONSTANT;
     repeated[1].result.scalar_type = |body|::unsigned_type(8);
-    require_true(!|body|::proves_dispatch_arrival(@proof[..], @offsets[..], 1, @rows, @extended, @repeated[..], @arguments[..]));
+    require_true(!|body|::proves_dispatch_arrival(@proof[..], @spans[..], 1, @rows, @extended, @repeated[..], @arguments[..]));
     rows.rows[0].op_count = 0;
     rows.rows[1].first_op = 0;
     rows.rows[2].first_op = 0;
@@ -3113,46 +3176,46 @@ public machine test_dispatch_arrival()
     rows.rows[3].first_op = 2;
     // A different argument, polarity or competing predecessor loses the proof.
     arguments[0] = 4;
-    require_true(!|body|::proves_dispatch_arrival(@proof[..], @offsets[..], 1, @rows, @checked, @ops[..], @arguments[..]));
+    require_true(!|body|::proves_dispatch_arrival(@proof[..], @spans[..], 1, @rows, @checked, @ops[..], @arguments[..]));
     arguments[0] = 6;
     ops[0].constant = 1;
-    require_true(!|body|::proves_dispatch_arrival(@proof[..], @offsets[..], 1, @rows, @checked, @ops[..], @arguments[..]));
+    require_true(!|body|::proves_dispatch_arrival(@proof[..], @spans[..], 1, @rows, @checked, @ops[..], @arguments[..]));
     ops[0].constant = 0;
     rows.rows[1].exit = |body|::ScalarExit::Jump {
         successor: |body|::ScalarSuccessor { edge: 3, target: 4, argument_count: 1, .. }
     };
-    require_true(!|body|::proves_dispatch_arrival(@proof[..], @offsets[..], 1, @rows, @checked, @ops[..], @arguments[..]));
+    require_true(!|body|::proves_dispatch_arrival(@proof[..], @spans[..], 1, @rows, @checked, @ops[..], @arguments[..]));
     rows.rows[1].exit = |body|::ScalarExit::ReturnUnit { edge: 4 };
-    require_true(!|body|::proves_dispatch_arrival(@proof[..], @offsets[..], 1, @rows, @checked, @ops[..], @arguments[..]));
+    require_true(!|body|::proves_dispatch_arrival(@proof[..], @spans[..], 1, @rows, @checked, @ops[..], @arguments[..]));
     rows.rows[1].exit = |body|::ScalarExit::ReturnUnit { edge: 3 };
-    require_true(|body|::proves_dispatch_arrival(@proof[..], @offsets[..], 1, @rows, @checked, @ops[..], @arguments[..]));
+    require_true(|body|::proves_dispatch_arrival(@proof[..], @spans[..], 1, @rows, @checked, @ops[..], @arguments[..]));
     // Machine, header, formal, predicate, arrival count, edge and obligation
     // must all agree. Test a single changed field at a time.
     proof[4] = 2;
-    require_true(!|body|::proves_dispatch_arrival(@proof[..], @offsets[..], 1, @rows, @checked, @ops[..], @arguments[..]));
+    require_true(!|body|::proves_dispatch_arrival(@proof[..], @spans[..], 1, @rows, @checked, @ops[..], @arguments[..]));
     proof[4] = 1;
     proof[12] = 3;
-    require_true(!|body|::proves_dispatch_arrival(@proof[..], @offsets[..], 1, @rows, @checked, @ops[..], @arguments[..]));
+    require_true(!|body|::proves_dispatch_arrival(@proof[..], @spans[..], 1, @rows, @checked, @ops[..], @arguments[..]));
     proof[12] = 4;
     proof[30] = 6;
-    require_true(!|body|::proves_dispatch_arrival(@proof[..], @offsets[..], 1, @rows, @checked, @ops[..], @arguments[..]));
+    require_true(!|body|::proves_dispatch_arrival(@proof[..], @spans[..], 1, @rows, @checked, @ops[..], @arguments[..]));
     proof[30] = 7;
     proof[44] = 0;
-    require_true(!|body|::proves_dispatch_arrival(@proof[..], @offsets[..], 1, @rows, @checked, @ops[..], @arguments[..]));
+    require_true(!|body|::proves_dispatch_arrival(@proof[..], @spans[..], 1, @rows, @checked, @ops[..], @arguments[..]));
     proof[44] = 1;
     proof[45] = 2;
-    require_true(!|body|::proves_dispatch_arrival(@proof[..], @offsets[..], 1, @rows, @checked, @ops[..], @arguments[..]));
+    require_true(!|body|::proves_dispatch_arrival(@proof[..], @spans[..], 1, @rows, @checked, @ops[..], @arguments[..]));
     proof[45] = 1;
     proof[49] = 3;
-    require_true(!|body|::proves_dispatch_arrival(@proof[..], @offsets[..], 1, @rows, @checked, @ops[..], @arguments[..]));
+    require_true(!|body|::proves_dispatch_arrival(@proof[..], @spans[..], 1, @rows, @checked, @ops[..], @arguments[..]));
     proof[49] = 4;
     proof[57] = 2;
-    require_true(!|body|::proves_dispatch_arrival(@proof[..], @offsets[..], 1, @rows, @checked, @ops[..], @arguments[..]));
+    require_true(!|body|::proves_dispatch_arrival(@proof[..], @spans[..], 1, @rows, @checked, @ops[..], @arguments[..]));
     proof[57] = 1;
-    require_true(!|body|::proves_dispatch_arrival(@proof[..64], @offsets[..], 1, @rows, @checked, @ops[..], @arguments[..]));
-    require_true(|body|::proves_dispatch_arrival(@proof[..], @offsets[..], 1, @rows, @checked, @ops[..], @arguments[..]));
-    offsets[0] = 0;
-    require_true(!|body|::proves_dispatch_arrival(@proof[..], @offsets[..], 1, @rows, @checked, @ops[..], @arguments[..]));
+    require_true(!|body|::proves_dispatch_arrival(@proof[..64], @spans[..], 1, @rows, @checked, @ops[..], @arguments[..]));
+    require_true(|body|::proves_dispatch_arrival(@proof[..], @spans[..], 1, @rows, @checked, @ops[..], @arguments[..]));
+    spans[0] = |proof_crash|::InvariantSpan { .. };
+    require_true(!|body|::proves_dispatch_arrival(@proof[..], @spans[..], 1, @rows, @checked, @ops[..], @arguments[..]));
 }
 
 public machine test_forwarded_reference_origins_use_checked_argument_order()
@@ -3880,11 +3943,11 @@ public machine test_rust_case_guarantee_follows_each_return()
     locals.cases[1] = |homes|::CaseFields { case_id: 2, bit: 2, .. };
     locals.slots[1] = |homes|::Place { case_count: 2, selected_case: 1, .. };
     locals.slots[2] = |homes|::Place { case_count: 2, selected_case: 2, .. };
-    let yes: |guarantees|::Witness = |guarantees|::Witness { source: 2, parameter: 1, expected: true };
-    let no: |guarantees|::Witness = |guarantees|::Witness { source: 3, parameter: 1, expected: false };
+    let yes: |guarantees|::Witness = |guarantees|::Witness { source: 2, parameter: 1, expected: true, .. };
+    let no: |guarantees|::Witness = |guarantees|::Witness { source: 3, parameter: 1, expected: false, .. };
     require_true(check(@raw[..], @locals, yes));
     require_true(check(@raw[..], @locals, no));
-    require_true(!check(@raw[..], @locals, |guarantees|::Witness { source: 3, parameter: 1, expected: true }));
+    require_true(!check(@raw[..], @locals, |guarantees|::Witness { source: 3, parameter: 1, expected: true,.. }));
     require_true(!check(@raw[..], @locals, |guarantees|::Witness { source: 2,.. }));
     require_true(!check(@raw[..136], @locals, yes));
     raw[107] = 1;
