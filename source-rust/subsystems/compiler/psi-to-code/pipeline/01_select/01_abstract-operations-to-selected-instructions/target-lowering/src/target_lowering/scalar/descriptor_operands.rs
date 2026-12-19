@@ -193,18 +193,22 @@ pub(crate) fn observes_count(
     {
         return false;
     }
-    function.operations().any(|operation| match operation {
-        abstract_operations::AbstractOperation::ByteSequenceLength {
-            result,
-            source: observed,
-            ..
-        } if bytes => result.value == length && matches_descriptor(observed, source, bytes),
-        abstract_operations::AbstractOperation::ElementViewLength {
-            result,
-            source: observed,
-            ..
-        } if !bytes => result.value == length && matches_descriptor(observed, source, bytes),
-        _ => false,
+    function.operations().any(|operation| {
+        matches!(
+            operation,
+            abstract_operations::AbstractOperation::ByteSequenceLength {
+                result,
+                source: observed,
+                ..
+            } if bytes && result.value == length && matches_descriptor(observed, source, bytes)
+        ) || matches!(
+            operation,
+            abstract_operations::AbstractOperation::ElementViewLength {
+                result,
+                source: observed,
+                ..
+            } if !bytes && result.value == length && matches_descriptor(observed, source, bytes)
+        )
     })
 }
 
@@ -241,7 +245,7 @@ pub(crate) fn observes_measured_length(
                     .get(&length)
                     .is_some_and(|observed| matches_descriptor(observed, source, bytes))
         }
-        _ => false,
+        super::KnownInteger::Immediate(_) | super::KnownInteger::Runtime(_) => false,
     }
 }
 
@@ -283,7 +287,18 @@ pub(crate) fn storage_backs_view_parameter(
     let view_element = match &declaration.shape {
         StructuralTypeShape::ElementView { element, .. } => Some(*element),
         shape if shape.is_borrowed_byte_carrier() => None,
-        _ => return false,
+        StructuralTypeShape::Opaque
+        | StructuralTypeShape::BorrowingOpaque { .. }
+        | StructuralTypeShape::Reference { .. }
+        | StructuralTypeShape::PrimitiveScalar(_)
+        | StructuralTypeShape::ByteSequence(_)
+        | StructuralTypeShape::Record { .. }
+        | StructuralTypeShape::FixedArray { .. }
+        | StructuralTypeShape::Sum { .. }
+        | StructuralTypeShape::Mixed { .. }
+        | StructuralTypeShape::TargetSum { .. }
+        | StructuralTypeShape::AtomicCell(_)
+        | StructuralTypeShape::TypeParameter => return false,
     };
     let element = view_element.or_else(|| {
         structural_types.values().find_map(|declaration| {

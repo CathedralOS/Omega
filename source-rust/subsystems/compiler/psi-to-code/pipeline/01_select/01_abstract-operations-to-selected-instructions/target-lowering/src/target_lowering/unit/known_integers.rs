@@ -30,7 +30,9 @@ impl KnownUnitInteger {
             Self::Immediate { scalar_type, .. } => scalar_type,
             Self::Home(home) => match home.scalar_type {
                 ScalarType::Integer(integer) => integer,
-                _ => unreachable!("known Unit integer home retains an integer type"),
+                ScalarType::Boolean | ScalarType::IeeeFloat(_) | ScalarType::Callable(_) => {
+                    unreachable!("known Unit integer home retains an integer type")
+                }
             },
             Self::BlockParameter { scalar_type, .. } => scalar_type,
         }

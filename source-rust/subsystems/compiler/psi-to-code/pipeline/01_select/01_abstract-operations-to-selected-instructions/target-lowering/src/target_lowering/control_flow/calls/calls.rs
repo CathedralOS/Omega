@@ -163,6 +163,10 @@ pub(crate) fn lower_call(
 ) -> Result<(), LoweringError> {
     let (function, types, live, operations, provenance) = site.parts();
     let published_result;
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "subset dispatch over full 100+ variant operation catalog"
+    )]
     let (call, contract) = match operation {
         AbstractOperation::CallStructural {
             psi_operation,

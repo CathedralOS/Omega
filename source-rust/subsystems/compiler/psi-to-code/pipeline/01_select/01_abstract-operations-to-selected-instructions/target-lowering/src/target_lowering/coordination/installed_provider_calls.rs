@@ -55,26 +55,32 @@ pub(crate) fn index_boundary_calls(plan: &AbstractOperationPlan) -> BoundaryCall
         .flat_map(|function| {
             function
                 .operations()
-                .filter_map(move |operation| match operation {
-                    AbstractOperation::BoundaryCall {
-                        psi_operation,
-                        boundary,
-                        ..
-                    } => Some((
-                        (function.machine, (*psi_operation).into(), *boundary),
-                        operation,
-                    )),
-                    AbstractOperation::ExternalCompletion {
-                        psi_edge, boundary, ..
-                    } => Some((
-                        (
-                            function.machine,
-                            InvocationSite::ExternalCompletion(*psi_edge),
-                            *boundary,
-                        ),
-                        operation,
-                    )),
-                    _ => None,
+                .filter_map(move |operation| {
+                    #[allow(
+                        clippy::wildcard_enum_match_arm,
+                        reason = "subset filter over full 104-variant AbstractOperation catalog for boundary/external calls"
+                    )]
+                    match operation {
+                        AbstractOperation::BoundaryCall {
+                            psi_operation,
+                            boundary,
+                            ..
+                        } => Some((
+                            (function.machine, (*psi_operation).into(), *boundary),
+                            operation,
+                        )),
+                        AbstractOperation::ExternalCompletion {
+                            psi_edge, boundary, ..
+                        } => Some((
+                            (
+                                function.machine,
+                                InvocationSite::ExternalCompletion(*psi_edge),
+                                *boundary,
+                            ),
+                            operation,
+                        )),
+                        _ => None,
+                    }
                 })
         })
         .collect();

@@ -159,6 +159,10 @@ enum RowRoute {
 
 fn route_of(kind: SelectedInstructionKind) -> RowRoute {
     use SelectedInstructionKind as Kind;
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "subset dispatch over full 595+ variant SelectedInstructionKind ISA catalog"
+    )]
     match kind {
         Kind::AccessorScalarAccess { .. }
         | Kind::Store { .. }

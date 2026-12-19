@@ -460,7 +460,9 @@ impl StructuralRoot {
     fn effective_def_block(&self, entry_idx: usize) -> usize {
         match self {
             Self::EntryParameter { .. } => entry_idx,
-            _ => self.def_block_idx(),
+            Self::BlockParameter { .. }
+            | Self::OwnedHome { .. }
+            | Self::EstablishedByteView { .. } => self.def_block_idx(),
         }
     }
 
@@ -634,6 +636,10 @@ fn collect_structural_roots(
     if !cfg.entry_has_predecessors {
         let entry_block = &function.blocks[cfg.entry_idx];
         for instr in &entry_block.instructions {
+            #[allow(
+                clippy::wildcard_enum_match_arm,
+                reason = "only structural-establishing LegalizedScalarInstructionKind variants introduce entry-block owned-home or byte-view roots"
+            )]
             match &instr.kind {
                 Kind::EstablishRecord { result, .. }
                 | Kind::EstablishScalarArray { result, .. }
@@ -866,7 +872,13 @@ fn eliminate_structural(function: &mut LegalizedScalarFunction, cfg: &CfgDominan
                     visit_edge(case.target, &case.structural_bindings);
                 }
             }
-            _ => {}
+            Terminator::Return(_)
+            | Terminator::ReturnCleanup { .. }
+            | Terminator::InvokeNoNormal { .. }
+            | Terminator::ExternalCompletion { .. }
+            | Terminator::EliminateEmpty { .. }
+            | Terminator::Crash { .. }
+            | Terminator::PrivilegeExit { .. } => {}
         }
     }
 
@@ -1756,7 +1768,81 @@ fn rewrite_instruction_places(
                 rewrite_place(&mut arg.place, resolved);
             }
         }
-        _ => {}
+        // Places mentioned by fail-closed instructions below were rejected during
+        // `audit_instruction_places` and cannot appear in `resolved`.
+        Kind::InstallStaticInterrupt { .. }
+        | Kind::StaticInterrupt { .. }
+        | Kind::AccessLifecycle { .. }
+        | Kind::ReleaseActivationClaim { .. }
+        | Kind::SplitActivationClaim { .. }
+        | Kind::MergeActivationClaim { .. }
+        | Kind::SplitRun { .. }
+        | Kind::MergeRun { .. }
+        | Kind::InitializeByteRun { .. }
+        | Kind::EstablishRunSlice { .. }
+        | Kind::EstablishAccessReference { .. }
+        | Kind::UpgradeMutability { .. }
+        | Kind::EstablishReference { .. }
+        | Kind::DecomposeStructuralValue { .. }
+        | Kind::ObserveStorageLocation { .. }
+        | Kind::GlobalDescriptorTable { .. }
+        | Kind::FxState { .. }
+        | Kind::ReleaseReference { .. }
+        | Kind::PrimitiveLocalStore { .. }
+        | Kind::ActivateTaskRegister { .. }
+        | Kind::ReloadSegmentDescriptors { .. }
+        | Kind::AccessorScalarAccess { .. }
+        | Kind::AtomicAccess { .. }
+        | Kind::NormalizedForeignCall(_)
+        | Kind::BoundarySettlement(_)
+        | Kind::EstablishActivationClaim { .. }
+        | Kind::EstablishNativeCodeLayout { .. }
+        | Kind::ProgramImageAddress { .. }
+        | Kind::MachineAddress { .. }
+        | Kind::ReadSegmentSelector { .. }
+        | Kind::ReadTaskRegister { .. }
+        | Kind::RegisterAccess { .. }
+        | Kind::PortWrite { .. }
+        | Kind::AtomicFence { .. }
+        | Kind::SelectMachine { .. }
+        | Kind::FloatResultPolicy { .. }
+        | Kind::IeeeFloatCompare { .. }
+        | Kind::IeeeFloatClassify { .. }
+        | Kind::NearestIeeeFloatArithmetic { .. }
+        | Kind::EstablishScalarArray { .. }
+        | Kind::EstablishZeroedStructural { .. }
+        | Kind::EstablishStructuralLocal { .. }
+        | Kind::BorrowAt { .. }
+        | Kind::EstablishPrimitiveLocal { .. }
+        | Kind::EstablishTrivialAffineLocal { .. }
+        | Kind::HostedWriteByteI32 { .. }
+        | Kind::AlphaConsoleReadByte { .. }
+        | Kind::AlphaConsoleWriteByte { .. }
+        | Kind::EstablishByteSequenceLiteral { .. }
+        | Kind::Constant(_)
+        | Kind::BooleanNot { .. }
+        | Kind::IntegerWiden { .. }
+        | Kind::ScalarRepresentationView { .. }
+        | Kind::IntegerExactCast { .. }
+        | Kind::SaturatingBinary { .. }
+        | Kind::TrappingBinary { .. }
+        | Kind::TrappingConvert { .. }
+        | Kind::WrappingRemainder { .. }
+        | Kind::WrappingDivide { .. }
+        | Kind::WrappingAdd { .. }
+        | Kind::WrappingSubtract { .. }
+        | Kind::WrappingMultiply { .. }
+        | Kind::WrappingShiftLeft { .. }
+        | Kind::WrappingShiftRight { .. }
+        | Kind::ExactShiftLeft { .. }
+        | Kind::ExactShiftRight { .. }
+        | Kind::ExactBinary { .. }
+        | Kind::BitwiseAnd { .. }
+        | Kind::BitwiseOr { .. }
+        | Kind::BitwiseXor { .. }
+        | Kind::BitwiseNot { .. }
+        | Kind::BitOp { .. }
+        | Kind::Compare { .. } => {}
     }
 }
 
@@ -1937,7 +2023,14 @@ fn eliminate_scalar(
                 visit_edge(when_true);
                 visit_edge(when_false);
             }
-            _ => {}
+            Terminator::StructuralCase { .. }
+            | Terminator::Return(_)
+            | Terminator::ReturnCleanup { .. }
+            | Terminator::InvokeNoNormal { .. }
+            | Terminator::ExternalCompletion { .. }
+            | Terminator::EliminateEmpty { .. }
+            | Terminator::Crash { .. }
+            | Terminator::PrivilegeExit { .. } => {}
         }
     }
 
@@ -2280,7 +2373,12 @@ fn audit_unsupported_scalar_uses(
                 reject(idx.operand.value, rejected);
             }
         }
-        Kind::AccessLifecycle { indices, .. } => {
+        Kind::AccessLifecycle {
+            operands, indices, ..
+        } => {
+            for arg in operands.arguments() {
+                reject_path(&arg.path, rejected);
+            }
             for idx in indices {
                 reject(idx.operand.value, rejected);
             }
@@ -2367,7 +2465,119 @@ fn audit_unsupported_scalar_uses(
                 reject_path(&arg.path, rejected);
             }
         }
-        _ => {}
+        Kind::ReleaseActivationClaim { source, .. }
+        | Kind::SplitActivationClaim { source, .. }
+        | Kind::SplitRun { source, .. }
+        | Kind::InitializeByteRun { source, .. }
+        | Kind::EstablishRunSlice { source, .. }
+        | Kind::DecomposeStructuralValue { subject: source } => {
+            reject_path(&source.path, rejected);
+        }
+        Kind::MergeActivationClaim { lower, upper, .. } => {
+            reject_path(&lower.path, rejected);
+            reject_path(&upper.path, rejected);
+        }
+        Kind::MergeRun { left, right, .. } => {
+            reject_path(&left.path, rejected);
+            reject_path(&right.path, rejected);
+        }
+        Kind::ReleaseReference { path, .. } => {
+            reject_path(path, rejected);
+        }
+        Kind::BoundarySettlement(settlement) => {
+            for arg in &settlement.arguments {
+                reject_path(&arg.path, rejected);
+            }
+        }
+        Kind::ByteSequencePredicate { operand, .. } => {
+            reject_path(&operand.argument().path, rejected);
+        }
+        Kind::ByteSequenceEqual { left, right }
+        | Kind::EstablishByteSequenceConcatenation { left, right, .. } => {
+            reject_path(&left.argument().path, rejected);
+            reject_path(&right.argument().path, rejected);
+        }
+        // All scalar operands and runtime-index paths in the remaining variants are
+        // rewritten by `rewrite_block_scalars`, or the variant carries no scalar operands.
+        Kind::EstablishActivationClaim { .. }
+        | Kind::EstablishScalarArray { .. }
+        | Kind::EstablishRecord { .. }
+        | Kind::EstablishCase { .. }
+        | Kind::HostedWriteByteI32 { .. }
+        | Kind::AlphaConsoleWriteByte { .. }
+        | Kind::AlphaConsoleReadByte { .. }
+        | Kind::StructuralScalarFieldStore { .. }
+        | Kind::WriteOnlyPrimitiveStore { .. }
+        | Kind::EstablishPrimitiveLocal { .. }
+        | Kind::PrimitiveLocalStore { .. }
+        | Kind::ByteSequenceLength { .. }
+        | Kind::ElementViewLength { .. }
+        | Kind::StructuralByteSequenceFieldLength { .. }
+        | Kind::StructuralByteViewFieldStore { .. }
+        | Kind::GlobalDescriptorTable { .. }
+        | Kind::FxState { .. }
+        | Kind::ObserveStorageLocation { .. }
+        | Kind::PrimitiveScalarRead { .. }
+        | Kind::StructuralCaseMembership { .. }
+        | Kind::StoreStructuralField { .. }
+        | Kind::StructuralLeafCopy {
+            path: StructuralCopyPath::Case(_),
+            ..
+        }
+        | Kind::ByteSequenceSubslice { .. }
+        | Kind::ElementViewSubslice { .. }
+        | Kind::ByteSequenceStore { .. }
+        | Kind::ByteSequenceWrite { .. }
+        | Kind::ElementViewWrite { .. }
+        | Kind::ByteSequenceRead { .. }
+        | Kind::StructuralByteSequenceFieldRead { .. }
+        | Kind::ElementViewRead { .. }
+        | Kind::BorrowAt { .. }
+        | Kind::EstablishAccessReference { .. }
+        | Kind::UpgradeMutability { .. }
+        | Kind::ElementViewFixedArray { .. }
+        | Kind::EstablishReference { .. }
+        | Kind::EstablishElementView { .. }
+        | Kind::BooleanNot { .. }
+        | Kind::IntegerWiden { .. }
+        | Kind::BitwiseNot { .. }
+        | Kind::BitOp { .. }
+        | Kind::IntegerExactCast { .. }
+        | Kind::ScalarRepresentationView { .. }
+        | Kind::TrappingConvert { .. }
+        | Kind::SaturatingBinary { .. }
+        | Kind::TrappingBinary { .. }
+        | Kind::ExactBinary { .. }
+        | Kind::WrappingRemainder { .. }
+        | Kind::WrappingDivide { .. }
+        | Kind::WrappingAdd { .. }
+        | Kind::WrappingSubtract { .. }
+        | Kind::WrappingMultiply { .. }
+        | Kind::WrappingShiftLeft { .. }
+        | Kind::WrappingShiftRight { .. }
+        | Kind::ExactShiftLeft { .. }
+        | Kind::ExactShiftRight { .. }
+        | Kind::BitwiseAnd { .. }
+        | Kind::BitwiseOr { .. }
+        | Kind::BitwiseXor { .. }
+        | Kind::Compare { .. }
+        | Kind::IeeeFloatCompare { .. }
+        | Kind::IeeeFloatClassify { .. }
+        | Kind::NearestIeeeFloatArithmetic { .. }
+        | Kind::FloatResultPolicy { .. }
+        | Kind::EstablishNativeCodeLayout { .. }
+        | Kind::ProgramImageAddress { .. }
+        | Kind::MachineAddress { .. }
+        | Kind::ReadSegmentSelector { .. }
+        | Kind::ReadTaskRegister { .. }
+        | Kind::PortWrite { .. }
+        | Kind::AtomicFence { .. }
+        | Kind::SelectMachine { .. }
+        | Kind::EstablishZeroedStructural { .. }
+        | Kind::EstablishStructuralLocal { .. }
+        | Kind::EstablishTrivialAffineLocal { .. }
+        | Kind::EstablishByteSequenceLiteral { .. }
+        | Kind::Constant(_) => {}
     }
 }
 

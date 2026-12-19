@@ -209,7 +209,18 @@ fn normalized_direct_source(
                     .and_then(|declaration| match declaration.shape {
                         StructuralTypeShape::Reference { .. } => None,
                         _ if suffix.is_empty() => Some(()),
-                        _ => None,
+                        StructuralTypeShape::Opaque
+                        | StructuralTypeShape::BorrowingOpaque { .. }
+                        | StructuralTypeShape::PrimitiveScalar(_)
+                        | StructuralTypeShape::ByteSequence(_)
+                        | StructuralTypeShape::ElementView { .. }
+                        | StructuralTypeShape::Record { .. }
+                        | StructuralTypeShape::FixedArray { .. }
+                        | StructuralTypeShape::Sum { .. }
+                        | StructuralTypeShape::Mixed { .. }
+                        | StructuralTypeShape::TargetSum { .. }
+                        | StructuralTypeShape::AtomicCell(_)
+                        | StructuralTypeShape::TypeParameter => None,
                     })
             }) {
                 Some(()) => Ok(ReferenceRoot::Ingress(source.place, carrier_path.to_vec())),
@@ -380,7 +391,18 @@ pub(crate) fn call_results(
             .and_then(|leaf| types.get(leaf))
             .and_then(|declaration| match declaration.shape {
                 StructuralTypeShape::Reference { access, .. } => Some(access),
-                _ => None,
+                StructuralTypeShape::Opaque
+                | StructuralTypeShape::BorrowingOpaque { .. }
+                | StructuralTypeShape::PrimitiveScalar(_)
+                | StructuralTypeShape::ByteSequence(_)
+                | StructuralTypeShape::ElementView { .. }
+                | StructuralTypeShape::Record { .. }
+                | StructuralTypeShape::FixedArray { .. }
+                | StructuralTypeShape::Sum { .. }
+                | StructuralTypeShape::Mixed { .. }
+                | StructuralTypeShape::TargetSum { .. }
+                | StructuralTypeShape::AtomicCell(_)
+                | StructuralTypeShape::TypeParameter => None,
             })
             .ok_or_else(|| LoweringError::unsupported_control_flow(function.machine))?;
         let mut candidates = Vec::with_capacity(mapping.sources.len());

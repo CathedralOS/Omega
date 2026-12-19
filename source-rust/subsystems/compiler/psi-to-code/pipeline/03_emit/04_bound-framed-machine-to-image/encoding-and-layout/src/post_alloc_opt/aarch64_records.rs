@@ -62,7 +62,7 @@ impl Graph {
     fn def(&self, id: Id) -> Option<(u32, Id, Option<Id>)> {
         self.ops.iter().find_map(|&(_, op, out)| match op {
             Op::Alu(w, a, b) if id == out => Some((w, a, b)),
-            _ => None,
+            Op::Alu(..) | Op::Load(..) | Op::Store(..) => None,
         })
     }
     fn narrow(&self, id: Id, budget: u8) -> bool {
@@ -91,7 +91,7 @@ impl Graph {
             && let Some((0xca40_8000, mask, Some(base))) = self.def(id)
             && let Some(packed) = self.ops.iter().find_map(|&(_, op, val)| match op {
                 Op::Alu(0xca00_8000, a, Some(b)) if (a, b) == (base, mask) => Some(val),
-                _ => None,
+                Op::Alu(..) | Op::Load(..) | Op::Store(..) => None,
             })
         {
             return Some(self.alu(0xd360_fc00, packed, None));

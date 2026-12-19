@@ -17,6 +17,10 @@ pub(crate) fn establish(
     site: &mut RowSite<'_>,
 ) -> Result<(), LoweringError> {
     let (function, types, live, operations, provenance) = site.parts();
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "subset dispatch over full 100+ variant operation catalog"
+    )]
     let (psi_operation, result, fields, instantiated, result_case, elements) = match operation {
         AbstractOperation::EstablishRecord {
             psi_operation,
@@ -135,7 +139,17 @@ pub(crate) fn establish(
         | StructuralTypeShape::ElementView { element, .. } => {
             Some(StructuralFieldType::Structural(*element))
         }
-        _ => None,
+        StructuralTypeShape::Opaque
+        | StructuralTypeShape::BorrowingOpaque { .. }
+        | StructuralTypeShape::Reference { .. }
+        | StructuralTypeShape::PrimitiveScalar(_)
+        | StructuralTypeShape::ByteSequence(_)
+        | StructuralTypeShape::Record { .. }
+        | StructuralTypeShape::Sum { .. }
+        | StructuralTypeShape::Mixed { .. }
+        | StructuralTypeShape::TargetSum { .. }
+        | StructuralTypeShape::AtomicCell(_)
+        | StructuralTypeShape::TypeParameter => None,
     };
     enum Input<'a> {
         Field(&'a terminal_psi::RecordFieldValue),
@@ -211,10 +225,31 @@ pub(crate) fn establish(
                             .get(*child)
                             .and_then(|declaration| match declaration.shape {
                                 StructuralTypeShape::ByteSequence(carrier) => Some(carrier),
-                                _ => None,
+                                StructuralTypeShape::Opaque
+                                | StructuralTypeShape::BorrowingOpaque { .. }
+                                | StructuralTypeShape::Reference { .. }
+                                | StructuralTypeShape::PrimitiveScalar(_)
+                                | StructuralTypeShape::ElementView { .. }
+                                | StructuralTypeShape::Record { .. }
+                                | StructuralTypeShape::FixedArray { .. }
+                                | StructuralTypeShape::Sum { .. }
+                                | StructuralTypeShape::Mixed { .. }
+                                | StructuralTypeShape::TargetSum { .. }
+                                | StructuralTypeShape::AtomicCell(_)
+                                | StructuralTypeShape::TypeParameter => None,
                             })
                     }
-                    field_type => field_type.byte_sequence_carrier(),
+                    field_type @ StructuralFieldType::Scalar(_)
+                    | field_type @ StructuralFieldType::Atomic(_)
+                    | field_type @ StructuralFieldType::AtomicBoundedInteger(_)
+                    | field_type @ StructuralFieldType::BoundedInteger(_)
+                    | field_type @ StructuralFieldType::RefinedScalar(_)
+                    | field_type @ StructuralFieldType::IeeeFloat(_)
+                    | field_type @ StructuralFieldType::ByteSequence(_)
+                    | field_type @ StructuralFieldType::PredicateByteSequence { .. }
+                    | field_type @ StructuralFieldType::Erased { .. } => {
+                        field_type.byte_sequence_carrier()
+                    }
                 }
                 .filter(|carrier| {
                     matches!(
@@ -229,7 +264,15 @@ pub(crate) fn establish(
                                 || child.shape.is_borrowed_byte_carrier()
                         })
                     }
-                    field_type => field_type
+                    field_type @ StructuralFieldType::Scalar(_)
+                    | field_type @ StructuralFieldType::Atomic(_)
+                    | field_type @ StructuralFieldType::AtomicBoundedInteger(_)
+                    | field_type @ StructuralFieldType::BoundedInteger(_)
+                    | field_type @ StructuralFieldType::RefinedScalar(_)
+                    | field_type @ StructuralFieldType::IeeeFloat(_)
+                    | field_type @ StructuralFieldType::ByteSequence(_)
+                    | field_type @ StructuralFieldType::PredicateByteSequence { .. }
+                    | field_type @ StructuralFieldType::Erased { .. } => field_type
                         .byte_sequence_carrier()
                         .is_some_and(|carrier| carrier.is_borrowed()),
                 };
@@ -286,7 +329,17 @@ pub(crate) fn establish(
                         }
                         nested
                     }
-                    _ => return Err(LoweringError::unsupported_control_flow(function.machine)),
+                    StructuralFieldType::Scalar(_)
+                    | StructuralFieldType::Atomic(_)
+                    | StructuralFieldType::AtomicBoundedInteger(_)
+                    | StructuralFieldType::BoundedInteger(_)
+                    | StructuralFieldType::RefinedScalar(_)
+                    | StructuralFieldType::IeeeFloat(_)
+                    | StructuralFieldType::ByteSequence(_)
+                    | StructuralFieldType::PredicateByteSequence { .. }
+                    | StructuralFieldType::Erased { .. } => {
+                        return Err(LoweringError::unsupported_control_flow(function.machine));
+                    }
                 };
                 let reference_bearing = super::references::contains_reference(types, nested);
                 let (selected, multiplicity) =

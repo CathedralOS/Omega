@@ -129,7 +129,18 @@ pub(crate) fn place_fixed_frame(
                             owner,
                             ..
                         } => (callee, owner),
-                        _ => {
+                        FunctionFragmentControlProvenance::EliminateEmpty { .. }
+                        | FunctionFragmentControlProvenance::OperationTrap { .. }
+                        | FunctionFragmentControlProvenance::Crash { .. }
+                        | FunctionFragmentControlProvenance::PrivilegeExit { .. }
+                        | FunctionFragmentControlProvenance::HostedExitProcess { .. }
+                        | FunctionFragmentControlProvenance::None
+                        | FunctionFragmentControlProvenance::Jump { .. }
+                        | FunctionFragmentControlProvenance::InternalCall { .. }
+                        | FunctionFragmentControlProvenance::TailCall { .. }
+                        | FunctionFragmentControlProvenance::NormalizedForeignCall { .. }
+                        | FunctionFragmentControlProvenance::ConditionalBranch { .. }
+                        | FunctionFragmentControlProvenance::Return { .. } => {
                             return Err(
                                 RelocationFreeTextSectionPlacementError::SourceShapeMismatch,
                             );
@@ -171,7 +182,9 @@ pub(crate) fn place_fixed_frame(
                             if instruction.provenance.operations.contains(&operation) => {}
                         target_vocabulary::CallSiteOwner::CleanupAction { edge, .. }
                             if instruction.provenance.edges.contains(&edge) => {}
-                        _ => {
+                        target_vocabulary::CallSiteOwner::Operation(_)
+                        | target_vocabulary::CallSiteOwner::CleanupAction { .. }
+                        | target_vocabulary::CallSiteOwner::Installation { .. } => {
                             return Err(
                                 RelocationFreeTextSectionPlacementError::SourceShapeMismatch,
                             );
@@ -418,7 +431,7 @@ fn resolve(
             let expected_opcode = match kind {
                 FunctionFragmentInternalMachineFixupKind::X86Relative32FromNextInstructionToInternalMachineV1 => 0xe8,
                 FunctionFragmentInternalMachineFixupKind::X86JumpRelative32FromNextInstructionToInternalMachineV1 => 0xe9,
-                _ => unreachable!(),
+                FunctionFragmentInternalMachineFixupKind::Aarch64BranchLinkImmediate26FromInstructionToInternalMachineV1 | FunctionFragmentInternalMachineFixupKind::Aarch64BranchImmediate26FromInstructionToInternalMachineV1 => unreachable!(),
             };
             if instruction_bytes != [expected_opcode, 0, 0, 0, 0]
                 || fixup.patch_function_offset != instruction_offset + 1
@@ -458,7 +471,7 @@ fn resolve(
             let opcode_word = match kind {
                 FunctionFragmentInternalMachineFixupKind::Aarch64BranchLinkImmediate26FromInstructionToInternalMachineV1 => 0x9400_0000_u32,
                 FunctionFragmentInternalMachineFixupKind::Aarch64BranchImmediate26FromInstructionToInternalMachineV1 => 0x1400_0000_u32,
-                _ => unreachable!(),
+                FunctionFragmentInternalMachineFixupKind::X86Relative32FromNextInstructionToInternalMachineV1 | FunctionFragmentInternalMachineFixupKind::X86JumpRelative32FromNextInstructionToInternalMachineV1 => unreachable!(),
             };
             if instruction_bytes != opcode_word.to_le_bytes()
                 || fixup.patch_function_offset != instruction_offset

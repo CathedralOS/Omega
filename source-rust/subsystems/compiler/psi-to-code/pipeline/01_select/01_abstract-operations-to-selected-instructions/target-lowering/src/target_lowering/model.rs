@@ -304,6 +304,10 @@ impl From<AccessViewInputTranslationError> for LoweringError {
 
 impl std::fmt::Display for LoweringError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        #[allow(
+            clippy::wildcard_enum_match_arm,
+            reason = "subset dispatch over full 85+ variant TargetUnitOperation catalog"
+        )]
         match self {
             Self::BoundaryRealizationDetail { reason, .. } => formatter.write_str(reason),
             other => write!(formatter, "{other:?}"),
@@ -328,6 +332,10 @@ impl LoweringError {
         self,
         plan: &abstract_operations::AbstractOperationPlan,
     ) -> Self {
+        #[allow(
+            clippy::wildcard_enum_match_arm,
+            reason = "subset dispatch over full 85+ variant TargetUnitOperation catalog"
+        )]
         let (boundary, reason) = match self {
             Self::BoundaryRealizationDetail { boundary, reason } => (boundary, reason),
             other => return other,

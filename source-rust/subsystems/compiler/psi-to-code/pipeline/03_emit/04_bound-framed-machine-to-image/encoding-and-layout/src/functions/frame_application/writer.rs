@@ -88,7 +88,16 @@ impl<'a> FrameWriter<'a> {
                     self.frame.machine,
                 ));
             }
-            _ => {}
+            Control::EliminateEmpty { .. }
+            | Control::OperationTrap { .. }
+            | Control::Crash { .. }
+            | Control::PrivilegeExit { .. }
+            | Control::HostedExitProcess { .. }
+            | Control::None
+            | Control::Jump { .. }
+            | Control::InternalCall { .. }
+            | Control::NormalizedForeignCall { .. }
+            | Control::ConditionalBranch { .. } => {}
         }
         self.source_offset = advance(self.source_offset, bytes.len())?;
         self.append(bytes)

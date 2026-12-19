@@ -351,6 +351,10 @@ pub(crate) fn lower_terminator(
             cleanup_actions: cleanup(live, &edge.cleanup_actions)?,
         })
     };
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "subset dispatch over full 100+ variant operation catalog"
+    )]
     match operation {
         AbstractOperation::ExternalCompletion {
             psi_edge,

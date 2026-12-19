@@ -19,6 +19,10 @@ pub(crate) fn replace(
     prepared: &crate::target_lowering::function_signature::PreparedFunctionSignature,
 ) -> Result<(), LoweringError> {
     let (function, structural_types, live, operations, provenance) = site.view();
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "subset dispatch over full 100+ variant operation catalog"
+    )]
     let (psi_operation, destination, source, length, obligation, field_destination) =
         match operation {
             AbstractOperation::ByteSequenceStore {
@@ -497,7 +501,8 @@ pub(crate) fn lower(
         | terminal_psi::ByteSequenceCarrier::BoundedView { access: None, .. } => {
             destination.path.is_empty()
         }
-        _ => false,
+        terminal_psi::ByteSequenceCarrier::BorrowedView { .. }
+        | terminal_psi::ByteSequenceCarrier::BoundedView { .. } => false,
     };
     if !writable {
         return Err(LoweringError::unsupported_control_flow(function.machine));

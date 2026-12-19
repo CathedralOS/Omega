@@ -625,7 +625,15 @@ fn step_row_analyze(
             apply_call_effect(state, architecture, escape);
             return;
         }
-        _ => {
+        FunctionFragmentControlProvenance::EliminateEmpty { .. }
+        | FunctionFragmentControlProvenance::OperationTrap { .. }
+        | FunctionFragmentControlProvenance::Crash { .. }
+        | FunctionFragmentControlProvenance::PrivilegeExit { .. }
+        | FunctionFragmentControlProvenance::HostedExitProcess { .. }
+        | FunctionFragmentControlProvenance::Jump { .. }
+        | FunctionFragmentControlProvenance::TailCall { .. }
+        | FunctionFragmentControlProvenance::ConditionalBranch { .. }
+        | FunctionFragmentControlProvenance::Return { .. } => {
             state.clear();
             return;
         }
@@ -665,7 +673,15 @@ fn step_row_rewrite(
             apply_call_effect(state, architecture, escape);
             return false;
         }
-        _ => {
+        FunctionFragmentControlProvenance::EliminateEmpty { .. }
+        | FunctionFragmentControlProvenance::OperationTrap { .. }
+        | FunctionFragmentControlProvenance::Crash { .. }
+        | FunctionFragmentControlProvenance::PrivilegeExit { .. }
+        | FunctionFragmentControlProvenance::HostedExitProcess { .. }
+        | FunctionFragmentControlProvenance::Jump { .. }
+        | FunctionFragmentControlProvenance::TailCall { .. }
+        | FunctionFragmentControlProvenance::ConditionalBranch { .. }
+        | FunctionFragmentControlProvenance::Return { .. } => {
             state.clear();
             return false;
         }

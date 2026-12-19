@@ -291,6 +291,10 @@ fn retained_sequence_lengths_project_with_only_their_rows_and_facts() {
         indices: vec![index],
     };
     for (row, expected_offset) in [(&byte, Some(0)), (&element, Some(8)), (&field, None)] {
+        #[allow(
+            clippy::wildcard_enum_match_arm,
+            reason = "subset dispatch over full 100+ variant operation catalog"
+        )]
         let (projected_source, indices, observed_offset) =
             match project_sequence_length(machine(), facts, operation, row).unwrap() {
                 Kind::ByteSequenceLength {

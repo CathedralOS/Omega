@@ -50,6 +50,10 @@ pub(crate) fn try_lower_integer_operation(
     provenance: &mut Vec<semantic_vocabulary::OperationId>,
     allow_scalar_cleanup: bool,
 ) -> Result<bool, LoweringError> {
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "subset dispatch over full 100+ variant operation catalog"
+    )]
     let (psi_operation, result, scalar_type, value) = match operation {
         AbstractOperation::IntegerConstant {
             psi_operation,
@@ -121,10 +125,13 @@ pub(crate) fn try_lower_integer_operation(
                         },
                     )?)
                 }
-                operand_value => KnownInteger::Runtime(TargetIntegerExpression::BitwiseNot {
-                    psi_operation: *psi_operation,
-                    operand: Box::new(operand_value.into_expression(*operand)),
-                }),
+                operand_value @ KnownInteger::Immediate(_)
+                | operand_value @ KnownInteger::Runtime(_) => {
+                    KnownInteger::Runtime(TargetIntegerExpression::BitwiseNot {
+                        psi_operation: *psi_operation,
+                        operand: Box::new(operand_value.into_expression(*operand)),
+                    })
+                }
             };
             (*psi_operation, *result, *scalar_type, value)
         }
@@ -151,11 +158,14 @@ pub(crate) fn try_lower_integer_operation(
                 KnownInteger::Immediate(value) if allow_scalar_cleanup => KnownInteger::Immediate(
                     fold_bit_op(*bit_op, *scalar_type, value).ok_or_else(mismatch)?,
                 ),
-                operand_value => KnownInteger::Runtime(TargetIntegerExpression::BitOp {
-                    psi_operation: *psi_operation,
-                    operation: *bit_op,
-                    operand: Box::new(operand_value.into_expression(*operand)),
-                }),
+                operand_value @ KnownInteger::Immediate(_)
+                | operand_value @ KnownInteger::Runtime(_) => {
+                    KnownInteger::Runtime(TargetIntegerExpression::BitOp {
+                        psi_operation: *psi_operation,
+                        operation: *bit_op,
+                        operand: Box::new(operand_value.into_expression(*operand)),
+                    })
+                }
             };
             (*psi_operation, *result, *scalar_type, value)
         }
@@ -191,7 +201,7 @@ pub(crate) fn try_lower_integer_operation(
                         operand: Box::new(operand_value.into_expression(*operand)),
                     })
                 }
-                _ => return Err(mismatch()),
+                KnownInteger::Immediate(_) | KnownInteger::Runtime(_) => return Err(mismatch()),
             };
             (*psi_operation, *result, *target_type, value)
         }
@@ -243,6 +253,10 @@ pub(crate) fn try_lower_integer_operation(
             right,
             ..
         ) => {
+            #[allow(
+                clippy::wildcard_enum_match_arm,
+                reason = "subset dispatch over full 100+ variant operation catalog"
+            )]
             let kind = match operation {
                 AbstractOperation::IntegerBitwiseAnd { .. } => IntegerBinaryKind::BitwiseAnd,
                 AbstractOperation::IntegerBitwiseOr { .. } => IntegerBinaryKind::BitwiseOr,

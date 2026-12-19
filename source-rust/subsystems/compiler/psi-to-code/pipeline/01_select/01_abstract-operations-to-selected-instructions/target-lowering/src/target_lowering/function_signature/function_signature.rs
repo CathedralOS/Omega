@@ -110,7 +110,7 @@ pub(crate) fn prepare_function_signature(
                     storage,
                 ))
             }
-            _ => function
+            AbstractFunctionResult::Unit | AbstractFunctionResult::Scalar(_) => function
                 .result
                 .scalar()
                 .map(|result| {

@@ -55,6 +55,10 @@ pub(crate) fn lower(
             provenance_operations,
         )
     };
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "subset dispatch over full 100+ variant operation catalog"
+    )]
     match operation {
         AbstractOperation::ByteSequenceRead { .. } => {
             lower_byte_observation(operation, &mut values, &mut provenance.operations)?;
@@ -140,6 +144,10 @@ pub(crate) fn lower(
         }
         _ => {}
     }
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "subset dispatch over full 100+ variant operation catalog"
+    )]
     let (psi_operation, result, scalar_type, expression) = match operation {
         AbstractOperation::IntegerArithmetic {
             psi_operation,

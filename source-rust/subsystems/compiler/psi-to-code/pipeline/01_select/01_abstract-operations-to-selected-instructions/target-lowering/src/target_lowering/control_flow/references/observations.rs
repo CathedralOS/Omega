@@ -185,7 +185,10 @@ pub(crate) fn observe(
                             extent: semantic_vocabulary::ReferenceOriginExtent::Projected,
                         }
                     }
-                    _ => return None,
+                    DescriptorSourceOrigin::OwnerBacking(_)
+                    | DescriptorSourceOrigin::Backing(_)
+                    | DescriptorSourceOrigin::IncomingSlot(_)
+                    | DescriptorSourceOrigin::IncomingContents { .. } => return None,
                 }
             };
             origins.push(origin);

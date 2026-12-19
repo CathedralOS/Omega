@@ -125,7 +125,12 @@ fn entry_bound(blocks: &[Block]) -> Option<(u32, u64, usize)> {
         Predicate::U64GreaterOrEqualV1 => (immediate.checked_sub(1)?, false),
         Predicate::U64LessOrEqualV1 => (immediate, true),
         Predicate::U64GreaterThanV1 => (immediate, false),
-        _ => return None,
+        Predicate::NonZeroV1
+        | Predicate::ZeroV1
+        | Predicate::BranchIfNonZeroI64V1
+        | Predicate::BranchIfZeroI64V1
+        | Predicate::I64LessThanV1
+        | Predicate::I64GreaterOrEqualV1 => return None,
     };
     let (accepted, rejected) = if taken {
         (condition.when_taken_block, condition.when_fallthrough_block)

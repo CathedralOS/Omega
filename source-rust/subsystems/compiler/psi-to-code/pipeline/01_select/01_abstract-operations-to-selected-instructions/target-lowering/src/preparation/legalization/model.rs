@@ -112,7 +112,13 @@ impl LegalizationError {
                 site,
                 cause,
             },
-            other => other,
+            other @ Self::InstructionMetadata { .. }
+            | other @ Self::PublishedPlanMismatch { .. }
+            | other @ Self::CallableValueProvenance { .. }
+            | other @ Self::CallablePublication { .. }
+            | other @ Self::CallableBindings { .. }
+            | other @ Self::InstalledInterruptAssociation { .. }
+            | other @ Self::SourceCustodyMismatch { .. } => other,
         }
     }
 }

@@ -382,7 +382,10 @@ pub(crate) fn lower(
                         {
                             Some(calling_conventions::ValueShape::field_integer(integer))
                         }
-                        _ => None,
+                        semantic_vocabulary::ClosedScalarType::Boolean
+                        | semantic_vocabulary::ClosedScalarType::Integer(_)
+                        | semantic_vocabulary::ClosedScalarType::IeeeFloat(_)
+                        | semantic_vocabulary::ClosedScalarType::Callable(_) => None,
                     }
                 })
                 .ok_or(LoweringError::unsupported_control_flow(function.machine))?;

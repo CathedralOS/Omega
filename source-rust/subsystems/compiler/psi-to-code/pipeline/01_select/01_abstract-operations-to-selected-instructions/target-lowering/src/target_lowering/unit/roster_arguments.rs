@@ -198,7 +198,8 @@ pub(crate) fn lower_structural_argument(
                 structural_shape(callee_parameter.structural_type, structural_types)?,
             )
         }
-        selected => (
+        selected @ super::super::structural_layout::ProjectedStorage::Declaration(_)
+        | selected @ super::super::structural_layout::ProjectedStorage::Field(_) => (
             selected.declaration(
                 source_structural_type,
                 None,

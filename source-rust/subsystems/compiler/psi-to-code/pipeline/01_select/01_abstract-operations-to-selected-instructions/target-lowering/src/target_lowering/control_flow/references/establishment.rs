@@ -35,6 +35,10 @@ pub(crate) fn establish_trusted(
 ) -> Result<(), LoweringError> {
     let (function, types, live, operations, provenance) = site.parts();
     let invalid = || LoweringError::unsupported_control_flow(function.machine);
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "subset dispatch over full 100+ variant operation catalog"
+    )]
     let (psi_operation, result) = match operation {
         AbstractOperation::BorrowAt {
             psi_operation,
@@ -58,6 +62,10 @@ pub(crate) fn establish_trusted(
         return Err(invalid());
     }
     let result_home = super::super::aggregate_results::home(psi_operation, result, types)?;
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "subset dispatch over full 100+ variant operation catalog"
+    )]
     let targeted = match operation {
         AbstractOperation::UpgradeMutability { source, .. }
             if result_shape.is_view_descriptor() =>

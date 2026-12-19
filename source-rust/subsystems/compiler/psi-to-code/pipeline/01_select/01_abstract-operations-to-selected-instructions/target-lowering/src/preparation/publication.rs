@@ -79,6 +79,10 @@ pub fn capture_source_publication(
                     sites.push((PsiProvenance::Edge(edge), ordinal));
                 }
                 if sites.len() == before {
+                    #[allow(
+                        clippy::wildcard_enum_match_arm,
+                        reason = "subset dispatch over full 100+ variant operation catalog"
+                    )]
                     let edge = match operation {
                         Operation::InvokeNoNormal { psi_edge, .. }
                         | Operation::ExternalCompletion { psi_edge, .. }
@@ -207,6 +211,10 @@ pub(crate) fn verify_source_publication(
                 }
                 expected_site_count += 1;
             } else {
+                #[allow(
+                    clippy::wildcard_enum_match_arm,
+                    reason = "subset dispatch over full 100+ variant operation catalog"
+                )]
                 match operation {
                     abstract_operations::return_or_return_unit_pattern!(psi_edge, ..)
                     | Operation::ReturnStructural { psi_edge, .. }
@@ -299,6 +307,10 @@ fn scalar_constant_definitions(
 ) -> Option<DenseIdMap<ValueId, &Operation>> {
     let mut definitions = DenseIdMap::new();
     for operation in function.operations() {
+        #[allow(
+            clippy::wildcard_enum_match_arm,
+            reason = "subset dispatch over full 100+ variant operation catalog"
+        )]
         let value = match operation {
             Operation::IntegerConstant {
                 observed: None,
@@ -344,6 +356,10 @@ fn analyze_shared_borrow_escapes(plan: &AbstractOperationPlan) -> SharedBorrowEs
     for function in &plan.functions {
         let mut directly_escapes = false;
         for operation in function.operations() {
+            #[allow(
+                clippy::wildcard_enum_match_arm,
+                reason = "subset dispatch over full 100+ variant operation catalog"
+            )]
             match operation {
                 Operation::ObserveStorageLocation { .. }
                 | Operation::UpgradeMutability { .. }
@@ -509,6 +525,10 @@ fn constant_aggregate_literals(
     let candidate_count = candidates.len();
     let mut producer_by_slot: DenseIdMap<PlaceId, u32> = DenseIdMap::new();
     for (candidate_index, &(_, operation)) in candidates.iter().enumerate() {
+        #[allow(
+            clippy::wildcard_enum_match_arm,
+            reason = "subset dispatch over full 100+ variant operation catalog"
+        )]
         let result_place = match operation {
             Operation::EstablishScalarArray { result, .. }
             | Operation::EstablishRecord { result, .. }
@@ -528,6 +548,10 @@ fn constant_aggregate_literals(
         seen_producers.clear();
         let producer_stamp = candidate_u32 + 1;
         let mut resolvable = true;
+        #[allow(
+            clippy::wildcard_enum_match_arm,
+            reason = "subset dispatch over full 100+ variant operation catalog"
+        )]
         match operation {
             Operation::EstablishScalarArray { .. } => {}
             Operation::EstablishRecord { fields, .. } => {
@@ -599,6 +623,10 @@ fn constant_aggregate_literals(
         if literals.contains_key(&psi_operation) {
             continue;
         }
+        #[allow(
+            clippy::wildcard_enum_match_arm,
+            reason = "subset dispatch over full 100+ variant operation catalog"
+        )]
         let encoded = match operation {
             Operation::EstablishScalarArray {
                 result, elements, ..

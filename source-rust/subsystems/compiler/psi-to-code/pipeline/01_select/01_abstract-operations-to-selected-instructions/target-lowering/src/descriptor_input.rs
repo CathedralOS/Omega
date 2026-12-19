@@ -309,7 +309,9 @@ fn scalar_prefix_byte_width(
         ClosedScalarType::Integer(integer) if !integer.is_address() && integer.bits() % 8 == 0 => {
             u32::from(integer.bits() / 8)
         }
-        _ => return Err("descriptor scalar prefix has no native byte codec"),
+        ClosedScalarType::Integer(_) | ClosedScalarType::Callable(_) => {
+            return Err("descriptor scalar prefix has no native byte codec");
+        }
     })
 }
 

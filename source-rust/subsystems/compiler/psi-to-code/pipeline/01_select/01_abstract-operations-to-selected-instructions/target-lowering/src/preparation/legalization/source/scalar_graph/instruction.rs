@@ -25,6 +25,10 @@ pub(crate) fn project_reference(
     targeted: &target_operations::TargetUnitOperation,
 ) -> Result<LegalizedScalarInstructionKind, LegalizationError> {
     use target_operations::TargetUnitOperation as Target;
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "subset dispatch over full 85+ variant TargetUnitOperation catalog"
+    )]
     let (operation, home, indices): (_, _, &[_]) = match targeted {
         Target::BorrowAt {
             psi_operation,
@@ -60,6 +64,10 @@ pub(crate) fn project_reference(
     )?;
     let shape = home.layout.shape();
     // Formation already owns its result contract and selector geometry.
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "subset dispatch over full 85+ variant TargetUnitOperation catalog"
+    )]
     Ok(match targeted {
         Target::BorrowAt {
             address,

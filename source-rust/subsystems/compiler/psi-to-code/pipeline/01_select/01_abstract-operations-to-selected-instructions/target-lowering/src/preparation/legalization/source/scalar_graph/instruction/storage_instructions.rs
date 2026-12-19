@@ -235,7 +235,25 @@ pub(crate) fn project_sequence_length(
                 length_byte_offset: *length_byte_offset,
             }
         }
-        _ => return Err(Error::custody()),
+        TargetIntegerExpression::BlockParameter(_)
+        | TargetIntegerExpression::ScalarHome(_)
+        | TargetIntegerExpression::ByteSequenceRead { .. }
+        | TargetIntegerExpression::ByteSequenceLength { .. }
+        | TargetIntegerExpression::ElementViewRead { .. }
+        | TargetIntegerExpression::ElementViewLength { .. }
+        | TargetIntegerExpression::Immediate { .. }
+        | TargetIntegerExpression::Parameter { .. }
+        | TargetIntegerExpression::StructuralField { .. }
+        | TargetIntegerExpression::BitwiseNot { .. }
+        | TargetIntegerExpression::BitOp { .. }
+        | TargetIntegerExpression::IntegerWiden { .. }
+        | TargetIntegerExpression::IntegerExactCast { .. }
+        | TargetIntegerExpression::BitwiseAnd { .. }
+        | TargetIntegerExpression::BitwiseOr { .. }
+        | TargetIntegerExpression::BitwiseXor { .. }
+        | TargetIntegerExpression::Shift { .. }
+        | TargetIntegerExpression::Arithmetic { .. }
+        | TargetIntegerExpression::Trapping { .. } => return Err(Error::custody()),
     })
 }
 
@@ -352,6 +370,10 @@ pub(crate) fn project_subslice(
     targeted: &target_operations::TargetUnitOperation,
 ) -> Result<LegalizedScalarInstructionKind, LegalizationError> {
     use target_operations::{TargetByteView, TargetElementView, TargetUnitOperation};
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "subset dispatch over full 85+ variant TargetUnitOperation catalog"
+    )]
     let (result, psi_operation, place, source, indices, start, end, length, obligation) =
         match targeted {
             TargetUnitOperation::ByteSequenceSubslice {
@@ -606,6 +628,10 @@ pub(crate) fn project_byte_access(
             facts, machine, operation, indices,
         )
     };
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "subset dispatch over full 85+ variant TargetUnitOperation catalog"
+    )]
     match targeted {
         TargetUnitOperation::ScalarDefinition {
             result_home,
@@ -726,7 +752,9 @@ pub(crate) fn project_element_view_read(
             obligation,
             path,
         ),
-        _ => return Ok(None),
+        TargetScalarExpression::Source(_)
+        | TargetScalarExpression::Boolean(_)
+        | TargetScalarExpression::Integer { .. } => return Ok(None),
     };
     // A checked by-value read may choose a runtime element of the
     // slice, but the scalar leaf inside that element is static.

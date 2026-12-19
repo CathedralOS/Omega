@@ -48,7 +48,22 @@ pub fn encode_hosted_entry<Origin>(
                             R::X86Rdi => 7,
                             R::X86R8 => 8,
                             R::X86R9 => 9,
-                            _ => return Err("hosted pointer register is not encodable"),
+                            R::X86Rbx
+                            | R::X86Rbp
+                            | R::X86R10
+                            | R::X86R11
+                            | R::X86R12
+                            | R::X86R13
+                            | R::X86R14
+                            | R::X86R15
+                            | R::X86Xmm(_)
+                            | R::Aarch64X(_)
+                            | R::Aarch64V(_)
+                            | R::Alpha(_)
+                            | R::RiscvX(_)
+                            | R::RiscvF(_) => {
+                                return Err("hosted pointer register is not encodable");
+                            }
                         };
                         [0x48 | ((code >> 3) << 2), 0x8d, 0x05 | ((code & 7) << 3)]
                     }

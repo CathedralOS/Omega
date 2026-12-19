@@ -47,6 +47,7 @@
 //! use abstract_operations_to_target_operations::target_replay;
 //! ```
 #![forbid(unsafe_code)]
+#![deny(clippy::wildcard_enum_match_arm)]
 
 mod abstract_input;
 mod descriptor_input;

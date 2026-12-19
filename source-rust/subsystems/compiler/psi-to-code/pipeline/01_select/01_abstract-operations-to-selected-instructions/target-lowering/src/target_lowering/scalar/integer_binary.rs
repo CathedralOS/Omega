@@ -69,7 +69,9 @@ impl IntegerBinaryKind {
             Self::Arithmetic(arithmetic) if arithmetic.is(Exact, Subtract) => {
                 result.admits_exact_subtract_operands(left, right)
             }
-            _ => left == result && right == result,
+            Self::BitwiseAnd | Self::BitwiseOr | Self::BitwiseXor | Self::Arithmetic(_) => {
+                left == result && right == result
+            }
         }
     }
 

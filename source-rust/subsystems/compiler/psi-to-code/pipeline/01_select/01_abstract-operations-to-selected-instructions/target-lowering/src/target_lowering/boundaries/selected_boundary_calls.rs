@@ -30,6 +30,10 @@ pub(crate) fn index(
     let mut selected = SelectedCallsByCall::new();
     for function in &plan.functions {
         for operation in function.operations() {
+            #[allow(
+                clippy::wildcard_enum_match_arm,
+                reason = "subset dispatch over full 100+ variant operation catalog"
+            )]
             let (invocation_site, boundary, result, completion_claim_sources, completion_receipts) =
                 match operation {
                     AbstractOperation::BoundaryCall {

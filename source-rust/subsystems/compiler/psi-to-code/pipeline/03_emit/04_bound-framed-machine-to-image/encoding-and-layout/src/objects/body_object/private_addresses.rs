@@ -16,7 +16,11 @@ use terminal_psi::TerminalPsiIdentity;
 fn direct_identity(address: &PlacedImageAddress) -> Option<MachineFunctionIdentity> {
     match address.reference {
         SelectedImageAddressReference::PrivateFunction { identity } => Some(identity),
-        _ => None,
+        SelectedImageAddressReference::NativeCodeLayout { .. }
+        | SelectedImageAddressReference::RetainedEntryStorageStart
+        | SelectedImageAddressReference::ByteLiteral { .. }
+        | SelectedImageAddressReference::InlinedByteLiteral { .. }
+        | SelectedImageAddressReference::MachineDescriptor { .. } => None,
     }
 }
 

@@ -516,6 +516,10 @@ pub(crate) fn validate_successors(
             }
             Ok(())
         };
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "subset dispatch over full 100+ variant operation catalog"
+    )]
     match operation {
         AbstractOperation::Jump {
             target,
