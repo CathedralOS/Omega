@@ -17,7 +17,7 @@ use project_build/build_sources.omg;
 
 use saved_program/input.omg as saved;
 use {cli_inspection}/metrics/metrics.omg as report_metrics;
-use {cli_execution}/execution_entrypoints.omg as exec_entry;
+use {cli_execution}/execution.omg as exec_entry;
 use {cli_execution}/observation_and_cases.omg as obs_fmt;
 use {cli_execution}/policy.omg as exec_policy;
 use {cli_inspection}/diagnostics/diagnostics.omg as diag_policy;
