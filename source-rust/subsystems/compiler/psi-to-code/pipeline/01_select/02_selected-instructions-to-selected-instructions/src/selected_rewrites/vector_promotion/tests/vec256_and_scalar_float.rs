@@ -8699,3 +8699,601 @@ fn vec256_promotion_hoists_synthesized_frame_address_before_live_flag_producer()
         );
     }
 }
+
+#[test]
+fn scalar_float_promotion_preserves_obligation_reads_and_gpr_used_load_provenance() {
+    let env = register_environment::baseline_target_register_environment(NativeTarget::linux_x64())
+        .unwrap();
+    let keys = env.selected_keys();
+    let packed_keys = super::super::PackedRegKeys::from_keys(&keys, &env).unwrap();
+    let fa_key = keys.frame_address.unwrap();
+    let load128_key = keys.packed_load_128.unwrap();
+    let store128_key = keys.packed_store_128.unwrap();
+    let load32_key = keys.load32.unwrap();
+    let b2f32_key = keys.bits_to_float32.unwrap();
+    let cmp0_key = keys.compare_i64_zero;
+    let ret_key = keys.return_unit;
+
+    let fa_row = env.constraint(fa_key).unwrap();
+    let load128_row = env.constraint(load128_key).unwrap();
+    let store128_row = env.constraint(store128_key).unwrap();
+    let load32_row = env.constraint(load32_key).unwrap();
+    let b2f32_row = env.constraint(b2f32_key).unwrap();
+    let cmp0_row = env.constraint(cmp0_key).unwrap();
+    let gpr_class = fa_row.operands[0].class;
+    let vec128_class = load128_row.operands[1].class;
+    let u128_ty = super::super::packed_vector_scalar_type();
+
+    let mk = |id: u32,
+              kind: SelectedInstructionKind,
+              constraint: register_model::RegisterConstraintKey,
+              row: &RegisterInstructionConstraint,
+              vregs: &[VirtualRegisterId],
+              provenance: SelectedInstructionProvenance| SelectedInstruction {
+        id: SelectedInstructionId(id),
+        kind,
+        constraint,
+        operands: make_operands(row, vregs),
+        implicit_uses: row.implicit_uses.clone(),
+        implicit_defs: row.implicit_defs.clone(),
+        clobbers: row.clobbers.clone(),
+        provenance,
+    };
+
+    let slot = LocalStorageSlotId::Inlined {
+        call_site: 0,
+        slot_index: 0,
+    };
+    let ext_ptr = VirtualRegisterId(0);
+    let p_slot = VirtualRegisterId(1);
+    let v_in = VirtualRegisterId(2);
+    let g_obl = VirtualRegisterId(3);
+    let x_obl = VirtualRegisterId(4);
+    let g_shared = VirtualRegisterId(5);
+    let x_shared = VirtualRegisterId(6);
+
+    let op_shared = semantic_vocabulary::OperationId::new(42).unwrap();
+    let mut shared_prov = SelectedInstructionProvenance::default();
+    shared_prov.operations.push(op_shared);
+
+    let insts = vec![
+        mk(
+            0,
+            SelectedInstructionKind::FrameAddress {
+                slot: FrameStorageSlotId::Local(slot),
+                byte_offset: 0,
+            },
+            fa_key,
+            fa_row,
+            &[p_slot],
+            SelectedInstructionProvenance::default(),
+        ),
+        mk(
+            1,
+            SelectedInstructionKind::PackedLoad128 { byte_offset: 0 },
+            load128_key,
+            load128_row,
+            &[ext_ptr, v_in],
+            SelectedInstructionProvenance::default(),
+        ),
+        mk(
+            2,
+            SelectedInstructionKind::PackedStore128 { byte_offset: 0 },
+            store128_key,
+            store128_row,
+            &[p_slot, v_in],
+            SelectedInstructionProvenance::default(),
+        ),
+        // Obligation-bearing Load32 right after PackedStore128 to local slot:
+        // must NOT forward lane 0 from `local_vec128_stores` or fold into `pending_loads`.
+        mk(
+            3,
+            SelectedInstructionKind::Load32 { byte_offset: 0 },
+            load32_key,
+            load32_row,
+            &[p_slot, g_obl],
+            SelectedInstructionProvenance::default(),
+        ),
+        mk(
+            4,
+            SelectedInstructionKind::BitsToFloat32,
+            b2f32_key,
+            b2f32_row,
+            &[g_obl, x_obl],
+            SelectedInstructionProvenance::default(),
+        ),
+        // Load32 with non-empty provenance whose GPR result is used by BOTH BitsToFloat32
+        // and CompareI64Zero: must NOT steal provenance from Load32 or emit PackedLoad32ZeroExtend.
+        mk(
+            5,
+            SelectedInstructionKind::Load32 { byte_offset: 16 },
+            load32_key,
+            load32_row,
+            &[ext_ptr, g_shared],
+            shared_prov,
+        ),
+        mk(
+            6,
+            SelectedInstructionKind::BitsToFloat32,
+            b2f32_key,
+            b2f32_row,
+            &[g_shared, x_shared],
+            SelectedInstructionProvenance::default(),
+        ),
+        mk(
+            7,
+            SelectedInstructionKind::CompareI64Zero,
+            cmp0_key,
+            cmp0_row,
+            &[g_shared],
+            SelectedInstructionProvenance::default(),
+        ),
+    ];
+
+    let vregs = vec![
+        VirtualRegister {
+            id: ext_ptr,
+            scalar_type: i64_ty(),
+            class: gpr_class,
+            origin: VirtualRegisterOrigin::EntryParameter {
+                source_value: ValueId::new(1).unwrap(),
+                parameter_index: 0,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+        make_vreg(p_slot, gpr_class, SelectedInstructionId(0), 0),
+        VirtualRegister {
+            id: v_in,
+            scalar_type: u128_ty,
+            class: vec128_class,
+            origin: VirtualRegisterOrigin::InstructionScratch {
+                instruction: SelectedInstructionId(1),
+                operand: 1,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+        make_vreg(g_obl, gpr_class, SelectedInstructionId(3), 1),
+        VirtualRegister {
+            id: x_obl,
+            scalar_type: u128_ty,
+            class: vec128_class,
+            origin: VirtualRegisterOrigin::InstructionScratch {
+                instruction: SelectedInstructionId(4),
+                operand: 1,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+        make_vreg(g_shared, gpr_class, SelectedInstructionId(5), 1),
+        VirtualRegister {
+            id: x_shared,
+            scalar_type: u128_ty,
+            class: vec128_class,
+            origin: VirtualRegisterOrigin::InstructionScratch {
+                instruction: SelectedInstructionId(6),
+                operand: 1,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+    ];
+
+    let mut func = base_function(
+        vec![SelectedLocalStorageSlot {
+            id: slot,
+            byte_size: 16,
+            alignment: 16,
+        }],
+        vregs,
+        insts,
+        SelectedInstructionId(8),
+        ret_key,
+    );
+    std::sync::Arc::make_mut(&mut func.contracts)
+        .memory_accesses
+        .push(selected_instructions::SelectedMemoryAccess {
+            instruction: SelectedInstructionId(3),
+            origin: selected_instructions::SelectedMemoryAccessOrigin::Operation(
+                semantic_vocabulary::OperationId::new(10).unwrap(),
+            ),
+            place: semantic_vocabulary::PlaceId::new(1).unwrap(),
+            byte_offset: 0,
+            byte_count: 4,
+            role: SelectedMemoryAccessRole::ReadByteSpan {
+                length: ValueId::new(1).unwrap(),
+                obligation: semantic_vocabulary::ObligationId::new(1).unwrap(),
+                accepted_fact: optimization_core::AcceptedObligationFactIdentity::from_bytes(
+                    [1; 32],
+                ),
+            },
+        });
+
+    let mut next_inst = 20u32;
+    let mut next_vreg = 20u32;
+    let mut next_val = 20u64;
+    let mut budget = super::super::VectorParameterBudget::new(env.target().architecture, 1);
+    let mut folded_groups = Vec::new();
+    super::super::scalar_float_promotion::promote_scalar_floats(
+        &mut func,
+        &env,
+        &keys,
+        &packed_keys,
+        vec128_class,
+        |s| s == slot,
+        |_| false,
+        &mut next_inst,
+        &mut next_vreg,
+        &mut next_val,
+        &mut budget,
+        &mut folded_groups,
+    );
+
+    let b2f_obl = func.blocks[0]
+        .instructions
+        .iter()
+        .find(|i| i.id == SelectedInstructionId(4))
+        .unwrap();
+    assert_eq!(
+        b2f_obl.kind,
+        SelectedInstructionKind::BitsToFloat32,
+        "obligation-bearing Load32 must not be forwarded from local_vec128_stores or pending_loads"
+    );
+    let shared_load = func.blocks[0]
+        .instructions
+        .iter()
+        .find(|i| i.id == SelectedInstructionId(5))
+        .unwrap();
+    assert_eq!(
+        shared_load.provenance.operations,
+        vec![op_shared],
+        "Load32 surviving for non-float CompareI64Zero must keep its provenance intact"
+    );
+    let b2f_shared = func.blocks[0]
+        .instructions
+        .iter()
+        .find(|i| i.id == SelectedInstructionId(6))
+        .unwrap();
+    assert_eq!(
+        b2f_shared.kind,
+        SelectedInstructionKind::BitsToFloat32,
+        "Load32 with provenance and non-float GPR use must not be folded into PackedLoad32ZeroExtend"
+    );
+    assert!(folded_groups.is_empty());
+}
+
+#[test]
+fn scalar_float_promotion_retires_pending_load_aliases_across_copy_i64() {
+    let env = register_environment::baseline_target_register_environment(NativeTarget::linux_x64())
+        .unwrap();
+    let keys = env.selected_keys();
+    let packed_keys = super::super::PackedRegKeys::from_keys(&keys, &env).unwrap();
+    let load32_key = keys.load32.unwrap();
+    let copy_key = keys.copy_i64;
+    let b2f32_key = keys.bits_to_float32.unwrap();
+    let ret_key = keys.return_unit;
+
+    let load32_row = env.constraint(load32_key).unwrap();
+    let copy_row = env.constraint(copy_key).unwrap();
+    let b2f32_row = env.constraint(b2f32_key).unwrap();
+    let gpr_class = copy_row.operands[0].class;
+    let vec128_class = b2f32_row.operands[1].class;
+    let u128_ty = super::super::packed_vector_scalar_type();
+
+    let mk = |id: u32,
+              kind: SelectedInstructionKind,
+              constraint: register_model::RegisterConstraintKey,
+              row: &RegisterInstructionConstraint,
+              vregs: &[VirtualRegisterId],
+              provenance: SelectedInstructionProvenance| SelectedInstruction {
+        id: SelectedInstructionId(id),
+        kind,
+        constraint,
+        operands: make_operands(row, vregs),
+        implicit_uses: row.implicit_uses.clone(),
+        implicit_defs: row.implicit_defs.clone(),
+        clobbers: row.clobbers.clone(),
+        provenance,
+    };
+
+    let ext_ptr = VirtualRegisterId(0);
+    let g0 = VirtualRegisterId(1);
+    let g1 = VirtualRegisterId(2);
+    let x0 = VirtualRegisterId(3);
+    let x1 = VirtualRegisterId(4);
+
+    let op_load = semantic_vocabulary::OperationId::new(7).unwrap();
+    let mut load_prov = SelectedInstructionProvenance::default();
+    load_prov.operations.push(op_load);
+
+    let insts = vec![
+        mk(
+            0,
+            SelectedInstructionKind::Load32 { byte_offset: 0 },
+            load32_key,
+            load32_row,
+            &[ext_ptr, g0],
+            load_prov,
+        ),
+        mk(
+            1,
+            SelectedInstructionKind::CopyI64,
+            copy_key,
+            copy_row,
+            &[g0, g1],
+            SelectedInstructionProvenance::default(),
+        ),
+        mk(
+            2,
+            SelectedInstructionKind::BitsToFloat32,
+            b2f32_key,
+            b2f32_row,
+            &[g0, x0],
+            SelectedInstructionProvenance::default(),
+        ),
+        mk(
+            3,
+            SelectedInstructionKind::BitsToFloat32,
+            b2f32_key,
+            b2f32_row,
+            &[g1, x1],
+            SelectedInstructionProvenance::default(),
+        ),
+    ];
+    let vregs = vec![
+        VirtualRegister {
+            id: ext_ptr,
+            scalar_type: i64_ty(),
+            class: gpr_class,
+            origin: VirtualRegisterOrigin::EntryParameter {
+                source_value: ValueId::new(1).unwrap(),
+                parameter_index: 0,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+        make_vreg(g0, gpr_class, SelectedInstructionId(0), 1),
+        make_vreg(g1, gpr_class, SelectedInstructionId(1), 1),
+        VirtualRegister {
+            id: x0,
+            scalar_type: u128_ty,
+            class: vec128_class,
+            origin: VirtualRegisterOrigin::InstructionScratch {
+                instruction: SelectedInstructionId(2),
+                operand: 1,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+        VirtualRegister {
+            id: x1,
+            scalar_type: u128_ty,
+            class: vec128_class,
+            origin: VirtualRegisterOrigin::InstructionScratch {
+                instruction: SelectedInstructionId(3),
+                operand: 1,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+    ];
+
+    let mut func = base_function(Vec::new(), vregs, insts, SelectedInstructionId(4), ret_key);
+    let mut next_inst = 10u32;
+    let mut next_vreg = 10u32;
+    let mut next_val = 10u64;
+    let mut budget = super::super::VectorParameterBudget::new(env.target().architecture, 1);
+    let mut folded_groups = Vec::new();
+    super::super::scalar_float_promotion::promote_scalar_floats(
+        &mut func,
+        &env,
+        &keys,
+        &packed_keys,
+        vec128_class,
+        |_| false,
+        |_| false,
+        &mut next_inst,
+        &mut next_vreg,
+        &mut next_val,
+        &mut budget,
+        &mut folded_groups,
+    );
+
+    assert_eq!(
+        folded_groups.len(),
+        1,
+        "pending load copied via CopyI64 must only be folded once"
+    );
+    let inst2 = func.blocks[0]
+        .instructions
+        .iter()
+        .find(|i| i.id == SelectedInstructionId(2))
+        .unwrap();
+    assert_eq!(
+        inst2.kind,
+        SelectedInstructionKind::PackedLoad32ZeroExtend { byte_offset: 0 }
+    );
+    assert_eq!(inst2.provenance.operations, vec![op_load]);
+    let inst3 = func.blocks[0]
+        .instructions
+        .iter()
+        .find(|i| i.id == SelectedInstructionId(3))
+        .unwrap();
+    assert_eq!(
+        inst3.kind,
+        SelectedInstructionKind::PackedCopy128Reg,
+        "CopyI64 alias must reuse folded PackedLoad32ZeroExtend via PackedCopy128Reg instead of emitting a duplicate load"
+    );
+    assert_eq!(inst3.operands[0].virtual_register, x0);
+}
+
+#[test]
+fn scalar_float_promotion_invalidates_indexed_local_pending_load_on_store() {
+    let env =
+        register_environment::baseline_target_register_environment(NativeTarget::macos_arm64())
+            .unwrap();
+    let keys = env.selected_keys();
+    let packed_keys = super::super::PackedRegKeys::from_keys(&keys, &env).unwrap();
+    let fa_key = keys.frame_address.unwrap();
+    let load32_idx_key = keys.scaled_indexed_load.unwrap();
+    let store_key = keys.store.unwrap();
+    let b2f32_key = keys.bits_to_float32.unwrap();
+    let ret_key = keys.return_unit;
+
+    let fa_row = env.constraint(fa_key).unwrap();
+    let load32_idx_row = env.constraint(load32_idx_key).unwrap();
+    let store_row = env.constraint(store_key).unwrap();
+    let b2f32_row = env.constraint(b2f32_key).unwrap();
+    let load128_row = env.constraint(packed_keys.load_128).unwrap();
+    let gpr_class = fa_row.operands[0].class;
+    let f64_class = b2f32_row.operands[1].class;
+    let vec128_class = load128_row.operands[1].class;
+
+    let mk = |id: u32,
+              kind: SelectedInstructionKind,
+              constraint: register_model::RegisterConstraintKey,
+              row: &RegisterInstructionConstraint,
+              vregs: &[VirtualRegisterId]| SelectedInstruction {
+        id: SelectedInstructionId(id),
+        kind,
+        constraint,
+        operands: make_operands(row, vregs),
+        implicit_uses: row.implicit_uses.clone(),
+        implicit_defs: row.implicit_defs.clone(),
+        clobbers: row.clobbers.clone(),
+        provenance: SelectedInstructionProvenance::default(),
+    };
+
+    let slot = LocalStorageSlotId::Inlined {
+        call_site: 0,
+        slot_index: 0,
+    };
+    let idx_v = VirtualRegisterId(0);
+    let new_val = VirtualRegisterId(1);
+    let p_slot = VirtualRegisterId(2);
+    let g_loaded = VirtualRegisterId(3);
+    let f_dst = VirtualRegisterId(4);
+
+    let insts = vec![
+        mk(
+            0,
+            SelectedInstructionKind::FrameAddress {
+                slot: FrameStorageSlotId::Local(slot),
+                byte_offset: 0,
+            },
+            fa_key,
+            fa_row,
+            &[p_slot],
+        ),
+        // Indexed load from local slot before overwriting store.
+        mk(
+            1,
+            SelectedInstructionKind::Load32Indexed,
+            load32_idx_key,
+            load32_idx_row,
+            &[p_slot, idx_v, g_loaded],
+        ),
+        // Overwrites local slot; MUST invalidate pending indexed load on `slot`.
+        mk(
+            2,
+            SelectedInstructionKind::Store {
+                byte_offset: 0,
+                byte_size: 4,
+            },
+            store_key,
+            store_row,
+            &[p_slot, new_val],
+        ),
+        mk(
+            3,
+            SelectedInstructionKind::BitsToFloat32,
+            b2f32_key,
+            b2f32_row,
+            &[g_loaded, f_dst],
+        ),
+    ];
+    let vregs = vec![
+        VirtualRegister {
+            id: idx_v,
+            scalar_type: i64_ty(),
+            class: gpr_class,
+            origin: VirtualRegisterOrigin::EntryParameter {
+                source_value: ValueId::new(1).unwrap(),
+                parameter_index: 0,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+        VirtualRegister {
+            id: new_val,
+            scalar_type: i64_ty(),
+            class: gpr_class,
+            origin: VirtualRegisterOrigin::EntryParameter {
+                source_value: ValueId::new(2).unwrap(),
+                parameter_index: 1,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+        make_vreg(p_slot, gpr_class, SelectedInstructionId(0), 0),
+        make_vreg(g_loaded, gpr_class, SelectedInstructionId(1), 2),
+        VirtualRegister {
+            id: f_dst,
+            scalar_type: ScalarType::IeeeFloat(selected_instructions::IeeeFloatFormat::Binary64),
+            class: f64_class,
+            origin: VirtualRegisterOrigin::InstructionScratch {
+                instruction: SelectedInstructionId(3),
+                operand: 1,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+    ];
+
+    let mut func = base_function(
+        vec![SelectedLocalStorageSlot {
+            id: slot,
+            byte_size: 16,
+            alignment: 16,
+        }],
+        vregs,
+        insts,
+        SelectedInstructionId(4),
+        ret_key,
+    );
+    let mut next_inst = 10u32;
+    let mut next_vreg = 10u32;
+    let mut next_val = 10u64;
+    let mut budget = super::super::VectorParameterBudget::new(env.target().architecture, 1);
+    let mut folded_groups = Vec::new();
+    super::super::scalar_float_promotion::promote_scalar_floats(
+        &mut func,
+        &env,
+        &keys,
+        &packed_keys,
+        vec128_class,
+        |s| s == slot,
+        |_| false,
+        &mut next_inst,
+        &mut next_vreg,
+        &mut next_val,
+        &mut budget,
+        &mut folded_groups,
+    );
+
+    assert!(
+        folded_groups.is_empty(),
+        "indexed pending load on local slot must be invalidated by intervening Store to that slot"
+    );
+    let b2f = func.blocks[0]
+        .instructions
+        .iter()
+        .find(|i| i.id == SelectedInstructionId(3))
+        .unwrap();
+    assert_eq!(
+        b2f.kind,
+        SelectedInstructionKind::BitsToFloat32,
+        "BitsToFloat32 must not re-load from local slot after overwriting Store"
+    );
+}
