@@ -11,6 +11,7 @@
 // carry established values forward instead of re-deriving them here.
 
 #![forbid(unsafe_code)]
+#![deny(clippy::wildcard_enum_match_arm)]
 
 #[path = "authority/behavior_policy/behavior_policy.rs"]
 mod behavior_policy;

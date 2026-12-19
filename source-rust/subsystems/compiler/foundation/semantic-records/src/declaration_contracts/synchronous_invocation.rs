@@ -83,7 +83,7 @@ impl<S> SynchronousInvocation<S> {
     pub const fn service(&self) -> Option<&S> {
         match self {
             Self::Service(service) => Some(service),
-            _ => None,
+            Self::Parameter(_) | Self::ProjectedParameter { .. } => None,
         }
     }
 

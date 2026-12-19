@@ -459,11 +459,18 @@ impl Drop for ContentProjectionScalar {
         use ContentProjectionScalar::*;
         match self {
             SubjectField(_) | RuntimeScalarEmbedding(_) | Natural(_) => {}
-            Successor(inner) if is_content_projection_scalar_leaf(inner) => {}
-            Add(left, right) | Subtract(left, right) | Multiply(left, right)
-                if is_content_projection_scalar_leaf(left)
-                    && is_content_projection_scalar_leaf(right) => {}
-            _ => drop_content_projection_scalar_iterative(self),
+            Successor(inner) => {
+                if !is_content_projection_scalar_leaf(inner) {
+                    drop_content_projection_scalar_iterative(self);
+                }
+            }
+            Add(left, right) | Subtract(left, right) | Multiply(left, right) => {
+                if !is_content_projection_scalar_leaf(left)
+                    || !is_content_projection_scalar_leaf(right)
+                {
+                    drop_content_projection_scalar_iterative(self);
+                }
+            }
         }
     }
 }
@@ -507,7 +514,10 @@ impl ContentProjectionScalar {
                         Self::Add(_, _) => 1,
                         Self::Subtract(_, _) => 2,
                         Self::Multiply(_, _) => 3,
-                        _ => unreachable!(),
+                        Self::SubjectField(_)
+                        | Self::RuntimeScalarEmbedding(_)
+                        | Self::Natural(_)
+                        | Self::Successor(_) => unreachable!(),
                     });
                     pending.push(right.as_ref());
                     current = left.as_ref();
@@ -553,7 +563,10 @@ impl ContentProjectionScalar {
                     Self::Add(_, _) => 1,
                     Self::Subtract(_, _) => 2,
                     Self::Multiply(_, _) => 3,
-                    _ => unreachable!(),
+                    Self::SubjectField(_)
+                    | Self::RuntimeScalarEmbedding(_)
+                    | Self::Natural(_)
+                    | Self::Successor(_) => unreachable!(),
                 });
                 left.hash_report_bounded(hash, next_depth);
                 right.hash_report_bounded(hash, next_depth);
@@ -923,13 +936,17 @@ fn validate_projection_leaf(
     let mut empty_field = false;
     for segment in &subject.segments {
         match segment {
-            ContentPlaceSegment::Case(name) if name.is_empty() => {
-                return Err(PropositionError::EmptyContentCaseName);
+            ContentPlaceSegment::Case(name) => {
+                if name.is_empty() {
+                    return Err(PropositionError::EmptyContentCaseName);
+                }
             }
-            ContentPlaceSegment::Field(name) if name.is_empty() => {
-                empty_field = true;
+            ContentPlaceSegment::Field(name) => {
+                if name.is_empty() {
+                    empty_field = true;
+                }
             }
-            _ => {}
+            ContentPlaceSegment::FixedIndex(_) => {}
         }
     }
     if empty_field {

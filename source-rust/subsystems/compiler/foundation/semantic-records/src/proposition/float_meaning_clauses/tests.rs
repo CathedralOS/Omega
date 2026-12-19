@@ -51,11 +51,10 @@ fn integer_inputs_keep_their_exact_catalog_carrier_during_substitution() {
     .unwrap();
     let mapped = clause
         .map_float_sources::<&'static str>(|source| {
-            Ok(match source {
-                ScalarTerm::Value { id, scalar_type } => {
-                    ScalarTerm::value(ValueId::new(id.get() + 10).unwrap(), *scalar_type)
-                }
-                _ => source.clone(),
+            Ok(if let ScalarTerm::Value { id, scalar_type } = source {
+                ScalarTerm::value(ValueId::new(id.get() + 10).unwrap(), *scalar_type)
+            } else {
+                source.clone()
             })
         })
         .unwrap();

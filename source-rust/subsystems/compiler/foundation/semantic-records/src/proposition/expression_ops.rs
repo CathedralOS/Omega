@@ -55,7 +55,8 @@ fn is_trivial_drop_scalar_term(term: &ScalarTerm) -> bool {
     match term {
         ScalarTerm::DeclarationApplication { arguments, .. } => arguments.is_empty(),
         ScalarTerm::StructuralRead { path, .. } => path.is_empty(),
-        _ => is_scalar_term_leaf(term),
+        crate::scalar_term_leaf_pattern!() => true,
+        crate::scalar_term_unary_operand!() | crate::scalar_term_binary_operands!() => false,
     }
 }
 

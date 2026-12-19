@@ -234,7 +234,9 @@ impl From<CanonicalStructuralPathSegment> for ScalarReadProjection {
     fn from(segment: CanonicalStructuralPathSegment) -> Self {
         match segment {
             CanonicalStructuralPathSegment::Referent => Self::Referent,
-            segment => Self::Static(segment),
+            segment @ (CanonicalStructuralPathSegment::Field(_)
+            | CanonicalStructuralPathSegment::FixedIndex(_)
+            | CanonicalStructuralPathSegment::Case(_)) => Self::Static(segment),
         }
     }
 }
@@ -463,6 +465,13 @@ pub enum ScalarTerm {
 
 #[macro_export]
 macro_rules! scalar_term_unary_operand {
+    () => {
+        $crate::ScalarTerm::BooleanNot { .. }
+            | $crate::ScalarTerm::IntegerBitwiseNot { .. }
+            | $crate::ScalarTerm::IntegerWiden { .. }
+            | $crate::ScalarTerm::IntegerExactCast { .. }
+            | $crate::ScalarTerm::IeeeFloatBits { .. }
+    };
     ($operand:ident) => {
         $crate::ScalarTerm::BooleanNot { operand: $operand }
             | $crate::ScalarTerm::IntegerBitwiseNot {
@@ -486,6 +495,34 @@ macro_rules! scalar_term_unary_operand {
 
 #[macro_export]
 macro_rules! scalar_term_binary_operands {
+    () => {
+        $crate::ScalarTerm::BooleanEqual { .. }
+            | $crate::ScalarTerm::IntegerEqual { .. }
+            | $crate::ScalarTerm::IntegerLessThan { .. }
+            | $crate::ScalarTerm::IntegerLessOrEqual { .. }
+            | $crate::ScalarTerm::IntegerBitwiseAnd { .. }
+            | $crate::ScalarTerm::IntegerBitwiseOr { .. }
+            | $crate::ScalarTerm::IntegerBitwiseXor { .. }
+            | $crate::ScalarTerm::WrappingIntegerShiftLeft { .. }
+            | $crate::ScalarTerm::WrappingIntegerShiftRight { .. }
+            | $crate::ScalarTerm::ExactIntegerShiftLeft { .. }
+            | $crate::ScalarTerm::ExactIntegerShiftRight { .. }
+            | $crate::ScalarTerm::ExactIntegerAdd { .. }
+            | $crate::ScalarTerm::ExactIntegerSubtract { .. }
+            | $crate::ScalarTerm::ExactIntegerMultiply { .. }
+            | $crate::ScalarTerm::ExactIntegerDivide { .. }
+            | $crate::ScalarTerm::ExactIntegerRemainder { .. }
+            | $crate::ScalarTerm::WrappingIntegerDivide { .. }
+            | $crate::ScalarTerm::WrappingIntegerRemainder { .. }
+            | $crate::ScalarTerm::SaturatingIntegerDivide { .. }
+            | $crate::ScalarTerm::SaturatingIntegerRemainder { .. }
+            | $crate::ScalarTerm::WrappingIntegerAdd { .. }
+            | $crate::ScalarTerm::SaturatingIntegerAdd { .. }
+            | $crate::ScalarTerm::WrappingIntegerSubtract { .. }
+            | $crate::ScalarTerm::SaturatingIntegerSubtract { .. }
+            | $crate::ScalarTerm::WrappingIntegerMultiply { .. }
+            | $crate::ScalarTerm::SaturatingIntegerMultiply { .. }
+    };
     ($left:ident, $right:ident) => {
         $crate::ScalarTerm::BooleanEqual {
             left: $left,
@@ -688,11 +725,13 @@ impl ScalarTerm {
     /// point. Keep that distinction when checking, substituting or encoding
     /// the same field operation.
     pub fn field_version(&self) -> Option<crate::ContentPlaceVersion> {
-        match self {
-            Self::BooleanField { version, .. }
-            | Self::IntegerField { version, .. }
-            | Self::IeeeFloatField { version, .. } => Some(*version),
-            _ => None,
+        if let Self::BooleanField { version, .. }
+        | Self::IntegerField { version, .. }
+        | Self::IeeeFloatField { version, .. } = self
+        {
+            Some(*version)
+        } else {
+            None
         }
     }
 
@@ -793,23 +832,29 @@ impl ScalarTerm {
     integer_binary_term!(@valid integer_less_or_equal => IntegerLessOrEqual, validate_integer_comparison_operands);
 
     pub fn mathematical_comparison(&self, positive: bool) -> Option<Proposition> {
-        let (kind, left_type, left, right) = match self {
-            Self::IntegerEqual {
-                scalar_type,
-                left,
-                right,
-            } => (0, *scalar_type, left, right),
-            Self::IntegerLessThan {
-                scalar_type,
-                left,
-                right,
-            } => (1, *scalar_type, left, right),
-            Self::IntegerLessOrEqual {
-                scalar_type,
-                left,
-                right,
-            } => (2, *scalar_type, left, right),
-            _ => return None,
+        let (kind, left_type, left, right) = if let Self::IntegerEqual {
+            scalar_type,
+            left,
+            right,
+        } = self
+        {
+            (0, *scalar_type, left, right)
+        } else if let Self::IntegerLessThan {
+            scalar_type,
+            left,
+            right,
+        } = self
+        {
+            (1, *scalar_type, left, right)
+        } else if let Self::IntegerLessOrEqual {
+            scalar_type,
+            left,
+            right,
+        } = self
+        {
+            (2, *scalar_type, left, right)
+        } else {
+            return None;
         };
         if left.scalar_type() == right.scalar_type()
             || !integer_comparison_operands_match(left_type, left, right)
@@ -991,23 +1036,25 @@ impl ScalarTerm {
     integer_binary_term!(@valid exact_integer_remainder => ExactIntegerRemainder, validate_integer_operands);
 
     pub fn integer_remainder_operands(&self) -> Option<(IntegerType, &Self, &Self)> {
-        match self {
-            ScalarTerm::ExactIntegerRemainder {
-                scalar_type,
-                left,
-                right,
-            }
-            | ScalarTerm::WrappingIntegerRemainder {
-                scalar_type,
-                left,
-                right,
-            }
-            | ScalarTerm::SaturatingIntegerRemainder {
-                scalar_type,
-                left,
-                right,
-            } => Some((*scalar_type, left, right)),
-            _ => None,
+        if let ScalarTerm::ExactIntegerRemainder {
+            scalar_type,
+            left,
+            right,
+        }
+        | ScalarTerm::WrappingIntegerRemainder {
+            scalar_type,
+            left,
+            right,
+        }
+        | ScalarTerm::SaturatingIntegerRemainder {
+            scalar_type,
+            left,
+            right,
+        } = self
+        {
+            Some((*scalar_type, left, right))
+        } else {
+            None
         }
     }
 
@@ -1109,7 +1156,7 @@ impl ScalarTerm {
                 visit(left)?;
                 visit(right)?;
             }
-            _ => {}
+            crate::scalar_term_leaf_pattern!() => {}
         }
         Ok(())
     }
@@ -1127,13 +1174,12 @@ impl ScalarTerm {
         fn visit_iterative(root: &ScalarTerm, visit: &mut impl FnMut(ValueId) -> bool) -> bool {
             let mut pending = vec![root];
             while let Some(term) = pending.pop() {
-                match term {
-                    ScalarTerm::Value { id, .. } => {
-                        if !visit(*id) {
-                            return false;
-                        }
+                if let ScalarTerm::Value { id, .. } = term {
+                    if !visit(*id) {
+                        return false;
                     }
-                    _ => term.append_operands(&mut pending),
+                } else {
+                    term.append_operands(&mut pending);
                 }
             }
             true
@@ -1171,7 +1217,7 @@ impl ScalarTerm {
                     }
                     true
                 }
-                _ => true,
+                crate::scalar_term_non_value_leaf_pattern!() => true,
             }
         }
 
@@ -1352,5 +1398,24 @@ macro_rules! scalar_term_predicate_quint_pattern {
             | $crate::ScalarTerm::IeeeFloatField { $($fields)* }
             | $crate::ScalarTerm::IntegerField { $($fields)* }
             | $crate::ScalarTerm::ViewExtent { $($fields)* }
+    };
+}
+
+#[macro_export]
+macro_rules! scalar_term_non_value_leaf_pattern {
+    () => {
+        $crate::ScalarTerm::Application { .. }
+            | $crate::ScalarTerm::IeeeFloatLiteral(_)
+            | $crate::ScalarTerm::Boolean(_)
+            | $crate::ScalarTerm::Integer { .. }
+            | $crate::ScalarTerm::WideInteger { .. }
+            | $crate::scalar_term_predicate_quint_pattern!(..)
+    };
+}
+
+#[macro_export]
+macro_rules! scalar_term_leaf_pattern {
+    () => {
+        $crate::ScalarTerm::Value { .. } | $crate::scalar_term_non_value_leaf_pattern!()
     };
 }

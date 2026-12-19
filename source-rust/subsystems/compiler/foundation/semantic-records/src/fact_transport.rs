@@ -1602,7 +1602,11 @@ fn analyze_boundary_ledger(
 
         let active_subject = match fact.disposition {
             BoundaryDisposition::Translated { new_subject, .. } => new_subject,
-            _ => fact.subject,
+            BoundaryDisposition::Preserved
+            | BoundaryDisposition::LegitimatelyInvalidated { .. }
+            | BoundaryDisposition::Discharged { .. }
+            | BoundaryDisposition::RetainedAsProvenance { .. }
+            | BoundaryDisposition::UnexplainedLoss => fact.subject,
         };
         let keeps_subject_alive = matches!(
             fact.disposition,
@@ -1991,7 +1995,11 @@ fn analyze_boundary_ledger(
 
         let active_subject = match fact.disposition {
             BoundaryDisposition::Translated { new_subject, .. } => new_subject,
-            _ => fact.subject,
+            BoundaryDisposition::Preserved
+            | BoundaryDisposition::LegitimatelyInvalidated { .. }
+            | BoundaryDisposition::Discharged { .. }
+            | BoundaryDisposition::RetainedAsProvenance { .. }
+            | BoundaryDisposition::UnexplainedLoss => fact.subject,
         };
         if !consumer_subject_matches(ledger, active_subject, consumer_use.observed_subject) {
             silent_substitution_count = silent_substitution_count.saturating_add(1);
@@ -2191,7 +2199,11 @@ fn validate_subject(
                 }
             }
         }
-        other => {
+        other @ (FactSubjectIdentity::SsaValue(_)
+        | FactSubjectIdentity::ExactStorageVersion { .. }
+        | FactSubjectIdentity::OperationSite { .. }
+        | FactSubjectIdentity::EdgeSite(_)
+        | FactSubjectIdentity::TerminatorSite(_)) => {
             if !other.is_valid_coordinate() {
                 errors.push(FactTransportValidationError::InvalidSubjectCoordinate {
                     fact_id,
@@ -2237,7 +2249,11 @@ fn many_to_one_preserves_leaves(
             };
             members_subset_of(prior_members, merged_members)
         }
-        single_leaf => merged_members.contains(&single_leaf),
+        single_leaf @ (FactSubjectIdentity::SsaValue(_)
+        | FactSubjectIdentity::ExactStorageVersion { .. }
+        | FactSubjectIdentity::OperationSite { .. }
+        | FactSubjectIdentity::EdgeSite(_)
+        | FactSubjectIdentity::TerminatorSite(_)) => merged_members.contains(&single_leaf),
     }
 }
 
@@ -2253,7 +2269,11 @@ fn subject_covers_subject(
         FactSubjectIdentity::MultiSubject(required_set) => {
             subject_covers_multi_set(ledger, container_subject, required_set)
         }
-        single_leaf => {
+        single_leaf @ (FactSubjectIdentity::SsaValue(_)
+        | FactSubjectIdentity::ExactStorageVersion { .. }
+        | FactSubjectIdentity::OperationSite { .. }
+        | FactSubjectIdentity::EdgeSite(_)
+        | FactSubjectIdentity::TerminatorSite(_)) => {
             if let FactSubjectIdentity::MultiSubject(container_set) = container_subject
                 && let Some(members) = ledger.subject_members_slice(container_set)
             {

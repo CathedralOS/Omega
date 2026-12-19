@@ -154,7 +154,12 @@ impl ScalarTerm {
             }
             Self::Boolean(_) => Ok(ScalarType::Boolean),
             Self::IeeeFloatLiteral(value) => Ok(ScalarType::IeeeFloat(value.format())),
-            _ => self.validate_bounded_in(ctx, depth),
+            Self::DeclarationApplication { .. }
+            | Self::StructuralRead { .. }
+            | Self::WideInteger { .. }
+            | crate::scalar_term_predicate_quint_pattern!(..)
+            | crate::scalar_term_unary_operand!()
+            | crate::scalar_term_binary_operands!() => self.validate_bounded_in(ctx, depth),
         }
     }
 

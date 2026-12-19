@@ -37,7 +37,7 @@ fn is_trivial_drop_proposition(proposition: &Proposition) -> bool {
         | Proposition::Squash(_)
         | Proposition::Boxed(_)
         | Proposition::Universal { .. } => false,
-        _ => true,
+        crate::proposition_atomic_pattern!() => true,
     }
 }
 
@@ -75,15 +75,15 @@ fn drop_proposition_bounded(node: &mut Proposition, depth: u8) {
         Proposition::IsMere(inner)
         | Proposition::Squash(inner)
         | Proposition::Boxed(inner)
-        | Proposition::Universal { body: inner, .. }
-            if !is_trivial_drop_proposition(inner) =>
-        {
-            drop_proposition_bounded(inner, depth - 1);
+        | Proposition::Universal { body: inner, .. } => {
             if !is_trivial_drop_proposition(inner) {
-                *inner.as_mut() = Proposition::Truth;
+                drop_proposition_bounded(inner, depth - 1);
+                if !is_trivial_drop_proposition(inner) {
+                    *inner.as_mut() = Proposition::Truth;
+                }
             }
         }
-        _ => {}
+        crate::proposition_atomic_pattern!() => {}
     }
 }
 
@@ -112,12 +112,12 @@ fn drop_proposition_iterative(root: &mut Proposition) {
             Proposition::IsMere(inner)
             | Proposition::Squash(inner)
             | Proposition::Boxed(inner)
-            | Proposition::Universal { body: inner, .. }
-                if !is_atomic_proposition(inner) =>
-            {
-                pending.push(std::mem::replace(inner.as_mut(), Proposition::Truth));
+            | Proposition::Universal { body: inner, .. } => {
+                if !is_atomic_proposition(inner) {
+                    pending.push(std::mem::replace(inner.as_mut(), Proposition::Truth));
+                }
             }
-            _ => {}
+            crate::proposition_atomic_pattern!() => {}
         }
     }
 
@@ -167,12 +167,12 @@ impl Drop for Proposition {
             Proposition::IsMere(inner)
             | Proposition::Squash(inner)
             | Proposition::Boxed(inner)
-            | Proposition::Universal { body: inner, .. }
-                if !is_trivial_drop_proposition(inner) =>
-            {
-                drop_proposition_bounded(self, INLINE_PROP_DEPTH);
+            | Proposition::Universal { body: inner, .. } => {
+                if !is_trivial_drop_proposition(inner) {
+                    drop_proposition_bounded(self, INLINE_PROP_DEPTH);
+                }
             }
-            _ => {}
+            crate::proposition_atomic_pattern!() => {}
         }
     }
 }
@@ -295,7 +295,7 @@ fn clone_proposition_bounded(proposition: &Proposition, depth: u8) -> Propositio
             binder: *binder,
             body: Box::new(clone_proposition_bounded(body, depth - 1)),
         },
-        _ => clone_atomic(proposition),
+        crate::proposition_atomic_pattern!() => clone_atomic(proposition),
     }
 }
 
@@ -350,7 +350,7 @@ fn clone_proposition_iterative(root: &Proposition) -> Proposition {
                     pending.push(CloneWork::Enter(body));
                     continue;
                 }
-                _ => clone_atomic(proposition),
+                crate::proposition_atomic_pattern!() => clone_atomic(proposition),
             },
             CloneWork::Conjunction(count) => {
                 let children = values.split_off(values.len() - count);
@@ -1109,7 +1109,7 @@ fn hash_proposition_bounded<H: std::hash::Hasher>(
             hash_proposition_bounded(premise.as_ref(), depth - 1, state);
             hash_proposition_bounded(conclusion.as_ref(), depth - 1, state);
         }
-        _ => hash_atomic(proposition, state),
+        crate::proposition_atomic_pattern!() => hash_atomic(proposition, state),
     }
 }
 
@@ -1148,7 +1148,7 @@ fn hash_proposition_iterative<H: std::hash::Hasher>(root: &Proposition, state: &
                 current = premise.as_ref();
                 continue;
             }
-            _ => hash_atomic(current, state),
+            crate::proposition_atomic_pattern!() => hash_atomic(current, state),
         }
         match pending.pop() {
             Some(next) => current = next,

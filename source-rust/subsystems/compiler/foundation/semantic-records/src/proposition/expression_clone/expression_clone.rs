@@ -124,7 +124,15 @@ impl Clone for IntegerMathTerm {
                 source_type: *source_type,
                 value: *value,
             },
-            _ => clone_integer_math_bounded(self, INLINE_CLONE_DEPTH),
+            IntegerMathTerm::Embed(_)
+            | IntegerMathTerm::Add(_, _)
+            | IntegerMathTerm::Subtract(_, _)
+            | IntegerMathTerm::Multiply(_, _)
+            | IntegerMathTerm::Quotient(_, _)
+            | IntegerMathTerm::Remainder(_, _)
+            | IntegerMathTerm::ShiftLeft { .. } => {
+                clone_integer_math_bounded(self, INLINE_CLONE_DEPTH)
+            }
         }
     }
 }
@@ -236,7 +244,14 @@ impl Clone for ScalarTerm {
                 scalar_type: *scalar_type,
             },
             ScalarTerm::IeeeFloatLiteral(value) => ScalarTerm::IeeeFloatLiteral(*value),
-            _ => clone_scalar_term_bounded(self, INLINE_CLONE_DEPTH),
+            ScalarTerm::DeclarationApplication { .. }
+            | ScalarTerm::StructuralRead { .. }
+            | ScalarTerm::WideInteger { .. }
+            | crate::scalar_term_predicate_quint_pattern!(..)
+            | crate::scalar_term_unary_operand!()
+            | crate::scalar_term_binary_operands!() => {
+                clone_scalar_term_bounded(self, INLINE_CLONE_DEPTH)
+            }
         }
     }
 }

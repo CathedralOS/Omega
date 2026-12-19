@@ -45,7 +45,10 @@ impl StructuralPlaceKind {
             | Self::TrivialAffineLocal {
                 structural_type, ..
             } => Some(*structural_type),
-            _ => None,
+            Self::Parameter { .. }
+            | Self::BlockParameter { .. }
+            | Self::Result
+            | Self::ProviderAttachment { .. } => None,
         }
     }
 
@@ -55,7 +58,12 @@ impl StructuralPlaceKind {
                 producer,
                 structural_type,
             } => Some((*producer, *structural_type)),
-            _ => None,
+            Self::Parameter { .. }
+            | Self::BlockParameter { .. }
+            | Self::Result
+            | Self::ByteSequenceLiteral { .. }
+            | Self::ProviderAttachment { .. }
+            | Self::TrivialAffineLocal { .. } => None,
         }
     }
 }

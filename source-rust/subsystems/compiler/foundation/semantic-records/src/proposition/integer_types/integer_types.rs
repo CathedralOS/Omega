@@ -871,11 +871,12 @@ impl IntegerType {
     fn exact_shift_count(self, count: IntegerValue) -> Option<u32> {
         let bits = u128::from(self.bits()?);
         match count {
-            IntegerValue::Unsigned(count) if count < bits => u32::try_from(count).ok(),
-            IntegerValue::Signed(count) if count >= 0 && (count as u128) < bits => {
-                u32::try_from(count).ok()
+            IntegerValue::Unsigned(count) => {
+                (count < bits).then(|| u32::try_from(count).ok()).flatten()
             }
-            _ => None,
+            IntegerValue::Signed(count) => (count >= 0 && (count as u128) < bits)
+                .then(|| u32::try_from(count).ok())
+                .flatten(),
         }
     }
 
@@ -1714,7 +1715,24 @@ impl IntegerMathTerm {
                 value: id,
             },
             ScalarTerm::Integer { value, .. } => Self::literal(value),
-            term => Self::Embed(Box::new(term)),
+            term @ (ScalarTerm::Value {
+                scalar_type:
+                    ScalarType::Boolean | ScalarType::IeeeFloat(_) | ScalarType::Callable(_),
+                ..
+            }
+            | ScalarTerm::DeclarationApplication { .. }
+            | ScalarTerm::Application { .. }
+            | ScalarTerm::StructuralRead { .. }
+            | ScalarTerm::IeeeFloatLiteral(_)
+            | ScalarTerm::BooleanField { .. }
+            | ScalarTerm::IntegerField { .. }
+            | ScalarTerm::IeeeFloatField { .. }
+            | ScalarTerm::ViewExtent { .. }
+            | ScalarTerm::Boolean(_)
+            | ScalarTerm::WideInteger { .. }
+            | ScalarTerm::ByteSequencePredicate { .. }
+            | crate::scalar_term_unary_operand!()
+            | crate::scalar_term_binary_operands!()) => Self::Embed(Box::new(term)),
         })
     }
 

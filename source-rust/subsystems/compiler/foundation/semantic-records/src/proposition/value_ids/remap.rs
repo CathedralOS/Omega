@@ -28,7 +28,7 @@ fn push_scalar_children_mut<'a>(term: &'a mut ScalarTerm, pending: &mut Vec<&'a 
                 }
             }
         }
-        _ => {}
+        crate::scalar_term_leaf_pattern!() => {}
     }
 }
 
@@ -36,9 +36,10 @@ fn push_scalar_children_mut<'a>(term: &'a mut ScalarTerm, pending: &mut Vec<&'a 
 fn remap_scalar_iterative(term: &mut ScalarTerm, map: &mut impl FnMut(ValueId) -> ValueId) {
     let mut pending = vec![term];
     while let Some(term) = pending.pop() {
-        match term {
-            ScalarTerm::Value { id, .. } => *id = map(*id),
-            _ => push_scalar_children_mut(term, &mut pending),
+        if let ScalarTerm::Value { id, .. } = term {
+            *id = map(*id);
+        } else {
+            push_scalar_children_mut(term, &mut pending);
         }
     }
 }
@@ -74,7 +75,7 @@ fn remap_scalar_bounded(
                 }
             }
         }
-        _ => {}
+        crate::scalar_term_non_value_leaf_pattern!() => {}
     }
 }
 
