@@ -474,3 +474,116 @@ public machine test_unbounded_baseline_and_domain_slice_encoding()
     |enc|::encode_domain_uses_slice(@mutable st_inv, @mutable wire2048[..], @uses120[..]);
     assert_true(st_inv.status == |enc|::ENC_INVALID && st_inv.len == 1u64);
 }
+
+public machine test_required_outputs_csr_encode_and_direct_flat_decode()
+    satisfies BaselineAndDomainEncodingTests::run
+    crashes? Trap
+{
+    // 1. Build a 5-item PackagePolicyRequiredOutputs CSR pool including an empty entry.
+    mutable pool_bytes: [u8; 128];
+    mutable pool_ends: [u64; 8];
+    mutable pool_state: |enc|::RequiredOutputsState = |enc|::required_outputs_new();
+
+    |enc|::required_outputs_push(@mutable pool_state, @mutable pool_bytes[..], @mutable pool_ends[..], "artifacts/release/app.bin");
+    |enc|::required_outputs_push(@mutable pool_state, @mutable pool_bytes[..], @mutable pool_ends[..], "");
+    |enc|::required_outputs_push(@mutable pool_state, @mutable pool_bytes[..], @mutable pool_ends[..], "logs/build.txt");
+    |enc|::required_outputs_push(@mutable pool_state, @mutable pool_bytes[..], @mutable pool_ends[..], "meta/manifest.json");
+    |enc|::required_outputs_push(@mutable pool_state, @mutable pool_bytes[..], @mutable pool_ends[..], "out/a");
+
+    // 25 + 0 + 14 + 18 + 5 = 62 bytes across 5 items.
+    assert_true(pool_state.status == |enc|::ENC_OK && pool_state.count == 5u64 && pool_state.byte_len == 62u64);
+    assert_true(|enc|::required_outputs_validate(@pool_bytes[0u64..62u64], @pool_ends[..], 5u64));
+
+    let r0: |enc|::RequiredOutputRange = |enc|::required_outputs_range(@pool_bytes[0u64..62u64], @pool_ends[..], 5u64, 0u64);
+    assert_true(r0.valid && r0.start == 0u64 && r0.end == 25u64);
+    let r1: |enc|::RequiredOutputRange = |enc|::required_outputs_range(@pool_bytes[0u64..62u64], @pool_ends[..], 5u64, 1u64);
+    assert_true(r1.valid && r1.start == 25u64 && r1.end == 25u64);
+    let r4: |enc|::RequiredOutputRange = |enc|::required_outputs_range(@pool_bytes[0u64..62u64], @pool_ends[..], 5u64, 4u64);
+    assert_true(r4.valid && r4.start == 57u64 && r4.end == 62u64);
+    assert_true(!|enc|::required_outputs_range(@pool_bytes[0u64..62u64], @pool_ends[..], 5u64, 5u64).valid);
+
+    // 2. Encode CSR standalone: 8 (count) + 5 * 8 (item lens) + 62 (payload) = 110 bytes.
+    mutable wire: [u8; 256];
+    mutable st_enc: |enc|::WireSliceState = |enc|::wire_slice_new(256u64);
+    |enc|::encode_required_outputs_slice(@mutable st_enc, @mutable wire[..], @pool_bytes[0u64..62u64], @pool_ends[..], 5u64);
+    assert_true(st_enc.status == |enc|::ENC_OK && st_enc.len == 110u64);
+
+    // 3. Direct flat decode (`bytes_into` parity) recovers identical bytes and cumulative ends.
+    mutable dec_bytes: [u8; 128];
+    mutable dec_ends: [u64; 8];
+    let dec: |enc|::RequiredOutputsDecodeResult = |enc|::decode_required_outputs_slice(@wire[0u64..110u64], 0u64, @mutable dec_bytes[..], @mutable dec_ends[..]);
+    assert_true(dec.status == |enc|::ENC_OK && dec.count == 5u64 && dec.byte_len == 62u64 && dec.next_pos == 110u64);
+    assert_true(dec_ends[0u64] == 25u64 && dec_ends[1u64] == 25u64 && dec_ends[2u64] == 39u64 && dec_ends[3u64] == 57u64 && dec_ends[4u64] == 62u64);
+    assert_true(dec_bytes[0u64] == 97u8 && dec_bytes[24u64] == 110u8 && dec_bytes[57u64] == 111u8 && dec_bytes[61u64] == 97u8);
+
+    // 4. Encode full bounds with CSR required_outputs: 1 (has_fs=false) + 1 (has_eval=false) + 110 (outputs) + 1 (artifact_only) = 113 bytes.
+    let bounds: |enc|::RestrictedBuildBounds = |enc|::RestrictedBuildBounds {
+        has_fs_limits: false,
+        fs_limits: |enc|::FilesystemSponsorLimits {
+            maximum_entries: 0u64,
+            maximum_total_logical_bytes: 0u64,
+            maximum_object_extent: 0u64
+        },
+        has_eval_limits: false,
+        eval_limits: |enc|::EvaluationSponsorLimits {
+            work_budget: 0u64,
+            maximum_build_log_bytes: 0u64,
+            maximum_filesystem_operation_attempts: 0u64,
+            maximum_live_filesystem_handles: 0u64,
+            maximum_live_cells: 0u64,
+            maximum_live_text_bytes: 0u64,
+            maximum_result_cells: 0u64,
+            maximum_result_text_bytes: 0u64
+        },
+        required_output_count: 5u64,
+        artifact_only: true
+    };
+    mutable st_bounds: |enc|::WireSliceState = |enc|::wire_slice_new(256u64);
+    |enc|::encode_bounds_with_required_outputs_slice(@mutable st_bounds, @mutable wire[..], bounds, @pool_bytes[0u64..62u64], @pool_ends[..], 5u64);
+    assert_true(st_bounds.status == |enc|::ENC_OK && st_bounds.len == 113u64);
+    assert_true(wire[0u64] == 0u8 && wire[1u64] == 0u8 && wire[112u64] == 1u8);
+
+    // Negative twin 1: non-monotonic `ends` fails validation and rolls back encoder.
+    mutable bad_ends: [u64; 3] = [25u64, 10u64, 30u64];
+    assert_true(!|enc|::required_outputs_validate(@pool_bytes[0u64..62u64], @bad_ends[..], 3u64));
+    mutable st_bad: |enc|::WireSliceState = |enc|::wire_slice_new(256u64);
+    |enc|::wire_slice_push_u8(@mutable st_bad, @mutable wire[..], 0x42u8);
+    |enc|::encode_required_outputs_slice(@mutable st_bad, @mutable wire[..], @pool_bytes[0u64..62u64], @bad_ends[..], 3u64);
+    assert_true(st_bad.status == |enc|::ENC_INVALID && st_bad.len == 1u64);
+
+    // Negative twin 2: truncated wire stream fails closed with ENC_INVALID.
+    mutable st_ok2: |enc|::WireSliceState = |enc|::wire_slice_new(256u64);
+    |enc|::encode_required_outputs_slice(@mutable st_ok2, @mutable wire[..], @pool_bytes[0u64..62u64], @pool_ends[..], 5u64);
+    let dec_trunc: |enc|::RequiredOutputsDecodeResult = |enc|::decode_required_outputs_slice(
+        @wire[0u64..109u64],
+        0u64,
+        @mutable dec_bytes[..],
+        @mutable dec_ends[..]
+    );
+    assert_true(dec_trunc.status == |enc|::ENC_INVALID);
+
+    // Negative twin 3: undersized decode buffers fail closed with ENC_OVERFLOW.
+    mutable tiny_bytes: [u8; 40];
+    let dec_ovf_bytes: |enc|::RequiredOutputsDecodeResult = |enc|::decode_required_outputs_slice(
+        @wire[0u64..110u64],
+        0u64,
+        @mutable tiny_bytes[..],
+        @mutable dec_ends[..]
+    );
+    assert_true(dec_ovf_bytes.status == |enc|::ENC_OVERFLOW);
+
+    mutable tiny_ends: [u64; 4];
+    let dec_ovf_ends: |enc|::RequiredOutputsDecodeResult = |enc|::decode_required_outputs_slice(
+        @wire[0u64..110u64],
+        0u64,
+        @mutable dec_bytes[..],
+        @mutable tiny_ends[..]
+    );
+    assert_true(dec_ovf_ends.status == |enc|::ENC_OVERFLOW);
+
+    // Negative twin 4: push into undersized byte slice sets sticky ENC_OVERFLOW.
+    mutable ovf_state: |enc|::RequiredOutputsState = |enc|::required_outputs_new();
+    mutable small_buf: [u8; 4];
+    |enc|::required_outputs_push(@mutable ovf_state, @mutable small_buf[..], @mutable tiny_ends[..], "toolong");
+    assert_true(ovf_state.status == |enc|::ENC_OVERFLOW && ovf_state.count == 0u64);
+}
