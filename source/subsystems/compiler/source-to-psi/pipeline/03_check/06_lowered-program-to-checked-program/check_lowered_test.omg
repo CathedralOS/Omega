@@ -13,6 +13,27 @@ public trait CheckLoweredTests {
         crashes? Trap;
 }
 
+public machine test_refused_lowering_clears_the_previous_verdict()
+    satisfies CheckLoweredTests::run
+    crashes? Trap
+{
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    mutable program: |lpir|::LoweredProgram;
+    |lpir|::init_lowered_program(@mutable program);
+    mutable verdict: |cverdict|::CheckedProgramVerdict;
+    verdict.admitted = true;
+    verdict.checked_machine_count = 1;
+    verdict.exact_arithmetic_proved[2] = true;
+    |lpir|::record_refusal(@mutable program, |lpir|::LOWER_REFUSAL_CAPACITY, 12, 18, 7);
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(!|checker|::is_admitted(@verdict));
+    require_ok(verdict.checked_machine_count == 0 && !verdict.exact_arithmetic_proved[2]);
+    // The input already owns the diagnostic. No machine was checked.
+    require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_NONE);
+    require_ok(program.refusal.kind == |lpir|::LOWER_REFUSAL_CAPACITY && program.refusal.span_start == 12 && program.refusal.related_symbol == 7);
+}
+
 public machine test_literal_qualification_checks_the_decoded_bytes()
     satisfies CheckLoweredTests::run
     crashes? Trap

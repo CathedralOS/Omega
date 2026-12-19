@@ -745,28 +745,7 @@ public machine source_to_psi_driver_ready(
     result.status == DRIVER_OK && result.paging_valid && result.checked_subpackages == TOTAL_CANONICAL_DRIVER_SUBPACKAGES
 }
 
-// Canonical live-compilation policy entrypoints delegating to
-// `compile_product` and `compile_build`.
-public machine admit_product_lowering_step(
-    lowering_failed: bool,
-    work_failed: bool,
-    predicted: bool,
-    work_kind: u64,
-    has_unprepared_fallback: bool
-) -> u64
-    reaches none
-{
-    |compile_product|::decide_lowered_provider_step(lowering_failed, work_failed, predicted, work_kind, has_unprepared_fallback)
-}
-
-public machine product_lowering_step_complete(
-    step: u64
-) -> bool
-    reaches none
-{
-    step == |compile_product|::LOWERED_LOOP_COMPLETE_LOWERING
-}
-
+// Provider and Build policy checks for the standalone driver.
 public machine admit_product_dependency_action(
     reach_edge_count: u64,
     has_unsafe_atom_reach: bool,

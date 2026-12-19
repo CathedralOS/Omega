@@ -3,8 +3,17 @@
 Start in the [project runner](../../../application/project_build/project_build.omg)
 for a hosted build. It imports the [batch operations](driver/source_batch)
 directly. A standalone parse enters [parse_text](source-syntax/source_syntax.omg)
-and can stop after parsing. The [driver](driver/source_to_psi_driver/source_to_psi_driver.omg)
-describes the wider compiler handoff.
+and can stop after parsing.
+
+The hosted Build receiver passes its [workspace](source_to_psi_envelope.omg)
+to the same Stage 06 checker as a source batch. The checker clears the
+previous verdict before inspecting the lowered program. If lowering failed,
+the program retains its diagnostic and the verdict stays unadmitted.
+
+The [standalone driver package](driver/source_to_psi_driver/source_to_psi_driver.omg)
+exercises request staging and provider policy separately. Its own
+[test group](driver/source_to_psi_driver/source_to_psi_driver_test.omg)
+covers the paging and handoff checks.
 
 | Follow the work | Read first | Follow the result |
 | --- | --- | --- |
