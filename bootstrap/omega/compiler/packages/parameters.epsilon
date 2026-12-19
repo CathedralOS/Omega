@@ -30,8 +30,7 @@ machine OmegaScalarCompiler::parameter_syntax_row(@mutable self, slot: i32) -> i
 machine OmegaScalarCompiler::prepare_nested_parameters(@mutable self, source: @[u8], unit: i32) -> i32 {
     transition self.construction.compact_parameters {
         1 -> slots(self.construction.total.root_parameters,
-            self.construction.total.root_parameters + self.construction.units[unit + 1].nested_parameters -
-            self.construction.units[unit].nested_parameters)
+            self.construction.total.root_parameters + self.construction.units[unit].nested_parameter_len)
         _ -> 1
     }
     machine slots(slot: i32, limit: i32) {

@@ -10,6 +10,7 @@ data OmegaConstructionUnit {
     parameter_count: i32;
     root_parameters: i32;
     nested_parameters: i32;
+    nested_parameter_len: i32;
     data_count: i32;
     field_count: i32;
     case_count: i32;
@@ -225,6 +226,7 @@ machine OmegaScalarCompiler::reset_construction_directory(@mutable self) {
     self.construction.total.machine_count = 0;
     self.construction.total.state_count = 0;
     self.construction.total.nested_parameters = 0;
+    self.construction.total.nested_parameter_len = 0;
     self.construction.total.parameter_count = 0;
     self.construction.total.root_parameters = 0;
     self.construction.max_nested_parameters = 0;
@@ -726,6 +728,7 @@ machine OmegaScalarCompiler::index_demanded_units(@mutable self, source: @[u8], 
         self.construction.total.parameter_count = self.construction.total.parameter_count + self.parser.machine_parameter_count;
         self.construction.total.root_parameters = self.construction.total.root_parameters + self.construction.unit_root_parameters;
         let nested: i32 = self.construction.total.nested_parameters - self.construction.units[unit].nested_parameters;
+        self.construction.units[unit].nested_parameter_len = nested;
         transition nested > self.construction.max_nested_parameters {
             true -> largest_unit(unit, nested)
             _ -> units(unit + 1, 1)
@@ -876,14 +879,15 @@ machine OmegaScalarCompiler::load_construction_unit(@mutable self, source: @[u8]
     }
     machine expand_commit_states(headers: OmegaParser, new_base: i32, full_states: i32, nested_params: i32) {
         transition self.construction.total.root_parameters <= 65536 - nested_params {
-            true -> expand_apply_base(headers, new_base, full_states)
+            true -> expand_apply_base(headers, new_base, full_states, nested_params)
             _ -> missing()
         }
     }
-    machine expand_apply_base(headers: OmegaParser, new_base: i32, full_states: i32) {
+    machine expand_apply_base(headers: OmegaParser, new_base: i32, full_states: i32, nested_params: i32) {
         self.construction.total.state_count = new_base + full_states;
         self.construction.units[unit].state_base = new_base;
         self.construction.units[unit].state_len = full_states;
+        self.construction.units[unit].nested_parameter_len = nested_params;
         transition true { true -> expand_link(headers, self.parser) }
     }
     machine expand_link(headers: OmegaParser, full_syntax: OmegaParser) {
@@ -940,8 +944,7 @@ machine OmegaScalarCompiler::load_construction_unit(@mutable self, source: @[u8]
     // permanent. Only nested slots can have changed owners between visits.
     machine local_syntax(syntax: OmegaParser) {
         self.parser.machine_parameters = syntax.machine_parameters;
-        transition (self.construction.units[unit + 1].nested_parameters > self.construction.units[unit].nested_parameters) ||
-            (self.construction.deferred_count > 0) {
+        transition self.construction.units[unit].nested_parameter_len > 0 {
             true -> state_row(0)
             _ -> {}
         }
@@ -1345,12 +1348,13 @@ machine OmegaScalarCompiler::parse_construction_file(@mutable self, source: @[u8
     self.parser = parser;
 }
 
-// Index a dependency unit's top-level declarations and machine signatures while
-// skipping free-machine bodies until a machine in this unit is demanded.
+// Index a dependency unit's top-level declarations, constants, contracts, and
+// machine signatures while skipping free-machine bodies until demanded.
+// Mode 2 defers only free-machine bodies without reclaiming header expressions.
 machine OmegaScalarCompiler::parse_construction_file_deferred(@mutable self, source: @[u8], unit: i32,
     preflight: OmegaUnitPreflight) {
     let parser: OmegaParser = self.parser;
-    parser.defer_free_bodies = 1;
+    parser.defer_free_bodies = 2;
     parser.body_row_limit = 32768;
     parser.append_demanded_unit(source[0..parser.sources.units[unit].end], parser.sources.units[unit].start, preflight);
     parser.defer_free_bodies = 0;
