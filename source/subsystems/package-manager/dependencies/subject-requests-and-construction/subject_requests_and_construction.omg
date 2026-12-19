@@ -1,3 +1,9 @@
+// Package entry point for `package-manager/dependencies/subject-requests-and-construction`.
+//
+// Directory map:
+// - `root_and_dependency_requests.omg`    — root and dependency request lineage matching
+// - `subject_construction_and_budget.omg` — subject graph construction and budget accounting
+
 use root_and_dependency_requests.omg as req;
 use subject_construction_and_budget.omg as scb;
 

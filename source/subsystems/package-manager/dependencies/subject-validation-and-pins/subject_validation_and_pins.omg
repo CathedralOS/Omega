@@ -1,6 +1,9 @@
-// Unified package entrypoint for `package-manager/dependencies/subject-validation-and-pins`:
-// wires git pin update policy, dependency subject validation, and CSR subject graph
-// walk verification behind one surface.
+// Package entry point for `package-manager/dependencies/subject-validation-and-pins`.
+//
+// Directory map:
+// - `git_pin_policy.omg`     — git pin update policy
+// - `subject_validation.omg` — dependency subject validation
+// - `subject_walk.omg`       — CSR subject graph walk verification
 
 use git_pin_policy.omg as gpp;
 use subject_validation.omg as sv;

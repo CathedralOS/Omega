@@ -1,3 +1,9 @@
+// Package entry point for `package-manager/dependencies/subject-encoding`.
+//
+// Directory map:
+// - `framing_and_source.omg`         — bounded framing and source record encoding
+// - `subject_selection_encoding.omg` — subject selection encoding
+
 use framing_and_source.omg as fs;
 use subject_selection_encoding.omg as sse;
 

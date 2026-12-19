@@ -1,6 +1,9 @@
-// Unified package entrypoint for `package-manager/dependencies/subject-text-framing`:
-// wires source/request record codecs, canonical source-closure wire helpers,
-// and bounded text framing behind one surface.
+// Package entry point for `package-manager/dependencies/subject-text-framing`.
+//
+// Directory map:
+// - `source_and_requests.omg` — source and request record codecs
+// - `source_closure_wire.omg` — canonical source-closure wire helpers
+// - `text_framing.omg`        — bounded text framing primitives
 
 use source_and_requests.omg as sr;
 use source_closure_wire.omg as scw;

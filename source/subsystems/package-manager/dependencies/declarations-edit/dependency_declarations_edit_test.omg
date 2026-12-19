@@ -4,7 +4,7 @@ use {omega}/language/core/cryptography/blake3.omg;
 use {wire}/hashes/digest_encoder.omg as dde;
 use identity.omg as id;
 use rendering_and_layout.omg as rl;
-use declarations_edit_entrypoints.omg as ep;
+use declarations_edit.omg as ep;
 
 public data EditTestBufs {
     hasher: |blake3|::Hasher;

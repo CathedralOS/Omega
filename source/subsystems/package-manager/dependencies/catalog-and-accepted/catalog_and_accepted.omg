@@ -1,3 +1,9 @@
+// Package entry point for `package-manager/dependencies/catalog-and-accepted`.
+//
+// Directory map:
+// - `accepted_source_admission.omg` — accepted locked source admission rules
+// - `catalog_validation.omg`        — dependency catalog validation
+
 use accepted_source_admission.omg as asa;
 use catalog_validation.omg as cv;
 

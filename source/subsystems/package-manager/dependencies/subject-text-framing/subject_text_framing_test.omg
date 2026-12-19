@@ -1,7 +1,7 @@
 use text_framing.omg as fr;
 use source_and_requests.omg as sr;
 use source_closure_wire.omg as scw;
-use subject_text_framing_entrypoints.omg as entry;
+use subject_text_framing.omg as entry;
 
 public trait SubjectTextFramingTests {
     machine run()

@@ -1,6 +1,6 @@
 use framing_and_source.omg as fs;
 use subject_selection_encoding.omg as sse;
-use subject_encoding_entrypoints.omg as ep;
+use subject_encoding.omg as ep;
 
 public trait SubjectEncodingTests {
     machine run()
