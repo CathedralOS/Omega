@@ -4,6 +4,7 @@ use crate::constants::{
     DOS_HEADER_SIZE, FILE_ALIGNMENT, IMAGE_BASE, OPTIONAL_HEADER_SIZE, SECTION_ALIGNMENT, TEXT_RVA,
 };
 use crate::imports::PeIsa;
+use diagnostics::Diagnostic;
 use image::OutputBuffer;
 
 pub(crate) struct PeHeaderInput {
@@ -42,25 +43,62 @@ const DOS_HEADER: [u8; DOS_HEADER_SIZE] = {
     header
 };
 
+fn checked_header_u16(value: usize, field: &str) -> Result<u16, Diagnostic> {
+    u16::try_from(value).map_err(|_| {
+        Diagnostic::error(format!(
+            "PE header field `{field}` ({value}) exceeds 16 bits"
+        ))
+        .with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed)
+    })
+}
+
+fn checked_header_u32(value: usize, field: &str) -> Result<u32, Diagnostic> {
+    u32::try_from(value).map_err(|_| {
+        Diagnostic::error(format!(
+            "PE header field `{field}` ({value}) exceeds 32 bits"
+        ))
+        .with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed)
+    })
+}
+
 pub(crate) fn write_dos_header(output: &mut OutputBuffer) {
     output.write_bytes(&DOS_HEADER);
 }
 
-pub(crate) fn write_pe_headers(output: &mut OutputBuffer, input: PeHeaderInput) {
+pub(crate) fn write_pe_headers(
+    output: &mut OutputBuffer,
+    input: PeHeaderInput,
+) -> Result<(), Diagnostic> {
+    let section_count = checked_header_u16(input.section_count, "NumberOfSections")?;
+    let optional_header_size = checked_header_u16(OPTIONAL_HEADER_SIZE, "SizeOfOptionalHeader")?;
+    let size_of_code = checked_header_u32(input.size_of_code, "SizeOfCode")?;
+    let size_of_initialized_data =
+        checked_header_u32(input.size_of_initialized_data, "SizeOfInitializedData")?;
+    let size_of_headers = checked_header_u32(input.size_of_headers, "SizeOfHeaders")?;
+    let export_directory_size =
+        checked_header_u32(input.export_directory_size, "ExportDirectory.Size")?;
+    let import_directory_size =
+        checked_header_u32(input.import_directory_size, "ImportDirectory.Size")?;
+    let exception_directory_size =
+        checked_header_u32(input.exception_directory_size, "ExceptionDirectory.Size")?;
+    let reloc_directory_size =
+        checked_header_u32(input.reloc_directory_size, "BaseRelocDirectory.Size")?;
+    let iat_size = checked_header_u32(input.iat_size, "IATDirectory.Size")?;
+
     output.write_bytes(b"PE\0\0");
     output.write_u16_le(input.isa.machine());
-    output.write_u16_le(input.section_count as u16);
+    output.write_u16_le(section_count);
     output.write_u32_le(0);
     output.write_u32_le(0);
     output.write_u32_le(0);
-    output.write_u16_le(OPTIONAL_HEADER_SIZE as u16);
+    output.write_u16_le(optional_header_size);
     output.write_u16_le(input.file_characteristics);
 
     output.write_u16_le(0x20b);
     output.write_u8(0);
     output.write_u8(0);
-    output.write_u32_le(input.size_of_code as u32);
-    output.write_u32_le(input.size_of_initialized_data as u32);
+    output.write_u32_le(size_of_code);
+    output.write_u32_le(size_of_initialized_data);
     output.write_u32_le(0);
     output.write_u32_le(input.entry_rva);
     output.write_u32_le(TEXT_RVA);
@@ -75,7 +113,7 @@ pub(crate) fn write_pe_headers(output: &mut OutputBuffer, input: PeHeaderInput) 
     output.write_u16_le(0);
     output.write_u32_le(0);
     output.write_u32_le(input.size_of_image);
-    output.write_u32_le(input.size_of_headers as u32);
+    output.write_u32_le(size_of_headers);
     output.write_u32_le(0);
     output.write_u16_le(input.subsystem);
     // NX_COMPAT, plus DYNAMIC_BASE when the image can move. Windows refuses
@@ -97,23 +135,23 @@ pub(crate) fn write_pe_headers(output: &mut OutputBuffer, input: PeHeaderInput) 
         match directory_index {
             0 => {
                 output.write_u32_le(input.export_directory_rva);
-                output.write_u32_le(input.export_directory_size as u32);
+                output.write_u32_le(export_directory_size);
             }
             1 => {
                 output.write_u32_le(input.import_directory_rva);
-                output.write_u32_le(input.import_directory_size as u32);
+                output.write_u32_le(import_directory_size);
             }
             3 => {
                 output.write_u32_le(input.exception_directory_rva);
-                output.write_u32_le(input.exception_directory_size as u32);
+                output.write_u32_le(exception_directory_size);
             }
             5 => {
                 output.write_u32_le(input.reloc_directory_rva);
-                output.write_u32_le(input.reloc_directory_size as u32);
+                output.write_u32_le(reloc_directory_size);
             }
             12 => {
                 output.write_u32_le(input.iat_rva);
-                output.write_u32_le(input.iat_size as u32);
+                output.write_u32_le(iat_size);
             }
             _ => {
                 output.write_u32_le(0);
@@ -121,6 +159,7 @@ pub(crate) fn write_pe_headers(output: &mut OutputBuffer, input: PeHeaderInput) 
             }
         }
     }
+    Ok(())
 }
 
 pub(crate) fn write_section_header(
@@ -131,15 +170,19 @@ pub(crate) fn write_section_header(
     raw_size: usize,
     raw_pointer: usize,
     characteristics: u32,
-) {
+) -> Result<(), Diagnostic> {
+    let virtual_size = checked_header_u32(virtual_size, "VirtualSize")?;
+    let raw_size = checked_header_u32(raw_size, "SizeOfRawData")?;
+    let raw_pointer = checked_header_u32(raw_pointer, "PointerToRawData")?;
     output.write_fixed_string_8(name);
-    output.write_u32_le(virtual_size as u32);
+    output.write_u32_le(virtual_size);
     output.write_u32_le(virtual_address);
-    output.write_u32_le(raw_size as u32);
-    output.write_u32_le(raw_pointer as u32);
+    output.write_u32_le(raw_size);
+    output.write_u32_le(raw_pointer);
     output.write_u32_le(0);
     output.write_u32_le(0);
     output.write_u16_le(0);
     output.write_u16_le(0);
     output.write_u32_le(characteristics);
+    Ok(())
 }

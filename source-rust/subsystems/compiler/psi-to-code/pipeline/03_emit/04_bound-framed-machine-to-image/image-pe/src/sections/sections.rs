@@ -15,7 +15,6 @@ use crate::constants::{
     SECTION_ALIGNMENT, SECTION_HEADER_SIZE, TEXT_RVA,
 };
 use diagnostics::Diagnostic;
-use image::align_to;
 use image::{FinalImage, FinalImageLayout};
 use relocations::{BaseRelocations, build_base_relocations};
 
@@ -77,6 +76,29 @@ pub(crate) fn rdata_rva_after_text(image: &FinalImage) -> Result<u32, Diagnostic
     next_section_rva(TEXT_RVA, image.memory.text.len(), ".text")
 }
 
+fn checked_file_aligned_size(size: usize, section: &str) -> Result<usize, Diagnostic> {
+    size.checked_next_multiple_of(FILE_ALIGNMENT)
+        .filter(|&aligned| u32::try_from(aligned).is_ok())
+        .ok_or_else(|| {
+            Diagnostic::error(format!(
+                "PE `{section}` raw size of {size} bytes exceeds the 32-bit PE file range"
+            ))
+            .with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed)
+        })
+}
+
+fn checked_raw_offset(start: usize, size: usize, section: &str) -> Result<usize, Diagnostic> {
+    start
+        .checked_add(size)
+        .filter(|&end| u32::try_from(end).is_ok())
+        .ok_or_else(|| {
+            Diagnostic::error(format!(
+                "PE `{section}` raw file offset exceeds the 32-bit PE file range"
+            ))
+            .with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed)
+        })
+}
+
 pub(crate) fn plan_pe_sections(
     image: &FinalImage,
     rdata_virtual_size: usize,
@@ -84,7 +106,7 @@ pub(crate) fn plan_pe_sections(
     let text_virtual_size = image.memory.text.len();
     let rdata_rva = rdata_rva_after_text(image)?;
     let data_rva = next_section_rva(rdata_rva, rdata_virtual_size, ".rdata")?;
-    let reloc = build_base_relocations(image, TEXT_RVA, data_rva);
+    let reloc = build_base_relocations(image, TEXT_RVA, data_rva)?;
     let has_reloc = !reloc.bytes.is_empty();
     let reloc_rva = next_section_rva(data_rva, image.memory.data.len(), ".data")?;
     let bss_rva = next_section_rva(reloc_rva, reloc.bytes.len(), ".reloc")?;
@@ -97,22 +119,23 @@ pub(crate) fn plan_pe_sections(
         + usize::from(has_data)
         + usize::from(has_reloc)
         + usize::from(has_bss);
-    let headers_size = align_to(
+    let headers_size = checked_file_aligned_size(
         DOS_HEADER_SIZE
             + 4
             + COFF_HEADER_SIZE
             + OPTIONAL_HEADER_SIZE
             + section_count * SECTION_HEADER_SIZE,
-        FILE_ALIGNMENT,
-    );
-    let text_raw_size = align_to(image.memory.text.len(), FILE_ALIGNMENT);
-    let rdata_raw_size = align_to(rdata_virtual_size, FILE_ALIGNMENT);
-    let data_raw_size = align_to(image.memory.data.len(), FILE_ALIGNMENT);
-    let reloc_raw_size = align_to(reloc.bytes.len(), FILE_ALIGNMENT);
+        "headers",
+    )?;
+    let text_raw_size = checked_file_aligned_size(image.memory.text.len(), ".text")?;
+    let rdata_raw_size = checked_file_aligned_size(rdata_virtual_size, ".rdata")?;
+    let data_raw_size = checked_file_aligned_size(image.memory.data.len(), ".data")?;
+    let reloc_raw_size = checked_file_aligned_size(reloc.bytes.len(), ".reloc")?;
     let text_raw = headers_size;
-    let rdata_raw = text_raw + text_raw_size;
-    let data_raw = rdata_raw + rdata_raw_size;
-    let reloc_raw = data_raw + data_raw_size;
+    let rdata_raw = checked_raw_offset(text_raw, text_raw_size, ".rdata")?;
+    let data_raw = checked_raw_offset(rdata_raw, rdata_raw_size, ".data")?;
+    let reloc_raw = checked_raw_offset(data_raw, data_raw_size, ".reloc")?;
+    checked_raw_offset(reloc_raw, reloc_raw_size, "image end")?;
 
     Ok(PeSections {
         text_virtual_size,

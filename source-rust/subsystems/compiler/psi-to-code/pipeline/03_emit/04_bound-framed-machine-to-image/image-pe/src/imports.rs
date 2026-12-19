@@ -3,7 +3,6 @@
 use crate::bytes::{write_u16_at, write_u32_at, write_u64_at};
 use crate::constants::IMAGE_BASE;
 use diagnostics::Diagnostic;
-use image::align_to;
 use image::{FinalImage, FinalImageImportPlan, FinalImageLayout, FinalImageSection};
 use native_object::SymbolKind;
 use target::{Architecture, ForeignLocatorCandidate, NativeTarget, ObjectFormat};
@@ -152,8 +151,11 @@ pub(crate) fn install_import_thunks(
             FinalImageImportPlan::Normalized(target::NormalizedImportLocator::Component(
                 component,
             )) => {
+                // Subsystems 10..=12 are EFI application/boot/runtime images,
+                // which run without a Windows loader and cannot resolve DLL imports.
                 if !component.target().imports_through_pe()
                     || component.target().native_target() != image.target
+                    || matches!(subsystem, 10..=12)
                 {
                     return Err(Diagnostic::error(
                         "component locator is not applicable to this PE image target",
@@ -218,16 +220,39 @@ pub(crate) struct PeImportTable {
     pub(crate) iat_size: usize, // Byte size of the IAT region (matches ILT region size).
 }
 
-pub(crate) fn build_import_table(imports: &[PeImportThunk], rdata_rva: u32) -> PeImportTable {
+fn pe_import_overflow(what: &str) -> Diagnostic {
+    Diagnostic::error(format!(
+        "PE import table {what} exceeds 32-bit PE address space"
+    ))
+    .with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed)
+}
+
+fn checked_import_rva(rdata_rva: u32, offset: usize, what: &str) -> Result<u32, Diagnostic> {
+    u32::try_from(offset)
+        .ok()
+        .and_then(|delta| rdata_rva.checked_add(delta))
+        .ok_or_else(|| pe_import_overflow(what))
+}
+
+fn checked_align_up(value: usize, alignment: usize, what: &str) -> Result<usize, Diagnostic> {
+    value
+        .checked_next_multiple_of(alignment)
+        .ok_or_else(|| pe_import_overflow(what))
+}
+
+pub(crate) fn build_import_table(
+    imports: &[PeImportThunk],
+    rdata_rva: u32,
+) -> Result<PeImportTable, Diagnostic> {
     if imports.is_empty() {
-        return PeImportTable {
+        return Ok(PeImportTable {
             bytes: Vec::new(),
             iat_table_offsets: Vec::new(),
             import_directory_rva: 0,
             import_directory_size: 0,
             iat_rva: 0,
             iat_size: 0,
-        };
+        });
     }
     struct LibraryGroup<'a> {
         name: &'a [u8],
@@ -262,31 +287,58 @@ pub(crate) fn build_import_table(imports: &[PeImportThunk], rdata_rva: u32) -> P
         }
     }
 
-    let descriptor_table_size = (libraries.len() + 1) * 20;
+    let descriptor_table_size = libraries
+        .len()
+        .checked_add(1)
+        .and_then(|count| count.checked_mul(20))
+        .ok_or_else(|| pe_import_overflow("descriptor table"))?;
     // PE32+ lookup and address tables hold 8-byte entries. Twenty-byte
     // descriptors leave an odd library count 4 bytes short, and an AArch64
     // thunk can only load an 8-byte-aligned IAT slot.
-    let ilt_region_offset = align_to(descriptor_table_size, 8);
+    let ilt_region_offset = checked_align_up(descriptor_table_size, 8, "ILT region")?;
     let mut cursor = ilt_region_offset;
     for group in &mut libraries {
         group.ilt_offset = cursor;
-        cursor += (group.member_count + 1) * 8;
+        let table_bytes = group
+            .member_count
+            .checked_add(1)
+            .and_then(|count| count.checked_mul(8))
+            .ok_or_else(|| pe_import_overflow("lookup table"))?;
+        cursor = cursor
+            .checked_add(table_bytes)
+            .ok_or_else(|| pe_import_overflow("lookup table"))?;
     }
     let iat_region_offset = cursor;
     let iat_region_size = iat_region_offset - ilt_region_offset;
-    cursor += iat_region_size;
+    cursor = cursor
+        .checked_add(iat_region_size)
+        .ok_or_else(|| pe_import_overflow("IAT region"))?;
     for group in &mut libraries {
         group.dll_name_offset = cursor;
-        cursor += group.name.len() + 1;
+        let name_bytes = group
+            .name
+            .len()
+            .checked_add(1)
+            .ok_or_else(|| pe_import_overflow("DLL name"))?;
+        cursor = cursor
+            .checked_add(name_bytes)
+            .ok_or_else(|| pe_import_overflow("DLL name"))?;
     }
-    cursor = align_to(cursor, 2);
+    cursor = checked_align_up(cursor, 2, "hint/name table")?;
     let mut hint_name_offsets = vec![usize::MAX; imports.len()];
     for (import_index, import) in imports.iter().enumerate() {
         if let PeImportLookup::ByName(export) = &import.lookup {
             hint_name_offsets[import_index] = cursor;
-            cursor = align_to(cursor + 2 + export.len() + 1, 2);
+            let entry_end = cursor
+                .checked_add(2)
+                .and_then(|offset| offset.checked_add(export.len()))
+                .and_then(|offset| offset.checked_add(1))
+                .ok_or_else(|| pe_import_overflow("hint/name entry"))?;
+            cursor = checked_align_up(entry_end, 2, "hint/name entry")?;
         }
     }
+    checked_import_rva(rdata_rva, cursor, "end")?;
+    let iat_rva = checked_import_rva(rdata_rva, iat_region_offset, "IAT")?;
 
     let mut bytes = vec![0; cursor];
 
@@ -295,12 +347,12 @@ pub(crate) fn build_import_table(imports: &[PeImportThunk], rdata_rva: u32) -> P
         let descriptor_offset = library_index * 20;
         let ilt_base = group.ilt_offset;
         let iat_base = ilt_base + iat_region_size;
-        let ilt_rva = rdata_rva + ilt_base as u32;
-        let iat_rva = rdata_rva + iat_base as u32;
-        let dll_name_rva = rdata_rva + group.dll_name_offset as u32;
+        let ilt_rva = checked_import_rva(rdata_rva, ilt_base, "ILT")?;
+        let group_iat_rva = checked_import_rva(rdata_rva, iat_base, "IAT")?;
+        let dll_name_rva = checked_import_rva(rdata_rva, group.dll_name_offset, "DLL name")?;
         write_u32_at(&mut bytes, descriptor_offset, ilt_rva);
         write_u32_at(&mut bytes, descriptor_offset + 12, dll_name_rva);
-        write_u32_at(&mut bytes, descriptor_offset + 16, iat_rva);
+        write_u32_at(&mut bytes, descriptor_offset + 16, group_iat_rva);
 
         let name_offset = group.dll_name_offset;
         bytes[name_offset..name_offset + group.name.len()].copy_from_slice(group.name);
@@ -313,7 +365,7 @@ pub(crate) fn build_import_table(imports: &[PeImportThunk], rdata_rva: u32) -> P
                 hint_name_offsets[import_index],
             ) {
                 (PeImportLookup::ByName(_), offset) if offset != usize::MAX => {
-                    u64::from(rdata_rva + offset as u32)
+                    u64::from(checked_import_rva(rdata_rva, offset, "hint/name entry")?)
                 }
                 (PeImportLookup::ByOrdinal(ordinal), usize::MAX) => {
                     IMAGE_ORDINAL_FLAG64 | u64::from(*ordinal)
@@ -344,14 +396,14 @@ pub(crate) fn build_import_table(imports: &[PeImportThunk], rdata_rva: u32) -> P
         bytes[symbol_start..symbol_start + export.len()].copy_from_slice(export);
     }
 
-    PeImportTable {
+    Ok(PeImportTable {
         bytes,
         iat_table_offsets,
         import_directory_rva: rdata_rva,
         import_directory_size: descriptor_table_size,
-        iat_rva: rdata_rva + iat_region_offset as u32,
+        iat_rva,
         iat_size: iat_region_size,
-    }
+    })
 }
 
 pub(crate) fn patch_import_thunks(
@@ -361,8 +413,18 @@ pub(crate) fn patch_import_thunks(
     table: &PeImportTable,
 ) -> Result<(), Diagnostic> {
     for (thunk, &slot_offset) in thunks.iter().zip(table.iat_table_offsets.iter()) {
-        let instruction_address = layout.text_address + thunk.text_offset as u64;
-        let iat_address = IMAGE_BASE + u64::from(table.import_directory_rva) + slot_offset as u64;
+        let instruction_address = u64::try_from(thunk.text_offset)
+            .ok()
+            .and_then(|offset| layout.text_address.checked_add(offset))
+            .ok_or_else(|| pe_import_overflow("thunk address"))?;
+        let iat_address = u64::try_from(slot_offset)
+            .ok()
+            .and_then(|offset| {
+                IMAGE_BASE
+                    .checked_add(u64::from(table.import_directory_rva))
+                    .and_then(|base| base.checked_add(offset))
+            })
+            .ok_or_else(|| pe_import_overflow("IAT slot address"))?;
         image.patch_slot_thunk(
             "PE",
             &thunk.symbol,

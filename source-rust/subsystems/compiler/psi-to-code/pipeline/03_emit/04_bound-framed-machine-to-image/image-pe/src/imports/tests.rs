@@ -152,7 +152,7 @@ fn arm64_import_thunk_loads_its_iat_slot_through_x16() {
     );
     let thunks = install_import_thunks(&mut image, 3).expect("Windows ARM64 name import");
     assert_eq!(image.executable_regions[0].byte_count, 12);
-    let table = build_import_table(&thunks, 0x3000);
+    let table = build_import_table(&thunks, 0x3000).expect("valid import table");
     let layout = image::FinalImageLayout {
         text_address: crate::constants::IMAGE_BASE + 0x1000,
         data_address: 0,
@@ -195,7 +195,7 @@ fn lookup_and_address_tables_start_on_eight_byte_boundaries() {
                 text_offset: index * 12,
             })
             .collect::<Vec<_>>();
-        let table = build_import_table(&thunks, 0x3000);
+        let table = build_import_table(&thunks, 0x3000).expect("valid import table");
         assert!(table.iat_table_offsets.iter().all(|offset| offset % 8 == 0));
         assert_eq!(table.iat_rva % 8, 0);
     }
@@ -264,7 +264,7 @@ fn windows_imports_stay_on_their_own_architecture() {
 
 #[test]
 fn no_host_target_emits_no_import_directory() {
-    let table = build_import_table(&[], 0x3000);
+    let table = build_import_table(&[], 0x3000).expect("empty import table");
     assert!(table.bytes.is_empty());
     assert!(table.iat_table_offsets.is_empty());
     assert_eq!(table.import_directory_rva, 0);
@@ -289,7 +289,7 @@ fn hosted_target_still_builds_a_directory() {
             text_offset: 6,
         },
     ];
-    let table = build_import_table(&thunks, 0x3000);
+    let table = build_import_table(&thunks, 0x3000).expect("valid import table");
     assert!(!table.bytes.is_empty());
     assert_eq!(table.iat_table_offsets.len(), 2);
     assert_eq!(table.import_directory_rva, 0x3000);
@@ -305,7 +305,7 @@ fn binding_carried_library_beats_the_catalog() {
         lookup: super::PeImportLookup::ByName(b"abs".to_vec()),
         text_offset: 0,
     }];
-    let table = build_import_table(&thunks, 0x3000);
+    let table = build_import_table(&thunks, 0x3000).expect("valid import table");
     let bytes = &table.bytes;
     assert!(
         bytes
@@ -365,7 +365,7 @@ fn normalized_pe_name_emits_exact_non_utf8_coordinates_without_symbol_reconstruc
             super::PeImportLookup::ByName(b"entry\xfe".to_vec())
         );
 
-        let table = build_import_table(&thunks, 0x3000);
+        let table = build_import_table(&thunks, 0x3000).expect("valid import table");
         assert!(table.bytes.windows(8).any(|bytes| bytes == b"raw\xff.dll"));
         assert!(table.bytes.windows(6).any(|bytes| bytes == b"entry\xfe"));
         assert!(
@@ -389,7 +389,7 @@ fn normalized_pe_ordinal_sets_ordinal_flag_in_both_lookup_tables() {
             },
         );
         let thunks = install_import_thunks(&mut image, 3).expect("Windows ordinal import");
-        let table = build_import_table(&thunks, 0x3000);
+        let table = build_import_table(&thunks, 0x3000).expect("valid import table");
         let ilt_offset =
             u32::from_le_bytes(table.bytes[0..4].try_into().unwrap()) as usize - 0x3000;
         let iat_offset =
@@ -424,7 +424,9 @@ fn locator_mutation_changes_pe_import_bytes_and_target_drift_rejects_before_inst
                 },
             );
             let thunks = install_import_thunks(&mut image, 3).expect("Windows name import");
-            build_import_table(&thunks, 0x3000).bytes
+            build_import_table(&thunks, 0x3000)
+                .expect("valid import table")
+                .bytes
         };
         assert_ne!(make_table(b"entry_a"), make_table(b"entry_b"));
 
@@ -465,4 +467,52 @@ fn locator_mutation_changes_pe_import_bytes_and_target_drift_rejects_before_inst
         uefi.memory.text.is_empty(),
         "rejection must precede thunk mutation"
     );
+}
+
+#[test]
+fn build_import_table_rejects_rva_overflow() {
+    let thunks = vec![PeImportThunk {
+        symbol: "ExitProcess".to_owned(),
+        library: b"KERNEL32.dll".to_vec(),
+        lookup: super::PeImportLookup::ByName(b"ExitProcess".to_vec()),
+        text_offset: 0,
+    }];
+    let diagnostic = build_import_table(&thunks, u32::MAX - 16)
+        .expect_err("import table exceeding 32-bit RVA space must reject");
+    assert_eq!(
+        diagnostic.refusal_kind,
+        Some(diagnostics::RefusalKind::Native(
+            diagnostics::NativeRefusalKind::PeImageEmissionFailed
+        ))
+    );
+    assert!(diagnostic.message.contains("32-bit PE address space"));
+}
+
+#[test]
+fn efi_subsystems_reject_component_imports() {
+    let component =
+        target::NormalizedComponentLocator::new(TargetProfile::WindowsX64, [1u8; 32], [2u8; 32])
+            .expect("valid component locator");
+    for subsystem in 10..=12 {
+        let mut image = image_with_import(
+            NativeTarget::windows_x64(),
+            "component_import",
+            FinalImageImportPlan::Normalized(target::NormalizedImportLocator::Component(
+                component.clone(),
+            )),
+        );
+        let diagnostic = install_import_thunks(&mut image, subsystem)
+            .expect_err("EFI subsystem must reject PE component DLL imports");
+        assert_eq!(
+            diagnostic.refusal_kind,
+            Some(diagnostics::RefusalKind::Native(
+                diagnostics::NativeRefusalKind::PeImageEmissionFailed
+            ))
+        );
+        assert!(diagnostic.message.contains("not applicable"));
+        assert!(
+            image.memory.text.is_empty(),
+            "rejection must precede thunk mutation"
+        );
+    }
 }

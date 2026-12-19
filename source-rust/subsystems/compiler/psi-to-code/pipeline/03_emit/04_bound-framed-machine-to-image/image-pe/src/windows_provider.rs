@@ -113,7 +113,14 @@ const RDATA_TEMPLATE: [u8; RDATA_LEN] = {
 pub fn emit_windows_internet_provider(code: &machine_code::WindowsInternetProviderCode) -> Vec<u8> {
     let make = &code.make_address.bytes;
     let host = &code.local_address.bytes;
-    let text_len = make.len() + host.len();
+    let text_len = make
+        .len()
+        .checked_add(host.len())
+        .expect("windows internet provider .text length overflows");
+    assert!(
+        text_len <= 0x1000,
+        "windows internet provider .text ({text_len} bytes) exceeds 0x1000-byte reservation before .rdata"
+    );
     let text_rva_host = 0x1000 + u32::try_from(make.len()).expect("make body fits in a u32");
     let text_raw_len = image::align_to(text_len, 0x200);
     let rdata_file_off = 0x200 + text_raw_len;
