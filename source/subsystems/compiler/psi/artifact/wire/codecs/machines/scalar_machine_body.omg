@@ -4026,7 +4026,7 @@ machine returns_affine(
 
 // Exact operations name their operands in this body. Linked calls carry
 // the callee equation with those same caller identities substituted.
-machine returns_expression(
+public machine matches_expression(
     expected: |conditions|::Term,
     ops: @[ScalarOperation],
     value: u64
@@ -4036,6 +4036,10 @@ machine returns_expression(
         |conditions|::value_id(expected) == value -> true,
         _ -> {
             let slot: u64 = producer(ops, ops.length, value);
+            let normal: u8 = match slot < ops.length {
+                true -> normal_return_kind(@ops[slot]),
+                false -> |checked|::TAG_NONE
+            };
             transition {
                 slot >= ops.length -> false,
                 direct_call(ops[slot].kind) -> |conditions|::same(expected, ops[slot].result_expression),
@@ -4044,13 +4048,13 @@ machine returns_expression(
                         |conditions|::Term::Affine { id, width, scale, offset } -> returns_affine(ops, slot, id, width, scale, offset),
                         _ -> false
                     },
-                ops[slot].kind == |structural|::OP_EXACT_INTEGER_ADD || ops[slot].kind == |structural|::OP_EXACT_INTEGER_SUBTRACT ->
+                normal == |structural|::OP_EXACT_INTEGER_ADD || normal == |structural|::OP_EXACT_INTEGER_SUBTRACT ->
                     |conditions|::same(
                         expected,
                         |conditions|::Term::Additive {
                             left: result_operand(ops, slot, ops[slot].left),
                             right: result_operand(ops, slot, ops[slot].right),
-                            subtract: ops[slot].kind == |structural|::OP_EXACT_INTEGER_SUBTRACT
+                            subtract: normal == |structural|::OP_EXACT_INTEGER_SUBTRACT
                         }
                     ),
                 _ -> false
@@ -4118,7 +4122,10 @@ public machine proves_normal_bound(
                         }
                     },
                     ScalarExit::Return { value,.. } -> {
-                        let incoming: |ranges|::ScalarInterval = |operand_ranges|::of_value(body, table, arguments, params, ops, value);
+                        let incoming: |ranges|::ScalarInterval = match end <= ops.length && !(body.result_bound.expression in |conditions|::Term::Invalid) {
+                            true -> |operand_ranges|::matching(body, table, arguments, params, @ops[..end], value, body.result_bound.expression),
+                            false -> |operand_ranges|::of_value(body, table, arguments, params, ops, value)
+                        };
                         let required: |ranges|::ScalarInterval = body.result_bound.range;
                         // A guard belongs to this return edge. Never store the
                         // refined range on an SSA value shared by other exits.
@@ -4127,7 +4134,7 @@ public machine proves_normal_bound(
                             false -> incoming
                         };
                         transition {
-                            !checked || end > ops.length || !returns_expression(body.result_bound.expression, @ops[..end], value) -> false,
+                            !checked || end > ops.length -> false,
                             value == 0 || value == body.result.id || !actual.valid || !same_type(actual.ty, required.ty) -> false,
                             actual.lo > actual.hi || actual.lo < required.lo || actual.hi > required.hi -> false,
                             _ -> returns(bytes, body, table, arguments, params, ops, slot + 1, true)
