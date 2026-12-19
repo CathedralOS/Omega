@@ -997,3 +997,46 @@ public machine step_control_answer_from(
 ) -> |scs|::StepTransitionResult {
     |scs|::step_control_answer_from(current_state, occurrence_identity, permit_slot_identity, reply_type_identity)
 }
+
+public machine flat_claim_spans_new(
+) -> |dar|::FlatClaimSpansState {
+    |dar|::flat_claim_spans_new()
+}
+
+public machine flat_claim_spans_push(
+    pool_state: @mutable |dar|::FlatClaimSpansState,
+    out_segments: @mutable [|dar|::ActivationPathSegment],
+    out_spans: @mutable [|dar|::ActivationPathSpan],
+    path: @[|dar|::ActivationPathSegment]
+) {
+    |dar|::flat_claim_spans_push(pool_state, out_segments, out_spans, path);
+}
+
+public machine flat_claim_spans_push_joined(
+    pool_state: @mutable |dar|::FlatClaimSpansState,
+    out_segments: @mutable [|dar|::ActivationPathSegment],
+    out_spans: @mutable [|dar|::ActivationPathSpan],
+    prefix: @[|dar|::ActivationPathSegment],
+    suffix: @[|dar|::ActivationPathSegment]
+) {
+    |dar|::flat_claim_spans_push_joined(pool_state, out_segments, out_spans, prefix, suffix);
+}
+
+public machine flat_claim_spans_sort(
+    segs: @[|dar|::ActivationPathSegment],
+    spans: @mutable [|dar|::ActivationPathSpan],
+    count: u64
+) {
+    |dar|::flat_claim_spans_sort(segs, spans, count);
+}
+
+public machine claim_paths_match_csr(
+    expected_segs: @[|dar|::ActivationPathSegment],
+    expected_spans: @mutable [|dar|::ActivationPathSpan],
+    expected_count: u64,
+    actual_segs: @[|dar|::ActivationPathSegment],
+    actual_spans: @mutable [|dar|::ActivationPathSpan],
+    actual_count: u64
+) -> bool {
+    |dar|::claim_paths_match_csr(expected_segs, expected_spans, expected_count, actual_segs, actual_spans, actual_count)
+}
