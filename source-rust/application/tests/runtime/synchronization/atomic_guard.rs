@@ -67,3 +67,32 @@ fn unread_guards_hold_locks_until_reverse_order_scope_exit() {
     program::assert_silent_return(source);
     assert_deadlock(&source.replace("expect(first.held.load(Receive), 1);", "acquire(first);"));
 }
+
+fn assert_strict_order(consistent: &str, inverted: &str) {
+    let (result, diagnostic) = program::invoke(consistent, &["--check"]);
+    assert!(result.status.success(), "{diagnostic}");
+    let (result, diagnostic) = program::invoke(inverted, &["--check"]);
+    assert!(!result.status.success(), "{diagnostic}");
+    assert!(
+        diagnostic.contains("lock acquisition order forms a cycle"),
+        "{diagnostic}"
+    );
+}
+
+#[test]
+fn machine_lock_order_follows_actual_arguments() {
+    let inverted = include_str!(
+        "../../../../../tests/fixtures/synchronization/reject/machine_lock_order/main.omg"
+    );
+    let consistent = inverted.replace("reverse(@first, @second)", "reverse(@second, @first)");
+    assert_strict_order(&consistent, inverted);
+}
+
+#[test]
+fn prepared_workers_share_one_lock_order() {
+    let inverted = include_str!(
+        "../../../../../tests/fixtures/synchronization/reject/activation_lock_order/main.omg"
+    );
+    let consistent = inverted.replace("u8, worker_ba", "u8, worker_ab");
+    assert_strict_order(&consistent, inverted);
+}

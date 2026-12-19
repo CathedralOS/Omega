@@ -75,7 +75,7 @@ pub(super) fn check_execution_order(
     module: &TerminalModule,
     entry: MachineId,
     boundary: BoundaryResolver<'_>,
-    check_entry_self_loops: bool,
+    check_entry_progress: bool,
     check_entry_protocols: bool,
     open_interface: bool,
     serial: bool,
@@ -94,7 +94,7 @@ pub(super) fn check_execution_order(
         });
     };
 
-    if check_entry_self_loops
+    if check_entry_progress
         || !body.prepared_workers.is_empty()
         || (body.summary.prepares_workers && !serial)
         || body.spawns_async_callbacks
@@ -121,7 +121,7 @@ pub(super) fn check_execution_order(
                 cause: ProgressFailure::Unproved,
             });
         }
-        if (check_entry_self_loops || !serial || body.spawns_async_callbacks)
+        if (check_entry_progress || !serial || body.spawns_async_callbacks)
             && let Some((machine, operation)) = body.summary.unknown_call
         {
             return Some(PrivateWaitFailure {
@@ -141,9 +141,9 @@ pub(super) fn check_execution_order(
 
     // 1. Self-reacquisition (`A < A`) and multi-edge lock-order cycles (`A < B < A`,
     //    including constraints composed from spawned asynchronous callbacks).
-    if (check_entry_self_loops || open_interface || body.spawns_async_callbacks)
-        && let Some(failure) = find_cycle(&body.all_constraints)
-    {
+    // A completed traversal proves progress for that execution. The strict
+    // order also covers acquisitions composed through different callees.
+    if let Some(failure) = find_cycle(&body.all_constraints) {
         return Some(failure);
     }
     if check_entry_protocols
@@ -203,18 +203,8 @@ fn check_concurrent_workers_with_analyzer<'m>(
     if body.prepared_workers.is_empty() {
         return None;
     }
-    // The interrupt checks below also need workers stepped by the caller.
-    // Their acquisition orders can form a cross-worker cycle only if
-    // the synchronous traversal did not establish their progress.
-    if serial {
-        concurrent_workers.extend(
-            body.prepared_workers
-                .iter()
-                .cloned()
-                .map(|prepared| (root_machine, prepared)),
-        );
-        return None;
-    }
+    // Serial stepping discharges protocol progress, but prepared workers
+    // still contribute their lock edges in the caller's resource coordinates.
     let mut combined = Vec::new();
     let mut worker_event_offsets: Vec<u32> = vec![0u32];
     let mut worker_events: Vec<ProtocolEvent<LockResource>> = Vec::new();
@@ -232,7 +222,7 @@ fn check_concurrent_workers_with_analyzer<'m>(
         cursor += 1;
         concurrent_workers.push((root_machine, prepared));
         let prepared = &concurrent_workers[concurrent_workers.len() - 1].1;
-        if is_top_level {
+        if !serial && is_top_level {
             match &mut initial_stores {
                 None => initial_stores = Some(prepared.initial_stores.clone()),
                 Some(common) => {
@@ -258,62 +248,8 @@ fn check_concurrent_workers_with_analyzer<'m>(
         if let Some(failure) = worker.summary.unresolved_binding {
             return Some(failure);
         }
-        if !worker.summary.cycle_wait_formals.is_empty() {
-            let op = module
-                .machine(prepared.entry_machine)
-                .and_then(|m| m.operations().next())
-                .map(|o| o.id)
-                .unwrap_or_else(|| OperationId::new(1).expect("non-zero operation id"));
-            return Some(PrivateWaitFailure {
-                machine: prepared.entry_machine,
-                operation: op,
-                cause: ProgressFailure::Unproved,
-            });
-        }
-        if let Some(self_loop) = worker
-            .all_constraints
-            .iter()
-            .find(|e| e.before.conflicts_with(&e.after))
-        {
-            return Some(PrivateWaitFailure {
-                machine: self_loop.machine,
-                operation: self_loop.operation,
-                cause: ProgressFailure::Deadlock,
-            });
-        }
-        // A concurrent worker that returns without releasing an acquired exclusive
-        // lock permanently leaks it, deadlocking any other participant acquiring it.
-        if !worker.summary.holds_on_return.is_empty() {
-            let (machine, operation) = worker
-                .summary
-                .protocol_events
-                .iter()
-                .find_map(|ev| match ev {
-                    ProtocolEvent::AcquireLock {
-                        machine, operation, ..
-                    } => Some((*machine, *operation)),
-                    _ => None,
-                })
-                .unwrap_or(prepared.preparation);
-            return Some(PrivateWaitFailure {
-                machine,
-                operation,
-                cause: ProgressFailure::Deadlock,
-            });
-        }
-        // Fail closed if a concurrent worker waits on a non-formal (local or
-        // provider-result) signal or invokes an unresolved call.
-        if let Some((machine, operation)) = worker
-            .summary
-            .nonformal_wait
-            .or(worker.summary.unknown_call)
-            .or(worker.summary.unknown_while_holding)
-        {
-            return Some(PrivateWaitFailure {
-                machine,
-                operation,
-                cause: ProgressFailure::Unproved,
-            });
+        if let Some(failure) = find_cycle(&worker.all_constraints) {
+            return Some(failure);
         }
         // Also traverse workers prepared inside this worker (bounded to prevent
         // self-spawning cycles from looping).
@@ -354,6 +290,55 @@ fn check_concurrent_workers_with_analyzer<'m>(
             })
         {
             return Some(failure);
+        }
+        if serial {
+            continue;
+        }
+        if !worker.summary.cycle_wait_formals.is_empty() {
+            let op = module
+                .machine(prepared.entry_machine)
+                .and_then(|m| m.operations().next())
+                .map(|o| o.id)
+                .unwrap_or_else(|| OperationId::new(1).expect("non-zero operation id"));
+            return Some(PrivateWaitFailure {
+                machine: prepared.entry_machine,
+                operation: op,
+                cause: ProgressFailure::Unproved,
+            });
+        }
+        // A concurrent worker that returns without releasing an acquired exclusive
+        // lock permanently leaks it, deadlocking any other participant acquiring it.
+        if !worker.summary.holds_on_return.is_empty() {
+            let (machine, operation) = worker
+                .summary
+                .protocol_events
+                .iter()
+                .find_map(|ev| match ev {
+                    ProtocolEvent::AcquireLock {
+                        machine, operation, ..
+                    } => Some((*machine, *operation)),
+                    _ => None,
+                })
+                .unwrap_or(prepared.preparation);
+            return Some(PrivateWaitFailure {
+                machine,
+                operation,
+                cause: ProgressFailure::Deadlock,
+            });
+        }
+        // Fail closed if a concurrent worker waits on a non-formal (local or
+        // provider-result) signal or invokes an unresolved call.
+        if let Some((machine, operation)) = worker
+            .summary
+            .nonformal_wait
+            .or(worker.summary.unknown_call)
+            .or(worker.summary.unknown_while_holding)
+        {
+            return Some(PrivateWaitFailure {
+                machine,
+                operation,
+                cause: ProgressFailure::Unproved,
+            });
         }
         let worker_events_start = worker_events.len();
         for event in &worker.summary.protocol_events {
@@ -410,6 +395,9 @@ fn check_concurrent_workers_with_analyzer<'m>(
     dedup_edges(&mut combined);
     if let Some(failure) = find_cycle(&combined) {
         return Some(failure);
+    }
+    if serial {
+        return None;
     }
     let initial_stores = initial_stores.unwrap_or_default();
     let mut protocol_slices: Vec<&[ProtocolEvent<LockResource>]> =

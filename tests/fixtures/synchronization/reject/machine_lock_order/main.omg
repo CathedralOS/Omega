@@ -1,0 +1,35 @@
+data Lock { word: AtomicU32; }
+
+machine acquire(lock: @Lock) terminates? reaches none {
+    let previous: u32 = lock.word.swap(1, ReceivePublish);
+    transition previous == 1u32 {
+        true -> acquire(lock),
+        _ -> done()
+    }
+    machine done() reaches none {}
+}
+
+machine release(lock: @Lock) reaches none {
+    lock.word.store(0, Publish);
+}
+
+machine forward(first: @Lock, second: @Lock) terminates? {
+    acquire(first);
+    acquire(second);
+    release(second);
+    release(first);
+}
+
+machine reverse(first: @Lock, second: @Lock) terminates? {
+    acquire(second);
+    acquire(first);
+    release(first);
+    release(second);
+}
+
+machine main() terminates? {
+    mutable first: Lock;
+    mutable second: Lock;
+    forward(@first, @second);
+    reverse(@first, @second);
+}
