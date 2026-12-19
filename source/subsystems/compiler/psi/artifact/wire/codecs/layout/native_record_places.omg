@@ -987,6 +987,7 @@ machine read_storage(
         },
         records[index].header.shape.shape_tag == |types|::TAG_ELEMENT_VIEW -> {
             let element: |places|::ScalarTypeWire = shared_scalar_view(bytes, records, @records[index], records.length);
+            place.multiplicity = records[index].header.multiplicity;
             place.element_storage = records[index].target_type;
             place.view_element = element;
             place.view_mutable = records[index].target_access == |fields|::TAG_ACCESS_MUTABLE_BORROW;
