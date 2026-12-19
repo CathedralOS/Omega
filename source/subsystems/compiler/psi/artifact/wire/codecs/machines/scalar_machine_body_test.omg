@@ -6840,6 +6840,68 @@ public machine test_only_a_preserving_call_can_forward_a_prior_field()
     require_true(|sources|::source(@table, @caller, @args[..], @ops[..], 1, 1, 0) in |conditions|::Term::Invalid);
 }
 
+public machine test_mathematical_equation_preserves_both_operand_types()
+    satisfies ScalarMachineBodyTests::run
+    crashes? Trap
+{
+    // Rust trapping_probe/result_contracts. One equation, with a
+    // MathValue on the left and two MathValues followed by Add.
+    mutable wire: [u8; 58];
+    wire[0] = 1;
+    wire[4] = 14;
+    wire[5] = 1;
+    wire[9] = 2;
+    wire[10] = 1;
+    wire[11] = 16;
+    wire[13] = 3;
+    wire[21] = 3;
+    wire[25] = 2;
+    wire[26] = 1;
+    wire[27] = 16;
+    wire[29] = 1;
+    wire[37] = 2;
+    wire[38] = 1;
+    wire[39] = 16;
+    wire[41] = 2;
+    wire[49] = 3;
+    wire[54] = 1;
+    mutable locals: |homes|::Locals;
+    let sum: |conditions|::Comparison = read(@wire[..], @locals);
+    require_true(sum.relation == 4 && |body|::same_type(sum.ty, |body|::signed_type(16)));
+    require_true(|conditions|::value_id(sum.left) == 3 && |conditions|::same(sum.right, expression(false)));
+    wire[49] = 4;
+    require_true(|conditions|::same(read(@wire[..], @locals).right, expression(true)));
+    wire[38] = 2;
+    require_true(read(@wire[..], @locals).relation == 0);
+    wire[38] = 1;
+    wire[11] = 32;
+    require_true(read(@wire[..], @locals).relation == 0);
+    wire[11] = 16;
+    wire[4] = 15;
+    require_true(read(@wire[..], @locals).relation == 0);
+    wire[4] = 14;
+    wire[54] = 0;
+    require_true(read(@wire[..], @locals).relation == 0);
+
+    machine expression(
+        subtract: bool
+    ) -> |conditions|::Term {
+        |conditions|::Term::Additive {
+            left: |conditions|::Operand::Value { id: 1 },
+            right: |conditions|::Operand::Value { id: 2 },
+            subtract: subtract
+        }
+    }
+
+    machine read(
+        bytes: @[u8],
+        locals: @|homes|::Locals
+    ) -> |conditions|::Comparison {
+        mutable pos: |cursor|::Cursor;
+        |conditions|::read(bytes, locals, 0, @mutable pos)
+    }
+}
+
 public machine test_exact_result_tracks_the_expression_at_each_call()
     satisfies ScalarMachineBodyTests::run
     crashes? Trap
@@ -6898,6 +6960,53 @@ public machine test_exact_result_tracks_the_expression_at_each_call()
     };
     mutable input: [u8; 0];
     require_true(|body|::proves_normal_bound(@input[..], @row, @table, @params[..], @ops[..], @args[..]));
+    // The normal branch of trapping subtraction carries the same
+    // equation. A different primitive or a wrapping result cannot use it.
+    ops[0].kind = |structural|::OP_TRAPPING_INTEGER;
+    ops[0].constant = |structural|::TRAPPING_SUBTRACT as u64;
+    require_true(|body|::proves_normal_bound(@input[..], @row, @table, @params[..], @ops[..], @args[..]));
+    // Both arms pass through the same block parameter. Replacing one
+    // argument with another i32 preserves the range but loses the equation.
+    mutable joined: |body|::ScalarBodyResult = row;
+    joined.block_count = 2;
+    joined.operation_count = 2;
+    mutable prior: [|body|::ScalarOperation; 2];
+    prior[0] = ops[0];
+    prior[1] = |body|::ScalarOperation {
+        kind: |body|::INTEGER_EQUAL,
+        left: 1,
+        right: 2,
+        result: |body|::ScalarValue { id: 5, scalar_type: |body|::boolean_type() },
+        result_interval: |ranges|::full_range(|body|::boolean_type()),
+        ..
+    };
+    let original: |body|::ScalarBlock = table.rows[0];
+    table.count = 2;
+    table.param_count = 1;
+    table.params[0] = |body|::ScalarValue { id: 6, scalar_type: word };
+    table.rows[0].op_count = 2;
+    table.rows[0].exit = |body|::ScalarExit::Conditional {
+        condition: 5,
+        when_true: |body|::ScalarSuccessor { edge: 1, target: 2, argument_count: 1, .. },
+        when_false: |body|::ScalarSuccessor { edge: 2, target: 2, argument_count: 1, argument_start: 1 }
+    };
+    table.rows[1] = |body|::ScalarBlock {
+        id: 2,
+        first_op: 2,
+        param_count: 1,
+        exit: |body|::ScalarExit::Return { edge: 3, value: 6 },
+        ..
+    };
+    mutable transfers: [u64; 2] = [4, 4];
+    require_true(|body|::proves_normal_bound(@input[..], @joined, @table, @params[..], @prior[..], @transfers[..]));
+    transfers[1] = 1;
+    require_true(!|body|::proves_normal_bound(@input[..], @joined, @table, @params[..], @prior[..], @transfers[..]));
+    table.count = 1;
+    table.param_count = 0;
+    table.rows[0] = original;
+    ops[0].constant = |structural|::TRAPPING_ADD as u64;
+    require_true(!|body|::proves_normal_bound(@input[..], @row, @table, @params[..], @ops[..], @args[..]));
+    ops[0].constant = 0;
     ops[0].kind = |body|::WRAPPING_INTEGER_SUBTRACT;
     require_true(!|body|::proves_normal_bound(@input[..], @row, @table, @params[..], @ops[..], @args[..]));
     ops[0].kind = |body|::SCALAR_CALL;

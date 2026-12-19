@@ -3,6 +3,7 @@
 // intervening operation. Follow the exact argument position on each
 // edge, retaining only facts already established at this point.
 use codecs/machines/scalar_machine_body.omg as scalar;
+use codecs/machines/scalar_requirements.omg as conditions;
 use codecs/machines/scalar_intervals.omg as ranges;
 use codecs/machines/structural_cases.omg as cases;
 
@@ -22,6 +23,7 @@ data RangeInputs {
     covered: bool;
     ty: |scalar|::ScalarType;
     bounds: |ranges|::ScalarInterval;
+    expression: |conditions|::Term;
 }
 
 // A block parameter is an SSA value in its own right. Include the
@@ -36,8 +38,23 @@ public machine of_value(
     prior: @[|scalar|::ScalarOperation],
     id: u64
 ) -> |ranges|::ScalarInterval {
+    matching(body, table, arguments, params, prior, id, |conditions|::Term::Invalid)
+}
+
+// Ranges merge at a join. An exact expression must hold at every
+// contributing definition, even if their combined range fits.
+public machine matching(
+    body: @|scalar|::ScalarBodyResult,
+    table: @|scalar|::ScalarBlocks,
+    arguments: @[u64],
+    params: @[|scalar|::ScalarValue],
+    prior: @[|scalar|::ScalarOperation],
+    id: u64,
+    expression: |conditions|::Term
+) -> |ranges|::ScalarInterval {
     let known: |ranges|::ScalarInterval = |scalar|::direct_range(@body.requirements, params, prior, id);
     transition {
+        known.valid && !|scalar|::matches_expression(expression, prior, id) -> |ranges|::ScalarInterval { .. },
         known.valid || id == 0 || table.param_count == 0 -> known,
         body.first_block > table.rows.length || body.block_count > table.rows.length - body.first_block -> known,
         _ -> {
@@ -45,6 +62,7 @@ public machine of_value(
             mutable pending: RangeInputs;
             // A repeated formal on an acyclic graph is a shared input.
             // On a loop it could denote an unproved recurrence.
+            pending.expression = expression;
             pending.forward = !body.cyclic;
             pending.ids[0] = id;
             pending.count = 1;
@@ -197,7 +215,7 @@ public machine of_value(
             _ -> {
                 let value: |ranges|::ScalarInterval = |scalar|::direct_range(@body.requirements, params, prior, arguments[index]);
                 transition value.valid {
-                    true -> merge_range(formal, value, pending),
+                    true -> |scalar|::matches_expression(pending.expression, prior, arguments[index]) && merge_range(formal, value, pending),
                     false -> {
                         let count: u64 = pending.count;
                         pending.covered = true;
@@ -226,7 +244,7 @@ public machine of_value(
                 transition {
                     arm.target != formal.block -> payloads(table, first, count - 1, formal, pending),
                     formal.position >= arm.count || index >= table.used || index >= table.bounds.length -> false,
-                    !merge_range(formal, table.bounds[index], pending) -> false,
+                    !(pending.expression in |conditions|::Term::Invalid) || !merge_range(formal, table.bounds[index], pending) -> false,
                     _ -> payloads(table, first, count - 1, formal, pending)
                 }
             }

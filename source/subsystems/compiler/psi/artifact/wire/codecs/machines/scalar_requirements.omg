@@ -615,47 +615,90 @@ public machine read(
     comparison(bytes, locals, formals, row)
 }
 
-// IntegerMathTerm::MathValue carries its own source type. Unsigned
-// leaves up to 64 bits embed exactly in the common u64 order.
+// A mathematical sum has no fixed width. Its operand types identify
+// the candidate carrier, but a value equality must witness that it fits.
+data MathOperand [copy] {
+    value: Term;
+    carrier: |scalar|::ScalarType;
+    needs_fit: bool;
+}
+
+machine math_value(
+    bytes: @[u8],
+    reader: @mutable |wire|::WireReader
+) -> |scalar|::ScalarValue {
+    let source: |places|::ReadScalarTypeResult = |places|::decode_integer_type_wire(reader, bytes);
+    let id: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+    let ty: |scalar|::ScalarType = |scalar|::admitted_type(source.value);
+    transition source.status == |err|::CODEC_OK && id.status == |err|::CODEC_OK && |scalar|::fixed_integer(ty) {
+        true -> |scalar|::ScalarValue { id: id.value, scalar_type: ty },
+        false -> |scalar|::ScalarValue { .. }
+    }
+}
+
 machine math_operand(
     bytes: @[u8],
     locals: @|homes|::Locals,
     formals: u64
-) -> Term {
+) -> MathOperand {
+    let invalid: MathOperand = MathOperand { .. };
     mutable reader: |wire|::WireReader;
     let size: |wire|::ReadU32Result = |wire|::read_u32(@mutable reader, bytes);
     let tag: |wire|::ReadU8Result = |wire|::read_u8(@mutable reader, bytes);
     transition {
-        size.status != |err|::CODEC_OK || size.value != 1 || tag.status != |err|::CODEC_OK -> Term::Invalid,
+        size.status != |err|::CODEC_OK || tag.status != |err|::CODEC_OK -> invalid,
         tag.value == 2 -> {
-            let source: |places|::ReadScalarTypeResult = |places|::decode_integer_type_wire(@mutable reader, bytes);
-            let id: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
-            let width: u16 = source.value.width_bits;
+            let left: |scalar|::ScalarValue = math_value(bytes, @mutable reader);
             transition {
-                source.status != |err|::CODEC_OK || source.value.sub_tag != |places|::INT_WIRE_UNSIGNED || width == 0 || width > 64 -> Term::Invalid,
-                id.status != |err|::CODEC_OK || id.value == 0 -> Term::Invalid,
-                width == 64 -> Term::Value { id: id.value },
-                _ -> Term::Widened { id: id.value, width: width }
+                left.id == 0 -> invalid,
+                size.value == 1 && reader.offset == bytes.length -> MathOperand {
+                        value: Term::Value { id: left.id },
+                        carrier: left.scalar_type,
+                        ..
+                    },
+                size.value != 3 -> invalid,
+                _ -> {
+                    let second: |wire|::ReadU8Result = |wire|::read_u8(@mutable reader, bytes);
+                    let right: |scalar|::ScalarValue = math_value(bytes, @mutable reader);
+                    let op: |wire|::ReadU8Result = |wire|::read_u8(@mutable reader, bytes);
+                    // The proposition reader validated the postfix handles.
+                    transition {
+                        second.status != |err|::CODEC_OK || second.value != 2 || right.id == 0 || !|scalar|::same_type(left.scalar_type, right.scalar_type) ->
+                            invalid,
+                        op.status != |err|::CODEC_OK || reader.offset > bytes.length || bytes.length - reader.offset != 8 -> invalid,
+                        op.value == 3 || op.value == 4 ->
+                            MathOperand {
+                                carrier: left.scalar_type,
+                                needs_fit: true,
+                                value: Term::Additive {
+                                    left: Operand::Value { id: left.id },
+                                    right: Operand::Value { id: right.id },
+                                    subtract: op.value == 4
+                                }
+                            },
+                        _ -> invalid
+                    }
+                }
             }
         },
-        tag.value == 7 && reader.offset < bytes.length -> {
+        size.value == 1 && tag.value == 7 && reader.offset < bytes.length -> {
             let start: u64 = reader.offset;
             mutable source: |places|::ScalarTypeWire;
             let status: u8 = |proposition|::read_scalar_term(@mutable reader, bytes, @mutable source);
             let carrier: |scalar|::ScalarType = |scalar|::unsigned_type(64);
             transition status == |err|::CODEC_OK && |scalar|::same_type(|scalar|::admitted_type(source), carrier) {
-                false -> Term::Invalid,
+                false -> invalid,
                 true -> {
                     mutable original: |scalar|::ScalarType;
                     let operand: Term = term(@bytes[start..bytes.length], locals, formals, carrier, @mutable original);
                     transition |scalar|::same_type(carrier, original) {
-                        true -> operand,
-                        false -> Term::Invalid
+                        true -> MathOperand { value: operand, carrier: carrier, .. },
+                        false -> invalid
                     }
                 }
             }
         },
-        _ -> Term::Invalid
+        _ -> invalid
     }
 }
 
@@ -718,6 +761,21 @@ machine read_predicate(
     }
 }
 
+// Narrow unsigned leaves embed exactly in the common u64 order.
+machine unsigned_order(
+    value: Term,
+    width: u16
+) -> Term {
+    match value {
+        Term::Value { id } ->
+            match width < 64 {
+                true -> Term::Widened { id: id, width: width },
+                false -> value
+            },
+        _ -> value
+    }
+}
+
 public machine comparison(
     bytes: @[u8],
     locals: @|homes|::Locals,
@@ -730,17 +788,30 @@ public machine comparison(
         row.status != |err|::CODEC_OK || row.rows != 1 -> Comparison { .. },
         row.operands.left >= row.operands.right || row.operands.right >= row.end || row.end > bytes.length -> Comparison { .. },
         row.tag >= |proposition|::MATH_EQUAL && row.tag <= |proposition|::MATH_LESS_OR_EQUAL -> {
-            let left: Term = math_operand(@bytes[row.operands.left..row.operands.right], locals, formals);
-            let right: Term = math_operand(@bytes[row.operands.right..row.end], locals, formals);
+            let left: MathOperand = math_operand(@bytes[row.operands.left..row.operands.right], locals, formals);
+            let right: MathOperand = math_operand(@bytes[row.operands.right..row.end], locals, formals);
+            let equality: bool = row.tag == |proposition|::MATH_EQUAL;
+            let relation: u8 = row.tag - |proposition|::MATH_EQUAL + |proposition|::EQUAL;
             transition {
-                left in Term::Invalid || right in Term::Invalid -> Comparison { .. },
-                row.tag == |proposition|::MATH_EQUAL && !before(bytes, row.operands.left, row.operands.right, row.end) -> Comparison { .. },
+                left.value in Term::Invalid || right.value in Term::Invalid -> Comparison { .. },
+                equality && !before(bytes, row.operands.left, row.operands.right, row.end) -> Comparison { .. },
+                left.needs_fit || right.needs_fit ->
+                    match equality && |scalar|::same_type(left.carrier, right.carrier) && (left.value in Term::Value || right.value in Term::Value) {
+                        true -> Comparison {
+                                relation: relation,
+                                ty: left.carrier,
+                                left: left.value,
+                                right: right.value
+                            },
+                        false -> Comparison { .. }
+                    },
+                left.carrier.signed || right.carrier.signed -> Comparison { .. },
                 _ ->
                     Comparison {
-                        relation: row.tag - |proposition|::MATH_EQUAL + |proposition|::EQUAL,
+                        relation: relation,
                         ty: |scalar|::unsigned_type(64),
-                        left: left,
-                        right: right
+                        left: unsigned_order(left.value, left.carrier.width),
+                        right: unsigned_order(right.value, right.carrier.width)
                     }
             }
         },
