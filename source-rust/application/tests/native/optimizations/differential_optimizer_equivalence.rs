@@ -34,6 +34,9 @@ use target::TargetProfile;
 mod integer_strength_reduction;
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 mod million_tail_transfers;
+#[path = "../../support/project.rs"]
+mod project;
+mod seeded;
 
 const SEEDS_PER_FAMILY: usize = 12;
 
