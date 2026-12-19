@@ -2193,7 +2193,15 @@ pub fn lower_from_side_tables_with_extra_roots_conformances_and_calls(
     Vec<SideTableCallSite>,
 )> {
     let mut mathematics = MathematicalSignature::default();
-    let scope = input.entry_scope();
+    let has_user_build_source = sources.files().any(|file| {
+        file.origin == source_admission::SourceOrigin::User
+            && input.resolved.build_sources.contains(&file.source_id)
+    });
+    let scope = if !has_user_build_source {
+        EntryScope::PrimaryFile
+    } else {
+        input.entry_scope()
+    };
     let (elaboration, calls, _, extra_roots, requirements) = lower_from_side_tables_internal(
         input,
         Some(sources),
@@ -2890,6 +2898,24 @@ fn lower_from_side_tables_internal(
     )?;
 
     elaboration.names = names;
+    for (machine_id, calls) in &context.clause_calls {
+        if let Some(machine) = elaboration
+            .module
+            .machines
+            .iter()
+            .find(|machine| machine.id == *machine_id)
+        {
+            elaboration.clause_applications.push(
+                terminal_check_tables::program::ClauseApplications {
+                    diagnostic: *machine_id,
+                    inputs: machine.parameters.clone(),
+                    places: machine.structural_parameters.clone(),
+                    result: machine.result.clone(),
+                    calls: calls.clone(),
+                },
+            );
+        }
+    }
     activation::publish(&context, &mut elaboration.module)
         .map_err(|reason| refuse(entry, Construct::Machine, Unserved::Machine(reason)))?;
     if !context.disambiguated_boundaries.is_empty() {
@@ -6744,6 +6770,24 @@ pub fn lower_side_table_declaration_forms(
             let mut names = terminal_check_tables::CheckingRows::default();
             names.push(machine_names);
             elaboration.names = names;
+            for (machine_id, calls) in &context.clause_calls {
+                if let Some(machine) = elaboration
+                    .module
+                    .machines
+                    .iter()
+                    .find(|machine| machine.id == *machine_id)
+                {
+                    elaboration.clause_applications.push(
+                        terminal_check_tables::program::ClauseApplications {
+                            diagnostic: *machine_id,
+                            inputs: machine.parameters.clone(),
+                            places: machine.structural_parameters.clone(),
+                            result: machine.result.clone(),
+                            calls: calls.clone(),
+                        },
+                    );
+                }
+            }
             elaboration.callback_bound_violations = context.callback_bound_violations.clone();
             elaboration.boundary_display_names = context.boundary_display_names.clone();
             elaboration
@@ -7334,6 +7378,24 @@ pub fn lower_side_table_declaration_forms(
                 let mut names = terminal_check_tables::CheckingRows::default();
                 names.push(machine_names);
                 elaboration.names = names;
+                for (machine_id, calls) in &context.clause_calls {
+                    if let Some(machine) = elaboration
+                        .module
+                        .machines
+                        .iter()
+                        .find(|machine| machine.id == *machine_id)
+                    {
+                        elaboration.clause_applications.push(
+                            terminal_check_tables::program::ClauseApplications {
+                                diagnostic: *machine_id,
+                                inputs: machine.parameters.clone(),
+                                places: machine.structural_parameters.clone(),
+                                result: machine.result.clone(),
+                                calls: calls.clone(),
+                            },
+                        );
+                    }
+                }
                 elaboration.callback_bound_violations = context.callback_bound_violations.clone();
                 elaboration.boundary_display_names = context.boundary_display_names.clone();
                 elaboration

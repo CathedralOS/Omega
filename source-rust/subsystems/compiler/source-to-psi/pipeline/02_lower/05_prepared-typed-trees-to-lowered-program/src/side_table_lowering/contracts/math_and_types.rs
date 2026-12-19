@@ -431,6 +431,25 @@ pub(super) fn negate_proposition(prop: Proposition) -> Proposition {
     }
 }
 
+pub(super) fn negate_proposition_for_premise(prop: &Proposition) -> Proposition {
+    match prop {
+        Proposition::Truth => Proposition::Falsehood,
+        Proposition::Falsehood => Proposition::Truth,
+        Proposition::LessThan(left, right) => Proposition::LessOrEqual(right.clone(), left.clone()),
+        Proposition::LessOrEqual(left, right) => Proposition::LessThan(right.clone(), left.clone()),
+        Proposition::IntegerMathLessThan(left, right) => {
+            Proposition::IntegerMathLessOrEqual(right.clone(), left.clone())
+        }
+        Proposition::IntegerMathLessOrEqual(left, right) => {
+            Proposition::IntegerMathLessThan(right.clone(), left.clone())
+        }
+        Proposition::Disjunction(parts) => {
+            Proposition::Conjunction(parts.iter().map(negate_proposition_for_premise).collect())
+        }
+        other => negate_proposition(other.clone()),
+    }
+}
+
 pub(super) fn is_proposition_like_expr(
     context: &SideTableContext<'_>,
     expr_handle: ExpressionHandle,
@@ -468,15 +487,15 @@ pub(super) fn try_lower_boolean_equality_proposition(
         ExpressionNode::Boolean(value) => Some(*value),
         _ => None,
     };
-    if is_proposition_like_expr(context, left)
-        && is_proposition_like_expr(context, right)
-        && [left, right].iter().any(|&handle| {
-            matches!(
-                context.syntax.expressions.expression(handle),
-                ExpressionNode::Membership(_)
-            )
-        })
-    {
+    let left_is_prop = is_proposition_like_expr(context, left);
+    let right_is_prop = is_proposition_like_expr(context, right);
+    let left_is_bool = !left_is_prop
+        && left_bool.is_none()
+        && infer_operand_scalar_hint(context, scope, left) == Some(ScalarType::Boolean);
+    let right_is_bool = !right_is_prop
+        && right_bool.is_none()
+        && infer_operand_scalar_hint(context, scope, right) == Some(ScalarType::Boolean);
+    if (left_is_prop && (right_is_prop || right_is_bool)) || (right_is_prop && left_is_bool) {
         let first = lower_proposition(context, scope, left)?;
         let second = lower_proposition(context, scope, right)?;
         let second = if operator == BinaryOperator::NotEqual {

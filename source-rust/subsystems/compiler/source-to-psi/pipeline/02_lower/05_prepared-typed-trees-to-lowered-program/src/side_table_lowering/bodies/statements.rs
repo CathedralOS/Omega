@@ -338,9 +338,11 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 );
                 if local.initial_value.is_valid() {
                     let saved_erased_context = self.erased_context;
+                    let saved_allow_mutable_omission = self.allow_mutable_omission;
                     if local_is_erased {
                         self.erased_context = true;
                     }
+                    self.allow_mutable_omission = local.is_mutable;
                     let lowered_init = match indexed {
                         Some(value) => Ok(value),
                         None => self.lower_expression_into(
@@ -350,6 +352,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             true,
                         ),
                     };
+                    self.allow_mutable_omission = saved_allow_mutable_omission;
                     self.erased_context = saved_erased_context;
                     let mut init_expr = lowered_init?;
                     if !local.is_mutable && !local_is_erased {
@@ -633,22 +636,131 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         });
                     }
                 } else {
-                    let home = match value_type {
-                        ValueType::Scalar(scalar, qualification) => {
-                            self.scope.mark_homed(slot);
-                            if qualification.policy.is_some() {
-                                self.context
-                                    .intern_scalar_element_record(scalar, qualification);
+                    let decl_source = SourceOrigin::of(local.name.source_span());
+                    let mut uninitialized_predicated = None;
+                    if local.type_reference.is_valid()
+                        && let ValueType::Record(record_id, ..) = value_type
+                        && matches!(
+                            self.context.records.get(record_id).map(|row| &row.shape),
+                            Some(StorageShape::Record(_) | StorageShape::FixedArray { .. })
+                        )
+                        && let syntax_trees::types::TypeReferenceNode::Constrained {
+                            constraints,
+                            ..
+                        } = self
+                            .context
+                            .syntax
+                            .type_references
+                            .type_reference(local.type_reference)
+                    {
+                        let mut queue = Vec::new();
+                        for (ordinal, constraint) in self
+                            .context
+                            .syntax
+                            .type_references
+                            .constraints(*constraints)
+                            .iter()
+                            .enumerate()
+                        {
+                            if let Some(def) = self
+                                .context
+                                .constraint_definition(local.type_reference, ordinal)
+                            {
+                                queue.push((def, constraint.name.as_str(self.context.syntax)));
                             }
-                            Some(self.context.scalar_home_identity(scalar, qualification))
                         }
-                        ValueType::Record(..) | ValueType::Rigid(_) => None,
-                    };
-                    out.push(Statement::Declare {
-                        slot,
-                        home,
-                        source: SourceOrigin::of(local.name.source_span()),
-                    });
+                        let mut seen_spans = Vec::new();
+                        while let Some((def, fallback_name)) = queue.pop() {
+                            if seen_spans.contains(&def.name.source_span()) {
+                                continue;
+                            }
+                            seen_spans.push(def.name.source_span());
+                            if let Some(alias) = def.alias.as_ref() {
+                                for constituent in &alias.constituents {
+                                    let parts = self
+                                        .context
+                                        .syntax
+                                        .items
+                                        .identifier_path_members(*constituent);
+                                    let joined = parts
+                                        .iter()
+                                        .map(|segment| segment.as_str(self.context.syntax))
+                                        .collect::<Vec<_>>()
+                                        .join("::");
+                                    if let Some(target_def) = self.context.domain_for_type(
+                                        &joined,
+                                        self.context.type_reference_type(def.target_type),
+                                    ) {
+                                        let leaf = parts
+                                            .last()
+                                            .map(|seg| seg.as_str(self.context.syntax))
+                                            .unwrap_or(fallback_name);
+                                        queue.push((target_def, leaf));
+                                    }
+                                }
+                                continue;
+                            }
+                            if !def.facts.is_empty() && def.type_parameters.is_empty() {
+                                let predicate = super::super::contracts::domain_predicate(
+                                    self.context,
+                                    self.machine_id,
+                                    def,
+                                    value_type,
+                                )?;
+                                let label =
+                                    self.context.format_schema_type_reference(def.target_type);
+                                let statement =
+                                    super::super::contracts::format_domain_membership_statement(
+                                        self.context,
+                                        Some(def),
+                                        Some(&label),
+                                        fallback_name,
+                                        &[],
+                                    );
+                                uninitialized_predicated = Some((predicate, statement));
+                                break;
+                            }
+                        }
+                    }
+                    if let Some((predicate, statement)) = uninitialized_predicated {
+                        let zero_expr = Expression {
+                            call_context: None,
+                            kind: ExpressionKind::Zero,
+                            result: Some(value_type),
+                            source: decl_source,
+                        };
+                        out.push(Statement::Bind {
+                            slot,
+                            value: Expression {
+                                call_context: None,
+                                kind: ExpressionKind::Establish {
+                                    operand: Box::new(zero_expr),
+                                    clauses: vec![predicate],
+                                    const_values: Vec::new(),
+                                    stated: terminal_check_tables::program::EstablishedCondition::DomainMembership(statement),
+                                },
+                                result: Some(value_type),
+                                source: decl_source,
+                            },
+                        });
+                    } else {
+                        let home = match value_type {
+                            ValueType::Scalar(scalar, qualification) => {
+                                self.scope.mark_homed(slot);
+                                if qualification.policy.is_some() {
+                                    self.context
+                                        .intern_scalar_element_record(scalar, qualification);
+                                }
+                                Some(self.context.scalar_home_identity(scalar, qualification))
+                            }
+                            ValueType::Record(..) | ValueType::Rigid(_) => None,
+                        };
+                        out.push(Statement::Declare {
+                            slot,
+                            home,
+                            source: decl_source,
+                        });
+                    }
                 }
                 Ok(())
             }
@@ -673,7 +785,11 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     return Ok(());
                 }
                 let target_expr = self.lower_expression(assignment.target)?;
-                let mut value = self.lower_expression(assignment.value)?;
+                let saved_allow_mutable_omission = self.allow_mutable_omission;
+                self.allow_mutable_omission = true;
+                let value_result = self.lower_expression(assignment.value);
+                self.allow_mutable_omission = saved_allow_mutable_omission;
+                let mut value = value_result?;
                 if let Some(accessor_stmt) = self.accessor_write_statement(
                     target_expr.clone(),
                     value.clone(),

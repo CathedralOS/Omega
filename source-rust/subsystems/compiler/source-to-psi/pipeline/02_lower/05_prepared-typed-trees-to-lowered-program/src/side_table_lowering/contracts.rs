@@ -111,6 +111,8 @@ struct ClauseScope<'a> {
     parent_substitutions: SubstitutionFrames, // Saved caller substitution frames for nested inline contract expansions.
     inline_depth: u8,
     layout_queries: Vec<(ExpressionHandle, ScalarTerm)>, // Guarded at 128 to prevent infinite recursion on cyclic inline predicates.
+    premises: Vec<Proposition>,
+    at_completion: bool,
 }
 
 /// Flat stack of saved argument-substitution frames, avoiding nested `Vec<Vec<...>>`
@@ -270,6 +272,8 @@ impl<'a> ClauseScope<'a> {
             parent_substitutions: SubstitutionFrames::default(),
             inline_depth: 0,
             layout_queries: Vec::new(),
+            premises: Vec::new(),
+            at_completion: false,
         }
     }
 
@@ -357,6 +361,8 @@ impl<'a> ClauseScope<'a> {
             parent_substitutions: SubstitutionFrames::default(),
             inline_depth: 0,
             layout_queries: Vec::new(),
+            premises: Vec::new(),
+            at_completion: false,
         }
     }
 
@@ -396,6 +402,8 @@ impl<'a> ClauseScope<'a> {
             parent_substitutions: SubstitutionFrames::default(),
             inline_depth: 0,
             layout_queries: Vec::new(),
+            premises: Vec::new(),
+            at_completion: false,
         }
     }
 

@@ -984,16 +984,85 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 && let Some(ValueType::Scalar(scalar, mut qualification)) = operand.result
                 && !qualification.domains.is_empty()
             {
-                qualification.domains = self
-                    .cast_application(&cast, scalar)
-                    .and_then(|application| qualification.domains.without(application.instance))
-                    .ok_or_else(|| {
-                        crate::reject(
-                            self.machine_id,
-                            source,
-                            "domain removal must match the exact application",
-                        )
-                    })?;
+                let updated = if let Some(application) = self.cast_application(&cast, scalar) {
+                    qualification.domains.without(application.instance)
+                } else {
+                    let mut domains = qualification.domains;
+                    let cast_name = self
+                        .context
+                        .syntax
+                        .expressions
+                        .identifier_path_members(cast.semantic_domain)
+                        .last()
+                        .map(|segment| segment.as_str(self.context.syntax))
+                        .unwrap_or("");
+                    let mut removed_any = false;
+                    let mut failed = false;
+                    if let Some(def) = self.context.domain_definition_by_name(cast_name)
+                        && def.alias.is_some()
+                    {
+                        let mut queue = vec![def];
+                        let mut seen = Vec::new();
+                        while let Some(current) = queue.pop() {
+                            if seen.contains(&current.name.source_span()) {
+                                continue;
+                            }
+                            seen.push(current.name.source_span());
+                            if let Some(alias) = current.alias.as_ref() {
+                                for constituent in &alias.constituents {
+                                    let parts = self
+                                        .context
+                                        .syntax
+                                        .items
+                                        .identifier_path_members(*constituent);
+                                    let joined = parts
+                                        .iter()
+                                        .map(|segment| segment.as_str(self.context.syntax))
+                                        .collect::<Vec<_>>()
+                                        .join("::");
+                                    if let Some(next_def) = self.context.domain_for_type(
+                                        &joined,
+                                        self.context.type_reference_type(current.target_type),
+                                    ) {
+                                        queue.push(next_def);
+                                    } else {
+                                        failed = true;
+                                        break;
+                                    }
+                                }
+                                if failed {
+                                    break;
+                                }
+                            } else {
+                                let leaf_name = current.name.as_str(self.context.syntax);
+                                let leaf_short = leaf_name.rsplit("::").next().unwrap_or(leaf_name);
+                                if let Some(app) =
+                                    self.context.scalar_applications.iter().find(|app| {
+                                        (app.name == leaf_name
+                                            || app.name.rsplit("::").next() == Some(leaf_short))
+                                            && app.carrier == scalar
+                                            && app.arguments.is_empty()
+                                    })
+                                    && let Some(next_domains) = domains.without(app.instance)
+                                {
+                                    domains = next_domains;
+                                    removed_any = true;
+                                } else {
+                                    failed = true;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    (removed_any && !failed).then_some(domains)
+                };
+                qualification.domains = updated.ok_or_else(|| {
+                    crate::reject(
+                        self.machine_id,
+                        source,
+                        "domain removal must match the exact application",
+                    )
+                })?;
                 return Ok(Expression {
                     call_context: None,
                     kind: ExpressionKind::Requalify(Box::new(operand)),

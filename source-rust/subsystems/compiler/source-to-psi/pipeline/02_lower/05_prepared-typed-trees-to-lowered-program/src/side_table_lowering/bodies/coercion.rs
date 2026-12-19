@@ -391,8 +391,26 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         match value_type {
             ValueType::Scalar(
                 ScalarType::Integer(_) | ScalarType::Boolean | ScalarType::IeeeFloat(_),
-                _,
-            ) => true,
+                qual,
+            ) => !qual.domains.members().any(|domain| {
+                let symbol = domain.declaration.arena_index();
+                let item = self
+                    .context
+                    .item_for_symbol(symbol)
+                    .or_else(|| self.context.item_for_symbol(symbol.saturating_add(1)));
+                let Some(handle) = item else {
+                    return false;
+                };
+                let syntax_trees::item::Item::Domain(def) = self.context.syntax.items.item(handle)
+                else {
+                    return false;
+                };
+                matches!(
+                    super::super::access::domain_policy_plan(self.context, def)
+                        .map(|plan| plan.issuance),
+                    Some(super::super::access::Issuance::Only(_))
+                )
+            }),
             ValueType::Scalar(ScalarType::Callable(_), _) | ValueType::Rigid(_) => false,
             ValueType::Record(record_id, _, _) => {
                 self.record_has_zero_representation(record_id, depth)
@@ -424,6 +442,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 ..
             } => true,
             StorageShape::AtomicCell(_, qual) => qual.is_none(),
+            StorageShape::ByteSequence(terminal_psi::ByteSequenceCarrier::BorrowedView {
+                access: Some(terminal_psi::StructuralAccess::SharedBorrow) | None,
+            }) => true,
             StorageShape::FixedArray { element, .. } => {
                 self.record_has_zero_representation(*element, depth + 1)
             }
@@ -443,11 +464,88 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
     pub(super) fn zero_default_expression(
         &self,
         value_type: ValueType,
+        for_mutable_omission: bool,
         source: SourceOrigin,
     ) -> Expression {
+        if let ValueType::Record(record_id, _, _) = value_type
+            && matches!(
+                self.context.records.get(record_id).map(|rec| &rec.shape),
+                Some(StorageShape::ByteSequence(
+                    terminal_psi::ByteSequenceCarrier::BorrowedView {
+                        access: Some(terminal_psi::StructuralAccess::SharedBorrow) | None,
+                    }
+                ))
+            )
+        {
+            return Expression {
+                call_context: None,
+                kind: ExpressionKind::ByteLiteral(Vec::new()),
+                result: Some(value_type),
+                source,
+            };
+        }
         if let ValueType::Scalar(scalar, qual) = value_type
             && !qual.is_none()
         {
+            if for_mutable_omission && !qual.domains.is_empty() {
+                return Expression {
+                    call_context: None,
+                    kind: ExpressionKind::Zero,
+                    result: Some(ValueType::Scalar(
+                        scalar,
+                        crate::body::Qualification {
+                            policy: qual.policy,
+                            domains: crate::body::Qualification::NONE.domains,
+                        },
+                    )),
+                    source,
+                };
+            }
+            if !qual.domains.is_empty() {
+                let mut clauses = Vec::new();
+                let mut first_label = None;
+                for domain in qual.domains.members() {
+                    if let Some(app) = self
+                        .context
+                        .scalar_applications
+                        .iter()
+                        .find(|app| app.instance == domain)
+                    {
+                        for clause in &app.clauses {
+                            if !matches!(clause, semantic_vocabulary::Proposition::Truth) {
+                                clauses.push(clause.clone());
+                            }
+                        }
+                        if first_label.is_none() {
+                            first_label = Some(app.label());
+                        }
+                    }
+                }
+                if !clauses.is_empty() {
+                    let stated_domain = format!(
+                        "domain `{}`",
+                        first_label.unwrap_or_else(|| "scalar".to_owned())
+                    );
+                    return Expression {
+                        call_context: None,
+                        kind: ExpressionKind::Establish {
+                            operand: Box::new(Expression {
+                                call_context: None,
+                                kind: ExpressionKind::Zero,
+                                result: Some(ValueType::plain(scalar)),
+                                source,
+                            }),
+                            clauses,
+                            const_values: Vec::new(),
+                            stated: terminal_check_tables::program::EstablishedCondition::DomainMembership(
+                                stated_domain,
+                            ),
+                        },
+                        result: Some(value_type),
+                        source,
+                    };
+                }
+            }
             return Expression {
                 call_context: None,
                 kind: ExpressionKind::Requalify(Box::new(Expression {
@@ -487,7 +585,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             .context
             .literal_arguments(cast.semantic_domain_arguments)?;
         self.context.scalar_applications.iter().find(|application| {
-            application.name == name
+            (application.name == name || application.name.rsplit("::").next() == Some(name))
                 && application.carrier == scalar
                 && application.arguments == arguments
         })

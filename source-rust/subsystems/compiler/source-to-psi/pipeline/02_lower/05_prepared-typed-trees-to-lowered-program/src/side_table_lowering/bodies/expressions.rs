@@ -1677,6 +1677,8 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         Some(&literal_fields),
                         source,
                     )?;
+                    let allow_mutable_omission = self.allow_mutable_omission;
+                    self.allow_mutable_omission = false;
                     let payload_names = &metadata.case_field_names[case_index];
                     let mut fields = Vec::with_capacity(literal_fields.len());
                     for (ordinal, field) in literal_fields.iter().enumerate() {
@@ -1729,23 +1731,54 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         }
                         fields.push((field_index, value));
                     }
+                    self.allow_mutable_omission = allow_mutable_omission;
                     let authored_count = fields.len();
                     let has_omissions = authored_count < case_field_types.len();
+                    if !literal.zero_omitted_fields
+                        && has_omissions
+                        && let Some((missing_index, _)) = case_field_types
+                            .iter()
+                            .enumerate()
+                            .find(|(idx, _)| !fields.iter().any(|(present, _)| present == idx))
+                        && let Some(field_name) = payload_names.get(missing_index)
+                    {
+                        return Err(crate::reject(
+                            self.machine_id,
+                            source,
+                            format!("this literal omits `{field_name}`"),
+                        ));
+                    }
                     let mutable_omission = if literal.zero_omitted_fields && has_omissions {
                         for (field_index, expected) in case_field_types.iter().enumerate() {
                             if fields.iter().any(|(present, _)| *present == field_index) {
                                 continue;
                             }
-                            if let Some(expected_ty) = *expected
-                                && self.type_has_zero_representation(expected_ty)
-                            {
-                                fields.push((
-                                    field_index,
-                                    self.zero_default_expression(expected_ty, source),
-                                ));
+                            if let Some(expected_ty) = *expected {
+                                if self.type_has_zero_representation(expected_ty) {
+                                    fields.push((
+                                        field_index,
+                                        self.zero_default_expression(
+                                            expected_ty,
+                                            allow_mutable_omission,
+                                            source,
+                                        ),
+                                    ));
+                                } else if !allow_mutable_omission
+                                    && let ValueType::Record(rec_id, ..) = expected_ty
+                                    && matches!(
+                                        self.context.records.get(rec_id).map(|rec| &rec.shape),
+                                        Some(StorageShape::Reference { .. })
+                                    )
+                                {
+                                    return Err(crate::reject(
+                                        self.machine_id,
+                                        source,
+                                        "zeroed storage supplies no borrowed reference",
+                                    ));
+                                }
                             }
                         }
-                        Some(authored_count)
+                        allow_mutable_omission.then_some(authored_count)
                     } else {
                         None
                     };
@@ -1785,6 +1818,8 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                 .collect()
                         })
                         .unwrap_or_default();
+                    let allow_mutable_omission = self.allow_mutable_omission;
+                    self.allow_mutable_omission = false;
                     let mut fields = Vec::with_capacity(literal_fields.len());
                     for (ordinal, field) in literal_fields.iter().enumerate() {
                         let field_name = field.name.as_str(self.context.syntax);
@@ -2028,23 +2063,54 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         }
                         fields.push((field_index, value));
                     }
+                    self.allow_mutable_omission = allow_mutable_omission;
                     let authored_count = fields.len();
                     let has_omissions = authored_count < record_field_types.len();
+                    if !literal.zero_omitted_fields
+                        && has_omissions
+                        && let Some((missing_index, _)) = record_field_types
+                            .iter()
+                            .enumerate()
+                            .find(|(idx, _)| !fields.iter().any(|(present, _)| present == idx))
+                        && let Some(field_name) = metadata.field_names.get(missing_index)
+                    {
+                        return Err(crate::reject(
+                            self.machine_id,
+                            source,
+                            format!("this literal omits `{field_name}`"),
+                        ));
+                    }
                     let mutable_omission = if literal.zero_omitted_fields && has_omissions {
                         for (field_index, expected) in record_field_types.iter().enumerate() {
                             if fields.iter().any(|(present, _)| *present == field_index) {
                                 continue;
                             }
-                            if let Some(expected_ty) = *expected
-                                && self.type_has_zero_representation(expected_ty)
-                            {
-                                fields.push((
-                                    field_index,
-                                    self.zero_default_expression(expected_ty, source),
-                                ));
+                            if let Some(expected_ty) = *expected {
+                                if self.type_has_zero_representation(expected_ty) {
+                                    fields.push((
+                                        field_index,
+                                        self.zero_default_expression(
+                                            expected_ty,
+                                            allow_mutable_omission,
+                                            source,
+                                        ),
+                                    ));
+                                } else if !allow_mutable_omission
+                                    && let ValueType::Record(rec_id, ..) = expected_ty
+                                    && matches!(
+                                        self.context.records.get(rec_id).map(|rec| &rec.shape),
+                                        Some(StorageShape::Reference { .. })
+                                    )
+                                {
+                                    return Err(crate::reject(
+                                        self.machine_id,
+                                        source,
+                                        "zeroed storage supplies no borrowed reference",
+                                    ));
+                                }
                             }
                         }
-                        Some(authored_count)
+                        allow_mutable_omission.then_some(authored_count)
                     } else if has_omissions {
                         let missing = metadata
                             .field_names

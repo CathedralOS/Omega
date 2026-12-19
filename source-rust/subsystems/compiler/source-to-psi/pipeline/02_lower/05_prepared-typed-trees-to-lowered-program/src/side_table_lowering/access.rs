@@ -615,7 +615,7 @@ fn float_marker(context: &SideTableContext<'_>, definition: &DomainDefinition) -
             .is_some_and(|row| row.kind == typed_trees::side_table::TypeKind::Float)
 }
 
-fn domain_policy_plan(
+pub(super) fn domain_policy_plan(
     context: &SideTableContext<'_>,
     definition: &DomainDefinition,
 ) -> Option<AccessPolicyPlan> {

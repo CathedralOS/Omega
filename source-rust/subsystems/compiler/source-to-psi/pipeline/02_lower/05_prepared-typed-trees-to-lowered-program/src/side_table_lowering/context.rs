@@ -780,6 +780,7 @@ pub(crate) struct SideTableContext<'a> {
     nominal_indices: NominalIndexTable,
     pub(super) boundary_method: Option<syntax_trees::item::StateSignatureHandle>,
     pub(super) scalar_applications: Vec<crate::qualifications::ScalarApplication>,
+    pub(super) clause_calls: Vec<(MachineId, Vec<terminal_check_tables::program::ClauseCall>)>,
     /// Deferred `size_of::<T>()` / `align_of::<T>()` layout observations emitted as
     /// `ScalarApplication::LayoutObservation` rows on `TerminalModule`.
     pub(super) layout_observations: Vec<ScalarAppEntry>,
@@ -931,6 +932,7 @@ impl<'a> SideTableContext<'a> {
             nominal_indices: NominalIndexTable::default(),
             boundary_method: None,
             scalar_applications: Vec::new(),
+            clause_calls: Vec::new(),
             layout_observations: Vec::new(),
             issued_domains: Vec::new(),
             generic_access_domains: Vec::new(),

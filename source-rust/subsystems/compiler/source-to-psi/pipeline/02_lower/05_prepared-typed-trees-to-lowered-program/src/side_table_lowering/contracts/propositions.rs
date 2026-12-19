@@ -40,14 +40,17 @@ pub(super) fn lower_proposition(
                 if matches!(left, Proposition::Falsehood) {
                     return Ok(left);
                 }
-                // Propagate a sum-variant membership established on the left (`x in Case`)
-                // into the right conjunct so payload field projections resolve under `Case`.
-                let right = if let Some(case_id) = active_case_from_proposition(&left) {
-                    let right_scope = scope.with_active_case(case_id);
-                    lower_proposition(context, &right_scope, bin.right)?
+                // Propagate a sum-variant membership and prior conjunct premises established on
+                // the left into the right conjunct so payload projections and clause call
+                // preconditions see the left condition.
+                let mut right_scope = if let Some(case_id) = active_case_from_proposition(&left) {
+                    scope.with_active_case(case_id)
                 } else {
-                    lower_proposition(context, scope, bin.right)?
+                    scope.clone()
                 };
+                let mut left_premises = left.clone();
+                push_flattened_proposition(&mut left_premises, &mut right_scope.premises);
+                let right = lower_proposition(context, &right_scope, bin.right)?;
                 let mut parts = Vec::new();
                 push_flattened_conjunction(left, &mut parts);
                 push_flattened_conjunction(right, &mut parts);
@@ -55,7 +58,10 @@ pub(super) fn lower_proposition(
             }
             BinaryOperator::Or => {
                 let left = lower_proposition(context, scope, bin.left)?;
-                let right = lower_proposition(context, scope, bin.right)?;
+                let mut right_scope = scope.clone();
+                let mut negated_left = negate_proposition_for_premise(&left);
+                push_flattened_proposition(&mut negated_left, &mut right_scope.premises);
+                let right = lower_proposition(context, &right_scope, bin.right)?;
                 let mut parts = Vec::new();
                 push_flattened_disjunction(left, &mut parts);
                 push_flattened_disjunction(right, &mut parts);
