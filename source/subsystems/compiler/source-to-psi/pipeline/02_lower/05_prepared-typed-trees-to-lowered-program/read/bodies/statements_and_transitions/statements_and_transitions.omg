@@ -1,4 +1,11 @@
-// Package facade wiring all sibling Stage 05 `read/bodies/statements_and_transitions` modules.
+// Package entry point for Stage 05 `read/bodies/statements_and_transitions`.
+//
+// Directory map:
+// - `statements_and_transitions.omg`: package entry point wiring body statements and state transitions.
+// - `statements.omg`: statement lowering routines.
+// - `transitions.omg`: machine state transition lowering.
+// - `statements_and_transitions_test.omg`: Psi + native verification suite.
+
 use statements.omg as stmts;
 use transitions.omg as trans;
 

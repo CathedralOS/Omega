@@ -1,4 +1,11 @@
-// Package facade wiring all sibling Stage 05 `read/proofs/rankings_and_theorems` modules.
+// Package entry point for Stage 05 `read/proofs/rankings_and_theorems`.
+//
+// Directory map:
+// - `rankings_and_theorems.omg`: package entry point wiring termination rankings and theorem lowering.
+// - `rankings.omg`: termination ranking expression lowering.
+// - `theorems.omg`: proof theorem lowering.
+// - `rankings_and_theorems_test.omg`: Psi + native verification suite.
+
 use rankings.omg as rk;
 use theorems.omg as thm;
 

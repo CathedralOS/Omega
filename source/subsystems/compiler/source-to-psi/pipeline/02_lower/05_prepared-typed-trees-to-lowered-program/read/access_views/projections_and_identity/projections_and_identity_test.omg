@@ -1,6 +1,6 @@
 use projections.omg as pr;
 use identity.omg as id;
-use projections_and_identity_entrypoints.omg as entry;
+use projections_and_identity.omg as entry;
 
 public trait Stage05ProjectionsAndIdentityTests {
     machine run()

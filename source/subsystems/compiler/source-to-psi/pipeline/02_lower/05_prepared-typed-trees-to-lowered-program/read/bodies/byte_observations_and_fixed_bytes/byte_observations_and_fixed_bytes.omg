@@ -1,3 +1,11 @@
+// Package entry point for Stage 05 `read/bodies/byte_observations_and_fixed_bytes`.
+//
+// Directory map:
+// - `byte_observations_and_fixed_bytes.omg`: package entry point wiring byte observations and fixed-byte lowering.
+// - `byte_observations.omg`: byte observation expression lowering.
+// - `fixed_bytes.omg`: fixed-size byte sequence lowering.
+// - `byte_observations_and_fixed_bytes_test.omg`: Psi + native verification suite.
+
 use byte_observations.omg as obs;
 use fixed_bytes.omg as fb;
 

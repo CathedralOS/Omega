@@ -1,3 +1,11 @@
+// Package entry point for Stage 05 `read/access_views/result_lifetimes_and_views`.
+//
+// Directory map:
+// - `result_lifetimes_and_views.omg`: package entry point wiring result lifetimes and source views.
+// - `result_lifetimes.omg`: selected-result lifetime validation.
+// - `source_views.omg`: source access-view lowering helpers.
+// - `result_lifetimes_and_views_test.omg`: Psi + native verification suite.
+
 use result_lifetimes.omg as rl;
 use source_views.omg as sv;
 

@@ -1,3 +1,11 @@
+// Package entry point for Stage 05 `read/access_views/projections_and_identity`.
+//
+// Directory map:
+// - `projections_and_identity.omg`: package entry point wiring requirement identity and projections.
+// - `identity.omg`: copied requirement and identity checks.
+// - `projections.omg`: access-view projection lowering.
+// - `projections_and_identity_test.omg`: Psi + native verification suite.
+
 use identity.omg as id;
 use projections.omg as pr;
 

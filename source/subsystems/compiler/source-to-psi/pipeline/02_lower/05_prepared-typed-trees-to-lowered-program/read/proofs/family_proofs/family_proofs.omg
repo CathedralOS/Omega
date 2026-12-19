@@ -1,4 +1,11 @@
-// Package facade wiring all sibling Stage 05 `read/proofs/family_proofs` modules.
+// Package entry point for Stage 05 `read/proofs/family_proofs`.
+//
+// Directory map:
+// - `family_proofs.omg`: package entry point wiring family evidence bodies and theorems.
+// - `evidence_body.omg`: family evidence body lowering.
+// - `theorems.omg`: family theorem lowering.
+// - `family_proofs_test.omg`: Psi + native verification suite.
+
 use evidence_body.omg as eb;
 use theorems.omg as th;
 

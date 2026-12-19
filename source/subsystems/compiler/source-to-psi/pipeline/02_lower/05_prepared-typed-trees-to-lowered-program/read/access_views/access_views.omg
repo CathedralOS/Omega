@@ -1,6 +1,12 @@
-// Stage 05 placed access views: carrier/accessor queries, effective qualification,
-// observation policy selection, fixed-array shape unwrapping, and caller rules
-// (`read/access_views.rs`).
+// Package entry point for Stage 05 `read/access_views`.
+// Access-view domain set operations, publication lookup, and subpackage views.
+//
+// Directory map:
+// - `access_views.omg`: package entry point for access-view domain set helpers.
+// - `publication.omg`: structural declaration index lookup for publication.
+// - `projections_and_identity/`: projection and requirement identity subpackage.
+// - `result_lifetimes_and_views/`: result lifetime and source-view subpackage.
+// - `access_views_test.omg`: Psi + native verification suite.
 
 public const AV_OK: u64 = 0u64;
 public const AV_FOREIGN: u64 = 1u64;

@@ -1,6 +1,6 @@
 use byte_observations.omg as obs;
 use fixed_bytes.omg as fb;
-use byte_observations_and_fixed_bytes_entrypoints.omg as entry;
+use byte_observations_and_fixed_bytes.omg as entry;
 
 public trait Stage05ByteObservationsAndFixedBytesTests {
     machine run()

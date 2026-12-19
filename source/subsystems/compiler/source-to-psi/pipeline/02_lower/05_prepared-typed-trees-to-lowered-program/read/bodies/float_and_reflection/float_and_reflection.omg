@@ -1,4 +1,11 @@
-// Package facade wiring all sibling Stage 05 `read/bodies/float_and_reflection` modules.
+// Package entry point for Stage 05 `read/bodies/float_and_reflection`.
+//
+// Directory map:
+// - `float_and_reflection.omg`: package entry point wiring float meaning and reflection expression lowering.
+// - `float_meaning.omg`: floating-point meaning and classification lowering.
+// - `reflection.omg`: compile-time reflection expression lowering.
+// - `float_and_reflection_test.omg`: Psi + native verification suite.
+
 use float_meaning.omg as fm;
 use reflection.omg as rf;
 

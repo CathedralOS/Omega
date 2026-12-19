@@ -1,5 +1,5 @@
 use statements.omg as stmts;
-use statements_and_transitions_entrypoints.omg as ep;
+use statements_and_transitions.omg as ep;
 use transitions.omg as trans;
 
 public trait Stage05StatementsAndTransitionsTests {

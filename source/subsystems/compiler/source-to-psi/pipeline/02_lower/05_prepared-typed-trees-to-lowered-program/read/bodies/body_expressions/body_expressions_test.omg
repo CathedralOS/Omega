@@ -1,6 +1,6 @@
 use binary.omg as bin;
 use read.omg as rd;
-use body_expressions_entrypoints.omg as entry;
+use body_expressions.omg as entry;
 
 public trait Stage05BodyExpressionsTests {
     machine run()

@@ -1,6 +1,6 @@
 use result_lifetimes.omg as rl;
 use source_views.omg as sv;
-use result_lifetimes_and_views_entrypoints.omg as entry;
+use result_lifetimes_and_views.omg as entry;
 
 public trait Stage05ResultLifetimesAndViewsTests {
     machine run()
