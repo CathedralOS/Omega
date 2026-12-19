@@ -1,3 +1,14 @@
+// Register model entry point (`backend_register_model`).
+//
+// Directory map:
+// - `register_model.omg`: physical register model validation and identity hashing
+// - `register_vocabulary.omg`: register units, views, classes, and sorted slice utilities
+// - `identities.omg`: domain-separated identity encoding helpers
+// - `reservation_profiles.omg`: target register reservation overlays and profiles
+// - `constraint_catalog.omg`: operand register constraint keys and catalogs
+// - `derived_rows.omg`: allocatable operand constraint row builders
+// - `preservation_storage.omg`: callee-save preservation storage groups and identities
+//
 // Declarative physical-register model (`PhysicalRegisterModel`), preservation
 // conventions, structural validator (`validate_physical_register_model`), and
 // domain-separated BLAKE3 identity (`PhysicalRegisterModelIdentity`).
