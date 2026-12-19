@@ -351,7 +351,12 @@ pub(super) fn register_specialized_generic_boundary_machines(
         }
         if SymbolId::new(symbol_id)
             .and_then(|symbol| context.resolved.core_observation(symbol))
-            .is_some()
+            .is_some_and(|operation| {
+                !matches!(
+                    operation,
+                    symbol_resolved_trees::side_table::CoreObservation::Collection(_)
+                )
+            })
         {
             continue;
         }
@@ -1035,6 +1040,48 @@ pub(super) fn register_specialized_generic_boundary_machines(
                 context.active_spec_type_arg_refs = prev_arg_refs;
                 context.active_const_overrides.clear();
                 let mut signature = signature_result?;
+                // Collection primitives use the instantiated signature for proof, but
+                // their implementation is a place operation, never an external provider.
+                if let Some(symbol_resolved_trees::side_table::CoreObservation::Collection(
+                    primitive,
+                )) = SymbolId::new(symbol_id)
+                    .and_then(|symbol| context.resolved.core_observation(symbol))
+                {
+                    if !signature.membership_requires.is_empty()
+                        || !signature.membership_ensures.is_empty()
+                        || !signature.content_ensures.is_empty()
+                        || !signature.termination_premises.is_empty()
+                    {
+                        return Err(crate::reject(
+                            bootstrap_machine,
+                            call_source,
+                            "unsupported collection contract qualification",
+                        ));
+                    }
+                    let scope = spec_opt.map_or(
+                        super::super::context::BoundaryCallSiteScope::Unspecialized,
+                        super::super::context::BoundaryCallSiteScope::Spec,
+                    );
+                    context.collection_contracts.push((
+                        scope,
+                        call_slot,
+                        crate::body::CollectionContract {
+                            primitive,
+                            // A single terminal obligation must cover the entire bound.
+                            // Restore the conjunction flattened by signature lowering.
+                            requires: if signature.requires.len() > 1 {
+                                vec![semantic_vocabulary::Proposition::Conjunction(
+                                    signature.requires,
+                                )]
+                            } else {
+                                signature.requires
+                            },
+                            ensures: signature.ensures,
+                            extent: None,
+                        },
+                    ));
+                    continue;
+                }
                 if matches!(signature.crashes, CrashCeiling::Inferred) {
                     signature.crashes = CrashCeiling::DeclaredNone;
                 }

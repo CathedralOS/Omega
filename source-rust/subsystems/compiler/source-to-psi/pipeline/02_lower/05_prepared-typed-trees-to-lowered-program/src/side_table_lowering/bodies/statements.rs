@@ -902,6 +902,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 Ok(())
             }
             StatementNode::Call(call) => {
+                if self.collection_store(call.expression, out)? {
+                    return Ok(());
+                }
                 if super::super::build_ops::try_lower_designated_build_statement(
                     self,
                     call.expression,
@@ -942,6 +945,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 Ok(())
             }
             StatementNode::Expression(expr_handle) => {
+                if self.collection_store(expr_handle, out)? {
+                    return Ok(());
+                }
                 if super::super::build_ops::try_lower_designated_build_statement(
                     self,
                     expr_handle,

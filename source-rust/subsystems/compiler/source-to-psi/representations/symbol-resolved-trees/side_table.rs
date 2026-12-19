@@ -572,6 +572,7 @@ pub enum StaticDescriptor {
 /// belongs to the declaration, even for an unsuffixed literal operand.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, record_storage::Record)]
 pub enum CoreObservation {
+    Collection(language_core::sealed_intrinsics::CollectionPrimitive),
     Bytes(semantic_vocabulary::ByteSequencePredicate),
     LoadLittleEndian(u16),
     StoreLittleEndian(u16),
