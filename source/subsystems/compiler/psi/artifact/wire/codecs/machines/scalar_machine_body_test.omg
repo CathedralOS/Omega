@@ -5933,3 +5933,67 @@ public machine test_runtime_index_needs_a_bound_for_every_possible_element()
     let either: |ranges|::ScalarInterval = |body|::result_interval(@bound[..], @caller, @table, @args[..0], @params[..0], @prior[..0], op);
     require_true(!either.valid || either.hi > 60);
 }
+
+public machine test_indexed_requirements_follow_only_the_original_span_and_index()
+    satisfies ScalarMachineBodyTests::run
+    crashes? Trap
+{
+    // Rust encodes cells[idx] <= 80 with a postfix index, cells[2]
+    // with a static projection. The array starts after another scalar.
+    mutable runtime: [u8; 78];
+    mutable fixed: [u8; 68];
+    require_true(|bytes|::write_bytes(
+        @mutable runtime[..],
+        0,
+        "\x01\0\0\0\x06\x02\0\0\0\x01\x01\0\0\0\0\0\0\0\x02\x02\x40\0\x28\x01\0\0\0\0\0\0\0\x02\x02\x40\0\x02\0\0\0\x01\x01\0\0\0\0\0\0\0\x04\0\0\0\0\x01\0\0\0\x03\x02\x40\0\x02\x50\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
+    ).ok);
+    require_true(|bytes|::write_bytes(
+        @mutable fixed[..],
+        0,
+        "\x01\0\0\0\x06\x01\0\0\0\x23\x01\0\0\0\0\0\0\0\x02\0\0\0\x01\x01\0\0\0\0\0\0\0\x02\x02\0\0\0\0\0\0\0\x02\x40\0\x01\0\0\0\x03\x02\x40\0\x02\x50\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
+    ).ok);
+    mutable locals: |homes|::Locals;
+    locals.count = 1;
+    locals.parameter_fields = 5;
+    locals.slots[0] = |homes|::Place { count: 5, .. };
+    locals.member_count = 1;
+    locals.members[0] = |homes|::Member { id: 1, first: 1, width: 4, storage: 2, next: 1, .. };
+    locals.scalars[1] = |body|::scalar_type_to_wire(|body|::unsigned_type(64));
+    let goal: |conditions|::Comparison = read(@runtime[..], @locals);
+    let indexed: |conditions|::Term = |conditions|::Term::Indexed { place: 1, first: 1, count: 4, id: 1, width: 64 };
+    require_true(goal.relation == 6 && |conditions|::same(goal.left, indexed));
+    require_true(|conditions|::formal_id(goal.left) == 1 && |conditions|::value_id(goal.left) == 0);
+    require_true(|conditions|::same(read(@fixed[..], @locals).left, |conditions|::Term::Field { place: 1, slot: 3 }));
+    fixed[32] = 4;
+    require_true(read(@fixed[..], @locals).relation == 0);
+    locals.writable_parameters = |sets|::single(1);
+    require_true(read(@runtime[..], @locals).relation == 0);
+
+    mutable table: |body|::ScalarBlocks;
+    |body|::reset_blocks(@mutable table);
+    table.records.count = 1;
+    table.records.rows[0] = |inputs|::Input { place: 1, count: 5, .. };
+    mutable caller: |body|::ScalarBodyResult;
+    caller.block_count = 1;
+    caller.layout.parameters.span.count = 1;
+    mutable args: [u64; 1];
+    mutable ops: [|body|::ScalarOperation; 1];
+    require_true(|conditions|::same(|sources|::indexed(@table, @caller, @args[..0], @ops[..0], 1, 1, 4, 0, 1, 64), indexed));
+    require_true(!|conditions|::same(|sources|::indexed(@table, @caller, @args[..0], @ops[..0], 1, 1, 4, 0, 2, 64), indexed));
+    ops[0] = |body|::ScalarOperation {
+        kind: |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE,
+        left: 1,
+        constant: 3,
+        right: 9,
+        ..
+    };
+    require_true(|sources|::indexed(@table, @caller, @args[..0], @ops[..], 1, 1, 4, 0, 1, 64) in |conditions|::Term::Invalid);
+
+    machine read(
+        bytes: @[u8],
+        locals: @|homes|::Locals
+    ) -> |conditions|::Comparison {
+        mutable pos: |cursor|::Cursor;
+        |conditions|::read(bytes, locals, 1, @mutable pos)
+    }
+}

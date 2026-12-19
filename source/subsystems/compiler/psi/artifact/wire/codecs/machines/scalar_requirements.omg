@@ -73,6 +73,7 @@ public data Term [copy] {
     // A range established by a linked call is not a value identity.
     case Returned(index: u64);
     case Field(place: u64, slot: u64);
+    case Indexed(place: u64, first: u64, count: u64, id: u64, width: u16);
 }
 
 public machine value_id(
@@ -90,6 +91,7 @@ public machine formal_id(
     term: Term
 ) -> u64 {
     match term {
+        Term::Indexed { id,.. } -> id,
         Term::Remainder { id,.. } -> id,
         Term::Widened { id,.. } -> id,
         _ -> value_id(term)
@@ -101,6 +103,7 @@ public machine input_type(
     carrier: |scalar|::ScalarType
 ) -> |scalar|::ScalarType {
     match operand {
+        Term::Indexed { width,.. } -> |scalar|::unsigned_type(width),
         Term::Widened { width,.. } -> |scalar|::unsigned_type(width),
         _ -> carrier
     }
@@ -124,6 +127,27 @@ machine term(
     let tag: |wire|::ReadU8Result = |wire|::read_u8(@mutable reader, bytes);
     transition {
         size.status != |err|::CODEC_OK || tag.status != |err|::CODEC_OK -> Term::Invalid,
+        size.value == 2 && tag.value == 1 -> {
+            let id: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
+            let input: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(@mutable reader, bytes);
+            let index: |scalar|::ScalarType = |scalar|::admitted_type(input.value);
+            transition {
+                id.status != |err|::CODEC_OK || id.value == 0 || input.status != |err|::CODEC_OK -> Term::Invalid,
+                index.width == 0 || index.width > 64 || !|scalar|::same_type(index, |scalar|::unsigned_type(index.width)) -> Term::Invalid,
+                |wire|::read_u8(@mutable reader, bytes).value != 40 -> Term::Invalid,
+                _ -> {
+                    let root: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
+                    let element: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(@mutable reader, bytes);
+                    mutable path: |homes|::FieldPath;
+                    let status: u8 = |homes|::read_field_path(@mutable reader, bytes, false, @mutable path);
+                    transition {
+                        root.status != |err|::CODEC_OK || element.status != |err|::CODEC_OK || status != |err|::CODEC_OK -> Term::Invalid,
+                        !|scalar|::same_type(ty, |scalar|::admitted_type(element.value)) -> Term::Invalid,
+                        _ -> array_field(locals, formals, |homes|::local_id(locals, root.value), @mutable path, ty, id.value, index.width)
+                    }
+                }
+            }
+        },
         size.value == 3 && tag.value == 1 && !ty.signed && !|scalar|::is_boolean(ty) -> remainder(bytes, @mutable reader, ty),
         size.value == 1 && tag.value == 1 -> {
             let id: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
@@ -165,13 +189,18 @@ machine term(
                         false -> Term::Invalid
                     }
                 },
+                tag.value == 35 && path.segments[depth - 1].tag == |paths|::SEG_FIXED_INDEX -> array_field(locals, formals, place, @mutable path, ty, 0, 0),
                 path.segments[depth - 1].tag != |paths|::SEG_FIELD -> Term::Invalid,
                 _ -> {
                     path.len = depth - 1;
-                    let slot: u64 = |homes|::parameter_field(locals, place, @path, path.segments[depth - 1].value);
+                    let selected: |homes|::Member = |homes|::parameter_member(locals, place, @path, path.segments[depth - 1].value);
                     let home: |homes|::Place = locals.slots[place - 1];
+                    let slot: u64 = selected.first;
                     let at: u64 = home.first +| slot;
-                    transition slot < home.count && at < locals.scalars.length && |scalar|::same_type(ty, |scalar|::admitted_type(locals.scalars[at])) {
+                    transition selected.id != 0 && selected.storage == 0 && slot < home.count && at < locals.scalars.length && |scalar|::same_type(
+                            ty,
+                            |scalar|::admitted_type(locals.scalars[at])
+                        ) {
                         true -> Term::Field { place: place, slot: slot },
                         false -> Term::Invalid
                     }
@@ -184,6 +213,45 @@ machine term(
             match value.valid && value.lo == value.hi && |scalar|::same_type(value.ty, ty) {
                 true -> Term::Constant { bits: |ranges|::word(value.lo) },
                 false -> Term::Invalid
+            }
+        }
+    }
+}
+
+// A StructuralRead (40) uses projection 4 for the postfix index.
+// Only static Read (35) paths can name a fixed element here.
+machine array_field(
+    locals: @|homes|::Locals,
+    formals: u64,
+    place: u64,
+    path: @mutable |homes|::FieldPath,
+    ty: |scalar|::ScalarType,
+    id: u64,
+    width: u16
+) -> Term {
+    let depth: u64 = path.len;
+    transition {
+        place == 0 || place > formals || place > locals.slots.length || depth < 2 || depth > path.segments.length -> Term::Invalid,
+        path.segments[depth - 2].tag != |paths|::SEG_FIELD || (id != 0 && path.segments[depth - 1].tag != 4) -> Term::Invalid,
+        _ -> {
+            path.len = depth - 2;
+            let member: |homes|::Member = |homes|::parameter_member(locals, place, path, path.segments[depth - 2].value);
+            let home: |homes|::Place = locals.slots[place - 1];
+            let at: u64 = home.first +| member.first;
+            let fixed: u64 = path.segments[depth - 1].value;
+            transition {
+                member.storage == 0 || member.nested || member.width == 0 || member.first >= home.count || member.width > home.count - member.first ->
+                    Term::Invalid,
+                at >= locals.scalars.length || !|scalar|::same_type(ty, |scalar|::admitted_type(locals.scalars[at])) -> Term::Invalid,
+                id != 0 -> Term::Indexed {
+                        place: place,
+                        first: member.first,
+                        count: member.width,
+                        id: id,
+                        width: width
+                    },
+                fixed >= member.width -> Term::Invalid,
+                _ -> Term::Field { place: place, slot: member.first +| fixed }
             }
         }
     }
@@ -381,6 +449,12 @@ public machine same(
         Term::Constant { bits } ->
             match b {
                 Term::Constant { bits as other } -> bits == other,
+                _ -> false
+            },
+        Term::Indexed { place, first, count, id, width } ->
+            match b {
+                Term::Indexed { place as p, first as start, count as n, id as index, width as bits } ->
+                    place == p && first == start && count == n && id == index && width == bits,
                 _ -> false
             },
         Term::Field { place, slot } ->
