@@ -633,3 +633,59 @@ public machine test_rewrite_unbounded_slices_over_legacy_caps(
         }
     }
 }
+
+public machine test_transaction_manifest_unbounded_slice_over_legacy_cap(
+    workspace: @mutable RewriteTestWorkspace
+)
+    satisfies RewriteTests::run
+    crashes? Trap
+{
+    // Build a 72-entry manifest (> legacy MAX_MANIFEST_ENTRIES = 64):
+    // each entry is "backup_NNNNNN.orig\tf_NN.omg\n" (28 bytes * 72 = 2016 bytes).
+    mutable manifest_buf: [u8; 2016];
+    let total_len: u64 = fill_manifest(@mutable manifest_buf[..], 0u64, 0u64);
+    require_true(total_len == 2016u64);
+
+    // Positive: 80-slot slice parses all 72 entries cleanly.
+    mutable entries: [|txn|::ManifestEntryRow; 80];
+    let parsed: |txn|::ManifestParseSliceResult = |entry|::rewrite_parse_manifest_entries_slice(@manifest_buf[0u64..2016u64], @mutable entries[..]);
+    require_true(parsed.status == |txn|::TXN_OK && parsed.entry_count == 72u64);
+
+    // Verify entry 0 and entry 71 byte spans.
+    let e0: |txn|::ManifestEntryRow = entries[0u64];
+    require_true(e0.backup_start == 0u64 && e0.backup_end == 18u64 && e0.target_start == 19u64 && e0.target_end == 27u64);
+    require_true(slice_bytes_equal(@manifest_buf[0u64..18u64], "backup_000000.orig"));
+    require_true(slice_bytes_equal(@manifest_buf[19u64..27u64], "f_00.omg"));
+
+    let e71: |txn|::ManifestEntryRow = entries[71u64];
+    require_true(e71.backup_start == 1988u64 && e71.backup_end == 2006u64 && e71.target_start == 2007u64 && e71.target_end == 2015u64);
+    require_true(slice_bytes_equal(@manifest_buf[1988u64..2006u64], "backup_000071.orig"));
+    require_true(slice_bytes_equal(@manifest_buf[2007u64..2015u64], "f_71.omg"));
+
+    // Negative twin: legacy 64-entry table fails closed with TXN_ERR_CAPACITY_EXCEEDED.
+    let cap_status: u8 = |txn|::parse_manifest_entries(@manifest_buf[0u64..2016u64], @mutable workspace.manifest);
+    require_true(cap_status == |txn|::TXN_ERR_CAPACITY_EXCEEDED && workspace.manifest.entry_count == 64u64);
+
+    machine fill_manifest(
+        buf: @mutable [u8],
+        idx: u64,
+        pos: u64
+    ) -> u64
+        requires buf.length == 2016u64 && idx <= 72u64 && pos <= 2016u64
+        terminates by 72u64 - idx
+    {
+        transition idx < 72u64 {
+            false -> pos,
+            true -> {
+                mutable path: [u8; 8] = "f_00.omg";
+                path[2u64] = (48u64 + (idx / 10u64)) as u8;
+                path[3u64] = (48u64 + (idx % 10u64)) as u8;
+                let res: |txn|::ManifestWriteResult = |txn|::append_manifest_entry(idx, @path[..], buf, pos);
+                transition res.status == |txn|::TXN_OK && res.next_offset <= 2016u64 {
+                    false -> 0u64,
+                    true -> fill_manifest(buf, idx + 1u64, res.next_offset)
+                }
+            }
+        }
+    }
+}
