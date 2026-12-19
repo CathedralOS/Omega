@@ -4771,21 +4771,26 @@ fn lower_from_side_tables_internal(
             );
         }
     }
-    if publication == terminal_codec::TerminalPublication::Invocation {
-        for (record, _) in context.records.iter() {
-            if let Some(owner) = context
-                .record_metadata_for(record)
-                .and_then(|metadata| metadata.owner)
+    for (record, _) in context.records.iter() {
+        if let Some(owner) = context
+            .record_metadata_for(record)
+            .and_then(|metadata| metadata.owner)
+            && let Some(handle) = context.item_for_symbol(owner.raw())
+            && let syntax_trees::item::Item::Data(definition) = context.syntax.items.item(handle)
+        {
+            elaboration
+                .record_spans
+                .push((record, definition.name.source_span()));
+            if publication == terminal_codec::TerminalPublication::Invocation
                 && context.record_for_symbol(owner.raw()) == Some(record)
-                && let Some(handle) = context.item_for_symbol(owner.raw())
-                && let syntax_trees::item::Item::Data(definition) =
-                    context.syntax.items.item(handle)
             {
                 elaboration
                     .build_record_names
                     .push((record, definition.name.as_str(context.syntax).to_owned()));
             }
         }
+    }
+    if publication == terminal_codec::TerminalPublication::Invocation {
         elaboration.build_protocol_boundaries = std::mem::take(&mut context.build_protocols);
         elaboration.build_request_boundaries = context
             .build_requests

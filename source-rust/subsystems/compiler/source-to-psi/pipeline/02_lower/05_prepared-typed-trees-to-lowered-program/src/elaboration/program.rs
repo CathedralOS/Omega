@@ -878,6 +878,7 @@ pub(super) fn lower_program_with_parallel(
         boundary_files: Vec::new(),
         build_request_boundaries: Vec::new(),
         build_record_names: Vec::new(),
+        record_spans: Vec::new(),
         build_protocol_boundaries: Vec::new(),
         names: Default::default(),
         callable_requires_origins: callables
