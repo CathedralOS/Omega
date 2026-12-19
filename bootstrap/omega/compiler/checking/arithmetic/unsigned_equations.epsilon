@@ -267,7 +267,12 @@ data OmegaEquationValue {
 
 machine OmegaScalarCompiler::prove_equation(@mutable self, state: i32, before: i32,
     term: i32, result: i32, first: i32, count: i32, target: i32, guard: i32, truth: i32, stable_only: i32) -> i32 {
-    transition stable_only { 0 -> direct() _ -> 0 }
+    transition (stable_only == 0) ||
+        ((self.stable_bound_argument(state, result) == 1) &&
+         (self.stable_equation_term(state, term, first, count, target, 0) == 1)) {
+        true -> direct()
+        _ -> 0
+    }
     machine direct() {
         transition self.match_equation_term(state, term, OmegaEquationValue::Checked(result), OmegaEquationBindings::Call(first, count, target)) {
             1 -> 1
@@ -707,6 +712,18 @@ machine OmegaScalarCompiler::match_equation_term(@mutable self, state: i32, term
         }
     }
     machine slice_subrange(head: OmegaEquationHead, expression: i32, sub: OmegaSliceSubrange) {
+        transition (sub.start < 0) && (sub.end < 0) {
+            true -> slice_subrange_full(head, expression, sub, sub.backing)
+            _ -> slice_subrange_len(head, expression, sub)
+        }
+    }
+    machine slice_subrange_full(head: OmegaEquationHead, expression: i32, sub: OmegaSliceSubrange, backing: OmegaSliceBacking) {
+        transition backing {
+            OmegaSliceBacking::Descriptor{bslot} -> self.equation_is_slice_length(head, bslot)
+            _ -> slice_subrange_len(head, expression, sub)
+        }
+    }
+    machine slice_subrange_len(head: OmegaEquationHead, expression: i32, sub: OmegaSliceSubrange) {
         let len_expr: i32 = self.subrange_exact_length_expr(state, sub);
         transition len_expr >= 0 {
             true -> actual_operand(head, len_expr)

@@ -1994,20 +1994,56 @@ machine OmegaScalarCompiler::derived_scalar_order(
         _ -> right_sum(self.immutable_value_source(right))
     }
     machine left_call(origin: i32, callee: i32, crow: OmegaCallExpressionSyntax) {
-        transition (callee >= 0) && (callee < self.program_state_count()) &&
-            (self.result_param_upper[callee] >= 0) && (self.result_param_upper[callee] < crow.argument_count) {
-            true -> left_call_arg(origin, callee,
-                self.parser.call_arguments[crow.first_argument + self.result_param_upper[callee]])
+        transition (callee >= 0) && (callee < self.program_state_count()) {
+            true -> left_call_upper(origin, callee, crow)
             _ -> right_sum(self.immutable_value_source(right))
         }
     }
-    machine left_call_arg(origin: i32, callee: i32, arg: i32) {
+    machine left_call_upper(origin: i32, callee: i32, crow: OmegaCallExpressionSyntax) {
+        transition (self.result_param_upper[callee] >= 0) && (self.result_param_upper[callee] < crow.argument_count) {
+            true -> left_call_arg(origin, callee, crow,
+                self.parser.call_arguments[crow.first_argument + self.result_param_upper[callee]])
+            _ -> left_call_offset_scan(origin, callee, crow, 0)
+        }
+    }
+    machine left_call_arg(origin: i32, callee: i32, crow: OmegaCallExpressionSyntax, arg: i32) {
         let need_strict: i32 = (strict == 1) && (self.result_param_strict[callee] == 0);
         transition ((origin == left) || (self.stable_predicate(state_index, arg) == 1)) &&
             (((need_strict == 0) && (self.same_unsigned_value(arg, right) == 1)) ||
              (self.prove_actual_scalar_order(source, state_index, before, arg, right, guard, truth, need_strict) == 1)) {
             true -> 1
+            _ -> left_call_offset_scan(origin, callee, crow, 0)
+        }
+    }
+    machine left_call_offset_scan(origin: i32, callee: i32, crow: OmegaCallExpressionSyntax, boff: i32) {
+        transition boff < self.result_field_bound_count[callee] {
+            true -> left_call_offset_row(origin, callee, crow, boff,
+                self.result_field_bounds[self.result_field_bound_first[callee] + boff])
             _ -> right_sum(self.immutable_value_source(right))
+        }
+    }
+    machine left_call_offset_row(origin: i32, callee: i32, crow: OmegaCallExpressionSyntax,
+        boff: i32, row: OmegaResultFieldBound) {
+        transition (row.field < 0) && (row.is_slice_len == 10) &&
+            (row.param_offset >= 0) && (row.param_offset < crow.argument_count) {
+            true -> left_call_offset_check(origin, callee, crow, boff, row,
+                self.parser.call_arguments[crow.first_argument + row.param_offset])
+            _ -> left_call_offset_scan(origin, callee, crow, boff + 1)
+        }
+    }
+    machine left_call_offset_check(origin: i32, callee: i32, crow: OmegaCallExpressionSyntax,
+        boff: i32, row: OmegaResultFieldBound, arg: i32) {
+        let need_strict: i32 = (strict == 1) && (row.strict == 0);
+        let r_base: i32 = self.shifted_order_base(right);
+        transition ((origin == left) || (self.stable_predicate(state_index, arg) == 1)) &&
+            (((row.guard_value == 0) &&
+              (((need_strict == 0) && (self.same_unsigned_value(arg, right) == 1)) ||
+               (self.prove_actual_scalar_order(source, state_index, before, arg, right, guard, truth, need_strict) == 1))) ||
+             ((row.guard_value == 1) && (self.order_shift(right, r_base) == 1) &&
+              (((need_strict == 0) && (self.same_unsigned_value(arg, r_base) == 1)) ||
+               (self.prove_actual_scalar_order(source, state_index, before, arg, r_base, guard, truth, need_strict) == 1)))) {
+            true -> 1
+            _ -> left_call_offset_scan(origin, callee, crow, boff + 1)
         }
     }
     machine left_match(origin: i32) {
