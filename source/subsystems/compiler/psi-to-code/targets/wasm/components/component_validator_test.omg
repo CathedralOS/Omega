@@ -2,7 +2,7 @@ use components/component_model.omg as cm;
 use components/component_validator.omg as cv;
 use binary/leb128.omg as leb;
 use binary/module_codec.omg as mc;
-use wasm_entrypoints.omg as we;
+use wasm.omg as we;
 
 public data ComponentValidatorTestBufs {
     component_bytes: [u8; 4096];

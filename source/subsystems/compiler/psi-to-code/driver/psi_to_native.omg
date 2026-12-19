@@ -25,7 +25,7 @@ use {backend_native_artifact}/native_artifact.omg as nat_art;
 use {backend_target_abi_driver}/target_abi_driver.omg as target_abi;
 use {backend_wasm}/binary/validator_binary.omg as wasm_val;
 use {backend_wasm}/lowering/lower_activation.omg as wasm_act;
-use {backend_wasm}/wasm_entrypoints.omg as wasm_target;
+use {backend_wasm}/wasm.omg as wasm_target;
 use {canonical_native_pipeline}/canonical_native_pipeline.omg as canonical_native;
 use {canonical_native_pipeline}/psiart_to_canonical_native.omg as psiart_bridge;
 use {native_driver_saved_psi_to_native}/saved_psi_to_native.omg as saved_psi;

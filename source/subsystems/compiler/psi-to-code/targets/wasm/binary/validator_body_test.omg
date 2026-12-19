@@ -3,7 +3,7 @@
 
 use binary/validator_body.omg as vbody;
 use binary/validator_sections.omg as vs;
-use wasm_entrypoints.omg as entry;
+use wasm.omg as entry;
 
 public data ValidatorBodyTestBufs {
     types: [|vs|::FuncTypeSpan; 16];

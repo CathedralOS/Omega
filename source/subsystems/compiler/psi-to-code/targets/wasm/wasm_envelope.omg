@@ -2,7 +2,7 @@ use {backend_wasm_emit_and_component_wrap}/emit_and_component_wrap.omg as wasm_e
 use {backend_wasm_id_table_and_imports_exports}/id_table_and_imports_exports.omg as wasm_ids;
 use {backend_wasm_lower_function_and_coroutine}/lower_function_and_coroutine.omg as wasm_fn;
 use {backend_wasm_lower_ops}/lower_ops.omg as wasm_ops;
-use wasm_entrypoints.omg as wasm_ep;
+use wasm.omg as wasm_ep;
 use binary/leb128.omg as leb;
 use binary/validator_binary.omg as vb;
 use components/cabi_realloc.omg as cabi;

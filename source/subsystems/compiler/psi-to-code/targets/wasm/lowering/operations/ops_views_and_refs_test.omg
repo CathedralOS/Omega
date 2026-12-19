@@ -3,7 +3,7 @@ use binary/leb128.omg as leb;
 use binary/module_codec.omg as mc;
 use lowering/atomics_and_memory64.omg as am;
 use lowering/operations/ops_views_and_refs.omg as ovr;
-use wasm_entrypoints.omg as entry;
+use wasm.omg as entry;
 
 public data OpsViewsTestBufs {
     ops: [|am|::WasmOp; 64];

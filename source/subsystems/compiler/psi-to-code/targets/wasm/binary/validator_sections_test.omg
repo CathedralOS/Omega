@@ -1,5 +1,5 @@
 use binary/validator_sections.omg as vs;
-use wasm_entrypoints.omg as entry;
+use wasm.omg as entry;
 
 public data ValidatorSectionsTestBufs {
     types: [|vs|::FuncTypeSpan; 8];

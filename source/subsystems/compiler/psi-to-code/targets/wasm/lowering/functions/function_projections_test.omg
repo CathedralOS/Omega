@@ -2,7 +2,7 @@ use lowering/atomics_and_memory64.omg as am;
 use lowering/functions/function_projections.omg as fp;
 use lowering/lower_activation.omg as lact;
 use lowering/memory_layout.omg as mlay;
-use wasm_entrypoints.omg as entry;
+use wasm.omg as entry;
 
 public data FunctionProjTestBufs {
     ops: [|am|::WasmOp; 64];

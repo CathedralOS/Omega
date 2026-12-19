@@ -3,7 +3,7 @@ use binary/module_codec.omg as mc;
 use lowering/atomics_and_memory64.omg as am;
 use lowering/functions/coroutine_helpers.omg as ch;
 use lowering/lower_activation.omg as lact;
-use wasm_entrypoints.omg as entry;
+use wasm.omg as entry;
 
 public data CoroHelpersTestBufs {
     ops: [|am|::WasmOp; 64];

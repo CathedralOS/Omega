@@ -29,7 +29,7 @@ use binary/validator_binary.omg as vb;
 use components/wit_and_wasi_p2.omg as wwp;
 use components/wit_kebab_and_render.omg as wkr;
 use wasm_envelope.omg as wenv;
-use wasm_entrypoints.omg as entry;
+use wasm.omg as entry;
 use integer_arithmetic.omg as ia;
 
 public data WasmTestBufs {
