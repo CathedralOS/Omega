@@ -286,6 +286,8 @@ pub enum CheckedBoundaryExecution {
     StaticInterruptBeginCompletion,
     StaticInterruptFinishCompletion,
     StaticInterruptArrivalFrame,
+    AlphaConsoleReadByte,
+    AlphaConsoleWriteByte,
 }
 
 impl CheckedBoundaryExecution {
@@ -314,7 +316,9 @@ impl CheckedBoundaryExecution {
             | Self::AccessInitialize
             | Self::AccessMoveOut
             | Self::AccessRelocate
-            | Self::AccessView => None,
+            | Self::AccessView
+            | Self::AlphaConsoleReadByte
+            | Self::AlphaConsoleWriteByte => None,
         }
     }
 
@@ -338,7 +342,9 @@ impl CheckedBoundaryExecution {
             | Self::StaticInterruptContext
             | Self::StaticInterruptBeginCompletion
             | Self::StaticInterruptFinishCompletion
-            | Self::StaticInterruptArrivalFrame => None,
+            | Self::StaticInterruptArrivalFrame
+            | Self::AlphaConsoleReadByte
+            | Self::AlphaConsoleWriteByte => None,
             Self::AccessInitialize => Some(crate::TerminalAccessLifecycleOperation::Initialize),
             Self::AccessMoveOut => Some(crate::TerminalAccessLifecycleOperation::MoveOut),
             Self::AccessRelocate => Some(crate::TerminalAccessLifecycleOperation::Relocate),

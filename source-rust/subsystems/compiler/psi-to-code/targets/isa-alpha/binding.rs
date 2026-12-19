@@ -268,6 +268,7 @@ impl Binding<'_> {
                     JumpEqual(left, right, target)
                 });
             }
+            Read(destination) => self.write(destination, Read)?,
             Write(source) => {
                 let source = self.read(source, LEFT)?;
                 self.code.push(Write(source));

@@ -56,6 +56,8 @@ pub(crate) fn validate_completion_custody(
                 | target_vocabulary::BoundaryRealization::AccessLifecycle { .. }
                 | target_vocabulary::BoundaryRealization::ProgramImageRetainedSuffixStart
                 | target_vocabulary::BoundaryRealization::WasmIntrinsic
+                | target_vocabulary::BoundaryRealization::AlphaConsoleReadByte
+                | target_vocabulary::BoundaryRealization::AlphaConsoleWriteByte
                 | target_vocabulary::BoundaryRealization::AccessorScalarAccess(_)
                 | target_vocabulary::BoundaryRealization::MetadataOnlyPort(_)
                 | target_vocabulary::BoundaryRealization::DirectPortReadU8(_)
@@ -89,6 +91,8 @@ pub(crate) fn validate_completion_custody(
             | target_vocabulary::CompilerBuiltinExecution::WasmAtomicWait32
             | target_vocabulary::CompilerBuiltinExecution::WasmAtomicWait64
             | target_vocabulary::CompilerBuiltinExecution::WasmAtomicNotify
+            | target_vocabulary::CompilerBuiltinExecution::AlphaConsoleReadByte
+            | target_vocabulary::CompilerBuiltinExecution::AlphaConsoleWriteByte
             | target_vocabulary::CompilerBuiltinExecution::NearestIeeeFloatArithmetic { .. } => {
                 false
             }

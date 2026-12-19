@@ -4,6 +4,7 @@ use {omega}/language/core/memory/unsafe.omg as trust;
 use {omega}/language/core/memory/extent.omg;
 use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
 use {omega}/language/core/wasm_primitives.omg as wasm_prim;
+use targets/alpha_bootstrap/console.omg as alpha_console_impl;
 use arguments.omg;
 use families/windows/arguments_native.omg as windows_argv;
 use clock.omg;
@@ -1283,6 +1284,7 @@ machine configure_console(
     Build::select_provider::<|windows_console_host|::WindowsConsoleHost, |windows_x86_64_console_impl|::WindowsX64ConsoleHost>(builder, windows_x86_64);
     Build::select_provider::<|windows_console_host|::WindowsConsoleHost, |windows_arm64_console_impl|::WindowsArm64ConsoleHost>(builder, windows_arm64);
 
+    Build::select_provider::<|alpha_console_impl|::AlphaConsoleIo, |alpha_console_impl|::AlphaConsoleIoNative>(builder, alpha_bootstrap);
     Build::select_provider::<|console|::Console, |console|::AlphaConsole>(builder, alpha_bootstrap);
     Build::select_provider::<|console|::Console, |console|::WindowsConsole>(builder, windows_x86_64);
     Build::select_provider::<|console|::Console, |console|::WindowsConsole>(builder, windows_arm64);

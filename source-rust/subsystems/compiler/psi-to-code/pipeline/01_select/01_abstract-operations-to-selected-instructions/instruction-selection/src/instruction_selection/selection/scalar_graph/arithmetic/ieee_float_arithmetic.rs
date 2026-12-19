@@ -945,6 +945,8 @@ fn function_clobbers_all_xmm(source: &LegalizedScalarFunction) -> bool {
                 LegalizedScalarInstructionKind::Call(_)
                     | LegalizedScalarInstructionKind::NormalizedForeignCall(_)
                     | LegalizedScalarInstructionKind::HostedWriteByteI32 { .. }
+                    | LegalizedScalarInstructionKind::AlphaConsoleReadByte { .. }
+                    | LegalizedScalarInstructionKind::AlphaConsoleWriteByte { .. }
                     | LegalizedScalarInstructionKind::InstallStaticInterrupt { .. }
                     | LegalizedScalarInstructionKind::RegisterAccess { .. }
             )

@@ -17,6 +17,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // an extra entry is silently unused.
     for (name, components) in [
         ("ACTIVATION", &["concurrency", "activation.omg"][..]),
+        ("ALPHA_PRIMITIVES", &["alpha_primitives.omg"]),
         ("EXTENT", &["memory", "extent.omg"]),
         (
             "FILESYSTEM_AUTHORITY",

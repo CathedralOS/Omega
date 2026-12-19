@@ -168,6 +168,8 @@ fn serial_builtin(execution: target_vocabulary::CompilerBuiltinExecution) -> boo
         | ProgramStorageEntry
         | HostedWriteByteI32
         | WasmMemoryGrow
+        | AlphaConsoleReadByte
+        | AlphaConsoleWriteByte
         | NearestIeeeFloatArithmetic { .. } => true,
     }
 }
@@ -346,8 +348,11 @@ pub fn admit_native_providers<'request>(
             }
         }
     }
-    let (run_settlements, run_mechanisms) =
-        access_lifecycles::settle_empty_releases(input, request.terminal_authority_policy)?;
+    let (run_settlements, run_mechanisms) = access_lifecycles::settle_empty_releases(
+        input,
+        request.profile,
+        request.terminal_authority_policy,
+    )?;
     settlements.extend(run_settlements);
     mechanisms.extend(run_mechanisms);
     for settlement in &settlements {
@@ -579,6 +584,8 @@ fn require_reached_providers(
                         | terminal_psi::CheckedBoundaryExecution::ByteRun(_)
                         | terminal_psi::CheckedBoundaryExecution::ZeroedRun { .. }
                         | terminal_psi::CheckedBoundaryExecution::OwnedActivation(_)
+                        | terminal_psi::CheckedBoundaryExecution::AlphaConsoleReadByte
+                        | terminal_psi::CheckedBoundaryExecution::AlphaConsoleWriteByte
                 )
             }) {
                 return None;

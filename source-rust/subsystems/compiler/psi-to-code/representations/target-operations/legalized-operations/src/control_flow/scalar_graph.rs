@@ -307,9 +307,11 @@ impl LegalizedScalarInstruction {
                     }
                 }
             }
-            LegalizedScalarInstructionKind::HostedWriteByteI32 { source, .. } => {
+            LegalizedScalarInstructionKind::HostedWriteByteI32 { source, .. }
+            | LegalizedScalarInstructionKind::AlphaConsoleWriteByte { source, .. } => {
                 visit(*source)?;
             }
+            LegalizedScalarInstructionKind::AlphaConsoleReadByte { .. } => {}
             LegalizedScalarInstructionKind::StructuralScalarFieldStore {
                 value, indices, ..
             }
@@ -1115,6 +1117,15 @@ pub enum LegalizedScalarInstructionKind {
         execution: target_vocabulary::BoundaryExecutionBinding,
         source: ValueId,
     },
+    AlphaConsoleReadByte {
+        boundary: semantic_vocabulary::BoundaryMachineId,
+        execution: target_vocabulary::BoundaryExecutionBinding,
+    },
+    AlphaConsoleWriteByte {
+        boundary: semantic_vocabulary::BoundaryMachineId,
+        execution: target_vocabulary::BoundaryExecutionBinding,
+        source: ValueId,
+    },
     StructuralScalarFieldStore {
         destination: operation_operands::structural_stores::StructuralScalarStoreDestination,
         path: Vec<terminal_psi::StructuralPathSegment>,
@@ -1411,6 +1422,8 @@ impl LegalizedScalarInstructionKind {
             | Self::EstablishTrivialAffineLocal { .. }
             | Self::WriteOnlyPrimitiveStore { .. }
             | Self::HostedWriteByteI32 { .. }
+            | Self::AlphaConsoleReadByte { .. }
+            | Self::AlphaConsoleWriteByte { .. }
             | Self::StructuralScalarFieldStore { .. }
             | Self::EstablishByteSequenceLiteral { .. }
             | Self::ByteSequenceWrite { .. }

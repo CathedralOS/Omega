@@ -1754,3 +1754,160 @@ machine main() crashes? Trap {
     expect(i64_p1 == -1000i64 && i64_now == 500i64);
 }
 "#;
+
+#[test]
+fn alpha_console_io_and_process_exit_execute_on_alpha() {
+    use std::io::Write;
+
+    let build_source = r#"
+use {omega}/build/dependency.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
+use main.omg as app;
+
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: "alpha_console_io_echo" };
+    let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    let reach: [BoundaryServiceReference; 3] = [
+        Build::service::<|process_authority|::StandardInput>(builder),
+        Build::service::<|process_authority|::StandardOutput>(builder),
+        Build::service::<|process_exit|::ProcessExit>(builder)
+    ];
+    _ = |dependency|::add(builder, system, @reach[..]);
+    Build::bind(builder, alpha_bootstrap::ProgramEntry, |app|::entry_start);
+}
+"#;
+    let main_source = r#"
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
+use {system}/console.omg;
+use {system}/filesystem.omg as fs;
+
+machine entry_start()
+    reaches |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_exit|::ProcessExit
+    blocks?
+    crashes? Trap
+    crashes? Abort
+{
+    mutable buffer: [u8; 16];
+    let read_res: |fs|::IoResult = blocks? |console|::Console::read_stdin_bytes(@mutable buffer[..]);
+    match read_res {
+        |fs|::IoResult::Ok { count } -> {
+            match count <= 16u64 {
+                true -> {
+                    _ = |console|::Console::write_stdout_bytes(@buffer[..count]);
+                },
+                false -> {}
+            };
+        },
+        |fs|::IoResult::Error { kind as _ } -> {}
+    };
+    |process_exit|::ProcessExit::exit_process(42i32);
+}
+"#;
+    let directory = project::stage(
+        "alpha-console-io-echo",
+        &[("build.omg", build_source), ("main.omg", main_source)],
+    );
+    let root = directory.path();
+    let build = project::omega(
+        root,
+        &[
+            "build",
+            "--target",
+            "alpha_bootstrap",
+            "--build-dir",
+            "out",
+            "build.omg",
+        ],
+    );
+    assert!(
+        build.status.success(),
+        "alpha console build failed: {build:?}"
+    );
+    let tape = root.join("out/omega-program.tape");
+    assert!(
+        tape.exists(),
+        "expected emitted Alpha tape at {}",
+        tape.display()
+    );
+
+    let run_with_stdin = |command: &mut Command, stdin_bytes: &[u8]| -> (Exit, Vec<u8>) {
+        let mut child = command
+            .current_dir(root)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn Alpha runner");
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(stdin_bytes)
+            .expect("write stdin");
+        let output = child.wait_with_output().expect("wait Alpha runner");
+        assert!(output.stderr.is_empty(), "unexpected stderr: {output:?}");
+        (Exit::observe(&output.status), output.stdout)
+    };
+
+    let repo = support::repository_root();
+    let seed = root.join(format!("seed{}", std::env::consts::EXE_SUFFIX));
+    let stamp = Command::new("sh")
+        .current_dir(&repo)
+        .args([
+            "-ec",
+            r#"
+. ./tools/bootstrap/alpha/seed_env.sh
+[ "$ALPHA_SEED_EXECUTABLE" = 1 ] || exit 77
+stamp_seed "$1" "bootstrap/alpha/$ALPHA_SEED" "$2"
+"#,
+            "stamp-alpha",
+        ])
+        .arg(&tape)
+        .arg(&seed)
+        .stdin(Stdio::null())
+        .output();
+    if let Ok(stamp) = stamp
+        && stamp.status.success()
+    {
+        let (exit_echo, out_echo) = run_with_stdin(&mut Command::new(&seed), b"OCREQ!");
+        assert_eq!(exit_echo, Exit::Exited(42));
+        assert_eq!(out_echo, b"OCREQ!");
+        let (exit_eof, out_eof) = run_with_stdin(&mut Command::new(&seed), b"");
+        assert_eq!(exit_eof, Exit::Exited(42));
+        assert_eq!(out_eof, b"");
+    }
+
+    // Negative twin: calling AlphaConsoleReadBytePrimitive on a non-Alpha host target fails closed.
+    if let Some(host) = TargetProfile::host_if_supported() {
+        let neg_source = r#"
+use {omega}/language/core/alpha_primitives.omg as alpha_prim;
+use {omega}/language/core/authority/process_authority.omg;
+
+machine main()
+    reaches |process_authority|::StandardInput
+    blocks?
+{
+    _ = blocks? |alpha_prim|::AlphaConsoleReadBytePrimitive();
+}
+"#;
+        let neg_dir = project::stage("alpha-prim-non-alpha-refuse", &[("main.omg", neg_source)]);
+        let neg_build = project::omega(
+            neg_dir.path(),
+            &[
+                "build",
+                "--target",
+                host.target_name(),
+                "--build-dir",
+                "out",
+                "main.omg",
+            ],
+        );
+        assert!(
+            !neg_build.status.success(),
+            "AlphaConsoleReadBytePrimitive must be refused on non-Alpha target {}",
+            host.target_name()
+        );
+    }
+}

@@ -167,15 +167,17 @@ pub enum HostedIntrinsicBundle {
     MacosArm64,
     MacosX64,
     LinuxRiscv64,
+    AlphaBootstrap,
 }
 
 impl HostedIntrinsicBundle {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::LinuxArm64,
         Self::LinuxX64,
         Self::MacosArm64,
         Self::MacosX64,
         Self::LinuxRiscv64,
+        Self::AlphaBootstrap,
     ];
 
     pub const fn target_profile(self) -> TargetProfile {
@@ -185,6 +187,7 @@ impl HostedIntrinsicBundle {
             Self::LinuxX64 => TargetProfile::LinuxX64,
             Self::MacosArm64 => TargetProfile::MacosArm64,
             Self::MacosX64 => TargetProfile::MacosX64,
+            Self::AlphaBootstrap => TargetProfile::AlphaBootstrap,
         }
     }
 
@@ -199,6 +202,7 @@ impl HostedIntrinsicBundle {
             "linux_x86_64" => Some(Self::LinuxX64),
             "macos_arm64" => Some(Self::MacosArm64),
             "macos_x86_64" => Some(Self::MacosX64),
+            "alpha_bootstrap" => Some(Self::AlphaBootstrap),
             _ => None,
         }
     }
@@ -213,6 +217,7 @@ impl HostedIntrinsicBundle {
             (Architecture::Aarch64, ObjectFormat::MachO) => Some(Self::MacosArm64),
             (Architecture::X86_64, ObjectFormat::MachO) => Some(Self::MacosX64),
             (Architecture::Riscv64, ObjectFormat::Elf) => Some(Self::LinuxRiscv64),
+            (Architecture::Alpha, ObjectFormat::AlphaTape) => Some(Self::AlphaBootstrap),
             _ => None,
         }
     }

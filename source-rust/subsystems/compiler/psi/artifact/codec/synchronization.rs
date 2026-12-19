@@ -323,7 +323,9 @@ fn reviewed_boundary(module: &TerminalModule, id: BoundaryMachineId, interrupts:
         | RunPartition(_)
         | RunSlice(_)
         | ByteRun(_)
-        | ZeroedRun { .. } => true,
+        | ZeroedRun { .. }
+        | AlphaConsoleReadByte
+        | AlphaConsoleWriteByte => true,
     }
 }
 

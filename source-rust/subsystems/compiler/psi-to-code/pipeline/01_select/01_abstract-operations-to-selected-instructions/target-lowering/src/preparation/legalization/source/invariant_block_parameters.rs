@@ -1457,6 +1457,8 @@ fn audit_instruction_places(
         | Kind::EstablishPrimitiveLocal { .. }
         | Kind::EstablishTrivialAffineLocal { .. }
         | Kind::HostedWriteByteI32 { .. }
+        | Kind::AlphaConsoleReadByte { .. }
+        | Kind::AlphaConsoleWriteByte { .. }
         | Kind::EstablishByteSequenceLiteral { .. }
         | Kind::Constant(_)
         | Kind::BooleanNot { .. }
@@ -2586,7 +2588,9 @@ fn rewrite_block_scalars(block: &mut LegalizedScalarBlock, map: &DenseIdMap<Valu
                     }
                 }
             }
-            Kind::HostedWriteByteI32 { source, .. } => remap_val(source, map),
+            Kind::HostedWriteByteI32 { source, .. }
+            | Kind::AlphaConsoleWriteByte { source, .. } => remap_val(source, map),
+            Kind::AlphaConsoleReadByte { .. } => {}
             Kind::StructuralScalarFieldStore {
                 path,
                 value,

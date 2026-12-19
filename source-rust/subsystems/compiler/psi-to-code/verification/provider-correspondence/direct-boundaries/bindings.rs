@@ -77,7 +77,9 @@ impl DirectBindingSource {
             | CheckedBoundaryExecution::StaticInterruptContext
             | CheckedBoundaryExecution::StaticInterruptBeginCompletion
             | CheckedBoundaryExecution::StaticInterruptFinishCompletion
-            | CheckedBoundaryExecution::StaticInterruptArrivalFrame => {
+            | CheckedBoundaryExecution::StaticInterruptArrivalFrame
+            | CheckedBoundaryExecution::AlphaConsoleReadByte
+            | CheckedBoundaryExecution::AlphaConsoleWriteByte => {
                 Err("a direct native binding cannot supply this compiler-owned operation")
             }
         }

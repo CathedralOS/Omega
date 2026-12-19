@@ -304,6 +304,56 @@ impl<'a> Reviewer<'a> {
             }
             return Ok(());
         }
+        if let Some((alpha_intrinsic, expected_class, expected_service)) =
+            match declaration.declaration.as_ref().map(|row| row.execution) {
+                Some(terminal_psi::CheckedBoundaryExecution::AlphaConsoleReadByte) => Some((
+                    native_intrinsics::CompilerIntrinsicExecutionIdentity::AlphaConsoleReadByte,
+                    semantic_vocabulary::TerminalAuthorityClass::ProcessInput,
+                    "StandardInput",
+                )),
+                Some(terminal_psi::CheckedBoundaryExecution::AlphaConsoleWriteByte) => Some((
+                    native_intrinsics::CompilerIntrinsicExecutionIdentity::AlphaConsoleWriteByte,
+                    semantic_vocabulary::TerminalAuthorityClass::ProcessOutput,
+                    "StandardOutput",
+                )),
+                _ => None,
+            }
+        {
+            if self.context.target_profile != target::TargetProfile::AlphaBootstrap {
+                return Err(format!(
+                    "Alpha console primitive {boundary:?} requires target `alpha_bootstrap`"
+                ));
+            }
+            let expected = TerminalMechanismIdentity::CompilerIntrinsic(alpha_intrinsic);
+            if self.context.mechanism(boundary) != Some(&expected) {
+                return Err(format!(
+                    "Alpha console primitive {boundary:?} has no exact admitted execution"
+                ));
+            }
+            let exercised = self
+                .context
+                .physical_policy
+                .classify(expected)
+                .map_err(|error| {
+                    format!(
+                        "Alpha console primitive {boundary:?} has no physical classification: {:?}",
+                        error.mechanism()
+                    )
+                })?;
+            if exercised.classes() != [expected_class] {
+                return Err(format!(
+                    "Alpha console primitive {boundary:?} exercised unexpected host authority"
+                ));
+            }
+            if declaration.fixed_service_reach.is_empty()
+                && declaration.published_service_ceiling.is_empty()
+            {
+                return Err(format!(
+                    "Alpha console primitive {boundary:?} does not declare `{expected_service}` reach"
+                ));
+            }
+            return Ok(());
+        }
         if let Some(operation) = declaration
             .declaration
             .as_ref()

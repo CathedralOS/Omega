@@ -1257,6 +1257,8 @@ pub(super) fn checked_boundary_execution_from_intrinsic(
         Intrinsic::AccessMoveOut => CheckedBoundaryExecution::AccessMoveOut,
         Intrinsic::AccessRelocate => CheckedBoundaryExecution::AccessRelocate,
         Intrinsic::AccessView => CheckedBoundaryExecution::AccessView,
+        Intrinsic::AlphaConsoleReadByte => CheckedBoundaryExecution::AlphaConsoleReadByte,
+        Intrinsic::AlphaConsoleWriteByte => CheckedBoundaryExecution::AlphaConsoleWriteByte,
         Intrinsic::NumericPrimitive => return None,
     })
 }

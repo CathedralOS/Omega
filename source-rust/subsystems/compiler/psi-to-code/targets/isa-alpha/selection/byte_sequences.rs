@@ -141,6 +141,51 @@ impl Selector<'_> {
         Ok(())
     }
 
+    pub(super) fn alpha_console_read_byte(&mut self, destination: ValueId) -> Result<(), String> {
+        let dest_type = self
+            .value_types
+            .binary_search_by_key(&destination, |&(id, _)| id)
+            .ok()
+            .map(|pos| self.value_types[pos].1);
+        if !matches!(
+            dest_type,
+            Some(ClosedScalarType::Integer(integer))
+                if integer.bits() == 32 && integer.sign() == IntegerSign::Signed
+        ) {
+            return Err(format!(
+                "Alpha AlphaConsoleReadByte expects an i32 destination, found {dest_type:?}"
+            ));
+        }
+        self.code.push(Instruction::Read(Value(destination)));
+        Ok(())
+    }
+
+    pub(super) fn alpha_console_write_byte(
+        &mut self,
+        has_result: bool,
+        source: ValueId,
+    ) -> Result<(), String> {
+        if has_result {
+            return Err("Alpha AlphaConsoleWriteByte must not produce a result".into());
+        }
+        let source_type = self
+            .value_types
+            .binary_search_by_key(&source, |&(id, _)| id)
+            .ok()
+            .map(|pos| self.value_types[pos].1);
+        if !matches!(
+            source_type,
+            Some(ClosedScalarType::Integer(integer))
+                if integer.bits() == 8 && integer.sign() == IntegerSign::Unsigned
+        ) {
+            return Err(format!(
+                "Alpha AlphaConsoleWriteByte expects a u8 source, found {source_type:?}"
+            ));
+        }
+        self.code.push(Instruction::Write(Value(source)));
+        Ok(())
+    }
+
     // `BoundedOwned` stores `len` at offset 0 (inline bytes follow at +8);
     // `ViewSlot` stores `{ ptr, len }` with `len` at offset +8.
     pub(super) fn byte_sequence_length(

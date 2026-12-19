@@ -2208,6 +2208,10 @@ Tag 18 names ZeroedRun and carries one `StructuralTypeId` element index. It
 zeroes one aligned element of that type directly inside a `Granted & Vacant`
 extent and adopts it as a live `Run<P, T>` (`count == 1` when `length` and
 alignment satisfy `T`, `count == 0` otherwise).
+Tag 19 names AlphaConsoleReadByte and tag 20 names AlphaConsoleWriteByte, each
+with no additional tag payload; they designate the target-sealed AlphaBootstrapV5
+scalar stream primitives (`0x11 READ` and `0x12 WRITE`) admitted only on
+`alpha_bootstrap`.
 Other tags reject. Earlier formats reject at the header, before any table is
 decoded. Marker 275 retained the structural qualification rows and marker 273's
 machine-contract account of public result lifetimes. It refused formats 271,

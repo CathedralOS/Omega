@@ -829,6 +829,8 @@ pub(crate) fn assess_target_supply_with_analyses(
                 | terminal_psi::CheckedBoundaryExecution::RunSlice(_)
                 | terminal_psi::CheckedBoundaryExecution::ByteRun(_)
                 | terminal_psi::CheckedBoundaryExecution::ZeroedRun { .. }
+                | terminal_psi::CheckedBoundaryExecution::AlphaConsoleReadByte
+                | terminal_psi::CheckedBoundaryExecution::AlphaConsoleWriteByte
         ) || declaration.execution.static_interrupt_operation().is_some()
             || (matches!(
                 declaration.execution,
