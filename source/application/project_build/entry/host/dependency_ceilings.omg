@@ -23,6 +23,8 @@ public data Identity [copy] {
 public data Service [copy] {
     identity: Identity;
     name: |views|::FieldSpan;
+    imported_root: |views|::FieldSpan;
+    imported_stem: |views|::FieldSpan;
     // A nonempty alias is appended exactly once for every graph edge.
     // Its offset stays stable when the planner sorts by requester and alias.
     alias_offset: u64;

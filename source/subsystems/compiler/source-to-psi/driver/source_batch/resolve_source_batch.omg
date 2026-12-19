@@ -1208,7 +1208,12 @@ machine resolve_imports(
             resolved.has_file_selection = true;
             entry_binding.module_scope = |rside|::ROOT_SYMBOL;
             resolved.module_in_build_scope[0] = entry_file.dependency_scope == |provenance|::DEP_SCOPE_BUILD;
-            allocate_scopes(bytes, additional, selection.shared_count, selection.shared_count + selection.private_count, imports, bindings, resolved, 0);
+            let total_private_end: u64 = selection.shared_count + selection.private_count;
+            let deferred_private_end: u64 = match selection.provider_private_count <= selection.private_count {
+                true -> total_private_end -| selection.provider_private_count,
+                false -> selection.shared_count
+            };
+            allocate_scopes(bytes, additional, selection.shared_count, total_private_end, deferred_private_end, imports, bindings, resolved, 0);
             let named: ModuleResult = bind_namespaces(bytes, additional, @selection, bindings, resolved, 0);
             transition named in ModuleResult::Complete {
                 false -> named,
@@ -1399,6 +1404,7 @@ machine resolve_imports(
         pages: @[|batch|::ParsedSource],
         roots: u64,
         private_limit: u64,
+        deferred_private_limit: u64,
         imports: @[|selected|::SourceImportBinding],
         bindings: @mutable [ResolvedPage],
         resolved: @mutable |rside|::ResolvedSyntaxSideTable,
@@ -1419,7 +1425,7 @@ machine resolve_imports(
                 };
                 bindings[index] = ResolvedPage {
                     module_scope: owner,
-                    private_root: index >= roots && index < private_limit && !referenced,
+                    private_root: index >= roots && index < deferred_private_limit && !referenced,
                     ..
                 };
                 match owner > |rside|::ROOT_SYMBOL && (owner as u64) <= |rside|::MAX_SYMBOLS {
@@ -1433,7 +1439,7 @@ machine resolve_imports(
                     },
                     false -> {}
                 };
-                allocate_scopes(bytes, pages, roots, private_limit, imports, bindings, resolved, index + 1)
+                allocate_scopes(bytes, pages, roots, private_limit, deferred_private_limit, imports, bindings, resolved, index + 1)
             }
         }
     }

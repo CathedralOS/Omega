@@ -245,19 +245,20 @@ public machine record_admission_required(
 public machine admission_reason_message(
     reason: u8
 ) -> @[u8] {
-    match reason {
-        ADMISSION_PENDING_PROVIDERS -> "Build inputs still require package and provider admission (duplicate pending root providers)",
-        ADMISSION_CHILD_COMMITTED -> "Build inputs still require package and provider admission (child Build committed root bindings)",
-        ADMISSION_PROVIDER_INVALID -> "Build inputs still require package and provider admission (unaccounted provider selection)",
-        ADMISSION_NATIVE_INVALID -> "Build inputs still require package and provider admission (unaccounted native binding)",
-        ADMISSION_GROUP_INVALID -> "Build inputs still require package and provider admission (unaccounted test group)",
-        ADMISSION_TICKET_MISMATCH -> "Build inputs still require package and provider admission (Build ticket accounting mismatch)",
-        ADMISSION_REFLECTED_INVALID -> "Build inputs still require package and provider admission (unaccounted reflected service or option)",
-        ADMISSION_UNSAFE_INVALID -> "Build inputs still require package and provider admission (unadmitted unsafe atom enablement)",
-        ADMISSION_DEPENDENCY_COUNT -> "Build inputs still require package and provider admission (dependency registration overflow)",
-        ADMISSION_NON_ORDINARY_DEPENDENCY -> "Build inputs still require package and provider admission (non-ordinary dependency source or ceiling)",
-        ADMISSION_CHILD_QUERY -> "Build inputs still require package and provider admission (pending child Build query)",
-        ADMISSION_CHILD_SELECTIONS_CAPTURE -> "Build inputs still require package and provider admission (child provider or native selection capture failed)",
+    match {
+        reason == ADMISSION_PENDING_PROVIDERS -> "Build inputs still require package and provider admission (duplicate pending root providers)",
+        reason == ADMISSION_CHILD_COMMITTED -> "Build inputs still require package and provider admission (child Build committed root bindings)",
+        reason == ADMISSION_PROVIDER_INVALID -> "Build inputs still require package and provider admission (unaccounted provider selection)",
+        reason == ADMISSION_NATIVE_INVALID -> "Build inputs still require package and provider admission (unaccounted native binding)",
+        reason == ADMISSION_GROUP_INVALID -> "Build inputs still require package and provider admission (unaccounted test group)",
+        reason == ADMISSION_TICKET_MISMATCH -> "Build inputs still require package and provider admission (Build ticket accounting mismatch)",
+        reason == ADMISSION_REFLECTED_INVALID -> "Build inputs still require package and provider admission (unaccounted reflected service or option)",
+        reason == ADMISSION_UNSAFE_INVALID -> "Build inputs still require package and provider admission (unadmitted unsafe atom enablement)",
+        reason == ADMISSION_DEPENDENCY_COUNT -> "Build inputs still require package and provider admission (dependency registration overflow)",
+        reason == ADMISSION_NON_ORDINARY_DEPENDENCY -> "Build inputs still require package and provider admission (non-ordinary dependency source or ceiling)",
+        reason == ADMISSION_CHILD_QUERY -> "Build inputs still require package and provider admission (pending child Build query)",
+        reason == ADMISSION_CHILD_SELECTIONS_CAPTURE ->
+            "Build inputs still require package and provider admission (child provider or native selection capture failed)",
         _ -> "package admission refused without a recognized reason"
     }
 }

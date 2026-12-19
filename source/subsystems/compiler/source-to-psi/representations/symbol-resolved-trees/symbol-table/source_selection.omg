@@ -49,6 +49,7 @@ public data SourceRoots [copy] {
     // independently selected modules with no required import alias.
     shared_count: u64;
     private_count: u64;
+    provider_private_count: u64;
     namespace_count: u64;
     namespaces: [SourceNamespace; SRC_MAX_FILES];
 }

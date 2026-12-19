@@ -44,7 +44,7 @@ public data Reservations {
 public data Successors {
     reservations: Reservations;
     absent: [u64; |authored|::IMPORT_CAPACITY];
-    pool: [u8; 2097152];
+    pool: [u8; 4194304];
     captured: |local|::Captured;
 }
 
@@ -55,7 +55,7 @@ data RootInput {
     length: u64;
     used: u64;
     retained: u64;
-    pool: [u8; 1048576];
+    pool: [u8; 2097152];
     files: [|custody|::SourceFile; FILE_CAPACITY];
     requests: |authored|::EntryImports;
 }
@@ -72,7 +72,7 @@ public data Workspace {
     successors: Successors;
     successor_name: |custody|::TextSpan;
     successor_page: |syntax|::ParsedText;
-    pool: [u8; 1048576];
+    pool: [u8; 2097152];
     requests: |authored|::EntryImports;
     captured: |local|::Captured;
     source_length: u64;
@@ -142,6 +142,21 @@ machine owner_file<'stage, 'library>(
     }
 }
 
+public const MAX_EXTRA_MEMBERS: u64 = 128u64;
+public const MAX_EXTRA_MEMBER_TEXT: u64 = 16384u64;
+
+public data ExtraMember [copy] {
+    owner: u64;
+    stem: |custody|::TextSpan;
+}
+
+public data ExtraMembers {
+    rows: [ExtraMember; MAX_EXTRA_MEMBERS];
+    count: u64;
+    text: [u8; MAX_EXTRA_MEMBER_TEXT];
+    used: u64;
+}
+
 public machine retain<'stage, 'library>(
     source: @[u8],
     parsed: @|syntax|::ParsedText,
@@ -150,6 +165,26 @@ public machine retain<'stage, 'library>(
     inventory: @|capture|::Inventory,
     workspace: @mutable Workspace,
     origin: Origin<'stage, 'library>
+) -> |batch|::BatchResult
+    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    mutable empty_extras: ExtraMembers;
+    blocks? retain_with_extra(source, parsed, logical_path, prefix, inventory, workspace, origin, @empty_extras)
+}
+
+public machine retain_with_extra<'stage, 'library>(
+    source: @[u8],
+    parsed: @|syntax|::ParsedText,
+    logical_path: @[u8],
+    prefix: @[u8],
+    inventory: @|capture|::Inventory,
+    workspace: @mutable Workspace,
+    origin: Origin<'stage, 'library>,
+    extras: @ExtraMembers
 ) -> |batch|::BatchResult
     reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
     blocks?
@@ -179,32 +214,71 @@ public machine retain<'stage, 'library>(
         has_packages(origin) && !|service_declarations|::reserve(@mutable workspace.packages, @mutable workspace.requests) ->
             |batch|::BatchResult::InvalidSource,
         _ -> {
-            // Build can select a service even when Product code never names it.
-            let private_count: u64 = workspace.requests.local_count;
-            transition !page_imports(source, @parsed.roots, 0, 1, origin, @workspace.packages, @mutable workspace.requests, 0) {
+            let service_private_count: u64 = workspace.requests.local_count;
+            transition has_packages(origin) && extras.count != 0 && !reserve_extra_members(extras, @mutable workspace.requests, 0) {
                 true -> |batch|::BatchResult::InvalidSource,
                 false -> {
-                    copy_into(@mutable workspace.pool[..], source, 0);
-                    workspace.source_length = source.length;
-                    workspace.captured.used = match product || workspace.requests.local_count == 0 {
-                        true -> source.length,
-                        false -> |prelude|::seed_prelude(@mutable workspace.files[..], @mutable workspace.pool[..], source.length)
-                    };
-                    let result: |batch|::BatchResult = blocks? discover(origin, prefix, inventory, workspace, 0);
-                    transition result {
-                        |batch|::BatchResult::Complete { count } -> {
-                            transition blocks? capture_successors(logical_path, prefix, inventory, workspace, 0) {
-                                false -> |batch|::BatchResult::PageCapacity,
-                                true -> {
-                                    workspace.retained = count;
-                                    transition product && !prepare_product(origin, logical_path, private_count, workspace) {
-                                        true -> |batch|::BatchResult::InvalidSource,
-                                        false -> result
+                    // Build can select a service or provider even when Product code never names it.
+                    let private_count: u64 = workspace.requests.local_count;
+                    let provider_private_count: u64 = private_count -| service_private_count;
+                    transition !page_imports(source, @parsed.roots, 0, 1, origin, @workspace.packages, @mutable workspace.requests, 0) {
+                        true -> |batch|::BatchResult::InvalidSource,
+                        false -> {
+                            copy_into(@mutable workspace.pool[..], source, 0);
+                            workspace.source_length = source.length;
+                            workspace.captured.used = match product || workspace.requests.local_count == 0 {
+                                true -> source.length,
+                                false -> |prelude|::seed_prelude(@mutable workspace.files[..], @mutable workspace.pool[..], source.length)
+                            };
+                            let result: |batch|::BatchResult = blocks? discover(origin, prefix, inventory, workspace, 0);
+                            transition result {
+                                |batch|::BatchResult::Complete { count } -> {
+                                    transition blocks? capture_successors(logical_path, prefix, inventory, workspace, 0) {
+                                        false -> |batch|::BatchResult::PageCapacity,
+                                        true -> {
+                                            workspace.retained = count;
+                                            transition product && !prepare_product(origin, logical_path, private_count, workspace) {
+                                                true -> |batch|::BatchResult::InvalidSource,
+                                                false -> {
+                                                    workspace.prepared.roots.provider_private_count = provider_private_count;
+                                                    result
+                                                }
+                                            }
+                                        }
                                     }
-                                }
+                                },
+                                _ -> result
                             }
-                        },
-                        _ -> result
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine reserve_extra_members(
+        extras: @ExtraMembers,
+        files: @mutable |authored|::EntryImports,
+        index: u64
+    ) -> bool
+        requires index <= extras.count
+        terminates by extras.count - index
+    {
+        transition {
+            index == extras.count -> true,
+            index >= extras.rows.length || extras.used > extras.text.length -> false,
+            _ -> {
+                let row: ExtraMember = extras.rows[index];
+                let start: u64 = row.stem.start;
+                let len: u64 = row.stem.len;
+                transition {
+                    len == 0 || start > extras.used || len > extras.used - start -> false,
+                    _ -> {
+                        let slot: u64 = |authored|::enqueue_member(@extras.text[start..start + len], row.owner, files);
+                        transition slot < files.local_count && slot < files.local_paths.length {
+                            false -> false,
+                            true -> reserve_extra_members(extras, files, index + 1)
+                        }
                     }
                 }
             }

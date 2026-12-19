@@ -485,19 +485,102 @@ public machine check_product<'stage, 'library>(
     crashes? Trap
     crashes? Abort
 {
-    let loaded: SourceCheck = blocks? lower_product(origin, source, logical_path, prefix, inventory, inputs, workspace);
+    mutable empty_children: |child_selections|::Retained;
+    let loaded: SourceCheck = blocks? lower_product(origin, source, logical_path, prefix, inventory, @empty_children, inputs, workspace);
     check_lowered_product(loaded, source, logical_path, inputs, workspace)
 }
 
 // Pending means the entry and its pages have been lowered. A bound
 // Product resolves its Build selections here, before Stage 06 checks
 // calls through those members.
+machine retain_product_with_providers<'stage, 'library>(
+    origin: |build_sources|::Origin<'stage, 'library>,
+    source: @[u8],
+    logical_path: @[u8],
+    prefix: @[u8],
+    inventory: @|capture|::Inventory,
+    retained_children: @|child_selections|::Retained,
+    inputs: @mutable |build_sources|::Workspace,
+    parsed: @|syntax|::ParsedText
+) -> bool
+    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    mutable extras: |build_sources|::ExtraMembers;
+    let first: |batch|::BatchResult = blocks? |build_sources|::retain_with_extra(source, parsed, logical_path, prefix, inventory, inputs, origin, @extras);
+    transition first in |batch|::BatchResult::Complete {
+        false -> false,
+        true ->
+            match retained_children.provider_count == 0u64 {
+                true -> true,
+                false ->
+                    blocks? expand_providers(
+                        origin,
+                        source,
+                        logical_path,
+                        prefix,
+                        inventory,
+                        retained_children,
+                        inputs,
+                        parsed,
+                        @mutable extras,
+                        |child_selections|::MAX_CHILD_PROVIDERS
+                    )
+            }
+    }
+
+    machine expand_providers<'stage, 'library>(
+        origin: |build_sources|::Origin<'stage, 'library>,
+        source: @[u8],
+        logical_path: @[u8],
+        prefix: @[u8],
+        inventory: @|capture|::Inventory,
+        retained_children: @|child_selections|::Retained,
+        inputs: @mutable |build_sources|::Workspace,
+        parsed: @|syntax|::ParsedText,
+        extras: @mutable |build_sources|::ExtraMembers,
+        remaining: u64
+    ) -> bool
+        reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+    {
+        transition {
+            remaining == 0u64 -> true,
+            !|child_selections|::collect_missing_providers(retained_children, inputs, extras) -> true,
+            _ -> {
+                let next: |batch|::BatchResult = blocks? |build_sources|::retain_with_extra(
+                    source,
+                    parsed,
+                    logical_path,
+                    prefix,
+                    inventory,
+                    inputs,
+                    origin,
+                    extras
+                );
+                transition next in |batch|::BatchResult::Complete {
+                    false -> false,
+                    true ->
+                        blocks? expand_providers(origin, source, logical_path, prefix, inventory, retained_children, inputs, parsed, extras, remaining - 1u64)
+                }
+            }
+        }
+    }
+}
+
 machine lower_product<'stage, 'library>(
     origin: |build_sources|::Origin<'stage, 'library>,
     source: @[u8],
     logical_path: @[u8],
     prefix: @[u8],
     inventory: @|capture|::Inventory,
+    retained_children: @|child_selections|::Retained,
     inputs: @mutable |build_sources|::Workspace,
     workspace: @mutable |frontend|::Stage06Workspace
 ) -> SourceCheck
@@ -510,7 +593,7 @@ machine lower_product<'stage, 'library>(
     workspace.verdict.admitted = false;
     transition {
         logical_path.length == 0 -> SourceCheck::InvalidImports,
-        !(blocks? |build_sources|::retain(source, @workspace.parsed, logical_path, prefix, inventory, inputs, origin) in |batch|::BatchResult::Complete) ->
+        !blocks? retain_product_with_providers(origin, source, logical_path, prefix, inventory, retained_children, inputs, @workspace.parsed) ->
             SourceCheck::InvalidImports,
         _ -> {
             let resolved: |resolver|::ModuleResult = |build_sources|::resolve_entry(@workspace.parsed.roots, inputs, @mutable workspace.resolved);
@@ -3640,7 +3723,16 @@ machine prepare_bound_member<'stage, 'library>(
                             |bound|::Preparation::ParseFailed,
                         _ -> {
                             let logical_path: @[u8] = @product.pool[..path.len];
-                            let loaded: SourceCheck = blocks? lower_product(origin, source, logical_path, prefix, inventory, pages, @mutable product.checked);
+                            let loaded: SourceCheck = blocks? lower_product(
+                                origin,
+                                source,
+                                logical_path,
+                                prefix,
+                                inventory,
+                                retained_children,
+                                pages,
+                                @mutable product.checked
+                            );
                             let count: u64 = pages.packages.ceilings.count;
                             let index: u64 = match loaded in SourceCheck::Pending {
                                 true -> bind_services(pages, @product.checked.resolved, 0, count),
