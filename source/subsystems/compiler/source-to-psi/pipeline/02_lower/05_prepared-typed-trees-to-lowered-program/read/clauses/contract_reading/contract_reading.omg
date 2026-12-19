@@ -1,3 +1,11 @@
+// Package entry point for Stage 05 `read/clauses/contract_reading`.
+//
+// Directory map:
+// - `contract_reading.omg`: package entry point wiring contract clauses and clause reading.
+// - `contracts.omg`: contract clause representations and validation.
+// - `reading.omg`: clause source reading helpers.
+// - `contract_reading_test.omg`: Psi + native verification suite.
+
 use contracts.omg as ct;
 use reading.omg as rd;
 

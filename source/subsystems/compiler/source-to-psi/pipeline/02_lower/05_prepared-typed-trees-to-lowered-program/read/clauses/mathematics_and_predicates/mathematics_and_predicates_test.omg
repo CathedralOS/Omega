@@ -1,6 +1,6 @@
 use mathematics.omg as math;
 use predicates.omg as preds;
-use mathematics_and_predicates_entrypoints.omg as entry;
+use mathematics_and_predicates.omg as entry;
 
 public trait Stage05MathematicsAndPredicatesTests {
     machine run()

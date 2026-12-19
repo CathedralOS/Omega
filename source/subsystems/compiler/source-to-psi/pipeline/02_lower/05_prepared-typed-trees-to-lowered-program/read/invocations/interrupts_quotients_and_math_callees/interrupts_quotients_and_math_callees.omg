@@ -1,4 +1,12 @@
-// Unified package entrypoints for stage05 interrupts, quotients, and mathematical callees.
+// Package entry point for Stage 05 `read/invocations/interrupts_quotients_and_math_callees`.
+//
+// Directory map:
+// - `interrupts_quotients_and_math_callees.omg`: package entry point wiring interrupt, quotient, and math callees.
+// - `installed_interrupts.omg`: installed interrupt invocation lowering.
+// - `mathematical_callees.omg`: mathematical callee lowering.
+// - `quotients.omg`: quotient call lowering.
+// - `interrupts_quotients_and_math_callees_test.omg`: Psi + native verification suite.
+
 use installed_interrupts.omg;
 use mathematical_callees.omg;
 use quotients.omg;

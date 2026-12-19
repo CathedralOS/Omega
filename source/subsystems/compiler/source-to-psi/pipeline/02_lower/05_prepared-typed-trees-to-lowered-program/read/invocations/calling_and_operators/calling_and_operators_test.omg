@@ -1,5 +1,5 @@
 use calling.omg as cl;
-use calling_and_operators_entrypoints.omg as ep;
+use calling_and_operators.omg as ep;
 use source_operators.omg as sop;
 
 public trait Stage05CallingAndOperatorsTests {

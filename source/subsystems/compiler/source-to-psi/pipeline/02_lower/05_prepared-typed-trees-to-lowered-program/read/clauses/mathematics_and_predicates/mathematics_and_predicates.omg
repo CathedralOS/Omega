@@ -1,3 +1,11 @@
+// Package entry point for Stage 05 `read/clauses/mathematics_and_predicates`.
+//
+// Directory map:
+// - `mathematics_and_predicates.omg`: package entry point wiring mathematical clause terms and predicates.
+// - `mathematics.omg`: mathematical clause term lowering.
+// - `predicates.omg`: logical predicate clause lowering.
+// - `mathematics_and_predicates_test.omg`: Psi + native verification suite.
+
 use mathematics.omg as math;
 use predicates.omg as preds;
 

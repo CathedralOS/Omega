@@ -1,6 +1,6 @@
 use collections.omg as col;
 use layout_and_borrows.omg as lb;
-use primitives_entrypoints.omg as entry;
+use primitives.omg as entry;
 
 public trait Stage05CallPrimitivesTests {
     machine run()

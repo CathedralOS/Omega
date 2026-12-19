@@ -1,6 +1,6 @@
 use selection.omg as sel;
 use statements.omg as st;
-use statements_and_selection_entrypoints.omg as entry;
+use statements_and_selection.omg as entry;
 
 public trait Stage05CallStatementsAndSelectionTests {
     machine run()

@@ -1,6 +1,6 @@
 use helpers.omg as hlp;
 use applied_operations.omg as ao;
-use terms_helpers_and_applied_entrypoints.omg as entry;
+use terms_helpers_and_applied.omg as entry;
 
 public trait Stage05ClauseTermsHelpersAndAppliedTests {
     machine run()

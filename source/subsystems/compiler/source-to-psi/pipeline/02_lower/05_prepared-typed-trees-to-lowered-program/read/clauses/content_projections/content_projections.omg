@@ -1,6 +1,10 @@
-// Stage 05 Core `Content` projection header validation, contract projection
-// selection, and closed effect-free projection body admission
-// (ported 1:1 from `read/storage/content_projections/{content_projections,body}.rs`).
+// Package entry point for Stage 05 `read/clauses/content_projections`.
+// Content algebra classification and projection header validation.
+//
+// Directory map:
+// - `content_projections.omg`: package entry point for content algebra and projection header checks.
+// - `naturals.omg`: natural-number content lowering and cast expression validation.
+// - `content_projections_test.omg`: Psi + native verification suite.
 
 public const VOCAB_NONE: u64 = 0u64;
 public const VOCAB_CONTENT: u64 = 1u64;

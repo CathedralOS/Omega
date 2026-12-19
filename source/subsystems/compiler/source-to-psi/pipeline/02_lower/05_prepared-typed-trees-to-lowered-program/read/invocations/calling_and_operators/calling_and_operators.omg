@@ -1,4 +1,11 @@
-// Package facade wiring all sibling Stage 05 `read/invocations/calling_and_operators` modules.
+// Package entry point for Stage 05 `read/invocations/calling_and_operators`.
+//
+// Directory map:
+// - `calling_and_operators.omg`: package entry point wiring invocation calling rules and source operators.
+// - `calling.omg`: machine and callable invocation lowering.
+// - `source_operators.omg`: source-level operator call lowering.
+// - `calling_and_operators_test.omg`: Psi + native verification suite.
+
 use calling.omg as cl;
 use source_operators.omg as sop;
 
