@@ -639,10 +639,7 @@ fn contract_inner(
                                 SelectedTerminator::Jump {
                                     instruction,
                                     successor,
-                                } => (
-                                    instruction.provenance.clone().into_data(),
-                                    successor.clone(),
-                                ),
+                                } => (instruction.provenance.clone(), successor.clone()),
                                 SelectedTerminator::EliminateEmpty { .. }
                                 | SelectedTerminator::InvokeNoNormal { .. }
                                 | SelectedTerminator::OperationInvokeNoNormal { .. }
@@ -677,8 +674,8 @@ fn contract_inner(
                                 let old_succ = &mut terminator_successors_mut(a_term)[succ_idx];
                                 let a_edge = old_succ.psi_edge;
                                 let mut combined_work = std::mem::take(&mut old_succ.work);
-                                combined_work.extend(e_jump_work);
-                                combined_work.extend(new_succ.work);
+                                merge_work_settlements(&mut combined_work, e_jump_work);
+                                merge_work_settlements(&mut combined_work, new_succ.work);
                                 new_succ.work = combined_work;
                                 **old_succ = new_succ;
                                 a_edge
@@ -687,7 +684,7 @@ fn contract_inner(
                             e_prov.edges.extend(e_edge);
                             merge_provenance(
                                 &mut terminator_instruction_mut(a_term).provenance,
-                                e_prov,
+                                &e_prov,
                             );
                             removed[e_pos] = true;
                             id_to_pos[e_id.0 as usize] = usize::MAX;
@@ -708,10 +705,7 @@ fn contract_inner(
                                 SelectedTerminator::Jump {
                                     instruction,
                                     successor,
-                                } => (
-                                    instruction.provenance.clone().into_data(),
-                                    successor.clone(),
-                                ),
+                                } => (instruction.provenance.clone(), successor.clone()),
                                 SelectedTerminator::EliminateEmpty { .. }
                                 | SelectedTerminator::InvokeNoNormal { .. }
                                 | SelectedTerminator::OperationInvokeNoNormal { .. }
@@ -747,9 +741,9 @@ fn contract_inner(
                                 let mut extra = e_prov;
                                 extra.edges.extend(a_edge);
                                 extra.edges.extend(e_edge);
-                                extra.work.extend(a_work);
-                                extra.work.extend(e_work);
-                                merge_provenance(&mut instruction.provenance, extra);
+                                merge_work_settlements(&mut extra.work, a_work);
+                                merge_work_settlements(&mut extra.work, e_work);
+                                merge_provenance(&mut instruction.provenance, &extra);
                                 *successor = new_succ;
                             }
                             removed[e_pos] = true;
@@ -767,7 +761,7 @@ fn contract_inner(
                                     instruction,
                                     successor,
                                 } => (
-                                    instruction.provenance.clone().into_data(),
+                                    instruction.provenance.clone(),
                                     successor.psi_edge,
                                     successor.work.clone(),
                                     successor.bindings.clone(),
@@ -795,7 +789,7 @@ fn contract_inner(
                                 | SelectedTerminator::TailCall { .. } => unreachable!(),
                             };
                             a_prov.edges.extend(a_edge);
-                            a_prov.work.extend(a_work);
+                            merge_work_settlements(&mut a_prov.work, a_work);
                             let copies = emit_binding_copies(
                                 function,
                                 &bindings,
@@ -821,10 +815,10 @@ fn contract_inner(
                                             | SelectedInstructionKind::Vector128ToFloat64
                                     )
                                 }) {
-                                    merge_provenance(&mut first.provenance, leftover);
+                                    merge_provenance(&mut first.provenance, &leftover);
                                 } else {
                                     let term_inst = terminator_instruction_mut(&mut b_terminator);
-                                    merge_provenance(&mut term_inst.provenance, leftover);
+                                    merge_provenance(&mut term_inst.provenance, &leftover);
                                 }
                             }
                             let a_source_origin = function.blocks[a_pos].origin;
@@ -872,7 +866,7 @@ fn contract_inner(
                                     instruction,
                                     successor,
                                 } => (
-                                    instruction.provenance.clone().into_data(),
+                                    instruction.provenance.clone(),
                                     successor.psi_edge,
                                     successor.work.clone(),
                                 ),
@@ -905,7 +899,7 @@ fn contract_inner(
                                     instruction,
                                     successor,
                                 } => (
-                                    instruction.provenance.clone().into_data(),
+                                    instruction.provenance.clone(),
                                     successor.psi_edge,
                                     successor.work.clone(),
                                     successor.bindings.clone(),
@@ -932,15 +926,11 @@ fn contract_inner(
                                 | SelectedTerminator::Return { .. }
                                 | SelectedTerminator::TailCall { .. } => unreachable!(),
                             };
-                            combined.operations.extend(e_prov.operations);
-                            combined.values.extend(e_prov.values);
+                            merge_provenance(&mut combined, &e_prov);
                             combined.edges.extend(a_edge);
-                            combined.edges.extend(e_prov.edges);
                             combined.edges.extend(e_edge);
-                            combined.obligations.extend(e_prov.obligations);
-                            combined.work.extend(a_work);
-                            combined.work.extend(e_prov.work);
-                            combined.work.extend(e_work);
+                            merge_work_settlements(&mut combined.work, a_work);
+                            merge_work_settlements(&mut combined.work, e_work);
                             let e_instructions =
                                 std::mem::take(&mut function.blocks[e_pos].instructions);
                             let copies = emit_binding_copies(
@@ -969,10 +959,10 @@ fn contract_inner(
                                             | SelectedInstructionKind::Vector128ToFloat64
                                     )
                                 }) {
-                                    merge_provenance(&mut first.provenance, leftover);
+                                    merge_provenance(&mut first.provenance, &leftover);
                                 } else {
                                     let term_inst = terminator_instruction_mut(&mut b_terminator);
-                                    merge_provenance(&mut term_inst.provenance, leftover);
+                                    merge_provenance(&mut term_inst.provenance, &leftover);
                                 }
                             }
                             let a_source_origin = function.blocks[a_pos].origin;
@@ -1234,6 +1224,12 @@ fn tail_duplicate_empty_returns(
         Vec::new()
     };
 
+    let origin_index = if has_return_scalar_candidate {
+        selected_instructions::compaction::OriginInstructionIndex::from_function(function)
+    } else {
+        selected_instructions::compaction::OriginInstructionIndex::default()
+    };
+
     // Identify `ReturnUnit` / `ReturnScalar` blocks with empty body (or a single
     // value-forwarding `CopyI64`/`CopyFloat64` feeding `ReturnScalar`) eligible for
     // duplication.
@@ -1242,7 +1238,7 @@ fn tail_duplicate_empty_returns(
         ret_inst: SelectedInstruction,
         /// Source virtual register read before any single-copy forwarding.
         source_vreg: Option<VirtualRegisterId>,
-        copy_prov: Option<selected_instructions::SelectedInstructionProvenanceData>,
+        copy_prov: Option<SelectedInstructionProvenance>,
         psi_return_edge: semantic_vocabulary::EdgeId,
     }
     let mut candidates: Vec<ReturnCandidate> = Vec::new();
@@ -1296,6 +1292,8 @@ fn tail_duplicate_empty_returns(
                     && copy.operands[1].virtual_register
                         == instruction.operands[0].virtual_register
                     && copy.clobbers.is_empty()
+                    && copy.implicit_uses.is_empty()
+                    && copy.implicit_defs.is_empty()
                     && !has_mem_access
                         .get(copy.id.0 as usize)
                         .copied()
@@ -1318,7 +1316,7 @@ fn tail_duplicate_empty_returns(
                     pos,
                     ret_inst: instruction.clone(),
                     source_vreg: Some(copy.operands[0].virtual_register),
-                    copy_prov: Some(copy.provenance.as_data().clone()),
+                    copy_prov: Some(copy.provenance.clone()),
                     psi_return_edge: *psi_return_edge,
                 });
             }
@@ -1407,17 +1405,20 @@ fn tail_duplicate_empty_returns(
         };
 
         let mut ret_clone = candidate.ret_inst.clone();
-        ret_clone.id = SelectedInstructionId(*next_inst_id);
-        *next_inst_id = next_inst_id.saturating_add(1);
-        let mut combined = a_jump.provenance.as_data().clone();
+        let mut combined = a_jump.provenance.clone();
         if let Some(edge) = a_succ.psi_edge {
             combined.edges.push(edge);
         }
-        combined.work.extend(a_succ.work.iter().cloned());
-        merge_provenance(&mut ret_clone.provenance, combined);
+        merge_work_settlements(&mut combined.work, a_succ.work.iter().copied());
+        merge_provenance(&mut ret_clone.provenance, &combined);
         if let Some(copy_prov) = &candidate.copy_prov {
-            merge_provenance(&mut ret_clone.provenance, copy_prov.clone());
+            merge_provenance(&mut ret_clone.provenance, copy_prov);
         }
+        if !ret_clone.provenance.work_settles_only_claimed_sites() {
+            continue;
+        }
+        ret_clone.id = SelectedInstructionId(*next_inst_id);
+        *next_inst_id = next_inst_id.saturating_add(1);
 
         if let Some(mut arg_vreg) = resolved_operand {
             // Collapse trailing single-use forwarding copies (`EdgeTransfer`
@@ -1432,10 +1433,13 @@ fn tail_duplicate_empty_returns(
                 && last.operands.len() == 2
                 && last.operands[1].virtual_register == arg_vreg
                 && last.clobbers.is_empty()
+                && last.implicit_uses.is_empty()
+                && last.implicit_defs.is_empty()
                 && !has_mem_access
                     .get(last.id.0 as usize)
                     .copied()
                     .unwrap_or(false)
+                && !origin_index.has_other(last.id, arg_vreg)
                 && vreg_uses.get(arg_vreg.0 as usize).copied().unwrap_or(0) == 1
                 && let Some(dst_meta) = function.virtual_registers.get(arg_vreg.0 as usize)
                 && dst_meta.entry_fixed_view.is_none()
@@ -1451,8 +1455,13 @@ fn tail_duplicate_empty_returns(
                 && let Some(src_meta) = function.virtual_registers.get(src_vreg.0 as usize)
                 && src_meta.class == dst_meta.class
             {
-                let popped = function.blocks[a_pos].instructions.pop().unwrap();
-                merge_provenance(&mut ret_clone.provenance, popped.provenance.into_data());
+                let mut next_prov = ret_clone.provenance.clone();
+                merge_provenance(&mut next_prov, &last.provenance);
+                if !next_prov.work_settles_only_claimed_sites() {
+                    break;
+                }
+                let _ = function.blocks[a_pos].instructions.pop().unwrap();
+                ret_clone.provenance = next_prov;
                 arg_vreg = src_vreg;
             }
             ret_clone.operands[0].virtual_register = arg_vreg;
@@ -1772,7 +1781,7 @@ fn jump_instruction_is_plain(inst: &SelectedInstruction, has_mem_access: &[bool]
     inst.kind == SelectedInstructionKind::Jump
         && inst.operands.is_empty()
         && inst.clobbers.is_empty()
-        && inst.provenance.obligations.is_empty()
+        && !inst.provenance.has_any_obligations()
         && !has_mem_access
             .get(inst.id.0 as usize)
             .copied()
@@ -1960,19 +1969,21 @@ fn can_fold_target(
         || !jump_to_b.provenance.edges.is_empty()
         || !jump_to_b.provenance.operations.is_empty()
         || !jump_to_b.provenance.values.is_empty()
+        || jump_to_b.provenance.has_any_obligations()
         || via_edge.is_some_and(|(_, a_jump, a_succ)| {
             !a_succ.work.is_empty()
                 || !a_jump.provenance.work.is_empty()
                 || !a_jump.provenance.edges.is_empty()
                 || !a_jump.provenance.operations.is_empty()
                 || !a_jump.provenance.values.is_empty()
+                || a_jump.provenance.has_any_obligations()
         });
     !(has_merged_provenance && !has_live_binding && !terminator_accepts_merged_edges(&b.terminator))
 }
 
 struct EmittedCopies {
     instructions: Vec<SelectedInstruction>,
-    leftover: Option<selected_instructions::SelectedInstructionProvenanceData>,
+    leftover: Option<SelectedInstructionProvenance>,
 }
 
 fn emit_binding_copies(
@@ -1982,7 +1993,7 @@ fn emit_binding_copies(
     catalog: &PreparedRegisterConstraintCatalog,
     next_inst_id: &mut u32,
     source_edge: Option<semantic_vocabulary::EdgeId>,
-    pending: selected_instructions::SelectedInstructionProvenanceData,
+    pending: SelectedInstructionProvenance,
 ) -> Result<EmittedCopies, SelectedInstructionError> {
     let mut copies = Vec::new();
     let mut pending = Some(pending);
@@ -1999,11 +2010,10 @@ fn emit_binding_copies(
         *next_inst_id = next_inst_id
             .checked_add(1)
             .ok_or_else(SelectedInstructionError::custody)?;
-        let mut data = pending.take().unwrap_or_default();
-        data.values.push(binding.semantic.parameter);
-        data.edges.extend(source_edge);
-        sort_dedup_provenance(&mut data);
-        let provenance = SelectedInstructionProvenance::from_data(data);
+        let mut provenance = pending.take().unwrap_or_default();
+        provenance.values.push(binding.semantic.parameter);
+        provenance.edges.extend(source_edge);
+        sort_dedup_provenance(&mut provenance);
 
         let class = function.virtual_registers[parameter.0 as usize].class;
         let (kind, key) = copy_spec
@@ -2024,12 +2034,12 @@ fn emit_binding_copies(
             };
     }
 
-    let leftover = pending.filter(|data| {
-        !data.operations.is_empty()
-            || !data.values.is_empty()
-            || !data.edges.is_empty()
-            || !data.obligations.is_empty()
-            || !data.work.is_empty()
+    let leftover = pending.filter(|prov| {
+        !prov.operations.is_empty()
+            || !prov.values.is_empty()
+            || !prov.edges.is_empty()
+            || prov.has_any_obligations()
+            || !prov.work.is_empty()
     });
     Ok(EmittedCopies {
         instructions: copies,
@@ -2056,61 +2066,81 @@ fn sort_dedup_provenance(data: &mut selected_instructions::SelectedInstructionPr
         }
         data.edges.dedup();
     }
+    if data.obligations.len() > 1 {
+        if !data.obligations.is_sorted() {
+            data.obligations.sort_unstable();
+        }
+        data.obligations.dedup();
+    }
+}
+
+fn merge_work_settlements(
+    target: &mut Vec<operation_evidence::provenance::WorkSettlement>,
+    extra: impl IntoIterator<Item = operation_evidence::provenance::WorkSettlement>,
+) {
+    for item in extra {
+        if let Some(existing) = target.iter_mut().find(|w| w.site == item.site) {
+            existing.units = existing.units.saturating_add(item.units);
+        } else {
+            target.push(item);
+        }
+    }
 }
 
 fn merge_provenance(
     target: &mut SelectedInstructionProvenance,
-    extra: selected_instructions::SelectedInstructionProvenanceData,
+    extra: &SelectedInstructionProvenance,
 ) {
     if extra.operations.is_empty()
         && extra.values.is_empty()
         && extra.edges.is_empty()
-        && extra.obligations.is_empty()
+        && !extra.has_any_obligations()
         && extra.work.is_empty()
     {
         return;
     }
-    let mut data = target.clone().into_data();
     if !extra.operations.is_empty() {
-        data.operations.extend(extra.operations);
-        if data.operations.len() > 1 {
-            if !data.operations.is_sorted() {
-                data.operations.sort_unstable();
+        target.operations.extend(extra.operations.iter().copied());
+        if target.operations.len() > 1 {
+            if !target.operations.is_sorted() {
+                target.operations.sort_unstable();
             }
-            data.operations.dedup();
+            target.operations.dedup();
         }
     }
     if !extra.values.is_empty() {
-        data.values.extend(extra.values);
-        if data.values.len() > 1 {
-            if !data.values.is_sorted() {
-                data.values.sort_unstable();
+        target.values.extend(extra.values.iter().copied());
+        if target.values.len() > 1 {
+            if !target.values.is_sorted() {
+                target.values.sort_unstable();
             }
-            data.values.dedup();
+            target.values.dedup();
         }
     }
     if !extra.edges.is_empty() {
-        data.edges.extend(extra.edges);
-        if data.edges.len() > 1 {
-            if !data.edges.is_sorted() {
-                data.edges.sort_unstable();
+        target.edges.extend(extra.edges.iter().copied());
+        if target.edges.len() > 1 {
+            if !target.edges.is_sorted() {
+                target.edges.sort_unstable();
             }
-            data.edges.dedup();
+            target.edges.dedup();
         }
     }
     if !extra.obligations.is_empty() {
-        data.obligations.extend(extra.obligations);
-        if data.obligations.len() > 1 {
-            if !data.obligations.is_sorted() {
-                data.obligations.sort_unstable();
+        target.obligations.extend(extra.obligations.iter().copied());
+        if target.obligations.len() > 1 {
+            if !target.obligations.is_sorted() {
+                target.obligations.sort_unstable();
             }
-            data.obligations.dedup();
+            target.obligations.dedup();
         }
     }
     if !extra.work.is_empty() {
-        data.work.extend(extra.work);
+        merge_work_settlements(&mut target.work, extra.work.iter().copied());
     }
-    *target = SelectedInstructionProvenance::from_data(data);
+    if !extra.inlined_obligations().is_empty() {
+        target.extend_inlined_obligations(extra.inlined_obligations().iter().copied());
+    }
 }
 
 fn shift_settlements(
@@ -2218,7 +2248,10 @@ pub(crate) fn fuse_compare_zero_branches(
         .iter()
         .map(|reg| reg.class == expected_class)
         .collect();
-    let settlements = &function.contracts.boundary_settlements;
+    let origin_index =
+        selected_instructions::compaction::OriginInstructionIndex::from_function(function);
+    let contracts_ref = std::sync::Arc::clone(&function.contracts);
+    let settlements = &contracts_ref.boundary_settlements;
     for block in function.blocks.iter_mut() {
         let Some(last) = block.instructions.last() else {
             continue;
@@ -2232,8 +2265,9 @@ pub(crate) fn fuse_compare_zero_branches(
                 }
         ) || last.operands.len() != 1
             || last.operands[0].access != register_model::RegisterOperandAccess::Use
-            || !last.provenance.obligations.is_empty()
+            || last.provenance.has_any_obligations()
             || mem_inst_ids.binary_search(&last.id).is_ok()
+            || origin_index.has_any(last.id)
         {
             continue;
         }
@@ -2284,6 +2318,11 @@ pub(crate) fn fuse_compare_zero_branches(
             | SelectedTerminator::Return { .. }
             | SelectedTerminator::TailCall { .. } => continue,
         };
+        let mut merged_prov = terminator_instruction(&block.terminator).provenance.clone();
+        merge_provenance(&mut merged_prov, &last.provenance);
+        if !merged_prov.work_settles_only_claimed_sites() {
+            continue;
+        }
         let cmp = block.instructions.pop().expect("checked last above");
         let term = terminator_instruction_mut(&mut block.terminator);
         term.kind = new_kind;
@@ -2292,9 +2331,10 @@ pub(crate) fn fuse_compare_zero_branches(
         term.implicit_uses = implicit_uses.clone();
         term.implicit_defs = implicit_defs.clone();
         term.clobbers = clobbers.clone();
-        merge_provenance(&mut term.provenance, cmp.provenance.into_data());
+        term.provenance = merged_prov;
         any_fused = true;
     }
+    drop(contracts_ref);
     if any_fused {
         selected_instructions::compaction::renumber_function(function);
     }
@@ -2402,10 +2442,14 @@ fn fuse_multiply_add_inner(
         mem_inst_ids.sort_unstable();
     }
     let has_settlements = !function.boundary_settlements.is_empty();
+    let origin_index =
+        selected_instructions::compaction::OriginInstructionIndex::from_function(function);
     let mut settlement_remaps: Vec<(SelectedBlockId, Vec<u32>)> = Vec::new();
     let mut deleted: Vec<bool> = Vec::new();
+    let mut block_settlement_indices: Vec<usize> = Vec::new();
     let mut any_fused = false;
 
+    let contracts_ref = std::sync::Arc::clone(&function.contracts);
     for block in function.blocks.iter_mut() {
         if !block_has_mul_before_add(&block.instructions) {
             continue;
@@ -2413,13 +2457,24 @@ fn fuse_multiply_add_inner(
         let len = block.instructions.len();
         deleted.clear();
         deleted.resize(len, false);
+        block_settlement_indices.clear();
+        if has_settlements {
+            for settlement in &contracts_ref.boundary_settlements {
+                if settlement.block == block.id {
+                    block_settlement_indices.push(settlement.instruction_index as usize);
+                }
+            }
+        }
         let mut block_changed = false;
 
         for i in 0..len {
             if deleted[i] {
                 continue;
             }
-            let (lhs_op, rhs_op, prod_reg, mul_has_work_or_obl) = {
+            if !block_settlement_indices.is_empty() && block_settlement_indices.contains(&i) {
+                continue;
+            }
+            let (lhs_op, rhs_op, prod_reg, mul_has_work, mul_has_obl) = {
                 let mul = &block.instructions[i];
                 if !matches!(
                     mul.kind,
@@ -2453,6 +2508,7 @@ fn fuse_multiply_add_inner(
                     || defs[p_idx] != 1
                     || uses[p_idx] != 1
                     || pinned_or_tied[p_idx]
+                    || origin_index.has_other(mul.id, prod)
                     || !is_expected_class[p_idx]
                     || !is_expected_class
                         .get(o0.virtual_register.0 as usize)
@@ -2469,9 +2525,11 @@ fn fuse_multiply_add_inner(
                     o0,
                     o1,
                     prod,
-                    !mul.provenance.work.is_empty() || !mul.provenance.obligations.is_empty(),
+                    !mul.provenance.work.is_empty(),
+                    mul.provenance.has_any_obligations(),
                 )
             };
+            let mul_has_work_or_obl = mul_has_work || mul_has_obl;
 
             let lhs_reg = lhs_op.virtual_register;
             let rhs_reg = rhs_op.virtual_register;
@@ -2479,6 +2537,12 @@ fn fuse_multiply_add_inner(
             for j in (i + 1)..len {
                 if deleted[j] {
                     continue;
+                }
+                if mul_has_work_or_obl
+                    && !block_settlement_indices.is_empty()
+                    && block_settlement_indices.contains(&j)
+                {
+                    break;
                 }
                 let cand = &block.instructions[j];
                 let reads_prod = cand.operands.iter().any(|op| {
@@ -2499,6 +2563,7 @@ fn fuse_multiply_add_inner(
                         && cand.implicit_uses.is_empty()
                         && cand.implicit_defs.is_empty()
                         && cand.clobbers.is_empty()
+                        && mem_inst_ids.binary_search(&cand.id).is_err()
                     {
                         let (a0, a1, a2) = (cand.operands[0], cand.operands[1], cand.operands[2]);
                         let addend_op = if a0.virtual_register == prod_reg
@@ -2530,7 +2595,11 @@ fn fuse_multiply_add_inner(
                                 .copied()
                                 .unwrap_or(false)
                         {
-                            let mul_prov = block.instructions[i].provenance.clone().into_data();
+                            let mut merged_prov = block.instructions[j].provenance.clone();
+                            merge_provenance(&mut merged_prov, &block.instructions[i].provenance);
+                            if !merged_prov.work_settles_only_claimed_sites() {
+                                break;
+                            }
                             let dst_inst = &mut block.instructions[j];
                             dst_inst.kind = SelectedInstructionKind::MultiplyAddI64;
                             dst_inst.constraint = madd_key;
@@ -2552,7 +2621,7 @@ fn fuse_multiply_add_inner(
                             dst_inst.implicit_uses = implicit_uses.clone();
                             dst_inst.implicit_defs = implicit_defs.clone();
                             dst_inst.clobbers = clobbers.clone();
-                            merge_provenance(&mut dst_inst.provenance, mul_prov);
+                            dst_inst.provenance = merged_prov;
                             deleted[i] = true;
                             block_changed = true;
                             any_fused = true;
@@ -2561,7 +2630,8 @@ fn fuse_multiply_add_inner(
                     break;
                 }
                 // Stop if an intervening instruction redefines `lhs` or `rhs`, or
-                // is a call/barrier while `mul` carries work/obligation provenance.
+                // is a call/barrier/trap/obligation while `mul` carries work/obligation provenance,
+                // or carries work while `mul` carries obligations.
                 let clobbers_input = cand.operands.iter().any(|op| {
                     matches!(
                         op.access,
@@ -2569,14 +2639,14 @@ fn fuse_multiply_add_inner(
                             | register_model::RegisterOperandAccess::UseDef
                     ) && (op.virtual_register == lhs_reg || op.virtual_register == rhs_reg)
                 });
-                let is_call_barrier = cand.kind.call_target().is_some()
-                    || matches!(
-                        cand.kind,
-                        SelectedInstructionKind::NormalizedForeignCall { .. }
-                            | SelectedInstructionKind::AtomicFence
-                            | SelectedInstructionKind::Crash
-                    );
-                if clobbers_input || (mul_has_work_or_obl && is_call_barrier) {
+                let is_call_barrier = cand.kind.is_call_or_barrier()
+                    || cand.kind.effect().may_trap
+                    || cand.provenance.has_any_obligations();
+                let blocks_obligation_work = mul_has_obl && !cand.provenance.work.is_empty();
+                if clobbers_input
+                    || (mul_has_work_or_obl && is_call_barrier)
+                    || blocks_obligation_work
+                {
                     break;
                 }
             }
@@ -2603,6 +2673,7 @@ fn fuse_multiply_add_inner(
             });
         }
     }
+    drop(contracts_ref);
 
     if any_fused {
         if !settlement_remaps.is_empty() {
@@ -2866,13 +2937,25 @@ fn fuse_rotate_right_inner(
     let (defs, mut uses, pinned_or_tied, is_expected_class) =
         collect_vreg_def_use_facts(function, expected_class);
 
+    let mut mem_inst_ids: Vec<SelectedInstructionId> = function
+        .memory_accesses
+        .iter()
+        .map(|access| access.instruction)
+        .collect();
+    if mem_inst_ids.len() > 1 && !mem_inst_ids.is_sorted() {
+        mem_inst_ids.sort_unstable();
+    }
+    let origin_index =
+        selected_instructions::compaction::OriginInstructionIndex::from_function(function);
     let has_settlements = !function.contracts.boundary_settlements.is_empty();
     let mut settlement_remaps: Vec<(selected_instructions::SelectedBlockId, Vec<u32>)> = Vec::new();
     let mut deleted: Vec<bool> = Vec::new();
+    let mut block_settlement_indices: Vec<usize> = Vec::new();
     let mut single_def_pos = vec![usize::MAX; vreg_count];
     let mut touched_single_defs: Vec<usize> = Vec::new();
     let mut any_fused = false;
 
+    let contracts_ref = std::sync::Arc::clone(&function.contracts);
     for block in &mut function.blocks {
         if !block_has_rotate_candidate(&block.instructions) {
             continue;
@@ -2880,6 +2963,14 @@ fn fuse_rotate_right_inner(
         let len = block.instructions.len();
         deleted.clear();
         deleted.resize(len, false);
+        block_settlement_indices.clear();
+        if has_settlements {
+            for settlement in &contracts_ref.boundary_settlements {
+                if settlement.block == block.id {
+                    block_settlement_indices.push(settlement.instruction_index as usize);
+                }
+            }
+        }
         for (inst_pos, inst) in block.instructions.iter().enumerate() {
             for op in &inst.operands {
                 if op.access == register_model::RegisterOperandAccess::Def {
@@ -2907,6 +2998,7 @@ fn fuse_rotate_right_inner(
                 ) || cand.operands.len() != 3
                     || !cand.implicit_uses.is_empty()
                     || !cand.implicit_defs.is_empty()
+                    || mem_inst_ids.binary_search(&cand.id).is_ok()
                 {
                     continue;
                 }
@@ -2958,6 +3050,7 @@ fn fuse_rotate_right_inner(
                 u8,
                 selected_instructions::SelectedOperand,
                 bool,
+                bool,
             )> {
                 let inst = &block.instructions[idx];
                 #[allow(
@@ -2981,6 +3074,7 @@ fn fuse_rotate_right_inner(
                     || !inst.implicit_uses.is_empty()
                     || !inst.implicit_defs.is_empty()
                     || !inst.provenance.edges.is_empty()
+                    || mem_inst_ids.binary_search(&inst.id).is_ok()
                 {
                     return None;
                 }
@@ -2998,12 +3092,16 @@ fn fuse_rotate_right_inner(
                 {
                     return None;
                 }
-                let has_work_or_obl =
-                    !inst.provenance.work.is_empty() || !inst.provenance.obligations.is_empty();
-                Some((is_left, shift, s0, has_work_or_obl))
+                Some((
+                    is_left,
+                    shift,
+                    s0,
+                    !inst.provenance.work.is_empty(),
+                    inst.provenance.has_any_obligations(),
+                ))
             };
 
-            let (Some((left0, sh0, src0, work0)), Some((left1, sh1, src1, work1))) =
+            let (Some((left0, sh0, src0, work0, obl0)), Some((left1, sh1, src1, work1, obl1))) =
                 (inspect_shift(i0), inspect_shift(i1))
             else {
                 continue;
@@ -3017,8 +3115,15 @@ fn fuse_rotate_right_inner(
             }
             let ror_shift = if left0 { sh1 } else { sh0 };
             let src_reg = src0.virtual_register;
-            let del0 = uses[r0_idx] == 1;
-            let del1 = uses[r1_idx] == 1;
+            let del0 = uses[r0_idx] == 1
+                && !origin_index.has_other(block.instructions[i0].id, r0)
+                && !block_settlement_indices.contains(&i0);
+            let del1 = uses[r1_idx] == 1
+                && !origin_index.has_other(block.instructions[i1].id, r1)
+                && !block_settlement_indices.contains(&i1);
+            if !del0 && !del1 {
+                continue;
+            }
 
             // For 32-bit rotate (`l + r == 32`), verify that `src_reg` is
             // already zero-extended to 32 bits (so `src >> r` brings in zeros)
@@ -3081,6 +3186,8 @@ fn fuse_rotate_right_inner(
                     || uses[comb_idx] != 1
                     || pinned_or_tied[comb_idx]
                     || !block.instructions[k].provenance.edges.is_empty()
+                    || origin_index.has_other(block.instructions[k].id, comb_reg)
+                    || block_settlement_indices.contains(&k)
                 {
                     continue;
                 }
@@ -3118,6 +3225,9 @@ fn fuse_rotate_right_inner(
                     if inst.implicit_uses.is_empty()
                         && inst.implicit_defs.is_empty()
                         && inst.provenance.edges.is_empty()
+                        && mem_inst_ids.binary_search(&inst.id).is_err()
+                        && !origin_index.has_other(inst.id, src_reg)
+                        && !block_settlement_indices.contains(&p)
                         && del0
                         && del1
                         && uses[src_idx] == 2
@@ -3177,7 +3287,10 @@ fn fuse_rotate_right_inner(
                         continue;
                     }
                     let cand = &block.instructions[z];
-                    if !cand.implicit_uses.is_empty() || !cand.implicit_defs.is_empty() {
+                    if !cand.implicit_uses.is_empty()
+                        || !cand.implicit_defs.is_empty()
+                        || mem_inst_ids.binary_search(&cand.id).is_ok()
+                    {
                         continue;
                     }
                     #[allow(
@@ -3247,10 +3360,18 @@ fn fuse_rotate_right_inner(
                 target_dst = mdst;
                 is_ror32 = true;
                 if let Some((sp, rop)) = src_unmasked {
-                    let work_sp = !block.instructions[sp].provenance.work.is_empty()
-                        || !block.instructions[sp].provenance.obligations.is_empty();
-                    let mut raw_blocked = false;
+                    let work_sp = !block.instructions[sp].provenance.work.is_empty();
+                    let obl_sp = block.instructions[sp].provenance.has_any_obligations();
+                    let work_or_obl_sp = work_sp || obl_sp;
+                    let mut raw_blocked = work_or_obl_sp
+                        && !block_settlement_indices.is_empty()
+                        && block_settlement_indices
+                            .iter()
+                            .any(|&idx| idx > sp && idx <= target_idx);
                     for m in (sp + 1)..target_idx {
+                        if raw_blocked {
+                            break;
+                        }
                         if deleted[m] {
                             continue;
                         }
@@ -3266,14 +3387,12 @@ fn fuse_rotate_right_inner(
                             raw_blocked = true;
                             break;
                         }
-                        let is_call_barrier = mid.kind.call_target().is_some()
-                            || matches!(
-                                mid.kind,
-                                SelectedInstructionKind::NormalizedForeignCall { .. }
-                                    | SelectedInstructionKind::AtomicFence
-                                    | SelectedInstructionKind::Crash
-                            );
-                        if is_call_barrier && work_sp {
+                        let is_call_barrier = mid.kind.is_call_or_barrier()
+                            || mid.kind.effect().may_trap
+                            || mid.provenance.has_any_obligations();
+                        if (is_call_barrier && work_or_obl_sp)
+                            || (obl_sp && !mid.provenance.work.is_empty())
+                        {
                             raw_blocked = true;
                             break;
                         }
@@ -3285,11 +3404,23 @@ fn fuse_rotate_right_inner(
                 }
             }
 
-            let work_k = !block.instructions[k].provenance.work.is_empty()
-                || !block.instructions[k].provenance.obligations.is_empty();
+            let work_k = !block.instructions[k].provenance.work.is_empty();
+            let obl_k = block.instructions[k].provenance.has_any_obligations();
+            let work_or_obl_0 = work0 || obl0;
+            let work_or_obl_1 = work1 || obl1;
+            let work_or_obl_k = work_k || obl_k;
             let earliest = i0.min(i1);
-            let mut blocked = false;
+            let mut blocked = !block_settlement_indices.is_empty()
+                && block_settlement_indices.iter().any(|&idx| {
+                    idx <= target_idx
+                        && ((del0 && work_or_obl_0 && idx > i0)
+                            || (del1 && work_or_obl_1 && idx > i1)
+                            || (is_ror32 && work_or_obl_k && idx > k))
+                });
             for m in earliest..target_idx {
+                if blocked {
+                    break;
+                }
                 if deleted[m] {
                     continue;
                 }
@@ -3305,17 +3436,21 @@ fn fuse_rotate_right_inner(
                     blocked = true;
                     break;
                 }
-                let is_call_barrier = mid.kind.call_target().is_some()
-                    || matches!(
-                        mid.kind,
-                        SelectedInstructionKind::NormalizedForeignCall { .. }
-                            | SelectedInstructionKind::AtomicFence
-                            | SelectedInstructionKind::Crash
-                    );
+                let is_call_barrier = mid.kind.is_call_or_barrier()
+                    || mid.kind.effect().may_trap
+                    || mid.provenance.has_any_obligations();
                 if is_call_barrier
-                    && ((del0 && work0 && m > i0)
-                        || (del1 && work1 && m > i1)
-                        || (is_ror32 && work_k && m > k))
+                    && ((del0 && work_or_obl_0 && m > i0)
+                        || (del1 && work_or_obl_1 && m > i1)
+                        || (is_ror32 && work_or_obl_k && m > k))
+                {
+                    blocked = true;
+                    break;
+                }
+                if !mid.provenance.work.is_empty()
+                    && ((del0 && obl0 && m > i0)
+                        || (del1 && obl1 && m > i1)
+                        || (is_ror32 && obl_k && m > k))
                 {
                     blocked = true;
                     break;
@@ -3364,11 +3499,22 @@ fn fuse_rotate_right_inner(
                 }
             }
 
-            let prov0 = del0.then(|| block.instructions[i0].provenance.clone().into_data());
-            let prov1 = del1.then(|| block.instructions[i1].provenance.clone().into_data());
-            let prov_k = is_ror32.then(|| block.instructions[k].provenance.clone().into_data());
-            let prov_sp =
-                del_src_def.map(|sp| block.instructions[sp].provenance.clone().into_data());
+            let mut merged_prov = block.instructions[target_idx].provenance.clone();
+            if del0 {
+                merge_provenance(&mut merged_prov, &block.instructions[i0].provenance);
+            }
+            if del1 {
+                merge_provenance(&mut merged_prov, &block.instructions[i1].provenance);
+            }
+            if is_ror32 {
+                merge_provenance(&mut merged_prov, &block.instructions[k].provenance);
+            }
+            if let Some(sp) = del_src_def {
+                merge_provenance(&mut merged_prov, &block.instructions[sp].provenance);
+            }
+            if !merged_prov.work_settles_only_claimed_sites() {
+                continue;
+            }
             let dst_inst = &mut block.instructions[target_idx];
             dst_inst.kind = if is_ror32 {
                 SelectedInstructionKind::RotateRightI32Immediate { shift: ror_shift }
@@ -3389,22 +3535,19 @@ fn fuse_rotate_right_inner(
             dst_inst.implicit_uses = implicit_uses.clone();
             dst_inst.implicit_defs = implicit_defs.clone();
             dst_inst.clobbers = clobbers.clone();
-            if let Some(p) = prov0 {
-                merge_provenance(&mut dst_inst.provenance, p);
+            dst_inst.provenance = merged_prov;
+            if del0 {
                 deleted[i0] = true;
             }
-            if let Some(p) = prov1 {
-                merge_provenance(&mut dst_inst.provenance, p);
+            if del1 {
                 deleted[i1] = true;
             }
-            if let Some(p) = prov_k {
-                merge_provenance(&mut dst_inst.provenance, p);
+            if is_ror32 {
                 deleted[k] = true;
                 uses[dst_op.virtual_register.0 as usize] =
                     uses[dst_op.virtual_register.0 as usize].saturating_sub(1);
             }
-            if let (Some(sp), Some(p)) = (del_src_def, prov_sp) {
-                merge_provenance(&mut dst_inst.provenance, p);
+            if let Some(sp) = del_src_def {
                 deleted[sp] = true;
                 uses[src_reg.0 as usize] = 0;
             }
@@ -3438,6 +3581,7 @@ fn fuse_rotate_right_inner(
             });
         }
     }
+    drop(contracts_ref);
 
     if any_fused {
         if !settlement_remaps.is_empty() {
