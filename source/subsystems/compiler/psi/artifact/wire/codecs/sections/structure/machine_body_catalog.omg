@@ -25,6 +25,15 @@ public data CallableScope [copy] {
     case Module(contracts: u64, descriptors: u64);
 }
 
+machine has_callables(
+    scope: CallableScope
+) -> bool {
+    match scope {
+        CallableScope::Module { contracts, descriptors } -> contracts > 0,
+        CallableScope::Detached -> false
+    }
+}
+
 public data MachineBodyRow [copy] {
     start: u64;
     blocks_start: u64;
@@ -122,6 +131,8 @@ public machine decode_body_with_sites(
     sites.owner = 0;
     sites.goal_head = 0;
     sites.duplicate_value = false;
+    sites.uses_callees = false;
+    sites.pending_callees = 0;
     let start_offset: u64 = reader.offset;
     mutable summary: MachineBodyRow = zero_machine_body_row();
     summary.start = start_offset;
@@ -200,11 +211,13 @@ public machine skip_operation_kind_payload_pub(
     mutable goals: [|evidence|::GoalLink; 1];
     let result: |places|::ScalarTypeWire = |places|::ScalarTypeWire { .. };
     mutable descriptors: [|contracts|::MachineDescriptorRow; 1];
+    mutable values: [|evidence|::ValueSlot; 1];
     decode_operation_payload(
         reader,
         bytes,
         CallableScope::Detached,
         @descriptors[..0],
+        @mutable values[..0],
         @empty[..0],
         @mutable sites,
         0,
@@ -468,8 +481,10 @@ machine decode_machine_content_and_blocks(
                         true -> entry_result.status,
                         false -> {
                             summary.entry_block = entry_result.value;
-                            // Only executable operands can own an operation seal.
-                            sites.owner = match keys.length == 0 {
+                            // Both sealed operands and runtime callees need ordinary
+                            // declarations from the executable blocks.
+                            let callables: bool = has_callables(scope);
+                            sites.owner = match keys.length == 0 && !callables {
                                 true -> 0,
                                 false -> summary.machine_id
                             };
@@ -1316,7 +1331,7 @@ machine decode_single_operation(
         false -> contract_status
     };
     let kind_status: u8 = match result_status == |codec|::CODEC_OK {
-        true -> decode_operation_kind(reader, bytes, scope, descriptors, keys, sites, operation.value, goals, scalar_result),
+        true -> decode_operation_kind(reader, bytes, scope, descriptors, values, keys, sites, operation.value, goals, scalar_result),
         false -> result_status
     };
     match keys.length > 0 && kind_status == |codec|::CODEC_OK {
@@ -1436,6 +1451,7 @@ machine decode_operation_kind(
     bytes: @[u8],
     scope: CallableScope,
     descriptors: @[|contracts|::MachineDescriptorRow],
+    values: @mutable [|evidence|::ValueSlot],
     keys: @[|prefix|::IdentitySlot],
     sites: @mutable |evidence|::SiteMatches,
     psi_operation: u64,
@@ -1445,7 +1461,7 @@ machine decode_operation_kind(
     let tag_result: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
     match tag_result.status != |codec|::CODEC_OK {
         true -> tag_result.status,
-        false -> decode_operation_payload(reader, bytes, scope, descriptors, keys, sites, psi_operation, goals, tag_result.value, result)
+        false -> decode_operation_payload(reader, bytes, scope, descriptors, values, keys, sites, psi_operation, goals, tag_result.value, result)
     }
 }
 
@@ -1456,6 +1472,7 @@ machine decode_operation_payload(
     bytes: @[u8],
     scope: CallableScope,
     descriptors: @[|contracts|::MachineDescriptorRow],
+    values: @mutable [|evidence|::ValueSlot],
     keys: @[|prefix|::IdentitySlot],
     sites: @mutable |evidence|::SiteMatches,
     psi_operation: u64,
@@ -1472,7 +1489,7 @@ machine decode_operation_payload(
             }
         },
         operation_tag == 138u8 -> decode_select_machine(reader, bytes, scope, descriptors, result),
-        operation_tag == 139u8 -> decode_call_machine(reader, bytes, scope, keys, sites),
+        operation_tag == 139u8 -> decode_call_machine(reader, bytes, scope, values, keys, sites),
         operation_tag == 151u8 || operation_tag == 113u8 -> decode_byte_projection(reader, bytes, keys, sites, psi_operation, goals, operation_tag == 113u8),
         operation_tag == 89u8 -> decode_projected_place_only(reader, bytes, keys, sites, psi_operation, goals),
         operation_tag == 108u8 -> decode_projected_place_only(reader, bytes, keys, sites, 0, goals),
@@ -1777,21 +1794,27 @@ machine decode_call_machine(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
     scope: CallableScope,
+    values: @mutable [|evidence|::ValueSlot],
     keys: @[|prefix|::IdentitySlot],
     sites: @mutable |evidence|::SiteMatches
 ) -> u8 {
     let callee: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
     let contract: |wire|::ReadU64Result = match callee.status == |codec|::CODEC_OK {
         true -> |wire|::read_id(reader, bytes),
-        false -> callee
+        false -> |wire|::ReadU64Result { status: callee.status, value: 0 }
     };
-    let absent: bool = match scope {
-        CallableScope::Detached -> false,
-        CallableScope::Module { contracts, descriptors } -> contract.value > contracts
+    let status: u8 = match scope {
+        CallableScope::Detached -> contract.status,
+        CallableScope::Module { contracts, descriptors } -> {
+            match {
+                contract.status != |codec|::CODEC_OK -> contract.status,
+                contract.value > contracts -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                _ -> |evidence|::require_callee(values, sites, callee.value, contract.value)
+            }
+        }
     };
     transition {
-        contract.status != |codec|::CODEC_OK -> contract.status,
-        absent -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+        status != |codec|::CODEC_OK -> status,
         _ -> skip_full_call_arguments_and_routes(reader, bytes, keys, sites)
     }
 }
@@ -7296,7 +7319,19 @@ public machine scan_machine_body_sync(
                 mutable descriptors: [|contracts|::MachineDescriptorRow; 1];
                 let op_tag_offset: u64 = r.offset;
                 let kind_s: u8 = match res_s == |codec|::CODEC_OK {
-                    true -> decode_operation_kind(r, b, CallableScope::Detached, @descriptors[..0], ks, ss, 0, @mutable goals[..0], scalar_result),
+                    true ->
+                        decode_operation_kind(
+                            r,
+                            b,
+                            CallableScope::Detached,
+                            @descriptors[..0],
+                            @mutable empty_values[..0],
+                            ks,
+                            ss,
+                            0,
+                            @mutable goals[..0],
+                            scalar_result
+                        ),
                     false -> res_s
                 };
                 let cross: |wire|::ReadOptIdResult = match kind_s == |codec|::CODEC_OK {

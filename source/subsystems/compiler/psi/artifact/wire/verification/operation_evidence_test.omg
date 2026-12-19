@@ -925,3 +925,33 @@ public machine test_finish_site_matches_unowned_seal_and_publication_error()
     let bad_cnt: |evidence|::SealAttachmentOutcome = |evidence|::finish_site_matches(@slots[..], @ok_sites, 3);
     require_true(bad_cnt.status == |codec|::CODEC_ERR_INVALID_OPERATION_EVIDENCE && !bad_cnt.ambiguous);
 }
+
+public machine test_callee_declaration_can_follow_its_uses()
+    satisfies OperationEvidenceTests::run
+    crashes? Trap
+{
+    mutable sites: |evidence|::SiteMatches;
+    sites.owner = 1;
+    sites.work.limit = 128;
+    mutable values: [|evidence|::ValueSlot; 8];
+    let callable: |places|::ScalarTypeWire = |places|::ScalarTypeWire { tag: |places|::SCALAR_CALLABLE, contract_id: 7, .. };
+    let id: u64 = 4294967297;
+    require_true(|evidence|::require_callee(@mutable values[..], @mutable sites, id, 7) == |codec|::CODEC_OK);
+    require_true(|evidence|::require_callee(@mutable values[..], @mutable sites, id, 7) == |codec|::CODEC_OK);
+    require_true(sites.pending_callees == 1);
+    require_true(|evidence|::require_callee(@mutable values[..], @mutable sites, id, 8) == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    |evidence|::declare_value(@mutable values[..], @mutable sites, id, callable);
+    require_true(sites.pending_callees == 0 && !sites.duplicate_value);
+    require_true(|evidence|::require_callee(@mutable values[..], @mutable sites, id, 7) == |codec|::CODEC_OK);
+    |evidence|::declare_value(@mutable values[..], @mutable sites, id, callable);
+    require_true(sites.duplicate_value);
+
+    // The same ID in a new machine must establish its own carrier.
+    sites.owner = 2;
+    sites.duplicate_value = false;
+    require_true(|evidence|::require_callee(@mutable values[..], @mutable sites, id, 8) == |codec|::CODEC_OK);
+    |evidence|::declare_value(@mutable values[..], @mutable sites, id, callable);
+    require_true(sites.pending_callees == 1);
+    sites.work.limit = sites.work.used;
+    require_true(|evidence|::require_callee(@mutable values[..], @mutable sites, 2, 7) == |codec|::CODEC_ERR_LOAD_WORK_EXHAUSTED);
+}
