@@ -78,7 +78,7 @@ impl Destination {
 }
 
 impl SideTableTyper<'_> {
-    fn type_description(
+    pub(super) fn type_description(
         &self,
         carrier: TypeId,
         depth: u8,

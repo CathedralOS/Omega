@@ -2317,21 +2317,22 @@ impl<'input> SideTableTyper<'input> {
                         | BinaryOperator::ShiftLeft
                         | BinaryOperator::ShiftRight
                 );
-                let valid_operand = |pool: &typed_trees::side_table::TypePool, ty: TypeId| {
-                    if pool
+                let valid_operand = |ty: TypeId| {
+                    if self
+                        .typed
+                        .type_pool
                         .row(ty)
                         .is_some_and(|row| row.kind == TypeKind::GenericParam)
+                        || self.is_generic_width_integer(ty).is_some()
                     {
                         true
                     } else if is_bitwise {
-                        pool.is_integer(ty)
+                        self.typed.type_pool.is_integer(ty)
                     } else {
-                        pool.is_numeric(ty)
+                        self.typed.type_pool.is_numeric(ty)
                     }
                 };
-                if !valid_operand(&self.typed.type_pool, left_type)
-                    || !valid_operand(&self.typed.type_pool, right_type)
-                {
+                if !valid_operand(left_type) || !valid_operand(right_type) {
                     self.record_refusal(
                         TypeRefusalKind::InvalidOperator,
                         span,

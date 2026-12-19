@@ -155,6 +155,21 @@ impl<'input> SideTableTyper<'input> {
                 }
                 return Some(expected);
             }
+            (_, Some(TypeKind::UntypedInt))
+                if self.is_generic_width_integer(expected).is_some() =>
+            {
+                if let Some(slot) = expression_slot {
+                    let _ = self.typed.bind_expression_type(slot, expected);
+                    self.typed.record_coercion(CoercionEntry {
+                        expression_slot: slot,
+                        kind: CoercionKind::UntypedIntMaterialize,
+                        source_type: actual,
+                        target_type: expected,
+                    });
+                    self.land_numeric_arms(expression, expected);
+                }
+                return Some(expected);
+            }
             (Some(TypeKind::Float), Some(TypeKind::UntypedFloat | TypeKind::UntypedInt)) => {
                 if let Some(slot) = expression_slot {
                     let _ = self.typed.bind_expression_type(slot, expected);
@@ -881,6 +896,7 @@ impl<'input> SideTableTyper<'input> {
                     UnaryOperator::BitwiseNot => {
                         if self.typed.type_pool.is_integer(operand_type)
                             || self.is_generic_parameter_type(operand_type)
+                            || self.is_generic_width_integer(operand_type).is_some()
                         {
                             Some(operand_type)
                         } else {
@@ -1211,12 +1227,25 @@ impl<'input> SideTableTyper<'input> {
                         })
                 };
                 let Some((field_index, raw_field_type)) = field_lookup else {
-                    self.record_refusal(
-                        TypeRefusalKind::UnknownField,
-                        span,
-                        None,
-                        Some(receiver_type),
-                    );
+                    if let Some(data_name) = self.data_names.get(owner_symbol).copied() {
+                        let member_name = member.member.as_str(self.ast);
+                        self.record_diagnostic(
+                            TypeRefusalKind::UnknownField,
+                            span,
+                            None,
+                            Some(receiver_type),
+                            format!(
+                                "data `{data_name}` has no field `{member_name}` (UnknownField)"
+                            ),
+                        );
+                    } else {
+                        self.record_refusal(
+                            TypeRefusalKind::UnknownField,
+                            span,
+                            None,
+                            Some(receiver_type),
+                        );
+                    }
                     return None;
                 };
                 let mut bindings = if carrier_row.kind == TypeKind::GenericInstance {
@@ -1347,13 +1376,27 @@ impl<'input> SideTableTyper<'input> {
                     });
                     let expected_field_type = raw_expected_field_type
                         .map(|ty| substitute_type(&mut self.typed.type_pool, ty, &bindings));
-                    if owner_symbol.is_some() && expected_field_type.is_none() {
-                        self.record_refusal(
-                            TypeRefusalKind::UnknownField,
-                            field.name.source_span(),
-                            nominal_type,
-                            None,
-                        );
+                    if let Some(owner) = owner_symbol
+                        && expected_field_type.is_none()
+                    {
+                        if let Some(data_name) = self.data_names.get(owner).copied() {
+                            self.record_diagnostic(
+                                TypeRefusalKind::UnknownField,
+                                field.name.source_span(),
+                                nominal_type,
+                                None,
+                                format!(
+                                    "data `{data_name}` has no field `{field_name}` (UnknownField)"
+                                ),
+                            );
+                        } else {
+                            self.record_refusal(
+                                TypeRefusalKind::UnknownField,
+                                field.name.source_span(),
+                                nominal_type,
+                                None,
+                            );
+                        }
                     }
                     if let Some(exp_ty) = expected_field_type
                         && let Some(exp_row) = self.typed.type_pool.row(exp_ty)
