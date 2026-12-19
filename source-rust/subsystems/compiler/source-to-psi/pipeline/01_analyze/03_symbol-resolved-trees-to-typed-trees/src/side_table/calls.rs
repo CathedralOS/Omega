@@ -649,7 +649,10 @@ impl<'input> SideTableTyper<'input> {
         if let [accessor_raw, value_raw] = explicit_args.as_slice()
             && let (Some(accessor_ty), Some(value_ty)) =
                 (TypeId::new(*accessor_raw), TypeId::new(*value_raw))
-            && matches!(callee_name.rsplit("::").next().unwrap_or(callee_name), "read" | "write" | "take" | "swap")
+            && matches!(
+                callee_name.rsplit("::").next().unwrap_or(callee_name),
+                "read" | "write" | "take" | "swap"
+            )
             && let Some(acc_row) = self.typed.type_pool.row(accessor_ty)
             && acc_row.kind == TypeKind::GenericInstance
             && acc_row.data_third == 1
@@ -2932,6 +2935,7 @@ impl<'input> SideTableTyper<'input> {
         operator: BinaryOperator,
         left_type: TypeId,
         right_type: TypeId,
+        operands: [ExpressionHandle; 2],
     ) -> Option<TypeId> {
         use language_core::OperatorSpelling;
         let expected_spelling = match operator {
@@ -2954,8 +2958,15 @@ impl<'input> SideTableTyper<'input> {
             BinaryOperator::And | BinaryOperator::Or => return None,
         };
         let pool = &self.typed.type_pool;
-        for &(spelling, machine_type) in &self.operator_machines {
-            if spelling != expected_spelling {
+        let actual = operands.map(|value| self.known_supplied_domain(value));
+        for candidate in &self.operator_machines {
+            let machine_type = candidate.machine_type;
+            if candidate.spelling != expected_spelling
+                || actual
+                    .iter()
+                    .zip(candidate.domains)
+                    .any(|(known, expected)| known.is_some_and(|domain| domain != expected))
+            {
                 continue;
             }
             let Some(row) = pool.row(machine_type) else {
@@ -2972,6 +2983,31 @@ impl<'input> SideTableTyper<'input> {
             }
         }
         None
+    }
+
+    // The core accepts one policy with a plain carrier, or two equal policies.
+    // Shift counts are independent. Other combinations need a declared overload.
+    fn needs_declared_operator(
+        &self,
+        operator: BinaryOperator,
+        left: ExpressionHandle,
+        right: ExpressionHandle,
+    ) -> bool {
+        if [left, right].iter().any(|&operand| {
+            self.known_supplied_domains(operand)
+                .is_some_and(|domains| !domains.is_empty())
+        }) {
+            return true;
+        }
+        !matches!(
+            operator,
+            BinaryOperator::ShiftLeft | BinaryOperator::ShiftRight
+        ) && self
+            .supplied_domain(left)
+            .zip(self.supplied_domain(right))
+            .is_some_and(|(first, second)| {
+                first != second && self.is_policy_domain(first) && self.is_policy_domain(second)
+            })
     }
 
     pub(super) fn type_binary_expression(
@@ -3000,15 +3036,14 @@ impl<'input> SideTableTyper<'input> {
                 {
                     return None;
                 }
-                let left_non_policy = self
-                    .known_supplied_domains(left_handle)
-                    .is_some_and(|domains| domains.iter().any(|&d| !self.is_policy_domain(d)));
-                let right_non_policy = self
-                    .known_supplied_domains(right_handle)
-                    .is_some_and(|domains| domains.iter().any(|&d| !self.is_policy_domain(d)));
-                if (left_non_policy || right_non_policy)
+                if self.needs_declared_operator(operator, left_handle, right_handle)
                     && self
-                        .lookup_operator_machine_return(operator, left_type, right_type)
+                        .lookup_operator_machine_return(
+                            operator,
+                            left_type,
+                            right_type,
+                            [left_handle, right_handle],
+                        )
                         .is_none()
                 {
                     self.record_diagnostic(
@@ -3035,9 +3070,12 @@ impl<'input> SideTableTyper<'input> {
                             == self.typed.type_pool.peel_references(right_type))
                 {
                     Some(TypeId::BOOL)
-                } else if let Some(return_type) =
-                    self.lookup_operator_machine_return(operator, left_type, right_type)
-                {
+                } else if let Some(return_type) = self.lookup_operator_machine_return(
+                    operator,
+                    left_type,
+                    right_type,
+                    [left_handle, right_handle],
+                ) {
                     Some(return_type)
                 } else {
                     self.record_refusal(
@@ -3061,15 +3099,14 @@ impl<'input> SideTableTyper<'input> {
             | BinaryOperator::ShiftRight => {
                 let left_type = self.type_expression(left_handle, None)?;
                 let right_type = self.type_expression(right_handle, None)?;
-                let left_non_policy = self
-                    .known_supplied_domains(left_handle)
-                    .is_some_and(|domains| domains.iter().any(|&d| !self.is_policy_domain(d)));
-                let right_non_policy = self
-                    .known_supplied_domains(right_handle)
-                    .is_some_and(|domains| domains.iter().any(|&d| !self.is_policy_domain(d)));
-                if (left_non_policy || right_non_policy)
+                if self.needs_declared_operator(operator, left_handle, right_handle)
                     && self
-                        .lookup_operator_machine_return(operator, left_type, right_type)
+                        .lookup_operator_machine_return(
+                            operator,
+                            left_type,
+                            right_type,
+                            [left_handle, right_handle],
+                        )
                         .is_none()
                 {
                     let op_text = match operator {
@@ -3127,9 +3164,12 @@ impl<'input> SideTableTyper<'input> {
                     }
                 };
                 if !valid_operand(left_type) || !valid_operand(right_type) {
-                    if let Some(return_type) =
-                        self.lookup_operator_machine_return(operator, left_type, right_type)
-                    {
+                    if let Some(return_type) = self.lookup_operator_machine_return(
+                        operator,
+                        left_type,
+                        right_type,
+                        [left_handle, right_handle],
+                    ) {
                         return Some(return_type);
                     }
                     self.record_refusal(

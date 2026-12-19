@@ -5,6 +5,100 @@
 use super::*;
 
 impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
+    fn exact_shift_call(
+        &mut self,
+        handle: ExpressionHandle,
+        call: &syntax_trees::expression::TableCallExpression,
+        source: SourceOrigin,
+    ) -> Checked<Option<Expression>> {
+        use prepared_source::side_table::PreparedCallTarget;
+        if self.context.exact_shifts.is_empty() {
+            return Ok(None);
+        }
+        let Some(PreparedCallTarget::Machine { spec_id }) = self.active_spec.and_then(|caller| {
+            let slot = self.context.dense_index.expression_slot(handle)?;
+            let local = self.context.prepared.local_expression_index(caller, slot)?;
+            self.context.prepared.closed_call_target(caller, local)
+        }) else {
+            return Ok(None);
+        };
+        let Some(&(_, operation, parameters)) = self
+            .context
+            .exact_shifts
+            .iter()
+            .find(|(target, ..)| *target == spec_id)
+        else {
+            return Ok(None);
+        };
+        let arguments = self
+            .context
+            .syntax
+            .expressions
+            .expression_handles(call.arguments);
+        let &[value, count] = arguments else {
+            return Err(crate::reject(
+                self.machine_id,
+                source,
+                "a shift requires a value and a count",
+            ));
+        };
+        if (call.receiver.is_valid() && !call.target_is_static)
+            || !call.evidence_arguments.is_empty()
+            || call
+                .operational_acknowledgement
+                .suspend_modality
+                .is_guaranteed()
+            || call
+                .operational_acknowledgement
+                .block_modality
+                .is_guaranteed()
+        {
+            return Err(crate::reject(
+                self.machine_id,
+                source,
+                "invalid core shift call",
+            ));
+        }
+        let mut operand = |argument, formal: ValueType| {
+            let expression = self.lower_expression_into(
+                argument,
+                Default::default(),
+                formal.scalar().map(ValueType::plain),
+                false,
+            )?;
+            if expression.result != Some(formal) {
+                let actual = expression
+                    .result
+                    .and_then(|value| value.qualification().policy);
+                let expected = formal.qualification().policy;
+                let describes = |policy: Option<Policy>| {
+                    policy.map_or_else(|| "no domain".to_owned(), |policy| format!("`{policy:?}`"))
+                };
+                return Err(crate::reject(
+                    self.machine_id,
+                    expression.source,
+                    format!(
+                        "shift argument must match its carrier and domains exactly. This value carries {} and the parameter it is passed for declares {}",
+                        describes(actual),
+                        describes(expected)
+                    ),
+                ));
+            }
+            Ok(Box::new(expression))
+        };
+        Ok(Some(Expression {
+            call_context: None,
+            kind: ExpressionKind::Strict {
+                operation,
+                policy: None,
+                left: operand(value, parameters[0])?,
+                right: operand(count, parameters[1])?,
+            },
+            result: Some(parameters[0]),
+            source,
+        }))
+    }
+
     // Conflicts between arguments point at the call. Conflicts with a
     // live loan can instead point at the individual borrow expression.
     fn record_call_loan(
@@ -114,6 +208,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         suspension_position: bool,
         source: SourceOrigin,
     ) -> Checked<Expression> {
+        if let Some(shift) = self.exact_shift_call(handle, call, source)? {
+            return Ok(shift);
+        }
         if let Some(theorem_expr) = self.try_lower_theorem_param_call(call, source)? {
             return Ok(theorem_expr);
         }

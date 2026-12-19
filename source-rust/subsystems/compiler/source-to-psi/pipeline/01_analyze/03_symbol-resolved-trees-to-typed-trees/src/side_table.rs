@@ -401,6 +401,12 @@ struct DataVariantEntry<'input> {
     fields: Vec<VariantPayloadField<'input>>,
 }
 
+struct OperatorMachine {
+    spelling: language_core::OperatorSpelling,
+    machine_type: TypeId,
+    domains: [Option<SymbolId>; 2],
+}
+
 #[derive(Debug, Clone)]
 struct AttachedMethodEntry {
     owner_symbol: u32,
@@ -678,7 +684,7 @@ struct SideTableTyper<'input> {
     top_level_machine_by_source_name: FlatStrFnvMap<'input, usize>,
     top_level_machine_by_name: FlatStrFnvMap<'input, usize>,
     top_level_machine_by_symbol: FlatFnvMap<u32, usize>,
-    operator_machines: Vec<(language_core::OperatorSpelling, TypeId)>,
+    operator_machines: Vec<OperatorMachine>,
     signature_generic_owners: FlatFnvMap<u32, u32>,
     in_contract: bool, // True while typing requires/ensures/invariant clauses where contract-only forms are allowed.
     in_cast_run: bool, // True while typing inner entries of a simultaneous domain-cast run.

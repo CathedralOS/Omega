@@ -1415,7 +1415,10 @@ fn compile_product_for_extent_target(
     stats.record_syntax(&resolved.ast);
     stats.record_resolved_side_table(&resolved.side_table);
     if !resolved.is_ok() {
-        return Err(resolved.resolution_diagnostics());
+        return Err(crate::driver::side_table_pipeline::resolution_diagnostics(
+            &resolved,
+            Some(&source.parsed.files),
+        ));
     }
 
     validate_side_table_declaration_scope(

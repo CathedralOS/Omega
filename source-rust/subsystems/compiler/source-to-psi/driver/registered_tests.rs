@@ -250,7 +250,10 @@ pub fn compile_adapted_cohort(
         syntax_trees_to_symbol_resolved_trees::resolve_to_side_table(request.resolution)
     });
     if !resolved.is_ok() {
-        return Err(resolved.resolution_diagnostics());
+        return Err(crate::driver::side_table_pipeline::resolution_diagnostics(
+            &resolved,
+            Some(&source.parsed.files),
+        ));
     }
 
     let files = &source.parsed.files;
