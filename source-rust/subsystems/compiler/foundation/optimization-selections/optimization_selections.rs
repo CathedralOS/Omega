@@ -26,6 +26,7 @@
 // `tests.rs`.
 
 #![forbid(unsafe_code)]
+#![deny(clippy::wildcard_enum_match_arm)]
 
 mod post_terminal;
 

@@ -339,7 +339,7 @@ impl NumericIntrinsic {
             Self::FloatBinary { operation, .. } => Some(operation.name()),
             Self::Negation(_) => Some("negate"),
             Self::Builtin { .. } => Some(self.float_builtin()?.name),
-            _ => None,
+            Self::IntegerComparison { .. } | Self::Conversion { .. } => None,
         }
     }
 
@@ -578,7 +578,10 @@ impl NumericIntrinsic {
     pub fn builtin_format(self) -> Option<FloatFormat> {
         match self {
             Self::Builtin { format, .. } => Some(format),
-            _ => None,
+            Self::FloatBinary { .. }
+            | Self::IntegerComparison { .. }
+            | Self::Negation(_)
+            | Self::Conversion { .. } => None,
         }
     }
 }

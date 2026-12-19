@@ -14,4 +14,5 @@
 // Implementation and unit tests live in `src/reach.rs`.
 
 #![forbid(unsafe_code)]
+#![deny(clippy::wildcard_enum_match_arm)]
 pub mod reach;

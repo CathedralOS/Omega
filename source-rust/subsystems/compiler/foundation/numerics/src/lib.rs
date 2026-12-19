@@ -4,6 +4,7 @@
 //! declarations, choose a native provider or confer a checking verdict.
 
 #![forbid(unsafe_code)]
+#![deny(clippy::wildcard_enum_match_arm)]
 
 // Mechanism (Notes Last Updated: 2026-12-17)
 //

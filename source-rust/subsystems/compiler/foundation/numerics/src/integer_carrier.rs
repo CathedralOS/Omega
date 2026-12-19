@@ -131,12 +131,11 @@ impl FixedInteger {
     pub fn bounds_i128(self) -> Option<(i128, i128)> {
         let width = u32::try_from(self.width()).ok()?;
         match self.sign {
-            IntegerSign::Unsigned if width <= 127 => Some((0, i128::MAX >> (127 - width))),
-            IntegerSign::Signed if width <= 128 => {
+            IntegerSign::Unsigned => (width <= 127).then(|| (0, i128::MAX >> (127 - width))),
+            IntegerSign::Signed => (width <= 128).then(|| {
                 let least = i128::MIN >> (128 - width);
-                Some((least, -(least + 1)))
-            }
-            _ => None,
+                (least, -(least + 1))
+            }),
         }
     }
 

@@ -457,7 +457,7 @@ impl FloatSemantics {
         match result {
             FloatMeaning::NaN => Err(FloatPolicyTrap::NaNResult),
             FloatMeaning::Infinity { .. } => Err(FloatPolicyTrap::InfinityResult),
-            finite => Ok(finite),
+            finite @ (FloatMeaning::FiniteNonZero(_) | FloatMeaning::Zero { .. }) => Ok(finite),
         }
     }
 
@@ -680,7 +680,9 @@ impl FloatSemantics {
                 u64::from(f32::MAX.to_bits()),
                 |bits| match ExactFloat::from_f32(f32::from_bits(bits as u32)) {
                     ExactFloat::Finite(value) => value,
-                    _ => unreachable!("positive finite binary32 bits decode to a rational"),
+                    ExactFloat::Infinity { .. } | ExactFloat::NaN => {
+                        unreachable!("positive finite binary32 bits decode to a rational")
+                    }
                 },
                 direction,
             );
@@ -691,7 +693,9 @@ impl FloatSemantics {
                 f64::MAX.to_bits(),
                 |bits| match ExactFloat::from_f64(f64::from_bits(bits)) {
                     ExactFloat::Finite(value) => value,
-                    _ => unreachable!("positive finite binary64 bits decode to a rational"),
+                    ExactFloat::Infinity { .. } | ExactFloat::NaN => {
+                        unreachable!("positive finite binary64 bits decode to a rational")
+                    }
                 },
                 direction,
             );
@@ -952,7 +956,7 @@ impl FloatSemanticComparison {
     pub const fn same_meaning_truth(self, nan: Option<bool>) -> Option<bool> {
         match self {
             Self::Less | Self::Greater => Some(false),
-            _ => match nan {
+            Self::Equal | Self::NotEqual | Self::LessOrEqual | Self::GreaterOrEqual => match nan {
                 Some(true) => Some(self.unordered_truth()),
                 Some(false) => Some(!matches!(self, Self::NotEqual)),
                 None => None,
@@ -983,11 +987,15 @@ impl FloatSemanticPredicate {
         }
         match self {
             Self::NaN => Some(false),
-            Self::Finite | Self::Infinite if minimum.is_finite() && maximum.is_finite() => {
-                Some(self == Self::Finite)
+            Self::Finite | Self::Infinite => {
+                if minimum.is_finite() && maximum.is_finite() {
+                    Some(self == Self::Finite)
+                } else if minimum == maximum {
+                    Some(self.evaluate(minimum))
+                } else {
+                    None
+                }
             }
-            Self::Finite | Self::Infinite if minimum == maximum => Some(self.evaluate(minimum)),
-            _ => None,
         }
     }
 }
@@ -1009,21 +1017,21 @@ impl FloatSemanticOperand {
     fn as_format(&self) -> Option<FloatFormat> {
         match self {
             Self::Format(format) => Some(*format),
-            _ => None,
+            Self::Meaning(_) | Self::Integer(_) => None,
         }
     }
 
     fn as_meaning(&self) -> Option<&FloatMeaning> {
         match self {
             Self::Meaning(meaning) => Some(meaning),
-            _ => None,
+            Self::Format(_) | Self::Integer(_) => None,
         }
     }
 
     fn as_integer(&self) -> Option<&BigInt> {
         match self {
             Self::Integer(value) => Some(value),
-            _ => None,
+            Self::Format(_) | Self::Meaning(_) => None,
         }
     }
 }
@@ -1056,12 +1064,14 @@ impl FloatSemanticKernel {
             let FloatSemanticValueKind::Integer(carrier) = result_kind else {
                 return Err(FloatSemanticEvaluationError::ResultSignatureMismatch);
             };
-            return match self {
-                Self::ToIntegerExact => FloatSemantics::to_integer_exact(value, carrier),
-                _ => FloatSemantics::to_integer_saturating(value, carrier, maximum_endpoint_bits),
-            }
-            .map(FloatSemanticResult::Integer)
-            .map_err(FloatSemanticEvaluationError::IntegerConversion);
+            let converted = if matches!(self, Self::ToIntegerExact) {
+                FloatSemantics::to_integer_exact(value, carrier)
+            } else {
+                FloatSemantics::to_integer_saturating(value, carrier, maximum_endpoint_bits)
+            };
+            return converted
+                .map(FloatSemanticResult::Integer)
+                .map_err(FloatSemanticEvaluationError::IntegerConversion);
         }
         let result = (|| match self {
             Self::BinaryMeaning(kernel) => {

@@ -19,6 +19,7 @@
 // this file.
 
 #![forbid(unsafe_code)]
+#![deny(clippy::wildcard_enum_match_arm)]
 
 mod entry_contract;
 pub use entry_contract::entry_contract_digest;

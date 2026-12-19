@@ -620,7 +620,15 @@ impl AsmSystemRegister {
     pub const fn target_applicability(self) -> AsmTargetApplicability {
         match self {
             Self::Rflags | Self::Control(_) => AsmTargetApplicability::X86_64,
-            _ => AsmTargetApplicability::Aarch64,
+            Self::SctlrEl1
+            | Self::TcrEl1
+            | Self::Ttbr0El1
+            | Self::Ttbr1El1
+            | Self::MairEl1
+            | Self::VbarEl1
+            | Self::TpidrEl1
+            | Self::EsrEl1
+            | Self::FarEl1 => AsmTargetApplicability::Aarch64,
         }
     }
 
@@ -752,7 +760,9 @@ impl AsmFenceKind {
     pub const fn target(self) -> AsmTargetApplicability {
         match self {
             Self::Load | Self::Store | Self::Full => AsmTargetApplicability::X86_64,
-            _ => AsmTargetApplicability::Aarch64,
+            Self::Aarch64Load | Self::Aarch64Store | Self::Aarch64Full => {
+                AsmTargetApplicability::Aarch64
+            }
         }
     }
 

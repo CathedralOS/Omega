@@ -1293,45 +1293,51 @@ impl PackedIntegerPrimitive {
 
     /// Constant operands after the arrays, such as the shift count.
     pub fn immediates(self) -> usize {
-        match self {
+        usize::from(matches!(
+            self,
             Self::ShiftRightI16x8
-            | Self::ShiftRightI32x4
-            | Self::RoundingShiftRightI32x4
-            | Self::ShiftLeftU32x4
-            | Self::ShiftRightLogicalU32x4
-            | Self::ShiftLeftI32x4
-            | Self::ShiftRightLogicalI32x4
-            | Self::ShiftLeftI16x8
-            | Self::ShiftRightLogicalI16x8
-            | Self::ShiftLeftU64x2
-            | Self::ShiftRightLogicalU64x2
-            | Self::ShiftLeftBytesU8x16
-            | Self::ShiftRightBytesU8x16
-            | Self::AlignRightBytesU8x16
-            | Self::ShuffleU32x4
-            | Self::ShuffleF32x4
-            | Self::RoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturating
-            | Self::RoundingShiftRightNarrowI16x8ToU8x8UnsignedSaturating
-            | Self::ShiftRightI16x16
-            | Self::ShiftRightI32x8
-            | Self::ShiftRightLogicalI32x8
-            | Self::ShiftLeftI16x16
-            | Self::AlignRightBytesU8x32
-            | Self::Permute2x128I16x16 => 1,
-            _ => 0,
-        }
+                | Self::ShiftRightI32x4
+                | Self::RoundingShiftRightI32x4
+                | Self::ShiftLeftU32x4
+                | Self::ShiftRightLogicalU32x4
+                | Self::ShiftLeftI32x4
+                | Self::ShiftRightLogicalI32x4
+                | Self::ShiftLeftI16x8
+                | Self::ShiftRightLogicalI16x8
+                | Self::ShiftLeftU64x2
+                | Self::ShiftRightLogicalU64x2
+                | Self::ShiftLeftBytesU8x16
+                | Self::ShiftRightBytesU8x16
+                | Self::AlignRightBytesU8x16
+                | Self::ShuffleU32x4
+                | Self::ShuffleF32x4
+                | Self::RoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturating
+                | Self::RoundingShiftRightNarrowI16x8ToU8x8UnsignedSaturating
+                | Self::ShiftRightI16x16
+                | Self::ShiftRightI32x8
+                | Self::ShiftRightLogicalI32x8
+                | Self::ShiftLeftI16x16
+                | Self::AlignRightBytesU8x32
+                | Self::Permute2x128I16x16
+        ))
     }
 
     /// Fixed lane selection for an interleave (0..7 = left input, 8..15 = right).
     pub const fn interleaved_lanes(self) -> Option<[u8; 8]> {
-        Some(match self {
-            Self::UnpackLowWords => [0, 8, 1, 9, 2, 10, 3, 11],
-            Self::UnpackHighWords => [4, 12, 5, 13, 6, 14, 7, 15],
-            Self::UnpackLowDoublewords => [0, 1, 8, 9, 2, 3, 10, 11],
-            Self::UnpackHighDoublewords => [4, 5, 12, 13, 6, 7, 14, 15],
-            Self::UnpackLowQuadwords => [0, 1, 2, 3, 8, 9, 10, 11],
-            Self::UnpackHighQuadwords => [4, 5, 6, 7, 12, 13, 14, 15],
-            _ => return None,
-        })
+        if matches!(self, Self::UnpackLowWords) {
+            Some([0, 8, 1, 9, 2, 10, 3, 11])
+        } else if matches!(self, Self::UnpackHighWords) {
+            Some([4, 12, 5, 13, 6, 14, 7, 15])
+        } else if matches!(self, Self::UnpackLowDoublewords) {
+            Some([0, 1, 8, 9, 2, 3, 10, 11])
+        } else if matches!(self, Self::UnpackHighDoublewords) {
+            Some([4, 5, 12, 13, 6, 7, 14, 15])
+        } else if matches!(self, Self::UnpackLowQuadwords) {
+            Some([0, 1, 2, 3, 8, 9, 10, 11])
+        } else if matches!(self, Self::UnpackHighQuadwords) {
+            Some([4, 5, 6, 7, 12, 13, 14, 15])
+        } else {
+            None
+        }
     }
 }

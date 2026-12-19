@@ -392,7 +392,7 @@ impl AtomicOrderingPlan {
             Self::CompareExchange { failure, .. } | Self::CompareExchangeOnce { failure, .. } => {
                 Some(failure)
             }
-            _ => None,
+            Self::Load(_) | Self::Store(_) | Self::ReadModifyWrite(_) | Self::Swap(_) => None,
         }
     }
 }

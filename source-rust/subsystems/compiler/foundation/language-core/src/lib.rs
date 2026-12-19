@@ -10,6 +10,7 @@
 // emission belongs in the owning compiler stage rather than here.
 
 #![forbid(unsafe_code)]
+#![deny(clippy::wildcard_enum_match_arm)]
 
 #[path = "atomic/atomic.rs"]
 pub mod atomic;

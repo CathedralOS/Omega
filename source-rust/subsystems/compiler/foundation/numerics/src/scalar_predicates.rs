@@ -317,7 +317,10 @@ pub fn evaluate_nodes<Reference: Copy + PartialEq, Leaf>(
                         PredicateOperator::Or => left || right,
                         PredicateOperator::Equal => left == right,
                         PredicateOperator::NotEqual => left != right,
-                        _ => return None,
+                        PredicateOperator::Less
+                        | PredicateOperator::LessOrEqual
+                        | PredicateOperator::Greater
+                        | PredicateOperator::GreaterOrEqual => return None,
                     },
                     (ScalarValue::Integer(left), ScalarValue::Integer(right)) => {
                         operator.evaluate_comparison(&left, &right)?

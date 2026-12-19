@@ -112,7 +112,7 @@ pub(crate) mod name {
                     *source_span,
                 )),
                 Self::OwnedSource { value, source_span } => Some((value, *source_span)),
-                _ => None,
+                Self::Missing | Self::Source(_) | Self::Static(_) | Self::Owned(_) => None,
             }
         }
     }

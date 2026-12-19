@@ -33,6 +33,8 @@
 // stack-depth, lineage-reentrancy, and experiment-event tests sit at the bottom
 // of this file.
 
+#![deny(clippy::wildcard_enum_match_arm)]
+
 pub mod parallel;
 pub mod prelude {
     pub use crate::parallel::{

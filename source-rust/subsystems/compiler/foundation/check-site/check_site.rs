@@ -11,6 +11,8 @@
 // Unit tests for the withheld/revealed formatting contract live in
 // `refusal_site_tests.rs`.
 
+#![deny(clippy::wildcard_enum_match_arm)]
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct CompilerCheckSite {
     location: &'static std::panic::Location<'static>, // Rust source location of the refusing check.
