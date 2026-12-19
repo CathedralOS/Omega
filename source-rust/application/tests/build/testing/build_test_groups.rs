@@ -843,12 +843,7 @@ machine build(builder: @mutable BuildPlan) {{
     );
 }
 
-#[test]
-fn cohort_process_exit_does_not_taint_returning_sibling_test() {
-    let Some(host) = target::TargetProfile::host_if_supported() else {
-        return;
-    };
-    let target = host.target_name();
+fn run_process_exit_cohort(target: &str, name: &str, app_main: &str) -> std::process::Output {
     let app_build = format!(
         r#"use main.omg as app;
 use {{omega}}/build/dependency.omg;
@@ -863,6 +858,64 @@ machine build(builder: @mutable BuildPlan) {{
     _ = builder.tests.group::<|app|::Tests::mixed>();
 }}"#
     );
+    let adapter_build =
+        include_str!("../../fixtures/build/run/registered_process_exit/exit_adapter/build.omg");
+    let adapter_main =
+        include_str!("../../fixtures/build/run/registered_process_exit/exit_adapter/main.omg");
+    let scratch = project::stage(
+        name,
+        &[
+            ("build.omg", &app_build),
+            ("main.omg", app_main),
+            ("exit_adapter/build.omg", adapter_build),
+            ("exit_adapter/main.omg", adapter_main),
+        ],
+    );
+    std::process::Command::new(env!("CARGO_BIN_EXE_omega"))
+        .env("OMEGA_TEST_TIMINGS", "1")
+        .args(["build", "--compare-tests", "--target", target, "build.omg"])
+        .current_dir(scratch.path())
+        .stdin(std::process::Stdio::null())
+        .output()
+        .expect("omega runs")
+}
+
+#[test]
+fn returning_cohort_installs_the_dormant_application_exit_provider() {
+    let Some(host) = target::TargetProfile::host_if_supported() else {
+        return;
+    };
+    let app_main = r#"use {omega}/language/core/process/process_exit.omg;
+
+trait Tests {
+    machine mixed();
+}
+
+machine first() satisfies Tests::mixed {}
+
+machine second() satisfies Tests::mixed {}
+
+machine main() reaches |process_exit|::ProcessExit {
+    |process_exit|::ProcessExit::exit_process(17);
+}
+"#;
+    let output = run_process_exit_cohort(host.target_name(), "cohort-dormant-exit", app_main);
+    let report = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{report}");
+    assert!(report.contains("cohorts=1 cohort_tests=2"), "{report}");
+    assert_eq!(
+        report.matches("native/Psi comparison agrees").count(),
+        2,
+        "{report}"
+    );
+}
+
+#[test]
+fn cohort_process_exit_does_not_taint_returning_sibling_test() {
+    let Some(host) = target::TargetProfile::host_if_supported() else {
+        return;
+    };
+    let target = host.target_name();
     let app_main = r#"use {omega}/language/core/process/process_exit.omg;
 
 trait Tests {
@@ -877,26 +930,7 @@ machine returns_normally() satisfies Tests::mixed reaches |process_exit|::Proces
 
 machine main() {}
 "#;
-    let adapter_build =
-        include_str!("../../fixtures/build/run/registered_process_exit/exit_adapter/build.omg");
-    let adapter_main =
-        include_str!("../../fixtures/build/run/registered_process_exit/exit_adapter/main.omg");
-    let scratch = project::stage(
-        "cohort-mixed-exit",
-        &[
-            ("build.omg", &app_build),
-            ("main.omg", app_main),
-            ("exit_adapter/build.omg", adapter_build),
-            ("exit_adapter/main.omg", adapter_main),
-        ],
-    );
-    let output = std::process::Command::new(env!("CARGO_BIN_EXE_omega"))
-        .env("OMEGA_TEST_TIMINGS", "1")
-        .args(["build", "--compare-tests", "--target", target, "build.omg"])
-        .current_dir(scratch.path())
-        .stdin(std::process::Stdio::null())
-        .output()
-        .expect("omega runs");
+    let output = run_process_exit_cohort(target, "cohort-mixed-exit", app_main);
     assert!(!output.status.success());
     let report = String::from_utf8_lossy(&output.stderr);
     assert!(

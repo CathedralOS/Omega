@@ -5,7 +5,7 @@ use crate::{SelectedProviderAdapter, SelectedProviderAdapters, TargetBoundReach}
 use build_providers::selections::SelectedProviderPlanFacts;
 use diagnostics::Diagnostic;
 use native_execution_reach::ExecutionReach;
-use semantic_vocabulary::MachineId;
+use semantic_vocabulary::{BoundaryMachineId, MachineId};
 use std::sync::Arc;
 use terminal_codec::{CanonicalTerminalArtifact, TerminalArtifactIdentity, TerminalArtifactView};
 
@@ -154,6 +154,33 @@ impl NativeScopeSource {
         })
     }
 
+    /// A shared test program synchronizes every retained exit before running
+    /// any test. Use the same provider-backed sites for both demand and
+    /// execution scope, without making their dormant callers entry points.
+    pub fn cohort_exit_boundaries(
+        module: &terminal_psi::TerminalModule,
+        cohort_extra_roots: &[MachineId],
+    ) -> Vec<BoundaryMachineId> {
+        let candidates = &module.interfaces.provider_candidates;
+        let mut exits = Vec::new();
+        if cohort_extra_roots.is_empty() || candidates.is_empty() {
+            return exits;
+        }
+        for machine in &module.machines {
+            for block in &machine.blocks {
+                if let terminal_psi::Terminator::ExternalCompletion { boundary, .. } =
+                    block.terminator
+                    && candidates
+                        .binary_search_by_key(&boundary, |candidate| candidate.boundary)
+                        .is_ok()
+                {
+                    exits.push(boundary);
+                }
+            }
+        }
+        exits
+    }
+
     pub fn with_cohort_extra_roots(
         mut self,
         authorization: &psi_authorization::AdmittedTerminalArtifact,
@@ -290,6 +317,16 @@ impl<'a> NativeScopeBinding<'a> {
         } else {
             self.source.root.extra_roots()
         }
+    }
+
+    pub fn cohort_exit_boundaries(&self) -> Vec<BoundaryMachineId> {
+        if self.parent.is_some() {
+            return Vec::new();
+        }
+        NativeScopeSource::cohort_exit_boundaries(
+            self.artifact.module(),
+            &self.source.cohort_extra_roots,
+        )
     }
 
     pub fn entry_call(&self) -> Option<&crate::SelectedProgramEntryCall> {

@@ -137,6 +137,7 @@ fn scope_with_roots(
         adapters: &[],
         callbacks: &[],
         extra_roots,
+        cohort_exits: &[],
     })
 }
 
@@ -728,6 +729,7 @@ fn emission_records_a_callback_only_when_its_registrar_runs() {
             adapters: &[],
             callbacks: &occurrences,
             extra_roots: &[],
+            cohort_exits: &[],
         })
         .unwrap();
         let expected = if reached {
