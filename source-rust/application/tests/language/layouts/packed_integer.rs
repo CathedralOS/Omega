@@ -2521,6 +2521,7 @@ public machine main() crashes? Trap {
 #[test]
 fn arch_x86_64_safe_intrinsics_match_psi_and_native() {
     let source = r#"
+use {omega}/language/core/float/float.omg as flt;
 use {hardware}/x86_64/avx.omg as x86_avx;
 use {hardware}/x86_64/fma.omg as x86_fma;
 use {hardware}/x86_64/sse2.omg as x86_sse2;
@@ -2603,8 +2604,11 @@ machine exercise()
         && lt8_mask == 61440u32
         && shuf.bytes[0] == 40u8 && shuf.bytes[3] == 10u8 && shuf.bytes[4] == 0u8
         && shifted32.bytes[0] == 3u8
-        && f_rt.lanes[0] == 3.125f32 && f_rt.lanes[1] == 4.25f32 && f_rt.lanes[2] == 6.5f32 && f_rt.lanes[3] == 9.0f32
-        && y_sum == 56.0f32;
+        && |flt|::to_bits(f_rt.lanes[0]) == |flt|::to_bits(3.125f32)
+        && |flt|::to_bits(f_rt.lanes[1]) == |flt|::to_bits(4.25f32)
+        && |flt|::to_bits(f_rt.lanes[2]) == |flt|::to_bits(6.5f32)
+        && |flt|::to_bits(f_rt.lanes[3]) == |flt|::to_bits(9.0f32)
+        && |flt|::to_bits(y_sum) == |flt|::to_bits(56.0f32);
 
     transition ok {
         true -> done(),
