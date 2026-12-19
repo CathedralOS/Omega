@@ -168,7 +168,7 @@ mod tests {
         attach_admitted_paths_with(package, &admitted, &mut uses, |callable| match callable {
             TargetMachineCallable::Machine(id) if id == entry => Some("main::run"),
             TargetMachineCallable::Boundary(id) if id == boundary => Some("win::open"),
-            _ => None,
+            TargetMachineCallable::Machine(_) | TargetMachineCallable::Boundary(_) => None,
         })
         .expect("admitted paths attach cleanly");
 

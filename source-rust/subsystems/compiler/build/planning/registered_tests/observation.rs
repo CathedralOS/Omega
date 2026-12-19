@@ -113,7 +113,9 @@ impl NativeTermination {
             ProcessExitObservation::Exited(code) => Err(EngineError::Failed(format!(
                 "terminated with status {code} instead of returning normally"
             ))),
-            other => Err(EngineError::Failed(format!(
+            other @ ProcessExitObservation::Signaled(_)
+            | other @ ProcessExitObservation::Terminated
+            | other @ ProcessExitObservation::WasmTrap => Err(EngineError::Failed(format!(
                 "terminated abnormally: {}",
                 other.describe()
             ))),

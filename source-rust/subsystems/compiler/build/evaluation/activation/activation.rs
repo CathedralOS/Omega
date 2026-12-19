@@ -1020,11 +1020,18 @@ impl TerminalBuildActivation {
                     })?;
                 TerminalBuildStep::Query(query)
             }
-            other => return Err(refusal(format!("Build did not return normally: {other:?}"))),
+            other @ TerminalExecutionStatus::Complete(_)
+            | other @ TerminalExecutionStatus::Crashed(_)
+            | other @ TerminalExecutionStatus::ExternalCompletion(_) => {
+                return Err(refusal(format!("Build did not return normally: {other:?}")));
+            }
         };
         self.state = match &step {
             TerminalBuildStep::Returned => ActivationState::Returned,
-            _ => ActivationState::Running,
+            TerminalBuildStep::NeedsWork
+            | TerminalBuildStep::Provide
+            | TerminalBuildStep::Prepare(_)
+            | TerminalBuildStep::Query(_) => ActivationState::Running,
         };
         Ok(step)
     }
@@ -1056,9 +1063,97 @@ impl TerminalBuildActivation {
                     operation,
                     rejection,
                 } => Some((*machine, *operation, rejection.reason.clone())),
-                _ => None,
+                TerminalInterpretError::UnsuppliedErasedEntryInputs { .. }
+                | TerminalInterpretError::ZeroInitializedArgumentInvalid { .. }
+                | TerminalInterpretError::StructuralContentsArgumentInvalid { .. }
+                | TerminalInterpretError::StructuralContentsResultInvalid { .. }
+                | TerminalInterpretError::UnboundExternalCompletions { .. }
+                | TerminalInterpretError::ExternalCompletion(_)
+                | TerminalInterpretError::ExternalCompletionProviderReturned { .. }
+                | TerminalInterpretError::NoNormalInvocationReturned { .. }
+                | TerminalInterpretError::ScalarEntryQualificationUnsupported
+                | TerminalInterpretError::HostAddressMixed
+                | TerminalInterpretError::UnsupportedCapability(_)
+                | TerminalInterpretError::UnsupportedSemanticVariant(_)
+                | TerminalInterpretError::ScalarDescriptorNotRetained { .. }
+                | TerminalInterpretError::ResidentStorage(_)
+                | TerminalInterpretError::AffineFrontierMismatch
+                | TerminalInterpretError::StructuralReturnAffineFrontierMismatch { .. }
+                | TerminalInterpretError::UnsettledReturnFrontier { .. }
+                | TerminalInterpretError::StructuralReturnClaimsMismatch { .. }
+                | TerminalInterpretError::AffineProjectionNotRepresentable { .. }
+                | TerminalInterpretError::AccessViewInputsRequireCustody
+                | TerminalInterpretError::AccessReference(_)
+                | TerminalInterpretError::AccessViewInputEstablishmentDuplicate { .. }
+                | TerminalInterpretError::AccessViewInputEstablishmentUnexpected { .. }
+                | TerminalInterpretError::AccessViewInputEstablishmentAliasing(_)
+                | TerminalInterpretError::AccessViewReferent(_)
+                | TerminalInterpretError::AccessViewInput(_)
+                | TerminalInterpretError::ArgumentCount { .. }
+                | TerminalInterpretError::ArgumentType { .. }
+                | TerminalInterpretError::ArgumentIntegerOutsideType { .. }
+                | TerminalInterpretError::StructuralArgumentCount { .. }
+                | TerminalInterpretError::StructuralArgumentType { .. }
+                | TerminalInterpretError::StructuralQualificationsNonCanonical
+                | TerminalInterpretError::StructuralCallResultContract { .. }
+                | TerminalInterpretError::StructuralArgumentPreparation { .. }
+                | TerminalInterpretError::StructuralStorePreparation { .. }
+                | TerminalInterpretError::ReferenceFormation { .. }
+                | TerminalInterpretError::StructuralQualificationMissing(_)
+                | TerminalInterpretError::StructuralArgumentAliasing(_)
+                | TerminalInterpretError::StructuralPrimitiveValueCount { .. }
+                | TerminalInterpretError::StructuralPrimitiveValueInvalid { .. }
+                | TerminalInterpretError::StructuralPrimitiveValueType { .. }
+                | TerminalInterpretError::StructuralPrimitiveStorageMissing(_)
+                | TerminalInterpretError::StructuralIdentityExhausted
+                | TerminalInterpretError::StructuralScalarFieldMissing { .. }
+                | TerminalInterpretError::StructuralScalarFieldArgumentInvalid { .. }
+                | TerminalInterpretError::StructuralBooleanFieldArgumentInvalid { .. }
+                | TerminalInterpretError::StructuralBooleanFieldMissing { .. }
+                | TerminalInterpretError::BoundaryQualificationMissing { .. }
+                | TerminalInterpretError::ClaimTransferMismatch
+                | TerminalInterpretError::OwnedValueCustodyMismatch { .. }
+                | TerminalInterpretError::ContentTransformationMismatch(_)
+                | TerminalInterpretError::ResourceProfile { .. }
+                | TerminalInterpretError::ValueImage(_)
+                | TerminalInterpretError::ValueImageGeometry(_)
+                | TerminalInterpretError::CompletionReceiptMismatch
+                | TerminalInterpretError::ProviderInstallationIdentityMismatch
+                | TerminalInterpretError::FoldedConstantClosure(_)
+                | TerminalInterpretError::InstallationServiceReach(_)
+                | TerminalInterpretError::EntryResultObservation(_)
+                | TerminalInterpretError::UnclosedScalarApplication(_)
+                | TerminalInterpretError::ScalarApplicationEvaluation(_)
+                | TerminalInterpretError::UnclosedArrayExtent(_)
+                | TerminalInterpretError::TargetContextIdentityMismatch
+                | TerminalInterpretError::TargetLayoutSelectionIdentityMismatch
+                | TerminalInterpretError::TargetLayoutSelectionMissing(_)
+                | TerminalInterpretError::TargetLayoutSelection(_)
+                | TerminalInterpretError::TerminalEntry(_)
+                | TerminalInterpretError::RuntimeSupplySelectionRejected { .. }
+                | TerminalInterpretError::ProviderInstallationMissing(_)
+                | TerminalInterpretError::VerifiedEntryMachineMissing
+                | TerminalInterpretError::VerifiedCallTargetMissing(_)
+                | TerminalInterpretError::VerifiedBoundaryMachineMissing(_)
+                | TerminalInterpretError::VerifiedBlockMissing
+                | TerminalInterpretError::VerifiedOperationMalformed { .. }
+                | TerminalInterpretError::ScalarObligationViolated { .. }
+                | TerminalInterpretError::VerifiedOperationContractInvalid { .. }
+                | TerminalInterpretError::ExecutionSite { .. }
+                | TerminalInterpretError::StructuralReplacement { .. }
+                | TerminalInterpretError::VerifiedStructuralPlaceMissing(_)
+                | TerminalInterpretError::VerifiedValueMissing(_)
+                | TerminalInterpretError::BoundaryCrashNotPermitted { .. }
+                | TerminalInterpretError::Crash(_)
+                | TerminalInterpretError::Work(_)
+                | TerminalInterpretError::Storage(_)
+                | TerminalInterpretError::StorageAllocationFailed { .. } => None,
             },
-            _ => None,
+            TerminalInstanceError::Closed
+            | TerminalInstanceError::Discarded
+            | TerminalInstanceError::UnboundImports { .. }
+            | TerminalInstanceError::UnboundExternalCompletions { .. }
+            | TerminalInstanceError::Execution(_) => None,
         };
         if let Some((machine, operation, message)) = site {
             let mut diagnostic = diagnostics::Diagnostic::error(message)

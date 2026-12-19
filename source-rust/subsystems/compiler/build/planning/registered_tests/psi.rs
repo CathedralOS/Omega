@@ -45,14 +45,18 @@ impl PreparedPsiTest {
     pub(super) fn shared_spilled(&self) -> Option<&Arc<SpilledPsiProgram>> {
         match &self.source {
             PsiArtifactSource::Shared { spilled, .. } => Some(spilled),
-            _ => None,
+            PsiArtifactSource::Owned(_)
+            | PsiArtifactSource::OwnedLoaded(_)
+            | PsiArtifactSource::SharedLoaded { .. } => None,
         }
     }
 
     pub(super) fn shared_loaded(&self) -> Option<&Arc<Result<LoadedPsiProgram, String>>> {
         match &self.source {
             PsiArtifactSource::SharedLoaded { loaded, .. } => Some(loaded),
-            _ => None,
+            PsiArtifactSource::Owned(_)
+            | PsiArtifactSource::OwnedLoaded(_)
+            | PsiArtifactSource::Shared { .. } => None,
         }
     }
 
@@ -347,7 +351,9 @@ pub(super) fn execute(
         TerminalExecutionStatus::SponsorExhausted(exhaustion) => {
             return Err(EngineError::Incomplete(exhaustion.to_string()));
         }
-        status => {
+        status @ TerminalExecutionStatus::Complete(_)
+        | status @ TerminalExecutionStatus::AwaitingEffect(_)
+        | status @ TerminalExecutionStatus::HostComputationPending(_) => {
             return Err(EngineError::Failed(format!(
                 "did not return normally: {status:?}"
             )));
@@ -423,7 +429,9 @@ pub(super) fn execute_side_table_artifact(
         TerminalExecutionStatus::SponsorExhausted(exhaustion) => {
             return Err(EngineError::Incomplete(exhaustion.to_string()));
         }
-        status => {
+        status @ TerminalExecutionStatus::Complete(_)
+        | status @ TerminalExecutionStatus::AwaitingEffect(_)
+        | status @ TerminalExecutionStatus::HostComputationPending(_) => {
             return Err(EngineError::Failed(format!(
                 "did not return normally: {status:?}"
             )));

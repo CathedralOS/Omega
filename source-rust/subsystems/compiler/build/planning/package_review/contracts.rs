@@ -396,7 +396,7 @@ fn reviewed_clauses<'a>(
                     .iter()
                     .filter_map(|member| match member {
                         DataMember::Variant(variant) => Some(variant),
-                        _ => None,
+                        DataMember::Field(_) | DataMember::Retired(_) => None,
                     })
                     .nth(ordinal as usize)
                     .ok_or_else(incomplete)?;
@@ -519,7 +519,16 @@ impl<'a> Scope<'a> {
                             TypeReferenceNode::Reference { referee, .. } => {
                                 subject_base = *referee;
                             }
-                            _ => break,
+                            TypeReferenceNode::FixedArray { .. }
+                            | TypeReferenceNode::Slice { .. }
+                            | TypeReferenceNode::Generic { .. }
+                            | TypeReferenceNode::StaticSelection(_)
+                            | TypeReferenceNode::ConstructorCarrier(_)
+                            | TypeReferenceNode::Callable { .. }
+                            | TypeReferenceNode::ConstExpression(_)
+                            | TypeReferenceNode::Named(_)
+                            | TypeReferenceNode::SomeOpening(_)
+                            | TypeReferenceNode::Unit => break,
                         }
                     }
                     let subject_type = syntax
@@ -570,7 +579,7 @@ impl<'a> Scope<'a> {
                         .iter()
                         .filter_map(|member| match member {
                             DataMember::Variant(variant) => Some(variant),
-                            _ => None,
+                            DataMember::Field(_) | DataMember::Retired(_) => None,
                         })
                         .nth(ordinal as usize)
                         .ok_or_else(|| unavailable("the exact predicate membership"))?;
@@ -808,7 +817,7 @@ impl<'a> Scope<'a> {
                 .iter()
                 .filter_map(|member| match member {
                     DataMember::Variant(variant) => Some(variant),
-                    _ => None,
+                    DataMember::Field(_) | DataMember::Retired(_) => None,
                 })
                 .nth(ordinal as usize)
                 .ok_or_else(incomplete)?;
@@ -863,7 +872,7 @@ impl<'a> Scope<'a> {
                 .iter()
                 .filter_map(|member| match member {
                     DataMember::Variant(variant) => Some(variant),
-                    _ => None,
+                    DataMember::Field(_) | DataMember::Retired(_) => None,
                 })
                 .nth(ordinal as usize)
                 .ok_or_else(incomplete)?;
@@ -992,7 +1001,7 @@ impl<'a> Scope<'a> {
                                     .iter()
                                     .filter_map(|member| match member {
                                         DataMember::Variant(variant) => Some(variant),
-                                        _ => None,
+                                        DataMember::Field(_) | DataMember::Retired(_) => None,
                                     })
                                     .nth(ordinal as usize)
                                     .ok_or_else(incomplete)?;
@@ -1179,7 +1188,16 @@ impl<'a> Scope<'a> {
             BinaryOperator::LessOrEqual => Comparison::LessOrEqual,
             BinaryOperator::Greater => Comparison::Greater,
             BinaryOperator::GreaterOrEqual => Comparison::GreaterOrEqual,
-            _ => return Err(unavailable("the predicate operation")),
+            BinaryOperator::Add
+            | BinaryOperator::BitwiseAnd
+            | BinaryOperator::BitwiseOr
+            | BinaryOperator::BitwiseXor
+            | BinaryOperator::Divide
+            | BinaryOperator::Modulo
+            | BinaryOperator::Multiply
+            | BinaryOperator::ShiftLeft
+            | BinaryOperator::ShiftRight
+            | BinaryOperator::Subtract => return Err(unavailable("the predicate operation")),
         };
         let operand = |handle, expected| {
             use numeric_literals::FloatFormat;
@@ -1319,7 +1337,17 @@ impl<'a> Scope<'a> {
                         "Strict",
                     )
                 }
-                _ => false,
+                TypeReferenceNode::Reference { .. }
+                | TypeReferenceNode::Constrained { .. }
+                | TypeReferenceNode::FixedArray { .. }
+                | TypeReferenceNode::Slice { .. }
+                | TypeReferenceNode::StaticSelection(_)
+                | TypeReferenceNode::ConstructorCarrier(_)
+                | TypeReferenceNode::Callable { .. }
+                | TypeReferenceNode::ConstExpression(_)
+                | TypeReferenceNode::Named(_)
+                | TypeReferenceNode::SomeOpening(_)
+                | TypeReferenceNode::Unit => false,
             };
         if !matches!(
             ast.type_references.type_reference(*result),
@@ -1389,7 +1417,12 @@ impl<'a> Scope<'a> {
                         return Err(incomplete());
                     }
                 }
-                _ => return Err(incomplete()),
+                TypeParameterKind::Implementation
+                | TypeParameterKind::Value { .. }
+                | TypeParameterKind::Proof { .. }
+                | TypeParameterKind::Machine { .. }
+                | TypeParameterKind::Proposition { .. }
+                | TypeParameterKind::SomeType => return Err(incomplete()),
             }
         }
         let parameters = ast.items.mathematical_parameters(definition.parameters);
@@ -1423,7 +1456,17 @@ impl<'a> Scope<'a> {
                         comparison_scalar(declarations, *reference).ok()
                     }
                 }
-                _ => comparison_scalar(declarations, *reference).ok(),
+                TypeReferenceNode::Reference { .. }
+                | TypeReferenceNode::Constrained { .. }
+                | TypeReferenceNode::FixedArray { .. }
+                | TypeReferenceNode::Slice { .. }
+                | TypeReferenceNode::Generic { .. }
+                | TypeReferenceNode::StaticSelection(_)
+                | TypeReferenceNode::ConstructorCarrier(_)
+                | TypeReferenceNode::Callable { .. }
+                | TypeReferenceNode::ConstExpression(_)
+                | TypeReferenceNode::SomeOpening(_)
+                | TypeReferenceNode::Unit => comparison_scalar(declarations, *reference).ok(),
             };
             if let Some(expected) = expected_scalar {
                 let (value, carrier) = self.operand(declarations, argument)?;
@@ -1720,7 +1763,15 @@ impl<'a> Scope<'a> {
             Item::Data(data) => (&data.name, data.is_public),
             Item::Domain(domain) => (&domain.name, domain.is_public),
             Item::TypeAlias(alias) => (&alias.name, alias.is_public),
-            _ => return Err(incomplete()),
+            Item::Capability(_)
+            | Item::Conformance(_)
+            | Item::Const(_)
+            | Item::Measure(_)
+            | Item::Package(_)
+            | Item::Proposition(_)
+            | Item::Use(_)
+            | Item::Machine(_)
+            | Item::Trait(_) => return Err(incomplete()),
         };
         let file = files
             .file_at(name.source_span())
@@ -1903,7 +1954,7 @@ impl<'a> Scope<'a> {
                     .iter()
                     .filter_map(|m| match m {
                         DataMember::Variant(v) => Some(v),
-                        _ => None,
+                        DataMember::Field(_) | DataMember::Retired(_) => None,
                     })
                     .nth(ordinal as usize)
                     .ok_or_else(incomplete)?;
@@ -1974,7 +2025,7 @@ impl<'a> Scope<'a> {
                         .iter()
                         .filter_map(|m| match m {
                             DataMember::Variant(v) => Some(v),
-                            _ => None,
+                            DataMember::Field(_) | DataMember::Retired(_) => None,
                         })
                         .nth(ord as usize)
                         .ok_or_else(incomplete)?;
@@ -2065,7 +2116,24 @@ impl<'a> Scope<'a> {
                 )?;
                 Ok(expr)
             }
-            _ => {
+            ExpressionNode::Match(_)
+            | ExpressionNode::Block(_)
+            | ExpressionNode::SavedSubject(_)
+            | ExpressionNode::ArrayLiteral(_)
+            | ExpressionNode::Atomic(_)
+            | ExpressionNode::Binary(_)
+            | ExpressionNode::Boolean(_)
+            | ExpressionNode::UndeterminedNaN(_)
+            | ExpressionNode::Integer(_)
+            | ExpressionNode::Membership(_)
+            | ExpressionNode::Member(_)
+            | ExpressionNode::Name { .. }
+            | ExpressionNode::Range(_)
+            | ExpressionNode::RequirementBinding(_)
+            | ExpressionNode::String(_)
+            | ExpressionNode::Unary(_)
+            | ExpressionNode::TypeExpression(_)
+            | ExpressionNode::ZeroValue(_) => {
                 if let Ok((expr, _)) = self.arithmetic_operand(declarations, handle, depth + 1) {
                     return Ok(expr);
                 }
@@ -2171,7 +2239,17 @@ impl<'a> Scope<'a> {
         let root_machine = match (owners.next(), owners.next()) {
             (Some(owner), None) => match ast.root_item(owner) {
                 syntax_trees::item::Item::Machine(callee) => Some(callee),
-                _ => None,
+                syntax_trees::item::Item::Capability(_)
+                | syntax_trees::item::Item::Conformance(_)
+                | syntax_trees::item::Item::Const(_)
+                | syntax_trees::item::Item::Data(_)
+                | syntax_trees::item::Item::Domain(_)
+                | syntax_trees::item::Item::Measure(_)
+                | syntax_trees::item::Item::Package(_)
+                | syntax_trees::item::Item::Proposition(_)
+                | syntax_trees::item::Item::Use(_)
+                | syntax_trees::item::Item::Trait(_)
+                | syntax_trees::item::Item::TypeAlias(_) => None,
             },
             _ => None,
         };
@@ -2201,7 +2279,8 @@ impl<'a> Scope<'a> {
                             match member {
                                 syntax_trees::item::ConformanceMember::Machine(m)
                                 | syntax_trees::item::ConformanceMember::Synthesized(m) => Some(m),
-                                _ => None,
+                                syntax_trees::item::ConformanceMember::TraitDefault { .. }
+                                | syntax_trees::item::ConformanceMember::Selection { .. } => None,
                             }
                         } else {
                             None
@@ -2410,7 +2489,7 @@ impl<'a> Scope<'a> {
                 .iter()
                 .filter_map(|member| match member {
                     DataMember::Variant(variant) => Some(variant),
-                    _ => None,
+                    DataMember::Field(_) | DataMember::Retired(_) => None,
                 })
                 .nth(ordinal as usize)
                 .ok_or_else(incomplete)?;
@@ -2627,7 +2706,18 @@ impl<'a> Scope<'a> {
                 let element_type = match ast.type_references.type_reference(collection_ref) {
                     TypeReferenceNode::Slice { element_type }
                     | TypeReferenceNode::FixedArray { element_type, .. } => *element_type,
-                    _ => return Err(unavailable("a checked predicate operand")),
+                    TypeReferenceNode::Reference { .. }
+                    | TypeReferenceNode::Constrained { .. }
+                    | TypeReferenceNode::Generic { .. }
+                    | TypeReferenceNode::StaticSelection(_)
+                    | TypeReferenceNode::ConstructorCarrier(_)
+                    | TypeReferenceNode::Callable { .. }
+                    | TypeReferenceNode::ConstExpression(_)
+                    | TypeReferenceNode::Named(_)
+                    | TypeReferenceNode::SomeOpening(_)
+                    | TypeReferenceNode::Unit => {
+                        return Err(unavailable("a checked predicate operand"));
+                    }
                 };
                 if comparison_scalar(declarations, element_type)?
                     != OperandType::Integer(LandedIntegerType::U8)
@@ -2644,7 +2734,29 @@ impl<'a> Scope<'a> {
                     }),
                 }
             }
-            _ => {
+            ExpressionNode::Match(_)
+            | ExpressionNode::Block(_)
+            | ExpressionNode::SavedSubject(_)
+            | ExpressionNode::ArrayLiteral(_)
+            | ExpressionNode::Atomic(_)
+            | ExpressionNode::Binary(_)
+            | ExpressionNode::Boolean(_)
+            | ExpressionNode::Cast(_)
+            | ExpressionNode::Call(_)
+            | ExpressionNode::Float(_)
+            | ExpressionNode::UndeterminedNaN(_)
+            | ExpressionNode::Integer(_)
+            | ExpressionNode::Membership(_)
+            | ExpressionNode::Member(_)
+            | ExpressionNode::Borrow(_)
+            | ExpressionNode::Name { .. }
+            | ExpressionNode::Range(_)
+            | ExpressionNode::RequirementBinding(_)
+            | ExpressionNode::StructLiteral(_)
+            | ExpressionNode::String(_)
+            | ExpressionNode::Unary(_)
+            | ExpressionNode::TypeExpression(_)
+            | ExpressionNode::ZeroValue(_) => {
                 let (place_expr, place_ref) = self.place_expression(declarations, borrow.target)?;
                 let TypeReferenceNode::Slice { element_type } =
                     ast.type_references.type_reference(place_ref)
@@ -2884,7 +2996,16 @@ impl<'a> Scope<'a> {
                                 }
                                 owner = *referee;
                             }
-                            _ => break,
+                            TypeReferenceNode::FixedArray { .. }
+                            | TypeReferenceNode::Slice { .. }
+                            | TypeReferenceNode::Generic { .. }
+                            | TypeReferenceNode::StaticSelection(_)
+                            | TypeReferenceNode::ConstructorCarrier(_)
+                            | TypeReferenceNode::Callable { .. }
+                            | TypeReferenceNode::ConstExpression(_)
+                            | TypeReferenceNode::Named(_)
+                            | TypeReferenceNode::SomeOpening(_)
+                            | TypeReferenceNode::Unit => break,
                         }
                     }
                     let (field_identity, case_variant, child) =
@@ -2978,7 +3099,14 @@ impl<'a> Scope<'a> {
                     BinaryOperator::BitwiseXor => (Comparison::BitwiseXor, true),
                     BinaryOperator::ShiftLeft => (Comparison::ShiftLeft, true),
                     BinaryOperator::ShiftRight => (Comparison::ShiftRight, true),
-                    _ => return Err(unavailable("a checked predicate operand")),
+                    BinaryOperator::And
+                    | BinaryOperator::Equal
+                    | BinaryOperator::Greater
+                    | BinaryOperator::GreaterOrEqual
+                    | BinaryOperator::Less
+                    | BinaryOperator::LessOrEqual
+                    | BinaryOperator::NotEqual
+                    | BinaryOperator::Or => return Err(unavailable("a checked predicate operand")),
                 };
                 let (left, left_type) =
                     self.arithmetic_operand(declarations, binary.left, depth + 1)?;
@@ -3012,7 +3140,29 @@ impl<'a> Scope<'a> {
                     carrier,
                 ))
             }
-            _ => self.operand(declarations, handle),
+            ExpressionNode::Match(_)
+            | ExpressionNode::Block(_)
+            | ExpressionNode::SavedSubject(_)
+            | ExpressionNode::ArrayLiteral(_)
+            | ExpressionNode::Atomic(_)
+            | ExpressionNode::Boolean(_)
+            | ExpressionNode::Cast(_)
+            | ExpressionNode::Call(_)
+            | ExpressionNode::Float(_)
+            | ExpressionNode::UndeterminedNaN(_)
+            | ExpressionNode::Indexed(_)
+            | ExpressionNode::Integer(_)
+            | ExpressionNode::Membership(_)
+            | ExpressionNode::Member(_)
+            | ExpressionNode::Borrow(_)
+            | ExpressionNode::Name { .. }
+            | ExpressionNode::Range(_)
+            | ExpressionNode::RequirementBinding(_)
+            | ExpressionNode::StructLiteral(_)
+            | ExpressionNode::String(_)
+            | ExpressionNode::Unary(_)
+            | ExpressionNode::TypeExpression(_)
+            | ExpressionNode::ZeroValue(_) => self.operand(declarations, handle),
         }
     }
 
@@ -3075,13 +3225,33 @@ impl<'a> Scope<'a> {
                     TypeReferenceNode::Constrained { base_type, .. } => {
                         collection_ref = *base_type;
                     }
-                    _ => break,
+                    TypeReferenceNode::FixedArray { .. }
+                    | TypeReferenceNode::Slice { .. }
+                    | TypeReferenceNode::Generic { .. }
+                    | TypeReferenceNode::StaticSelection(_)
+                    | TypeReferenceNode::ConstructorCarrier(_)
+                    | TypeReferenceNode::Callable { .. }
+                    | TypeReferenceNode::ConstExpression(_)
+                    | TypeReferenceNode::Named(_)
+                    | TypeReferenceNode::SomeOpening(_)
+                    | TypeReferenceNode::Unit => break,
                 }
             }
             let element_type = match ast.type_references.type_reference(collection_ref) {
                 TypeReferenceNode::FixedArray { element_type, .. }
                 | TypeReferenceNode::Slice { element_type } => *element_type,
-                _ => return Err(unavailable("a checked predicate operand")),
+                TypeReferenceNode::Reference { .. }
+                | TypeReferenceNode::Constrained { .. }
+                | TypeReferenceNode::Generic { .. }
+                | TypeReferenceNode::StaticSelection(_)
+                | TypeReferenceNode::ConstructorCarrier(_)
+                | TypeReferenceNode::Callable { .. }
+                | TypeReferenceNode::ConstExpression(_)
+                | TypeReferenceNode::Named(_)
+                | TypeReferenceNode::SomeOpening(_)
+                | TypeReferenceNode::Unit => {
+                    return Err(unavailable("a checked predicate operand"));
+                }
             };
             let element_carrier = comparison_scalar(declarations, element_type)?;
             let (index_expr, index_carrier) =
@@ -3182,7 +3352,30 @@ impl<'a> Scope<'a> {
             {
                 Some(unary.operand)
             }
-            _ => None,
+            ExpressionNode::Match(_)
+            | ExpressionNode::Block(_)
+            | ExpressionNode::SavedSubject(_)
+            | ExpressionNode::ArrayLiteral(_)
+            | ExpressionNode::Atomic(_)
+            | ExpressionNode::Binary(_)
+            | ExpressionNode::Boolean(_)
+            | ExpressionNode::Cast(_)
+            | ExpressionNode::Call(_)
+            | ExpressionNode::Float(_)
+            | ExpressionNode::UndeterminedNaN(_)
+            | ExpressionNode::Indexed(_)
+            | ExpressionNode::Integer(_)
+            | ExpressionNode::Membership(_)
+            | ExpressionNode::Member(_)
+            | ExpressionNode::Borrow(_)
+            | ExpressionNode::Name { .. }
+            | ExpressionNode::Range(_)
+            | ExpressionNode::RequirementBinding(_)
+            | ExpressionNode::StructLiteral(_)
+            | ExpressionNode::String(_)
+            | ExpressionNode::Unary(_)
+            | ExpressionNode::TypeExpression(_)
+            | ExpressionNode::ZeroValue(_) => None,
         };
         let member = match ast.expressions.expression(dereferenced.unwrap_or(handle)) {
             ExpressionNode::Integer(value) => {
@@ -3230,12 +3423,33 @@ impl<'a> Scope<'a> {
                         }
                         *referee
                     }
-                    _ => collection_ref,
+                    TypeReferenceNode::Constrained { .. }
+                    | TypeReferenceNode::FixedArray { .. }
+                    | TypeReferenceNode::Slice { .. }
+                    | TypeReferenceNode::Generic { .. }
+                    | TypeReferenceNode::StaticSelection(_)
+                    | TypeReferenceNode::ConstructorCarrier(_)
+                    | TypeReferenceNode::Callable { .. }
+                    | TypeReferenceNode::ConstExpression(_)
+                    | TypeReferenceNode::Named(_)
+                    | TypeReferenceNode::SomeOpening(_)
+                    | TypeReferenceNode::Unit => collection_ref,
                 };
                 let element_type = match ast.type_references.type_reference(target) {
                     TypeReferenceNode::FixedArray { element_type, .. }
                     | TypeReferenceNode::Slice { element_type } => *element_type,
-                    _ => return Err(unavailable("an indexed collection element type")),
+                    TypeReferenceNode::Reference { .. }
+                    | TypeReferenceNode::Constrained { .. }
+                    | TypeReferenceNode::Generic { .. }
+                    | TypeReferenceNode::StaticSelection(_)
+                    | TypeReferenceNode::ConstructorCarrier(_)
+                    | TypeReferenceNode::Callable { .. }
+                    | TypeReferenceNode::ConstExpression(_)
+                    | TypeReferenceNode::Named(_)
+                    | TypeReferenceNode::SomeOpening(_)
+                    | TypeReferenceNode::Unit => {
+                        return Err(unavailable("an indexed collection element type"));
+                    }
                 };
                 let (index_expr, index_carrier) =
                     self.arithmetic_operand(declarations, indexed.index, 0)?;
@@ -3255,7 +3469,29 @@ impl<'a> Scope<'a> {
                 ));
             }
             ExpressionNode::Name { .. } => None,
-            _ => return Err(unavailable("a checked predicate operand")),
+            ExpressionNode::Match(_)
+            | ExpressionNode::Block(_)
+            | ExpressionNode::SavedSubject(_)
+            | ExpressionNode::ArrayLiteral(_)
+            | ExpressionNode::Atomic(_)
+            | ExpressionNode::Binary(_)
+            | ExpressionNode::Cast(_)
+            | ExpressionNode::Call(_)
+            | ExpressionNode::Float(_)
+            | ExpressionNode::UndeterminedNaN(_)
+            | ExpressionNode::Indexed(_)
+            | ExpressionNode::Membership(_)
+            | ExpressionNode::Member(_)
+            | ExpressionNode::Borrow(_)
+            | ExpressionNode::Range(_)
+            | ExpressionNode::RequirementBinding(_)
+            | ExpressionNode::StructLiteral(_)
+            | ExpressionNode::String(_)
+            | ExpressionNode::Unary(_)
+            | ExpressionNode::TypeExpression(_)
+            | ExpressionNode::ZeroValue(_) => {
+                return Err(unavailable("a checked predicate operand"));
+            }
         };
         match self {
             Scope::Data(_, data, _, files) => {
@@ -3279,7 +3515,13 @@ impl<'a> Scope<'a> {
                                 syntax_trees::item::TypeParameterKind::Const { type_reference } => {
                                     Some((ordinal, *type_reference))
                                 }
-                                _ => None,
+                                syntax_trees::item::TypeParameterKind::Type
+                                | syntax_trees::item::TypeParameterKind::Implementation
+                                | syntax_trees::item::TypeParameterKind::Value { .. }
+                                | syntax_trees::item::TypeParameterKind::Proof { .. }
+                                | syntax_trees::item::TypeParameterKind::Machine { .. }
+                                | syntax_trees::item::TypeParameterKind::Proposition { .. }
+                                | syntax_trees::item::TypeParameterKind::SomeType => None,
                             })
                     {
                         return Ok((
@@ -3463,14 +3705,35 @@ impl<'a> Scope<'a> {
                                 } if *access != language_core::ReferenceAccess::WriteOnly => {
                                     collection_ref = *referee;
                                 }
-                                _ => break,
+                                TypeReferenceNode::Reference { .. }
+                                | TypeReferenceNode::FixedArray { .. }
+                                | TypeReferenceNode::Slice { .. }
+                                | TypeReferenceNode::Generic { .. }
+                                | TypeReferenceNode::StaticSelection(_)
+                                | TypeReferenceNode::ConstructorCarrier(_)
+                                | TypeReferenceNode::Callable { .. }
+                                | TypeReferenceNode::ConstExpression(_)
+                                | TypeReferenceNode::Named(_)
+                                | TypeReferenceNode::SomeOpening(_)
+                                | TypeReferenceNode::Unit => break,
                             }
                         }
                         let element_type = match ast.type_references.type_reference(collection_ref)
                         {
                             TypeReferenceNode::FixedArray { element_type, .. }
                             | TypeReferenceNode::Slice { element_type } => *element_type,
-                            _ => return Err(unavailable("a checked predicate operand")),
+                            TypeReferenceNode::Reference { .. }
+                            | TypeReferenceNode::Constrained { .. }
+                            | TypeReferenceNode::Generic { .. }
+                            | TypeReferenceNode::StaticSelection(_)
+                            | TypeReferenceNode::ConstructorCarrier(_)
+                            | TypeReferenceNode::Callable { .. }
+                            | TypeReferenceNode::ConstExpression(_)
+                            | TypeReferenceNode::Named(_)
+                            | TypeReferenceNode::SomeOpening(_)
+                            | TypeReferenceNode::Unit => {
+                                return Err(unavailable("a checked predicate operand"));
+                            }
                         };
                         let (index_expr, index_carrier) =
                             self.arithmetic_operand(declarations, indexed.index, 0)?;
@@ -3505,7 +3768,15 @@ impl<'a> Scope<'a> {
                                     syntax_trees::item::TypeParameterKind::Const {
                                         type_reference,
                                     } => Some((ordinal, *type_reference)),
-                                    _ => None,
+                                    syntax_trees::item::TypeParameterKind::Type
+                                    | syntax_trees::item::TypeParameterKind::Implementation
+                                    | syntax_trees::item::TypeParameterKind::Value { .. }
+                                    | syntax_trees::item::TypeParameterKind::Proof { .. }
+                                    | syntax_trees::item::TypeParameterKind::Machine { .. }
+                                    | syntax_trees::item::TypeParameterKind::Proposition {
+                                        ..
+                                    }
+                                    | syntax_trees::item::TypeParameterKind::SomeType => None,
                                 })
                         {
                             return Ok((
@@ -3552,7 +3823,16 @@ impl<'a> Scope<'a> {
                                 }
                                 owner = *referee;
                             }
-                            _ => break,
+                            TypeReferenceNode::FixedArray { .. }
+                            | TypeReferenceNode::Slice { .. }
+                            | TypeReferenceNode::Generic { .. }
+                            | TypeReferenceNode::StaticSelection(_)
+                            | TypeReferenceNode::ConstructorCarrier(_)
+                            | TypeReferenceNode::Callable { .. }
+                            | TypeReferenceNode::ConstExpression(_)
+                            | TypeReferenceNode::Named(_)
+                            | TypeReferenceNode::SomeOpening(_)
+                            | TypeReferenceNode::Unit => break,
                         }
                     }
                     if field == "length"
@@ -3627,7 +3907,17 @@ fn callable_place(
                 }
                 *referee
             }
-            _ => reference,
+            TypeReferenceNode::Constrained { .. }
+            | TypeReferenceNode::FixedArray { .. }
+            | TypeReferenceNode::Slice { .. }
+            | TypeReferenceNode::Generic { .. }
+            | TypeReferenceNode::StaticSelection(_)
+            | TypeReferenceNode::ConstructorCarrier(_)
+            | TypeReferenceNode::Callable { .. }
+            | TypeReferenceNode::ConstExpression(_)
+            | TypeReferenceNode::Named(_)
+            | TypeReferenceNode::SomeOpening(_)
+            | TypeReferenceNode::Unit => reference,
         };
         let (identity, case_variant, child) = comparison_field(declarations, files, owner, field)?;
         expression = Expression::Member {
@@ -3992,7 +4282,17 @@ fn comparison_field(
                 owner = *referee;
                 continue;
             }
-            _ => {}
+            TypeReferenceNode::Reference { .. }
+            | TypeReferenceNode::FixedArray { .. }
+            | TypeReferenceNode::Slice { .. }
+            | TypeReferenceNode::Generic { .. }
+            | TypeReferenceNode::StaticSelection(_)
+            | TypeReferenceNode::ConstructorCarrier(_)
+            | TypeReferenceNode::Callable { .. }
+            | TypeReferenceNode::ConstExpression(_)
+            | TypeReferenceNode::Named(_)
+            | TypeReferenceNode::SomeOpening(_)
+            | TypeReferenceNode::Unit => {}
         }
         let symbol = syntax
             .resolved
@@ -4026,7 +4326,16 @@ fn comparison_field(
                 data = Some(definition);
                 break;
             }
-            _ => return Err(incomplete()),
+            syntax_trees::item::Item::Capability(_)
+            | syntax_trees::item::Item::Conformance(_)
+            | syntax_trees::item::Item::Const(_)
+            | syntax_trees::item::Item::Domain(_)
+            | syntax_trees::item::Item::Measure(_)
+            | syntax_trees::item::Item::Package(_)
+            | syntax_trees::item::Item::Proposition(_)
+            | syntax_trees::item::Item::Use(_)
+            | syntax_trees::item::Item::Machine(_)
+            | syntax_trees::item::Item::Trait(_) => return Err(incomplete()),
         }
     }
     let Some(data) = data else {
@@ -4120,7 +4429,11 @@ impl OperandType {
     fn float_format(self) -> Option<numeric_literals::FloatFormat> {
         match self {
             Self::Float(format) => Some(format),
-            _ => None,
+            Self::MathematicalInteger
+            | Self::Address
+            | Self::Integer(_)
+            | Self::Literal(_)
+            | Self::Boolean => None,
         }
     }
 

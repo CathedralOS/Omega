@@ -294,7 +294,17 @@ pub(super) fn project(
         }
         let path = match item {
             Item::Domain(domain) => declarations::domain_path(declarations, files, file, domain)?,
-            _ => format!(
+            Item::Capability(_)
+            | Item::Conformance(_)
+            | Item::Const(_)
+            | Item::Data(_)
+            | Item::Measure(_)
+            | Item::Package(_)
+            | Item::Proposition(_)
+            | Item::Use(_)
+            | Item::Machine(_)
+            | Item::Trait(_)
+            | Item::TypeAlias(_) => format!(
                 "{}::{}",
                 file.logical_filename().map_err(unavailable)?,
                 name.as_str(ast)
@@ -526,7 +536,14 @@ pub(super) fn project(
             Item::Measure(_) => {}
             Item::Machine(machine)
                 if !machine.is_public && machine.boundary && machine.bodyless => {}
-            _ => return Err(unavailable(format!("the complete declaration of {path}"))),
+            Item::Capability(_)
+            | Item::Package(_)
+            | Item::Proposition(_)
+            | Item::Use(_)
+            | Item::Machine(_)
+            | Item::Trait(_) => {
+                return Err(unavailable(format!("the complete declaration of {path}")));
+            }
         }
     }
     // Private hooks contribute their checked body and effects just like other
@@ -1501,7 +1518,12 @@ fn data_shape(
                 )?;
                 PackagePolicyTypeParameterKind::Const(PackageReviewTypeIdentity { canonical })
             }
-            _ => {
+            TypeParameterKind::Implementation
+            | TypeParameterKind::Value { .. }
+            | TypeParameterKind::Proof { .. }
+            | TypeParameterKind::Machine { .. }
+            | TypeParameterKind::Proposition { .. }
+            | TypeParameterKind::SomeType => {
                 return Err(unavailable(format!(
                     "the public data contract of {}",
                     identity.path
@@ -1774,7 +1796,16 @@ fn mathematical_type_canonical(
             let (name, is_public) = match ast.root_item(handle) {
                 Item::Data(data) => (&data.name, data.is_public),
                 Item::TypeAlias(alias) => (&alias.name, alias.is_public),
-                _ => return Err(incomplete()),
+                Item::Capability(_)
+                | Item::Conformance(_)
+                | Item::Const(_)
+                | Item::Domain(_)
+                | Item::Measure(_)
+                | Item::Package(_)
+                | Item::Proposition(_)
+                | Item::Use(_)
+                | Item::Machine(_)
+                | Item::Trait(_) => return Err(incomplete()),
             };
             let file = files
                 .file_at(name.source_span())
@@ -1808,6 +1839,16 @@ fn mathematical_type_canonical(
             );
             Ok(compound(TypeForm::Named, [atom(Label::Name, &nominal)]))
         }
-        _ => Err(incomplete()),
+        TypeReferenceNode::Reference { .. }
+        | TypeReferenceNode::Constrained { .. }
+        | TypeReferenceNode::FixedArray { .. }
+        | TypeReferenceNode::Slice { .. }
+        | TypeReferenceNode::Generic { .. }
+        | TypeReferenceNode::StaticSelection(_)
+        | TypeReferenceNode::ConstructorCarrier(_)
+        | TypeReferenceNode::Callable { .. }
+        | TypeReferenceNode::ConstExpression(_)
+        | TypeReferenceNode::SomeOpening(_)
+        | TypeReferenceNode::Unit => Err(incomplete()),
     }
 }

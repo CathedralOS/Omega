@@ -222,7 +222,7 @@ impl RecheckSlot {
         }
         match std::mem::replace(&mut *state, RecheckState::Running) {
             RecheckState::Waiting(job) => Some(job),
-            _ => None,
+            RecheckState::Running | RecheckState::Finished(_) | RecheckState::Spent => None,
         }
     }
 
@@ -265,7 +265,9 @@ impl PendingRecheck {
         if matches!(*state, RecheckState::Waiting(_)) {
             let job = match std::mem::replace(&mut *state, RecheckState::Spent) {
                 RecheckState::Waiting(job) => job,
-                _ => unreachable!("matched Waiting state"),
+                RecheckState::Running | RecheckState::Finished(_) | RecheckState::Spent => {
+                    unreachable!("matched Waiting state")
+                }
             };
             drop(state);
             return Some(job());
@@ -282,7 +284,7 @@ impl PendingRecheck {
                 drop(state);
                 std::panic::resume_unwind(panic)
             }
-            _ => None,
+            RecheckState::Waiting(_) | RecheckState::Running | RecheckState::Spent => None,
         }
     }
 }

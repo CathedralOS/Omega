@@ -52,7 +52,14 @@ impl RegisteredTestGroup {
     ) -> Result<ExecutedBuildSelection, String> {
         let boolean = |cell: &TerminalInvocationScalar| match cell.read().map_err(|e| e.reason)? {
             TerminalScalarValue::Boolean(value) => Ok(value),
-            _ => Err(String::from("test group lost its boolean setting")),
+            TerminalScalarValue::Integer { .. }
+            | TerminalScalarValue::WideInteger { .. }
+            | TerminalScalarValue::IeeeFloat(_)
+            | TerminalScalarValue::Callable { .. }
+            | TerminalScalarValue::HostAddress { .. }
+            | TerminalScalarValue::UndeterminedNaN(_) => {
+                Err(String::from("test group lost its boolean setting"))
+            }
         };
         let (inputs, expected) = self
             .fixture
@@ -349,7 +356,15 @@ impl TerminalBuildBindingAdapter {
                 value: IntegerValue::Unsigned(value),
                 ..
             } => u64::try_from(*value).map_err(|_| refuse("test engine selector is too large")),
-            _ => Err(refuse("test engine selector must be an unsigned integer")),
+            TerminalScalarValue::Boolean(_)
+            | TerminalScalarValue::Integer { .. }
+            | TerminalScalarValue::WideInteger { .. }
+            | TerminalScalarValue::IeeeFloat(_)
+            | TerminalScalarValue::Callable { .. }
+            | TerminalScalarValue::HostAddress { .. }
+            | TerminalScalarValue::UndeterminedNaN(_) => {
+                Err(refuse("test engine selector must be an unsigned integer"))
+            }
         };
         let (target, native, policy) =
             decode_test_engine_config(number(target)?, number(engine)?, number(policy)?)

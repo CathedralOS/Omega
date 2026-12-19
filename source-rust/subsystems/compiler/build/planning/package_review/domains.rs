@@ -114,7 +114,17 @@ fn argument_value(
         .type_reference(argument.type_reference)
     {
         TypeReferenceNode::ConstExpression(value) => Some(*value),
-        _ => None,
+        TypeReferenceNode::Reference { .. }
+        | TypeReferenceNode::Constrained { .. }
+        | TypeReferenceNode::FixedArray { .. }
+        | TypeReferenceNode::Slice { .. }
+        | TypeReferenceNode::Generic { .. }
+        | TypeReferenceNode::StaticSelection(_)
+        | TypeReferenceNode::ConstructorCarrier(_)
+        | TypeReferenceNode::Callable { .. }
+        | TypeReferenceNode::Named(_)
+        | TypeReferenceNode::SomeOpening(_)
+        | TypeReferenceNode::Unit => None,
     }
 }
 
@@ -410,7 +420,10 @@ fn review_named_access_policy(
             ConformanceMember::Machine(machine) if machine.name.as_str(ast) == "plan" => {
                 Some(machine)
             }
-            _ => None,
+            ConformanceMember::Machine(_)
+            | ConformanceMember::TraitDefault { .. }
+            | ConformanceMember::Synthesized(_)
+            | ConformanceMember::Selection { .. } => None,
         });
     let (Some(plan_machine), None) = (plan_machines.next(), plan_machines.next()) else {
         return Err(domain_err());
@@ -504,7 +517,28 @@ fn review_named_access_policy(
                             explicit_field_count = Some(count);
                             continue;
                         }
-                        _ => return Err(domain_err()),
+                        ExpressionNode::Match(_)
+                        | ExpressionNode::Block(_)
+                        | ExpressionNode::SavedSubject(_)
+                        | ExpressionNode::ArrayLiteral(_)
+                        | ExpressionNode::Atomic(_)
+                        | ExpressionNode::Binary(_)
+                        | ExpressionNode::Boolean(_)
+                        | ExpressionNode::Cast(_)
+                        | ExpressionNode::Call(_)
+                        | ExpressionNode::Float(_)
+                        | ExpressionNode::UndeterminedNaN(_)
+                        | ExpressionNode::Integer(_)
+                        | ExpressionNode::Membership(_)
+                        | ExpressionNode::Borrow(_)
+                        | ExpressionNode::Name { .. }
+                        | ExpressionNode::Range(_)
+                        | ExpressionNode::RequirementBinding(_)
+                        | ExpressionNode::StructLiteral(_)
+                        | ExpressionNode::String(_)
+                        | ExpressionNode::Unary(_)
+                        | ExpressionNode::TypeExpression(_)
+                        | ExpressionNode::ZeroValue(_) => return Err(domain_err()),
                     }
                 }
                 let StatementNode::Call(call_stmt) = ast.statements.statement(statement) else {
@@ -617,10 +651,17 @@ fn result_expression(
         StatementNode::Transition(transition) => {
             match ast.statements.transition_target(transition.target) {
                 TransitionTargetNode::Value(value) => Some(*value),
-                _ => None,
+                TransitionTargetNode::Named(_) | TransitionTargetNode::Terminal => None,
             }
         }
-        _ => None,
+        StatementNode::Assembly(_)
+        | StatementNode::RootBinding(_)
+        | StatementNode::AssemblyFact(_)
+        | StatementNode::Assignment(_)
+        | StatementNode::ProofOutputBindingStatement(_)
+        | StatementNode::LocalData(_)
+        | StatementNode::Dispatch(_)
+        | StatementNode::AuthoredAssembly(_) => None,
     }
 }
 
@@ -730,7 +771,30 @@ fn parse_issuance(
             routes.dedup();
             Ok(Some(routes))
         }
-        _ => Err(incomplete()),
+        ExpressionNode::Match(_)
+        | ExpressionNode::Block(_)
+        | ExpressionNode::SavedSubject(_)
+        | ExpressionNode::ArrayLiteral(_)
+        | ExpressionNode::Atomic(_)
+        | ExpressionNode::Binary(_)
+        | ExpressionNode::Boolean(_)
+        | ExpressionNode::Cast(_)
+        | ExpressionNode::Call(_)
+        | ExpressionNode::Float(_)
+        | ExpressionNode::UndeterminedNaN(_)
+        | ExpressionNode::Indexed(_)
+        | ExpressionNode::Integer(_)
+        | ExpressionNode::Membership(_)
+        | ExpressionNode::Member(_)
+        | ExpressionNode::Borrow(_)
+        | ExpressionNode::Name { .. }
+        | ExpressionNode::Range(_)
+        | ExpressionNode::RequirementBinding(_)
+        | ExpressionNode::StructLiteral(_)
+        | ExpressionNode::String(_)
+        | ExpressionNode::Unary(_)
+        | ExpressionNode::TypeExpression(_)
+        | ExpressionNode::ZeroValue(_) => Err(incomplete()),
     }
 }
 
@@ -847,7 +911,29 @@ fn parse_callers(
 fn bool_literal(ast: &syntax_trees::SyntaxTrees, handle: ExpressionHandle) -> Option<bool> {
     match ast.expressions.expression(handle) {
         ExpressionNode::Boolean(value) => Some(*value),
-        _ => None,
+        ExpressionNode::Match(_)
+        | ExpressionNode::Block(_)
+        | ExpressionNode::SavedSubject(_)
+        | ExpressionNode::ArrayLiteral(_)
+        | ExpressionNode::Atomic(_)
+        | ExpressionNode::Binary(_)
+        | ExpressionNode::Cast(_)
+        | ExpressionNode::Call(_)
+        | ExpressionNode::Float(_)
+        | ExpressionNode::UndeterminedNaN(_)
+        | ExpressionNode::Indexed(_)
+        | ExpressionNode::Integer(_)
+        | ExpressionNode::Membership(_)
+        | ExpressionNode::Member(_)
+        | ExpressionNode::Borrow(_)
+        | ExpressionNode::Name { .. }
+        | ExpressionNode::Range(_)
+        | ExpressionNode::RequirementBinding(_)
+        | ExpressionNode::StructLiteral(_)
+        | ExpressionNode::String(_)
+        | ExpressionNode::Unary(_)
+        | ExpressionNode::TypeExpression(_)
+        | ExpressionNode::ZeroValue(_) => None,
     }
 }
 
@@ -1003,7 +1089,30 @@ fn parse_field_access(
                 None
             }
         }
-        _ => None,
+        ExpressionNode::Match(_)
+        | ExpressionNode::Block(_)
+        | ExpressionNode::SavedSubject(_)
+        | ExpressionNode::ArrayLiteral(_)
+        | ExpressionNode::Atomic(_)
+        | ExpressionNode::Binary(_)
+        | ExpressionNode::Boolean(_)
+        | ExpressionNode::Cast(_)
+        | ExpressionNode::Call(_)
+        | ExpressionNode::Float(_)
+        | ExpressionNode::UndeterminedNaN(_)
+        | ExpressionNode::Indexed(_)
+        | ExpressionNode::Integer(_)
+        | ExpressionNode::Membership(_)
+        | ExpressionNode::Member(_)
+        | ExpressionNode::Borrow(_)
+        | ExpressionNode::Name { .. }
+        | ExpressionNode::Range(_)
+        | ExpressionNode::RequirementBinding(_)
+        | ExpressionNode::StructLiteral(_)
+        | ExpressionNode::String(_)
+        | ExpressionNode::Unary(_)
+        | ExpressionNode::TypeExpression(_)
+        | ExpressionNode::ZeroValue(_) => None,
     }
 }
 

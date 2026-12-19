@@ -77,7 +77,27 @@ impl ProgramInstallation {
                     TerminalBuildRequestOperation::DelegateProgram => {
                         delegates_programs = true;
                     }
-                    _ => continue,
+                    TerminalBuildRequestOperation::SendDatagram
+                    | TerminalBuildRequestOperation::ReceiveDatagram
+                    | TerminalBuildRequestOperation::ArtifactOnly
+                    | TerminalBuildRequestOperation::InheritNetwork
+                    | TerminalBuildRequestOperation::RemapDirectory
+                    | TerminalBuildRequestOperation::PathDependency
+                    | TerminalBuildRequestOperation::BundledDependency
+                    | TerminalBuildRequestOperation::GitDependency
+                    | TerminalBuildRequestOperation::InputBinding
+                    | TerminalBuildRequestOperation::AddBinding
+                    | TerminalBuildRequestOperation::ExtendReach
+                    | TerminalBuildRequestOperation::ExtendWorkspace
+                    | TerminalBuildRequestOperation::CopyBytes
+                    | TerminalBuildRequestOperation::PrepareDependency
+                    | TerminalBuildRequestOperation::ValidateDependency
+                    | TerminalBuildRequestOperation::ValidateBinding
+                    | TerminalBuildRequestOperation::LogLine
+                    | TerminalBuildRequestOperation::ConfigureTestFixture
+                    | TerminalBuildRequestOperation::ConfigureTestEngine
+                    | TerminalBuildRequestOperation::ConfigureTestTag
+                    | TerminalBuildRequestOperation::SandboxWrite => continue,
                 }
             }
         }

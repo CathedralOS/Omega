@@ -54,7 +54,12 @@ pub(super) fn trait_shape(
                 )?;
                 PackagePolicyTypeParameterKind::Const(PackageReviewTypeIdentity { canonical })
             }
-            _ => return Err(incomplete()),
+            TypeParameterKind::Implementation
+            | TypeParameterKind::Value { .. }
+            | TypeParameterKind::Proof { .. }
+            | TypeParameterKind::Machine { .. }
+            | TypeParameterKind::Proposition { .. }
+            | TypeParameterKind::SomeType => return Err(incomplete()),
         };
         type_parameters.push(PackagePolicyTypeParameter {
             kind,
@@ -79,7 +84,17 @@ pub(super) fn trait_shape(
                 }
                 syntax.type_references.type_reference_handles(*arguments)
             }
-            _ => &[][..],
+            TypeReferenceNode::Reference { .. }
+            | TypeReferenceNode::Constrained { .. }
+            | TypeReferenceNode::FixedArray { .. }
+            | TypeReferenceNode::Slice { .. }
+            | TypeReferenceNode::StaticSelection(_)
+            | TypeReferenceNode::ConstructorCarrier(_)
+            | TypeReferenceNode::Callable { .. }
+            | TypeReferenceNode::ConstExpression(_)
+            | TypeReferenceNode::Named(_)
+            | TypeReferenceNode::SomeOpening(_)
+            | TypeReferenceNode::Unit => &[][..],
         };
         let parent_symbol = declarations
             .syntax
@@ -219,7 +234,12 @@ fn trait_requirement(
                 )?;
                 PackagePolicyTypeParameterKind::Const(PackageReviewTypeIdentity { canonical })
             }
-            _ => return Err(incomplete()),
+            TypeParameterKind::Implementation
+            | TypeParameterKind::Value { .. }
+            | TypeParameterKind::Proof { .. }
+            | TypeParameterKind::Machine { .. }
+            | TypeParameterKind::Proposition { .. }
+            | TypeParameterKind::SomeType => return Err(incomplete()),
         };
         type_parameters.push(PackagePolicyTypeParameter {
             kind,
@@ -617,7 +637,18 @@ pub(super) fn trait_member_type(
                     callables::declared_type(declarations, files, reference, Some(owner_path))
                 })
         }
-        _ => callables::declared_type(declarations, files, reference, Some(owner_path)),
+        TypeReferenceNode::Constrained { .. }
+        | TypeReferenceNode::FixedArray { .. }
+        | TypeReferenceNode::Generic { .. }
+        | TypeReferenceNode::StaticSelection(_)
+        | TypeReferenceNode::ConstructorCarrier(_)
+        | TypeReferenceNode::Callable { .. }
+        | TypeReferenceNode::ConstExpression(_)
+        | TypeReferenceNode::Named(_)
+        | TypeReferenceNode::SomeOpening(_)
+        | TypeReferenceNode::Unit => {
+            callables::declared_type(declarations, files, reference, Some(owner_path))
+        }
     }
 }
 
@@ -660,7 +691,12 @@ pub(super) fn public_conformance_shape(
                 )?;
                 PackagePolicyTypeParameterKind::Const(PackageReviewTypeIdentity { canonical })
             }
-            _ => return Err(incomplete()),
+            TypeParameterKind::Implementation
+            | TypeParameterKind::Value { .. }
+            | TypeParameterKind::Proof { .. }
+            | TypeParameterKind::Machine { .. }
+            | TypeParameterKind::Proposition { .. }
+            | TypeParameterKind::SomeType => return Err(incomplete()),
         };
         type_parameters.push(PackagePolicyTypeParameter {
             kind,

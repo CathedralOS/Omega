@@ -25,7 +25,27 @@ fn datagram_access(action: Action) -> Option<DatagramAccess> {
     match action {
         Action::SendDatagram => Some(DatagramAccess::Send),
         Action::ReceiveDatagram => Some(DatagramAccess::ReceiveReply),
-        _ => None,
+        Action::LaunchProgram
+        | Action::ArtifactOnly
+        | Action::InheritNetwork
+        | Action::DelegateProgram
+        | Action::RemapDirectory
+        | Action::PathDependency
+        | Action::BundledDependency
+        | Action::GitDependency
+        | Action::InputBinding
+        | Action::AddBinding
+        | Action::ExtendReach
+        | Action::ExtendWorkspace
+        | Action::CopyBytes
+        | Action::PrepareDependency
+        | Action::ValidateDependency
+        | Action::ValidateBinding
+        | Action::LogLine
+        | Action::ConfigureTestFixture
+        | Action::ConfigureTestEngine
+        | Action::ConfigureTestTag
+        | Action::SandboxWrite => None,
     }
 }
 
@@ -484,7 +504,28 @@ impl BuildProviderScope {
                         "Build filesystem mutation requires captured package input and private staging before entry",
                     ));
                 }
-                _ => {}
+                Fs::ResolveSource
+                | Fs::ResolveOutput
+                | Fs::Require
+                | Fs::CanComplete
+                | Fs::Complete
+                | Fs::Fail
+                | Fs::RequiredPath
+                | Fs::ReadAll
+                | Fs::WriteAll
+                | Fs::CreateDirectory
+                | Fs::MapDirectory
+                | Fs::ForwardDirectory
+                | Fs::OpenFile
+                | Fs::ReadFile
+                | Fs::CloseFile
+                | Fs::MemoryCreate
+                | Fs::MemoryWrite
+                | Fs::MemoryRead
+                | Fs::MemoryIntoView
+                | Fs::MemoryBorrowView
+                | Fs::MemoryBorrowMutableView
+                | Fs::DirectoryView => {}
             }
         }
         let missing_diagnostic = |slot: semantic_vocabulary::BoundaryMachineId| {

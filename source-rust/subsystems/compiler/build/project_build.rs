@@ -1,6 +1,8 @@
 //! Run accepted Build entries, retain their activations until sources settle, and
 //! produce `PlannedProduct` / `SettledDependency` handoffs for compilation.
 
+#![deny(clippy::wildcard_enum_match_arm)]
+
 // Mechanism (Notes Last Updated: 2026-12-17)
 //
 // In Omega, `build.omg` is a normal checked Omega program that we evaluate on
@@ -744,7 +746,7 @@ fn run(
                         {
                             Some(alias.as_ref())
                         }
-                        _ => None,
+                        BuildRequest::ArtifactOnly | BuildRequest::Dependency { .. } => None,
                     })
                     .nth(request.request_ordinal)
                     .ok_or_else(|| {

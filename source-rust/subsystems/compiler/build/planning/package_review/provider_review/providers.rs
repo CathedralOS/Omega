@@ -564,7 +564,10 @@ pub(in crate::planning::package_review) fn selected_provider_plans(
                     {
                         Some(machine)
                     }
-                    _ => None,
+                    ConformanceMember::Machine(_)
+                    | ConformanceMember::TraitDefault { .. }
+                    | ConformanceMember::Synthesized(_)
+                    | ConformanceMember::Selection { .. } => None,
                 });
             let conf_state = conf_machine.and_then(|machine| {
                 ast.items
@@ -597,7 +600,11 @@ pub(in crate::planning::package_review) fn selected_provider_plans(
                             },
                         });
                     }
-                    _ => return Err(incomplete()),
+                    syntax_trees::item::TypeParameterKind::Implementation
+                    | syntax_trees::item::TypeParameterKind::Proof { .. }
+                    | syntax_trees::item::TypeParameterKind::Machine { .. }
+                    | syntax_trees::item::TypeParameterKind::Proposition { .. }
+                    | syntax_trees::item::TypeParameterKind::SomeType => return Err(incomplete()),
                 }
             }
 
@@ -999,6 +1006,15 @@ pub(super) fn provider_member_type(
                 depth + 1,
             )
         }
-        _ => callables::declared_type(declarations, files, reference, None),
+        TypeReferenceNode::Constrained { .. }
+        | TypeReferenceNode::FixedArray { .. }
+        | TypeReferenceNode::Generic { .. }
+        | TypeReferenceNode::StaticSelection(_)
+        | TypeReferenceNode::ConstructorCarrier(_)
+        | TypeReferenceNode::Callable { .. }
+        | TypeReferenceNode::ConstExpression(_)
+        | TypeReferenceNode::Named(_)
+        | TypeReferenceNode::SomeOpening(_)
+        | TypeReferenceNode::Unit => callables::declared_type(declarations, files, reference, None),
     }
 }

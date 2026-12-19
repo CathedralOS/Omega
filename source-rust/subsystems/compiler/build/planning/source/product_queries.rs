@@ -41,7 +41,7 @@ impl PlanningSource {
                     alias,
                     ..
                 } => Some(alias.as_ref()),
-                _ => None,
+                BuildRequest::ArtifactOnly | BuildRequest::Dependency { .. } => None,
             });
         let mut selections = Vec::with_capacity(dependencies.len());
         for (request_ordinal, dependency) in dependencies.iter().enumerate() {
