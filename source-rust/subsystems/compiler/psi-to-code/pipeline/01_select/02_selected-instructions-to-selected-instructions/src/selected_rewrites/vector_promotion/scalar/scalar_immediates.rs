@@ -92,9 +92,15 @@ fn is_work_motion_barrier(inst: &SelectedInstruction) -> bool {
 
 #[inline]
 fn row_effects_fit(row: &RegisterInstructionConstraint, existing: &SelectedInstruction) -> bool {
-    row.implicit_defs
-        .iter()
-        .all(|u| existing.implicit_defs.contains(u) || existing.clobbers.contains(u))
+    row.implicit_uses == existing.implicit_uses
+        && existing
+            .implicit_defs
+            .iter()
+            .all(|u| row.implicit_defs.contains(u))
+        && row
+            .implicit_defs
+            .iter()
+            .all(|u| existing.implicit_defs.contains(u) || existing.clobbers.contains(u))
         && row
             .clobbers
             .iter()
@@ -216,11 +222,17 @@ pub(super) fn fold_scalar_immediates(
                     .is_some())
     };
 
+    let has_mem_accesses = !function.memory_accesses.is_empty();
+    let mut mem_access_insts = StampSet::new();
+    for access in &function.memory_accesses {
+        mem_access_insts.insert(access.instruction.0);
+    }
     let can_rewrite = |row: &RegisterInstructionConstraint,
                        expected_len: usize,
                        existing: &SelectedInstruction|
      -> bool {
-        row.operands.len() == expected_len
+        (!has_mem_accesses || !mem_access_insts.contains(existing.id.0))
+            && row.operands.len() == expected_len
             && row
                 .operands
                 .iter()
@@ -276,10 +288,11 @@ pub(super) fn fold_scalar_immediates(
     let mut mask6_defs: VregStampMap<(usize, usize)> = VregStampMap::new();
     for (b_idx, block) in function.blocks.iter().enumerate() {
         for (i_idx, inst) in block.instructions.iter().enumerate() {
-            let has_fixed_or_tied = inst
-                .operands
-                .iter()
-                .any(|o| o.fixed_view.is_some() || o.tied_to.is_some());
+            let has_fixed_or_tied = inst.operands.iter().any(|o| {
+                o.fixed_view.is_some()
+                    || o.tied_to.is_some()
+                    || (o.access != RegisterOperandAccess::Def && o.early_clobber)
+            });
             if has_fixed_or_tied {
                 continue;
             }
@@ -303,6 +316,7 @@ pub(super) fn fold_scalar_immediates(
                     if !multi_def_vregs.contains(&dst)
                         && !multi_def_vregs.contains(&src)
                         && def_counts.get(&dst).copied() == Some(1)
+                        && def_counts.get(&src).copied().unwrap_or(0) <= 1
                     {
                         global_masked_mod64.insert(dst, src);
                         if inst.provenance.edges.is_empty()
@@ -359,10 +373,11 @@ pub(super) fn fold_scalar_immediates(
                 inst.implicit_defs.clone_from(&row.implicit_defs);
                 inst.clobbers.clone_from(&row.clobbers);
             };
-            let has_fixed_or_tied = inst
-                .operands
-                .iter()
-                .any(|o| o.fixed_view.is_some() || o.tied_to.is_some());
+            let has_fixed_or_tied = inst.operands.iter().any(|o| {
+                o.fixed_view.is_some()
+                    || o.tied_to.is_some()
+                    || (o.access != RegisterOperandAccess::Def && o.early_clobber)
+            });
             if !has_fixed_or_tied {
                 #[allow(clippy::wildcard_enum_match_arm)]
                 // Targeted immediate-folding peephole match; unmatched instructions are left unchanged.
@@ -2204,6 +2219,11 @@ pub(super) fn fold_scalar_immediates(
 
     if !folded_into.is_empty() || !folded_mask6_into.is_empty() {
         let used = collect_used_vregs(function);
+        let settlements: Vec<(SelectedBlockId, usize)> = function
+            .boundary_settlements
+            .iter()
+            .map(|s| (s.block, s.instruction_index as usize))
+            .collect();
         let transfer_folded_provenance = |blocks: &mut selected_instructions::SelectedBlocks,
                                           src_b: usize,
                                           src_i: usize,
@@ -2212,13 +2232,18 @@ pub(super) fn fold_scalar_immediates(
             if src_b != cons_b || src_i >= cons_i {
                 return;
             }
+            let block_id = blocks[cons_b].id;
             let block_insts = &blocks[cons_b].instructions;
             let src_prov = &block_insts[src_i].provenance;
             if !src_prov.edges.is_empty() || src_prov.has_any_obligations() {
                 return;
             }
             if !src_prov.work.is_empty() {
-                if ((src_i + 1)..=cons_i).any(|k| is_work_motion_barrier(&block_insts[k])) {
+                if ((src_i + 1)..=cons_i).any(|k| is_work_motion_barrier(&block_insts[k]))
+                    || settlements
+                        .iter()
+                        .any(|&(blk, idx)| blk == block_id && idx >= src_i && idx <= cons_i)
+                {
                     return;
                 }
                 let mut candidate = block_insts[cons_i].provenance.clone();
@@ -2551,6 +2576,44 @@ mod tests {
                 .provenance
                 .work
                 .is_empty()
+        );
+
+        // Case 4: rewriting an instruction with non-empty `implicit_defs` must not drop
+        // those `implicit_defs` when the replacement row does not define them.
+        let mut imp_def_add = build_work_test(false);
+        let flag_unit = env.constraint(keys.compare_i64).unwrap().implicit_defs[0];
+        imp_def_add.blocks[0].instructions[1]
+            .implicit_defs
+            .push(flag_unit);
+        fold_scalar_immediates(&mut imp_def_add, &env, &keys, |_| false);
+        assert_eq!(
+            imp_def_add.blocks[0].instructions[1].kind,
+            SelectedInstructionKind::WrappingAddI64,
+            "must not drop existing implicit_defs when folding WrappingAddI64 to immediate form"
+        );
+
+        // Case 5: boundary settlement between MaterializeI64 and consumer blocks work transfer.
+        let mut settled = build_work_test(false);
+        std::sync::Arc::make_mut(&mut settled.contracts)
+            .boundary_settlements
+            .push(selected_instructions::SelectedBoundarySettlement {
+                block: SelectedBlockId(0),
+                instruction_index: 1,
+                settlement:
+                    selected_instructions::SelectedBoundarySettlementPayload::HostedExitProcessI32 {
+                        edge: EdgeId::new(1).unwrap(),
+                        execution: target_vocabulary::BoundaryExecutionBinding::CompilerBuiltin(
+                            target_vocabulary::CompilerBuiltinExecution::ZeroedRun,
+                        ),
+                        boundary: semantic_vocabulary::BoundaryMachineId::new(1).unwrap(),
+                        source: ValueId::new(1).unwrap(),
+                    },
+            });
+        fold_scalar_immediates(&mut settled, &env, &keys, |_| false);
+        assert_eq!(
+            settled.blocks[0].instructions[0].provenance.work.len(),
+            1,
+            "must not move folded constant work across a boundary settlement"
         );
     }
 }

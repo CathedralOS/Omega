@@ -121,6 +121,9 @@ pub(super) fn fuse_packed_reg_ops(
             if existing.contains(unit) {
                 continue;
             }
+            if !flag_units.contains(unit) {
+                return false;
+            }
             let mut killed = false;
             for after in block.instructions[idx + 1..]
                 .iter()
@@ -135,7 +138,6 @@ pub(super) fn fuse_packed_reg_ops(
                 }
             }
             if !killed
-                && flag_units.contains(unit)
                 && !super::strength_reduce::flags_dead_into_successors(
                     &block.terminator,
                     &flags_live_on_entry,
@@ -168,7 +170,7 @@ pub(super) fn fuse_packed_reg_ops(
                 if !prod.provenance.work.is_empty()
                     && instructions[prod_idx + 1..consumer_idx].iter().any(|mid| {
                         mid.kind.effect().may_trap
-                            || mid.kind.call_target().is_some()
+                            || mid.kind.is_call_or_barrier()
                             || mid.provenance.has_any_obligations()
                     })
                 {
@@ -718,8 +720,11 @@ pub(super) fn fuse_compare_zero_branches(
                 }
         ) || last.operands.len() != 1
             || last.operands[0].access != RegisterOperandAccess::Use
+            || last.operands[0].class != expected_class
             || last.operands[0].fixed_view.is_some()
             || last.operands[0].tied_to.is_some()
+            || last.operands[0].early_clobber
+            || !last.implicit_uses.is_empty()
             || origin_index.has_any(last.id)
             || last.provenance.has_any_obligations()
             || !last.provenance.edges.is_empty()
@@ -2436,7 +2441,7 @@ pub(crate) fn fold_constant_branches(
                         let work_barrier_between = !cmp_inst.provenance.work.is_empty()
                             && block.instructions[cmp_idx + 1..].iter().any(|mid| {
                                 mid.kind.effect().may_trap
-                                    || mid.kind.call_target().is_some()
+                                    || mid.kind.is_call_or_barrier()
                                     || mid.provenance.has_any_obligations()
                             });
                         !cmp_has_remaining_reader
@@ -3433,14 +3438,32 @@ pub(super) fn pair_aarch64_packed_128_frame_transfers(
         }
     }
     let mut spill_address_refs: StampSet = StampSet::new();
+    let mut scratch_origin_inst: StampMap<SelectedInstructionId> = StampMap::new();
     for reg in &function.virtual_registers {
-        if let VirtualRegisterOrigin::SpillAddress { register, .. } = reg.origin {
-            spill_address_refs.insert(register.0);
+        match reg.origin {
+            VirtualRegisterOrigin::SpillAddress { register, .. } => {
+                spill_address_refs.insert(register.0);
+            }
+            VirtualRegisterOrigin::InstructionScratch { instruction, .. } => {
+                scratch_origin_inst.insert(reg.id.0, instruction);
+            }
+            VirtualRegisterOrigin::ActivationOwner
+            | VirtualRegisterOrigin::EntryParameter { .. }
+            | VirtualRegisterOrigin::StructuralParameter { .. }
+            | VirtualRegisterOrigin::BlockParameter { .. }
+            | VirtualRegisterOrigin::StructuralObservation { .. }
+            | VirtualRegisterOrigin::ScalarAbiAddress { .. }
+            | VirtualRegisterOrigin::AbiTransport { .. }
+            | VirtualRegisterOrigin::InstructionResult { .. } => {}
         }
     }
-    let can_drop_scratch = |scratch: VirtualRegisterId| -> bool {
-        !use_counts.contains_key(scratch.0) && !spill_address_refs.contains(scratch.0)
-    };
+    let can_drop_scratch =
+        |scratch: VirtualRegisterId, removed_id: SelectedInstructionId| -> bool {
+            !use_counts.contains_key(scratch.0)
+                && !spill_address_refs.contains(scratch.0)
+                && (def_counts.get(scratch.0).copied() == Some(1)
+                    || scratch_origin_inst.get(scratch.0).copied() != Some(removed_id))
+        };
 
     let touches_vreg = |inst: &SelectedInstruction, vreg: VirtualRegisterId| -> bool {
         inst.operands.iter().any(|op| op.virtual_register == vreg)
@@ -3536,7 +3559,7 @@ pub(super) fn pair_aarch64_packed_128_frame_transfers(
                                 && scratch1 != scratch0
                                 && scratch1 != dst0
                                 && scratch1 != dst1
-                                && can_drop_scratch(scratch1)
+                                && can_drop_scratch(scratch1, block.instructions[j].id)
                                 && (i + 1..j).all(|k| {
                                     if removed[k] {
                                         return true;
@@ -3548,7 +3571,7 @@ pub(super) fn pair_aarch64_packed_128_frame_transfers(
                                         selected_instructions::MemoryEffect::None
                                             | selected_instructions::MemoryEffect::Read
                                     ) && !eff.may_trap
-                                        && mid.kind.call_target().is_none()
+                                        && !mid.kind.is_call_or_barrier()
                                         && (!move_has_evidence || !has_ordered_evidence(mid))
                                         && !touches_vreg(mid, dst1)
                                 })
@@ -3612,7 +3635,7 @@ pub(super) fn pair_aarch64_packed_128_frame_transfers(
                     }
                     let src0 = block.instructions[i].operands[0].virtual_register;
                     let scratch0 = block.instructions[i].operands[1].virtual_register;
-                    if !can_drop_scratch(scratch0) {
+                    if !can_drop_scratch(scratch0, block.instructions[i].id) {
                         continue;
                     }
                     let move_has_evidence = has_ordered_evidence(&block.instructions[i]);
@@ -3651,7 +3674,7 @@ pub(super) fn pair_aarch64_packed_128_frame_transfers(
                                     let eff = mid.kind.effect();
                                     eff.memory == selected_instructions::MemoryEffect::None
                                         && !eff.may_trap
-                                        && mid.kind.call_target().is_none()
+                                        && !mid.kind.is_call_or_barrier()
                                         && (!move_has_evidence || !has_ordered_evidence(mid))
                                         && !defines_vreg(mid, src0)
                                 })
@@ -5579,6 +5602,64 @@ mod tests {
         assert!(
             fuse_compare_zero_branches(&mut func_cbnz_ok, &env, &keys),
             "clean CompareI64Zero should fuse into BranchIfNonZeroI64"
+        );
+
+        // Negative: CompareI64Zero with implicit_uses or early_clobber Use must not fuse.
+        let mut func_cbnz_imp_use = make_func(false, false);
+        func_cbnz_imp_use.blocks[0].instructions[1]
+            .implicit_uses
+            .push(env.constraint(keys.compare_i64).unwrap().implicit_defs[0]);
+        assert!(
+            !fuse_compare_zero_branches(&mut func_cbnz_imp_use, &env, &keys),
+            "must not drop implicit_uses when fusing CompareI64Zero into BranchIfNonZeroI64"
+        );
+        let mut func_cbnz_early = make_func(false, false);
+        func_cbnz_early.blocks[0].instructions[1].operands[0].early_clobber = true;
+        assert!(
+            !fuse_compare_zero_branches(&mut func_cbnz_early, &env, &keys),
+            "must not fuse CompareI64Zero with early_clobber Use operand"
+        );
+
+        // Negative: work on CompareI64Zero must not cross an intervening AtomicFence barrier
+        // when fold_constant_branches folds the branch into Jump.
+        let mut func_work_fence = make_func(false, false);
+        let op_id = semantic_vocabulary::OperationId::new(7).unwrap();
+        func_work_fence.blocks[0].instructions[1]
+            .provenance
+            .operations
+            .push(op_id);
+        func_work_fence.blocks[0].instructions[1]
+            .provenance
+            .work
+            .push(operation_evidence::provenance::WorkSettlement {
+                site: operation_evidence::provenance::PsiProvenance::Operation(op_id),
+                units: 1,
+            });
+        func_work_fence.blocks[0]
+            .instructions
+            .push(SelectedInstruction {
+                id: SelectedInstructionId(99),
+                kind: SelectedInstructionKind::AtomicFence,
+                constraint: keys.jump,
+                operands: Vec::new(),
+                implicit_uses: Vec::new(),
+                implicit_defs: Vec::new(),
+                clobbers: Vec::new(),
+                provenance: SelectedInstructionProvenance::default(),
+            });
+        assert!(fold_constant_branches(
+            &mut func_work_fence,
+            &env,
+            &keys,
+            |_| false,
+            false
+        ));
+        assert!(
+            func_work_fence.blocks[0]
+                .instructions
+                .iter()
+                .any(|i| i.kind == SelectedInstructionKind::CompareI64Zero),
+            "CompareI64Zero carrying work must not be deleted across AtomicFence"
         );
     }
 }
