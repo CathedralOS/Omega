@@ -424,5 +424,23 @@ class RouteTests(unittest.TestCase):
             self.assertEqual(bootstrap_compiled.omega_evaluator_path(work), work / "epsilon-p2")
 
 
+    def test_omega_constructor_defaults_to_live_pairs_and_allows_cumulative_override(self):
+        import route as route_mod
+        base = ["route.py", "--plan", "--gamma", "native", "--delta", "native", "--epsilon", "native"]
+        for extra, expected_live in (
+            (["--case", "omega-constructor"], True),
+            (["--case", "omega-constructor", "--cumulative-pairs"], False),
+            (["--case", "omega-lexer"], False),
+            (["--case", "omega-lexer", "--live-pairs"], True),
+        ):
+            with (
+                self.subTest(extra=extra),
+                patch.object(sys, "argv", base + extra),
+                patch.object(route_mod, "Route", wraps=route_mod.Route) as constructed,
+                patch("builtins.print"),
+            ):
+                route_mod.main()
+                self.assertEqual(constructed.call_args.args[0].live_pairs, expected_live)
+
 if __name__ == "__main__":
     unittest.main()
