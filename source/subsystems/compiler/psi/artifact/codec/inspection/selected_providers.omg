@@ -1,3 +1,7 @@
+use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
+use {wire}/cursor.omg;
+use {psi_artifact_wire}/codecs/layout/native_record_places.omg as locals;
+use {psi_artifact_wire}/codecs/machines/scalar_crash_routes.omg as routes;
 // ClosedLogicalProviders::select for a complete local machine inventory.
 // Installation consumes the inspected catalog. The proof graph checks the
 // bound body again against its own declaration before linking any call.
@@ -292,7 +296,8 @@ machine collect(
                             collect(bytes, names, counts, tables, choice, schema_row, key, surface, bodies, rows, i + 1, count),
                         row.has_source_candidate_package && (row.source_candidate_package_offset == 0 || row.source_candidate_package_offset > bytes.length || bytes.length - row.source_candidate_package_offset < 32) ->
                             failed,
-                        bodies[slot].callee != 0 || !local_body(bytes, row, tables.boundary_machines[slot], tables.machines[body].contract) -> failed,
+                        bodies[slot].callee != 0 || !install_body(bytes, row, tables.boundary_machines[slot], tables.machines[body].contract, @mutable bodies[slot]) ->
+                            failed,
                         _ -> {
                             let package_key: u32 = package_identity(bytes, row, surface);
                             surface.methods[count] = |logical|::CandidateRow {
@@ -303,11 +308,6 @@ machine collect(
                                 source_package: package_key,
                                 boundary_id: (slot + 1) as u32,
                                 belongs_to_schema: true
-                            };
-                            bodies[slot] = |scope|::ProviderBody {
-                                boundary: row.boundary,
-                                callee: row.candidate,
-                                callable: row.candidate_identity
                             };
                             collect(bytes, names, counts, tables, choice, schema_row, key, surface, bodies, rows, i + 1, count + 1)
                         }
@@ -337,6 +337,53 @@ machine package_identity(
     }
 }
 
+machine install_body(
+    bytes: @[u8],
+    row: |providers|::ProviderCandidateRow,
+    boundary: |calling|::BoundaryMachineRow,
+    body: |contracts|::MachineContractSummary,
+    result: @mutable |scope|::ProviderBody
+) -> bool {
+    transition {
+        !local_body(bytes, row, boundary, body) || boundary.has_crash_routes != (body.crash_route_count != 0) -> false,
+        _ -> {
+            let mask: u8 = match boundary.has_crash_routes {
+                true -> unconditional_mask(bytes, boundary.crash_routes_start),
+                false -> 0
+            };
+            transition {
+                boundary.has_crash_routes && (mask == 0 || mask == 255 || body.crash_route_count != |scalar|::crash_cause_count(mask as u64) || mask != unconditional_mask(bytes, body.crash_routes_start)) ->
+                    false,
+                _ -> {
+                    $result = |scope|::ProviderBody {
+                        boundary: row.boundary,
+                        callee: row.candidate,
+                        callable: row.candidate_identity,
+                        crash_mask: mask
+                    };
+                    true
+                }
+            }
+        }
+    }
+}
+
+// An unconditional route has no formal operands. Guarded routes need
+// substitution at each call and cannot be represented by a cause mask.
+machine unconditional_mask(
+    bytes: @[u8],
+    start: u64
+) -> u8 {
+    mutable pos: |cursor|::Cursor = |cursor|::Cursor { offset: start };
+    mutable empty: |locals|::Locals;
+    mutable predicates: |routes|::RoutePredicates;
+    let mask: u8 = |routes|::read(bytes, @mutable pos, @empty, @mutable predicates);
+    match |routes|::unconditional(predicates) {
+        true -> mask,
+        false -> 255
+    }
+}
+
 machine local_body(
     bytes: @[u8],
     row: |providers|::ProviderCandidateRow,
@@ -350,13 +397,13 @@ machine local_body(
         boundary.parameter_order_start,
         body.parameter_order_start,
         boundary.parameter_count +| 4
-    ) && scalar_contract(bytes, boundary, body) && !boundary.has_crash_routes && !boundary.has_attachment && !boundary.has_numeric_intrinsic && !body.has_result_lifetimes
-        && body.crash_route_count == 0 && !body.declared_must_crash && row.declaration_application == row.receiving_application && row.required_domain_count == 0
-        && row.receiving_region_count == 0 && row.realized_service_ceiling_count == 0 && boundary.has_declaration && boundary.identity == row.requirement_identity
-        && boundary.role == |calling|::BOUNDARY_ROLE_CALLABLE && boundary.requirement_kind == |calling|::BOUNDARY_REQUIREMENT_TRAIT && boundary.completion == |calling|::BOUNDARY_COMPLETION_NORMAL_RETURN
-        && !boundary.declaration_suspends && !boundary.declaration_blocks && boundary.result_lifetime_count == 0 && (!boundary.unconditional_termination
-        || body.termination == |contracts|::TERMINATION_TERMINATES) && body.membership_requires_count == 0 && body.membership_ensures_count == 0
-        && body.published_service_ceiling_count == 0 && body.published_synchronous_entry_count == 0 && !body.published_may_suspend && !body.published_may_block
+    ) && scalar_contract(bytes, boundary, body) && !boundary.has_attachment && !boundary.has_numeric_intrinsic && !body.has_result_lifetimes && !body.declared_must_crash
+        && row.declaration_application == row.receiving_application && row.required_domain_count == 0 && row.receiving_region_count == 0 && row.realized_service_ceiling_count == 0
+        && boundary.has_declaration && boundary.identity == row.requirement_identity && boundary.role == |calling|::BOUNDARY_ROLE_CALLABLE && boundary.requirement_kind == |calling|::BOUNDARY_REQUIREMENT_TRAIT
+        && boundary.completion == |calling|::BOUNDARY_COMPLETION_NORMAL_RETURN && !boundary.declaration_suspends && !boundary.declaration_blocks
+        && boundary.result_lifetime_count == 0 && (!boundary.unconditional_termination || body.termination == |contracts|::TERMINATION_TERMINATES)
+        && body.membership_requires_count == 0 && body.membership_ensures_count == 0 && body.published_service_ceiling_count == 0 && body.published_synchronous_entry_count == 0
+        && !body.published_may_suspend && !body.published_may_block
 }
 
 // Match the ordered input and normal-return predicates before a

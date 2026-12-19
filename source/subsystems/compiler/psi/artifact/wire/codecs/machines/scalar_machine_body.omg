@@ -176,6 +176,7 @@ public const MAX_CALL_SITES: u64 = 1024;
 // A boundary site retains the logical target even when installation
 // later gives it an executable callee. A direct site has boundary zero.
 public data CallSite [copy] {
+    boundary_crash_mask: u8;
     may_block: bool;
     boundary: u64;
     block: u64;
@@ -389,6 +390,12 @@ public machine proof_bundle_bytes(
 
 public const CRASH_MASK_TRAP: u8 = 1u8;
 public const CRASH_MASK_ABORT: u8 = 2u8;
+
+public machine crash_cause_count(
+    mask: u64
+) -> u64 {
+    (mask & 1) +| ((mask >> 1) & 1)
+}
 
 // Field types in declaration order retain the exact storage codec through
 // scalar admission. Places and operation results use separate namespaces.
@@ -1540,7 +1547,7 @@ machine admit_operation(
                     // Rust mints one obligation per requirement, loan and
                     // possible crash cause before numbering arrivals.
                     let loans: u64 = op.record_arguments.loans as u64;
-                    let coverage: u64 = (op.constant & 1) +| ((op.constant >> 1) & 1);
+                    let coverage: u64 = crash_cause_count(op.constant);
                     body.call_obligation_count = body.call_obligation_count +| op.requirements.count +| loans +| coverage;
                 },
                 _ -> {}
@@ -1906,9 +1913,13 @@ machine call_payload(
         !boundary && !compact && !empty_lists(bytes, pos, 2) -> false,
         (boundary || op.kind != SCALAR_CALL) && (!record_arguments(bytes, pos, op, records, locals, entry) || !count_is(bytes, pos, 0)) -> false,
         !|conditions|::read_obligations(bytes, pos, @mutable op.requirements) -> false,
-        // BoundaryCall ends after requirement obligations. No erased
-        // arguments or direct-call crash continuations are encoded.
-        boundary -> true,
+        // BoundaryCall ends after requirement obligations. Installation
+        // checked the routes, so use the same coverage as a direct call
+        // without consuming continuation bytes from the next operation.
+        boundary -> {
+            op.constant = site.boundary_crash_mask as u64;
+            true
+        },
         _ -> {
             let mask: u8 = |crash_routes|::read(bytes, pos, locals, @mutable op.routes);
             op.constant = mask as u64;

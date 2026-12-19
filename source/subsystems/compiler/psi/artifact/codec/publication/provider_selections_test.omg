@@ -1,3 +1,4 @@
+use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 use {psi_artifact_wire}/codecs/sections/calling/callable_and_contract_catalog.omg as contracts;
 use {wire}/codec_bytes.omg;
 use inspection/selected_providers.omg as install;
@@ -335,7 +336,7 @@ machine checked_selection(
     // Reuse this two-method surface. The first boundary and the second
     // machine agree on one premise and two ordered guarantees. Only the
     // implementation carries obligation IDs (11 and 17).
-    mutable extended: [u8; 16450];
+    mutable extended: [u8; 16470];
     check(bytes.length <= 16384 && |codec_bytes|::write_bytes(@mutable extended[..], 0, bytes).ok);
     mutable clauses: [u8; 66];
     clauses[0] = 1;
@@ -373,6 +374,28 @@ machine checked_selection(
     tables.machines[1].contract.requires_count = 1;
     tables.machines[1].contract.ensures_count = 2;
     check(|install|::install(@extended[..], linux, @ids[..], @counts, tables, @mutable bodies[..]));
+    // Both sides promise Abort. The second method is still total.
+    check(|codec_bytes|::write_bytes(@mutable extended[..], 16450, "\x01\0\0\0\x02\x01\0\0\0\0\x01\0\0\0\x02\x01\0\0\0\0").ok);
+    tables.boundary_machines[0].has_crash_routes = true;
+    tables.boundary_machines[0].crash_routes_start = 16450;
+    tables.machines[1].contract.crash_route_count = 1;
+    tables.machines[1].contract.crash_routes_start = 16460;
+    check(|install|::install(@extended[..], linux, @ids[..], @counts, tables, @mutable bodies[..]));
+    check(bodies[0].crash_mask == |scalar|::CRASH_MASK_ABORT && bodies[1].crash_mask == 0);
+    extended[16464] = 1;
+    check(!|install|::install(@extended[..], linux, @ids[..], @counts, tables, @mutable bodies[..]));
+    extended[16454] = 1;
+    check(|install|::install(@extended[..], linux, @ids[..], @counts, tables, @mutable bodies[..]));
+    check(bodies[0].crash_mask == |scalar|::CRASH_MASK_TRAP);
+    // A truncated guard must not turn into an unconditional permission.
+    extended[16469] = 1;
+    check(!|install|::install(@extended[..], linux, @ids[..], @counts, tables, @mutable bodies[..]));
+    extended[16469] = 0;
+    tables.boundary_machines[0].has_crash_routes = false;
+    check(!|install|::install(@extended[..], linux, @ids[..], @counts, tables, @mutable bodies[..]));
+    tables.machines[1].contract.crash_route_count = 0;
+    check(|install|::install(@extended[..], linux, @ids[..], @counts, tables, @mutable bodies[..]));
+    check(bodies[0].crash_mask == 0);
     extended[16415] = 2;
     check(!|install|::install(@extended[..], linux, @ids[..], @counts, tables, @mutable bodies[..]));
     extended[16415] = 1;
