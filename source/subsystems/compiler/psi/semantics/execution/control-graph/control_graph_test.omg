@@ -1,7 +1,6 @@
 use dominance.omg as dom;
 use control_graph.omg as cg;
 use required_invocation.omg as req;
-use control_graph_entrypoints.omg as entry;
 
 public trait ControlGraphTests {
     machine run()
@@ -369,17 +368,17 @@ public machine test_control_graph_entrypoints_wiring()
     crashes? Trap
 {
     let adj: [u64; 2] = [2u64, 0u64];
-    require_true(|entry|::reach_from(@adj[..], 2u64, 1u64) == 3u64);
+    require_true(|cg|::reach_from(@adj[..], 2u64, 1u64) == 3u64);
 
-    let iv: |dom|::DominanceInterval = |entry|::empty_interval();
-    require_true(!|entry|::dominates(iv, iv));
+    let iv: |dom|::DominanceInterval = |dom|::empty_interval();
+    require_true(!|dom|::dominates(iv, iv));
     let root_iv: |dom|::DominanceInterval = |dom|::DominanceInterval {
         parent: |dom|::NO_PARENT,
         traversal_start: 0u32,
         traversal_end: 2u32,
         depth: 0u32
     };
-    require_true(|entry|::dominates(root_iv, root_iv));
+    require_true(|dom|::dominates(root_iv, root_iv));
 }
 
 machine build_72_block_rpo_csr(
@@ -460,7 +459,7 @@ public machine test_dominance_forest_rpo_u32_csr_unbounded()
     mutable stack_child: [u32; 73];
     mutable nodes_out: [|dom|::DominanceInterval; 72];
 
-    let ok: bool = |entry|::dominance_forest_rpo_u32_csr(
+    let ok: bool = |dom|::dominance_forest_rpo_u32_csr(
         @offsets[..],
         @preds[..],
         72u64,
@@ -484,7 +483,7 @@ public machine test_dominance_forest_rpo_u32_csr_unbounded()
     // Fail-closed checks: empty graph succeeds, non-monotone / out-of-range / non-RPO / unreachable fail.
     let empty_off: [u32; 1] = [0u32];
     let empty_preds: [u32; 1] = [0u32];
-    require_true(|entry|::dominance_forest_rpo_u32_csr(
+    require_true(|dom|::dominance_forest_rpo_u32_csr(
         @empty_off[..],
         @empty_preds[..],
         0u64,
@@ -498,7 +497,7 @@ public machine test_dominance_forest_rpo_u32_csr_unbounded()
     ));
     let bad_mono: [u32; 3] = [0u32, 2u32, 1u32];
     let bad_preds: [u32; 2] = [0u32, 0u32];
-    require_true(!|entry|::dominance_forest_rpo_u32_csr(
+    require_true(!|dom|::dominance_forest_rpo_u32_csr(
         @bad_mono[..],
         @bad_preds[..],
         2u64,
@@ -512,7 +511,7 @@ public machine test_dominance_forest_rpo_u32_csr_unbounded()
     ));
     let bad_oob_off: [u32; 3] = [0u32, 0u32, 1u32];
     let bad_oob_pred: [u32; 1] = [2u32];
-    require_true(!|entry|::dominance_forest_rpo_u32_csr(
+    require_true(!|dom|::dominance_forest_rpo_u32_csr(
         @bad_oob_off[..],
         @bad_oob_pred[..],
         2u64,
@@ -525,7 +524,7 @@ public machine test_dominance_forest_rpo_u32_csr_unbounded()
         @mutable nodes_out[..]
     ));
     let unreach_off: [u32; 3] = [0u32, 0u32, 0u32];
-    require_true(!|entry|::dominance_forest_rpo_u32_csr(
+    require_true(!|dom|::dominance_forest_rpo_u32_csr(
         @unreach_off[..],
         @empty_preds[..],
         2u64,
@@ -613,7 +612,7 @@ public machine test_required_invocation_u32_unbounded()
     mutable visited: [bool; 4];
     mutable block_pending: [u32; 4];
 
-    let req_status: u32 = |entry|::invocation_on_return_u32(
+    let req_status: u32 = |req|::invocation_on_return_u32(
         @bodies[..],
         @blocks[..],
         @calls[..],
@@ -662,7 +661,7 @@ public machine test_required_invocation_u32_unbounded()
         block_end: 75u32,
         has_body: true
     };
-    let byp_status: u32 = |entry|::invocation_on_return_u32(
+    let byp_status: u32 = |req|::invocation_on_return_u32(
         @bodies[..],
         @blocks[..],
         @calls[..],
@@ -727,7 +726,7 @@ public machine test_required_invocation_u32_unbounded()
             has_body: true
         }
     ];
-    let unr_status: u32 = |entry|::invocation_on_return_u32(
+    let unr_status: u32 = |req|::invocation_on_return_u32(
         @rec_bodies[..],
         @rec_blocks[..],
         @rec_calls[..],
@@ -821,32 +820,32 @@ public machine test_csr_validate_control_graph_beyond_64_blocks()
     mutable pending: [u64; 80] = zero_value::<[u64; 80]>();
 
     // Positive: all 80 blocks reachable from entry block ID 100 (slot 0).
-    require_true(|entry|::csr_validate_control_graph(@ids[..], 100u64, @offsets[..], @targets[..], 80u64, @mutable reached[..], @mutable pending[..]) == |cg|::ERR_OK);
+    require_true(|cg|::csr_validate_control_graph(@ids[..], 100u64, @offsets[..], @targets[..], 80u64, @mutable reached[..], @mutable pending[..]) == |cg|::ERR_OK);
 
     // Negative twin 1: duplicate block ID fails with ERR_DUPLICATE_BLOCK.
     ids[50u64] = ids[49u64];
-    require_true(|entry|::csr_validate_control_graph(@ids[..], 100u64, @offsets[..], @targets[..], 80u64, @mutable reached[..], @mutable pending[..]) == |cg|::ERR_DUPLICATE_BLOCK);
+    require_true(|cg|::csr_validate_control_graph(@ids[..], 100u64, @offsets[..], @targets[..], 80u64, @mutable reached[..], @mutable pending[..]) == |cg|::ERR_DUPLICATE_BLOCK);
     ids[50u64] = 150u64;
 
     // Negative twin 2: missing entry ID fails with ERR_MISSING_ENTRY.
-    require_true(|entry|::csr_validate_control_graph(@ids[..], 999u64, @offsets[..], @targets[..], 80u64, @mutable reached[..], @mutable pending[..]) == |cg|::ERR_MISSING_ENTRY);
+    require_true(|cg|::csr_validate_control_graph(@ids[..], 999u64, @offsets[..], @targets[..], 80u64, @mutable reached[..], @mutable pending[..]) == |cg|::ERR_MISSING_ENTRY);
 
     // Negative twin 3: out-of-range target slot (80) fails with ERR_UNKNOWN_TARGET.
     targets[79u64] = 80u64;
-    require_true(|entry|::csr_validate_control_graph(@ids[..], 100u64, @offsets[..], @targets[..], 80u64, @mutable reached[..], @mutable pending[..]) == |cg|::ERR_UNKNOWN_TARGET);
+    require_true(|cg|::csr_validate_control_graph(@ids[..], 100u64, @offsets[..], @targets[..], 80u64, @mutable reached[..], @mutable pending[..]) == |cg|::ERR_UNKNOWN_TARGET);
     targets[79u64] = 40u64;
 
     // Negative twin 4: disconnected block 79 fails with ERR_UNREACHABLE_BLOCK (reusing dirty scratch!).
     offsets[79u64] = 78u64;
-    require_true(|entry|::csr_validate_control_graph(@ids[..], 100u64, @offsets[..], @targets[..], 80u64, @mutable reached[..], @mutable pending[..]) == |cg|::ERR_UNREACHABLE_BLOCK);
+    require_true(|cg|::csr_validate_control_graph(@ids[..], 100u64, @offsets[..], @targets[..], 80u64, @mutable reached[..], @mutable pending[..]) == |cg|::ERR_UNREACHABLE_BLOCK);
     offsets[79u64] = 79u64;
 
     // Negative twin 5: undersized scratch fails closed with ERR_MISSING_ENTRY.
     mutable tiny_reached: [bool; 16] = zero_value::<[bool; 16]>();
-    require_true(|entry|::csr_validate_control_graph(@ids[..], 100u64, @offsets[..], @targets[..], 80u64, @mutable tiny_reached[..], @mutable pending[..]) == |cg|::ERR_MISSING_ENTRY);
+    require_true(|cg|::csr_validate_control_graph(@ids[..], 100u64, @offsets[..], @targets[..], 80u64, @mutable tiny_reached[..], @mutable pending[..]) == |cg|::ERR_MISSING_ENTRY);
 
     // Re-verifying valid graph with reused scratch still returns ERR_OK.
-    require_true(|entry|::csr_validate_control_graph(@ids[..], 100u64, @offsets[..], @targets[..], 80u64, @mutable reached[..], @mutable pending[..]) == |cg|::ERR_OK);
+    require_true(|cg|::csr_validate_control_graph(@ids[..], 100u64, @offsets[..], @targets[..], 80u64, @mutable reached[..], @mutable pending[..]) == |cg|::ERR_OK);
 
     machine fill_80_chain(
         ids_out: @mutable [u64],

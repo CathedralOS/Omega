@@ -1,3 +1,10 @@
+// Control-graph analysis entry point (`psi_semantics_control_graph`).
+//
+// Directory map:
+// - `control_graph.omg`: CSR control-graph validation, reachability, and return-invocation classification
+// - `dominance.omg`: RPO dominance intervals and dominance forest construction
+// - `required_invocation.omg`: interprocedural required-invocation-on-return fixpoint analysis
+//
 // 1:1 Omega port of control-graph validation, cyclic SCC detection, and
 // `invocation_on_return` fixpoint analysis from
 // `psi/semantics/src/execution/control_graph/{control_graph,required_invocation}.rs`.
