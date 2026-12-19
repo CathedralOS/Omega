@@ -1,31 +1,30 @@
 use {stage07_accepted_production}/accepted_production.omg as s7_ap;
 use {stage07_build_bindings}/bindings.omg as s7_bb;
 use {stage07_build_companions}/build_companions.omg as s7_bc;
-use {stage07_build_custody}/build_custody_entrypoints.omg as s7_bcust_entry;
 use {stage07_build_custody}/custody.omg as s7_bcust;
 use {stage07_build_custody}/receiver.omg as s7_brecv;
 use {stage07_package_callables}/package_callables.omg as s7_pc;
 use {stage07_package_review}/package_review.omg as s7_pr;
-use {stage07_production_and_build}/production_and_build_entrypoints.omg as s7_pb_entry;
+use {stage07_production_and_build}/production_and_build.omg as s7_pb_entry;
 use {stage07_production_and_build}/production_verification.omg as s7_pb;
-use {stage07_provider_supply}/provider_supply_entrypoints.omg as s7_ps_entry;
+use {stage07_provider_supply}/provider_supply.omg as s7_ps_entry;
 use {stage07_provider_supply}/supply_resolution.omg as s7_ps_res;
 use {stage07_provider_supply}/validation.omg as s7_ps;
-use {stage07_publication_build_companions}/build_companions_entrypoints.omg as s7_pbc_entry;
+use {stage07_publication_build_companions}/publication_companions.omg as s7_pbc_entry;
 use {stage07_publication_build_companions}/locator_shapes.omg as s7_pbc_shapes;
 use {stage07_publication_build_companions}/protocol_classification.omg as s7_pbc;
 use {stage07_publication_package_review}/package_review.omg as s7_ppr;
 use {stage07_publication_provider_supply}/supply_resolution.omg as s7_pps_res;
 use {stage07_publication_provider_supply}/validation.omg as s7_pps;
 use {stage07_publication_selection_questions}/declarations.omg as s7_psq;
-use {stage07_publication_selection_questions}/selection_questions_entrypoints.omg as s7_psq_entry;
+use {stage07_publication_selection_questions}/publication_questions.omg as s7_psq_entry;
 use {stage07_selection_declarations}/selection_declarations.omg as s7_sd;
 use {stage07_selection_publication}/selection_publication.omg as s7_sp;
 use {stage07_selection_questions}/selection_questions.omg as s7_sq;
 use {stage07_source}/selections.omg as s7_src;
-use {stage07_source}/source_entrypoints.omg as s7_src_entry;
+use {stage07_source}/source.omg as s7_src_entry;
 use {stage07_source_selections}/source_publication.omg as s7_ss;
-use {stage07_source_selections}/source_selections_entrypoints.omg as s7_ss_entry;
+use {stage07_source_selections}/selections.omg as s7_ss_entry;
 use {stage07_source_selections}/symbol_rows.omg as s7_ssr;
 
 public const STAGE07_OK: u64 = 0u64;
@@ -91,7 +90,7 @@ public machine default_stage07_publication_spec(
 
 machine check_empty_checked_receiver(
 ) -> bool {
-    let recv: |s7_brecv|::CheckedBuildReceiver = |s7_bcust_entry|::empty_checked_receiver();
+    let recv: |s7_brecv|::CheckedBuildReceiver = |s7_brecv|::empty_checked_receiver();
     recv.invocation_scope_id == 0u64 && recv.machine_id == 0u64 && recv.receiver_position == 0u64
 }
 
@@ -103,7 +102,7 @@ machine check_phase1_production_and_consent(
         |s7_ap|::SymbolKey { arena_index: spec.accepted_symbol_index, generation: 1u64 }
     );
     let ok_recv: bool = check_empty_checked_receiver();
-    let ok_consent: bool = |s7_bcust_entry|::check_invocation_source_consent(
+    let ok_consent: bool = |s7_bcust|::check_invocation_source_consent(
         true,
         |s7_bcust|::TerminalProductionCustody { has_invocation_consent: spec.has_invocation_consent }
     ) == |s7_bcust|::CUSTODY_OK;

@@ -1,9 +1,10 @@
-// Stage 07 (`07_checked-program-to-psi`) production custody.
-// Ports `source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/src/production/custody.rs`.
+// Package entry point for Stage 07 `build/custody`.
+// Production custody metadata, portable publication admission, and source consent checks.
 //
-// Seals declaration owners, exported data, and evidence into portable
-// publications while enforcing invocation-scoped selection ownership and
-// anonymous Build source consent.
+// Directory map:
+// - `custody.omg`: package entry point for production custody and consent validation.
+// - `receiver.omg`: checked build receiver construction and parameter lookup.
+// - `build_test.omg`: Psi + native verification suite.
 
 public const CUSTODY_OK: u64 = 0u64;
 public const CUSTODY_ERR_NOT_PORTABLE: u64 = 1u64;

@@ -1,5 +1,11 @@
-// Unified package entrypoints for `07_checked-program-to-psi/source`.
-// Wires `entry.omg` and `selections.omg` behind a single package facade.
+// Package entry point for Stage 07 `source`.
+//
+// Directory map:
+// - `source.omg`: package entry point wiring source entry metadata and selection admission.
+// - `entry.omg`: published entry metadata issuance.
+// - `selections.omg`: source selection admission rules.
+// - `package_review/`, `publication_package_review/`, `selection_publication/`, `selections/`: Stage 07 source subpackages.
+// - `source_test.omg`: Psi + native verification suite.
 
 use {psi_artifact_authorization}/authorization.omg;
 use {psi_artifact_authorization}/selection_questions.omg as selections;

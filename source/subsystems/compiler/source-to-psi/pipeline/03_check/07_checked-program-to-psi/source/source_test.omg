@@ -10,7 +10,7 @@ use {omega_record_storage}/writer.omg;
 use {omega_record_storage}/reader.omg;
 use entry.omg as ent;
 use selections.omg as sel;
-use source_entrypoints.omg as ep;
+use source.omg as ep;
 
 public data Trap {}
 

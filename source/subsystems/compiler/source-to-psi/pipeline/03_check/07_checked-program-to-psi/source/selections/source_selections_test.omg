@@ -1,6 +1,6 @@
 use symbol_rows.omg;
 use source_publication.omg;
-use source_selections_entrypoints.omg as ep;
+use selections.omg as ep;
 
 public trait Stage07SourceSelectionsTests {
     machine run()

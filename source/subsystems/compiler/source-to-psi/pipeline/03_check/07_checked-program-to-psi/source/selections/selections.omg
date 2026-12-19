@@ -1,5 +1,10 @@
-// Unified package entrypoints for `07_checked-program-to-psi/source/selections`.
-// Wires `source_publication.omg` and `symbol_rows.omg` behind a single package facade.
+// Package entry point for Stage 07 `source/selections`.
+//
+// Directory map:
+// - `selections.omg`: package entry point wiring source selection publication and symbol rows.
+// - `source_publication.omg`: source selection canonicalization and publication helpers.
+// - `symbol_rows.omg`: source selection symbol row tables.
+// - `source_selections_test.omg`: Psi + native verification suite.
 
 use source_publication.omg as sp;
 use symbol_rows.omg as sr;
