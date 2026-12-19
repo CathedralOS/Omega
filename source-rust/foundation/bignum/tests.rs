@@ -1117,3 +1117,188 @@ fn symmetric_squaring_and_shifted_gcd_match_reference() {
     let big_128_b = BigInt::from_u128(((1u128 << 70) + 6789) * 97);
     assert_eq!(big_128_a.gcd(&big_128_b), BigInt::from_u64(97));
 }
+
+#[test]
+fn rational_ieee_conversion_short_circuits_extreme_magnitudes_and_preserves_exact_boundaries() {
+    use super::IeeeRounding;
+
+    // Extreme magnitudes (200,000-bit exponents) must round in O(1) across all four rounding modes.
+    let huge_positive =
+        BigRational::new(BigInt::from_u64(1).shl_bits(200_000), BigInt::from_u64(3))
+            .expect("nonzero denominator");
+    let huge_negative = huge_positive.negate();
+    let tiny_positive =
+        BigRational::new(BigInt::from_u64(3), BigInt::from_u64(1).shl_bits(200_000))
+            .expect("nonzero denominator");
+    let tiny_negative = tiny_positive.negate();
+
+    for (rounding, pos_big_f64, neg_big_f64, pos_tiny_f64, neg_tiny_f64) in [
+        (
+            IeeeRounding::NearestTiesToEven,
+            f64::INFINITY.to_bits(),
+            f64::NEG_INFINITY.to_bits(),
+            0.0f64.to_bits(),
+            (-0.0f64).to_bits(),
+        ),
+        (
+            IeeeRounding::TowardZero,
+            f64::MAX.to_bits(),
+            (-f64::MAX).to_bits(),
+            0.0f64.to_bits(),
+            (-0.0f64).to_bits(),
+        ),
+        (
+            IeeeRounding::TowardPositive,
+            f64::INFINITY.to_bits(),
+            (-f64::MAX).to_bits(),
+            1u64,
+            (-0.0f64).to_bits(),
+        ),
+        (
+            IeeeRounding::TowardNegative,
+            f64::MAX.to_bits(),
+            f64::NEG_INFINITY.to_bits(),
+            0.0f64.to_bits(),
+            (1u64 << 63) | 1u64,
+        ),
+    ] {
+        assert_eq!(
+            huge_positive.to_f64_with_rounding(rounding).to_bits(),
+            pos_big_f64
+        );
+        assert_eq!(
+            huge_negative.to_f64_with_rounding(rounding).to_bits(),
+            neg_big_f64
+        );
+        assert_eq!(
+            tiny_positive.to_f64_with_rounding(rounding).to_bits(),
+            pos_tiny_f64
+        );
+        assert_eq!(
+            tiny_negative.to_f64_with_rounding(rounding).to_bits(),
+            neg_tiny_f64
+        );
+    }
+
+    for (rounding, pos_big_f32, neg_big_f32, pos_tiny_f32, neg_tiny_f32) in [
+        (
+            IeeeRounding::NearestTiesToEven,
+            f32::INFINITY.to_bits(),
+            f32::NEG_INFINITY.to_bits(),
+            0.0f32.to_bits(),
+            (-0.0f32).to_bits(),
+        ),
+        (
+            IeeeRounding::TowardZero,
+            f32::MAX.to_bits(),
+            (-f32::MAX).to_bits(),
+            0.0f32.to_bits(),
+            (-0.0f32).to_bits(),
+        ),
+        (
+            IeeeRounding::TowardPositive,
+            f32::INFINITY.to_bits(),
+            (-f32::MAX).to_bits(),
+            1u32,
+            (-0.0f32).to_bits(),
+        ),
+        (
+            IeeeRounding::TowardNegative,
+            f32::MAX.to_bits(),
+            f32::NEG_INFINITY.to_bits(),
+            0.0f32.to_bits(),
+            (1u32 << 31) | 1u32,
+        ),
+    ] {
+        assert_eq!(
+            huge_positive.to_f32_with_rounding(rounding).to_bits(),
+            pos_big_f32
+        );
+        assert_eq!(
+            huge_negative.to_f32_with_rounding(rounding).to_bits(),
+            neg_big_f32
+        );
+        assert_eq!(
+            tiny_positive.to_f32_with_rounding(rounding).to_bits(),
+            pos_tiny_f32
+        );
+        assert_eq!(
+            tiny_negative.to_f32_with_rounding(rounding).to_bits(),
+            neg_tiny_f32
+        );
+    }
+
+    // Exact boundary around `half_subnormal_exponent` for f64: 0.5 * MIN_SUBNORMAL = 2^-1075.
+    let half_min_subnormal =
+        BigRational::new(BigInt::from_u64(1), BigInt::from_u64(1).shl_bits(1075))
+            .expect("nonzero denominator");
+    let epsilon = BigRational::new(BigInt::from_u64(1), BigInt::from_u64(1).shl_bits(1200))
+        .expect("nonzero denominator");
+    let just_below_half = half_min_subnormal.sub(&epsilon);
+    let just_above_half = half_min_subnormal.add(&epsilon);
+
+    // Exact tie at 0.5 * MIN_SUBNORMAL rounds to even (0.0); strictly above rounds to 1 ULP;
+    // strictly below hits strict underflow (0.0 under nearest/zero, 1 ULP under +inf for positive).
+    assert_eq!(
+        half_min_subnormal
+            .to_f64_with_rounding(IeeeRounding::NearestTiesToEven)
+            .to_bits(),
+        0
+    );
+    assert_eq!(
+        just_above_half
+            .to_f64_with_rounding(IeeeRounding::NearestTiesToEven)
+            .to_bits(),
+        1
+    );
+    assert_eq!(
+        just_below_half
+            .to_f64_with_rounding(IeeeRounding::NearestTiesToEven)
+            .to_bits(),
+        0
+    );
+    assert_eq!(
+        just_below_half
+            .to_f64_with_rounding(IeeeRounding::TowardPositive)
+            .to_bits(),
+        1
+    );
+    assert_eq!(
+        just_below_half
+            .negate()
+            .to_f64_with_rounding(IeeeRounding::TowardNegative)
+            .to_bits(),
+        (1u64 << 63) | 1u64
+    );
+
+    // Exact boundary around `maximum_exponent + 1` for f64: 2^1024 vs 2^1024 - 2^970 (overflow tie).
+    let two_to_1024 = BigRational::from_integer(BigInt::from_u64(1).shl_bits(1024));
+    let overflow_tie = two_to_1024.sub(&BigRational::from_integer(
+        BigInt::from_u64(1).shl_bits(970),
+    ));
+    let just_below_tie = overflow_tie.sub(&BigRational::from_integer(BigInt::from_u64(1)));
+    assert_eq!(
+        two_to_1024
+            .to_f64_with_rounding(IeeeRounding::TowardZero)
+            .to_bits(),
+        f64::MAX.to_bits()
+    );
+    assert_eq!(
+        two_to_1024
+            .to_f64_with_rounding(IeeeRounding::NearestTiesToEven)
+            .to_bits(),
+        f64::INFINITY.to_bits()
+    );
+    assert_eq!(
+        overflow_tie
+            .to_f64_with_rounding(IeeeRounding::NearestTiesToEven)
+            .to_bits(),
+        f64::INFINITY.to_bits()
+    );
+    assert_eq!(
+        just_below_tie
+            .to_f64_with_rounding(IeeeRounding::NearestTiesToEven)
+            .to_bits(),
+        f64::MAX.to_bits()
+    );
+}
