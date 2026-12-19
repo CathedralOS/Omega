@@ -726,7 +726,10 @@ machine OmegaParser::append_demanded_unit(@mutable self, source: @[u8], unit_sta
     self.struct_field_value_end = 0;
     self.transition_has_subject = 0;
     self.transition_subject_expression = 0;
+    self.transition_guard_condition = -1;
+    self.transition_reading_arm_guard = 0;
     self.transition_guard.kind = OmegaTransitionGuardKind::Always;
+    self.transition_saved_guard = self.transition_guard;
     self.transition_guard.boolean = 0;
     self.transition_guard.start = 0;
     self.transition_guard.end = 0;
@@ -5370,6 +5373,8 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     machine begin_transition() {
         self.state_has_body_syntax = 1;
         self.transition_has_subject = 1;
+        self.transition_guard_condition = -1;
+        self.transition_reading_arm_guard = 0;
         self.expression_consumer = OmegaExpressionConsumer::TransitionHead;
         self.expression_frame_value_count = 0;
         self.expression_frame_operator_count = 0;
@@ -6764,10 +6769,23 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     }
 
     machine publish_transition_head_normal() {
+        transition self.transition_reading_arm_guard {
+            1 -> publish_transition_arm_guard()
+            _ -> publish_transition_head_subject()
+        }
+    }
+    machine publish_transition_head_subject() {
         transition self.transition_has_subject {
             1 -> publish_transition_subject_expression()
             _ -> publish_transition_condition()
         }
+    }
+    machine publish_transition_arm_guard() {
+        self.transition_guard = self.transition_saved_guard;
+        self.transition_has_subject = 1;
+        self.transition_reading_arm_guard = 0;
+        self.transition_guard_condition = self.expression_result;
+        transition true { true -> transition_arrow_token() }
     }
     machine publish_transition_condition() {
         self.transition_guard.kind = OmegaTransitionGuardKind::Predicate;
@@ -6802,6 +6820,8 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     }
 
     machine transition_arm_token() {
+        self.transition_guard_condition = -1;
+        self.transition_reading_arm_guard = 0;
         transition self.transition_has_subject {
             1 -> transition_pattern_token()
             _ -> transition_condition_token()
@@ -6964,8 +6984,14 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     machine transition_guard_path_tail_token() {
         transition self.scan.token_kind {
             OmegaTokenKind::Punctuation -> transition_guard_path_tail_punctuation()
+            OmegaTokenKind::Keyword -> transition_guard_path_tail_keyword()
             _ -> incomplete_root()
         }
+    }
+    machine transition_guard_path_tail_keyword() {
+        self.transition_guard.kind = OmegaTransitionGuardKind::Path;
+        self.transition_guard.boolean = 0;
+        transition true { true -> transition_arrow_keyword() }
     }
 
     machine transition_guard_path_tail_punctuation() {
@@ -7512,8 +7538,33 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     machine match_pattern_guard_if() {
         transition (self.match_depth > 0) && (self.match_frames[self.match_depth - 1].reading_pattern == 1) {
             true -> match_named_guard_check(self.match_depth - 1)
+            _ -> transition_pattern_guard_if()
+        }
+    }
+
+    machine transition_pattern_guard_if() {
+        transition (self.transition_has_subject == 1) && (self.transition_reading_arm_guard == 0) &&
+            (self.transition_guard_condition < 0) {
+            true -> transition_pattern_guard_kind()
             _ -> incomplete_root()
         }
+    }
+
+    machine transition_pattern_guard_kind() {
+        transition self.transition_guard.kind {
+            OmegaTransitionGuardKind::Path -> transition_pattern_guard_start()
+            OmegaTransitionGuardKind::Destructure -> transition_pattern_guard_start()
+            OmegaTransitionGuardKind::Always -> transition_pattern_guard_start()
+            _ -> incomplete_root()
+        }
+    }
+
+    machine transition_pattern_guard_start() {
+        self.transition_saved_guard = self.transition_guard;
+        self.transition_reading_arm_guard = 1;
+        self.transition_has_subject = 0;
+        self.cursor = self.scan.next_cursor;
+        transition true { true -> scan_semantic(266) }
     }
 
     machine match_named_guard_check(frame: i32) {
@@ -9473,6 +9524,8 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         self.transition_statements[self.transition_statement_count].subject =
             self.transition_subject_expression;
         self.transition_statements[self.transition_statement_count].guard = self.transition_guard;
+        self.transition_statements[self.transition_statement_count].guard_condition =
+            self.transition_guard_condition;
         self.transition_statements[self.transition_statement_count].target_kind =
             self.transition_target_kind;
         self.transition_statements[self.transition_statement_count].result_expression =

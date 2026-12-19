@@ -42905,6 +42905,316 @@ public machine main() -> u8 { 42u8 }
     )
 
 
+
+
+def fixed_array_len_transition_guard_match_move_and_signed_field_pr190_cases():
+    pos_fixed_arr_and_narrow_sum = rb"""
+data Frame {
+    buf: [u8; 8];
+    count: u8;
+}
+
+data SplitState [copy] {
+    offset: u8;
+    span: u8;
+}
+
+machine read_buf(f: @Frame, idx: u64) -> u8
+    requires idx < f.buf.length
+{
+    f.buf[idx]
+}
+
+machine split_u8(offset: u8, span: u8) -> u8
+    requires offset <= 10u8 && span <= 10u8 - offset
+{
+    offset + span
+}
+
+machine sum_split(st: SplitState) -> u8
+    requires st.offset <= 10u8 && st.span <= 10u8 - st.offset
+{
+    st.offset + st.span
+}
+
+machine forward_split(st: SplitState) -> u8
+    requires st.offset <= 10u8 && st.span <= 10u8 - st.offset
+{
+    sum_split(st)
+}
+
+public machine main() -> u8 {
+    let f: Frame = Frame { buf: [10u8, 20u8, 22u8, 0u8, 0u8, 0u8, 0u8, 0u8], count: 3u8 };
+    let a: u8 = read_buf(@f, 2u64);
+    let b: u8 = split_u8(4u8, 6u8);
+    let st: SplitState = SplitState { offset: 3u8, span: 7u8 };
+    let c: u8 = match st.offset <= 10u8 && st.span <= 10u8 - st.offset {
+        true -> forward_split(st),
+        false -> 0u8
+    };
+    transition a == 22u8 && b == 10u8 && c == 10u8 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
+"""
+    neg_fixed_arr_oob = rb"""
+data Frame {
+    buf: [u8; 8];
+    count: u8;
+}
+
+machine bad_read(f: @Frame, idx: u64) -> u8
+    requires idx <= f.buf.length
+{
+    f.buf[idx]
+}
+
+public machine main() -> u8 { 42u8 }
+"""
+    neg_narrow_sum_overflow = rb"""
+machine bad_split_u8(offset: u8, span: u8) -> u8
+    requires offset <= 255u8 && span <= 255u8 - offset
+{
+    (offset + span) + 1u8
+}
+
+public machine main() -> u8 { 42u8 }
+"""
+
+    pos_transition_guard = rb"""
+data Tok [copy] {
+    case Num(v: u64, flag: bool);
+    case Empty;
+}
+
+machine pick(tok: Tok, arr: @[u8], idx: u64) -> u8 {
+    transition tok {
+        Tok::Num { v, flag } if flag && idx < arr.length -> arr[idx],
+        Tok::Empty if idx < arr.length -> arr[idx],
+        _ if idx < arr.length -> arr[idx],
+        _ -> 99u8
+    }
+}
+
+public machine main() -> u8 {
+    let arr: [u8; 3] = [10u8, 20u8, 12u8];
+    let a: u8 = pick(Tok::Num { v: 1u64, flag: true }, @arr[..], 1u64);
+    let b: u8 = pick(Tok::Num { v: 9u64, flag: false }, @arr[..], 2u64);
+    let c: u8 = pick(Tok::Empty, @arr[..], 0u64);
+    let d: u8 = pick(Tok::Empty, @arr[..], 9u64);
+    transition a == 20u8 && b == 12u8 && c == 10u8 && d == 99u8 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
+"""
+    neg_transition_guard_nonexhaustive = rb"""
+data Flag [copy] {
+    case A;
+    case B;
+}
+
+machine bad_exhaust(f: Flag, x: u64) -> u8 {
+    transition f {
+        Flag::A if x > 0u64 -> 1u8,
+        Flag::B -> 2u8
+    }
+}
+
+public machine main() -> u8 { 42u8 }
+"""
+    neg_transition_guard_nonbool = rb"""
+data Flag [copy] {
+    case A;
+    case B;
+}
+
+machine bad_guard_type(f: Flag, x: u64) -> u8 {
+    transition f {
+        Flag::A if x -> 1u8,
+        _ -> 2u8
+    }
+}
+
+public machine main() -> u8 { 42u8 }
+"""
+    neg_transition_guard_no_leak = rb"""
+data Flag [copy] {
+    case A;
+    case B;
+}
+
+machine bad_leak(f: Flag, arr: @[u8], idx: u64) -> u8 {
+    transition f {
+        Flag::A if idx < arr.length -> arr[idx],
+        _ -> arr[idx]
+    }
+}
+
+public machine main() -> u8 { 42u8 }
+"""
+
+    pos_affine_match_move = rb"""
+data Token {
+    value: u8;
+}
+
+machine consume(t: Token) -> u8 {
+    t.value
+}
+
+machine run_both(flag: bool, tag: u8) -> u8 {
+    let t1: Token = Token { value: 21u8 };
+    let a: u8 = match flag {
+        true -> consume(t1),
+        false -> consume(t1)
+    };
+    let t2: Token = Token { value: 21u8 };
+    let b: u8 = match tag {
+        0u8 -> consume(t2),
+        1u8 -> consume(t2),
+        _ -> consume(t2)
+    };
+    transition a == 21u8 && b == 21u8 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
+
+public machine main() -> u8 {
+    run_both(true, 1u8)
+}
+"""
+    neg_affine_match_post_use = rb"""
+data Token {
+    value: u8;
+}
+
+machine consume(t: Token) -> u8 {
+    t.value
+}
+
+machine bad_reuse(flag: bool) -> u8 {
+    let t1: Token = Token { value: 21u8 };
+    let a: u8 = match flag {
+        true -> consume(t1),
+        false -> 0u8
+    };
+    let b: u8 = consume(t1);
+    transition a == b {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
+
+public machine main() -> u8 { 42u8 }
+"""
+
+    pos_signed_result_field = rb"""
+const MIN_I64: i64 = -9223372036854775807i64 - 1i64;
+
+data OptI64 {
+    has_value: bool;
+    value: i64;
+}
+
+machine some_i64(v: i64) -> OptI64
+    ensures result.value == v
+{
+    OptI64 { has_value: true, value: v }
+}
+
+machine none_i64() -> OptI64
+    ensures result.value == 0i64
+{
+    OptI64 { has_value: false, value: 0i64 }
+}
+
+machine checked_abs_i64(input_value: i64) -> OptI64
+    ensures result.value >= 0i64
+{
+    match input_value >= 0i64 {
+        true -> some_i64(input_value),
+        false ->
+            match input_value > MIN_I64 {
+                true -> some_i64(0i64 - input_value),
+                false -> none_i64()
+            }
+    }
+}
+
+machine need_nonneg(v: i64) -> u8
+    requires v >= 0i64
+{
+    match v == 42i64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+
+public machine main() -> u8 {
+    let r: OptI64 = checked_abs_i64(-42i64);
+    let z: OptI64 = checked_abs_i64(MIN_I64);
+    transition z.value == 0i64 {
+        true -> need_nonneg(r.value),
+        _ -> 1u8
+    }
+}
+"""
+    neg_signed_result_field = rb"""
+data OptI64 {
+    has_value: bool;
+    value: i64;
+}
+
+machine some_i64(v: i64) -> OptI64
+    ensures result.value == v
+{
+    OptI64 { has_value: true, value: v }
+}
+
+machine bad_abs(x: i64) -> OptI64
+    ensures result.value >= 0i64
+{
+    some_i64(x)
+}
+
+public machine main() -> u8 { 42u8 }
+"""
+
+    p1 = encode([("app", 0)], [], [(0, pos_fixed_arr_and_narrow_sum)], 0, b"main", paths=["main.omg"])[0]
+    p2 = encode([("app", 0)], [], [(0, pos_transition_guard)], 0, b"main", paths=["main.omg"])[0]
+    p3 = encode([("app", 0)], [], [(0, pos_affine_match_move)], 0, b"main", paths=["main.omg"])[0]
+    p4 = encode([("app", 0)], [], [(0, pos_signed_result_field)], 0, b"main", paths=["main.omg"])[0]
+
+    n1, _, _, n1r = encode([("app", 0)], [], [(0, neg_fixed_arr_oob)], 0, b"main", paths=["main.omg"])
+    n2, _, _, n2r = encode([("app", 0)], [], [(0, neg_narrow_sum_overflow)], 0, b"main", paths=["main.omg"])
+    n3, _, _, n3r = encode([("app", 0)], [], [(0, neg_transition_guard_nonexhaustive)], 0, b"main", paths=["main.omg"])
+    n4, _, _, n4r = encode([("app", 0)], [], [(0, neg_transition_guard_nonbool)], 0, b"main", paths=["main.omg"])
+    n5, _, _, n5r = encode([("app", 0)], [], [(0, neg_transition_guard_no_leak)], 0, b"main", paths=["main.omg"])
+    n6, _, _, n6r = encode([("app", 0)], [], [(0, neg_affine_match_post_use)], 0, b"main", paths=["main.omg"])
+    n7, _, _, n7r = encode([("app", 0)], [], [(0, neg_signed_result_field)], 0, b"main", paths=["main.omg"])
+
+    return (
+        [
+            ("fixed-array-len-and-narrow-sum-ceiling-pr190", p1, 42),
+            ("transition-arm-if-guard-pr190", p2, 42),
+            ("affine-match-arm-move-pr190", p3, 42),
+            ("signed-result-field-contract-pr190", p4, 42),
+        ],
+        [
+            ("fixed-array-len-oob-refused-pr190", n1, (2, n1r[0][1] + neg_fixed_arr_oob.index(b"machine bad_read"))),
+            ("narrow-sum-ceiling-overflow-refused-pr190", n2, (2, n2r[0][1] + neg_narrow_sum_overflow.index(b"+ span"))),
+            ("transition-guard-nonexhaustive-refused-pr190", n3, (1, n3r[0][1] + neg_transition_guard_nonexhaustive.index(b"-> 1u8"))),
+            ("transition-guard-nonbool-refused-pr190", n4, (1, n4r[0][1] + neg_transition_guard_nonbool.index(b"machine bad_guard_type"))),
+            ("transition-guard-no-leak-refused-pr190", n5, (2, n5r[0][1] + neg_transition_guard_no_leak.index(b"_ -> arr[idx]") + 5)),
+            ("affine-match-post-use-refused-pr190", n6, (2, n6r[0][1] + neg_affine_match_post_use.index(b"machine bad_reuse"))),
+            ("signed-result-field-violated-refused-pr190", n7, (2, n7r[0][1] + neg_signed_result_field.index(b"ensures result.value >= 0i64"))),
+        ],
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -43484,6 +43794,9 @@ if __name__ == "__main__":
     ef_pr189_pos, ef_pr189_neg = equal_field_bounds_sub_complement_slice_diff_exit_and_sum_diff_rank_pr189_cases()
     programs.extend(ef_pr189_pos)
     refusals.extend(ef_pr189_neg)
+    b1_pr190_pos, b1_pr190_neg = fixed_array_len_transition_guard_match_move_and_signed_field_pr190_cases()
+    programs.extend(b1_pr190_pos)
+    refusals.extend(b1_pr190_neg)
     run_cases(__doc__, programs, refusals)
 
 

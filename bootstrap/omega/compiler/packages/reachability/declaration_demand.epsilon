@@ -693,6 +693,16 @@ machine OmegaScalarCompiler::demand_statement(@mutable self, source: @[u8], stmt
     }
     machine transition_stmt(row: OmegaTransitionStatementSyntax) {
         self.demand_pattern(source, row.guard);
+        transition row.guard_condition >= 0 {
+            true -> transition_stmt_guard(row)
+            _ -> transition_stmt_subject(row)
+        }
+    }
+    machine transition_stmt_guard(row: OmegaTransitionStatementSyntax) {
+        self.demand_push_expr(row.guard_condition);
+        transition true { true -> transition_stmt_subject(row) }
+    }
+    machine transition_stmt_subject(row: OmegaTransitionStatementSyntax) {
         transition row.has_subject {
             1 -> transition_subject(row)
             _ -> transition_target(row)

@@ -1026,6 +1026,7 @@ data OmegaTransitionStatementSyntax {
     has_subject: i32;
     subject: i32;
     guard: OmegaPatternSyntax;
+    guard_condition: i32;
     // Machine owns target/arguments; Result owns an ordinary expression row.
     target_kind: OmegaTransitionTargetKind;
     result_expression: i32;
@@ -2062,6 +2063,9 @@ data OmegaParser {
     transition_subject_expression: i32;
     termination_tuple_first: i32;
     transition_guard: OmegaPatternSyntax;
+    transition_saved_guard: OmegaPatternSyntax;
+    transition_guard_condition: i32;
+    transition_reading_arm_guard: i32;
     transition_pattern_member_start: i32;
     transition_pattern_member_end: i32;
     transition_pattern_member: i32;

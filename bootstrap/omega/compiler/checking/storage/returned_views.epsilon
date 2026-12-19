@@ -160,6 +160,49 @@ machine OmegaScalarCompiler::root_live(@mutable self, slot: i32) -> i32 {
     machine unsupported() { self.record_incomplete(4, self.diagnostic_offset); return 0; }
 }
 
+// Temporarily hide moves made in one sibling arm of a continuing match while
+// checking later arms, then restore all hidden moves at the join so any
+// post-match use of a root moved in any arm is conservatively refused.
+machine OmegaScalarCompiler::rewind_moved_arm(@mutable self, start: i32) {
+    transition true { true -> step(start) }
+    machine step(index: i32) {
+        transition index < self.moved_count {
+            true -> hide(index, self.moved_roots[index])
+            _ -> {}
+        }
+    }
+    machine hide(index: i32, slot: i32) {
+        transition slot >= 0 {
+            true -> mask(index, slot)
+            _ -> step(index + 1)
+        }
+    }
+    machine mask(index: i32, slot: i32) {
+        self.moved_roots[index] = -1 - slot;
+        transition true { true -> step(index + 1) }
+    }
+}
+
+machine OmegaScalarCompiler::unrewind_moved_arm(@mutable self, start: i32, end: i32) {
+    transition true { true -> step(start) }
+    machine step(index: i32) {
+        transition (index < end) && (index < self.moved_count) {
+            true -> reveal(index, self.moved_roots[index])
+            _ -> {}
+        }
+    }
+    machine reveal(index: i32, slot: i32) {
+        transition slot < 0 {
+            true -> unmask(index, slot)
+            _ -> step(index + 1)
+        }
+    }
+    machine unmask(index: i32, slot: i32) {
+        self.moved_roots[index] = -1 - slot;
+        transition true { true -> step(index + 1) }
+    }
+}
+
 // A result expression finishes its own loan scope. A caller that consumes the
 // result acquires the loans on its actual backing argument in its own scope.
 machine OmegaScalarCompiler::check_result_value(@mutable self, source: @[u8], owner: i32,
