@@ -2,7 +2,7 @@
 // bottleneck scorer for extracted SIMD graphs and placed instruction sequences.
 
 use oracles/cost_model.omg as cm;
-use dp_extract.omg as dp;
+use solver/dp_solver.omg as dp;
 
 public data SimdSchedule [copy] {
     critical_path: u32;
