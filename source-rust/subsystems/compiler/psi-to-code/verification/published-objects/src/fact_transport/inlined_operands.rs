@@ -245,6 +245,8 @@ fn resolve_register_for_chain(
                     return Some(bound);
                 }
                 if matches!(def_inst.kind, SelectedInstructionKind::CopyI64)
+                    && def_inst.vreg_defs().any(|id| id == current_register)
+                    && def_inst.vreg_defs().count() == 1
                     && is_single_def(function, current_register)
                     && let Some(src) = def_inst.vreg_uses().next()
                     && src != current_register
@@ -344,6 +346,8 @@ fn resolve_register_for_chain(
                 // 3. Follow a single-def `CopyI64` scratch copy if present.
                 if let Some((_, _, def_inst)) = find_instruction(function, def_id)
                     && matches!(def_inst.kind, SelectedInstructionKind::CopyI64)
+                    && def_inst.vreg_defs().any(|id| id == current_register)
+                    && def_inst.vreg_defs().count() == 1
                     && is_single_def(function, current_register)
                     && let Some(src) = def_inst.vreg_uses().next()
                     && src != current_register
@@ -361,6 +365,8 @@ fn resolve_register_for_chain(
                 let (_, _, def_inst) = find_instruction(function, def_id)?;
                 if def_inst.provenance.inlined_machine() != Some(owner_machine)
                     || def_inst.provenance.inlined_call_chain() != chain
+                    || !def_inst.vreg_defs().any(|id| id == current_register)
+                    || def_inst.vreg_defs().count() != 1
                     || !is_single_def(function, current_register)
                 {
                     return None;
@@ -371,18 +377,23 @@ fn resolve_register_for_chain(
                 if word.bits() != Some(64) || word.is_address() {
                     return None;
                 }
-                let valid_def = matches!(def_inst.kind, SelectedInstructionKind::CopyI64)
-                    || matches!(
+                let valid_def = (matches!(def_inst.kind, SelectedInstructionKind::CopyI64)
+                    && def_inst.vreg_uses().count() == 1)
+                    || (matches!(
                         def_inst.kind,
                         SelectedInstructionKind::Load64Frame {
                             slot: selected_instructions::FrameStorageSlotId::Local(
                                 selected_instructions::LocalStorageSlotId::Inlined { .. },
                             ),
                             byte_offset: load_offset,
-                        } | SelectedInstructionKind::Load64 {
+                        } if load_offset == byte_offset
+                    ) && def_inst.vreg_uses().count() == 0)
+                    || (matches!(
+                        def_inst.kind,
+                        SelectedInstructionKind::Load64 {
                             byte_offset: load_offset,
                         } if load_offset == byte_offset
-                    );
+                    ) && def_inst.vreg_uses().count() == 1);
                 if !valid_def {
                     return None;
                 }
@@ -1979,6 +1990,246 @@ mod tests {
         assert_eq!(
             run_scalar(VirtualRegisterId(0), vec![hop1, forged_hop2]),
             None
+        );
+
+        // Negative 3: InstructionScratch claiming a CopyI64 def_id that defines a
+        // different register must NOT follow that copy's source register.
+        let copy_row = env.constraint(keys.copy_i64).unwrap();
+        let mut bad_prov =
+            SelectedInstructionProvenance::from_data(SelectedInstructionProvenanceData {
+                operations: vec![call_mid_op],
+                ..Default::default()
+            });
+        bad_prov.set_inlined_machine(leaf_machine);
+        bad_prov.set_inlined_call_chain(vec![hop1, hop2]);
+        bad_prov.push_inlined_obligation(leaf_machine, sub_obligation);
+        let bad_fn = SelectedFunction {
+            contracts: std::sync::Arc::new(SelectedFunctionContracts {
+                machine: root_machine,
+                attachment: None,
+                provenance: TerminalPsiProvenance::default(),
+                structural: None,
+                structural_block_parameters: Vec::new(),
+                local_storage_slots: Vec::new(),
+                outgoing_arguments: Vec::new(),
+                calls: Vec::new(),
+                normalized_foreign_calls: Vec::new(),
+                memory_accesses: Vec::new(),
+                boundary_settlements: Vec::new(),
+                virtual_registers: vec![
+                    VirtualRegister {
+                        id: VirtualRegisterId(0),
+                        scalar_type: u64_scalar,
+                        class: gp_class,
+                        origin: VirtualRegisterOrigin::EntryParameter {
+                            source_value: root_bound_val,
+                            parameter_index: 0,
+                        },
+                        definition_site: None,
+                        entry_fixed_view: None,
+                    },
+                    VirtualRegister {
+                        id: VirtualRegisterId(1),
+                        scalar_type: u64_scalar,
+                        class: gp_class,
+                        origin: VirtualRegisterOrigin::EntryParameter {
+                            source_value: root_other_val,
+                            parameter_index: 1,
+                        },
+                        definition_site: None,
+                        entry_fixed_view: None,
+                    },
+                    VirtualRegister {
+                        id: VirtualRegisterId(2),
+                        scalar_type: u64_scalar,
+                        class: gp_class,
+                        origin: VirtualRegisterOrigin::InstructionScratch {
+                            instruction: SelectedInstructionId(8),
+                            operand: 1,
+                        },
+                        definition_site: None,
+                        entry_fixed_view: None,
+                    },
+                    VirtualRegister {
+                        id: VirtualRegisterId(3),
+                        scalar_type: u64_scalar,
+                        class: gp_class,
+                        origin: VirtualRegisterOrigin::InstructionScratch {
+                            instruction: SelectedInstructionId(8),
+                            operand: 1,
+                        },
+                        definition_site: None,
+                        entry_fixed_view: None,
+                    },
+                    VirtualRegister {
+                        id: VirtualRegisterId(4),
+                        scalar_type: u64_scalar,
+                        class: gp_class,
+                        origin: VirtualRegisterOrigin::InstructionResult {
+                            instruction: SelectedInstructionId(99),
+                            source_value: leaf_rhs_val,
+                        },
+                        definition_site: None,
+                        entry_fixed_view: None,
+                    },
+                    VirtualRegister {
+                        id: VirtualRegisterId(5),
+                        scalar_type: u64_scalar,
+                        class: gp_class,
+                        origin: VirtualRegisterOrigin::InstructionResult {
+                            instruction: SelectedInstructionId(10),
+                            source_value: leaf_diff_val,
+                        },
+                        definition_site: None,
+                        entry_fixed_view: None,
+                    },
+                ],
+            }),
+            entry_block: SelectedBlockId(0),
+            blocks: vec![SelectedBlock {
+                id: SelectedBlockId(0),
+                origin: SelectedBlockOrigin::Source(block_id),
+                instructions: vec![
+                    // Instruction 8 copies v0 -> v2 (bound value).
+                    SelectedInstruction {
+                        id: SelectedInstructionId(8),
+                        kind: SelectedInstructionKind::CopyI64,
+                        constraint: copy_row.key,
+                        operands: vec![
+                            SelectedOperand {
+                                operand: 0,
+                                virtual_register: VirtualRegisterId(0),
+                                class: gp_class,
+                                access: RegisterOperandAccess::Use,
+                                fixed_view: None,
+                                tied_to: None,
+                                early_clobber: false,
+                            },
+                            SelectedOperand {
+                                operand: 1,
+                                virtual_register: VirtualRegisterId(2),
+                                class: gp_class,
+                                access: RegisterOperandAccess::Def,
+                                fixed_view: None,
+                                tied_to: None,
+                                early_clobber: false,
+                            },
+                        ],
+                        implicit_uses: Vec::new(),
+                        implicit_defs: Vec::new(),
+                        clobbers: Vec::new(),
+                        provenance: SelectedInstructionProvenance::default(),
+                    },
+                    // Instruction 9 actually defines v3 from v1 (unbound value),
+                    // even though v3's origin points at instruction 8!
+                    SelectedInstruction {
+                        id: SelectedInstructionId(9),
+                        kind: SelectedInstructionKind::CopyI64,
+                        constraint: copy_row.key,
+                        operands: vec![
+                            SelectedOperand {
+                                operand: 0,
+                                virtual_register: VirtualRegisterId(1),
+                                class: gp_class,
+                                access: RegisterOperandAccess::Use,
+                                fixed_view: None,
+                                tied_to: None,
+                                early_clobber: false,
+                            },
+                            SelectedOperand {
+                                operand: 1,
+                                virtual_register: VirtualRegisterId(3),
+                                class: gp_class,
+                                access: RegisterOperandAccess::Def,
+                                fixed_view: None,
+                                tied_to: None,
+                                early_clobber: false,
+                            },
+                        ],
+                        implicit_uses: Vec::new(),
+                        implicit_defs: Vec::new(),
+                        clobbers: Vec::new(),
+                        provenance: SelectedInstructionProvenance::default(),
+                    },
+                    SelectedInstruction {
+                        id: SelectedInstructionId(10),
+                        kind: SelectedInstructionKind::ExactSubtractI64 {
+                            obligation: sub_obligation,
+                            accepted_fact: sub_digest,
+                        },
+                        constraint: sub_row.key,
+                        operands: vec![
+                            SelectedOperand {
+                                operand: 0,
+                                virtual_register: VirtualRegisterId(3),
+                                class: gp_class,
+                                access: RegisterOperandAccess::Use,
+                                fixed_view: None,
+                                tied_to: None,
+                                early_clobber: false,
+                            },
+                            SelectedOperand {
+                                operand: 1,
+                                virtual_register: VirtualRegisterId(4),
+                                class: gp_class,
+                                access: RegisterOperandAccess::Use,
+                                fixed_view: None,
+                                tied_to: None,
+                                early_clobber: false,
+                            },
+                            SelectedOperand {
+                                operand: 2,
+                                virtual_register: VirtualRegisterId(5),
+                                class: gp_class,
+                                access: RegisterOperandAccess::Def,
+                                fixed_view: None,
+                                tied_to: None,
+                                early_clobber: false,
+                            },
+                        ],
+                        implicit_uses: sub_row.implicit_uses.clone(),
+                        implicit_defs: sub_row.implicit_defs.clone(),
+                        clobbers: sub_row.clobbers.clone(),
+                        provenance: bad_prov,
+                    },
+                ],
+                terminator: SelectedTerminator::Return {
+                    instruction: SelectedInstruction {
+                        id: SelectedInstructionId(11),
+                        kind: SelectedInstructionKind::ReturnUnit,
+                        constraint: ret_row.key,
+                        operands: Vec::new(),
+                        implicit_uses: ret_row.implicit_uses.clone(),
+                        implicit_defs: ret_row.implicit_defs.clone(),
+                        clobbers: ret_row.clobbers.clone(),
+                        provenance: SelectedInstructionProvenance::default(),
+                    },
+                    psi_return_edge: EdgeId::new(1).unwrap(),
+                },
+            }]
+            .into(),
+        };
+        let bad_plan = SelectedInstructionPlan {
+            contracts: std::sync::Arc::new(contracts),
+            psi: legalized_plan.psi,
+            work_schedule: legalized_plan.work_schedule,
+            target,
+            entry: root_machine,
+            functions: vec![bad_fn].into(),
+        };
+        let mut report = FactTransportAuditReport::default();
+        let bad_tokens = collect_selected_exact_tokens(
+            &TerminalModule::declarations(),
+            &legalized_plan,
+            &bad_plan,
+            &OperandDefinitions::default(),
+            &[],
+            &mut report,
+        );
+        assert_eq!(bad_tokens.len(), 1);
+        assert_eq!(
+            bad_tokens[0].record.left_value, None,
+            "mismatched CopyI64 def_id must not resolve operand to another copy's source"
         );
     }
 }

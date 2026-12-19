@@ -155,6 +155,27 @@ fn place_is_immutable(function: &LegalizedScalarFunction, place: PlaceId) -> boo
     true
 }
 
+fn call_preserves_place(
+    call: &legalized_operations::LegalizedScalarCall,
+    ownership: &[operation_evidence::provenance::OwnershipEvent],
+    place: PlaceId,
+) -> bool {
+    call.structural_result
+        .as_ref()
+        .is_none_or(|result| result.place != place)
+        && call.arguments.iter().all(|arg| match arg {
+            LegalizedScalarArgument::Structural {
+                semantic, target, ..
+            } => {
+                (semantic.place != place && target.place != place)
+                    || (semantic.access == StructuralAccess::SharedBorrow
+                        && target.access == StructuralAccess::SharedBorrow
+                        && ownership.is_empty())
+            }
+            LegalizedScalarArgument::Scalar { .. } => true,
+        })
+}
+
 fn instruction_preserves_place(instruction: &LegalizedScalarInstruction, place: PlaceId) -> bool {
     use LegalizedScalarInstructionKind as Kind;
     match &instruction.kind {
@@ -260,19 +281,7 @@ fn instruction_preserves_place(instruction: &LegalizedScalarInstruction, place: 
                             && instruction.ownership.is_empty())
                 })
         }
-        Kind::Call(call) => {
-            call.structural_result
-                .as_ref()
-                .is_none_or(|result| result.place != place)
-                && call.arguments.iter().all(|arg| match arg {
-                    LegalizedScalarArgument::Structural { semantic, .. } => {
-                        semantic.place != place
-                            || (semantic.access == StructuralAccess::SharedBorrow
-                                && instruction.ownership.is_empty())
-                    }
-                    LegalizedScalarArgument::Scalar { .. } => true,
-                })
-        }
+        Kind::Call(call) => call_preserves_place(call, &instruction.ownership, place),
         // Fail closed on any reference formation, address observation, atomic
         // access, decomposition, or other structural operation.
         Kind::InstallStaticInterrupt { .. }
@@ -326,38 +335,71 @@ fn instruction_preserves_place(instruction: &LegalizedScalarInstruction, place: 
 }
 
 fn terminator_preserves_place(terminator: &LegalizedScalarTerminator, place: PlaceId) -> bool {
-    match terminator {
-        LegalizedScalarTerminator::Return(_)
-        | LegalizedScalarTerminator::ReturnCleanup { .. }
-        | LegalizedScalarTerminator::Crash { .. }
-        | LegalizedScalarTerminator::EliminateEmpty { .. }
-        | LegalizedScalarTerminator::ExternalCompletion { .. }
-        | LegalizedScalarTerminator::PrivilegeExit { .. } => true,
-        LegalizedScalarTerminator::Jump { successor, .. } => {
-            successor.structural_bindings.iter().all(|binding| {
+    let bindings_preserve =
+        |bindings: &[legalized_operations::LegalizedStructuralBinding],
+         ownership: &[operation_evidence::provenance::OwnershipEvent]| {
+            bindings.iter().all(|binding| {
                 binding.semantic.parameter != place
                     && (binding.semantic.argument.place != place
-                        || binding.semantic.argument.access == StructuralAccess::SharedBorrow)
+                        || (binding.semantic.argument.access == StructuralAccess::SharedBorrow
+                            && ownership.is_empty()))
             })
+        };
+    let cleanups_preserve =
+        |calls: &[(
+            target_operations::CallSiteOwner,
+            legalized_operations::LegalizedScalarCall,
+        )],
+         ownership: &[operation_evidence::provenance::OwnershipEvent]| {
+            calls
+                .iter()
+                .all(|(_, call)| call_preserves_place(call, ownership, place))
+        };
+    match terminator {
+        LegalizedScalarTerminator::Return(_)
+        | LegalizedScalarTerminator::Crash { .. }
+        | LegalizedScalarTerminator::PrivilegeExit { .. } => true,
+        LegalizedScalarTerminator::ReturnCleanup { calls, .. } => cleanups_preserve(calls, &[]),
+        LegalizedScalarTerminator::EliminateEmpty {
+            source, ownership, ..
+        } => *source != place || ownership.is_empty(),
+        LegalizedScalarTerminator::ExternalCompletion {
+            structural_arguments,
+            ownership,
+            ..
+        } => structural_arguments.iter().all(|arg| {
+            arg.place != place
+                || (arg.access == StructuralAccess::SharedBorrow && ownership.is_empty())
+        }),
+        LegalizedScalarTerminator::Jump {
+            successor,
+            ownership,
+            ..
+        } => {
+            bindings_preserve(&successor.structural_bindings, ownership)
+                && cleanups_preserve(&successor.cleanup_calls, ownership)
         }
         LegalizedScalarTerminator::Conditional {
             when_true,
             when_false,
+            ownership,
             ..
         } => [when_true, when_false].into_iter().all(|successor| {
-            successor.structural_bindings.iter().all(|binding| {
-                binding.semantic.parameter != place
-                    && (binding.semantic.argument.place != place
-                        || binding.semantic.argument.access == StructuralAccess::SharedBorrow)
-            })
+            bindings_preserve(&successor.structural_bindings, ownership)
+                && cleanups_preserve(&successor.cleanup_calls, ownership)
         }),
-        LegalizedScalarTerminator::StructuralCase { cases, .. } => cases.iter().all(|case| {
-            case.structural_bindings.iter().all(|binding| {
-                binding.semantic.parameter != place
-                    && (binding.semantic.argument.place != place
-                        || binding.semantic.argument.access == StructuralAccess::SharedBorrow)
-            })
-        }),
+        LegalizedScalarTerminator::StructuralCase {
+            source,
+            cases,
+            ownership,
+            ..
+        } => {
+            (source.place() != place || ownership.is_empty())
+                && cases.iter().all(|case| {
+                    bindings_preserve(&case.structural_bindings, ownership)
+                        && cleanups_preserve(&case.cleanup_calls, ownership)
+                })
+        }
         LegalizedScalarTerminator::InvokeNoNormal { .. } => false,
     }
 }
@@ -1232,5 +1274,137 @@ mod tests {
                 .any(|&(_, reg, _)| reg == v_frag0),
             "forged AbiTransport byte_offset must be rejected"
         );
+    }
+
+    #[test]
+    fn terminator_cleanup_calls_consuming_parameter_place_reject_immutability() {
+        let place = PlaceId::new(1).unwrap();
+        let other_place = PlaceId::new(2).unwrap();
+        let type_id = StructuralTypeId::new(1).unwrap();
+        let u64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+        let (_, mut legalized, _) = build_fixture(
+            pair_record_declaration(type_id, u64_ty),
+            true,
+            false,
+            VirtualRegisterId(2),
+            0,
+        );
+        let placement = ValuePlacement {
+            shape: ValueShape::integer(16, 8),
+            locations: Vec::new(),
+        };
+        let make_cleanup_call = |target_place: PlaceId, access: StructuralAccess| {
+            legalized_operations::LegalizedScalarCall {
+                suspension_crossing: None,
+                descriptor_origins: Vec::new(),
+                access_bindings: Vec::new(),
+                source: legalized_operations::NativeCallOrigin::Authored,
+                target: target_operations::NativeCallTarget::Machine(MachineId::new(9).unwrap()),
+                call_plan: calling_conventions::evaluate_call_plan(
+                    CallingPolicy::MicrosoftX64,
+                    &CallSignature {
+                        parameters: Vec::new(),
+                        result: None,
+                    },
+                )
+                .unwrap(),
+                arguments: vec![LegalizedScalarArgument::Structural {
+                    semantic: StructuralArgument {
+                        place: target_place,
+                        path: Vec::new(),
+                        access,
+                    },
+                    target: target_operations::TargetStructuralArgument {
+                        opened_referent: None,
+                        place: target_place,
+                        access,
+                        path: Vec::new(),
+                        root_structural_type: type_id,
+                        structural_type: type_id,
+                        shape: placement.shape,
+                        source_byte_offset: 0,
+                        fixed_array_length: None,
+                        element_stride: None,
+                        indices: Vec::new(),
+                        source: target_operations::TargetStructuralArgumentSource::Placement(
+                            placement.clone(),
+                        ),
+                        destination: placement.clone(),
+                    },
+                    indices: Vec::new(),
+                }],
+                result_placement: None,
+                structural_result: None,
+                claim_transfers: Vec::new(),
+                requirement_obligations: Vec::new(),
+                crash_continuations: Vec::new(),
+            }
+        };
+        let cleanup_owner = target_operations::CallSiteOwner::CleanupAction {
+            edge: EdgeId::new(1).unwrap(),
+            action_ordinal: 0,
+        };
+
+        // Positive: Jump cleanup call touching another place preserves `place`.
+        legalized.scalar_functions[0].blocks[0].terminator = LegalizedScalarTerminator::Jump {
+            successor: legalized_operations::LegalizedScalarSuccessor {
+                edge: EdgeId::new(1).unwrap(),
+                target: BlockId::new(1).unwrap(),
+                bindings: Vec::new(),
+                structural_bindings: Vec::new(),
+                work: Vec::new(),
+                cleanup_calls: vec![(
+                    cleanup_owner,
+                    make_cleanup_call(other_place, StructuralAccess::Owned),
+                )],
+            },
+            effect: EffectLink {
+                input: 0,
+                output: 0,
+            },
+            ownership: Vec::new(),
+        };
+        assert!(place_is_immutable(&legalized.scalar_functions[0], place));
+
+        // Negative: Jump cleanup call taking `place` as Owned rejects immutability.
+        legalized.scalar_functions[0].blocks[0].terminator = LegalizedScalarTerminator::Jump {
+            successor: legalized_operations::LegalizedScalarSuccessor {
+                edge: EdgeId::new(1).unwrap(),
+                target: BlockId::new(1).unwrap(),
+                bindings: Vec::new(),
+                structural_bindings: Vec::new(),
+                work: Vec::new(),
+                cleanup_calls: vec![(
+                    cleanup_owner,
+                    make_cleanup_call(place, StructuralAccess::Owned),
+                )],
+            },
+            effect: EffectLink {
+                input: 0,
+                output: 0,
+            },
+            ownership: Vec::new(),
+        };
+        assert!(!place_is_immutable(&legalized.scalar_functions[0], place));
+
+        // Negative: ReturnCleanup call mutably borrowing `place` rejects immutability.
+        legalized.scalar_functions[0].blocks[0].terminator =
+            LegalizedScalarTerminator::ReturnCleanup {
+                returned: LegalizedScalarReturn {
+                    edge: EdgeId::new(1).unwrap(),
+                    value: LegalizedScalarReturnValue::Unit,
+                    work: Vec::new(),
+                    effect: EffectLink {
+                        input: 0,
+                        output: 0,
+                    },
+                    ownership: Vec::new(),
+                },
+                calls: vec![(
+                    cleanup_owner,
+                    make_cleanup_call(place, StructuralAccess::MutableBorrow),
+                )],
+            };
+        assert!(!place_is_immutable(&legalized.scalar_functions[0], place));
     }
 }
