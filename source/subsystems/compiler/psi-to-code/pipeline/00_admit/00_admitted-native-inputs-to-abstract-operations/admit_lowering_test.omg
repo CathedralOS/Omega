@@ -11,7 +11,7 @@ use assembly_adjacency.omg as adj;
 use loop_fusion.omg as lf;
 use component_suppliers.omg as cs;
 use admit_lowering.omg as al;
-use admit_entrypoints.omg as ae;
+use admitted_native_inputs_to_abstract_operations.omg as ae;
 use {admit_callback_storage_and_signatures}/callback_storage_and_signatures.omg as s0_cb;
 use {admit_folded_entry_and_settlements}/lowering/folded_entry.omg as s0_fe;
 use {admit_native_bindings}/plans.omg as s0_nb;

@@ -1,8 +1,12 @@
-// Parent facade wiring all 3 direct modules (`establishment_and_atomics`,
-// `loop_fusion`, `loop_fusion_tail_chain`) and all 4 Stage 00
-// `abstract_lowering` child subpackages (`folded-entry-and-settlements`,
-// `machine-and-scalar-lowering`, `selected-input-and-loop-lengths`,
-// `storage-lowering`) into `admit_abstract_lowering`.
+// Package entry point for `admit_abstract_lowering`: wires the 3 direct modules
+// and 4 Stage 00 abstract-lowering child packages into one package surface.
+//
+// Directory map (`source/subsystems/compiler/psi-to-code/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/abstract_lowering/`):
+// - `abstract_lowering.omg` (this file) — package entry point
+// - `establishment_and_atomics.omg` — body binding ordering, establishment, and atomics lowering
+// - `loop_fusion.omg`, `loop_fusion_tail_chain.omg` — abstract loop fusion and tail-chain lowering
+// - `folded-entry-and-settlements/`, `machine-and-scalar-lowering/`, `selected-input-and-loop-lengths/`, `storage-lowering/` — child lowering packages
+// - `abstract_lowering_test.omg` — package tests
 
 use {admit_folded_entry_and_settlements}/lowering/folded_entry.omg as al_fold;
 use {admit_folded_entry_and_settlements}/folded_entry_and_settlements.omg as al_fes;

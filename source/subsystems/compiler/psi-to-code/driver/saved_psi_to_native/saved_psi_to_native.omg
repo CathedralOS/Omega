@@ -1,3 +1,10 @@
+// Package entry point for `native_driver_saved_psi_to_native`.
+//
+// Directory map (`source/subsystems/compiler/psi-to-code/driver/saved_psi_to_native/`):
+// - `saved_psi_to_native.omg` (this file) — package entry point and saved-Psi compilation wrappers
+// - `synchronization.omg` — driver synchronization admission screening
+// - `saved_psi_to_native_test.omg`, `synchronization_test.omg` — package tests
+
 use {canonical_native_pipeline}/canonical_native_pipeline.omg as pipeline;
 use {canonical_native_pipeline}/psiart_to_canonical_native.omg as bridge;
 use {psi_artifact_codec}/inspection/scalar_inspection.omg;
@@ -42,6 +49,18 @@ public machine compile_verified_psi_program(
 }
 
 public machine admit_driver_synchronization(
+    summary: @|codec_sync|::SyncModuleSummary,
+    boundaries: @[|codec_sync|::BoundaryDeclRow],
+    machines: @[|codec_sync|::SyncMachineRow],
+    blocks: @[|codec_sync|::SyncBlockRow],
+    ops: @[|codec_sync|::SyncOperationRow],
+    reached: @[u64],
+    engine: u8
+) -> |driver_sync|::DriverSyncAdmissionResult {
+    |driver_sync|::admit_synchronization(summary, boundaries, machines, blocks, ops, reached, engine)
+}
+
+public machine admit_synchronization(
     summary: @|codec_sync|::SyncModuleSummary,
     boundaries: @[|codec_sync|::BoundaryDeclRow],
     machines: @[|codec_sync|::SyncMachineRow],

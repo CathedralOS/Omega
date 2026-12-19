@@ -3,7 +3,7 @@
 
 use {psi_artifact_codec}/publication/synchronization.omg as codec_sync;
 use synchronization.omg as driver_sync;
-use saved_psi_to_native_entrypoints.omg as spnep;
+use saved_psi_to_native.omg as spnep;
 
 public trait DriverSynchronizationTests {
     machine run()

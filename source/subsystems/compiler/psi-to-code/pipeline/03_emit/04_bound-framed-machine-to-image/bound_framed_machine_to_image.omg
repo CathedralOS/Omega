@@ -1,7 +1,11 @@
-// Parent facade wiring direct modules (`emit_image`, `frame_code_emitter`) and
-// child packages (`emit_pipeline`, `encoding-and-layout`, `image`, `image-elf`,
-// `image-macho`, `image-pe`, `image-emission`, and `native-artifact`) into
-// `bound_framed_machine_to_image`.
+// Stage 04 entry point for `bound_framed_machine_to_image`.
+//
+// Directory map (`source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/`):
+// - `bound_framed_machine_to_image.omg` (this file) — stage entry point
+// - `emit_image.omg`, `frame_code_emitter.omg` — direct stage modules
+// - `emit_pipeline/`, `encoding-and-layout/`, `image/`, `image-elf/`, `image-macho/`,
+//   `image-pe/`, `image-emission/`, `native-artifact/` — stage subpackages
+// - `emit_image_test.omg`, `stage04_emit_wiring_test.omg` — stage tests
 
 use {omega}/language/core/cryptography/sha256.omg;
 use {wire}/codec_bytes.omg as cb;

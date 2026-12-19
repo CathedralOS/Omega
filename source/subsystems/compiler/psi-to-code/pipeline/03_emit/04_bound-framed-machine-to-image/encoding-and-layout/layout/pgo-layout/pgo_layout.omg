@@ -1,6 +1,14 @@
-// Profile-guided hot/cold basic-block layout, static branch-weight priors, natural loop detection,
-// and Pettis-Hansen trace chaining with safe conditional-branch sense inversion.
+// Package entry point for `pgo_layout`: profile-guided hot/cold basic-block layout,
+// static branch-weight priors, natural loop detection, and Pettis-Hansen trace
+// chaining with safe conditional-branch sense inversion.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/encoding-and-layout/src/pgo_layout/{profile.rs,pgo_layout.rs}`.
+//
+// Directory map (`source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/encoding-and-layout/layout/pgo-layout/`):
+// - `pgo_layout.omg` (this file) — package entry point and hot/cold layout algorithms
+// - `branch_flip.omg` — conditional branch sense inversion and control override tables
+// - `pgo_layout_test.omg` — package tests
+
+use branch_flip.omg;
 
 public const WEIGHT_HOT: u64 = 100u64;
 public const WEIGHT_WARM: u64 = 10u64;
@@ -2501,4 +2509,88 @@ public machine compute_pgo_fragment_layout(
             }
         }
     }
+}
+
+public machine pgo_layout_invert_predicate(
+    predicate: u8
+) -> u8 {
+    |branch_flip|::invert_predicate(predicate)
+}
+
+public machine pgo_layout_family_for_predicate(
+    predicate: u8
+) -> u8 {
+    |branch_flip|::family_for_predicate(predicate)
+}
+
+public machine pgo_layout_is_cold_control(
+    control_kind: u8
+) -> bool {
+    is_cold_control(control_kind)
+}
+
+public machine pgo_layout_is_exiting_control(
+    control_kind: u8
+) -> bool {
+    is_exiting_control(control_kind)
+}
+
+public machine pgo_layout_invert_control_alternatives(
+    architecture: u8,
+    original: |branch_flip|::EncodedControlAlternatives,
+    flipped_predicate: u8
+) -> |branch_flip|::OptControlAlternatives {
+    |branch_flip|::invert_control_alternatives(architecture, original, flipped_predicate)
+}
+
+public machine pgo_layout_sort_control_overrides(
+    overrides: @mutable [|branch_flip|::ControlOverrideEntry],
+    override_count: u64
+)
+    requires override_count <= overrides.length
+{
+    |branch_flip|::sort_control_overrides(overrides, override_count)
+}
+
+public machine pgo_layout_resolved_controls_get_sorted(
+    sorted_base_entries: @[|branch_flip|::ControlOverrideEntry],
+    base_count: u64,
+    sorted_overrides: @[|branch_flip|::ControlOverrideEntry],
+    override_count: u64,
+    instruction_id: u32
+) -> |branch_flip|::OptControlAlternatives
+    requires base_count <= sorted_base_entries.length && override_count <= sorted_overrides.length
+{
+    |branch_flip|::resolved_controls_get_sorted(sorted_base_entries, base_count, sorted_overrides, override_count, instruction_id)
+}
+
+public machine pgo_layout_extend_backedge_overrides(
+    overrides: @mutable [|branch_flip|::ControlOverrideEntry],
+    override_count: u64,
+    backedges: @[|branch_flip|::ControlOverrideEntry],
+    backedge_count: u64
+) -> |branch_flip|::OptOverrideCount
+    requires override_count <= overrides.length && backedge_count <= backedges.length
+{
+    |branch_flip|::extend_backedge_overrides(overrides, override_count, backedges, backedge_count)
+}
+
+public machine pgo_layout_record_fallthrough_guard_sorted(
+    guards: @mutable [u32],
+    guard_count: u64,
+    instruction_id: u32
+) -> |branch_flip|::OptOverrideCount
+    requires guard_count <= guards.length
+{
+    |branch_flip|::record_fallthrough_guard_sorted(guards, guard_count, instruction_id)
+}
+
+public machine pgo_layout_is_fallthrough_guard_sorted(
+    guards: @[u32],
+    guard_count: u64,
+    instruction_id: u32
+) -> bool
+    requires guard_count <= guards.length
+{
+    |branch_flip|::is_fallthrough_guard_sorted(guards, guard_count, instruction_id)
 }

@@ -11,7 +11,7 @@ use driver_callbacks_and_body_stage.omg as callbacks_and_body_stage;
 use driver_components_stage.omg as components_stage;
 use driver_inputs_stage.omg as inputs_stage;
 use psi_to_native.omg as facade;
-use psi_to_native_facade_entrypoints.omg as fep;
+use psi_to_native_facade.omg as fep;
 
 public trait PsiToNativeFacadeTests {
     machine run()

@@ -1,12 +1,19 @@
 /*
-psi-to-code/driver/compile_body_and_observations/compile_body_and_observations.omg:
+Package entry point for `native_driver_compile_body_and_observations`:
 1:1 Omega port of native body compilation replay-custody validation, stage error
 classification, and pipeline observation counters from:
 - `source-rust/subsystems/compiler/psi-to-code/driver/compile_body.rs`
 - `source-rust/subsystems/compiler/psi-to-code/driver/observations.rs`
 
+Directory map (`source/subsystems/compiler/psi-to-code/driver/compile_body_and_observations/`):
+- `compile_body_and_observations.omg` (this file) — package entry point, replay custody, and observations
+- `frontier.omg` — bounded downstream Pareto-frontier comparison and digest helpers
+- `compile_body_and_observations_test.omg` — package tests
+
 Zero `terminates?`: every traversal carries a proved `terminates by` bound.
 */
+
+use frontier.omg as fr;
 
 public const STAGE_TARGET_BOUND_TO_ABSTRACT: u64 = 0u64;
 public const STAGE_ABSTRACT_TO_TARGET: u64 = 1u64;
@@ -251,4 +258,22 @@ public machine route_layout_error(
         true -> BODY_EMISSION_PHYSICAL,
         false -> BODY_EMISSION_OBJECT
     }
+}
+
+public machine digest_zero(
+) -> [u8; 32] {
+    |fr|::digest_zero()
+}
+
+public machine digest_tag(
+    tag: u8
+) -> [u8; 32] {
+    |fr|::digest_tag(tag)
+}
+
+public machine digest_equal(
+    left: @[u8; 32],
+    right: @[u8; 32]
+) -> bool {
+    |fr|::digest_equal(left, right)
 }

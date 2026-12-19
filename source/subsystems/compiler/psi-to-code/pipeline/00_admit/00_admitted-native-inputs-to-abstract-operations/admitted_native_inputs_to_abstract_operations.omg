@@ -1,6 +1,15 @@
+// Stage 00 entry point for `admitted_native_inputs_to_abstract_operations`.
+//
+// Directory map (`source/subsystems/compiler/psi-to-code/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/`):
+// - `admitted_native_inputs_to_abstract_operations.omg` (this file) — stage entry point
+// - `admit_lowering.omg`, `assembly_adjacency.omg`, `component_suppliers.omg`, `loop_fusion.omg` — direct stage modules
+// - `abstract_lowering/`, `admit_pipeline/`, `calling_policy_plans/`, `execution-scope/`,
+//   `native_bindings/`, `native_execution/`, `program_entry/`, `providers/`, `published_application/`,
+//   `scalar-applications/`, `target_supply/` — stage subpackages
+// - `admit_lowering_test.omg` — stage tests
 use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
 use {admit_abstract_lowering}/establishment_and_atomics.omg as al;
-use {admit_abstract_lowering}/lowering_entrypoints.omg as al_entry;
+use {admit_abstract_lowering}/abstract_lowering.omg as al_entry;
 use {admit_native_pipeline}/admit_pipeline.omg as admit_pipe;
 use {admit_callback_storage_and_signatures}/callback_storage_and_signatures.omg as cb;
 use {admit_calling_policy_plans}/signatures/boundary_signatures.omg as cp_bs;
