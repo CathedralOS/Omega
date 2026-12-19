@@ -2272,7 +2272,7 @@ machine OmegaScalarCompiler::check_argument_list_inner(
     machine next(offset: i32, first_loan: i32, keep_start: i32, keep_end: i32) {
         transition offset < count {
             true -> storage(offset, first_loan, keep_start, keep_end)
-            _ -> complete(first_loan, keep_start, keep_end)
+            _ -> bind_forwarded(0, first_loan, keep_start, keep_end)
         }
     }
     machine storage(offset: i32, first_loan: i32, keep_start: i32, keep_end: i32) {
@@ -2291,6 +2291,23 @@ machine OmegaScalarCompiler::check_argument_list_inner(
         }
     }
     machine checked(offset: i32, first_loan: i32, keep_start: i32, keep_end: i32, argument_start: i32) {
+        let arg: i32 = self.parser.call_arguments[first_argument + offset];
+        transition self.loan_count == argument_start + 1 {
+            true -> checked_forwarded(offset, first_loan, keep_start, keep_end, argument_start, arg)
+            _ -> checked_profile(offset, first_loan, keep_start, keep_end, argument_start)
+        }
+    }
+    machine checked_forwarded(offset: i32, first_loan: i32, keep_start: i32, keep_end: i32, argument_start: i32, arg: i32) {
+        transition self.value_kinds[arg] {
+            OmegaCheckedValueKind::ForwardedReference -> defer_forwarded(offset, first_loan, keep_start, keep_end, argument_start)
+            _ -> checked_profile(offset, first_loan, keep_start, keep_end, argument_start)
+        }
+    }
+    machine defer_forwarded(offset: i32, first_loan: i32, keep_start: i32, keep_end: i32, argument_start: i32) {
+        self.loan_count = argument_start;
+        transition true { true -> next(offset + 1, first_loan, keep_start, keep_end) }
+    }
+    machine checked_profile(offset: i32, first_loan: i32, keep_start: i32, keep_end: i32, argument_start: i32) {
         transition profile {
             OmegaArgumentProfile::State{target} -> held(offset, first_loan, keep_start, keep_end, argument_start, target)
             _ -> next(offset + 1, first_loan, keep_start, keep_end)
@@ -2302,6 +2319,58 @@ machine OmegaScalarCompiler::check_argument_list_inner(
             true -> next(offset + 1, first_loan, argument_start, self.loan_count)
             _ -> next(offset + 1, first_loan, keep_start, keep_end)
         }
+    }
+    machine bind_forwarded(offset: i32, first_loan: i32, keep_start: i32, keep_end: i32) {
+        transition offset < count {
+            true -> bind_forwarded_arg(offset, first_loan, keep_start, keep_end,
+                self.parser.call_arguments[first_argument + offset])
+            _ -> complete(first_loan, keep_start, keep_end)
+        }
+    }
+    machine bind_forwarded_arg(offset: i32, first_loan: i32, keep_start: i32, keep_end: i32, arg: i32) {
+        transition self.value_kinds[arg] {
+            OmegaCheckedValueKind::ForwardedReference -> bind_forwarded_check(offset, first_loan, keep_start, keep_end,
+                arg, self.value_payloads[arg], self.argument_carrier(profile, offset) / 100000 - 4)
+            _ -> bind_forwarded(offset + 1, first_loan, keep_start, keep_end)
+        }
+    }
+    machine bind_forwarded_check(offset: i32, first_loan: i32, keep_start: i32, keep_end: i32,
+        arg: i32, slot: i32, access: i32) {
+        transition self.backing_available(slot, 0, self.place_extent[arg], access) {
+            1 -> bind_forwarded_cap(offset, first_loan, keep_start, keep_end, arg, slot, access)
+            _ -> failed(first_loan)
+        }
+    }
+    machine bind_forwarded_cap(offset: i32, first_loan: i32, keep_start: i32, keep_end: i32,
+        arg: i32, slot: i32, access: i32) {
+        transition self.loan_count < 16384 {
+            true -> bind_forwarded_push(offset, first_loan, keep_start, keep_end, arg, slot, access, self.loan_count)
+            _ -> bind_forwarded_unsupported(first_loan)
+        }
+    }
+    machine bind_forwarded_push(offset: i32, first_loan: i32, keep_start: i32, keep_end: i32,
+        arg: i32, slot: i32, access: i32, argument_start: i32) {
+        self.loan_access[self.loan_count] = access;
+        self.loan_context[self.loan_count] = 0;
+        self.loan_roots[self.loan_count] = slot;
+        self.loan_offsets[self.loan_count] = 0;
+        self.loan_sizes[self.loan_count] = self.place_extent[arg];
+        self.loan_count = self.loan_count + 1;
+        transition profile {
+            OmegaArgumentProfile::State{target} -> bind_forwarded_held(offset, first_loan, keep_start, keep_end, argument_start, target)
+            _ -> bind_forwarded(offset + 1, first_loan, keep_start, keep_end)
+        }
+    }
+    machine bind_forwarded_held(offset: i32, first_loan: i32, keep_start: i32, keep_end: i32, argument_start: i32, target: i32) {
+        transition (returning == 1) && (omega_slice_element(self.state_types[target]) > 0) &&
+            (self.view_uses_argument(target, offset) == 1) {
+            true -> bind_forwarded(offset + 1, first_loan, argument_start, self.loan_count)
+            _ -> bind_forwarded(offset + 1, first_loan, keep_start, keep_end)
+        }
+    }
+    machine bind_forwarded_unsupported(first_loan: i32) {
+        self.record_incomplete(4, self.diagnostic_offset);
+        transition true { true -> failed(first_loan) }
     }
     machine complete(first_loan: i32, keep_start: i32, keep_end: i32) {
         self.retain_result_loans(first_loan, keep_start, keep_end);
