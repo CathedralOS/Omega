@@ -32,7 +32,7 @@ public data TypeOperand [copy] {
 
 // A suspended argument can belong to a later member of a selection.
 // The first list has no parent and no pending member path.
-data Selection [copy] {
+public data Selection [copy] {
     separator: u64;
     root: |values|::StaticSymbolApplication;
     parent: |rel|::PageHandle;
@@ -554,7 +554,7 @@ machine finish_list(
 
 // Each list owns a pending suffix. Children publish first so a call
 // inside a constant cannot split the parent's argument span.
-data ListSite [copy] {
+public data ListSite [copy] {
     case Call;
     case Declaration;
     case Expression;

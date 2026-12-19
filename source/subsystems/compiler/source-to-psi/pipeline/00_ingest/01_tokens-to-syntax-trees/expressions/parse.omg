@@ -165,7 +165,7 @@ machine delimiter(
         || range_separator(code)
 }
 
-data IndexSite [copy] {
+public data IndexSite [copy] {
     collection: |rel|::PageHandle;
     operator_span: |rel|::SyntaxSourceSpan;
 }
@@ -186,12 +186,12 @@ public data ExpressionStack {
     pending: [|rel|::PageHandle; |values|::EXPRESSION_HANDLE_CAPACITY];
     lists: ExpressionLists;
 }
-data ArgumentsPurpose [copy] {
+public data ArgumentsPurpose [copy] {
     case Call(callee: |rel|::PageHandle);
     case AppliedRequirement(receiver: |rel|::PageHandle, target: |identifiers|::Identifier);
 }
 
-data Frame [copy] {
+public data Frame [copy] {
     case Match(state: |arms|::Frame);
     case FieldValue(state: |arms|::Frame, field: |named_fields|::TestField);
     case Arguments(purpose: ArgumentsPurpose, items: |generic|::StaticCallArguments, value_base: u64);
@@ -207,7 +207,7 @@ data Frame [copy] {
 // An invoked call already has a callee. An uninvoked application can
 // become a literal, so keep its provisional name off the expression page
 // while the operand parser publishes child expressions.
-data StaticHead [copy] {
+public data StaticHead [copy] {
     case Published(purpose: ArgumentsPurpose);
     case Pending(name: |identifiers|::Identifier, members: |rel|::PageHandleSpan);
 }

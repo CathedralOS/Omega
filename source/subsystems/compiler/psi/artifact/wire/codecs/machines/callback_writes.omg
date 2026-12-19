@@ -5,7 +5,7 @@ use {psi_callable_encoding}/contracts.omg as contract;
 use {wire}/cursor.omg;
 use {wire}/hashes/digest_encoder.omg as digest;
 
-data Projection [copy] {
+public data Projection [copy] {
     binder: u32;
     callee: u32;
     target: u32;

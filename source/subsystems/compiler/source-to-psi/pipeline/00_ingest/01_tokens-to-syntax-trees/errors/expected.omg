@@ -116,7 +116,7 @@ public data BindingSite [copy] {
     case DataField;
 }
 
-data Reason [copy] {
+public data Reason [copy] {
     case Mathematical(issue: MathError);
     case Contract(issue: |requirements|::Issue);
     case Generic(issue: |generics|::Issue);

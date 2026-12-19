@@ -64,13 +64,13 @@ public data TypeResult [copy] {
     case Incomplete;
 }
 
-data Embedded [copy] {
+public data Embedded [copy] {
     case Length(element: |spans|::PageHandle);
     case Argument(required: bool);
     case CallValue;
 }
 
-data Probe [copy] {
+public data Probe [copy] {
     first: u64;
     static_count: u64;
     static_depth: u64;
@@ -85,14 +85,14 @@ data Probe [copy] {
 
 // Only a leading bracket can be both a type and an array value.
 // Retain the checkpoint until the type reaches the list delimiter.
-data CallFallback [copy] {
+public data CallFallback [copy] {
     case None;
     case Bracket(probe: Probe);
 }
 
 // Suspended lists resume either a call or a declaration selection.
 // Both own the same operand grammar and bracket retry.
-data StaticTarget [copy] {
+public data StaticTarget [copy] {
     case Call(call: |expressions|::StaticTypeCall);
     case Symbol(path: |spans|::PageHandleSpan, separator: |input|::ParserCursor, operand: |generic|::TypeOperand);
 }
@@ -106,7 +106,7 @@ machine static_operand(
     }
 }
 
-data TypeFrame [copy] {
+public data TypeFrame [copy] {
     case Constant(probe: Probe, request: Embedded);
     case TypePrimary(probe: Probe, level: u64, fallback: |expressions|::TypeFallback);
     case CastTarget(site: |casts|::Site);
@@ -119,7 +119,7 @@ data TypeFrame [copy] {
     case BracketElement;
 }
 
-data Step [copy] {
+public data Step [copy] {
     case DomainIndices(arguments: |spans|::PageHandleSpan, rest: |input|::ParserCursor);
     case Conjunct(test: |values|::TableMembershipExpression, rest: |input|::ParserCursor);
     case Block(opening: |input|::ParserCursor, depth: u64);

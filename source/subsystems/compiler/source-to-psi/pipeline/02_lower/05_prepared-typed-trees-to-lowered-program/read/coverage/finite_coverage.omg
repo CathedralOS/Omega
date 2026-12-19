@@ -10,7 +10,7 @@ const IMPOSSIBLE: u8 = 0;
 const PENDING: u8 = 1;
 const SATISFIED: u8 = 2;
 
-data Constraint [copy] {
+public data Constraint [copy] {
     subject: u32;
     expected: u32;
     last: bool;
