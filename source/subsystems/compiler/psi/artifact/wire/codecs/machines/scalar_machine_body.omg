@@ -5650,10 +5650,9 @@ public machine declared_crash(
     (cause == 1 && (mask & CRASH_MASK_TRAP) != 0) || (cause == 2 && (mask & CRASH_MASK_ABORT) != 0)
 }
 
-// A final Boolean dispatch test is passed to a new block as its only
-// argument. Rust records an ArrivalInvariant for that jump. Check the
-// actual predicate against the branch reaching the jump, independently
-// of the proof plan's owner bit. The catalog indexes a single header.
+// Rust records an ArrivalInvariant when a jump establishes a scalar
+// predicate at the destination. Bind its single formal to the argument
+// on that edge, independently of the proof plan's owner bit.
 public machine proves_dispatch_arrival(
     bytes: @[u8],
     offsets: @[u64],
@@ -5670,10 +5669,11 @@ public machine proves_dispatch_arrival(
             mutable pos: |cursor|::Cursor = |cursor|::Cursor { offset: offsets[owner - 1] };
             let machine_id: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, @mutable pos);
             let header: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, @mutable pos);
-            let guard: BooleanGuard = read_boolean_guard(bytes, @mutable pos);
+            mutable empty: |local_records|::Locals;
+            let goal: |conditions|::Comparison = |conditions|::read(bytes, @empty, 0, @mutable pos);
             transition {
                 !machine_id.ok || machine_id.value != owner || !header.ok || header.value == 0 || header.value == body.entry_block -> false,
-                guard.value == 0 || !guard.expected || !count_is(bytes, @mutable pos, 1) -> false,
+                goal.relation == 0 || !count_is(bytes, @mutable pos, 1) -> false,
                 _ -> {
                     let edge: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, @mutable pos);
                     let obligation: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, @mutable pos);
@@ -5684,7 +5684,7 @@ public machine proves_dispatch_arrival(
                     let before: u64 = earlier_arrivals(table, body.first_block, body.block_count, edge.value, 0);
                     let slot: u64 = block_index(table, body, header.value, body.block_count);
                     edge.ok && edge.value != 0 && obligation.ok && obligation.value == prior +| before +| 1 && body.last_call_obligation <= prior
-                        && header_parameter(table, slot, guard.value) && proven_jump(table, body, ops, arguments, header.value, edge.value)
+                        && header_parameter(table, slot, goal) && proven_jump(table, body, ops, arguments, header.value, edge.value, goal)
                 }
             }
         }
@@ -5729,8 +5729,11 @@ public machine proves_dispatch_arrival(
         ops: @[ScalarOperation],
         arguments: @[u64],
         header: u64,
-        edge: u64
-    ) -> bool {
+        edge: u64,
+        goal: |conditions|::Comparison
+    ) -> bool
+        requires body.operation_count <= ops.length
+    {
         let source: u64 = unique_edge_source(table, body, edge, 0, MAX_BLOCKS);
         transition source < MAX_BLOCKS && source == unique_predecessor(table, body, header) {
             false -> false,
@@ -5741,20 +5744,57 @@ public machine proves_dispatch_arrival(
                         match successor.target == header && successor.argument_count == 1 && successor.argument_start < arguments.length && successor.argument_start < body.argument_end {
                             false -> false,
                             true -> {
-                                let branch: BooleanGuard = branch_fact(table, body, ops, row.id, body.block_count, BooleanGuard { .. });
-                                let fact: BooleanGuard = normalize_guard(ops, body.operation_count, branch);
-                                let actual: BooleanGuard = BooleanGuard { value: arguments[successor.argument_start], expected: true };
-                                let claim: BooleanGuard = normalize_guard(ops, body.operation_count, actual);
-                                fact.value != 0 && claim.value != 0 && fact.expected == claim.expected && (fact.value == claim.value || repeated_literal(
-                                    ops,
-                                    body.operation_count,
-                                    fact.value,
-                                    claim.value
-                                ))
+                                establishes(table, body, ops, row.id, arguments[successor.argument_start], goal)
                             }
                         },
                     _ -> false
                 }
+            }
+        }
+    }
+
+    machine establishes(
+        table: @ScalarBlocks,
+        body: @ScalarBodyResult,
+        ops: @[ScalarOperation],
+        block: u64,
+        value: u64,
+        goal: |conditions|::Comparison
+    ) -> bool
+        requires body.operation_count <= ops.length
+    {
+        let prior: @[ScalarOperation] = @ops[..body.operation_count];
+        let source: u64 = producer(prior, prior.length, value);
+        let term: |conditions|::Term = scalar_actual(prior, source, value);
+        transition {
+            value == 0 || (source < prior.length && !same_type(prior[source].result.scalar_type, goal.ty)) -> false,
+            term in |conditions|::Term::Constant -> {
+                mutable bound: |conditions|::Comparison = goal;
+                match goal.left in |conditions|::Term::Value {
+                    true -> {
+                        bound.left = term;
+                    },
+                    false -> {
+                        bound.right = term;
+                    }
+                };
+                |conditions|::proved(@body.requirements, bound)
+            },
+            !is_boolean(goal.ty) -> false,
+            _ -> {
+                let branch: BooleanGuard = branch_fact(table, body, ops, block, body.block_count, BooleanGuard { .. });
+                let fact: BooleanGuard = normalize_guard(ops, body.operation_count, branch);
+                let actual: BooleanGuard = BooleanGuard {
+                    value: value,
+                    expected: |conditions|::same(goal.right, |conditions|::Term::Constant { bits: 1 })
+                };
+                let claim: BooleanGuard = normalize_guard(ops, body.operation_count, actual);
+                fact.value != 0 && claim.value != 0 && fact.expected == claim.expected && (fact.value == claim.value || repeated_literal(
+                    ops,
+                    body.operation_count,
+                    fact.value,
+                    claim.value
+                ))
             }
         }
     }
@@ -5780,14 +5820,20 @@ public machine proves_dispatch_arrival(
     machine header_parameter(
         table: @ScalarBlocks,
         slot: u64,
-        formal: u64
+        goal: |conditions|::Comparison
     ) -> bool {
         transition slot < table.count && slot < table.rows.length {
             false -> false,
             true -> {
                 let row: ScalarBlock = table.rows[slot];
                 let start: u64 = row.first_param;
-                row.param_count == 1 && start < table.param_count && start < table.params.length && table.params[start].id == formal && is_boolean(table.params[start].scalar_type)
+                let formal: u64 = match {
+                    goal.right in |conditions|::Term::Constant -> |conditions|::value_id(goal.left),
+                    !is_boolean(goal.ty) && goal.left in |conditions|::Term::Constant -> |conditions|::value_id(goal.right),
+                    _ -> 0
+                };
+                formal != 0 && row.param_count == 1 && start < table.param_count && start < table.params.length && table.params[start].id == formal
+                    && same_type(table.params[start].scalar_type, goal.ty)
             }
         }
     }
@@ -7821,6 +7867,18 @@ machine actual_field(
     |field_sources|::source(table, caller, arguments, prior, input.place, slot +| (input.projection.position -| 1), block)
 }
 
+// A call argument and a jump argument substitute the same SSA value.
+machine scalar_actual(
+    prior: @[ScalarOperation],
+    source: u64,
+    value: u64
+) -> |conditions|::Term {
+    match source < prior.length && (prior[source].kind == INTEGER_CONSTANT || prior[source].kind == BOOLEAN_CONSTANT) {
+        true -> |conditions|::Term::Constant { bits: prior[source].constant },
+        false -> |conditions|::Term::Value { id: value }
+    }
+}
+
 machine proves_call(
     table: @ScalarBlocks,
     caller: @ScalarBodyResult,
@@ -7906,11 +7964,7 @@ machine proves_call(
                             },
                             |conditions|::Term::Widened { width,.. } -> |conditions|::Term::Widened { id: value, width: width },
                             |conditions|::Term::Remainder { divisor,.. } -> |conditions|::Term::Remainder { id: value, divisor: divisor },
-                            _ ->
-                                match source < prior.length && (prior[source].kind == INTEGER_CONSTANT || prior[source].kind == BOOLEAN_CONSTANT) {
-                                    true -> |conditions|::Term::Constant { bits: prior[source].constant },
-                                    false -> |conditions|::Term::Value { id: value }
-                                }
+                            _ -> scalar_actual(prior, source, value)
                         }
                     }
                 }

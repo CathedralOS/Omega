@@ -2870,6 +2870,79 @@ public machine test_guarded_crash_requires_visible_boolean_values()
 // Derived from the Rust export of a total Boolean transition. Edge 4
 // arrives at block 4 with v6 = (v4 == false) after taking v4's false arm.
 // Its sole invariant is Equal(Value(7, Boolean), Boolean(true)).
+public machine test_literal_arrival()
+    satisfies ScalarMachineBodyTests::run
+    crashes? Trap
+{
+    // Header 2 binds u64 value 2. Edge 1 must establish value 2 < 4.
+    mutable proof: [u8; 87];
+    require_true(|bytes|::write_bytes(
+        @mutable proof[..],
+        4,
+        "\x01\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\x01\0\0\0\x05\x01\0\0\0\x01\x02\0\0\0\0\0\0\0\x02\x02\x40\0\x01\0\0\0\x03\x02\x40\0\x02\x04\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\x01\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0"
+    ).ok);
+    mutable offsets: [u64; 1] = [4];
+    let ty: |body|::ScalarType = |body|::unsigned_type(64);
+    mutable rows: |body|::ScalarBlocks;
+    rows.count = 2;
+    rows.param_count = 1;
+    rows.params[0] = |body|::ScalarValue { id: 2, scalar_type: ty };
+    rows.rows[0] = |body|::ScalarBlock {
+        id: 1,
+        op_count: 1,
+        exit: |body|::ScalarExit::Jump {
+            successor: |body|::ScalarSuccessor { edge: 1, target: 2, argument_count: 1, .. }
+        },
+        ..
+    };
+    rows.rows[1] = |body|::ScalarBlock {
+        id: 2,
+        param_count: 1,
+        first_op: 1,
+        exit: |body|::ScalarExit::ReturnUnit { edge: 2 },
+        ..
+    };
+    mutable ops: [|body|::ScalarOperation; 1];
+    ops[0] = |body|::ScalarOperation {
+        id: 1,
+        result: |body|::ScalarValue { id: 1, scalar_type: ty },
+        kind: |body|::INTEGER_CONSTANT,
+        constant: 3,
+        ..
+    };
+    mutable arguments: [u64; 1] = [1];
+    let checked: |body|::ScalarBodyResult = |body|::ScalarBodyResult {
+        ok: true,
+        has_empty_write_frame: true,
+        entry_block: 1,
+        block_count: 2,
+        operation_count: 1,
+        argument_end: 1,
+        ..
+    };
+    require_true(|body|::proves_dispatch_arrival(@proof[..], @offsets[..], 1, @rows, @checked, @ops[..], @arguments[..]));
+    ops[0].constant = 4;
+    require_true(!|body|::proves_dispatch_arrival(@proof[..], @offsets[..], 1, @rows, @checked, @ops[..], @arguments[..]));
+    proof[24] = 6;
+    require_true(|body|::proves_dispatch_arrival(@proof[..], @offsets[..], 1, @rows, @checked, @ops[..], @arguments[..]));
+    ops[0].constant = 5;
+    require_true(!|body|::proves_dispatch_arrival(@proof[..], @offsets[..], 1, @rows, @checked, @ops[..], @arguments[..]));
+    ops[0].constant = 3;
+    proof[30] = 1;
+    require_true(!|body|::proves_dispatch_arrival(@proof[..], @offsets[..], 1, @rows, @checked, @ops[..], @arguments[..]));
+    proof[30] = 2;
+    rows.params[0].scalar_type = |body|::signed_type(64);
+    require_true(!|body|::proves_dispatch_arrival(@proof[..], @offsets[..], 1, @rows, @checked, @ops[..], @arguments[..]));
+    rows.params[0].scalar_type = ty;
+    ops[0].result.scalar_type = |body|::unsigned_type(32);
+    require_true(!|body|::proves_dispatch_arrival(@proof[..], @offsets[..], 1, @rows, @checked, @ops[..], @arguments[..]));
+    ops[0].result.scalar_type = ty;
+    arguments[0] = 2;
+    require_true(!|body|::proves_dispatch_arrival(@proof[..], @offsets[..], 1, @rows, @checked, @ops[..], @arguments[..]));
+    arguments[0] = 1;
+    require_true(!|body|::proves_dispatch_arrival(@proof[..86], @offsets[..], 1, @rows, @checked, @ops[..], @arguments[..]));
+}
+
 public machine test_dispatch_arrival()
     satisfies ScalarMachineBodyTests::run
     crashes? Trap
