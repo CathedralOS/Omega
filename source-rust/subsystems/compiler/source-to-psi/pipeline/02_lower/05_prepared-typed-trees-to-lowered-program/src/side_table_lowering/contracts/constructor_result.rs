@@ -59,7 +59,7 @@ pub(super) fn project_call(
     }
     let arguments = syntax.expressions.expression_handles(call.arguments);
     check_inlined_machine_argument_domains(context, scope, machine, arguments)?;
-    lower_inlined_result(context, scope, machine, arguments, |inner, result| {
+    lower_inlined_result(context, scope, machine, arguments, None, |inner, result| {
         let symbol = context.effective_expression_symbol(None, result);
         let Some((owner, ordinal)) =
             symbol.and_then(|symbol| context.resolved.variant_owner(symbol))

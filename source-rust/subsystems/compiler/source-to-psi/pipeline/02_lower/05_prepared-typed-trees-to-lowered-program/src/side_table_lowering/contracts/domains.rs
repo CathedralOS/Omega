@@ -51,6 +51,96 @@ pub(in super::super) fn domain_width_param_name(
     }
 }
 
+pub(in super::super) fn domain_carrier_type_param_name(
+    context: &SideTableContext<'_>,
+    domain_def: &DomainDefinition,
+) -> Option<String> {
+    if !domain_def.target_type.is_valid() {
+        return None;
+    }
+    let syntax_trees::types::TypeReferenceNode::Named(ident) = context
+        .syntax
+        .type_references
+        .type_reference(domain_def.target_type)
+    else {
+        return None;
+    };
+    let name = ident.as_str(context.syntax);
+    let type_params = context
+        .syntax
+        .items
+        .type_parameters(domain_def.type_parameters);
+    type_params
+        .iter()
+        .any(|param| {
+            matches!(param.kind, syntax_trees::item::TypeParameterKind::Type)
+                && param.name.as_str(context.syntax) == name
+        })
+        .then(|| name.to_owned())
+}
+
+pub(in super::super) fn scalar_type_to_type_id(
+    context: &SideTableContext<'_>,
+    scalar_type: ScalarType,
+) -> Option<TypeId> {
+    match scalar_type {
+        ScalarType::Boolean => Some(TypeId::BOOL),
+        ScalarType::IeeeFloat(IeeeFloatFormat::Binary32) => Some(TypeId::F32),
+        ScalarType::IeeeFloat(IeeeFloatFormat::Binary64) => Some(TypeId::F64),
+        ScalarType::Integer(int_ty) => {
+            if int_ty.is_address() {
+                return Some(TypeId::ADDRESS);
+            }
+            let want_signed = u32::from(int_ty.sign() == IntegerSign::Signed);
+            let want_bits = int_ty.bits().map_or(0u32, u32::from);
+            for raw in 1..=context.typed.type_pool.len() as u32 {
+                if let Some(tid) = TypeId::new(raw)
+                    && let Some(row) = context.typed.type_pool.row(tid)
+                    && row.kind == TypeKind::Int
+                    && row.data_first == want_signed
+                    && row.data_second == want_bits
+                {
+                    return Some(tid);
+                }
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
+pub(in super::super) fn bind_domain_carrier_type_param(
+    context: &SideTableContext<'_>,
+    domain_def: &DomainDefinition,
+    scalar_type: ScalarType,
+    domain_scope: &mut ClauseScope<'_>,
+) {
+    let Some(carrier_name) = domain_carrier_type_param_name(context, domain_def) else {
+        return;
+    };
+    let Some(carrier_ty) = scalar_type_to_type_id(context, scalar_type) else {
+        return;
+    };
+    let type_params = context
+        .syntax
+        .items
+        .type_parameters(domain_def.type_parameters);
+    for param in type_params {
+        if matches!(param.kind, syntax_trees::item::TypeParameterKind::Type)
+            && param.name.as_str(context.syntax) == carrier_name
+            && let Some(param_symbol) = context.resolved.parameter_symbol(param.name.source_span())
+            && !domain_scope
+                .type_param_bindings
+                .iter()
+                .any(|(sym, _)| *sym == param_symbol)
+        {
+            domain_scope
+                .type_param_bindings
+                .push((param_symbol, carrier_ty));
+        }
+    }
+}
+
 pub(in super::super) fn domain_width_const_binding(
     context: &SideTableContext<'_>,
     domain_def: &DomainDefinition,
@@ -86,8 +176,9 @@ pub(crate) fn lower_domain_entry_clauses(
     {
         const_bindings.push((width_name, term, ty));
     }
-    let scope =
+    let mut scope =
         ClauseScope::for_domain_entry(machine_id, spec_type_args, scalar_type, const_bindings);
+    bind_domain_carrier_type_param(context, domain_def, scalar_type, &mut scope);
     let mut lowered = Vec::new();
     for fact in facts {
         lower_proof_fact(context, &scope, fact, &mut lowered)?;
@@ -101,6 +192,20 @@ pub(crate) fn lower_domain_entry_clauses(
 
 /// Publish the complete carrier predicate independently of the issuer list.
 /// The declaration uses the same canonical self slot as a cast or entry check.
+pub(crate) fn lower_record_requires_facts(
+    context: &SideTableContext<'_>,
+    machine_id: MachineId,
+    record_id: StructuralTypeId,
+    facts: &[(ProofFact, Vec<u32>)],
+) -> Checked<Vec<Proposition>> {
+    let mut lowered = Vec::new();
+    for (fact, fact_args) in facts {
+        let scope = ClauseScope::for_data_record(machine_id, fact_args, record_id);
+        lower_proof_fact(context, &scope, fact.clone(), &mut lowered)?;
+    }
+    Ok(lowered)
+}
+
 pub(in super::super) fn domain_predicate(
     context: &SideTableContext<'_>,
     machine: MachineId,
@@ -113,7 +218,8 @@ pub(in super::super) fn domain_predicate(
             if let Some(binding) = domain_width_const_binding(context, definition, scalar) {
                 bindings.push(binding);
             }
-            let scope = ClauseScope::for_domain_entry(machine, &[], scalar, bindings);
+            let mut scope = ClauseScope::for_domain_entry(machine, &[], scalar, bindings);
+            bind_domain_carrier_type_param(context, definition, scalar, &mut scope);
             let mut clauses = Vec::new();
             lower_qualified_facts(context, &scope, definition, Some(carrier), &mut clauses)?;
             clauses
@@ -1396,10 +1502,44 @@ pub(super) fn bind_domain_constraint_arguments(
     arguments: arena::HandleSpan<syntax_trees::types::TypeReferenceHandle>,
     domain_scope: &mut ClauseScope<'_>,
 ) {
-    let type_params = context
+    let width_param_name = domain_width_param_name(context, domain_def);
+    let carrier_type_param_name = domain_carrier_type_param_name(context, domain_def);
+    if let Some((_, self_scalar_ty)) = domain_scope.self_scalar {
+        if let Some((width_name, term, ty)) =
+            domain_width_const_binding(context, domain_def, self_scalar_ty)
+            && !domain_scope
+                .const_bindings
+                .iter()
+                .any(|(name, _, _)| name == &width_name)
+        {
+            domain_scope.const_bindings.push((width_name, term, ty));
+        }
+        bind_domain_carrier_type_param(context, domain_def, self_scalar_ty, domain_scope);
+    }
+    if let Some(ref width_name) = width_param_name
+        && !domain_scope
+            .const_bindings
+            .iter()
+            .any(|(name, _, _)| name == width_name)
+        && base_scope.const_bindings.len() == 1
+    {
+        let (_, ref term, ty) = base_scope.const_bindings[0];
+        domain_scope
+            .const_bindings
+            .push((width_name.clone(), term.clone(), ty));
+    }
+    let type_params: Vec<_> = context
         .syntax
         .items
-        .type_parameters(domain_def.type_parameters);
+        .type_parameters(domain_def.type_parameters)
+        .iter()
+        .filter(|param| {
+            let param_name = param.name.as_str(context.syntax);
+            width_param_name.as_deref() != Some(param_name)
+                && carrier_type_param_name.as_deref() != Some(param_name)
+        })
+        .cloned()
+        .collect();
     let domain_args = context
         .syntax
         .type_references

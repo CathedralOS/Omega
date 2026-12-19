@@ -526,10 +526,16 @@ pub(super) fn lower_inlined_machine_proposition(
     scope: &ClauseScope<'_>,
     machine: &Machine,
     call_args: &[ExpressionHandle],
+    call: &syntax_trees::expression::TableCallExpression,
 ) -> Checked<Option<Proposition>> {
-    lower_inlined_result(context, scope, machine, call_args, |inner, result| {
-        lower_proposition(context, inner, result).map(Some)
-    })
+    lower_inlined_result(
+        context,
+        scope,
+        machine,
+        call_args,
+        Some(call),
+        |inner, result| lower_proposition(context, inner, result).map(Some),
+    )
 }
 
 // Project a contract through every possible result of a pure helper. A
@@ -539,6 +545,7 @@ pub(super) fn lower_inlined_result(
     scope: &ClauseScope<'_>,
     machine: &Machine,
     call_args: &[ExpressionHandle],
+    call: Option<&syntax_trees::expression::TableCallExpression>,
     project: impl Fn(&ClauseScope<'_>, ExpressionHandle) -> Checked<Option<Proposition>>,
 ) -> Checked<Option<Proposition>> {
     let state_handles = context.syntax.items.state_handles(machine.states);
@@ -566,10 +573,83 @@ pub(super) fn lower_inlined_result(
             )
         })
         .collect();
-    let Some(inlined_scope) = scope.push_arg_substitutions(bindings) else {
+    let Some(mut inlined_scope) = scope.push_arg_substitutions(bindings) else {
         return Ok(None);
     };
+    if let Some(call) = call {
+        bind_inlined_machine_type_params(context, scope, &mut inlined_scope, machine, call);
+    }
     project_state_result(context, inlined_scope, state, project)
+}
+
+fn bind_inlined_machine_type_params(
+    context: &SideTableContext<'_>,
+    caller_scope: &ClauseScope<'_>,
+    inlined_scope: &mut ClauseScope<'_>,
+    machine: &Machine,
+    call: &syntax_trees::expression::TableCallExpression,
+) {
+    let type_params = context
+        .syntax
+        .items
+        .type_parameters(machine.type_parameters);
+    if type_params.is_empty() {
+        return;
+    }
+    let static_args: &[syntax_trees::expression::StaticMachineArgument] =
+        if !call.machine_arguments.is_empty() {
+            &call.machine_arguments
+        } else if call.callee.is_valid()
+            && let ExpressionNode::Name {
+                application: Some(app),
+                ..
+            } = context.syntax.expressions.expression(call.callee)
+        {
+            &app.arguments
+        } else {
+            &[]
+        };
+    for (param, arg) in type_params.iter().zip(static_args.iter()) {
+        if !matches!(param.kind, syntax_trees::item::TypeParameterKind::Type) {
+            continue;
+        }
+        let Some(param_symbol) = context.resolved.parameter_symbol(param.name.source_span()) else {
+            continue;
+        };
+        let resolved_ty = if arg.type_reference.is_valid() {
+            context
+                .resolved
+                .type_symbol(context.dense_index, arg.type_reference)
+                .and_then(|sym| {
+                    caller_scope
+                        .type_param_bindings
+                        .iter()
+                        .find(|(p, _)| *p == sym)
+                        .map(|&(_, ty)| ty)
+                })
+                .or_else(|| {
+                    context.type_reference_type(arg.type_reference).map(|raw| {
+                        substitute_generic_param_type(context, raw, caller_scope.spec_type_args)
+                    })
+                })
+        } else if arg.path.len() == 1 {
+            context
+                .resolved
+                .static_argument_symbol(context.dense_index, arg)
+                .and_then(|sym| {
+                    caller_scope
+                        .type_param_bindings
+                        .iter()
+                        .find(|(p, _)| *p == sym)
+                        .map(|&(_, ty)| ty)
+                })
+        } else {
+            None
+        };
+        if let Some(ty) = resolved_ty {
+            inlined_scope.type_param_bindings.push((param_symbol, ty));
+        }
+    }
 }
 
 pub(super) fn project_state_result(
@@ -1088,7 +1168,7 @@ pub(super) fn try_inline_proposition_call(
             .expressions
             .expression_handles(call.arguments);
         check_inlined_machine_argument_domains(context, scope, machine, args)?;
-        return lower_inlined_machine_proposition(context, scope, machine, args);
+        return lower_inlined_machine_proposition(context, scope, machine, args, call);
     }
     Ok(None)
 }
@@ -1149,6 +1229,7 @@ pub(super) fn try_inline_scalar_call(
             expression
         }
         ScalarBody::Machine(machine, state) => {
+            bind_inlined_machine_type_params(context, scope, &mut inlined_scope, machine, call);
             check_inlined_machine_argument_domains(context, scope, machine, args)?;
             // Admission precedes branch selection. Each route is a conjunction,
             // so at least one fact on every possible route must be disproved.

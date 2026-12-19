@@ -181,7 +181,9 @@ pub(super) fn collect_reachable_machine_sources(
             && !reachable.contains(&candidate)
         {
             let is_operator_in_primary = cand_decl.spelling.is_some()
-                && seed_source_id.is_none_or(|sid| cand_decl.name.source_span().source_id == sid);
+                && (cand_decl.is_public
+                    || seed_source_id
+                        .is_none_or(|sid| cand_decl.name.source_span().source_id == sid));
             let is_cleanup = cleanup_symbols
                 .iter()
                 .any(|cleanup| cleanup.raw() == symbol);
@@ -763,6 +765,9 @@ pub(super) fn collect_machine_refs_in_expr(
         ExpressionNode::Range(range) => {
             collect_machine_refs_in_expr(context, range.start, symbols);
             collect_machine_refs_in_expr(context, range.end, symbols);
+        }
+        ExpressionNode::RequirementBinding(binding) if binding.machine.is_valid() => {
+            collect_machine_refs_in_expr(context, binding.machine, symbols);
         }
         _ => {}
     }
