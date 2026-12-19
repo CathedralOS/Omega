@@ -4,7 +4,7 @@
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/isa-x86_64/src/selected_form_encoding/{memory/,byte_loops/}`.
 
 use {wire}/codec_bytes.omg as cb;
-use selected_form_encoding.omg as sfe;
+use encoding/selected_form_encoding.omg as sfe;
 
 // Ordinary memory operation kinds.
 public const MEM_LOAD: u8 = 0u8;

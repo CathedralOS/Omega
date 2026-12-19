@@ -5,7 +5,7 @@ use {wire}/codec_bytes.omg as codec;
 use {compiler_foundation}/language-core/machine/native_arch.omg;
 use {compiler_psi}/layouts/geometry/scalar_fragments.omg;
 use {backend_target_x86_64}/model/form_effects.omg as target_effects;
-use selected_form_encoding.omg as selected_form;
+use encoding/selected_form_encoding.omg as selected_form;
 use encoding/callback_field_encoding.omg as callback_field;
 
 public const NORMALIZED_CALL_PATCH_WIDTH: u8 = 4u8;

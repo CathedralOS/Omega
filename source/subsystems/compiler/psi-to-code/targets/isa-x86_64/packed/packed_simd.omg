@@ -3,7 +3,7 @@
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/{x86_64-encoding/src/packed_integer/vex_encode.rs,isa-x86_64/src/selected_form_encoding/packed_integer/{packed_integer.rs,float_minmax.rs,avx2_vector256.rs,register_ops.rs}}`.
 
 use {wire}/codec_bytes.omg as cb;
-use selected_form_encoding.omg as sfe;
+use encoding/selected_form_encoding.omg as sfe;
 
 // VEX map selector values (`VexSpec::map`).
 public const VEX_MAP_0F: u8 = 1u8;

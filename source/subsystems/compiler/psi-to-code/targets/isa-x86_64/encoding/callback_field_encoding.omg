@@ -5,7 +5,7 @@ use {wire}/codec_bytes.omg as codec;
 use {compiler_foundation}/language-core/machine/native_arch.omg;
 use {compiler_psi}/layouts/geometry/scalar_fragments.omg;
 use {backend_calling_conventions}/vocabulary.omg as calling_vocabulary;
-use selected_form_encoding.omg as selected_form;
+use encoding/selected_form_encoding.omg as selected_form;
 
 machine append_byte(
     output: @mutable [u8],

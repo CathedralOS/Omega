@@ -3,7 +3,7 @@
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/isa-x86_64/src/selected_form_encoding/system/{installed_interrupt.rs,port_write.rs,register_access/{register_access.rs,descriptor.rs,installed_table.rs}}`.
 
 use {wire}/codec_bytes.omg as cb;
-use selected_form_encoding.omg as sfe;
+use encoding/selected_form_encoding.omg as sfe;
 
 public const IMMEDIATE_PORT_WRITE_WIDTH: u64 = 27u64;
 
@@ -663,7 +663,13 @@ machine emit_desc_loop(
     byte_off: u64,
     lbl_offs: @[u64]
 ) -> |sfe|::AppendResult
-    requires pos <= out.length && idx <= count && count <= 128u64 && count <= steps.length && byte_off <= idx * 11u64 && byte_off <= 1408u64 && lbl_offs.length >= 6u64
+    requires pos <= out.length
+        && idx <= count
+        && count <= 128u64
+        && count <= steps.length
+        && byte_off <= idx * 11u64
+        && byte_off <= 1408u64
+        && lbl_offs.length >= 6u64
     ensures result.next_len <= out.length
     terminates by count - idx
 {

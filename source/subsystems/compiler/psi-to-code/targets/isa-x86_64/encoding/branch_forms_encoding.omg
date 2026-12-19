@@ -1,7 +1,7 @@
 // Selected x86-64 conditional branch form encoders and validators.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/isa-x86_64/src/selected_form_encoding/control/branch_forms.rs` 1:1.
 
-use selected_form_encoding.omg as selected_form;
+use encoding/selected_form_encoding.omg as selected_form;
 
 // MachineAlternativeFamily branch tags.
 public const FAMILY_CONDITIONAL_BRANCH_NONZERO: u8 = 1u8;

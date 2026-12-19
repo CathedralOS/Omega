@@ -9,7 +9,7 @@ Zero `terminates?`.
 */
 
 use packed/packed_simd.omg as ps;
-use selected_form_encoding.omg as sfe;
+use encoding/selected_form_encoding.omg as sfe;
 
 machine append_vex_sequence(
     output: @mutable [u8],

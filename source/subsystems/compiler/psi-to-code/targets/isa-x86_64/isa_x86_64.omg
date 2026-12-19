@@ -1,15 +1,19 @@
-// Package facade wiring all 19 `backend_isa_x86_64` modules
-// (`hosted_kernel`, `ieee_float`, `ieee_float_arithmetic_and_calls`,
-// `selected_form_encoding`, `system_registers`, 5 `encoding/*`,
-// 3 `memory/*`, and 6 `packed/*`) behind a single package entrypoint.
+// x86-64 ISA encoding entry point (`backend_isa_x86_64`).
+//
+// Directory map:
+// - `encoding/`: selected-form, scalar/float, branch, callback, CPU feature, and foreign call encodings
+// - `float/`: IEEE-754 float classification and arithmetic/call emission (`ieee_float.omg`, `ieee_float_arithmetic_and_calls.omg`)
+// - `memory/`: frame protocol, byte loops, and memory validation/effects
+// - `packed/`: SSE/AVX2 SIMD, planar u8, width-change, register, and memory ops
+// - `system/`: hosted kernel and system register encodings (`hosted_kernel.omg`, `system_registers.omg`)
 
 use {compiler_foundation}/language-core/machine/native_arch.omg as na;
 use {compiler_psi}/layouts/geometry/scalar_fragments.omg as sf;
-use hosted_kernel.omg as hk;
-use ieee_float.omg as ifl;
-use ieee_float_arithmetic_and_calls.omg as ifac;
-use selected_form_encoding.omg as sfe;
-use system_registers.omg as sr;
+use system/hosted_kernel.omg as hk;
+use float/ieee_float.omg as ifl;
+use float/ieee_float_arithmetic_and_calls.omg as ifac;
+use encoding/selected_form_encoding.omg as sfe;
+use system/system_registers.omg as sr;
 use encoding/branch_forms_encoding.omg as bfe;
 use encoding/callback_field_encoding.omg as cfe;
 use encoding/cpu_features_encoding.omg as cpu;

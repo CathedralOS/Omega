@@ -13,14 +13,14 @@ use {backend_target_x86_64}/model/frame_protocol.omg as tfp;
 use {backend_target_x86_64}/model/physical_model.omg as pm;
 use {backend_target_x86_64}/inspection.omg as insp;
 use {backend_target_x86_64}/entry/write_line.omg as wl;
-use ieee_float.omg as ifl;
-use hosted_kernel.omg as hk;
+use float/ieee_float.omg as ifl;
+use system/hosted_kernel.omg as hk;
 use memory/frame_protocol.omg as fp;
-use selected_form_encoding.omg as sfe;
+use encoding/selected_form_encoding.omg as sfe;
 use memory/memory_and_byte_loops.omg as mbl;
 use encoding/scalar_and_float_forms.omg as sff;
-use ieee_float_arithmetic_and_calls.omg as ifac;
-use system_registers.omg as sr;
+use float/ieee_float_arithmetic_and_calls.omg as ifac;
+use system/system_registers.omg as sr;
 use packed/packed_simd.omg as ps;
 use packed/packed_width_changes.omg as pwc;
 use packed/packed_planar_u8.omg as ppu;
@@ -32,7 +32,7 @@ use encoding/cpu_features_encoding.omg as cpu_feat;
 use encoding/callback_field_encoding.omg as cb_field;
 use encoding/normalized_foreign_call_encoding.omg as norm_call;
 use encoding/branch_forms_encoding.omg as branch_forms;
-use isa_x86_64_entrypoints.omg as x86_entry;
+use isa_x86_64.omg as x86_entry;
 
 public data IsaX86Bufs {
     prologue: [u8; 256];
