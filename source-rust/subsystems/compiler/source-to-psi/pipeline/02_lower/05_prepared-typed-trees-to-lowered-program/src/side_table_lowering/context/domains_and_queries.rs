@@ -257,6 +257,19 @@ impl<'a> SideTableContext<'a> {
                         .map(SymbolId::raw)
                         == Some(subject_row.data_first)
             }
+            TypeKind::GenericParam => {
+                let domain_type_parameters =
+                    syntax.items.type_parameters(definition.type_parameters);
+                domain_type_parameters.iter().any(|param| {
+                    matches!(param.kind, syntax_trees::item::TypeParameterKind::Type)
+                        && self
+                            .resolved
+                            .parameter_symbol(param.name.source_span())
+                            .map(SymbolId::raw)
+                            == Some(subject_row.data_first)
+                }) || (subject_row.data_first == symbol
+                    && (subject_row.data_second as usize) < domain_type_parameters.len())
+            }
             _ => matches!(
                 self.lower_type(machine, subject, specialization)?,
                 Some(ValueType::Record(lowered, _, _)) if lowered == effective_carrier
@@ -360,9 +373,12 @@ impl<'a> SideTableContext<'a> {
         let Item::Domain(definition) = syntax.items.item(handle) else {
             return Ok(None);
         };
+        let domain_type_parameters = syntax.items.type_parameters(definition.type_parameters);
         if super::super::access::needs_membership(self, definition)
             || !definition.facts.is_empty()
-            || !definition.type_parameters.is_empty()
+            || domain_type_parameters
+                .iter()
+                .any(|param| !matches!(param.kind, syntax_trees::item::TypeParameterKind::Type))
             || !definition.index_arguments.is_empty()
             || definition.access_policy.is_some()
             || definition.classification.is_some()
@@ -372,16 +388,30 @@ impl<'a> SideTableContext<'a> {
         {
             return Ok(None);
         }
-        let target_scalar = self
+        let target_matches = self
             .type_reference_type(definition.target_type)
-            .and_then(|ty| {
-                if ty == TypeId::BOOL {
-                    Some(ScalarType::Boolean)
+            .is_some_and(|ty| {
+                if let Some(row) = self.typed.type_pool.row(ty)
+                    && row.kind == TypeKind::GenericParam
+                {
+                    domain_type_parameters.iter().any(|param| {
+                        matches!(param.kind, syntax_trees::item::TypeParameterKind::Type)
+                            && self
+                                .resolved
+                                .parameter_symbol(param.name.source_span())
+                                .map(SymbolId::raw)
+                                == Some(row.data_first)
+                    }) || (row.data_first == symbol
+                        && (row.data_second as usize) < domain_type_parameters.len())
+                } else if !domain_type_parameters.is_empty() {
+                    false
+                } else if ty == TypeId::BOOL {
+                    scalar == ScalarType::Boolean
                 } else {
-                    self.integer_type(ty).map(ScalarType::Integer)
+                    self.integer_type(ty).map(ScalarType::Integer) == Some(scalar)
                 }
             });
-        if target_scalar != Some(scalar) {
+        if !target_matches {
             return Ok(None);
         }
         let declaration = symbols::SymbolHandle::from_arena_index(symbol.saturating_sub(1));
