@@ -1,3 +1,11 @@
+// Package entry point for Stage 05 `callables/signature_expressions_and_place_records`.
+//
+// Directory map:
+// - `signature_expressions_and_place_records.omg`: package entry point wiring signature expressions and place records.
+// - `expressions.omg`: callable signature expression lowering.
+// - `records.omg`: place-record signature lowering.
+// - `signature_expressions_and_place_records_test.omg`: Psi + native verification suite.
+
 use expressions.omg as e;
 use records.omg as r;
 

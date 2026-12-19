@@ -1,4 +1,11 @@
-// Package facade wiring all sibling Stage 05 `read/storage/places_members_and_indices` modules.
+// Package entry point for Stage 05 `read/storage/places_members_and_indices`.
+//
+// Directory map:
+// - `places_members_and_indices.omg`: package entry point wiring place member and value index lowering.
+// - `members.omg`: place member projection lowering.
+// - `value_indices.omg`: place value index lowering.
+// - `storage_places_members_and_indices_test.omg`: Psi + native verification suite.
+
 use members.omg as mem;
 use value_indices.omg as vi;
 

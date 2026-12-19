@@ -4,7 +4,7 @@
 use envelopes.omg as env;
 use policies.omg as pol;
 use service_memberships.omg as mem;
-use services_entrypoints.omg as ep;
+use services.omg as ep;
 
 public data Trap {}
 

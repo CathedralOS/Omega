@@ -1,6 +1,6 @@
 use recursion_fuel.omg as rf;
 use lifted_operations.omg as lo;
-use signature_fuel_and_lifted_entrypoints.omg as entry;
+use signature_fuel_and_lifted.omg as entry;
 
 public trait Stage05SignatureFuelAndLiftedTests {
     machine run()
@@ -289,11 +289,7 @@ machine fill_12_lift_formals_and_args(
                 relation: 900u64
             };
             param_entries[i] = 100u64 + i;
-            args[i] = |lo|::LiftArgSpec {
-                is_formal: true,
-                formal_slot: i,
-                computed_entry: 0u64
-            };
+            args[i] = |lo|::LiftArgSpec { is_formal: true, formal_slot: i, computed_entry: 0u64 };
             // Pre-dirty scratch buffers to verify clearing on entry.
             received[i] = true;
             class_seen[i] = true;

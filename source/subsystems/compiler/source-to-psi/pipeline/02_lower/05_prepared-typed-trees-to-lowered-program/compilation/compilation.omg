@@ -1,5 +1,11 @@
-// Parent facade wiring `resident_and_activation_primitives`
-// (`stage05_resident_and_activation_primitives`) into `stage05_compilation`.
+// Package entry point for Stage 05 `compilation`.
+//
+// Directory map:
+// - `compilation.omg`: package entry point wiring identity tables, mathematics, and resident activation primitives.
+// - `identity_tables.omg`: compilation identity table helpers.
+// - `mathematics.omg`: mathematical compilation unit helpers.
+// - `resident_and_activation_primitives/`: resident and activation primitive subpackage.
+// - `compilation_test.omg`: Psi + native verification suite.
 
 use {stage05_resident_and_activation_primitives}/resident_index.omg as res_idx;
 use identity_tables.omg as idt;

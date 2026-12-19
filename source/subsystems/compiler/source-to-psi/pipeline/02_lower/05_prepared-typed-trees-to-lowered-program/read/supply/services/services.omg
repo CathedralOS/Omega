@@ -1,4 +1,12 @@
-// Package facade wiring all sibling Stage 05 `read/supply/services` modules.
+// Package entry point for Stage 05 `read/supply/services`.
+//
+// Directory map:
+// - `services.omg`: package entry point wiring service envelopes, policies, and memberships.
+// - `envelopes.omg`: service envelope lowering.
+// - `policies.omg`: service policy classification.
+// - `service_memberships.omg`: service membership resolution.
+// - `supply_services_test.omg`: Psi + native verification suite.
+
 use envelopes.omg as env;
 use policies.omg as pol;
 use service_memberships.omg as mem;

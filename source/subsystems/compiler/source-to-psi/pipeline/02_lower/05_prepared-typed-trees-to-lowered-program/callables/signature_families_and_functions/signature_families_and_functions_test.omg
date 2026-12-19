@@ -1,6 +1,6 @@
 use indexed_families.omg as ifam;
 use functions.omg as fns;
-use signature_families_and_functions_entrypoints.omg as entry;
+use signature_families_and_functions.omg as entry;
 
 public trait Stage05SignatureFamiliesAndFunctionsTests {
     machine run()

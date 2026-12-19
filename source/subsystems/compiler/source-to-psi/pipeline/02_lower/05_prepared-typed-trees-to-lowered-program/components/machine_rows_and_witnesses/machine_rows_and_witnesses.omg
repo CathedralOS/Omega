@@ -1,3 +1,11 @@
+// Package entry point for Stage 05 `components/machine_rows_and_witnesses`.
+//
+// Directory map:
+// - `machine_rows_and_witnesses.omg`: package entry point wiring component machine rows and witnesses.
+// - `rows.omg`: machine row assembly helpers.
+// - `witnesses.omg`: component witness lowering.
+// - `machine_rows_and_witnesses_test.omg`: Psi + native verification suite.
+
 use rows.omg as rw;
 use witnesses.omg as wt;
 

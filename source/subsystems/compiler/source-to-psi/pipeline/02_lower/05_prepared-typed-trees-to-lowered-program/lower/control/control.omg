@@ -1,3 +1,11 @@
+// Package entry point for Stage 05 `lower/control`.
+//
+// Directory map:
+// - `control.omg`: package entry point wiring assembly graphs and machine ordering.
+// - `assembly_graph.omg`: lowered control-flow assembly graph helpers.
+// - `machine_order.omg`: deterministic machine lowering order.
+// - `control_test.omg`: Psi + native verification suite.
+
 use assembly_graph.omg as ag;
 use machine_order.omg as mo;
 

@@ -1,6 +1,6 @@
 use shape.omg as sh;
 use components.omg as cp;
-use machine_shape_and_components_entrypoints.omg as entry;
+use machine_shape_and_components.omg as entry;
 
 public trait Stage05MachineShapeAndComponentsTests {
     machine run()

@@ -1,4 +1,11 @@
-// Package facade wiring all sibling Stage 05 `read/storage/patterns_and_record_params` modules.
+// Package entry point for Stage 05 `read/storage/patterns_and_record_params`.
+//
+// Directory map:
+// - `patterns_and_record_params.omg`: package entry point wiring storage patterns and record parameters.
+// - `patterns.omg`: storage pattern binding lowering.
+// - `record_parameters.omg`: record parameter lowering.
+// - `storage_patterns_and_record_params_test.omg`: Psi + native verification suite.
+
 use patterns.omg as pat;
 use record_parameters.omg as rp;
 

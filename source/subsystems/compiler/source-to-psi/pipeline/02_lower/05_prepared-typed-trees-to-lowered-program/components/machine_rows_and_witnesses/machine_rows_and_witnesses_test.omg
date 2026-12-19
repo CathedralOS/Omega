@@ -1,6 +1,6 @@
 use rows.omg as rw;
 use witnesses.omg as wt;
-use machine_rows_and_witnesses_entrypoints.omg as entry;
+use machine_rows_and_witnesses.omg as entry;
 
 public trait Stage05MachineRowsAndWitnessesTests {
     machine run()

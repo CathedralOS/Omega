@@ -1,3 +1,11 @@
+// Package entry point for Stage 05 `callables/signature_families_and_functions`.
+//
+// Directory map:
+// - `signature_families_and_functions.omg`: package entry point wiring indexed family and function signatures.
+// - `functions.omg`: function signature lowering.
+// - `indexed_families.omg`: indexed family signature lowering.
+// - `signature_families_and_functions_test.omg`: Psi + native verification suite.
+
 use functions.omg as fns;
 use indexed_families.omg as ifam;
 
