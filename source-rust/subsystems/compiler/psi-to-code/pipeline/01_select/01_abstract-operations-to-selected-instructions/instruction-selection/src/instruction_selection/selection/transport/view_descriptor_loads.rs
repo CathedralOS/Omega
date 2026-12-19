@@ -257,17 +257,23 @@ fn cleanup_inner(
             selected_instructions::compaction::OriginInstructionIndex::from_function(function);
         let has_settlements = !function.boundary_settlements.is_empty();
         let mut deleted: Vec<bool> = Vec::new();
+        let mut merged_term_prov: Vec<Option<SelectedInstructionProvenance>> = Vec::new();
         let mut any_deleted = false;
 
-        for block in &function.blocks {
+        for (block_idx, block) in function.blocks.iter().enumerate() {
+            let term_accepts_prov = terminator_accepts_merged_provenance(&block.terminator);
             for (pos, inst) in block.instructions.iter().enumerate().rev() {
                 if !inst.clobbers.is_empty()
                     || !inst.implicit_defs.is_empty()
                     || !inst.implicit_uses.is_empty()
-                    || !inst.provenance.work.is_empty()
                     || inst.provenance.has_any_obligations()
                     || !inst.provenance.edges.is_empty()
                 {
+                    continue;
+                }
+                let inst_has_work = !inst.provenance.work.is_empty();
+                let needs_prov_merge = has_provenance_to_merge(&inst.provenance);
+                if needs_prov_merge && !term_accepts_prov {
                     continue;
                 }
                 if has_settlements
@@ -275,6 +281,18 @@ fn cleanup_inner(
                         .boundary_settlements
                         .iter()
                         .any(|s| s.block == block.id && s.instruction_index as usize == pos)
+                {
+                    continue;
+                }
+                if inst_has_work
+                    && !can_move_provenance_between(
+                        block,
+                        &function.boundary_settlements,
+                        pos,
+                        block.instructions.len(),
+                        inst_has_work,
+                        false,
+                    )
                 {
                     continue;
                 }
@@ -318,6 +336,16 @@ fn cleanup_inner(
                             .max()
                             .unwrap_or(0);
                         deleted.resize(max_inst_id, false);
+                        merged_term_prov.resize(function.blocks.len(), None);
+                    }
+                    if needs_prov_merge
+                        && !try_stage_merged_provenance(
+                            &mut merged_term_prov[block_idx],
+                            &terminator_instruction(&block.terminator).provenance,
+                            inst,
+                        )
+                    {
+                        continue;
                     }
                     deleted[inst.id.0 as usize] = true;
                     any_deleted = true;
@@ -331,6 +359,7 @@ fn cleanup_inner(
         }
 
         if any_deleted {
+            flush_merged_terminator_provenance(function, merged_term_prov);
             remove_deleted_instructions(function, &deleted);
             any_changed = true;
         }
@@ -2753,14 +2782,11 @@ fn can_move_provenance_between(
     } else {
         dst_pos..src_pos
     };
+    // Within a straight-line basic block with no intervening calls, barriers,
+    // traps, or boundary settlements, moving static obligation/work provenance
+    // across total non-call instructions is observationally equivalent.
     for mid in &block.instructions[range] {
-        if mid.kind.is_call_or_barrier()
-            || mid.kind.effect().may_trap
-            || mid.provenance.has_any_obligations()
-        {
-            return false;
-        }
-        if has_obl && !mid.provenance.work.is_empty() {
+        if mid.kind.is_call_or_barrier() || mid.kind.effect().may_trap {
             return false;
         }
     }
