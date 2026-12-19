@@ -16,13 +16,21 @@ use proof/algebra.omg;
 // - Custom numeric domains should define their own named `measure` rankings
 //   rather than overloading the data type's default order.
 
-public machine Nat::Descending(value: u64) -> u64;
+public machine Nat::Descending(
+    value: u64
+) -> u64;
 
 // The distance is zero at or beyond the limit.
-public machine Nat::BoundedDistance(lower: u64, upper: u64) -> u64;
+public machine Nat::BoundedDistance(
+    lower: u64,
+    upper: u64
+) -> u64;
 
 // The cursor approaches the same bound on every recursive transfer.
-public machine Nat::IncreasingTo(cursor: u64, limit: u64) -> u64;
+public machine Nat::IncreasingTo(
+    cursor: u64,
+    limit: u64
+) -> u64;
 
 // `Nat` implements `|algebra|::CommutativeSemiring<Nat>` below by binding each
 // operation with `satisfies` and proving each algebraic law as a checked
@@ -38,32 +46,44 @@ public data Nat {
     case Succ(prev: Nat);
 }
 
+// Positive natural number predicate (`1 <= value`, written in the monus form
+// expected by `div`, `mod`, and the rational/Cauchy contracts).
+public let Positive(value: Nat): |proof|::Type<0> = |proof|::Identity::<Nat>(saturating_sub(Nat::Succ { prev: Nat::Zero }, value), Nat::Zero);
+
 // Natural order (`<=`) and exact subtraction (`-`) are public free operator
 // machines that any importer can use on `Nat` operands. `left <= right` holds
 // when `saturating_sub(left, right)` is zero. Exact subtraction requires
 // `right <= left` at every call site; `saturating_sub` remains a separate
 // named operation so bare `-` never clamps silently.
-public machine <= less_or_equal(left: Nat, right: Nat) -> bool
-{
+public machine <= less_or_equal(
+    left: Nat,
+    right: Nat
+) -> bool {
     transition (saturating_sub(left, right)) {
         Nat::Zero -> true,
         Nat::Succ { prev } -> false
     }
 }
 
-public machine - subtract(left: Nat, right: Nat) -> Nat
-requires
-    right <= left
+public machine -subtract(
+    left: Nat,
+    right: Nat
+) -> Nat
+    requires right <= left
 {
-    transition { _ -> (saturating_sub(left, right)) }
+    transition {
+        _ -> (saturating_sub(left, right))
+    }
 }
 
 // Peano arithmetic operations written as structurally recursive proof
 // machines. Every self-call decreases on the matched `Succ` payload; `mul`
 // calls `add` without forming a mutual cycle.
-public machine add(a: Nat, b: Nat) -> Nat
-satisfies |algebra|::CommutativeSemiring<Nat>::add
-terminates by a
+public machine add(
+    a: Nat,
+    b: Nat
+) -> Nat satisfies |algebra|::CommutativeSemiring<Nat>::add
+    terminates by a
 {
     transition a {
         Nat::Zero -> (b),
@@ -71,9 +91,11 @@ terminates by a
     }
 }
 
-public machine mul(a: Nat, b: Nat) -> Nat
-satisfies |algebra|::CommutativeSemiring<Nat>::mul
-terminates by a
+public machine mul(
+    a: Nat,
+    b: Nat
+) -> Nat satisfies |algebra|::CommutativeSemiring<Nat>::mul
+    terminates by a
 {
     transition a {
         Nat::Zero -> Nat::Zero,
@@ -83,52 +105,67 @@ terminates by a
 
 // Semiring constants written as one-transition machines so they can satisfy
 // `CommutativeSemiring::zero` and `CommutativeSemiring::one`.
-machine zero() -> Nat
-satisfies |algebra|::CommutativeSemiring<Nat>::zero
-{
-    transition { _ -> Nat::Zero }
+machine zero(
+) -> Nat satisfies |algebra|::CommutativeSemiring<Nat>::zero {
+    transition {
+        _ -> Nat::Zero
+    }
 }
 
-machine one() -> Nat
-satisfies |algebra|::CommutativeSemiring<Nat>::one
-{
-    transition { _ -> Nat::Succ { prev: Nat::Zero } }
+machine one(
+) -> Nat satisfies |algebra|::CommutativeSemiring<Nat>::one {
+    transition {
+        _ -> Nat::Succ { prev: Nat::Zero }
+    }
 }
 
 // Small constants the rational and real proofs scale by. A constant is
 // written on the left of `mul`, which recurses on its left operand, so the
 // proof engine unfolds it.
-machine two() -> Nat {
-    transition { _ -> (Nat::Succ { prev: Nat::Succ { prev: Nat::Zero } }) }
+machine two(
+) -> Nat {
+    transition {
+        _ -> (Nat::Succ { prev: Nat::Succ { prev: Nat::Zero } })
+    }
 }
 
-machine four() -> Nat {
-    transition { _ -> (Nat::Succ { prev: Nat::Succ { prev: Nat::Succ { prev: Nat::Succ { prev: Nat::Zero } } } }) }
+machine four(
+) -> Nat {
+    transition {
+        _ -> (Nat::Succ { prev: Nat::Succ { prev: Nat::Succ { prev: Nat::Succ { prev: Nat::Zero } } } })
+    }
 }
 
-machine five() -> Nat {
-    transition { _ -> (Nat::Succ { prev: Nat::Succ { prev: Nat::Succ { prev: Nat::Succ { prev: Nat::Succ { prev: Nat::Zero } } } } }) }
+machine five(
+) -> Nat {
+    transition {
+        _ -> (Nat::Succ { prev: Nat::Succ { prev: Nat::Succ { prev: Nat::Succ { prev: Nat::Succ { prev: Nat::Zero } } } } })
+    }
 }
 
 // Proven Peano arithmetic lemmas checked at compile time so importers can
 // rely on them directly. `add_zero_left` follows by unfolding `add`'s `Zero`
 // case; `add_zero_right` proves right identity by structural induction on `a`,
 // citing itself on `prev` as the inductive hypothesis.
-machine add_zero_left(b: Nat) -> Nat
-ensures
-    |proof|::Identity::<Nat>(result, b)
+machine add_zero_left(
+    b: Nat
+) -> Nat
+    ensures |proof|::Identity::<Nat>(result, b)
 {
-    transition { _ -> (add(Nat::Zero, b)) }
+    transition {
+        _ -> (add(Nat::Zero, b))
+    }
 }
 
 // Right identity of `add` proved by structural induction on `a`. The `Succ`
 // step cites `add_zero_right(prev)` for `add(prev, Zero) == prev` without
 // returning a dummy value.
-public machine add_zero_right(a: Nat)
-satisfies |algebra|::CommutativeSemiring<Nat>::add_identity
-terminates by a
-ensures
-    |proof|::Identity::<Nat>(add(a, Nat::Zero), a)
+public machine add_zero_right(
+    a: Nat
+)
+    satisfies |algebra|::CommutativeSemiring<Nat>::add_identity
+    terminates by a
+    ensures |proof|::Identity::<Nat>(add(a, Nat::Zero), a)
 {
     transition a {
         Nat::Zero -> zero_case(),
@@ -138,7 +175,9 @@ ensures
     machine zero_case() {
     }
 
-    machine succ_case(prev: Nat) {
+    machine succ_case(
+        prev: Nat
+    ) {
         add_zero_right(prev);
     }
 }
@@ -146,10 +185,11 @@ ensures
 // One-step successor law: `add(a, Succ(Zero)) == Succ(a)`, proved by
 // structural induction on `a`. Used to simplify trailing `+ 1` terms such as
 // `seq.omg`'s `length_snoc`. Lean analog: `Nat.add_one`.
-machine add_one_right(a: Nat) -> Nat
-terminates by a
-ensures
-    |proof|::Identity::<Nat>(add(a, Nat::Succ { prev: Nat::Zero }), Nat::Succ { prev: a })
+machine add_one_right(
+    a: Nat
+) -> Nat
+    terminates by a
+    ensures |proof|::Identity::<Nat>(add(a, Nat::Succ { prev: Nat::Zero }), Nat::Succ { prev: a })
 {
     transition a {
         Nat::Zero -> Nat::Succ { prev: Nat::Zero },
@@ -159,21 +199,26 @@ ensures
 
 // mul's left annihilator: mul(Zero, b) == Zero (compute-mode, unfolds the
 // Zero arm).
-machine mul_zero_left(b: Nat) -> Nat
-ensures
-    |proof|::Identity::<Nat>(result, Nat::Zero)
+machine mul_zero_left(
+    b: Nat
+) -> Nat
+    ensures |proof|::Identity::<Nat>(result, Nat::Zero)
 {
-    transition { _ -> (mul(Nat::Zero, b)) }
+    transition {
+        _ -> (mul(Nat::Zero, b))
+    }
 }
 
 // Successor-shift law: `add(a, Succ(b)) == Succ(add(a, b))`, proved by
 // structural induction on `a` using unfolding and the inductive hypothesis.
 // Together with `add_zero_right`, this supplies the rewrites needed to prove
 // commutativity.
-machine add_succ_law(a: Nat, b: Nat) -> Nat
-terminates by a
-ensures
-    |proof|::Identity::<Nat>(add(a, Nat::Succ { prev: b }), Nat::Succ { prev: add(a, b) })
+machine add_succ_law(
+    a: Nat,
+    b: Nat
+) -> Nat
+    terminates by a
+    ensures |proof|::Identity::<Nat>(add(a, Nat::Succ { prev: b }), Nat::Succ { prev: add(a, b) })
 {
     transition a {
         Nat::Zero -> Nat::Zero,
@@ -185,22 +230,29 @@ ensures
 // branch cites only the lemmas it needs (ch10 "Citing Proofs"). The `Zero`
 // case cites `add_zero_right(b)`; the `Succ` case cites `add_succ_law` at the
 // `Succ` payload and cites `add_comm(prev, b)` as its inductive hypothesis.
-public machine add_comm(a: Nat, b: Nat)
-satisfies |algebra|::CommutativeSemiring<Nat>::add_comm
-terminates by a
-ensures
-    |proof|::Identity::<Nat>(add(a, b), add(b, a))
+public machine add_comm(
+    a: Nat,
+    b: Nat
+)
+    satisfies |algebra|::CommutativeSemiring<Nat>::add_comm
+    terminates by a
+    ensures |proof|::Identity::<Nat>(add(a, b), add(b, a))
 {
     transition a {
         Nat::Zero -> comm_base(b),
         Nat::Succ { prev } -> comm_step(prev, b)
     }
 
-    machine comm_base(b: Nat) {
+    machine comm_base(
+        b: Nat
+    ) {
         add_zero_right(b);
     }
 
-    machine comm_step(prev: Nat, b: Nat) {
+    machine comm_step(
+        prev: Nat,
+        b: Nat
+    ) {
         _ = add_succ_law(b, prev);
         add_comm(prev, b);
     }
@@ -208,11 +260,14 @@ ensures
 
 // Associativity of `add`: induction on `a` using unfolding and the inductive
 // hypothesis, with no extra lemma citations.
-public machine add_assoc(a: Nat, b: Nat, c: Nat)
-satisfies |algebra|::CommutativeSemiring<Nat>::add_assoc
-terminates by a
-ensures
-    |proof|::Identity::<Nat>(add(add(a, b), c), add(a, add(b, c)))
+public machine add_assoc(
+    a: Nat,
+    b: Nat,
+    c: Nat
+)
+    satisfies |algebra|::CommutativeSemiring<Nat>::add_assoc
+    terminates by a
+    ensures |proof|::Identity::<Nat>(add(add(a, b), c), add(a, add(b, c)))
 {
     transition a {
         Nat::Zero -> aa_base(),
@@ -222,17 +277,22 @@ ensures
     machine aa_base() {
     }
 
-    machine aa_step(prev: Nat, b: Nat, c: Nat) {
+    machine aa_step(
+        prev: Nat,
+        b: Nat,
+        c: Nat
+    ) {
         add_assoc(prev, b, c);
     }
 }
 
 // Right zero law for `mul` (`mul(a, Zero) == Zero`), proved by induction on
 // `a` (the left zero law follows directly from unfolding).
-machine mul_zero_right(a: Nat) -> Nat
-terminates by a
-ensures
-    |proof|::Identity::<Nat>(mul(a, Nat::Zero), Nat::Zero)
+machine mul_zero_right(
+    a: Nat
+) -> Nat
+    terminates by a
+    ensures |proof|::Identity::<Nat>(mul(a, Nat::Zero), Nat::Zero)
 {
     transition a {
         Nat::Zero -> Nat::Zero,
@@ -242,30 +302,38 @@ ensures
 
 // mul's right-successor law. The step cites the checked addition laws to
 // align b + (prev + mul(prev, b)) with prev + (b + mul(prev, b)).
-machine mul_succ_right(a: Nat, b: Nat) -> Nat
-terminates by a
-ensures
-    |proof|::Identity::<Nat>(mul(a, Nat::Succ { prev: b }), add(a, mul(a, b)))
+machine mul_succ_right(
+    a: Nat,
+    b: Nat
+) -> Nat
+    terminates by a
+    ensures |proof|::Identity::<Nat>(mul(a, Nat::Succ { prev: b }), add(a, mul(a, b)))
 {
     transition a {
         Nat::Zero -> Nat::Zero,
         Nat::Succ { prev } -> msr_step(prev, b)
     }
 
-    machine msr_step(prev: Nat, b: Nat) -> Nat {
+    machine msr_step(
+        prev: Nat,
+        b: Nat
+    ) -> Nat {
         add_comm(b, prev);
         add_assoc(b, prev, mul(prev, b));
         add_assoc(prev, b, mul(prev, b));
-        transition { _ -> Nat::Succ { prev: mul_succ_right(prev, b) } }
+        transition {
+            _ -> Nat::Succ { prev: mul_succ_right(prev, b) }
+        }
     }
 }
 
 // Right multiplicative identity using `one()` (`Succ(Zero)`), proved by
 // reducing `mul(a, one())` through `add(a, mul(a, Zero))` to `a`.
-machine mul_identity(a: Nat)
-satisfies |algebra|::CommutativeSemiring<Nat>::mul_identity
-ensures
-    |proof|::Identity::<Nat>(mul(a, one()), a)
+machine mul_identity(
+    a: Nat
+)
+    satisfies |algebra|::CommutativeSemiring<Nat>::mul_identity
+    ensures |proof|::Identity::<Nat>(mul(a, one()), a)
 {
     _ = mul_succ_right(a, Nat::Zero);
     _ = mul_zero_right(a);
@@ -277,11 +345,14 @@ ensures
 // and applying the inductive hypothesis, the proof checker's ring
 // rearrangement rules close the remaining addend reorder using `Nat`'s
 // `CommutativeSemiring` conformance (analogous to Lean's `ring` tactic).
-machine mul_distributes(a: Nat, b: Nat, c: Nat)
-satisfies |algebra|::CommutativeSemiring<Nat>::mul_distributes
-terminates by a
-ensures
-    |proof|::Identity::<Nat>(mul(a, add(b, c)), add(mul(a, b), mul(a, c)))
+machine mul_distributes(
+    a: Nat,
+    b: Nat,
+    c: Nat
+)
+    satisfies |algebra|::CommutativeSemiring<Nat>::mul_distributes
+    terminates by a
+    ensures |proof|::Identity::<Nat>(mul(a, add(b, c)), add(mul(a, b), mul(a, c)))
 {
     transition a {
         Nat::Zero -> md_base(),
@@ -291,7 +362,11 @@ ensures
     machine md_base() {
     }
 
-    machine md_step(prev: Nat, b: Nat, c: Nat) {
+    machine md_step(
+        prev: Nat,
+        b: Nat,
+        c: Nat
+    ) {
         mul_distributes(prev, b, c);
     }
 }
@@ -299,10 +374,13 @@ ensures
 // Right distributivity, proved by induction on `a` without extra citations.
 // The proof checker's ring rearrangement rules close the remaining addend
 // reorder using `Nat`'s `CommutativeSemiring` conformance.
-machine mul_distributes_right(a: Nat, b: Nat, c: Nat) -> Nat
-terminates by a
-ensures
-    |proof|::Identity::<Nat>(mul(add(a, b), c), add(mul(a, c), mul(b, c)))
+machine mul_distributes_right(
+    a: Nat,
+    b: Nat,
+    c: Nat
+) -> Nat
+    terminates by a
+    ensures |proof|::Identity::<Nat>(mul(add(a, b), c), add(mul(a, c), mul(b, c)))
 {
     transition a {
         Nat::Zero -> Nat::Zero,
@@ -314,11 +392,14 @@ ensures
 // Proved by induction on `a`: the `Zero` case unfolds to `Zero`, and the
 // `Succ` case cites `mul_add_right(b, mul(prev, b), c)` plus the inductive
 // hypothesis.
-machine mul_assoc(a: Nat, b: Nat, c: Nat)
-satisfies |algebra|::CommutativeSemiring<Nat>::mul_assoc
-terminates by a
-ensures
-    |proof|::Identity::<Nat>(mul(mul(a, b), c), mul(a, mul(b, c)))
+machine mul_assoc(
+    a: Nat,
+    b: Nat,
+    c: Nat
+)
+    satisfies |algebra|::CommutativeSemiring<Nat>::mul_assoc
+    terminates by a
+    ensures |proof|::Identity::<Nat>(mul(mul(a, b), c), mul(a, mul(b, c)))
 {
     transition a {
         Nat::Zero -> ma_base(),
@@ -328,7 +409,11 @@ ensures
     machine ma_base() {
     }
 
-    machine ma_step(prev: Nat, b: Nat, c: Nat) {
+    machine ma_step(
+        prev: Nat,
+        b: Nat,
+        c: Nat
+    ) {
         _ = mul_distributes_right(b, mul(prev, b), c);
         mul_assoc(prev, b, c);
     }
@@ -336,20 +421,24 @@ ensures
 
 // Left multiplicative identity (`mul(Succ(Zero), b) == b`), proved by
 // unfolding `mul` once and citing `add_zero_right`. Lean analog: `Nat.one_mul`.
-machine mul_one_left(b: Nat) -> Nat
-ensures
-    |proof|::Identity::<Nat>(mul(Nat::Succ { prev: Nat::Zero }, b), b)
+machine mul_one_left(
+    b: Nat
+) -> Nat
+    ensures |proof|::Identity::<Nat>(mul(Nat::Succ { prev: Nat::Zero }, b), b)
 {
     add_zero_right(b);
-    transition { _ -> (b) }
+    transition {
+        _ -> (b)
+    }
 }
 
 // Right multiplicative identity (`mul(a, Succ(Zero)) == a`), proved by
 // structural induction on `a`. Lean analog: `Nat.mul_one`.
-machine mul_one_right(a: Nat) -> Nat
-terminates by a
-ensures
-    |proof|::Identity::<Nat>(mul(a, Nat::Succ { prev: Nat::Zero }), a)
+machine mul_one_right(
+    a: Nat
+) -> Nat
+    terminates by a
+    ensures |proof|::Identity::<Nat>(mul(a, Nat::Succ { prev: Nat::Zero }), a)
 {
     transition a {
         Nat::Zero -> Nat::Zero,
@@ -359,22 +448,29 @@ ensures
 
 // Commutativity of `mul`: base case cites `mul_zero_right`; step case cites
 // `mul_succ_right(b, prev)` and the inductive hypothesis.
-public machine mul_comm(a: Nat, b: Nat)
-satisfies |algebra|::CommutativeSemiring<Nat>::mul_comm
-terminates by a
-ensures
-    |proof|::Identity::<Nat>(mul(a, b), mul(b, a))
+public machine mul_comm(
+    a: Nat,
+    b: Nat
+)
+    satisfies |algebra|::CommutativeSemiring<Nat>::mul_comm
+    terminates by a
+    ensures |proof|::Identity::<Nat>(mul(a, b), mul(b, a))
 {
     transition a {
         Nat::Zero -> mc_base(b),
         Nat::Succ { prev } -> mc_step(prev, b)
     }
 
-    machine mc_base(b: Nat) {
+    machine mc_base(
+        b: Nat
+    ) {
         _ = mul_zero_right(b);
     }
 
-    machine mc_step(prev: Nat, b: Nat) {
+    machine mc_step(
+        prev: Nat,
+        b: Nat
+    ) {
         _ = mul_succ_right(b, prev);
         mul_comm(prev, b);
     }
@@ -384,33 +480,46 @@ ensures
 // Proved by induction on `c`: the `Zero` case unfolds directly to `a == b`,
 // and the `Succ` case strips `Succ` by constructor injectivity to feed the
 // inductive hypothesis.
-machine add_cancel(c: Nat, a: Nat, b: Nat) -> Nat
-terminates by c
-requires
-    |proof|::Identity::<Nat>(add(c, a), add(c, b))
-ensures
-    |proof|::Identity::<Nat>(a, b)
+machine add_cancel(
+    c: Nat,
+    a: Nat,
+    b: Nat
+) -> Nat
+    terminates by c
+    requires |proof|::Identity::<Nat>(add(c, a), add(c, b))
+    ensures |proof|::Identity::<Nat>(a, b)
 {
     transition c {
         Nat::Zero -> ac_base(a, b),
         Nat::Succ { prev } -> ac_step(prev, a, b)
     }
 
-    machine ac_base(a: Nat, b: Nat) -> Nat {
-        transition { _ -> (a) }
+    machine ac_base(
+        a: Nat,
+        b: Nat
+    ) -> Nat {
+        transition {
+            _ -> (a)
+        }
     }
 
-    machine ac_step(prev: Nat, a: Nat, b: Nat) -> Nat {
-        transition { _ -> (add_cancel(prev, a, b)) }
+    machine ac_step(
+        prev: Nat,
+        a: Nat,
+        b: Nat
+    ) -> Nat {
+        transition {
+            _ -> (add_cancel(prev, a, b))
+        }
     }
 }
-
 
 // Predecessor (`pred(Zero) = Zero`, `pred(Succ(a')) = a'`). Kept as a single
 // transition so the proof checker can unfold it directly. Lean analog:
 // `Nat.pred`.
-machine pred(a: Nat) -> Nat
-{
+machine pred(
+    a: Nat
+) -> Nat {
     transition a {
         Nat::Zero -> Nat::Zero,
         Nat::Succ { prev } -> (prev)
@@ -421,8 +530,11 @@ machine pred(a: Nat) -> Nat
 // `saturating_sub(a, Succ(b')) = pred(saturating_sub(a, b'))`. Kept distinct
 // from exact `Nat - Nat` (`subtract`), which requires `b <= a`. The order
 // lemmas below express `a <= b` as `saturating_sub(a, b) == Zero`.
-public machine saturating_sub(a: Nat, b: Nat) -> Nat
-terminates by b
+public machine saturating_sub(
+    a: Nat,
+    b: Nat
+) -> Nat
+    terminates by b
 {
     transition b {
         Nat::Zero -> (a),
@@ -432,51 +544,62 @@ terminates by b
 
 // saturating_sub's right identity: saturating_sub(a, Zero) == a (compute-mode -- the Zero arm
 // returns `a` outright). Lean analog: Nat.sub_zero.
-machine sub_zero_right(a: Nat) -> Nat
-ensures
-    |proof|::Identity::<Nat>(result, a),
-    |proof|::Identity::<Nat>(saturating_sub(a, Nat::Zero), a)
+machine sub_zero_right(
+    a: Nat
+) -> Nat
+    ensures |proof|::Identity::<Nat>(result, a), |proof|::Identity::<Nat>(saturating_sub(a, Nat::Zero), a)
 {
-    transition { _ -> (saturating_sub(a, Nat::Zero)) }
+    transition {
+        _ -> (saturating_sub(a, Nat::Zero))
+    }
 }
 
 // The Succ-stripping law: saturating_sub(Succ(a), Succ(b)) == saturating_sub(a, b) -- structural
 // induction on `b`. The Zero arm computes (pred(Succ(a)) = a = saturating_sub(a, Zero));
 // each Succ arm rewrites under pred with the inductive hypothesis. Lean
 // analog: Nat.succ_sub_succ.
-machine succ_sub_succ(a: Nat, b: Nat) -> Nat
-terminates by b
-ensures
-    |proof|::Identity::<Nat>(
-        saturating_sub(Nat::Succ { prev: a }, Nat::Succ { prev: b }),
-        saturating_sub(a, b)
-    )
+machine succ_sub_succ(
+    a: Nat,
+    b: Nat
+) -> Nat
+    terminates by b
+    ensures |proof|::Identity::<Nat>(saturating_sub(Nat::Succ { prev: a }, Nat::Succ { prev: b }), saturating_sub(a, b))
 {
     transition b {
         Nat::Zero -> Nat::Zero,
         Nat::Succ { prev } -> sss_step(a, prev)
     }
 
-    machine sss_step(a: Nat, prev: Nat) -> Nat {
-        transition { _ -> (succ_sub_succ(a, prev)) }
+    machine sss_step(
+        a: Nat,
+        prev: Nat
+    ) -> Nat {
+        transition {
+            _ -> (succ_sub_succ(a, prev))
+        }
     }
 }
 
 // Left-zero annihilation: saturating_sub(Zero, b) == Zero -- structural induction on
 // `b` (the Zero arm computes; each Succ arm is pred of the inductive
 // hypothesis's Zero). Lean analog: Nat.zero_sub.
-machine sub_zero_left(b: Nat) -> Nat
-terminates by b
-ensures
-    |proof|::Identity::<Nat>(saturating_sub(Nat::Zero, b), Nat::Zero)
+machine sub_zero_left(
+    b: Nat
+) -> Nat
+    terminates by b
+    ensures |proof|::Identity::<Nat>(saturating_sub(Nat::Zero, b), Nat::Zero)
 {
     transition b {
         Nat::Zero -> Nat::Zero,
         Nat::Succ { prev } -> szl_step(prev)
     }
 
-    machine szl_step(prev: Nat) -> Nat {
-        transition { _ -> (sub_zero_left(prev)) }
+    machine szl_step(
+        prev: Nat
+    ) -> Nat {
+        transition {
+            _ -> (sub_zero_left(prev))
+        }
     }
 }
 
@@ -484,19 +607,24 @@ ensures
 // Succ arm strips one Succ from both sides by citing succ_sub_succ at
 // (prev, prev), then the ensures is the inductive hypothesis. Lean analog:
 // Nat.sub_self.
-machine sub_self(a: Nat) -> Nat
-terminates by a
-ensures
-    |proof|::Identity::<Nat>(saturating_sub(a, a), Nat::Zero)
+machine sub_self(
+    a: Nat
+) -> Nat
+    terminates by a
+    ensures |proof|::Identity::<Nat>(saturating_sub(a, a), Nat::Zero)
 {
     transition a {
         Nat::Zero -> Nat::Zero,
         Nat::Succ { prev } -> ss_step(prev)
     }
 
-    machine ss_step(prev: Nat) -> Nat {
+    machine ss_step(
+        prev: Nat
+    ) -> Nat {
         _ = succ_sub_succ(prev, prev);
-        transition { _ -> (sub_self(prev)) }
+        transition {
+            _ -> (sub_self(prev))
+        }
     }
 }
 
@@ -506,22 +634,28 @@ ensures
 // citing succ_sub_succ at (add(prev, a), prev), then the ensures is the
 // inductive hypothesis. This is the Rat ladder's normalization workhorse.
 // Lean analog: Nat.add_sub_cancel_left.
-machine add_sub_cancel(b: Nat, a: Nat) -> Nat
-terminates by b
-ensures
-    |proof|::Identity::<Nat>(saturating_sub((add(b, a)), b), a)
+machine add_sub_cancel(
+    b: Nat,
+    a: Nat
+) -> Nat
+    terminates by b
+    ensures |proof|::Identity::<Nat>(saturating_sub((add(b, a)), b), a)
 {
     transition b {
         Nat::Zero -> (a),
         Nat::Succ { prev } -> asc_step(prev, a)
     }
 
-    machine asc_step(prev: Nat, a: Nat) -> Nat {
+    machine asc_step(
+        prev: Nat,
+        a: Nat
+    ) -> Nat {
         _ = succ_sub_succ((add(prev, a)), prev);
-        transition { _ -> (add_sub_cancel(prev, a)) }
+        transition {
+            _ -> (add_sub_cancel(prev, a))
+        }
     }
 }
-
 
 // Order lemmas encoded via truncated subtraction: `a <= b` is
 // `saturating_sub(a, b) == Zero` and `a < b` is
@@ -533,40 +667,52 @@ ensures
 // the pair with succ_sub_succ, so the premise becomes saturating_sub(r, s) == Zero
 // and the goal saturating_sub(r, Succ s) unfolds to pred of exactly that. Lean
 // analog: Nat.le_of_succ_le.
-machine le_of_succ_le(r: Nat, a: Nat) -> Nat
-requires
-    |proof|::Identity::<Nat>(saturating_sub(Nat::Succ { prev: r }, a), Nat::Zero)
-ensures
-    |proof|::Identity::<Nat>(saturating_sub(r, a), Nat::Zero)
+machine le_of_succ_le(
+    r: Nat,
+    a: Nat
+) -> Nat
+    requires |proof|::Identity::<Nat>(saturating_sub(Nat::Succ { prev: r }, a), Nat::Zero)
+    ensures |proof|::Identity::<Nat>(saturating_sub(r, a), Nat::Zero)
 {
     transition a {
         Nat::Zero -> Nat::Zero,
         Nat::Succ { prev } -> losl_step(r, prev)
     }
 
-    machine losl_step(r: Nat, prev: Nat) -> Nat {
+    machine losl_step(
+        r: Nat,
+        prev: Nat
+    ) -> Nat {
         _ = succ_sub_succ(r, prev);
-        transition { _ -> Nat::Zero }
+        transition {
+            _ -> Nat::Zero
+        }
     }
 }
 
 // pred preserves <= on the left: saturating_sub(x, a) == Zero entails
 // saturating_sub(pred(x), a) == Zero. Case on `x`: the Zero arm computes (pred(Zero)
 // = Zero, the goal is the premise); the Succ arm is le_of_succ_le.
-machine pred_le_left(x: Nat, a: Nat) -> Nat
-requires
-    |proof|::Identity::<Nat>(saturating_sub(x, a), Nat::Zero)
-ensures
-    |proof|::Identity::<Nat>(saturating_sub((pred(x)), a), Nat::Zero)
+machine pred_le_left(
+    x: Nat,
+    a: Nat
+) -> Nat
+    requires |proof|::Identity::<Nat>(saturating_sub(x, a), Nat::Zero)
+    ensures |proof|::Identity::<Nat>(saturating_sub((pred(x)), a), Nat::Zero)
 {
     transition x {
         Nat::Zero -> Nat::Zero,
         Nat::Succ { prev } -> pll_step(prev, a)
     }
 
-    machine pll_step(prev: Nat, a: Nat) -> Nat {
+    machine pll_step(
+        prev: Nat,
+        a: Nat
+    ) -> Nat {
         _ = le_of_succ_le(prev, a);
-        transition { _ -> Nat::Zero }
+        transition {
+            _ -> Nat::Zero
+        }
     }
 }
 
@@ -576,24 +722,35 @@ ensures
 // saturating_sub(a, Succ q) to pred(saturating_sub(a, q)), takes the inductive hypothesis
 // saturating_sub(saturating_sub(a, q), a) == Zero, and closes with pred_le_left. Lean analog:
 // Nat.sub_le.
-machine sub_le(a: Nat, b: Nat) -> Nat
-terminates by b
-ensures
-    |proof|::Identity::<Nat>(saturating_sub((saturating_sub(a, b)), a), Nat::Zero)
+machine sub_le(
+    a: Nat,
+    b: Nat
+) -> Nat
+    terminates by b
+    ensures |proof|::Identity::<Nat>(saturating_sub((saturating_sub(a, b)), a), Nat::Zero)
 {
     transition b {
         Nat::Zero -> sle_zero(a),
         Nat::Succ { prev as q } -> sle_step(a, q)
     }
 
-    machine sle_zero(a: Nat) -> Nat {
+    machine sle_zero(
+        a: Nat
+    ) -> Nat {
         _ = sub_self(a);
-        transition { _ -> Nat::Zero }
+        transition {
+            _ -> Nat::Zero
+        }
     }
 
-    machine sle_step(a: Nat, q: Nat) -> Nat {
+    machine sle_step(
+        a: Nat,
+        q: Nat
+    ) -> Nat {
         _ = pred_le_left((saturating_sub(a, q)), a);
-        transition { _ -> (sub_le(a, q)) }
+        transition {
+            _ -> (sub_le(a, q))
+        }
     }
 }
 
@@ -602,22 +759,26 @@ ensures
 // first successor from Succ(result). Two succ_sub_succ citations reduce the
 // goal to sub_le. A recursive call on this computed result can cite the law
 // to establish strict descent without a structural-subterm argument.
-machine sub_lt_succ(a: Nat, b: Nat) -> Nat
-ensures
-    |proof|::Identity::<Nat>(
-        saturating_sub(Nat::Succ { prev: (saturating_sub(Nat::Succ { prev: a }, Nat::Succ { prev: b })) }, Nat::Succ { prev: a }),
-        Nat::Zero
-    )
+machine sub_lt_succ(
+    a: Nat,
+    b: Nat
+) -> Nat
+    ensures |proof|::Identity::<Nat>(saturating_sub(Nat::Succ { prev: (saturating_sub(Nat::Succ { prev: a }, Nat::Succ { prev: b })) }, Nat::Succ { prev: a }), Nat::Zero)
 {
     transition {
         _ -> slt_body(a, b)
     }
 
-    machine slt_body(a: Nat, b: Nat) -> Nat {
+    machine slt_body(
+        a: Nat,
+        b: Nat
+    ) -> Nat {
         _ = succ_sub_succ(a, b);
         _ = succ_sub_succ((saturating_sub(a, b)), a);
         _ = sub_le(a, b);
-        transition { _ -> Nat::Zero }
+        transition {
+            _ -> Nat::Zero
+        }
     }
 }
 
@@ -625,25 +786,28 @@ ensures
 // `saturating_sub(a, Succ(pb)) < a`. The `Zero` arm contradicts the premise;
 // the `Succ` arm strips two `Succ` layers with `succ_sub_succ` and finishes
 // with `sub_le`.
-machine sub_lt_of_le(pb: Nat, a: Nat) -> Nat
-requires
-    |proof|::Identity::<Nat>(saturating_sub(Nat::Succ { prev: pb }, a), Nat::Zero)
-ensures
-    |proof|::Identity::<Nat>(
-        saturating_sub(Nat::Succ { prev: (saturating_sub(a, Nat::Succ { prev: pb })) }, a),
-        Nat::Zero
-    )
+machine sub_lt_of_le(
+    pb: Nat,
+    a: Nat
+) -> Nat
+    requires |proof|::Identity::<Nat>(saturating_sub(Nat::Succ { prev: pb }, a), Nat::Zero)
+    ensures |proof|::Identity::<Nat>(saturating_sub(Nat::Succ { prev: (saturating_sub(a, Nat::Succ { prev: pb })) }, a), Nat::Zero)
 {
     transition a {
         Nat::Zero -> Nat::Zero,
         Nat::Succ { prev as pa } -> slol_step(pa, pb)
     }
 
-    machine slol_step(pa: Nat, pb: Nat) -> Nat {
+    machine slol_step(
+        pa: Nat,
+        pb: Nat
+    ) -> Nat {
         _ = succ_sub_succ(pa, pb);
         _ = succ_sub_succ((saturating_sub(pa, pb)), pa);
         _ = sub_le(pa, pb);
-        transition { _ -> Nat::Zero }
+        transition {
+            _ -> Nat::Zero
+        }
     }
 }
 
@@ -654,32 +818,38 @@ ensures
 // b)` by repeated subtraction, cites this law at its actual operands to
 // establish the required decrease. The Zero arm contradicts the positive-b premise;
 // the Succ arm uses sub_lt_of_le with the exposed predecessor.
-public machine sub_lt(a: Nat, b: Nat) -> Nat
-requires
-    |proof|::Identity::<Nat>(saturating_sub(Nat::Succ { prev: Nat::Zero }, b), Nat::Zero),
-    |proof|::Identity::<Nat>(saturating_sub(b, a), Nat::Zero)
-ensures
-    |proof|::Identity::<Nat>(saturating_sub(Nat::Succ { prev: (saturating_sub(a, b)) }, a), Nat::Zero)
+public machine sub_lt(
+    a: Nat,
+    b: Nat
+) -> Nat
+    requires |proof|::Identity::<Nat>(saturating_sub(Nat::Succ { prev: Nat::Zero }, b), Nat::Zero), |proof|::Identity::<Nat>(saturating_sub(b, a), Nat::Zero)
+    ensures |proof|::Identity::<Nat>(saturating_sub(Nat::Succ { prev: (saturating_sub(a, b)) }, a), Nat::Zero)
 {
     transition b {
         Nat::Zero -> Nat::Zero,
         Nat::Succ { prev as pb } -> slt_of(pb, a)
     }
 
-    machine slt_of(pb: Nat, a: Nat) -> Nat {
+    machine slt_of(
+        pb: Nat,
+        a: Nat
+    ) -> Nat {
         _ = sub_lt_of_le(pb, a);
-        transition { _ -> Nat::Zero }
+        transition {
+            _ -> Nat::Zero
+        }
     }
 }
 
 // pred is injective off zero: pred(x) == Succ w entails x == Succ (Succ w).
 // Case on x: the Zero arm is vacuous (pred(Zero) computes to Zero, which
 // clashes with Succ w); the Succ arm's premise rewrites the payload.
-machine pred_eq_succ(x: Nat, w: Nat) -> Nat
-requires
-    |proof|::Identity::<Nat>(pred(x), Nat::Succ { prev: w })
-ensures
-    |proof|::Identity::<Nat>(x, Nat::Succ { prev: Nat::Succ { prev: w } })
+machine pred_eq_succ(
+    x: Nat,
+    w: Nat
+) -> Nat
+    requires |proof|::Identity::<Nat>(pred(x), Nat::Succ { prev: w })
+    ensures |proof|::Identity::<Nat>(x, Nat::Succ { prev: Nat::Succ { prev: w } })
 {
     transition x {
         Nat::Zero -> Nat::Zero,
@@ -693,22 +863,30 @@ ensures
 // unfolds the premise to pred(saturating_sub(b, pa)) == Succ w, cites pred_eq_succ
 // to recover saturating_sub(b, pa) == Succ (Succ w), takes the inductive hypothesis
 // at (pa, b, Succ w), and closes through add_succ_law.
-machine sub_eq_add(a: Nat, b: Nat, w: Nat) -> Nat
-terminates by a
-requires
-    |proof|::Identity::<Nat>(saturating_sub(b, a), Nat::Succ { prev: w })
-ensures
-    |proof|::Identity::<Nat>(b, add(a, Nat::Succ { prev: w }))
+machine sub_eq_add(
+    a: Nat,
+    b: Nat,
+    w: Nat
+) -> Nat
+    terminates by a
+    requires |proof|::Identity::<Nat>(saturating_sub(b, a), Nat::Succ { prev: w })
+    ensures |proof|::Identity::<Nat>(b, add(a, Nat::Succ { prev: w }))
 {
     transition a {
         Nat::Zero -> Nat::Zero,
         Nat::Succ { prev as pa } -> sea_step(pa, b, w)
     }
 
-    machine sea_step(pa: Nat, b: Nat, w: Nat) -> Nat {
+    machine sea_step(
+        pa: Nat,
+        b: Nat,
+        w: Nat
+    ) -> Nat {
         _ = pred_eq_succ((saturating_sub(b, pa)), w);
         _ = add_succ_law(pa, Nat::Succ { prev: w });
-        transition { _ -> (sub_eq_add(pa, b, Nat::Succ { prev: w })) }
+        transition {
+            _ -> (sub_eq_add(pa, b, Nat::Succ { prev: w }))
+        }
     }
 }
 
@@ -716,118 +894,151 @@ ensures
 // premise-free, induction on `a`. The Zero arm computes both sides down to
 // sub_zero_left's fact; the Succ arm strips one Succ from each side with
 // succ_sub_succ and is the inductive hypothesis.
-machine le_add(a: Nat, w: Nat) -> Nat
-terminates by a
-ensures
-    |proof|::Identity::<Nat>(
-        saturating_sub(Nat::Succ { prev: a }, (add(a, Nat::Succ { prev: w }))),
-        Nat::Zero
-    )
+machine le_add(
+    a: Nat,
+    w: Nat
+) -> Nat
+    terminates by a
+    ensures |proof|::Identity::<Nat>(saturating_sub(Nat::Succ { prev: a }, (add(a, Nat::Succ { prev: w }))), Nat::Zero)
 {
     transition a {
         Nat::Zero -> la_zero(w),
         Nat::Succ { prev as pa } -> la_step(pa, w)
     }
 
-    machine la_zero(w: Nat) -> Nat {
+    machine la_zero(
+        w: Nat
+    ) -> Nat {
         _ = succ_sub_succ(Nat::Zero, w);
         _ = sub_zero_left(w);
-        transition { _ -> Nat::Zero }
+        transition {
+            _ -> Nat::Zero
+        }
     }
 
-    machine la_step(pa: Nat, w: Nat) -> Nat {
+    machine la_step(
+        pa: Nat,
+        w: Nat
+    ) -> Nat {
         _ = succ_sub_succ(Nat::Succ { prev: pa }, (add(pa, Nat::Succ { prev: w })));
-        transition { _ -> (le_add(pa, w)) }
+        transition {
+            _ -> (le_add(pa, w))
+        }
     }
 }
 
 // Strict order from a positive difference: `saturating_sub(b, a) == Succ(w)`
 // implies `a < b` (`saturating_sub(Succ(a), b) == Zero`). Reconstructs
 // `b == add(a, Succ(w))` with `sub_eq_add` and applies `le_add`.
-public machine lt_of_sub_pos(a: Nat, b: Nat, w: Nat) -> Nat
-requires
-    |proof|::Identity::<Nat>(saturating_sub(b, a), Nat::Succ { prev: w })
-ensures
-    |proof|::Identity::<Nat>(saturating_sub(Nat::Succ { prev: a }, b), Nat::Zero)
+public machine lt_of_sub_pos(
+    a: Nat,
+    b: Nat,
+    w: Nat
+) -> Nat
+    requires |proof|::Identity::<Nat>(saturating_sub(b, a), Nat::Succ { prev: w })
+    ensures |proof|::Identity::<Nat>(saturating_sub(Nat::Succ { prev: a }, b), Nat::Zero)
 {
     transition {
         _ -> lsp_body(a, b, w)
     }
 
-    machine lsp_body(a: Nat, b: Nat, w: Nat) -> Nat {
+    machine lsp_body(
+        a: Nat,
+        b: Nat,
+        w: Nat
+    ) -> Nat {
         _ = sub_eq_add(a, b, w);
         _ = le_add(a, w);
-        transition { _ -> Nat::Zero }
+        transition {
+            _ -> Nat::Zero
+        }
     }
 }
 
 // One is at most any successor: saturating_sub(Succ Zero, Succ pb) == Zero --
 // premise-free, flat (strip the pair, annihilate on the left). The site
 // fact a positive divisor `Succ pb` gives for `mod`'s and `div`'s premise.
-public machine le_one_succ(pb: Nat) -> Nat
-ensures
-    |proof|::Identity::<Nat>(
-        saturating_sub(Nat::Succ { prev: Nat::Zero }, Nat::Succ { prev: pb }),
-        Nat::Zero
-    )
+public machine le_one_succ(
+    pb: Nat
+) -> Nat
+    ensures |proof|::Identity::<Nat>(saturating_sub(Nat::Succ { prev: Nat::Zero }, Nat::Succ { prev: pb }), Nat::Zero)
 {
     transition {
         _ -> los_body(pb)
     }
 
-    machine los_body(pb: Nat) -> Nat {
+    machine los_body(
+        pb: Nat
+    ) -> Nat {
         _ = succ_sub_succ(Nat::Zero, pb);
         _ = sub_zero_left(pb);
-        transition { _ -> Nat::Zero }
+        transition {
+            _ -> Nat::Zero
+        }
     }
 }
 
 // For `r < k`, subtracting `r` leaves one more than subtracting `Succ(r)`:
 // `saturating_sub(k, r) == Succ(saturating_sub(k, Succ(r)))`. `sub_succ_left`
 // proves the matching step when the successor is on the left.
-machine sub_succ_left(j: Nat, r: Nat) -> Nat
-terminates by r
-requires
-    |proof|::Identity::<Nat>(saturating_sub(r, j), Nat::Zero)
-ensures
-    |proof|::Identity::<Nat>(saturating_sub(Nat::Succ { prev: j }, r), Nat::Succ { prev: saturating_sub(j, r) })
+machine sub_succ_left(
+    j: Nat,
+    r: Nat
+) -> Nat
+    terminates by r
+    requires |proof|::Identity::<Nat>(saturating_sub(r, j), Nat::Zero)
+    ensures |proof|::Identity::<Nat>(saturating_sub(Nat::Succ { prev: j }, r), Nat::Succ { prev: saturating_sub(j, r) })
 {
     transition r {
         Nat::Zero -> Nat::Zero,
         Nat::Succ { prev as pr } -> ssl_step(j, pr)
     }
 
-    machine ssl_step(j: Nat, pr: Nat) -> Nat {
+    machine ssl_step(
+        j: Nat,
+        pr: Nat
+    ) -> Nat {
         transition j {
             Nat::Zero -> Nat::Zero,
             Nat::Succ { prev as pj } -> ssl_both(pj, pr)
         }
     }
 
-    machine ssl_both(pj: Nat, pr: Nat) -> Nat {
+    machine ssl_both(
+        pj: Nat,
+        pr: Nat
+    ) -> Nat {
         _ = succ_sub_succ(pr, pj);
         _ = succ_sub_succ(Nat::Succ { prev: pj }, pr);
         _ = succ_sub_succ(pj, pr);
-        transition { _ -> (sub_succ_left(pj, pr)) }
+        transition {
+            _ -> (sub_succ_left(pj, pr))
+        }
     }
 }
 
-machine sub_succ_right(r: Nat, k: Nat) -> Nat
-requires
-    |proof|::Identity::<Nat>(saturating_sub(Nat::Succ { prev: r }, k), Nat::Zero)
-ensures
-    |proof|::Identity::<Nat>(saturating_sub(k, r), Nat::Succ { prev: saturating_sub(k, Nat::Succ { prev: r }) })
+machine sub_succ_right(
+    r: Nat,
+    k: Nat
+) -> Nat
+    requires |proof|::Identity::<Nat>(saturating_sub(Nat::Succ { prev: r }, k), Nat::Zero)
+    ensures |proof|::Identity::<Nat>(saturating_sub(k, r), Nat::Succ { prev: saturating_sub(k, Nat::Succ { prev: r }) })
 {
     transition k {
         Nat::Zero -> Nat::Zero,
         Nat::Succ { prev as j } -> ssr_step(r, j)
     }
 
-    machine ssr_step(r: Nat, j: Nat) -> Nat {
+    machine ssr_step(
+        r: Nat,
+        j: Nat
+    ) -> Nat {
         _ = succ_sub_succ(r, j);
         _ = succ_sub_succ(j, r);
         _ = sub_succ_left(j, r);
-        transition { _ -> Nat::Zero }
+        transition {
+            _ -> Nat::Zero
+        }
     }
 }
 
@@ -843,15 +1054,25 @@ public data Division {
     remainder: Nat;
 }
 
-machine divide_step(n: Nat, k: Nat, q: Nat, c: Nat) -> Division
-terminates by n
+machine divide_step(
+    n: Nat,
+    k: Nat,
+    q: Nat,
+    c: Nat
+) -> Division
+    terminates by n
 {
     transition n {
         Nat::Zero -> (Division { quotient: q, remainder: saturating_sub(k, c) }),
         Nat::Succ { prev } -> divide_next(prev, k, q, c)
     }
 
-    machine divide_next(prev: Nat, k: Nat, q: Nat, c: Nat) -> Division {
+    machine divide_next(
+        prev: Nat,
+        k: Nat,
+        q: Nat,
+        c: Nat
+    ) -> Division {
         transition c {
             Nat::Zero -> (divide_step(prev, k, Nat::Succ { prev: q }, k)),
             Nat::Succ { prev as rest } -> (divide_step(prev, k, q, rest))
@@ -864,78 +1085,122 @@ terminates by n
 // quotient * Succ(k) + remainder == n + (q * Succ(k) + (k - c)). Induction
 // on `n`; a reset cites `sub_self(k)` for its new countdown and a count down
 // steps `k - c` with `sub_succ_right`.
-machine divide_reconstructs(n: Nat, k: Nat, q: Nat, c: Nat) -> Nat
-terminates by n
-requires
-    |proof|::Identity::<Nat>(saturating_sub(c, k), Nat::Zero)
-ensures
-    |proof|::Identity::<Nat>(
-        add(mul(divide_step(n, k, q, c).quotient, Nat::Succ { prev: k }), divide_step(n, k, q, c).remainder),
-        add(n, add(mul(q, Nat::Succ { prev: k }), saturating_sub(k, c)))
-    )
+machine divide_reconstructs(
+    n: Nat,
+    k: Nat,
+    q: Nat,
+    c: Nat
+) -> Nat
+    terminates by n
+    requires |proof|::Identity::<Nat>(saturating_sub(c, k), Nat::Zero)
+    ensures |proof|::Identity::<Nat>(add(mul(divide_step(n, k, q, c).quotient, Nat::Succ { prev: k }), divide_step(n, k, q, c).remainder), add(n, add(mul(q, Nat::Succ { prev: k }), saturating_sub(k, c))))
 {
     transition n {
         Nat::Zero -> Nat::Zero,
         Nat::Succ { prev } -> dr_step(prev, k, q, c)
     }
 
-    machine dr_step(prev: Nat, k: Nat, q: Nat, c: Nat) -> Nat {
+    machine dr_step(
+        prev: Nat,
+        k: Nat,
+        q: Nat,
+        c: Nat
+    ) -> Nat {
         transition c {
             Nat::Zero -> dr_reset(prev, k, q),
             Nat::Succ { prev as rest } -> dr_count(prev, k, q, rest)
         }
     }
 
-    machine dr_reset(prev: Nat, k: Nat, q: Nat) -> Nat {
+    machine dr_reset(
+        prev: Nat,
+        k: Nat,
+        q: Nat
+    ) -> Nat {
         _ = sub_self(k);
         _ = add_zero_right(add(Nat::Succ { prev: k }, mul(q, Nat::Succ { prev: k })));
         _ = add_succ_law(prev, add(k, mul(q, Nat::Succ { prev: k })));
-        transition { _ -> (divide_reconstructs(prev, k, Nat::Succ { prev: q }, k)) }
+        transition {
+            _ -> (divide_reconstructs(prev, k, Nat::Succ { prev: q }, k))
+        }
     }
 
-    machine dr_count(prev: Nat, k: Nat, q: Nat, rest: Nat) -> Nat {
+    machine dr_count(
+        prev: Nat,
+        k: Nat,
+        q: Nat,
+        rest: Nat
+    ) -> Nat {
         _ = le_of_succ_le(rest, k);
         _ = sub_succ_right(rest, k);
         _ = add_succ_law(mul(q, Nat::Succ { prev: k }), saturating_sub(k, Nat::Succ { prev: rest }));
         _ = add_succ_law(prev, add(mul(q, Nat::Succ { prev: k }), saturating_sub(k, Nat::Succ { prev: rest })));
-        transition { _ -> (divide_reconstructs(prev, k, q, rest)) }
+        transition {
+            _ -> (divide_reconstructs(prev, k, q, rest))
+        }
     }
 }
 
 // The helper's remainder never exceeds `k` while the countdown does not:
 // saturating_sub(remainder, k) == Zero. Induction on `n`.
-machine divide_bounds(n: Nat, k: Nat, q: Nat, c: Nat) -> Nat
-terminates by n
-requires
-    |proof|::Identity::<Nat>(saturating_sub(c, k), Nat::Zero)
-ensures
-    |proof|::Identity::<Nat>(saturating_sub(divide_step(n, k, q, c).remainder, k), Nat::Zero)
+machine divide_bounds(
+    n: Nat,
+    k: Nat,
+    q: Nat,
+    c: Nat
+) -> Nat
+    terminates by n
+    requires |proof|::Identity::<Nat>(saturating_sub(c, k), Nat::Zero)
+    ensures |proof|::Identity::<Nat>(saturating_sub(divide_step(n, k, q, c).remainder, k), Nat::Zero)
 {
     transition n {
         Nat::Zero -> db_done(k, c),
         Nat::Succ { prev } -> db_step(prev, k, q, c)
     }
 
-    machine db_done(k: Nat, c: Nat) -> Nat {
+    machine db_done(
+        k: Nat,
+        c: Nat
+    ) -> Nat {
         _ = sub_le(k, c);
-        transition { _ -> Nat::Zero }
+        transition {
+            _ -> Nat::Zero
+        }
     }
 
-    machine db_step(prev: Nat, k: Nat, q: Nat, c: Nat) -> Nat {
+    machine db_step(
+        prev: Nat,
+        k: Nat,
+        q: Nat,
+        c: Nat
+    ) -> Nat {
         transition c {
             Nat::Zero -> db_reset(prev, k, q),
             Nat::Succ { prev as rest } -> db_count(prev, k, q, rest)
         }
     }
 
-    machine db_reset(prev: Nat, k: Nat, q: Nat) -> Nat {
+    machine db_reset(
+        prev: Nat,
+        k: Nat,
+        q: Nat
+    ) -> Nat {
         _ = sub_self(k);
-        transition { _ -> (divide_bounds(prev, k, Nat::Succ { prev: q }, k)) }
+        transition {
+            _ -> (divide_bounds(prev, k, Nat::Succ { prev: q }, k))
+        }
     }
 
-    machine db_count(prev: Nat, k: Nat, q: Nat, rest: Nat) -> Nat {
+    machine db_count(
+        prev: Nat,
+        k: Nat,
+        q: Nat,
+        rest: Nat
+    ) -> Nat {
         _ = le_of_succ_le(rest, k);
-        transition { _ -> (divide_bounds(prev, k, q, rest)) }
+        transition {
+            _ -> (divide_bounds(prev, k, q, rest))
+        }
     }
 }
 
@@ -943,9 +1208,11 @@ ensures
 // `divide_step` starting at quotient `Zero` and countdown `k`. `mod` ensures
 // `mod(a, b) < b`, and `div_mod_reconstruction` proves
 // `div(a, b) * b + mod(a, b) == a`. Lean analogs: `Nat.div`, `Nat.mod`.
-public machine div(a: Nat, b: Nat) -> Nat
-requires
-    |proof|::Identity::<Nat>(saturating_sub(Nat::Succ { prev: Nat::Zero }, b), Nat::Zero)
+public machine div(
+    a: Nat,
+    b: Nat
+) -> Nat
+    requires |proof|::Identity::<Nat>(saturating_sub(Nat::Succ { prev: Nat::Zero }, b), Nat::Zero)
 {
     transition b {
         Nat::Zero -> Nat::Zero,
@@ -953,41 +1220,53 @@ requires
     }
 }
 
-public machine mod(a: Nat, b: Nat) -> Nat
-requires
-    |proof|::Identity::<Nat>(saturating_sub(Nat::Succ { prev: Nat::Zero }, b), Nat::Zero)
-ensures
-    |proof|::Identity::<Nat>(saturating_sub(Nat::Succ { prev: result }, b), Nat::Zero)
+public machine mod(
+    a: Nat,
+    b: Nat
+) -> Nat
+    requires |proof|::Identity::<Nat>(saturating_sub(Nat::Succ { prev: Nat::Zero }, b), Nat::Zero)
+    ensures |proof|::Identity::<Nat>(saturating_sub(Nat::Succ { prev: result }, b), Nat::Zero)
 {
     transition b {
         Nat::Zero -> Nat::Zero,
         Nat::Succ { prev as k } -> mod_of(a, k)
     }
 
-    machine mod_of(a: Nat, k: Nat) -> Nat {
+    machine mod_of(
+        a: Nat,
+        k: Nat
+    ) -> Nat {
         _ = sub_self(k);
         _ = divide_bounds(a, k, Nat::Zero, k);
         _ = succ_sub_succ(divide_step(a, k, Nat::Zero, k).remainder, k);
-        transition { _ -> (divide_step(a, k, Nat::Zero, k).remainder) }
+        transition {
+            _ -> (divide_step(a, k, Nat::Zero, k).remainder)
+        }
     }
 }
 
-public machine div_mod_reconstruction(a: Nat, b: Nat) -> Nat
-requires
-    |proof|::Identity::<Nat>(saturating_sub(Nat::Succ { prev: Nat::Zero }, b), Nat::Zero)
-ensures
-    |proof|::Identity::<Nat>(add(mul(div(a, b), b), mod(a, b)), a)
+public machine div_mod_reconstruction(
+    a: Nat,
+    b: Nat
+) -> Nat
+    requires |proof|::Identity::<Nat>(saturating_sub(Nat::Succ { prev: Nat::Zero }, b), Nat::Zero)
+    ensures |proof|::Identity::<Nat>(add(mul(div(a, b), b), mod(a, b)), a)
 {
     transition b {
         Nat::Zero -> Nat::Zero,
         Nat::Succ { prev as k } -> dmr_of(a, k)
     }
 
-    machine dmr_of(a: Nat, k: Nat) -> Nat {
+    machine dmr_of(
+        a: Nat,
+        k: Nat
+    ) -> Nat {
         _ = sub_self(k);
         _ = divide_reconstructs(a, k, Nat::Zero, k);
         _ = add_zero_right(a);
-        transition { _ -> Nat::Zero }
+        transition {
+            _ -> Nat::Zero
+        }
     }
 }
 
@@ -996,43 +1275,62 @@ ensures
 // forces successors on the right (each premise would otherwise equate a
 // successor with zero), and succ_sub_succ strips the three pairs. Lean
 // analog: Nat.le_trans.
-machine le_trans(x: Nat, y: Nat, z: Nat) -> Nat
-terminates by x
-requires
-    |proof|::Identity::<Nat>(saturating_sub(x, y), Nat::Zero),
-    |proof|::Identity::<Nat>(saturating_sub(y, z), Nat::Zero)
-ensures
-    |proof|::Identity::<Nat>(saturating_sub(x, z), Nat::Zero)
+machine le_trans(
+    x: Nat,
+    y: Nat,
+    z: Nat
+) -> Nat
+    terminates by x
+    requires |proof|::Identity::<Nat>(saturating_sub(x, y), Nat::Zero), |proof|::Identity::<Nat>(saturating_sub(y, z), Nat::Zero)
+    ensures |proof|::Identity::<Nat>(saturating_sub(x, z), Nat::Zero)
 {
     transition x {
         Nat::Zero -> lt_zero(z),
         Nat::Succ { prev } -> lt_left(prev, y, z)
     }
 
-    machine lt_zero(z: Nat) -> Nat {
+    machine lt_zero(
+        z: Nat
+    ) -> Nat {
         _ = sub_zero_left(z);
-        transition { _ -> Nat::Zero }
+        transition {
+            _ -> Nat::Zero
+        }
     }
 
-    machine lt_left(prev: Nat, y: Nat, z: Nat) -> Nat {
+    machine lt_left(
+        prev: Nat,
+        y: Nat,
+        z: Nat
+    ) -> Nat {
         transition y {
             Nat::Zero -> Nat::Zero,
             Nat::Succ { prev as py } -> lt_middle(prev, py, z)
         }
     }
 
-    machine lt_middle(prev: Nat, py: Nat, z: Nat) -> Nat {
+    machine lt_middle(
+        prev: Nat,
+        py: Nat,
+        z: Nat
+    ) -> Nat {
         transition z {
             Nat::Zero -> Nat::Zero,
             Nat::Succ { prev as pz } -> lt_all(prev, py, pz)
         }
     }
 
-    machine lt_all(px: Nat, py: Nat, pz: Nat) -> Nat {
+    machine lt_all(
+        px: Nat,
+        py: Nat,
+        pz: Nat
+    ) -> Nat {
         _ = succ_sub_succ(px, py);
         _ = succ_sub_succ(py, pz);
         _ = succ_sub_succ(px, pz);
-        transition { _ -> (le_trans(px, py, pz)) }
+        transition {
+            _ -> (le_trans(px, py, pz))
+        }
     }
 }
 
@@ -1042,28 +1340,47 @@ ensures
 // alone for up to `n` steps, and `gcd(a, b)` calls `gcd_within(b, a, b)`.
 // `gcd_within_agrees` proves that any bound `n >= b` produces the same
 // result. Lean analog: `Nat.gcd`.
-machine gcd_within(n: Nat, a: Nat, b: Nat) -> Nat
-terminates by n
+machine gcd_within(
+    n: Nat,
+    a: Nat,
+    b: Nat
+) -> Nat
+    terminates by n
 {
     transition n {
         Nat::Zero -> (a),
         Nat::Succ { prev } -> gcd_within_step(prev, a, b)
     }
 
-    machine gcd_within_step(prev: Nat, a: Nat, b: Nat) -> Nat {
+    machine gcd_within_step(
+        prev: Nat,
+        a: Nat,
+        b: Nat
+    ) -> Nat {
         transition b {
             Nat::Zero -> (a),
             Nat::Succ { prev as pb } -> gcd_within_next(prev, a, pb)
         }
     }
 
-    machine gcd_within_next(prev: Nat, a: Nat, pb: Nat) -> Nat {
-        transition { _ -> (gcd_within(prev, Nat::Succ { prev: pb }, divide_step(a, pb, Nat::Zero, pb).remainder)) }
+    machine gcd_within_next(
+        prev: Nat,
+        a: Nat,
+        pb: Nat
+    ) -> Nat {
+        transition {
+            _ -> (gcd_within(prev, Nat::Succ { prev: pb }, divide_step(a, pb, Nat::Zero, pb).remainder))
+        }
     }
 }
 
-public machine gcd(a: Nat, b: Nat) -> Nat {
-    transition { _ -> (gcd_within(b, a, b)) }
+public machine gcd(
+    a: Nat,
+    b: Nat
+) -> Nat {
+    transition {
+        _ -> (gcd_within(b, a, b))
+    }
 }
 
 // Every sufficient bound gives the same greatest common divisor: for
@@ -1072,114 +1389,225 @@ public machine gcd(a: Nat, b: Nat) -> Nat {
 // two successor bounds and a successor divisor both sides take one step
 // to the remainder, which is below the divisor and so within both smaller
 // bounds (`divide_bounds`, then `le_trans`).
-machine gcd_within_agrees(n: Nat, m: Nat, a: Nat, b: Nat) -> Nat
-terminates by n
-requires
-    |proof|::Identity::<Nat>(saturating_sub(b, n), Nat::Zero),
-    |proof|::Identity::<Nat>(saturating_sub(b, m), Nat::Zero)
-ensures
-    |proof|::Identity::<Nat>(gcd_within(n, a, b), gcd_within(m, a, b))
+machine gcd_within_agrees(
+    n: Nat,
+    m: Nat,
+    a: Nat,
+    b: Nat
+) -> Nat
+    terminates by n
+    requires |proof|::Identity::<Nat>(saturating_sub(b, n), Nat::Zero), |proof|::Identity::<Nat>(saturating_sub(b, m), Nat::Zero)
+    ensures |proof|::Identity::<Nat>(gcd_within(n, a, b), gcd_within(m, a, b))
 {
     transition n {
         Nat::Zero -> gwa_none(m, a, b),
         Nat::Succ { prev } -> gwa_some(prev, m, a, b)
     }
 
-    machine gwa_none(m: Nat, a: Nat, b: Nat) -> Nat {
+    machine gwa_none(
+        m: Nat,
+        a: Nat,
+        b: Nat
+    ) -> Nat {
         transition b {
             Nat::Zero -> gwa_divisor_zero(m, a),
             Nat::Succ { prev as pb } -> Nat::Zero
         }
     }
 
-    machine gwa_divisor_zero(m: Nat, a: Nat) -> Nat {
+    machine gwa_divisor_zero(
+        m: Nat,
+        a: Nat
+    ) -> Nat {
         transition m {
             Nat::Zero -> Nat::Zero,
             Nat::Succ { prev as pm } -> Nat::Zero
         }
     }
 
-    machine gwa_some(pn: Nat, m: Nat, a: Nat, b: Nat) -> Nat {
+    machine gwa_some(
+        pn: Nat,
+        m: Nat,
+        a: Nat,
+        b: Nat
+    ) -> Nat {
         transition m {
             Nat::Zero -> gwa_other_none(pn, a, b),
             Nat::Succ { prev as pm } -> gwa_both(pn, pm, a, b)
         }
     }
 
-    machine gwa_other_none(pn: Nat, a: Nat, b: Nat) -> Nat {
+    machine gwa_other_none(
+        pn: Nat,
+        a: Nat,
+        b: Nat
+    ) -> Nat {
         transition b {
             Nat::Zero -> Nat::Zero,
             Nat::Succ { prev as pb } -> Nat::Zero
         }
     }
 
-    machine gwa_both(pn: Nat, pm: Nat, a: Nat, b: Nat) -> Nat {
+    machine gwa_both(
+        pn: Nat,
+        pm: Nat,
+        a: Nat,
+        b: Nat
+    ) -> Nat {
         transition b {
             Nat::Zero -> Nat::Zero,
             Nat::Succ { prev as pb } -> gwa_step(pn, pm, a, pb)
         }
     }
 
-    machine gwa_step(pn: Nat, pm: Nat, a: Nat, pb: Nat) -> Nat {
+    machine gwa_step(
+        pn: Nat,
+        pm: Nat,
+        a: Nat,
+        pb: Nat
+    ) -> Nat {
         _ = sub_self(pb);
         _ = divide_bounds(a, pb, Nat::Zero, pb);
         _ = succ_sub_succ(pb, pn);
         _ = succ_sub_succ(pb, pm);
         _ = le_trans(divide_step(a, pb, Nat::Zero, pb).remainder, pb, pn);
         _ = le_trans(divide_step(a, pb, Nat::Zero, pb).remainder, pb, pm);
-        transition { _ -> (gcd_within_agrees(pn, pm, Nat::Succ { prev: pb }, divide_step(a, pb, Nat::Zero, pb).remainder)) }
+        transition {
+            _ -> (gcd_within_agrees(pn, pm, Nat::Succ { prev: pb }, divide_step(a, pb, Nat::Zero, pb).remainder))
+        }
     }
 }
 
 // Euclid's step as a law of `gcd`, on every input with a positive
 // divisor: gcd(a, b) == gcd(b, mod(a, b)). Both sides are `gcd_within` at
 // different bounds, which agree.
-public machine gcd_step(a: Nat, b: Nat) -> Nat
-requires
-    |proof|::Identity::<Nat>(saturating_sub(Nat::Succ { prev: Nat::Zero }, b), Nat::Zero)
-ensures
-    |proof|::Identity::<Nat>(gcd(a, b), gcd(b, mod(a, b)))
+public machine gcd_step(
+    a: Nat,
+    b: Nat
+) -> Nat
+    requires |proof|::Identity::<Nat>(saturating_sub(Nat::Succ { prev: Nat::Zero }, b), Nat::Zero)
+    ensures |proof|::Identity::<Nat>(gcd(a, b), gcd(b, mod(a, b)))
 {
     transition b {
         Nat::Zero -> Nat::Zero,
         Nat::Succ { prev as pb } -> gs_of(a, pb)
     }
 
-    machine gs_of(a: Nat, pb: Nat) -> Nat {
+    machine gs_of(
+        a: Nat,
+        pb: Nat
+    ) -> Nat {
         _ = sub_self(pb);
         _ = divide_bounds(a, pb, Nat::Zero, pb);
         _ = sub_self(divide_step(a, pb, Nat::Zero, pb).remainder);
         _ = gcd_within_agrees(pb, divide_step(a, pb, Nat::Zero, pb).remainder, Nat::Succ { prev: pb }, divide_step(a, pb, Nat::Zero, pb).remainder);
-        transition { _ -> Nat::Zero }
+        transition {
+            _ -> Nat::Zero
+        }
+    }
+}
+
+// Any bounded Euclidean GCD whose first argument is positive stays positive:
+// base cases return `left`, and each recursive step replaces `left` with the
+// positive divisor `Succ(predecessor)`.
+machine gcd_within_positive_left(
+    bound: Nat,
+    left: Nat,
+    right: Nat
+)
+    terminates by bound
+    requires |proof|::Identity::<Nat>(saturating_sub(Nat::Succ { prev: Nat::Zero }, left), Nat::Zero)
+    ensures |proof|::Identity::<Nat>(saturating_sub(Nat::Succ { prev: Nat::Zero }, gcd_within(bound, left, right)), Nat::Zero)
+{
+    transition bound {
+        Nat::Zero -> done(),
+        Nat::Succ { prev } -> check_right(prev, left, right)
+    }
+
+    machine done() {
+    }
+
+    machine check_right(
+        prev: Nat,
+        left: Nat,
+        right: Nat
+    ) {
+        transition right {
+            Nat::Zero -> done(),
+            Nat::Succ { prev as predecessor } -> step(prev, left, predecessor)
+        }
+    }
+
+    machine step(
+        prev: Nat,
+        left: Nat,
+        predecessor: Nat
+    ) {
+        _ = le_one_succ(predecessor);
+        gcd_within_positive_left(prev, Nat::Succ { prev: predecessor }, divide_step(left, predecessor, Nat::Zero, predecessor).remainder);
+    }
+}
+
+// A positive second argument guarantees a positive greatest common divisor.
+public machine gcd_positive(
+    left: Nat,
+    right: Nat
+)
+    requires |proof|::Identity::<Nat>(saturating_sub(Nat::Succ { prev: Nat::Zero }, right), Nat::Zero)
+    ensures |proof|::Identity::<Nat>(saturating_sub(Nat::Succ { prev: Nat::Zero }, gcd(left, right)), Nat::Zero)
+{
+    transition right {
+        Nat::Zero -> impossible(),
+        Nat::Succ { prev as predecessor } -> step(left, predecessor)
+    }
+
+    machine impossible() {
+        _ = not_succ_le_zero(Nat::Zero);
+    }
+
+    machine step(
+        left: Nat,
+        predecessor: Nat
+    ) {
+        _ = le_one_succ(predecessor);
+        gcd_within_positive_left(predecessor, Nat::Succ { prev: predecessor }, divide_step(left, predecessor, Nat::Zero, predecessor).remainder);
     }
 }
 
 // Antisymmetry of `<=`: `x <= y` and `y <= x` imply `x == y`. Proved by
 // induction on `x` and case analysis on `y`. Lean analog: `Nat.le_antisymm`.
-machine le_antisymm(x: Nat, y: Nat) -> Nat
-terminates by x
-requires
-    |proof|::Identity::<Nat>(saturating_sub(x, y), Nat::Zero),
-    |proof|::Identity::<Nat>(saturating_sub(y, x), Nat::Zero)
-ensures
-    |proof|::Identity::<Nat>(x, y)
+machine le_antisymm(
+    x: Nat,
+    y: Nat
+) -> Nat
+    terminates by x
+    requires |proof|::Identity::<Nat>(saturating_sub(x, y), Nat::Zero), |proof|::Identity::<Nat>(saturating_sub(y, x), Nat::Zero)
+    ensures |proof|::Identity::<Nat>(x, y)
 {
     transition x {
         Nat::Zero -> Nat::Zero,
         Nat::Succ { prev as px } -> lea_succ(px, y)
     }
 
-    machine lea_succ(px: Nat, y: Nat) -> Nat {
+    machine lea_succ(
+        px: Nat,
+        y: Nat
+    ) -> Nat {
         transition y {
             Nat::Zero -> Nat::Zero,
             Nat::Succ { prev as py } -> lea_both(px, py)
         }
     }
 
-    machine lea_both(px: Nat, py: Nat) -> Nat {
+    machine lea_both(
+        px: Nat,
+        py: Nat
+    ) -> Nat {
         _ = succ_sub_succ(px, py);
         _ = succ_sub_succ(py, px);
-        transition { _ -> (le_antisymm(px, py)) }
+        transition {
+            _ -> (le_antisymm(px, py))
+        }
     }
 }
 
@@ -1187,21 +1615,28 @@ ensures
 // (`wiki/drafts/designs/computed_descent_recursion.md`): a value greater than
 // `k` and at most `Succ(k)` equals `Succ(k)`. The compiler matches this
 // statement when proving that any sufficient fuel yields the same result.
-public machine succ_of_sub_between(a: Nat, k: Nat, w: Nat) -> Nat
-requires
-    |proof|::Identity::<Nat>(saturating_sub(a, k), Nat::Succ { prev: w }),
-    |proof|::Identity::<Nat>(saturating_sub(a, Nat::Succ { prev: k }), Nat::Zero)
-ensures
-    |proof|::Identity::<Nat>(a, Nat::Succ { prev: k })
+public machine succ_of_sub_between(
+    a: Nat,
+    k: Nat,
+    w: Nat
+) -> Nat
+    requires |proof|::Identity::<Nat>(saturating_sub(a, k), Nat::Succ { prev: w }), |proof|::Identity::<Nat>(saturating_sub(a, Nat::Succ { prev: k }), Nat::Zero)
+    ensures |proof|::Identity::<Nat>(a, Nat::Succ { prev: k })
 {
     transition {
         _ -> sosb_body(a, k, w)
     }
 
-    machine sosb_body(a: Nat, k: Nat, w: Nat) -> Nat {
+    machine sosb_body(
+        a: Nat,
+        k: Nat,
+        w: Nat
+    ) -> Nat {
         _ = lt_of_sub_pos(k, a, w);
         _ = le_antisymm(a, Nat::Succ { prev: k });
-        transition { _ -> Nat::Zero }
+        transition {
+            _ -> Nat::Zero
+        }
     }
 }
 
@@ -1211,51 +1646,63 @@ ensures
 //
 // No successor is at most its predecessor (`Succ(p) ∸ p != 0`), so a unit of
 // fuel at the ranked argument always makes progress.
-public machine not_succ_le_self(p: Nat) -> Nat
-terminates by p
-requires
-    |proof|::Identity::<Nat>(saturating_sub(Nat::Succ { prev: p }, p), Nat::Zero)
-ensures
-    |proof|::Identity::<Nat>(Nat::Succ { prev: Nat::Zero }, Nat::Zero)
+public machine not_succ_le_self(
+    p: Nat
+) -> Nat
+    terminates by p
+    requires |proof|::Identity::<Nat>(saturating_sub(Nat::Succ { prev: p }, p), Nat::Zero)
+    ensures |proof|::Identity::<Nat>(Nat::Succ { prev: Nat::Zero }, Nat::Zero)
 {
     transition p {
         Nat::Zero -> Nat::Zero,
         Nat::Succ { prev as q } -> nsls_step(q)
     }
 
-    machine nsls_step(q: Nat) -> Nat {
+    machine nsls_step(
+        q: Nat
+    ) -> Nat {
         _ = succ_sub_succ(Nat::Succ { prev: q }, q);
         _ = not_succ_le_self(q);
-        transition { _ -> Nat::Zero }
+        transition {
+            _ -> Nat::Zero
+        }
     }
 }
 
 // No successor is at most zero: a recursive call owes `Succ e ∸ x = 0`, so
 // with no fuel left no call is reached.
-public machine not_succ_le_zero(e: Nat) -> Nat
-requires
-    |proof|::Identity::<Nat>(saturating_sub(Nat::Succ { prev: e }, Nat::Zero), Nat::Zero)
-ensures
-    |proof|::Identity::<Nat>(Nat::Succ { prev: Nat::Zero }, Nat::Zero)
+public machine not_succ_le_zero(
+    e: Nat
+) -> Nat
+    requires |proof|::Identity::<Nat>(saturating_sub(Nat::Succ { prev: e }, Nat::Zero), Nat::Zero)
+    ensures |proof|::Identity::<Nat>(Nat::Succ { prev: Nat::Zero }, Nat::Zero)
 {
-    transition { _ -> Nat::Zero }
+    transition {
+        _ -> Nat::Zero
+    }
 }
 
 // `Succ e <= Succ p` gives `e <= p`: a call strictly below `Succ p` is
 // within the `p` units of fuel left. Lean analog: Nat.le_of_succ_le_succ.
-public machine le_of_succ_le_succ(e: Nat, p: Nat) -> Nat
-requires
-    |proof|::Identity::<Nat>(saturating_sub(Nat::Succ { prev: e }, Nat::Succ { prev: p }), Nat::Zero)
-ensures
-    |proof|::Identity::<Nat>(saturating_sub(e, p), Nat::Zero)
+public machine le_of_succ_le_succ(
+    e: Nat,
+    p: Nat
+) -> Nat
+    requires |proof|::Identity::<Nat>(saturating_sub(Nat::Succ { prev: e }, Nat::Succ { prev: p }), Nat::Zero)
+    ensures |proof|::Identity::<Nat>(saturating_sub(e, p), Nat::Zero)
 {
     transition {
         _ -> lossls_body(e, p)
     }
 
-    machine lossls_body(e: Nat, p: Nat) -> Nat {
+    machine lossls_body(
+        e: Nat,
+        p: Nat
+    ) -> Nat {
         _ = succ_sub_succ(e, p);
-        transition { _ -> Nat::Zero }
+        transition {
+            _ -> Nat::Zero
+        }
     }
 }
 
@@ -1264,12 +1711,12 @@ ensures
 //
 // Nothing is below zero: with `a ∸ 0 == 0`, no recursive call strictly below
 // `a` can happen when no fuel remains.
-public machine not_lt_of_le_zero(e: Nat, a: Nat) -> Nat
-requires
-    |proof|::Identity::<Nat>(saturating_sub(a, Nat::Zero), Nat::Zero),
-    |proof|::Identity::<Nat>(saturating_sub(Nat::Succ { prev: e }, a), Nat::Zero)
-ensures
-    |proof|::Identity::<Nat>(Nat::Succ { prev: Nat::Zero }, Nat::Zero)
+public machine not_lt_of_le_zero(
+    e: Nat,
+    a: Nat
+) -> Nat
+    requires |proof|::Identity::<Nat>(saturating_sub(a, Nat::Zero), Nat::Zero), |proof|::Identity::<Nat>(saturating_sub(Nat::Succ { prev: e }, a), Nat::Zero)
+    ensures |proof|::Identity::<Nat>(Nat::Succ { prev: Nat::Zero }, Nat::Zero)
 {
     transition a {
         Nat::Zero -> Nat::Zero,
@@ -1280,27 +1727,40 @@ ensures
 // A value strictly below `a`, where `a` is above `k` and at most `Succ k`,
 // is at most `k`: a call at a unit of fuel that runs the body is within
 // the rest of the fuel. `succ_of_sub_between` gives `a = Succ k`.
-public machine le_of_lt_of_sub_between(e: Nat, a: Nat, k: Nat, w: Nat) -> Nat
-requires
-    |proof|::Identity::<Nat>(saturating_sub(a, k), Nat::Succ { prev: w }),
-    |proof|::Identity::<Nat>(saturating_sub(a, Nat::Succ { prev: k }), Nat::Zero),
-    |proof|::Identity::<Nat>(saturating_sub(Nat::Succ { prev: e }, a), Nat::Zero)
-ensures
-    |proof|::Identity::<Nat>(saturating_sub(e, k), Nat::Zero)
+public machine le_of_lt_of_sub_between(
+    e: Nat,
+    a: Nat,
+    k: Nat,
+    w: Nat
+) -> Nat
+    requires |proof|::Identity::<Nat>(saturating_sub(a, k), Nat::Succ { prev: w }), |proof|::Identity::<Nat>(saturating_sub(a, Nat::Succ { prev: k }), Nat::Zero), |proof|::Identity::<Nat>(saturating_sub(Nat::Succ { prev: e }, a), Nat::Zero)
+    ensures |proof|::Identity::<Nat>(saturating_sub(e, k), Nat::Zero)
 {
     transition a {
         Nat::Zero -> lolsb_zero(k, w),
         Nat::Succ { prev as pa } -> lolsb_succ(e, pa, k, w)
     }
 
-    machine lolsb_zero(k: Nat, w: Nat) -> Nat {
+    machine lolsb_zero(
+        k: Nat,
+        w: Nat
+    ) -> Nat {
         _ = succ_of_sub_between(Nat::Zero, k, w);
-        transition { _ -> Nat::Zero }
+        transition {
+            _ -> Nat::Zero
+        }
     }
 
-    machine lolsb_succ(e: Nat, pa: Nat, k: Nat, w: Nat) -> Nat {
+    machine lolsb_succ(
+        e: Nat,
+        pa: Nat,
+        k: Nat,
+        w: Nat
+    ) -> Nat {
         _ = succ_of_sub_between(Nat::Succ { prev: pa }, k, w);
         _ = le_of_succ_le_succ(e, pa);
-        transition { _ -> Nat::Zero }
+        transition {
+            _ -> Nat::Zero
+        }
     }
 }

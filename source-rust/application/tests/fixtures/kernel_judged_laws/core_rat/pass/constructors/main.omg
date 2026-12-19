@@ -1,0 +1,59 @@
+// Core's `Nat::Positive`, `gcd_positive`, and reduced `Rat` constructors:
+// `mk_rat` and `mk_signed_rat` take only a numerator and positive denominator,
+// compute the gcd internally, and discharge `div`'s positivity obligation via
+// `gcd_positive`.
+use {omega}/language/core/proof/foundation.omg as proof;
+use {omega}/language/core/math/nat.omg;
+use {omega}/language/core/math/int.omg;
+use {omega}/language/core/math/rat.omg;
+
+machine gcd_positive_at(numerator: |nat|::Nat, denominator: |nat|::Nat)
+requires
+    |nat|::Positive(denominator)
+ensures
+    |nat|::Positive(|nat|::gcd(numerator, denominator))
+{
+    |nat|::gcd_positive(numerator, denominator);
+}
+
+// 6 / 4 reduces to 3 / 2.
+machine mk_rat_reduces_6_4() -> |rat|::Rat
+ensures
+    |proof|::Identity::<|rat|::Rat>(
+        result,
+        |rat|::Rat {
+            num: |int|::IntPair {
+                neg: |nat|::Nat::Zero,
+                pos: |nat|::Nat::Succ { prev: |nat|::Nat::Succ { prev: |nat|::Nat::Succ { prev: |nat|::Nat::Zero } } },
+            },
+            den: |nat|::Nat::Succ { prev: |nat|::Nat::Succ { prev: |nat|::Nat::Zero } },
+        }
+    )
+{
+    let four: |nat|::Nat = |nat|::Nat::Succ { prev: |nat|::Nat::Succ { prev: |nat|::Nat::Succ { prev: |nat|::Nat::Succ { prev: |nat|::Nat::Zero } } } };
+    let six: |nat|::Nat = |nat|::Nat::Succ { prev: |nat|::Nat::Succ { prev: four } };
+    |rat|::mk_rat(six, four)
+}
+
+// (2 - 6) / 6 = -4 / 6 reduces to -2 / 3.
+machine mk_signed_rat_reduces_neg_4_6() -> |rat|::Rat
+ensures
+    |proof|::Identity::<|rat|::Rat>(
+        result,
+        |rat|::Rat {
+            num: |int|::IntPair {
+                neg: |nat|::Nat::Succ { prev: |nat|::Nat::Succ { prev: |nat|::Nat::Zero } },
+                pos: |nat|::Nat::Zero,
+            },
+            den: |nat|::Nat::Succ { prev: |nat|::Nat::Succ { prev: |nat|::Nat::Succ { prev: |nat|::Nat::Zero } } },
+        }
+    )
+{
+    let two: |nat|::Nat = |nat|::Nat::Succ { prev: |nat|::Nat::Succ { prev: |nat|::Nat::Zero } };
+    let six: |nat|::Nat = |nat|::Nat::Succ { prev: |nat|::Nat::Succ { prev: |nat|::Nat::Succ { prev: |nat|::Nat::Succ { prev: two } } } };
+    |rat|::mk_signed_rat(|int|::IntPair { neg: six, pos: two }, six)
+}
+
+data Main { }
+
+machine entry_start() { }
