@@ -724,6 +724,7 @@ machine OmegaScalarCompiler::decode_sum_bound(@mutable self, source: @[u8], stat
             OmegaExpressionKind::Path -> endpoints(strict, left, right,
                 self.unsigned_formal(source, state, 0, left, 1),
                 self.unsigned_formal(source, state, 0, right, 1), limit)
+            OmegaExpressionKind::Cast -> slice_addends(strict, left, right, limit)
             OmegaExpressionKind::Integer -> slice_addends(strict, left, right, limit)
             OmegaExpressionKind::Cast -> slice_addends(strict, left, right, limit)
             _ -> unsupported()
@@ -1075,39 +1076,39 @@ machine OmegaScalarCompiler::decode_sum_bound(@mutable self, source: @[u8], stat
         }
     }
     machine diff_const_one(high: i32, strict: i32, a: i32, rhs: i32) {
-        transition (strict == 1) && (self.bound_total + 1 < 16384) &&
+        transition ((strict == 0) || (strict == 1)) && (self.bound_total + 1 < 16384) &&
             (a >= 0) && (self.parameter_types[a] == 64) {
-            true -> diff_const_one_lit(high, a, self.parser.expressions[rhs])
+            true -> diff_const_one_lit(high, strict, a, self.parser.expressions[rhs])
             _ -> unsupported()
         }
     }
-    machine diff_const_one_lit(high: i32, a: i32, lit: OmegaExpressionSyntax) {
+    machine diff_const_one_lit(high: i32, strict: i32, a: i32, lit: OmegaExpressionSyntax) {
         transition lit.kind {
-            OmegaExpressionKind::Integer -> diff_const_one_scan(high, a, lit)
+            OmegaExpressionKind::Integer -> diff_const_one_scan(high, strict, a, lit)
             _ -> unsupported()
         }
     }
-    machine diff_const_one_scan(high: i32, a: i32, lit: OmegaExpressionSyntax) {
+    machine diff_const_one_scan(high: i32, strict: i32, a: i32, lit: OmegaExpressionSyntax) {
         self.scan_integer(source, lit, 64);
         transition (self.literal_status == 1) && (self.literal_value == 1) {
-            true -> diff_const_one_limit(high, a, self.slice_length_cell(source, state, 0, high))
+            true -> diff_const_one_limit(high, strict, a, self.slice_length_cell(source, state, 0, high))
             _ -> unsupported()
         }
     }
-    machine diff_const_one_limit(high: i32, a: i32, slice: i32) {
+    machine diff_const_one_limit(high: i32, strict: i32, a: i32, slice: i32) {
         let first: i32 = self.state_first_parameter(state);
         transition (slice >= first) && (slice - first < self.state_parameter_count(state)) {
-            true -> retain_diff_one(a, slice, 8)
-            _ -> diff_const_one_scalar(a, self.unsigned_formal(source, state, 0, high, 1))
+            true -> retain_diff_one(strict, a, slice, 8)
+            _ -> diff_const_one_scalar(strict, a, self.unsigned_formal(source, state, 0, high, 1))
         }
     }
-    machine diff_const_one_scalar(a: i32, scalar: i32) {
+    machine diff_const_one_scalar(strict: i32, a: i32, scalar: i32) {
         transition (scalar >= 0) && (self.parameter_types[scalar] == 64) {
-            true -> retain_diff_one(a, scalar, 0)
+            true -> retain_diff_one(strict, a, scalar, 0)
             _ -> unsupported()
         }
     }
-    machine retain_diff_one(a: i32, rhs: i32, rhs_off: i32) {
+    machine retain_diff_one(strict: i32, a: i32, rhs: i32, rhs_off: i32) {
         self.entry_bounds[self.bound_total].kind = OmegaEntryBoundKind::Interval;
         self.entry_bounds[self.bound_total].root = a;
         self.entry_bounds[self.bound_total].offset = 0;
@@ -1115,7 +1116,13 @@ machine OmegaScalarCompiler::decode_sum_bound(@mutable self, source: @[u8], stat
         self.entry_bounds[self.bound_total].minimum = 1;
         self.entry_bounds[self.bound_total].maximum = -1;
         self.bound_total = self.bound_total + 1;
-        self.entry_bounds[self.bound_total].kind = OmegaEntryBoundKind::InclusiveOrder;
+        transition strict {
+            1 -> retain_diff_one_kind(a, rhs, rhs_off, OmegaEntryBoundKind::InclusiveOrder)
+            _ -> retain_diff_one_kind(a, rhs, rhs_off, OmegaEntryBoundKind::OffsetOrder(1))
+        }
+    }
+    machine retain_diff_one_kind(a: i32, rhs: i32, rhs_off: i32, kind: OmegaEntryBoundKind) {
+        self.entry_bounds[self.bound_total].kind = kind;
         self.entry_bounds[self.bound_total].root = a;
         self.entry_bounds[self.bound_total].offset = 0;
         self.entry_bounds[self.bound_total].field = -1;
