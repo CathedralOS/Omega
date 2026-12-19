@@ -1,0 +1,69 @@
+// Resolve callable catalog references against the live identity and
+// machine prefixes, after the machine declarations have been decoded.
+use codecs/sections/structure/module_catalog.omg as catalog;
+use codecs/values/semantic_prefix.omg as prefix;
+use {psi_wire_callable_contracts}/callable_contracts.omg as foundation;
+
+public machine validate_references(
+    bytes: @[u8],
+    names: @[|prefix|::IdentitySlot],
+    counts: @|catalog|::ModuleSectionCounts,
+    tables: @|catalog|::ModuleCatalogTables
+) -> bool {
+    counts.callable_contract_count <= tables.callable_contracts.length && counts.machine_envelope_count <= tables.machine_envelopes.length && counts.machine_count <= tables.machines.length
+        && contracts(bytes, names, tables, counts.callable_contract_count) && envelopes(tables, counts.machine_count, counts.machine_envelope_count)
+}
+
+machine contracts(
+    bytes: @[u8],
+    names: @[|prefix|::IdentitySlot],
+    tables: @|catalog|::ModuleCatalogTables,
+    count: u64
+) -> bool
+    terminates by count
+{
+    transition {
+        count == 0 -> true,
+        count > tables.callable_contracts.length -> false,
+        _ -> {
+            let index: u64 = count - 1;
+            let row: |foundation|::CatalogContractSpec = |foundation|::CatalogContractSpec {
+                id: tables.callable_contracts[index].contract_id,
+                identity_nonempty: |prefix|::has_text(bytes, names, tables.callable_contracts[index].identity),
+                has_requirement: tables.callable_contracts[index].has_requirement,
+                requirement_nonempty: |prefix|::has_text(bytes, names, tables.callable_contracts[index].requirement)
+            };
+            transition |foundation|::valid_contract(row, index) {
+                true -> contracts(bytes, names, tables, index),
+                false -> false
+            }
+        }
+    }
+}
+
+machine envelopes(
+    tables: @|catalog|::ModuleCatalogTables,
+    machines: u64,
+    count: u64
+) -> bool
+    terminates by count
+{
+    transition {
+        count == 0 -> true,
+        count > tables.machine_envelopes.length -> false,
+        _ -> {
+            let index: u64 = count - 1;
+            let owner: u64 = tables.machine_envelopes[index].owner_id;
+            let row: |foundation|::MachineEnvelopeSpec = |foundation|::MachineEnvelopeSpec {
+                present: tables.machine_envelopes[index].present,
+                machine_id: owner,
+                machine_has_declaration: index < machines && index < tables.machines.length && tables.machines[index].body.machine_id == owner
+                    && tables.machines[index].contract.has_declaration
+            };
+            transition |foundation|::valid_machine_envelope(row, index) {
+                true -> envelopes(tables, machines, index),
+                false -> false
+            }
+        }
+    }
+}

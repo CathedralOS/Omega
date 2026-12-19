@@ -2,6 +2,7 @@
 // obligation sites of a published or unpublished PSIART v3/v4 artifact.
 use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
 use {psi_artifact_wire}/verification/operation_evidence.omg as evidence;
+use {psi_artifact_wire}/foundation_validation/values/declaration_foundations/callable_catalog.omg as callables;
 use {psi_artifact_wire}/foundation_validation/values/declaration_foundations/provider_candidates.omg as candidates;
 use {psi_artifact_wire}/foundation_validation/values/declaration_foundations/entry_contracts.omg as contracts;
 use {psi_artifact_wire}/foundation_validation/values/declaration_foundations/declaration_foundations.omg as declarations;
@@ -267,7 +268,12 @@ public machine validate_declaration_references_with_scratch(
                 @tables.service_parents[..parents],
                 @mutable visits[..services],
                 @tables.concrete_reach[..roots]
-            ) == |declarations|::OK && |candidates|::validate_references(semantic, identities, counts, tables) && |contracts|::validate_references(
+            ) == |declarations|::OK && |callables|::validate_references(semantic, identities, counts, tables) && |candidates|::validate_references(
+                semantic,
+                identities,
+                counts,
+                tables
+            ) && |contracts|::validate_references(
                 semantic,
                 identities,
                 @tables.service_schemas[..schemas],
