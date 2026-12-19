@@ -310,7 +310,13 @@ impl ValueRange {
 
     /// Right-shift transfer function for a shift count strictly within `0..carrier_bits`.
     pub const fn shift_right(self, shift: Self, carrier_bits: u8, signed: bool) -> Option<Self> {
+        if carrier_bits == 0 || carrier_bits > 64 {
+            return None;
+        }
         if shift.min < 0 || shift.max >= carrier_bits as i128 {
+            return None;
+        }
+        if !signed && self.min < 0 {
             return None;
         }
         let k_min = shift.min as u32;
@@ -1847,6 +1853,13 @@ mod tests {
             neg_range.shift_right(ValueRange::new(1, 2).unwrap(), 64, true),
             ValueRange::new(-8, -2)
         );
+        // Unsigned logical right shift must fail closed on negative intervals and invalid carrier widths.
+        assert_eq!(
+            neg_range.shift_right(ValueRange::new(1, 2).unwrap(), 64, false),
+            None
+        );
+        assert_eq!(masked.shift_right(shift3, 0, false), None);
+        assert_eq!(masked.shift_right(shift3, 65, false), None);
 
         // Wrapping add widens to carrier if wrap is possible, stays tight otherwise.
         let near_max = ValueRange::new(0, i64::MAX as i128).unwrap();

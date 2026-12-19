@@ -12,6 +12,7 @@ use selected_instructions::{SelectedFunction, SelectedInstruction, SelectedInstr
 pub(in crate::aegraph) fn propagate_function_vreg_ranges(
     function: &SelectedFunction,
     def_count: &[u32],
+    is_vec128: &[bool],
     ranges: &mut [Option<operation_evidence::value_ranges::ValueRange>],
 ) {
     use operation_evidence::value_ranges::ValueRange;
@@ -98,11 +99,16 @@ pub(in crate::aegraph) fn propagate_function_vreg_ranges(
             SelectedInstructionKind::PackedWidenU8x8ToI16x8Reg => ValueRange::new(0, 255),
             SelectedInstructionKind::PackedWidenLowI16x8ToI32x4Reg
             | SelectedInstructionKind::PackedWidenHighI16x8ToI32x4Reg => get(0)
-                .and_then(|r| r.intersect(i16_carrier))
+                .filter(|r| r.min >= i16_carrier.min && r.max <= i16_carrier.max)
                 .or(Some(i16_carrier)),
             SelectedInstructionKind::PackedPackI32x4PairToI16x8SaturatingReg => {
                 match (get(0), get(1)) {
-                    (Some(rl), Some(rh)) => {
+                    (Some(rl), Some(rh))
+                        if rl.min >= i32_carrier.min
+                            && rl.max <= i32_carrier.max
+                            && rh.min >= i32_carrier.min
+                            && rh.max <= i32_carrier.max =>
+                    {
                         let hull = rl.union(rh);
                         ValueRange::new(
                             hull.min.clamp(i16_carrier.min, i16_carrier.max),
@@ -125,11 +131,25 @@ pub(in crate::aegraph) fn propagate_function_vreg_ranges(
                 _ => Some(i16_carrier),
             },
             SelectedInstructionKind::PackedSaturatingAddI16x8Reg => match (get(0), get(1)) {
-                (Some(ra), Some(rb)) => Some(ra.saturating_add(rb, i16_carrier)),
+                (Some(ra), Some(rb))
+                    if ra.min >= i16_carrier.min
+                        && ra.max <= i16_carrier.max
+                        && rb.min >= i16_carrier.min
+                        && rb.max <= i16_carrier.max =>
+                {
+                    Some(ra.saturating_add(rb, i16_carrier))
+                }
                 _ => Some(i16_carrier),
             },
             SelectedInstructionKind::PackedSaturatingSubI16x8Reg => match (get(0), get(1)) {
-                (Some(ra), Some(rb)) => Some(ra.saturating_sub(rb, i16_carrier)),
+                (Some(ra), Some(rb))
+                    if ra.min >= i16_carrier.min
+                        && ra.max <= i16_carrier.max
+                        && rb.min >= i16_carrier.min
+                        && rb.max <= i16_carrier.max =>
+                {
+                    Some(ra.saturating_sub(rb, i16_carrier))
+                }
                 _ => Some(i16_carrier),
             },
             SelectedInstructionKind::PackedShiftRightArithmeticI16x8Reg { count }
@@ -290,7 +310,11 @@ pub(in crate::aegraph) fn propagate_function_vreg_ranges(
             }
             if let Some(new_r) = derive_range(inst, ranges) {
                 let updated = match ranges[dst_idx] {
-                    Some(existing) => Some(egraph::refine_word_range(existing, new_r)),
+                    Some(existing) => Some(if is_vec128.get(dst_idx).copied().unwrap_or(false) {
+                        egraph::refine_unknown_vector_lane_range(existing, new_r)
+                    } else {
+                        egraph::refine_word_range(existing, new_r)
+                    }),
                     None => Some(new_r),
                 };
                 if updated != ranges[dst_idx] {
@@ -360,7 +384,11 @@ pub(in crate::aegraph) fn propagate_function_vreg_ranges(
             let dst_idx = dst_u32 as usize;
             if let Some(new_r) = derive_range(inst, ranges) {
                 let updated = match ranges[dst_idx] {
-                    Some(existing) => Some(egraph::refine_word_range(existing, new_r)),
+                    Some(existing) => Some(if is_vec128.get(dst_idx).copied().unwrap_or(false) {
+                        egraph::refine_unknown_vector_lane_range(existing, new_r)
+                    } else {
+                        egraph::refine_word_range(existing, new_r)
+                    }),
                     None => Some(new_r),
                 };
                 if updated != ranges[dst_idx] {

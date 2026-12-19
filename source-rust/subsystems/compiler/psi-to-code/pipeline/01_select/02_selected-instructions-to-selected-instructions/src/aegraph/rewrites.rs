@@ -1281,8 +1281,13 @@ fn collect_node_rewrites(
                 unions.push((class, a));
             }
             // Range-proven non-overflowing saturating add -> exact `VecAddI16x8`.
+            // Both operands must already lie in signed `i16`; otherwise an unsigned
+            // value such as `40_000` (`-25_536i16`) plus `-10_000` sums to `30_000`
+            // mathematically while hardware saturating add clamps to `-32_768`.
             if caps.has_vec_add_i16x8
                 && let (Some(ra), Some(rb)) = (eg.value_range(a), eg.value_range(b))
+                && fits_in_i16(ra)
+                && fits_in_i16(rb)
                 && let (Some(lo), Some(hi)) =
                     (ra.min.checked_add(rb.min), ra.max.checked_add(rb.max))
                 && lo >= i128::from(i16::MIN)
@@ -1301,8 +1306,11 @@ fn collect_node_rewrites(
                 unions.push((class, a));
             }
             // Range-proven non-overflowing saturating sub -> exact `VecSubI16x8`.
+            // Both operands must already lie in signed `i16`.
             if caps.has_vec_sub_i16x8
                 && let (Some(ra), Some(rb)) = (eg.value_range(a), eg.value_range(b))
+                && fits_in_i16(ra)
+                && fits_in_i16(rb)
                 && let (Some(lo), Some(hi)) =
                     (ra.min.checked_sub(rb.max), ra.max.checked_sub(rb.min))
                 && lo >= i128::from(i16::MIN)
@@ -1846,5 +1854,53 @@ mod tests {
             assert_eq!(body.last().unwrap().kind, expected);
             verify_selected_function_invariants(&function).unwrap();
         }
+    }
+
+    #[test]
+    fn saturating_i16_rewrites_reject_out_of_carrier_operands() {
+        let target = NativeTarget::linux_arm64();
+        let environment = baseline_target_register_environment(target).unwrap();
+        let rows = EmitRows::resolve(
+            &environment,
+            &environment.selected_keys(),
+            target.architecture,
+        )
+        .unwrap();
+        let caps = rows.rewrite_caps(&[], None);
+        let mut graph = AeGraph::with_capacity(16);
+        let unsigned_lane = graph.add(ENode::ExternalVec(VirtualRegisterId(0)));
+        let neg_signed = graph.add(ENode::ExternalVec(VirtualRegisterId(1)));
+        let pos_signed = graph.add(ENode::ExternalVec(VirtualRegisterId(2)));
+        let small_signed = graph.add(ENode::ExternalVec(VirtualRegisterId(3)));
+        graph.refine_value_range(unsigned_lane, ValueRange::new(40_000, 40_000).unwrap());
+        graph.refine_value_range(neg_signed, ValueRange::new(-10_000, -10_000).unwrap());
+        graph.refine_value_range(pos_signed, ValueRange::new(10_000, 10_000).unwrap());
+        graph.refine_value_range(small_signed, ValueRange::new(-1_000, 1_000).unwrap());
+
+        // `40_000u16` is `-25_536i16`: `-25_536 + (-10_000)` saturates to `-32_768`,
+        // while wrapping add produces `+30_000`. Must NOT rewrite to `VecAddI16x8`.
+        let unsafe_add = graph.add(ENode::VecSatAddI16x8(unsigned_lane, neg_signed));
+        // `-25_536 - 10_000` saturates to `-32_768`, while wrapping sub produces `+30_000`.
+        let unsafe_sub = graph.add(ENode::VecSatSubI16x8(unsigned_lane, pos_signed));
+        // Valid in-`i16` non-overflowing operands still rewrite cleanly.
+        let safe_add = graph.add(ENode::VecSatAddI16x8(small_signed, pos_signed));
+        let safe_sub = graph.add(ENode::VecSatSubI16x8(small_signed, pos_signed));
+
+        saturate(&mut graph, caps, 4);
+        let has_wrapping = |class: EClassId| {
+            graph
+                .class_nodes(graph.find_const(class))
+                .iter()
+                .any(|&id| {
+                    matches!(
+                        graph.node(id),
+                        ENode::VecAddI16x8(..) | ENode::VecSubI16x8(..)
+                    )
+                })
+        };
+        assert!(!has_wrapping(unsafe_add));
+        assert!(!has_wrapping(unsafe_sub));
+        assert!(has_wrapping(safe_add));
+        assert!(has_wrapping(safe_sub));
     }
 }

@@ -178,7 +178,13 @@ pub(super) fn optimize_graph_body(
                 let idx = vreg.0 as usize;
                 if idx < vreg_cap && def_count[idx] == 1 {
                     entry_ranges[idx] = Some(match entry_ranges[idx] {
-                        Some(existing) => egraph::refine_word_range(existing, range),
+                        Some(existing) => {
+                            if is_vec128[idx] {
+                                egraph::refine_unknown_vector_lane_range(existing, range)
+                            } else {
+                                egraph::refine_word_range(existing, range)
+                            }
+                        }
                         None => range,
                     });
                 }
@@ -189,7 +195,7 @@ pub(super) fn optimize_graph_body(
     // Forward single-def SSA interval propagation across blocks and pure-region
     // barriers so loop bodies and multi-region blocks preserve proved scalar and
     // SIMD lane ranges on `External` / `ExternalVec` leaves.
-    propagate_function_vreg_ranges(function, &def_count, &mut entry_ranges);
+    propagate_function_vreg_ranges(function, &def_count, &is_vec128, &mut entry_ranges);
 
     // Sorted barrier instruction IDs from memory_accesses, boundary_settlements,
     // normalized_foreign_calls, and non-entry-live-in virtual registers whose
@@ -308,7 +314,11 @@ pub(super) fn optimize_graph_body(
                 }
                 let previous = entry_ranges[index];
                 let refined = match previous {
-                    Some(existing) => Some(egraph::refine_word_range(existing, bound)),
+                    Some(existing) => Some(if is_vec128[index] {
+                        egraph::refine_unknown_vector_lane_range(existing, bound)
+                    } else {
+                        egraph::refine_word_range(existing, bound)
+                    }),
                     None => Some(bound),
                 };
                 if refined != previous {

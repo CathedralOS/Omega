@@ -4,16 +4,54 @@
 use operation_evidence::value_ranges::ValueRange;
 use selected_instructions::{SelectI64Condition, ShiftDirection, ShiftedAluOp, VirtualRegisterId};
 
-/// Two bounds on a machine word can use different integer representatives.
+/// Two bounds on an `N`-bit lane or word can use different integer
+/// representatives (for example, `-1` and `2^N - 1` name the same bit pattern).
+/// Within a span strictly shorter than `2^N` (`max - min <= max_span`), each
+/// bit pattern has a unique representative, so intersection is sound.
+pub(super) fn refine_lane_range(
+    current: ValueRange,
+    bound: ValueRange,
+    max_span: i128,
+) -> ValueRange {
+    let span = current.union(bound);
+    if span.max.saturating_sub(span.min) > max_span {
+        return current;
+    }
+    current.intersect(bound).unwrap_or(current)
+}
+
+/// Two bounds on a 64-bit machine word can use different integer representatives.
 /// For example, -1 and u64::MAX name the same word. Intersecting [-1, 0]
 /// with the unsigned carrier would incorrectly prove that word is zero.
 /// Within a span shorter than 2^64 each word has a unique representative.
 pub(super) fn refine_word_range(current: ValueRange, bound: ValueRange) -> ValueRange {
-    let span = current.union(bound);
-    if span.max.saturating_sub(span.min) > i128::from(u64::MAX) {
-        return current;
-    }
-    current.intersect(bound).unwrap_or(current)
+    refine_lane_range(current, bound, i128::from(u64::MAX))
+}
+
+/// Refines two bounds on a 128-bit vector register whose integer lane width is
+/// not fixed by a single op, guarding against signed/unsigned wrap at the
+/// narrowest power-of-two lane width capable of holding both bounds.
+pub(super) fn refine_unknown_vector_lane_range(
+    current: ValueRange,
+    bound: ValueRange,
+) -> ValueRange {
+    let fits = |range: ValueRange, min: i128, max: i128| range.min >= min && range.max <= max;
+    let max_span = if fits(current, i128::from(i8::MIN), i128::from(u8::MAX))
+        && fits(bound, i128::from(i8::MIN), i128::from(u8::MAX))
+    {
+        i128::from(u8::MAX)
+    } else if fits(current, i128::from(i16::MIN), i128::from(u16::MAX))
+        && fits(bound, i128::from(i16::MIN), i128::from(u16::MAX))
+    {
+        i128::from(u16::MAX)
+    } else if fits(current, i128::from(i32::MIN), i128::from(u32::MAX))
+        && fits(bound, i128::from(i32::MIN), i128::from(u32::MAX))
+    {
+        i128::from(u32::MAX)
+    } else {
+        i128::from(u64::MAX)
+    };
+    refine_lane_range(current, bound, max_span)
 }
 
 /// Scalar sign and zero extensions have dedicated selected instructions.
@@ -313,6 +351,73 @@ impl ENode {
             | Self::VecSraI32x4(..)
             | Self::VecSatAddI16x8(..)
             | Self::VecSatSubI16x8(..) => RegFileClass::Vec128,
+        }
+    }
+
+    /// Maximum safe span (`2^lane_bits - 1`) for signed/unsigned interval
+    /// intersection on this node's output, or `None` when the vector lane width
+    /// is polymorphic (`ExternalVec`, `VecZero`, or floating-point lanes).
+    #[inline]
+    pub(crate) const fn lane_max_span(&self) -> Option<i128> {
+        match *self {
+            Self::External(_)
+            | Self::Const(_)
+            | Self::Add(..)
+            | Self::Sub(..)
+            | Self::Mul(..)
+            | Self::MulImm(..)
+            | Self::AddImm(..)
+            | Self::SubImm(..)
+            | Self::AddShiftedLeft { .. }
+            | Self::ShiftedAlu { .. }
+            | Self::Madd { .. }
+            | Self::ShlImm(..)
+            | Self::ShrUImm(..)
+            | Self::ShrSImm(..)
+            | Self::And(..)
+            | Self::Or(..)
+            | Self::Xor(..)
+            | Self::Not(_)
+            | Self::AndMask(..)
+            | Self::ExtractBits(..)
+            | Self::Zext(..)
+            | Self::Sext(..)
+            | Self::Select { .. }
+            | Self::VecXorU64x2(..) => Some(u64::MAX as i128),
+            Self::VecNarrowI16x8ToU8x8Sat(_) | Self::VecSraNarrowI16x8ToU8x8Sat(..) => {
+                Some(u8::MAX as i128)
+            }
+            Self::VecAddI16x8(..)
+            | Self::VecSubI16x8(..)
+            | Self::VecMulI16x8(..)
+            | Self::VecMulAddI16x8 { .. }
+            | Self::VecMulSubI16x8 { .. }
+            | Self::VecSraI16x8(..)
+            | Self::VecAndI16x8(..)
+            | Self::VecWidenU8x8ToI16x8(_)
+            | Self::VecPackI32x4PairToI16x8Sat(..)
+            | Self::VecSatAddI16x8(..)
+            | Self::VecSatSubI16x8(..) => Some(u16::MAX as i128),
+            Self::VecAddU32x4(..)
+            | Self::VecSubI32x4(..)
+            | Self::VecMulI32x4(..)
+            | Self::VecMulAddI32x4 { .. }
+            | Self::VecXorU32x4(..)
+            | Self::VecAndU32x4(..)
+            | Self::VecOrU32x4(..)
+            | Self::VecWidenLowI16x8ToI32x4(_)
+            | Self::VecWidenHighI16x8ToI32x4(_)
+            | Self::VecSraI32x4(..) => Some(u32::MAX as i128),
+            Self::ExternalVec(_)
+            | Self::VecZero
+            | Self::VecAddF32x4(..)
+            | Self::VecSubF32x4(..)
+            | Self::VecMulF32x4(..)
+            | Self::VecFmaF32x4 { .. }
+            | Self::VecAddF64x2(..)
+            | Self::VecSubF64x2(..)
+            | Self::VecMulF64x2(..)
+            | Self::VecFmaF64x2 { .. } => None,
         }
     }
 
@@ -1231,11 +1336,29 @@ impl AeGraph {
         self.value_range[root.0 as usize]
     }
 
+    fn refine_class_range(
+        &self,
+        root: usize,
+        existing: ValueRange,
+        bound: ValueRange,
+    ) -> ValueRange {
+        let mut known_span: Option<i128> = None;
+        for &node_id in self.class_nodes[root].as_slice() {
+            if let Some(span) = self.nodes[node_id.0 as usize].lane_max_span() {
+                known_span = Some(known_span.map_or(span, |prior| prior.min(span)));
+            }
+        }
+        match known_span {
+            Some(max_span) => refine_lane_range(existing, bound, max_span),
+            None => refine_unknown_vector_lane_range(existing, bound),
+        }
+    }
+
     /// Refine the proved bounds without dropping a wrapped representation.
     pub(crate) fn refine_value_range(&mut self, id: EClassId, range: ValueRange) {
         let root = self.find(id).0 as usize;
         self.value_range[root] = match self.value_range[root] {
-            Some(existing) => Some(refine_word_range(existing, range)),
+            Some(existing) => Some(self.refine_class_range(root, existing, range)),
             None => Some(range),
         };
     }
@@ -1460,7 +1583,9 @@ impl AeGraph {
                 let node = self.nodes[node_id.0 as usize];
                 if let Some(r) = self.derive_node_range(&node) {
                     merged = match merged {
-                        Some(existing) => Some(refine_word_range(existing, r)),
+                        Some(existing) => {
+                            Some(self.refine_class_range(class_id.0 as usize, existing, r))
+                        }
                         None => Some(r),
                     };
                 }
@@ -1725,14 +1850,23 @@ impl AeGraph {
                     min: i128::from(i16::MIN),
                     max: i128::from(i16::MAX),
                 };
+                // Sign-extension reinterprets lane bits outside `i16` as negative;
+                // only preserve `r` when it is wholly contained within `i16_carrier`.
                 self.value_range(a)
-                    .and_then(|r| r.intersect(i16_carrier))
+                    .filter(|r| r.min >= i16_carrier.min && r.max <= i16_carrier.max)
                     .or(Some(i16_carrier))
             }
             ENode::VecPackI32x4PairToI16x8Sat(lo, hi) => {
                 let i16_min = i128::from(i16::MIN);
                 let i16_max = i128::from(i16::MAX);
-                if let (Some(r_lo), Some(r_hi)) = (self.value_range(lo), self.value_range(hi)) {
+                let i32_min = i128::from(i32::MIN);
+                let i32_max = i128::from(i32::MAX);
+                if let (Some(r_lo), Some(r_hi)) = (self.value_range(lo), self.value_range(hi))
+                    && r_lo.min >= i32_min
+                    && r_lo.max <= i32_max
+                    && r_hi.min >= i32_min
+                    && r_hi.max <= i32_max
+                {
                     let hull = r_lo.union(r_hi);
                     ValueRange::new(
                         hull.min.clamp(i16_min, i16_max),
@@ -1854,7 +1988,14 @@ impl AeGraph {
                     max: i128::from(i16::MAX),
                 };
                 match (self.value_range(a), self.value_range(b)) {
-                    (Some(ra), Some(rb)) => Some(ra.saturating_add(rb, i16_carrier)),
+                    (Some(ra), Some(rb))
+                        if ra.min >= i16_carrier.min
+                            && ra.max <= i16_carrier.max
+                            && rb.min >= i16_carrier.min
+                            && rb.max <= i16_carrier.max =>
+                    {
+                        Some(ra.saturating_add(rb, i16_carrier))
+                    }
                     _ => Some(i16_carrier),
                 }
             }
@@ -1864,7 +2005,14 @@ impl AeGraph {
                     max: i128::from(i16::MAX),
                 };
                 match (self.value_range(a), self.value_range(b)) {
-                    (Some(ra), Some(rb)) => Some(ra.saturating_sub(rb, i16_carrier)),
+                    (Some(ra), Some(rb))
+                        if ra.min >= i16_carrier.min
+                            && ra.max <= i16_carrier.max
+                            && rb.min >= i16_carrier.min
+                            && rb.max <= i16_carrier.max =>
+                    {
+                        Some(ra.saturating_sub(rb, i16_carrier))
+                    }
                     _ => Some(i16_carrier),
                 }
             }
@@ -2036,5 +2184,47 @@ mod tests {
         // unrelated class (`other`) must still merge the two classes.
         assert!(graph.add_equivalent(other, ENode::Add(input, zero)));
         assert_eq!(graph.find(other), graph.find(sum));
+    }
+
+    #[test]
+    fn signed_simd_range_transfers_widen_when_inputs_exceed_signed_lane_carrier() {
+        let i16_full = ValueRange::new(i128::from(i16::MIN), i128::from(i16::MAX)).unwrap();
+        let mut graph = AeGraph::with_capacity(16);
+
+        // Unsigned u16 lanes `[0, 40_000]` include negative i16 bit patterns when sign-extended.
+        let unsigned_u16 = graph.add(ENode::ExternalVec(VirtualRegisterId(0)));
+        graph.refine_value_range(unsigned_u16, ValueRange::new(0, 40_000).unwrap());
+        let widened_low = graph.add(ENode::VecWidenLowI16x8ToI32x4(unsigned_u16));
+        let widened_high = graph.add(ENode::VecWidenHighI16x8ToI32x4(unsigned_u16));
+        assert_eq!(graph.value_range(widened_low), Some(i16_full));
+        assert_eq!(graph.value_range(widened_high), Some(i16_full));
+
+        // Unsigned u32 lanes `[0, 3_000_000_000]` reinterpret as negative i32 and saturate to i16::MIN.
+        let unsigned_u32 = graph.add(ENode::ExternalVec(VirtualRegisterId(1)));
+        graph.refine_value_range(unsigned_u32, ValueRange::new(0, 3_000_000_000).unwrap());
+        let packed = graph.add(ENode::VecPackI32x4PairToI16x8Sat(
+            unsigned_u32,
+            unsigned_u32,
+        ));
+        assert_eq!(graph.value_range(packed), Some(i16_full));
+
+        // Out-of-i16 saturating add/sub operands must widen instead of clamping unsigned values.
+        let zero = graph.add(ENode::VecZero);
+        let sat_add = graph.add(ENode::VecSatAddI16x8(unsigned_u16, zero));
+        let sat_sub = graph.add(ENode::VecSatSubI16x8(unsigned_u16, zero));
+        assert_eq!(graph.value_range(sat_add), Some(i16_full));
+        assert_eq!(graph.value_range(sat_sub), Some(i16_full));
+
+        // Narrow-lane refinement must not intersect signed [-1, 1] with unsigned [0, 65535].
+        let signed_i16 = ValueRange::new(-1, 1).unwrap();
+        let unsigned_u16_full = ValueRange::new(0, i128::from(u16::MAX)).unwrap();
+        assert_eq!(
+            refine_unknown_vector_lane_range(signed_i16, unsigned_u16_full),
+            signed_i16
+        );
+        let vec_class = graph.add(ENode::VecAddI16x8(unsigned_u16, zero));
+        graph.refine_value_range(vec_class, signed_i16);
+        graph.refine_value_range(vec_class, unsigned_u16_full);
+        assert_eq!(graph.value_range(vec_class), Some(signed_i16));
     }
 }
