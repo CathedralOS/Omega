@@ -1631,7 +1631,7 @@ impl ResolvedSyntaxProgram {
                     ));
                 }
                 return Some(format!(
-                    "named implementation `{}` has no operation `{}`",
+                    "named implementation `{}` has no operation `{}` (UndeclaredIdentifier)",
                     owner.as_str(&self.ast),
                     operation.as_str(&self.ast)
                 ));

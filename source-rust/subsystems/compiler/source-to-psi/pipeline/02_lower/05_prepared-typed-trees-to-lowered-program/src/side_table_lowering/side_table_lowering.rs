@@ -4963,12 +4963,18 @@ fn lower_from_side_tables_internal(
                         else {
                             return false;
                         };
-                        if !context.item_for_symbol(owner.raw()).is_some_and(|handle| {
-                            matches!(
-                                context.syntax.items.item(handle),
-                                syntax_trees::item::Item::Trait(_)
-                            )
-                        }) {
+                        let Some(trait_handle) = context.item_for_symbol(owner.raw()) else {
+                            return false;
+                        };
+                        let syntax_trees::item::Item::Trait(trait_def) =
+                            context.syntax.items.item(trait_handle)
+                        else {
+                            return false;
+                        };
+                        if trait_def.machines.is_empty()
+                            && trait_def.parents.is_empty()
+                            && trait_def.refines.is_none()
+                        {
                             return false;
                         }
                         // A finite ceiling may only consume closed evidence.
@@ -4987,12 +4993,35 @@ fn lower_from_side_tables_internal(
                         else {
                             return true;
                         };
+                        let conf_symbol = context
+                            .resolved
+                            .item_symbol(context.dense_index, item)
+                            .map(symbol_resolved_trees::side_table::SymbolId::raw);
+                        let has_planned_member = context
+                            .machine_plans
+                            .iter()
+                            .any(|candidate| candidate.source.conformance() == Some(item))
+                            || conf_symbol.is_some_and(|conf_sym| {
+                                context
+                                    .syntax
+                                    .items
+                                    .conformance_members(record.members)
+                                    .iter()
+                                    .enumerate()
+                                    .any(|(ord, member)| {
+                                        matches!(
+                                            member,
+                                            syntax_trees::item::ConformanceMember::Selection { .. }
+                                        ) && context
+                                            .resolved
+                                            .conformance_member_symbol(conf_sym, ord)
+                                            .and_then(|ms| context.resolved.selected_machine(ms))
+                                            .is_some()
+                                    })
+                            });
                         !record.type_parameters.is_empty()
                             || !context.conformance_satisfies_trait(item, owner)
-                            || !context
-                                .machine_plans
-                                .iter()
-                                .any(|candidate| candidate.source.conformance() == Some(item))
+                            || !has_planned_member
                     });
                 if open_conformance {
                     return Err(refuse(

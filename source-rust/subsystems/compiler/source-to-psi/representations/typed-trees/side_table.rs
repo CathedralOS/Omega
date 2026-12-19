@@ -1641,6 +1641,7 @@ pub struct TypedSideTable {
     projected_methods: Vec<Option<TraitMethodId>>,
     applied_call_arguments: Vec<AppliedCallArgument>,
     pub trait_default_calls: Vec<TraitDefaultCall>,
+    pub inherited_conformance_defaults: Vec<TraitDefaultCall>,
     pub field_applications: Vec<FieldApplicationEntry>,
     pub type_refusals: Vec<TypeRefusal>,
     pub metrics: TypedMetrics,
@@ -1680,6 +1681,7 @@ impl PartialEq for TypedSideTable {
             && self.projected_methods == other.projected_methods
             && self.applied_call_arguments == other.applied_call_arguments
             && self.trait_default_calls == other.trait_default_calls
+            && self.inherited_conformance_defaults == other.inherited_conformance_defaults
             && self.field_applications == other.field_applications
             && self.type_refusals == other.type_refusals
             && self.metrics == other.metrics
@@ -1711,6 +1713,7 @@ impl TypedSideTable {
             projected_methods: Vec::new(),
             applied_call_arguments: Vec::new(),
             trait_default_calls: Vec::new(),
+            inherited_conformance_defaults: Vec::new(),
             field_applications: Vec::new(),
             type_refusals: Vec::new(),
             metrics: TypedMetrics::default(),

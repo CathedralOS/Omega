@@ -410,7 +410,7 @@ impl SideTableTyper<'_> {
                 && expected_carrier != found_carrier
             {
                 return format!(
-                    "this function value does not match the required function type for {place}"
+                    "this function value does not match the required function type for {place} (TypeMismatch)"
                 );
             }
             if let Some(row) = pool.row(found)

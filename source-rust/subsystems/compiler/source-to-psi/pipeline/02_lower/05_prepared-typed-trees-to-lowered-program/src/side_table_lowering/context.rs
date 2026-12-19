@@ -315,7 +315,11 @@ pub(super) fn trait_defaults(
     typed: &TypedSideTable,
 ) -> Vec<TraitDefault> {
     let mut defaults = Vec::<TraitDefault>::new();
-    for call in &typed.trait_default_calls {
+    for call in typed
+        .trait_default_calls
+        .iter()
+        .chain(&typed.inherited_conformance_defaults)
+    {
         let symbol = prepared_source::side_table::encode_conformance_method_symbol(
             call.conformance_symbol,
             call.member_index as usize,
@@ -400,6 +404,16 @@ pub(crate) struct LoweredMachinePlan {
 /// equivalent constant encodings and recursively substituting active specialization
 /// arguments inside nested `GenericInstance` arguments (e.g. `Choice<'storage, N>`).
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum CanonicalConformanceMember {
+    Selected(u32),
+    TraitDefault {
+        declaring_trait: String,
+        requirement_ordinal: usize,
+    },
+    OwnMember(u32, usize),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum CanonicalGenericArg {
     ValueIndex,
     Raw(u32),
@@ -408,6 +422,11 @@ pub(super) enum CanonicalGenericArg {
     GenericInstance {
         owner_symbol: u32,
         args: Vec<CanonicalGenericArg>,
+    },
+    ConformanceValue {
+        trait_symbol: u32,
+        trait_args: Vec<CanonicalGenericArg>,
+        members: Vec<(String, CanonicalConformanceMember)>,
     },
     Reference {
         access: u32,
@@ -437,6 +456,43 @@ fn hash_canonical_generic_arg(mut hash: u64, arg: &CanonicalGenericArg) -> u64 {
             hash = fnv1a_mix_u32(hash, args.len() as u32);
             for nested in args {
                 hash = hash_canonical_generic_arg(hash, nested);
+            }
+            hash
+        }
+        CanonicalGenericArg::ConformanceValue {
+            trait_symbol,
+            trait_args,
+            members,
+        } => {
+            hash = fnv1a_mix_u32(fnv1a_mix_u32(hash, 8), *trait_symbol);
+            hash = fnv1a_mix_u32(hash, trait_args.len() as u32);
+            for arg in trait_args {
+                hash = hash_canonical_generic_arg(hash, arg);
+            }
+            hash = fnv1a_mix_u32(hash, members.len() as u32);
+            for (name, member) in members {
+                for &b in name.as_bytes() {
+                    hash = fnv1a_mix_u32(hash, u32::from(b));
+                }
+                match member {
+                    CanonicalConformanceMember::Selected(sym) => {
+                        hash = fnv1a_mix_u32(fnv1a_mix_u32(hash, 1), *sym);
+                    }
+                    CanonicalConformanceMember::TraitDefault {
+                        declaring_trait,
+                        requirement_ordinal,
+                    } => {
+                        hash = fnv1a_mix_u32(hash, 2);
+                        for &b in declaring_trait.as_bytes() {
+                            hash = fnv1a_mix_u32(hash, u32::from(b));
+                        }
+                        hash = fnv1a_mix_u32(hash, *requirement_ordinal as u32);
+                    }
+                    CanonicalConformanceMember::OwnMember(sym, ord) => {
+                        hash =
+                            fnv1a_mix_u32(fnv1a_mix_u32(fnv1a_mix_u32(hash, 3), *sym), *ord as u32);
+                    }
+                }
             }
             hash
         }

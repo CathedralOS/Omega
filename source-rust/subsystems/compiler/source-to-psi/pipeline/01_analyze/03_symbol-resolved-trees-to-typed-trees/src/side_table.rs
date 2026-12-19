@@ -319,6 +319,7 @@ fn new_typer<'input>(
         conformance_keys: Vec::new(),
         conformance_member_types: Vec::new(),
         conformance_identities: FlatFnvMap::new(),
+        pending_operational_refinement_checks: Vec::new(),
         domain_carrier_types: FlatFnvMap::new(),
         owner_lifetime_counts: FlatFnvMap::new(),
         active_lifetimes: Vec::new(),
@@ -542,6 +543,7 @@ enum ConformanceMemberIdentity {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ConformanceValueIdentity {
     trait_symbol: u32,
+    type_param_symbols: Vec<u32>,
     argument_types: Vec<TypeId>,
     members: Vec<(String, ConformanceMemberIdentity)>,
 }
@@ -649,6 +651,7 @@ struct SideTableTyper<'input> {
     conformance_keys: Vec<ConformanceKeyEntry>,
     conformance_member_types: Vec<ConformanceMethod>,
     conformance_identities: FlatFnvMap<u32, ConformanceValueIdentity>,
+    pending_operational_refinement_checks: Vec<(SymbolId, SymbolId, SourceSpan)>,
     domain_carrier_types: FlatFnvMap<u32, TypeId>,
 
     // Active state lifetime and return-type tracking.
