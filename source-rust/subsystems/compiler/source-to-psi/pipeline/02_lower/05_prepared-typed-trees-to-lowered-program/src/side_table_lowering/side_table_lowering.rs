@@ -6475,6 +6475,11 @@ fn core_marker_revision(
     use language_core::core_vocabulary::{CoreVocabulary, CoreVocabularyCatalog};
 
     let file = sources.bundled_core_file(source)?;
+    if file == language_core::bundled_files::BundledFile::CoreProgramLaunch
+        && name == "ProgramLaunch"
+    {
+        return file.core_revision_digest();
+    }
     match CoreVocabularyCatalog::classify_bundled(file, name)? {
         CoreVocabulary::UnsafeService
         | CoreVocabulary::UnsafeAtom(_)

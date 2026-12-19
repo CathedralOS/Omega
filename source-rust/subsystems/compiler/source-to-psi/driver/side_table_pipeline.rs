@@ -1419,14 +1419,15 @@ pub(crate) fn check_standalone_stage_via_side_tables(
     let request =
         side_table_request_from_stage_source(parsed, product, entry_machine_name, timings)?;
     if let Some(retained) = product.policy.activation {
+        let expected_owner = product.policy.activation_owner.or(product.subject);
         let rejoined = parsed
             .files
             .rejoined_source_id(retained.source())
             .or_else(|| {
                 let mut captures = parsed.files.selected_files().filter(|file| {
-                    (file.package_identity == product.subject
+                    (file.package_identity == expected_owner
                         && file.continues_capture_of(retained.source()))
-                        || (product.subject.is_none()
+                        || (expected_owner.is_none()
                             && file.origin == source_admission::SourceOrigin::User
                             && (file.continues_capture_of(retained.source())
                                 || retained.source().continues_capture_of(file)))
