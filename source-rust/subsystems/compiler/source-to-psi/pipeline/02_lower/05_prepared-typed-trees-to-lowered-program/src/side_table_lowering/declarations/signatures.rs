@@ -796,8 +796,6 @@ pub(super) fn lower_machine_signature_with_args(
         Termination::Silent
     };
 
-    let specialized_suspends = machine_decl.suspends
-        && (callback_machines.is_empty() || callback_machines.iter().any(|m| m.suspends));
     // A callback can be nonblocking while its enclosing machine still blocks.
     // Preserve the declared ceiling for the whole body.
     let has_callback_machines = !callback_machines.is_empty();
@@ -817,9 +815,32 @@ pub(super) fn lower_machine_signature_with_args(
 
     // Omission means Never for every machine, including private helpers.
     // A missing refinement clause inherits its base contract separately.
+    // When a generic machine accepts static callback binders, declares
+    // `suspends?`/`blocks?`, and actually invokes or forwards calls in its
+    // body (not an idle/unused-binder machine), leave that axis inferred
+    // (`None`) so each specialization publishes the exact operational contract
+    // of its body and chosen callbacks rather than pinning the template's
+    // upper bound.
+    let body_has_calls = !callback_machines.is_empty()
+        && spec_id.is_some_and(|spec| {
+            let has_closed_calls = context
+                .prepared
+                .closed_calls
+                .iter()
+                .any(|call| call.caller_spec == spec);
+            has_closed_calls || !machine_decl.nested_machines.is_empty()
+        });
     let operational = OperationalCeilings {
-        suspension: Some(specialized_suspends),
-        blocking: Some(machine_decl.blocks),
+        suspension: if body_has_calls && machine_decl.suspends {
+            None
+        } else {
+            Some(machine_decl.suspends)
+        },
+        blocking: if body_has_calls && machine_decl.blocks {
+            None
+        } else {
+            Some(machine_decl.blocks)
+        },
         must_suspend: machine_decl.suspend_modality == language_core::OperationalModality::Must,
         must_block: machine_decl.block_modality == language_core::OperationalModality::Must,
         must_crash: false,

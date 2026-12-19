@@ -746,10 +746,12 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             .chain(default.as_deref())
             .find_map(|val| match &val.kind {
                 ExpressionKind::Borrow { access, .. } => Some(*access),
+                ExpressionKind::Slot(slot) => self.scope.borrowed_access(*slot),
                 ExpressionKind::Block {
                     value: Some(inner), ..
                 } => match &inner.kind {
                     ExpressionKind::Borrow { access, .. } => Some(*access),
+                    ExpressionKind::Slot(slot) => self.scope.borrowed_access(*slot),
                     _ => None,
                 },
                 _ => None,
@@ -788,7 +790,12 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         referent_ty,
                         structural_access,
                     )?;
-                    ValueType::record(ref_rec_id)
+                    let ref_qual = referent_ty.qualification();
+                    let ref_regions = match referent_ty {
+                        ValueType::Record(_, _, regions) => regions,
+                        _ => Default::default(),
+                    };
+                    ValueType::Record(ref_rec_id, ref_qual, ref_regions)
                 };
                 for (_, arm_val) in &mut arms {
                     if let ExpressionKind::Block {

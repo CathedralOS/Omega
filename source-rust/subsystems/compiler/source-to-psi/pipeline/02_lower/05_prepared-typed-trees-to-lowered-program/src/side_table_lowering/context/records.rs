@@ -154,22 +154,27 @@ impl<'a> SideTableContext<'a> {
                 .type_pool
                 .row(value_ty)
                 .map_or(0, |row| row.data_first);
-            let (policy_symbol_id, policy_const_args) = TypeId::new(policy_raw)
-                .and_then(|pt| self.typed.type_pool.row(pt))
-                .map(|prow| {
-                    let consts = if prow.kind == TypeKind::GenericInstance {
-                        self.typed
-                            .type_pool
-                            .arguments_slice(prow.data_second, prow.data_third)
-                            .iter()
-                            .filter_map(|&raw| self.resolve_raw_const_arg_u64(raw))
-                            .collect()
-                    } else {
-                        Vec::new()
-                    };
-                    (prow.data_first, consts)
-                })
-                .unwrap_or((0, Vec::new()));
+            let (policy_symbol_id, policy_const_args) =
+                if let Some(sym) = prepared_source::side_table::decode_spec_symbol(policy_raw) {
+                    (sym, Vec::new())
+                } else {
+                    TypeId::new(policy_raw)
+                        .and_then(|pt| self.typed.type_pool.row(pt))
+                        .map(|prow| {
+                            let consts = if prow.kind == TypeKind::GenericInstance {
+                                self.typed
+                                    .type_pool
+                                    .arguments_slice(prow.data_second, prow.data_third)
+                                    .iter()
+                                    .filter_map(|&raw| self.resolve_raw_const_arg_u64(raw))
+                                    .collect()
+                            } else {
+                                Vec::new()
+                            };
+                            (prow.data_first, consts)
+                        })
+                        .unwrap_or((0, Vec::new()))
+                };
             let is_overlay = self.prepared.fixed_layouts.iter().any(|entry| {
                 entry.value_symbol_id == value_symbol_id
                     && entry.policy_symbol_id == policy_symbol_id

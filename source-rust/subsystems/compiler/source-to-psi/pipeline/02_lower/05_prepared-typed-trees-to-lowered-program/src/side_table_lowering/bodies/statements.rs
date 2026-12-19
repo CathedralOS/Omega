@@ -232,12 +232,14 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     while let ExpressionNode::Cast(cast) = initializer {
                         initializer = expressions.expression(cast.value);
                     }
-                    matches!(initializer, ExpressionNode::Borrow(_))
-                        || matches!(
-                            initializer,
-                            ExpressionNode::Call(_)
-                                if self.is_native_borrow_call_expr(local.initial_value)
-                        )
+                    matches!(
+                        initializer,
+                        ExpressionNode::Borrow(_) | ExpressionNode::Match(_)
+                    ) || matches!(
+                        initializer,
+                        ExpressionNode::Call(_)
+                            if self.is_native_borrow_call_expr(local.initial_value)
+                    )
                 };
                 let declared_referent_type = value_type;
                 let is_stored_ref_local = is_ref
