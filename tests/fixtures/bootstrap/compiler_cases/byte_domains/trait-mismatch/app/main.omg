@@ -1,4 +1,4 @@
-use {system}/filesystem_host.omg as paths;
+use {system}/filesystem/filesystem_host.omg as paths;
 
 public trait PathCheck {
     machine inspect(path: @[u8] in |paths|::Path) -> u8;

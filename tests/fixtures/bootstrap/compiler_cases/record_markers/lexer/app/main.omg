@@ -1,4 +1,4 @@
-use {types}/strip_pool_state.omg as strip_state;
+use {types}/strip_pool/strip_pool_state.omg as strip_state;
 
 data Token<P, T> [copy] { value: u8; }
 data Key = Token<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>;

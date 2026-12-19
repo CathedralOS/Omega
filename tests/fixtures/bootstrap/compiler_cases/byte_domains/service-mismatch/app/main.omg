@@ -1,5 +1,5 @@
 use {omega}/language/core/authority/filesystem_authority.omg as auth;
-use {system}/filesystem_host.omg as paths;
+use {system}/filesystem/filesystem_host.omg as paths;
 
 public boundary trait PathLookup {
     machine inspect(path: @[u8] in |paths|::Path) -> u8
