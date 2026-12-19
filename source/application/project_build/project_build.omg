@@ -1534,7 +1534,7 @@ machine check_selected(
                 id == |ir|::MACHINE_NONE || (id as u64) > workspace.lowered.machines.length ->
                     BuildCompilation::Refused { reason: BuildInputResult::MissingBody },
                 (workspace.lowered.machines[(id - 1) as u64].sym_id as u64) != symbol -> BuildCompilation::Refused { reason: BuildInputResult::MissingBody },
-                |frontend|::admit_product_lowering_before_check(!|ir|::is_ok(@workspace.lowered)) && |frontend|::check_lowered(@workspace.lowered, @workspace.typed, @mutable workspace.verdict) -> {
+                |frontend|::check_workspace_lowered(workspace) -> {
                     let admission: |receiver|::Admission = |receiver|::admit(
                         @workspace.parsed.roots,
                         entry,

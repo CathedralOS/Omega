@@ -10527,9 +10527,13 @@ public machine check_lowered_program(
 ) {
     |cverdict|::init_checked_verdict(verdict);
     let machine_count: u64 = program.machine_count as u64;
-    transition machine_count <= |lpir|::MAX_LOWERED_MACHINES && program.crash_route_count <= |lpir|::MAX_CRASH_ROUTES {
-        false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, 0u32, 0u32, 0u32, 0u32),
-        true -> {
+    transition {
+        // A partial program keeps its Stage 05 diagnostic. Leave the
+        // fresh verdict unadmitted without checking any partial tables.
+        !|lpir|::is_ok(program) -> {},
+        machine_count > |lpir|::MAX_LOWERED_MACHINES || program.crash_route_count > |lpir|::MAX_CRASH_ROUTES ->
+            |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, 0u32, 0u32, 0u32, 0u32),
+        _ -> {
             mutable states: LocalStateTable;
             mutable workspace: MachineCheckWorkspace;
             workspace.unproved_count = 0;

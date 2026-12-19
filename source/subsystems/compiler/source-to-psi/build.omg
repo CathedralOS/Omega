@@ -145,7 +145,6 @@ machine build(
         |dependency|::from_source(Source::Path { location: "pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/read/typing/types" })
     );
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "compile_time_invocations" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "driver/source_to_psi_driver" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/00_source-files-to-tokens/pull_stream" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/00_source-files-to-tokens/bitmask_index" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/00_source-files-to-tokens/simd_masks" }));

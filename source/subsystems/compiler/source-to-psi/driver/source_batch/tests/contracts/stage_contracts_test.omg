@@ -1,5 +1,4 @@
 use {stage06_proof_arithmetic}/ranges.omg as s06_ranges;
-use {source_to_psi_driver}/source_to_psi_driver.omg as s2p_drv;
 use {stage01_assembly_and_signatures}/assembly_contracts.omg as s01_asm;
 use {stage01_destructuring_and_local_data}/destructuring_and_local_data.omg as s01_dld;
 use {source_parser_patterns}/patterns.omg as s01_pat;
@@ -29,12 +28,6 @@ public machine test_source_to_psi_subpackage_entrypoints()
     satisfies SubpackageEntrypointsTests::run
     crashes? Trap
 {
-    require_true(|s2p_drv|::source_to_psi_driver_ready());
-    let good: |s2p_drv|::SourceToPsiDriverEnvelopeResult = |s2p_drv|::validate_source_to_psi_driver_envelope(1, 4);
-    require_true(good.status == |s2p_drv|::DRIVER_OK && good.paging_valid && good.checked_subpackages == 27);
-    let bad: |s2p_drv|::SourceToPsiDriverEnvelopeResult = |s2p_drv|::validate_source_to_psi_driver_envelope(0, 4);
-    require_true(bad.status == |s2p_drv|::DRIVER_ERR_PAGING && !bad.paging_valid);
-
     require_true(|s01_asm|::classify_assembly_clause_word("requires") == |s01_asm|::ASSEMBLY_CLAUSE_REQUIRES);
     require_true(|s01_asm|::classify_assembly_clause_word("unknown") == |s01_asm|::ASSEMBLY_CLAUSE_OTHER);
     let empty_kinds: [u8; 2] = [0u8, 0u8];
