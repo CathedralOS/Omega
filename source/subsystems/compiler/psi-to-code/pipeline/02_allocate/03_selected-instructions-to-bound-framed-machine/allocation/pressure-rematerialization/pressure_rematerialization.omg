@@ -1,5 +1,9 @@
-// Unified package entrypoints for Stage 03 allocation pressure
-// rematerialization candidate validation and rewrite application.
+// Pressure rematerialization entry point (`pressure_rematerialization`).
+//
+// Directory map:
+// - `pressure_rematerialization.omg`: entry facade
+// - `candidate_and_structure.omg`: candidate validation and structural queries
+// - `application.omg`: rematerialization rewrite application
 
 use candidate_and_structure.omg as cs;
 use application.omg as ap;

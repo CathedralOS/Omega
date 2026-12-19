@@ -1,6 +1,5 @@
 use post_allocation_invariants.omg as inv;
 use post_allocation_manifest.omg as pm;
-use post_allocation_manifest_entrypoints.omg as entrypoints;
 
 public trait PostAllocationManifestTests {
     machine run()
@@ -318,17 +317,17 @@ public machine test_wired_all_post_allocation_manifest_entrypoints()
     crashes? Trap
 {
     let empty_ids: [u64; 0] = [];
-    let align_res: |inv|::InvariantOutcome = |entrypoints|::post_allocation_verify_program_function_alignment(@empty_ids[..], @empty_ids[..], @empty_ids[..]);
+    let align_res: |inv|::InvariantOutcome = |inv|::verify_program_function_alignment(@empty_ids[..], @empty_ids[..], @empty_ids[..]);
     require_ok(align_res.status == |inv|::INVARIANT_OK);
 
     let m_a: |inv|::ViewFootprintMask = |inv|::ViewFootprintMask { lo: 1u64, hi: 0u64 };
     let m_b: |inv|::ViewFootprintMask = |inv|::ViewFootprintMask { lo: 2u64, hi: 0u64 };
-    require_ok(!|entrypoints|::post_allocation_footprints_intersect(m_a, m_b));
-    require_ok(|entrypoints|::post_allocation_footprints_intersect(m_a, m_a));
+    require_ok(!|inv|::footprints_intersect(m_a, m_b));
+    require_ok(|inv|::footprints_intersect(m_a, m_a));
 
     let entries: [|pm|::UseReloadEntry; 0] = [];
     let loads: [u32; 0] = [];
-    let lookup_res: |pm|::SlotLookupOutcome = |entrypoints|::post_allocation_resolve_structural_use_reload(@entries[..], 0u64, @loads[..]);
+    let lookup_res: |pm|::SlotLookupOutcome = |pm|::resolve_structural_use_reload(@entries[..], 0u64, @loads[..]);
     require_ok(!lookup_res.found);
 }
 

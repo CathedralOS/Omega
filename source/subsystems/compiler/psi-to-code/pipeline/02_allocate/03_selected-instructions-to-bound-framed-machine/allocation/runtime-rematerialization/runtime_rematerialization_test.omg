@@ -2,7 +2,7 @@
 
 use admission.omg as adm;
 use rewrite.omg as rw;
-use runtime_rematerialization_entrypoints.omg as ep;
+use runtime_rematerialization.omg as ep;
 
 public trait Stage03RuntimeRematerializationTests {
     machine run()

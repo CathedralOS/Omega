@@ -1,5 +1,9 @@
-// Unified package entrypoints for Stage 03 runtime-value rematerialization
-// admission and single-block rewriting.
+// Runtime rematerialization entry point (`runtime_rematerialization`).
+//
+// Directory map:
+// - `runtime_rematerialization.omg`: entry facade
+// - `admission.omg`: rematerialization admission checks
+// - `rewrite.omg`: single-block rematerialization rewrite
 
 use admission.omg as adm;
 use rewrite.omg as rw;

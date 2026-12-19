@@ -1,3 +1,9 @@
+// Post-allocation manifest entry point (`post_allocation_manifest`).
+//
+// Directory map:
+// - `post_allocation_manifest.omg`: manifest statistics reconstruction and structural use-reload lookup
+// - `post_allocation_invariants.omg`: program function alignment and view footprint invariants
+//
 // 1:1 port of `02_allocate/03_selected-instructions-to-bound-framed-machine`
 // post-allocation manifest reconstruction & spill-rewrite slot tracking:
 // 1. `post_allocation_manifest/reconstruction.rs`: root/transition validation,

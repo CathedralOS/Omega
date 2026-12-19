@@ -1,5 +1,9 @@
-// Canonical package entrypoint facade for origins-and-returns.
-// Wires assembly_returns and origins through one package boundary.
+// Origins and returns entry point (`origins_and_returns`).
+//
+// Directory map:
+// - `origins_and_returns.omg`: entry facade
+// - `assembly_returns.omg`: assembly return protocol metadata
+// - `origins.omg`: value origin tracking
 
 use assembly_returns.omg;
 use origins.omg;
