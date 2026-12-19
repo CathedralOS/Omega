@@ -92,7 +92,9 @@ pub(super) fn collect_reachable_machine_sources(
                 let in_primary = seed_primary_file && seed_source_id == Some(cand_sid);
                 let is_entry_file_law = (seed_source_id == Some(cand_sid)
                     || entry_decl_source_id == Some(cand_sid))
-                    && super::super::structural_laws::law_carrier(context, cand_decl).is_some();
+                    && super::super::structural_laws::has_mathematical_obligation(
+                        context, cand_decl,
+                    );
                 if (in_primary || is_entry_file_law) && !reachable.contains(&candidate) {
                     reachable.push(candidate);
                     worklist.push(candidate);
