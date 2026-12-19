@@ -317,7 +317,17 @@ impl Selector<'_> {
         match &resolver.declaration(ty).ok()?.shape {
             StructuralTypeShape::Reference { referent, .. } => Some(*referent),
             StructuralTypeShape::ElementView { element, .. } => Some(*element),
-            _ => None,
+            StructuralTypeShape::Opaque
+            | StructuralTypeShape::BorrowingOpaque { .. }
+            | StructuralTypeShape::PrimitiveScalar(_)
+            | StructuralTypeShape::ByteSequence(_)
+            | StructuralTypeShape::Record { .. }
+            | StructuralTypeShape::FixedArray { .. }
+            | StructuralTypeShape::Sum { .. }
+            | StructuralTypeShape::Mixed { .. }
+            | StructuralTypeShape::TargetSum { .. }
+            | StructuralTypeShape::AtomicCell(_)
+            | StructuralTypeShape::TypeParameter => None,
         }
     }
 
@@ -351,7 +361,18 @@ impl Selector<'_> {
                 Ok((stride, Some(*element)))
             }
             StructuralTypeShape::ByteSequence(_) => Ok((1, None)),
-            other => Err(format!("RISC-V cannot index into {other:?}")),
+            other @ StructuralTypeShape::Opaque
+            | other @ StructuralTypeShape::BorrowingOpaque { .. }
+            | other @ StructuralTypeShape::Reference { .. }
+            | other @ StructuralTypeShape::PrimitiveScalar(_)
+            | other @ StructuralTypeShape::Record { .. }
+            | other @ StructuralTypeShape::Sum { .. }
+            | other @ StructuralTypeShape::Mixed { .. }
+            | other @ StructuralTypeShape::TargetSum { .. }
+            | other @ StructuralTypeShape::AtomicCell(_)
+            | other @ StructuralTypeShape::TypeParameter => {
+                Err(format!("RISC-V cannot index into {other:?}"))
+            }
         }
     }
 
@@ -389,7 +410,15 @@ impl Selector<'_> {
         let field_structural_type =
             |f: &terminal_psi::StructuralFieldDeclaration| match f.field_type {
                 StructuralFieldType::Structural(id) => Some(id),
-                _ => None,
+                StructuralFieldType::Scalar(_)
+                | StructuralFieldType::Atomic(_)
+                | StructuralFieldType::AtomicBoundedInteger(_)
+                | StructuralFieldType::BoundedInteger(_)
+                | StructuralFieldType::RefinedScalar(_)
+                | StructuralFieldType::IeeeFloat(_)
+                | StructuralFieldType::ByteSequence(_)
+                | StructuralFieldType::PredicateByteSequence { .. }
+                | StructuralFieldType::Erased { .. } => None,
             };
         if let Some(case_id) = case {
             let sum = resolver
@@ -1332,7 +1361,19 @@ impl Selector<'_> {
                                     length: terminal_psi::ArrayExtent::Literal(n),
                                     ..
                                 } => Some(*n as i64),
-                                _ => None,
+                                StructuralTypeShape::Opaque
+                                | StructuralTypeShape::BorrowingOpaque { .. }
+                                | StructuralTypeShape::Reference { .. }
+                                | StructuralTypeShape::PrimitiveScalar(_)
+                                | StructuralTypeShape::ByteSequence(_)
+                                | StructuralTypeShape::ElementView { .. }
+                                | StructuralTypeShape::Record { .. }
+                                | StructuralTypeShape::FixedArray { .. }
+                                | StructuralTypeShape::Sum { .. }
+                                | StructuralTypeShape::Mixed { .. }
+                                | StructuralTypeShape::TargetSum { .. }
+                                | StructuralTypeShape::AtomicCell(_)
+                                | StructuralTypeShape::TypeParameter => None,
                             })
                             .ok_or("RISC-V WholeCollection requires fixed-length array")?;
                         self.constant(THIRD, length);
@@ -1465,7 +1506,82 @@ impl Selector<'_> {
                 Ok(true)
             }
 
-            _ => Ok(false),
+            Kind::InstallStaticInterrupt { .. }
+            | Kind::StaticInterrupt { .. }
+            | Kind::AccessLifecycle { .. }
+            | Kind::EstablishActivationClaim { .. }
+            | Kind::ReleaseActivationClaim { .. }
+            | Kind::SplitActivationClaim { .. }
+            | Kind::MergeActivationClaim { .. }
+            | Kind::SplitRun { .. }
+            | Kind::MergeRun { .. }
+            | Kind::InitializeByteRun { .. }
+            | Kind::EstablishRunSlice { .. }
+            | Kind::EstablishNativeCodeLayout { .. }
+            | Kind::ProgramImageAddress { .. }
+            | Kind::MachineAddress { .. }
+            | Kind::ActivateTaskRegister { .. }
+            | Kind::ReloadSegmentDescriptors { .. }
+            | Kind::ReadSegmentSelector { .. }
+            | Kind::ReadTaskRegister { .. }
+            | Kind::GlobalDescriptorTable { .. }
+            | Kind::FxState { .. }
+            | Kind::RegisterAccess { .. }
+            | Kind::PortWrite { .. }
+            | Kind::AccessorScalarAccess { .. }
+            | Kind::AtomicFence { .. }
+            | Kind::SelectMachine { .. }
+            | Kind::FloatResultPolicy { .. }
+            | Kind::AtomicAccess { .. }
+            | Kind::IeeeFloatCompare { .. }
+            | Kind::IeeeFloatClassify { .. }
+            | Kind::NearestIeeeFloatArithmetic { .. }
+            | Kind::EstablishByteSequenceConcatenation { .. }
+            | Kind::PackedIntegerUnary { .. }
+            | Kind::PackedIntegerBinary { .. }
+            | Kind::PackedFloatUnary { .. }
+            | Kind::PackedFloatBinary { .. }
+            | Kind::PackedIntegerTernary { .. }
+            | Kind::PackedFloatTernary { .. }
+            | Kind::EstablishAccessReference { .. }
+            | Kind::BorrowAt { .. }
+            | Kind::UpgradeMutability { .. }
+            | Kind::StructuralByteSequenceFieldRead { .. }
+            | Kind::StructuralByteSequenceFieldLength { .. }
+            | Kind::ByteSequenceStore { .. }
+            | Kind::StructuralByteSequenceFieldStore { .. }
+            | Kind::StructuralByteViewFieldStore { .. }
+            | Kind::StructuralByteSequenceFieldByteStore { .. }
+            | Kind::HostedWriteByteI32 { .. }
+            | Kind::AlphaConsoleReadByte { .. }
+            | Kind::AlphaConsoleWriteByte { .. }
+            | Kind::Constant(_)
+            | Kind::BooleanNot { .. }
+            | Kind::IntegerWiden { .. }
+            | Kind::ScalarRepresentationView { .. }
+            | Kind::IntegerExactCast { .. }
+            | Kind::Call(_)
+            | Kind::BoundarySettlement(_)
+            | Kind::NormalizedForeignCall(_)
+            | Kind::SaturatingBinary { .. }
+            | Kind::TrappingBinary { .. }
+            | Kind::TrappingConvert { .. }
+            | Kind::WrappingRemainder { .. }
+            | Kind::WrappingDivide { .. }
+            | Kind::WrappingAdd { .. }
+            | Kind::WrappingSubtract { .. }
+            | Kind::WrappingMultiply { .. }
+            | Kind::WrappingShiftLeft { .. }
+            | Kind::WrappingShiftRight { .. }
+            | Kind::ExactShiftLeft { .. }
+            | Kind::ExactShiftRight { .. }
+            | Kind::ExactBinary { .. }
+            | Kind::BitwiseAnd { .. }
+            | Kind::BitwiseOr { .. }
+            | Kind::BitwiseXor { .. }
+            | Kind::BitwiseNot { .. }
+            | Kind::BitOp { .. }
+            | Kind::Compare { .. } => Ok(false),
         }
     }
 

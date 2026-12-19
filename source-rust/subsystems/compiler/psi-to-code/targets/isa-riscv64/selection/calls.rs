@@ -141,7 +141,9 @@ impl Selector<'_> {
                     }
                 }
             }
-            _ => {
+            ClosedScalarType::Boolean
+            | ClosedScalarType::Integer(_)
+            | ClosedScalarType::Callable(_) => {
                 let register = match scalar_location(&parameter.placement)? {
                     ScalarLocation::IntRegister(number) => Fixed(number),
                     ScalarLocation::Stack(offset) => {
@@ -235,7 +237,9 @@ impl Selector<'_> {
                                 byte_size,
                             );
                         }
-                        _ => return Err("unsupported RISC-V structural parameter location".into()),
+                        ValueLocation::Register { .. } | ValueLocation::Indirect { .. } => {
+                            return Err("unsupported RISC-V structural parameter location".into());
+                        }
                     }
                 }
             }
@@ -350,7 +354,9 @@ impl Selector<'_> {
                 ClosedScalarType::IeeeFloat(_) => {
                     self.float_copy(FixedFloat(FA0), Value(*value));
                 }
-                _ => {
+                ClosedScalarType::Boolean
+                | ClosedScalarType::Integer(_)
+                | ClosedScalarType::Callable(_) => {
                     self.outgoing_scalar(Fixed(A0), Value(*value), *scalar_type);
                 }
             },
@@ -416,7 +422,11 @@ impl Selector<'_> {
                                 SECOND,
                             );
                         }
-                        _ => return Err("unsupported RISC-V structural return placement".into()),
+                        ValueLocation::Register { .. }
+                        | ValueLocation::Stack { .. }
+                        | ValueLocation::Indirect { .. } => {
+                            return Err("unsupported RISC-V structural return placement".into());
+                        }
                     }
                 }
             }
@@ -507,7 +517,9 @@ impl Selector<'_> {
                                 }
                             }
                         }
-                        _ => match scalar_location(assigned)? {
+                        ClosedScalarType::Boolean
+                        | ClosedScalarType::Integer(_)
+                        | ClosedScalarType::Callable(_) => match scalar_location(assigned)? {
                             ScalarLocation::IntRegister(number) => {
                                 self.outgoing_scalar(
                                     Fixed(number),
@@ -572,7 +584,9 @@ impl Selector<'_> {
                     }
                     self.float_copy(Value(result.value), FixedFloat(FA0));
                 }
-                _ => {
+                ClosedScalarType::Boolean
+                | ClosedScalarType::Integer(_)
+                | ClosedScalarType::Callable(_) => {
                     if !matches!(scalar_location(placement)?, ScalarLocation::IntRegister(A0)) {
                         return Err("invalid linux_riscv64 scalar result placement".into());
                     }
@@ -616,7 +630,9 @@ impl Selector<'_> {
                                     FixedFloat(number),
                                 );
                             }
-                            _ => {
+                            ValueLocation::Register { .. }
+                            | ValueLocation::Stack { .. }
+                            | ValueLocation::Indirect { .. } => {
                                 return Err("unsupported RISC-V structural call result".into());
                             }
                         }
@@ -785,7 +801,9 @@ impl Selector<'_> {
                                 TEMP,
                             );
                         }
-                        _ => return Err("unsupported RISC-V structural argument location".into()),
+                        ValueLocation::Register { .. } | ValueLocation::Indirect { .. } => {
+                            return Err("unsupported RISC-V structural argument location".into());
+                        }
                     }
                 }
             }
@@ -1058,7 +1076,47 @@ mod tests {
                             regs[d as usize] = regs[l as usize] >> sh;
                         }
                     }
-                    other => panic!("unexpected store op {other:?}"),
+                    other @ Operation::Label(_)
+                    | other @ Operation::Enter
+                    | other @ Operation::Leave
+                    | other @ Operation::Return
+                    | other @ Operation::Constant(_)
+                    | other @ Operation::AddImmediate(_)
+                    | other @ Operation::XorImmediate(_)
+                    | other @ Operation::AndImmediate(_)
+                    | other @ Operation::ShiftLeft(_)
+                    | other @ Operation::ShiftRight(..)
+                    | other @ Operation::Binary(_)
+                    | other @ Operation::Load(..)
+                    | other @ Operation::Store(..)
+                    | other @ Operation::FloatLoad(..)
+                    | other @ Operation::FloatStore(..)
+                    | other @ Operation::FloatBinary(..)
+                    | other @ Operation::FloatSqrt(..)
+                    | other @ Operation::FloatFma(..)
+                    | other @ Operation::FloatCompare(..)
+                    | other @ Operation::FloatClassify(_)
+                    | other @ Operation::FloatConvert(..)
+                    | other @ Operation::FloatMove(_)
+                    | other @ Operation::VectorSetLength(..)
+                    | other @ Operation::VectorLoad(_)
+                    | other @ Operation::VectorStore(_)
+                    | other @ Operation::VectorBroadcastInt
+                    | other @ Operation::VectorBroadcastFloat
+                    | other @ Operation::VectorMoveFromScalar
+                    | other @ Operation::VectorMoveToScalar
+                    | other @ Operation::VectorBinary(_)
+                    | other @ Operation::LoadLocal(_)
+                    | other @ Operation::StoreLocal(_)
+                    | other @ Operation::LoadFloatLocal(_)
+                    | other @ Operation::StoreFloatLocal(_)
+                    | other @ Operation::AddressLocal(_)
+                    | other @ Operation::AddressData(_)
+                    | other @ Operation::Jump(_)
+                    | other @ Operation::Call(_)
+                    | other @ Operation::Branch(..)
+                    | other @ Operation::Ecall
+                    | other @ Operation::Trap => panic!("unexpected store op {other:?}"),
                 }
             }
             sel.code.clear();
@@ -1083,7 +1141,46 @@ mod tests {
                             regs[d as usize] = regs[l as usize] | regs[r as usize];
                         }
                     }
-                    other => panic!("unexpected load op {other:?}"),
+                    other @ Operation::Label(_)
+                    | other @ Operation::Enter
+                    | other @ Operation::Leave
+                    | other @ Operation::Return
+                    | other @ Operation::Constant(_)
+                    | other @ Operation::AddImmediate(_)
+                    | other @ Operation::XorImmediate(_)
+                    | other @ Operation::AndImmediate(_)
+                    | other @ Operation::ShiftRight(..)
+                    | other @ Operation::Binary(_)
+                    | other @ Operation::Load(..)
+                    | other @ Operation::Store(..)
+                    | other @ Operation::FloatLoad(..)
+                    | other @ Operation::FloatStore(..)
+                    | other @ Operation::FloatBinary(..)
+                    | other @ Operation::FloatSqrt(..)
+                    | other @ Operation::FloatFma(..)
+                    | other @ Operation::FloatCompare(..)
+                    | other @ Operation::FloatClassify(_)
+                    | other @ Operation::FloatConvert(..)
+                    | other @ Operation::FloatMove(_)
+                    | other @ Operation::VectorSetLength(..)
+                    | other @ Operation::VectorLoad(_)
+                    | other @ Operation::VectorStore(_)
+                    | other @ Operation::VectorBroadcastInt
+                    | other @ Operation::VectorBroadcastFloat
+                    | other @ Operation::VectorMoveFromScalar
+                    | other @ Operation::VectorMoveToScalar
+                    | other @ Operation::VectorBinary(_)
+                    | other @ Operation::LoadLocal(_)
+                    | other @ Operation::StoreLocal(_)
+                    | other @ Operation::LoadFloatLocal(_)
+                    | other @ Operation::StoreFloatLocal(_)
+                    | other @ Operation::AddressLocal(_)
+                    | other @ Operation::AddressData(_)
+                    | other @ Operation::Jump(_)
+                    | other @ Operation::Call(_)
+                    | other @ Operation::Branch(..)
+                    | other @ Operation::Ecall
+                    | other @ Operation::Trap => panic!("unexpected load op {other:?}"),
                 }
             }
             assert_eq!(regs[A0 as usize], expected, "chunk roundtrip size={size}");

@@ -71,7 +71,10 @@ impl WasmImportPlan {
                                 })?
                                 .to_owned(),
                         ),
-                        other => {
+                        other @ ForeignLocatorCandidate::PeByName { .. }
+                        | other @ ForeignLocatorCandidate::PeByOrdinal { .. }
+                        | other @ ForeignLocatorCandidate::ElfVersioned { .. }
+                        | other @ ForeignLocatorCandidate::MachODylibSymbol { .. } => {
                             return Err(vec![Diagnostic::error(format!(
                                 "wasm target cannot admit non-wasm foreign locator {other:?}"
                             ))]);

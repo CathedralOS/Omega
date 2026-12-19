@@ -1108,7 +1108,9 @@ impl<'a> ControlFrame<'a> {
     fn label_types(self) -> FrameTypes<'a> {
         match self.kind {
             ControlKind::Loop => self.start_types,
-            _ => self.end_types,
+            ControlKind::Function | ControlKind::Block | ControlKind::If | ControlKind::Else => {
+                self.end_types
+            }
         }
     }
 }

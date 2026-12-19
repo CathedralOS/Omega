@@ -616,7 +616,13 @@ pub(super) fn lower_operation(
                         element_size.max(1),
                         element_align.max(1),
                     )),
-                    _ => None,
+                    crate::wasm::memory::WasmTypeLayoutKind::Empty
+                    | crate::wasm::memory::WasmTypeLayoutKind::Scalar(_)
+                    | crate::wasm::memory::WasmTypeLayoutKind::PointerSized
+                    | crate::wasm::memory::WasmTypeLayoutKind::FatDescriptor
+                    | crate::wasm::memory::WasmTypeLayoutKind::Reference(_)
+                    | crate::wasm::memory::WasmTypeLayoutKind::Record { .. }
+                    | crate::wasm::memory::WasmTypeLayoutKind::Sum { .. } => None,
                 })
                 .unwrap_or(ctx.layouts.pointer_size);
             for (idx, &val) in elements.iter().enumerate() {
@@ -648,7 +654,13 @@ pub(super) fn lower_operation(
                         element_size.max(1),
                         element_align.max(1),
                     )),
-                    _ => None,
+                    crate::wasm::memory::WasmTypeLayoutKind::Empty
+                    | crate::wasm::memory::WasmTypeLayoutKind::Scalar(_)
+                    | crate::wasm::memory::WasmTypeLayoutKind::PointerSized
+                    | crate::wasm::memory::WasmTypeLayoutKind::FatDescriptor
+                    | crate::wasm::memory::WasmTypeLayoutKind::Reference(_)
+                    | crate::wasm::memory::WasmTypeLayoutKind::Record { .. }
+                    | crate::wasm::memory::WasmTypeLayoutKind::Sum { .. } => None,
                 })
                 .unwrap_or(ctx.layouts.pointer_size);
             for (idx, elem_arg) in elements.iter().enumerate() {
@@ -1436,7 +1448,8 @@ pub(super) fn lower_operation(
                     AbstractStructuralCallResult::Scalar(s) => {
                         Some(scalar_to_val_type(s.scalar_type, ctx.is_memory64))
                     }
-                    _ => None,
+                    AbstractStructuralCallResult::Unit
+                    | AbstractStructuralCallResult::Structural { .. } => None,
                 };
                 for (i, &arg_v) in arguments.iter().enumerate() {
                     out.push(Instruction::LocalGet(
@@ -2247,7 +2260,194 @@ mod tests {
                     let a = stack.pop().unwrap();
                     stack.push(a.rotate_right(b & 31));
                 }
-                other => panic!("unexpected i32 op in bswap32: {other:?}"),
+                other @ Instruction::Unreachable
+                | other @ Instruction::Nop
+                | other @ Instruction::Block(_)
+                | other @ Instruction::Loop(_)
+                | other @ Instruction::If(_)
+                | other @ Instruction::Else
+                | other @ Instruction::End
+                | other @ Instruction::Br(_)
+                | other @ Instruction::BrIf(_)
+                | other @ Instruction::BrTable { .. }
+                | other @ Instruction::Return
+                | other @ Instruction::Call(_)
+                | other @ Instruction::CallIndirect { .. }
+                | other @ Instruction::ReturnCall(_)
+                | other @ Instruction::ReturnCallIndirect { .. }
+                | other @ Instruction::Drop
+                | other @ Instruction::Select
+                | other @ Instruction::TypedSelect(_)
+                | other @ Instruction::LocalSet(_)
+                | other @ Instruction::GlobalGet(_)
+                | other @ Instruction::GlobalSet(_)
+                | other @ Instruction::I32Load(_)
+                | other @ Instruction::I64Load(_)
+                | other @ Instruction::F32Load(_)
+                | other @ Instruction::F64Load(_)
+                | other @ Instruction::I32Load8S(_)
+                | other @ Instruction::I32Load8U(_)
+                | other @ Instruction::I32Load16S(_)
+                | other @ Instruction::I32Load16U(_)
+                | other @ Instruction::I64Load8S(_)
+                | other @ Instruction::I64Load8U(_)
+                | other @ Instruction::I64Load16S(_)
+                | other @ Instruction::I64Load16U(_)
+                | other @ Instruction::I64Load32S(_)
+                | other @ Instruction::I64Load32U(_)
+                | other @ Instruction::I32Store(_)
+                | other @ Instruction::I64Store(_)
+                | other @ Instruction::F32Store(_)
+                | other @ Instruction::F64Store(_)
+                | other @ Instruction::I32Store8(_)
+                | other @ Instruction::I32Store16(_)
+                | other @ Instruction::I64Store8(_)
+                | other @ Instruction::I64Store16(_)
+                | other @ Instruction::I64Store32(_)
+                | other @ Instruction::MemorySize(_)
+                | other @ Instruction::MemoryGrow(_)
+                | other @ Instruction::I64Const(_)
+                | other @ Instruction::F32Const(_)
+                | other @ Instruction::F64Const(_)
+                | other @ Instruction::I32Eqz
+                | other @ Instruction::I32Eq
+                | other @ Instruction::I32Ne
+                | other @ Instruction::I32LtS
+                | other @ Instruction::I32LtU
+                | other @ Instruction::I32GtS
+                | other @ Instruction::I32GtU
+                | other @ Instruction::I32LeS
+                | other @ Instruction::I32LeU
+                | other @ Instruction::I32GeS
+                | other @ Instruction::I32GeU
+                | other @ Instruction::I64Eqz
+                | other @ Instruction::I64Eq
+                | other @ Instruction::I64Ne
+                | other @ Instruction::I64LtS
+                | other @ Instruction::I64LtU
+                | other @ Instruction::I64GtS
+                | other @ Instruction::I64GtU
+                | other @ Instruction::I64LeS
+                | other @ Instruction::I64LeU
+                | other @ Instruction::I64GeS
+                | other @ Instruction::I64GeU
+                | other @ Instruction::F32Eq
+                | other @ Instruction::F32Ne
+                | other @ Instruction::F32Lt
+                | other @ Instruction::F32Gt
+                | other @ Instruction::F32Le
+                | other @ Instruction::F32Ge
+                | other @ Instruction::F64Eq
+                | other @ Instruction::F64Ne
+                | other @ Instruction::F64Lt
+                | other @ Instruction::F64Gt
+                | other @ Instruction::F64Le
+                | other @ Instruction::F64Ge
+                | other @ Instruction::I32Clz
+                | other @ Instruction::I32Ctz
+                | other @ Instruction::I32Popcnt
+                | other @ Instruction::I32Add
+                | other @ Instruction::I32Sub
+                | other @ Instruction::I32Mul
+                | other @ Instruction::I32DivS
+                | other @ Instruction::I32DivU
+                | other @ Instruction::I32RemS
+                | other @ Instruction::I32RemU
+                | other @ Instruction::I32Xor
+                | other @ Instruction::I32Shl
+                | other @ Instruction::I32ShrS
+                | other @ Instruction::I32ShrU
+                | other @ Instruction::I64Clz
+                | other @ Instruction::I64Ctz
+                | other @ Instruction::I64Popcnt
+                | other @ Instruction::I64Add
+                | other @ Instruction::I64Sub
+                | other @ Instruction::I64Mul
+                | other @ Instruction::I64DivS
+                | other @ Instruction::I64DivU
+                | other @ Instruction::I64RemS
+                | other @ Instruction::I64RemU
+                | other @ Instruction::I64And
+                | other @ Instruction::I64Or
+                | other @ Instruction::I64Xor
+                | other @ Instruction::I64Shl
+                | other @ Instruction::I64ShrS
+                | other @ Instruction::I64ShrU
+                | other @ Instruction::I64Rotl
+                | other @ Instruction::I64Rotr
+                | other @ Instruction::F32Abs
+                | other @ Instruction::F32Neg
+                | other @ Instruction::F32Ceil
+                | other @ Instruction::F32Floor
+                | other @ Instruction::F32Trunc
+                | other @ Instruction::F32Nearest
+                | other @ Instruction::F32Sqrt
+                | other @ Instruction::F32Add
+                | other @ Instruction::F32Sub
+                | other @ Instruction::F32Mul
+                | other @ Instruction::F32Div
+                | other @ Instruction::F32Min
+                | other @ Instruction::F32Max
+                | other @ Instruction::F32Copysign
+                | other @ Instruction::F64Abs
+                | other @ Instruction::F64Neg
+                | other @ Instruction::F64Ceil
+                | other @ Instruction::F64Floor
+                | other @ Instruction::F64Trunc
+                | other @ Instruction::F64Nearest
+                | other @ Instruction::F64Sqrt
+                | other @ Instruction::F64Add
+                | other @ Instruction::F64Sub
+                | other @ Instruction::F64Mul
+                | other @ Instruction::F64Div
+                | other @ Instruction::F64Min
+                | other @ Instruction::F64Max
+                | other @ Instruction::F64Copysign
+                | other @ Instruction::I32WrapI64
+                | other @ Instruction::I32TruncF32S
+                | other @ Instruction::I32TruncF32U
+                | other @ Instruction::I32TruncF64S
+                | other @ Instruction::I32TruncF64U
+                | other @ Instruction::I64ExtendI32S
+                | other @ Instruction::I64ExtendI32U
+                | other @ Instruction::I64TruncF32S
+                | other @ Instruction::I64TruncF32U
+                | other @ Instruction::I64TruncF64S
+                | other @ Instruction::I64TruncF64U
+                | other @ Instruction::F32ConvertI32S
+                | other @ Instruction::F32ConvertI32U
+                | other @ Instruction::F32ConvertI64S
+                | other @ Instruction::F32ConvertI64U
+                | other @ Instruction::F32DemoteF64
+                | other @ Instruction::F64ConvertI32S
+                | other @ Instruction::F64ConvertI32U
+                | other @ Instruction::F64ConvertI64S
+                | other @ Instruction::F64ConvertI64U
+                | other @ Instruction::F64PromoteF32
+                | other @ Instruction::I32ReinterpretF32
+                | other @ Instruction::I64ReinterpretF64
+                | other @ Instruction::F32ReinterpretI32
+                | other @ Instruction::F64ReinterpretI64
+                | other @ Instruction::I32Extend8S
+                | other @ Instruction::I32Extend16S
+                | other @ Instruction::I64Extend8S
+                | other @ Instruction::I64Extend16S
+                | other @ Instruction::I64Extend32S
+                | other @ Instruction::I32TruncSatF32S
+                | other @ Instruction::I32TruncSatF32U
+                | other @ Instruction::I32TruncSatF64S
+                | other @ Instruction::I32TruncSatF64U
+                | other @ Instruction::I64TruncSatF32S
+                | other @ Instruction::I64TruncSatF32U
+                | other @ Instruction::I64TruncSatF64S
+                | other @ Instruction::I64TruncSatF64U
+                | other @ Instruction::MemoryInit { .. }
+                | other @ Instruction::DataDrop(_)
+                | other @ Instruction::MemoryCopy { .. }
+                | other @ Instruction::MemoryFill(_)
+                | other @ Instruction::Prefixed { .. } => {
+                    panic!("unexpected i32 op in bswap32: {other:?}")
+                }
             }
         }
         assert_eq!(stack.len(), 1);
@@ -2290,7 +2490,193 @@ mod tests {
                     let a = stack.pop().unwrap();
                     stack.push(a.rotate_right((b & 63) as u32));
                 }
-                other => panic!("unexpected i64 op in bswap64: {other:?}"),
+                other @ Instruction::Unreachable
+                | other @ Instruction::Nop
+                | other @ Instruction::Block(_)
+                | other @ Instruction::Loop(_)
+                | other @ Instruction::If(_)
+                | other @ Instruction::Else
+                | other @ Instruction::End
+                | other @ Instruction::Br(_)
+                | other @ Instruction::BrIf(_)
+                | other @ Instruction::BrTable { .. }
+                | other @ Instruction::Return
+                | other @ Instruction::Call(_)
+                | other @ Instruction::CallIndirect { .. }
+                | other @ Instruction::ReturnCall(_)
+                | other @ Instruction::ReturnCallIndirect { .. }
+                | other @ Instruction::Drop
+                | other @ Instruction::Select
+                | other @ Instruction::TypedSelect(_)
+                | other @ Instruction::LocalSet(_)
+                | other @ Instruction::GlobalGet(_)
+                | other @ Instruction::GlobalSet(_)
+                | other @ Instruction::I32Load(_)
+                | other @ Instruction::I64Load(_)
+                | other @ Instruction::F32Load(_)
+                | other @ Instruction::F64Load(_)
+                | other @ Instruction::I32Load8S(_)
+                | other @ Instruction::I32Load8U(_)
+                | other @ Instruction::I32Load16S(_)
+                | other @ Instruction::I32Load16U(_)
+                | other @ Instruction::I64Load8S(_)
+                | other @ Instruction::I64Load8U(_)
+                | other @ Instruction::I64Load16S(_)
+                | other @ Instruction::I64Load16U(_)
+                | other @ Instruction::I64Load32S(_)
+                | other @ Instruction::I64Load32U(_)
+                | other @ Instruction::I32Store(_)
+                | other @ Instruction::I64Store(_)
+                | other @ Instruction::F32Store(_)
+                | other @ Instruction::F64Store(_)
+                | other @ Instruction::I32Store8(_)
+                | other @ Instruction::I32Store16(_)
+                | other @ Instruction::I64Store8(_)
+                | other @ Instruction::I64Store16(_)
+                | other @ Instruction::I64Store32(_)
+                | other @ Instruction::MemorySize(_)
+                | other @ Instruction::MemoryGrow(_)
+                | other @ Instruction::I32Const(_)
+                | other @ Instruction::F32Const(_)
+                | other @ Instruction::F64Const(_)
+                | other @ Instruction::I32Eqz
+                | other @ Instruction::I32Eq
+                | other @ Instruction::I32Ne
+                | other @ Instruction::I32LtS
+                | other @ Instruction::I32LtU
+                | other @ Instruction::I32GtS
+                | other @ Instruction::I32GtU
+                | other @ Instruction::I32LeS
+                | other @ Instruction::I32LeU
+                | other @ Instruction::I32GeS
+                | other @ Instruction::I32GeU
+                | other @ Instruction::I64Eqz
+                | other @ Instruction::I64Eq
+                | other @ Instruction::I64Ne
+                | other @ Instruction::I64LtS
+                | other @ Instruction::I64LtU
+                | other @ Instruction::I64GtS
+                | other @ Instruction::I64GtU
+                | other @ Instruction::I64LeS
+                | other @ Instruction::I64LeU
+                | other @ Instruction::I64GeS
+                | other @ Instruction::I64GeU
+                | other @ Instruction::F32Eq
+                | other @ Instruction::F32Ne
+                | other @ Instruction::F32Lt
+                | other @ Instruction::F32Gt
+                | other @ Instruction::F32Le
+                | other @ Instruction::F32Ge
+                | other @ Instruction::F64Eq
+                | other @ Instruction::F64Ne
+                | other @ Instruction::F64Lt
+                | other @ Instruction::F64Gt
+                | other @ Instruction::F64Le
+                | other @ Instruction::F64Ge
+                | other @ Instruction::I32Clz
+                | other @ Instruction::I32Ctz
+                | other @ Instruction::I32Popcnt
+                | other @ Instruction::I32Add
+                | other @ Instruction::I32Sub
+                | other @ Instruction::I32Mul
+                | other @ Instruction::I32DivS
+                | other @ Instruction::I32DivU
+                | other @ Instruction::I32RemS
+                | other @ Instruction::I32RemU
+                | other @ Instruction::I32And
+                | other @ Instruction::I32Or
+                | other @ Instruction::I32Xor
+                | other @ Instruction::I32Shl
+                | other @ Instruction::I32ShrS
+                | other @ Instruction::I32ShrU
+                | other @ Instruction::I32Rotl
+                | other @ Instruction::I32Rotr
+                | other @ Instruction::I64Clz
+                | other @ Instruction::I64Ctz
+                | other @ Instruction::I64Popcnt
+                | other @ Instruction::I64Add
+                | other @ Instruction::I64Sub
+                | other @ Instruction::I64Mul
+                | other @ Instruction::I64DivS
+                | other @ Instruction::I64DivU
+                | other @ Instruction::I64RemS
+                | other @ Instruction::I64RemU
+                | other @ Instruction::I64Xor
+                | other @ Instruction::I64ShrS
+                | other @ Instruction::I64Rotl
+                | other @ Instruction::F32Abs
+                | other @ Instruction::F32Neg
+                | other @ Instruction::F32Ceil
+                | other @ Instruction::F32Floor
+                | other @ Instruction::F32Trunc
+                | other @ Instruction::F32Nearest
+                | other @ Instruction::F32Sqrt
+                | other @ Instruction::F32Add
+                | other @ Instruction::F32Sub
+                | other @ Instruction::F32Mul
+                | other @ Instruction::F32Div
+                | other @ Instruction::F32Min
+                | other @ Instruction::F32Max
+                | other @ Instruction::F32Copysign
+                | other @ Instruction::F64Abs
+                | other @ Instruction::F64Neg
+                | other @ Instruction::F64Ceil
+                | other @ Instruction::F64Floor
+                | other @ Instruction::F64Trunc
+                | other @ Instruction::F64Nearest
+                | other @ Instruction::F64Sqrt
+                | other @ Instruction::F64Add
+                | other @ Instruction::F64Sub
+                | other @ Instruction::F64Mul
+                | other @ Instruction::F64Div
+                | other @ Instruction::F64Min
+                | other @ Instruction::F64Max
+                | other @ Instruction::F64Copysign
+                | other @ Instruction::I32WrapI64
+                | other @ Instruction::I32TruncF32S
+                | other @ Instruction::I32TruncF32U
+                | other @ Instruction::I32TruncF64S
+                | other @ Instruction::I32TruncF64U
+                | other @ Instruction::I64ExtendI32S
+                | other @ Instruction::I64ExtendI32U
+                | other @ Instruction::I64TruncF32S
+                | other @ Instruction::I64TruncF32U
+                | other @ Instruction::I64TruncF64S
+                | other @ Instruction::I64TruncF64U
+                | other @ Instruction::F32ConvertI32S
+                | other @ Instruction::F32ConvertI32U
+                | other @ Instruction::F32ConvertI64S
+                | other @ Instruction::F32ConvertI64U
+                | other @ Instruction::F32DemoteF64
+                | other @ Instruction::F64ConvertI32S
+                | other @ Instruction::F64ConvertI32U
+                | other @ Instruction::F64ConvertI64S
+                | other @ Instruction::F64ConvertI64U
+                | other @ Instruction::F64PromoteF32
+                | other @ Instruction::I32ReinterpretF32
+                | other @ Instruction::I64ReinterpretF64
+                | other @ Instruction::F32ReinterpretI32
+                | other @ Instruction::F64ReinterpretI64
+                | other @ Instruction::I32Extend8S
+                | other @ Instruction::I32Extend16S
+                | other @ Instruction::I64Extend8S
+                | other @ Instruction::I64Extend16S
+                | other @ Instruction::I64Extend32S
+                | other @ Instruction::I32TruncSatF32S
+                | other @ Instruction::I32TruncSatF32U
+                | other @ Instruction::I32TruncSatF64S
+                | other @ Instruction::I32TruncSatF64U
+                | other @ Instruction::I64TruncSatF32S
+                | other @ Instruction::I64TruncSatF32U
+                | other @ Instruction::I64TruncSatF64S
+                | other @ Instruction::I64TruncSatF64U
+                | other @ Instruction::MemoryInit { .. }
+                | other @ Instruction::DataDrop(_)
+                | other @ Instruction::MemoryCopy { .. }
+                | other @ Instruction::MemoryFill(_)
+                | other @ Instruction::Prefixed { .. } => {
+                    panic!("unexpected i64 op in bswap64: {other:?}")
+                }
             }
         }
         assert_eq!(stack.len(), 1);

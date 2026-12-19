@@ -309,7 +309,7 @@ impl Text {
                 Label::Data(index) => *data_byte_offsets
                     .get(index)
                     .ok_or_else(|| format!("undefined RISC-V data label {index}"))?,
-                _ => {
+                Label::Function(_) | Label::Block(..) | Label::Local(..) => {
                     let index = self
                         .definitions
                         .binary_search_by_key(&label, |&(key, _)| key)

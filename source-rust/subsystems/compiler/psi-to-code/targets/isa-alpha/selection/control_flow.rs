@@ -97,7 +97,7 @@ impl Selector<'_> {
                 ..
             }
             | Terminator::EliminateEmpty { .. } => self.code.push(Instruction::Trap),
-            _ => {
+            Terminator::ExternalCompletion { .. } | Terminator::PrivilegeExit { .. } => {
                 return Err(format!(
                     "unsupported Alpha terminator in {:?}: {terminator:?}",
                     self.machine
@@ -511,7 +511,9 @@ impl Selector<'_> {
                                 home,
                                 byte_size: 16,
                             } => Some(home),
-                            _ => {
+                            OwnedArgPassing::ZeroSized
+                            | OwnedArgPassing::DirectWord { .. }
+                            | OwnedArgPassing::IndirectCopy { .. } => {
                                 return Err(
                                     "Alpha wide scalar argument requires 16-byte indirect copy"
                                         .into(),
@@ -540,7 +542,10 @@ impl Selector<'_> {
                     {
                         Some(borrowed_argument(&target.destination)?)
                     }
-                    _ => None,
+                    StructuralAccess::Owned
+                    | StructuralAccess::SharedBorrow
+                    | StructuralAccess::MutableBorrow
+                    | StructuralAccess::WriteOnlyBorrow => None,
                 },
             };
             if let Some(ArgHome::Stack(offset)) = home {
@@ -833,7 +838,10 @@ impl Selector<'_> {
                                 &mut writes,
                             )?;
                         }
-                        _ => {
+                        StructuralAccess::Owned
+                        | StructuralAccess::SharedBorrow
+                        | StructuralAccess::MutableBorrow
+                        | StructuralAccess::WriteOnlyBorrow => {
                             return Err(format!(
                                 "Alpha cannot pass {:?} ({:?}) structural argument {:?}",
                                 target.access, target.shape.class, semantic.place
@@ -886,7 +894,9 @@ impl Selector<'_> {
                 Some(Terminator::Return(returned)) => match returned.value {
                     Returned::Value { value, .. } => result == Some(value),
                     Returned::Unit => result.is_none(),
-                    _ => false,
+                    Returned::SharedDescriptor { .. }
+                    | Returned::StructuralParameter { .. }
+                    | Returned::Structural { .. } => false,
                 },
                 _ => false,
             };

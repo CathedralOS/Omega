@@ -97,7 +97,18 @@ impl WitType {
         match self {
             Self::String | Self::ListU8 => 2,
             Self::Record { fields, .. } => fields.iter().map(|field| field.ty.flat_len()).sum(),
-            _ => 1,
+            Self::Bool
+            | Self::S8
+            | Self::U8
+            | Self::S16
+            | Self::U16
+            | Self::S32
+            | Self::U32
+            | Self::S64
+            | Self::U64
+            | Self::F32
+            | Self::F64
+            | Self::Char => 1,
         }
     }
 
@@ -105,7 +116,19 @@ impl WitType {
         match self {
             Self::String => true,
             Self::Record { fields, .. } => fields.iter().any(|f| f.ty.contains_string()),
-            _ => false,
+            Self::Bool
+            | Self::S8
+            | Self::U8
+            | Self::S16
+            | Self::U16
+            | Self::S32
+            | Self::U32
+            | Self::S64
+            | Self::U64
+            | Self::F32
+            | Self::F64
+            | Self::Char
+            | Self::ListU8 => false,
         }
     }
 
@@ -113,7 +136,18 @@ impl WitType {
         match self {
             Self::String | Self::ListU8 => true,
             Self::Record { fields, .. } => fields.iter().any(|f| f.ty.contains_memory()),
-            _ => false,
+            Self::Bool
+            | Self::S8
+            | Self::U8
+            | Self::S16
+            | Self::U16
+            | Self::S32
+            | Self::U32
+            | Self::S64
+            | Self::U64
+            | Self::F32
+            | Self::F64
+            | Self::Char => false,
         }
     }
 
@@ -331,10 +365,33 @@ pub fn structural_to_wit_type(
                     {
                         Some(WitType::ListU8)
                     }
-                    _ => None,
+                    StructuralTypeShape::Opaque
+                    | StructuralTypeShape::BorrowingOpaque { .. }
+                    | StructuralTypeShape::Reference { .. }
+                    | StructuralTypeShape::PrimitiveScalar(_)
+                    | StructuralTypeShape::ByteSequence(_)
+                    | StructuralTypeShape::ElementView { .. }
+                    | StructuralTypeShape::Record { .. }
+                    | StructuralTypeShape::FixedArray { .. }
+                    | StructuralTypeShape::Sum { .. }
+                    | StructuralTypeShape::Mixed { .. }
+                    | StructuralTypeShape::TargetSum { .. }
+                    | StructuralTypeShape::AtomicCell(_)
+                    | StructuralTypeShape::TypeParameter => None,
                 }
             }
-            _ => None,
+            StructuralTypeShape::Opaque
+            | StructuralTypeShape::BorrowingOpaque { .. }
+            | StructuralTypeShape::Reference { .. }
+            | StructuralTypeShape::PrimitiveScalar(_)
+            | StructuralTypeShape::ByteSequence(_)
+            | StructuralTypeShape::Record { .. }
+            | StructuralTypeShape::FixedArray { .. }
+            | StructuralTypeShape::Sum { .. }
+            | StructuralTypeShape::Mixed { .. }
+            | StructuralTypeShape::TargetSum { .. }
+            | StructuralTypeShape::AtomicCell(_)
+            | StructuralTypeShape::TypeParameter => None,
         },
         WasmTypeLayoutKind::Record { fields } => {
             visiting.push(struct_id);
@@ -342,7 +399,18 @@ pub fn structural_to_wit_type(
             let mut used_names = FlatSet::new();
             let decl_fields = decl.and_then(|d| match &d.shape {
                 StructuralTypeShape::Record { fields, .. } => Some(fields.as_slice()),
-                _ => None,
+                StructuralTypeShape::Opaque
+                | StructuralTypeShape::BorrowingOpaque { .. }
+                | StructuralTypeShape::Reference { .. }
+                | StructuralTypeShape::PrimitiveScalar(_)
+                | StructuralTypeShape::ByteSequence(_)
+                | StructuralTypeShape::ElementView { .. }
+                | StructuralTypeShape::FixedArray { .. }
+                | StructuralTypeShape::Sum { .. }
+                | StructuralTypeShape::Mixed { .. }
+                | StructuralTypeShape::TargetSum { .. }
+                | StructuralTypeShape::AtomicCell(_)
+                | StructuralTypeShape::TypeParameter => None,
             });
             for (idx, fl) in fields.iter().enumerate() {
                 let raw_fname = decl_fields
@@ -378,7 +446,14 @@ pub fn structural_to_wit_type(
                             }
                         }
                         terminal_psi::StructuralFieldType::Erased { .. } => continue,
-                        _ => {
+                        terminal_psi::StructuralFieldType::Scalar(_)
+                        | terminal_psi::StructuralFieldType::Atomic(_)
+                        | terminal_psi::StructuralFieldType::AtomicBoundedInteger(_)
+                        | terminal_psi::StructuralFieldType::BoundedInteger(_)
+                        | terminal_psi::StructuralFieldType::RefinedScalar(_)
+                        | terminal_psi::StructuralFieldType::IeeeFloat(_)
+                        | terminal_psi::StructuralFieldType::ByteSequence(_)
+                        | terminal_psi::StructuralFieldType::PredicateByteSequence { .. } => {
                             visiting.pop();
                             return None;
                         }
@@ -401,7 +476,11 @@ pub fn structural_to_wit_type(
                 fields: wit_fields,
             })
         }
-        _ => None,
+        WasmTypeLayoutKind::Empty
+        | WasmTypeLayoutKind::PointerSized
+        | WasmTypeLayoutKind::Reference(_)
+        | WasmTypeLayoutKind::FixedBytes { .. }
+        | WasmTypeLayoutKind::Sum { .. } => None,
     }
 }
 
@@ -927,7 +1006,21 @@ fn synthesize_wit_export_adapter(
                 body.push(Instruction::LocalGet(frame_base_local));
                 let omega_off = match ret_wit {
                     WitType::Record { fields, .. } if fields.len() == 1 => fields[0].omega_offset,
-                    _ => 0,
+                    WitType::Bool
+                    | WitType::S8
+                    | WitType::U8
+                    | WitType::S16
+                    | WitType::U16
+                    | WitType::S32
+                    | WitType::U32
+                    | WitType::S64
+                    | WitType::U64
+                    | WitType::F32
+                    | WitType::F64
+                    | WitType::Char
+                    | WitType::String
+                    | WitType::ListU8
+                    | WitType::Record { .. } => 0,
                 };
                 emit_load_wit_scalar(ret_wit, sret_off + omega_off, &mut body);
                 body.push(Instruction::LocalSet(rl));
@@ -1005,7 +1098,9 @@ fn emit_load_wit_scalar(ty: &WitType, offset: u64, body: &mut Vec<Instruction>) 
         WitType::Record { fields, .. } if fields.len() == 1 => {
             emit_load_wit_scalar(&fields[0].ty, offset, body);
         }
-        _ => body.push(Instruction::I32Load(mem0)),
+        WitType::String | WitType::ListU8 | WitType::Record { .. } => {
+            body.push(Instruction::I32Load(mem0))
+        }
     }
 }
 
@@ -1018,7 +1113,9 @@ fn emit_store_wit_scalar(ty: &WitType, offset: u64, body: &mut Vec<Instruction>)
         WitType::S64 | WitType::U64 => body.push(Instruction::I64Store(mem0)),
         WitType::F32 => body.push(Instruction::F32Store(mem0)),
         WitType::F64 => body.push(Instruction::F64Store(mem0)),
-        _ => body.push(Instruction::I32Store(mem0)),
+        WitType::String | WitType::ListU8 | WitType::Record { .. } => {
+            body.push(Instruction::I32Store(mem0))
+        }
     }
 }
 
@@ -1079,7 +1176,18 @@ fn emit_store_wit_flat_to_omega_mem(
                 );
             }
         }
-        scalar => {
+        scalar @ WitType::Bool
+        | scalar @ WitType::S8
+        | scalar @ WitType::U8
+        | scalar @ WitType::S16
+        | scalar @ WitType::U16
+        | scalar @ WitType::S32
+        | scalar @ WitType::U32
+        | scalar @ WitType::S64
+        | scalar @ WitType::U64
+        | scalar @ WitType::F32
+        | scalar @ WitType::F64
+        | scalar @ WitType::Char => {
             let val_local = *flat_cursor;
             *flat_cursor += 1;
             body.push(Instruction::LocalGet(dst_base_local));
@@ -1157,7 +1265,18 @@ fn emit_copy_wit_mem_to_omega_mem(
                 cabi_cursor += sz;
             }
         }
-        scalar => {
+        scalar @ WitType::Bool
+        | scalar @ WitType::S8
+        | scalar @ WitType::U8
+        | scalar @ WitType::S16
+        | scalar @ WitType::U16
+        | scalar @ WitType::S32
+        | scalar @ WitType::U32
+        | scalar @ WitType::S64
+        | scalar @ WitType::U64
+        | scalar @ WitType::F32
+        | scalar @ WitType::F64
+        | scalar @ WitType::Char => {
             body.push(Instruction::LocalGet(dst_base_local));
             body.push(Instruction::LocalGet(src_base_local));
             emit_load_wit_scalar(scalar, src_offset, body);
@@ -1264,7 +1383,18 @@ fn emit_copy_omega_mem_to_cabi_ret(
                 cabi_cursor += sz;
             }
         }
-        scalar => {
+        scalar @ WitType::Bool
+        | scalar @ WitType::S8
+        | scalar @ WitType::U8
+        | scalar @ WitType::S16
+        | scalar @ WitType::U16
+        | scalar @ WitType::S32
+        | scalar @ WitType::U32
+        | scalar @ WitType::S64
+        | scalar @ WitType::U64
+        | scalar @ WitType::F32
+        | scalar @ WitType::F64
+        | scalar @ WitType::Char => {
             body.push(Instruction::LocalGet(dst_base_local));
             body.push(Instruction::LocalGet(src_base_local));
             emit_load_wit_scalar(scalar, src_offset, body);

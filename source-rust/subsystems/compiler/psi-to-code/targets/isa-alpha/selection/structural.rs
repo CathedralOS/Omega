@@ -138,7 +138,17 @@ impl Selector<'_> {
                             (element, false)
                         }
                         StructuralTypeShape::ElementView { element, .. } => (element, true),
-                        _ => {
+                        StructuralTypeShape::Opaque
+                        | StructuralTypeShape::BorrowingOpaque { .. }
+                        | StructuralTypeShape::Reference { .. }
+                        | StructuralTypeShape::PrimitiveScalar(_)
+                        | StructuralTypeShape::ByteSequence(_)
+                        | StructuralTypeShape::Record { .. }
+                        | StructuralTypeShape::Sum { .. }
+                        | StructuralTypeShape::Mixed { .. }
+                        | StructuralTypeShape::TargetSum { .. }
+                        | StructuralTypeShape::AtomicCell(_)
+                        | StructuralTypeShape::TypeParameter => {
                             return Err(format!("Alpha FixedIndex on non-array type {ty:?}"));
                         }
                     };
@@ -204,7 +214,17 @@ impl Selector<'_> {
                     let (element, is_view) = match decl.shape {
                         StructuralTypeShape::FixedArray { element, .. } => (element, false),
                         StructuralTypeShape::ElementView { element, .. } => (element, true),
-                        _ => {
+                        StructuralTypeShape::Opaque
+                        | StructuralTypeShape::BorrowingOpaque { .. }
+                        | StructuralTypeShape::Reference { .. }
+                        | StructuralTypeShape::PrimitiveScalar(_)
+                        | StructuralTypeShape::ByteSequence(_)
+                        | StructuralTypeShape::Record { .. }
+                        | StructuralTypeShape::Sum { .. }
+                        | StructuralTypeShape::Mixed { .. }
+                        | StructuralTypeShape::TargetSum { .. }
+                        | StructuralTypeShape::AtomicCell(_)
+                        | StructuralTypeShape::TypeParameter => {
                             return Err(format!("Alpha RuntimeIndex on non-array type {ty:?}"));
                         }
                     };
@@ -298,7 +318,9 @@ impl Selector<'_> {
                             .byte_size
                     };
                 }
-                other => {
+                other @ StructuralPathSegment::AllElements
+                | other @ StructuralPathSegment::FixedRange { .. }
+                | other @ StructuralPathSegment::RepresentationView { .. } => {
                     return Err(format!("unsupported Alpha path segment {other:?}"));
                 }
             }
@@ -322,7 +344,17 @@ impl Selector<'_> {
             let scalar = match decl.shape {
                 StructuralTypeShape::PrimitiveScalar(scalar) => Some(scalar),
                 StructuralTypeShape::AtomicCell(cell) => Some(cell.scalar_type()),
-                _ => None,
+                StructuralTypeShape::Opaque
+                | StructuralTypeShape::BorrowingOpaque { .. }
+                | StructuralTypeShape::Reference { .. }
+                | StructuralTypeShape::ByteSequence(_)
+                | StructuralTypeShape::ElementView { .. }
+                | StructuralTypeShape::Record { .. }
+                | StructuralTypeShape::FixedArray { .. }
+                | StructuralTypeShape::Sum { .. }
+                | StructuralTypeShape::Mixed { .. }
+                | StructuralTypeShape::TargetSum { .. }
+                | StructuralTypeShape::TypeParameter => None,
             };
             if let Some(scalar) = scalar
                 && let Ok(closed) = ClosedScalarType::try_from(scalar)

@@ -57,7 +57,10 @@ fn call_abi(profile: TargetProfile) -> [(&'static str, MachineRegister); 3] {
         ],
         LinuxX64 | MacosX64 => [("rdi", X86Rdi), ("rsi", X86Rsi), ("rax", X86Rax)],
         WindowsX64 => [("rcx", X86Rcx), ("rdx", X86Rdx), ("rax", X86Rax)],
-        _ => panic!("unsupported target"),
+        UefiX64 | CrossPlatformCli | LocalUnchecked | AlphaBootstrap | Wasm32Wasi
+        | Wasm32Freestanding | Wasm32WasiP2 | Wasm64Wasi | Wasm64Freestanding | LinuxRiscv64 => {
+            panic!("unsupported target")
+        }
     }
 }
 

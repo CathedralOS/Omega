@@ -118,7 +118,9 @@ impl Selector<'_> {
                     ClosedScalarType::IeeeFloat(format) => {
                         self.float_constant(destination, format, bits);
                     }
-                    _ => self.constant(destination, bits),
+                    ClosedScalarType::Boolean
+                    | ClosedScalarType::Integer(_)
+                    | ClosedScalarType::Callable(_) => self.constant(destination, bits),
                 }
                 return Ok(());
             }
@@ -277,7 +279,91 @@ impl Selector<'_> {
                 }
                 (shift, value, count)
             }
-            _ => {
+            Kind::InstallStaticInterrupt { .. }
+            | Kind::StaticInterrupt { .. }
+            | Kind::AccessLifecycle { .. }
+            | Kind::EstablishActivationClaim { .. }
+            | Kind::ReleaseActivationClaim { .. }
+            | Kind::SplitActivationClaim { .. }
+            | Kind::MergeActivationClaim { .. }
+            | Kind::SplitRun { .. }
+            | Kind::MergeRun { .. }
+            | Kind::InitializeByteRun { .. }
+            | Kind::EstablishRunSlice { .. }
+            | Kind::EstablishNativeCodeLayout { .. }
+            | Kind::ProgramImageAddress { .. }
+            | Kind::MachineAddress { .. }
+            | Kind::ObserveStorageLocation { .. }
+            | Kind::ActivateTaskRegister { .. }
+            | Kind::ReloadSegmentDescriptors { .. }
+            | Kind::ReadSegmentSelector { .. }
+            | Kind::ReadTaskRegister { .. }
+            | Kind::GlobalDescriptorTable { .. }
+            | Kind::FxState { .. }
+            | Kind::RegisterAccess { .. }
+            | Kind::PortWrite { .. }
+            | Kind::AccessorScalarAccess { .. }
+            | Kind::AtomicFence { .. }
+            | Kind::SelectMachine { .. }
+            | Kind::FloatResultPolicy { .. }
+            | Kind::AtomicAccess { .. }
+            | Kind::IeeeFloatCompare { .. }
+            | Kind::IeeeFloatClassify { .. }
+            | Kind::NearestIeeeFloatArithmetic { .. }
+            | Kind::EstablishByteSequenceConcatenation { .. }
+            | Kind::PackedIntegerUnary { .. }
+            | Kind::PackedIntegerBinary { .. }
+            | Kind::PackedFloatUnary { .. }
+            | Kind::PackedFloatBinary { .. }
+            | Kind::PackedIntegerTernary { .. }
+            | Kind::PackedFloatTernary { .. }
+            | Kind::EstablishStructuralArray { .. }
+            | Kind::EstablishScalarArray { .. }
+            | Kind::EstablishRecord { .. }
+            | Kind::EstablishZeroedStructural { .. }
+            | Kind::EstablishStructuralLocal { .. }
+            | Kind::EstablishCase { .. }
+            | Kind::EstablishAccessReference { .. }
+            | Kind::ElementViewFixedArray { .. }
+            | Kind::BorrowAt { .. }
+            | Kind::UpgradeMutability { .. }
+            | Kind::EstablishReference { .. }
+            | Kind::ReleaseReference { .. }
+            | Kind::EstablishPrimitiveLocal { .. }
+            | Kind::PrimitiveLocalStore { .. }
+            | Kind::PrimitiveScalarRead { .. }
+            | Kind::StructuralScalarFieldRead { .. }
+            | Kind::StructuralByteSequenceFieldRead { .. }
+            | Kind::StructuralByteSequenceFieldLength { .. }
+            | Kind::ByteSequenceStore { .. }
+            | Kind::StructuralByteSequenceFieldStore { .. }
+            | Kind::StructuralByteViewFieldStore { .. }
+            | Kind::StructuralByteSequenceFieldByteStore { .. }
+            | Kind::StructuralCaseMembership { .. }
+            | Kind::StructuralLeafCopy { .. }
+            | Kind::StoreStructuralField { .. }
+            | Kind::DecomposeStructuralValue { .. }
+            | Kind::EstablishTrivialAffineLocal { .. }
+            | Kind::WriteOnlyPrimitiveStore { .. }
+            | Kind::HostedWriteByteI32 { .. }
+            | Kind::AlphaConsoleReadByte { .. }
+            | Kind::AlphaConsoleWriteByte { .. }
+            | Kind::StructuralScalarFieldStore { .. }
+            | Kind::EstablishByteSequenceLiteral { .. }
+            | Kind::ByteSequenceSubslice { .. }
+            | Kind::ByteSequenceWrite { .. }
+            | Kind::ByteSequenceRead { .. }
+            | Kind::ByteSequenceLength { .. }
+            | Kind::ByteSequencePredicate { .. }
+            | Kind::ByteSequenceEqual { .. }
+            | Kind::EstablishElementView { .. }
+            | Kind::ElementViewWrite { .. }
+            | Kind::ElementViewSubslice { .. }
+            | Kind::ElementViewRead { .. }
+            | Kind::ElementViewLength { .. }
+            | Kind::Call(_)
+            | Kind::BoundarySettlement(_)
+            | Kind::NormalizedForeignCall(_) => {
                 return Err(format!(
                     "unsupported linux_riscv64 scalar operation {kind:?}"
                 ));
@@ -991,7 +1077,9 @@ mod tests {
                 Fixed(n) => regs[n as usize],
                 Value(v) if v == src_v => input_val,
                 Value(v) if v == dst_v => dst_val,
-                _ => panic!("unexpected read {r:?}"),
+                FixedFloat(_) | Register::FixedVector(_) | Value(_) | Parameter(_) => {
+                    panic!("unexpected read {r:?}")
+                }
             }
         };
         let mut pc = 0usize;
@@ -1002,7 +1090,9 @@ mod tests {
                 Fixed(0) => {}
                 Fixed(n) => regs[n as usize] = val,
                 Value(v) if v == dst_v => *v_dst = val,
-                _ => panic!("unexpected write {r:?}"),
+                FixedFloat(_) | Register::FixedVector(_) | Value(_) | Parameter(_) => {
+                    panic!("unexpected write {r:?}")
+                }
             };
             match inst.operation {
                 Operation::Label(_) => {}
@@ -1047,7 +1137,39 @@ mod tests {
                             .expect("branch target");
                     }
                 }
-                other => panic!("unexpected op {other:?}"),
+                other @ Operation::Enter
+                | other @ Operation::Leave
+                | other @ Operation::Return
+                | other @ Operation::XorImmediate(_)
+                | other @ Operation::Binary(_)
+                | other @ Operation::Load(..)
+                | other @ Operation::Store(..)
+                | other @ Operation::FloatLoad(..)
+                | other @ Operation::FloatStore(..)
+                | other @ Operation::FloatBinary(..)
+                | other @ Operation::FloatSqrt(..)
+                | other @ Operation::FloatFma(..)
+                | other @ Operation::FloatCompare(..)
+                | other @ Operation::FloatClassify(_)
+                | other @ Operation::FloatConvert(..)
+                | other @ Operation::FloatMove(_)
+                | other @ Operation::VectorSetLength(..)
+                | other @ Operation::VectorLoad(_)
+                | other @ Operation::VectorStore(_)
+                | other @ Operation::VectorBroadcastInt
+                | other @ Operation::VectorBroadcastFloat
+                | other @ Operation::VectorMoveFromScalar
+                | other @ Operation::VectorMoveToScalar
+                | other @ Operation::VectorBinary(_)
+                | other @ Operation::LoadLocal(_)
+                | other @ Operation::StoreLocal(_)
+                | other @ Operation::LoadFloatLocal(_)
+                | other @ Operation::StoreFloatLocal(_)
+                | other @ Operation::AddressLocal(_)
+                | other @ Operation::AddressData(_)
+                | other @ Operation::Jump(_)
+                | other @ Operation::Call(_)
+                | other @ Operation::Ecall => panic!("unexpected op {other:?}"),
             }
             pc = next_pc;
         }

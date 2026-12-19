@@ -231,7 +231,11 @@ impl StageValidatorRequest {
                         "the RISC-V scalar pipeline does not issue published object correspondence records"
                     }
                     RequestedNativeArtifact::Alpha(_) => "Alpha emits a raw tape",
-                    _ => "WebAssembly does not produce native machine code",
+                    RequestedNativeArtifact::Direct(_)
+                    | RequestedNativeArtifact::DynamicElf(_)
+                    | RequestedNativeArtifact::Wasm(_) => {
+                        "WebAssembly does not produce native machine code"
+                    }
                 }),
                 Err(diagnostic) => StageValidationResult::Failed(diagnostic.to_string()),
             };

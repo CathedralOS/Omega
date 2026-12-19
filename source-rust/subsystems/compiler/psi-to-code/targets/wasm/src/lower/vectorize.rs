@@ -78,7 +78,9 @@ impl Array {
             StructuralAccess::MutableBorrow => {}
             StructuralAccess::SharedBorrow if !write => {}
             StructuralAccess::WriteOnlyBorrow if write => {}
-            _ => return None,
+            StructuralAccess::Owned
+            | StructuralAccess::SharedBorrow
+            | StructuralAccess::WriteOnlyBorrow => return None,
         }
         let [
             fields @ ..,
@@ -232,7 +234,9 @@ impl Expression {
                 let (bytes, is_float) = match loaded.scalar {
                     ScalarType::Integer(integer) => (u64::from(integer.bits()?) / 8, false),
                     ScalarType::IeeeFloat(IeeeFloatFormat::Binary32) => (4, true),
-                    _ => return None,
+                    ScalarType::Boolean | ScalarType::IeeeFloat(_) | ScalarType::Callable(_) => {
+                        return None;
+                    }
                 };
                 if loaded.array.stride != bytes {
                     return None;
@@ -250,17 +254,21 @@ impl Expression {
                 if self.is_float {
                     match source {
                         Uniform::F32Constant(_) | Uniform::Local(_, ValType::F32) => {}
-                        _ => return None,
+                        Uniform::Constant(_) | Uniform::Local(..) => return None,
                     }
                 } else {
                     match source {
                         Uniform::Constant(_) | Uniform::Local(_, ValType::I32 | ValType::I64) => {}
-                        _ => return None,
+                        Uniform::F32Constant(_) | Uniform::Local(..) => return None,
                     }
                 }
                 Some(self.push(Node::Broadcast(source)))
             }
-            _ => None,
+            Value::OffsetIndex(_)
+            | Value::MaskedCount(_)
+            | Value::LowHalf(_)
+            | Value::PairwiseReduce(_)
+            | Value::Accumulator => None,
         }
     }
 
@@ -273,7 +281,13 @@ impl Expression {
                 Some(Uniform::Constant(count))
             }
             Value::Scalar(source) if policy == IntegerShiftPolicy::Wrapping => Some(source),
-            _ => None,
+            Value::Scalar(_)
+            | Value::OffsetIndex(_)
+            | Value::Loaded(_)
+            | Value::Vector(_)
+            | Value::LowHalf(_)
+            | Value::PairwiseReduce(_)
+            | Value::Accumulator => None,
         }
     }
 
@@ -350,7 +364,10 @@ impl Expression {
                         if matches!(integer.bits(), Some(8 | 16 | 32))
                             && array.stride == u64::from(integer.bits()?) / 8 => {}
                     ScalarType::IeeeFloat(IeeeFloatFormat::Binary32) if array.stride == 4 => {}
-                    _ => return None,
+                    ScalarType::Boolean
+                    | ScalarType::Integer(_)
+                    | ScalarType::IeeeFloat(_)
+                    | ScalarType::Callable(_) => return None,
                 }
                 (
                     result.value,
@@ -441,7 +458,26 @@ impl Expression {
                     FloatOp::Add => SUBOP_F32X4_ADD,
                     FloatOp::Subtract => SUBOP_F32X4_SUB,
                     FloatOp::Multiply => SUBOP_F32X4_MUL,
-                    _ => return None,
+                    FloatOp::DirectedBinary { .. }
+                    | FloatOp::DirectedSquareRoot { .. }
+                    | FloatOp::DirectedFusedMultiplyAdd { .. }
+                    | FloatOp::Divide
+                    | FloatOp::Minimum
+                    | FloatOp::Maximum
+                    | FloatOp::Negate
+                    | FloatOp::SquareRoot
+                    | FloatOp::ConvertFormat
+                    | FloatOp::FromInteger(_)
+                    | FloatOp::TruncateToInteger { .. }
+                    | FloatOp::MultiplyThenAdd
+                    | FloatOp::FusedMultiplyAdd
+                    | FloatOp::IsNan
+                    | FloatOp::IsInfinite
+                    | FloatOp::IsFinite
+                    | FloatOp::IsNormal
+                    | FloatOp::IsSubnormal
+                    | FloatOp::Classify
+                    | FloatOp::Compare(_) => return None,
                 };
                 let [left, right] = arguments.as_slice() else {
                     return None;
@@ -563,9 +599,116 @@ impl Expression {
                     let node = self.push(Node::PairwiseSum(kind, input));
                     (*result, Value::PairwiseReduce(node))
                 }
-                _ => return None,
+                Value::Scalar(_)
+                | Value::OffsetIndex(_)
+                | Value::MaskedCount(_)
+                | Value::Loaded(_)
+                | Value::Vector(_)
+                | Value::LowHalf(_)
+                | Value::PairwiseReduce(_)
+                | Value::Accumulator => return None,
             },
-            _ => return None,
+            Operation::EstablishActivationClaim { .. }
+            | Operation::ReleaseActivationClaim { .. }
+            | Operation::SplitActivationClaim { .. }
+            | Operation::MergeActivationClaim { .. }
+            | Operation::EstablishNativeCodeLayout { .. }
+            | Operation::MachineAddress { .. }
+            | Operation::ActivateTaskRegister { .. }
+            | Operation::ReloadSegmentDescriptors { .. }
+            | Operation::ReadSegmentSelector { .. }
+            | Operation::ReadTaskRegister { .. }
+            | Operation::GlobalDescriptorTable { .. }
+            | Operation::FxState { .. }
+            | Operation::ObserveStorageLocation { .. }
+            | Operation::EstablishScalarArray { .. }
+            | Operation::EstablishStructuralArray { .. }
+            | Operation::EstablishPrimitiveLocal { .. }
+            | Operation::PrimitiveLocalStore { .. }
+            | Operation::StructuralCaseMembership { .. }
+            | Operation::ByteSequenceSubslice { .. }
+            | Operation::ByteSequenceRead { .. }
+            | Operation::ByteSequencePredicate { .. }
+            | Operation::ByteSequenceEqual { .. }
+            | Operation::ByteSequenceWrite { .. }
+            | Operation::StructuralByteSequenceFieldByteStore { .. }
+            | Operation::ByteSequenceStore { .. }
+            | Operation::StructuralByteSequenceFieldStore { .. }
+            | Operation::StructuralByteViewFieldStore { .. }
+            | Operation::StructuralByteSequenceFieldRead { .. }
+            | Operation::StructuralByteSequenceFieldLength { .. }
+            | Operation::ByteSequenceLength { .. }
+            | Operation::EstablishElementView { .. }
+            | Operation::ElementViewLength { .. }
+            | Operation::ElementViewRead { .. }
+            | Operation::ElementViewWrite { .. }
+            | Operation::ElementViewSubslice { .. }
+            | Operation::ElementViewFixedArray { .. }
+            | Operation::WriteOnlyPrimitiveStore { .. }
+            | Operation::StructuralScalarFieldStore { .. }
+            | Operation::MoveStructuralField { .. }
+            | Operation::MoveStructuralValue { .. }
+            | Operation::DecomposeStructuralValue { .. }
+            | Operation::TransformContent { .. }
+            | Operation::PackedIntegerUnary { .. }
+            | Operation::PackedIntegerBinary { .. }
+            | Operation::PackedFloatUnary { .. }
+            | Operation::PackedFloatBinary { .. }
+            | Operation::PackedIntegerTernary { .. }
+            | Operation::PackedFloatTernary { .. }
+            | Operation::StructuralLeafCopy { .. }
+            | Operation::StoreStructuralField { .. }
+            | Operation::AtomicEvent { .. }
+            | Operation::EstablishCase { .. }
+            | Operation::EstablishByteSequenceConcatenation { .. }
+            | Operation::EstablishByteSequenceLiteral { .. }
+            | Operation::EstablishTrivialAffineLocal { .. }
+            | Operation::EstablishZeroedStructural { .. }
+            | Operation::EstablishStructuralLocal { .. }
+            | Operation::EstablishRecord { .. }
+            | Operation::CallStructural { .. }
+            | Operation::SelectMachine { .. }
+            | Operation::BoundaryCall { .. }
+            | Operation::PortWrite { .. }
+            | Operation::RegisterAccess { .. }
+            | Operation::Call { .. }
+            | Operation::IntegerConstant { .. }
+            | Operation::IeeeFloatConstant { .. }
+            | Operation::FloatResultPolicy { .. }
+            | Operation::NearestIeeeFloatFusedMultiplyAdd { .. }
+            | Operation::IeeeFloatCompare { .. }
+            | Operation::BooleanConstant { .. }
+            | Operation::StructuralScalarFieldRead { .. }
+            | Operation::BooleanNot { .. }
+            | Operation::BooleanEqual { .. }
+            | Operation::IntegerEqual { .. }
+            | Operation::IntegerLessThan { .. }
+            | Operation::IntegerLessOrEqual { .. }
+            | Operation::IntegerBitwiseNot { .. }
+            | Operation::IntegerBitOp { .. }
+            | Operation::IntegerExactCast { .. }
+            | Operation::ScalarRepresentationView { .. }
+            | Operation::IntegerBitwiseOr { .. }
+            | Operation::IntegerBitwiseXor { .. }
+            | Operation::IntegerShift { .. }
+            | Operation::IntegerArithmetic { .. }
+            | Operation::TrappingInteger { .. }
+            | Operation::Jump { .. }
+            | Operation::Conditional { .. }
+            | Operation::StructuralCase { .. }
+            | Operation::Return { .. }
+            | Operation::ReturnUnit { .. }
+            | Operation::ReturnStructural { .. }
+            | Operation::EstablishAccessReference { .. }
+            | Operation::BorrowAt { .. }
+            | Operation::UpgradeMutability { .. }
+            | Operation::EstablishReference { .. }
+            | Operation::ReleaseReference { .. }
+            | Operation::EliminateEmpty { .. }
+            | Operation::InvokeNoNormal { .. }
+            | Operation::ExternalCompletion { .. }
+            | Operation::Crash { .. }
+            | Operation::PrivilegeExit { .. } => return None,
         };
         self.values.insert(result, value);
         Some(())
@@ -634,7 +777,7 @@ impl CountedLoop {
                             .values
                             .insert(parameter.value, Value::Scalar(Uniform::Local(local, ty)));
                     }
-                    _ => {}
+                    ScalarType::Boolean | ScalarType::IeeeFloat(_) | ScalarType::Callable(_) => {}
                 }
             }
         }
@@ -979,7 +1122,12 @@ impl CountedLoop {
                     }
                     root
                 }
-                _ => return None,
+                Value::Scalar(_)
+                | Value::OffsetIndex(_)
+                | Value::MaskedCount(_)
+                | Value::Vector(_)
+                | Value::LowHalf(_)
+                | Value::Accumulator => return None,
             };
             Some(Self {
                 index: index_local,
@@ -1001,7 +1149,13 @@ impl CountedLoop {
                     }
                     root
                 }
-                _ => return None,
+                Value::Scalar(_)
+                | Value::OffsetIndex(_)
+                | Value::MaskedCount(_)
+                | Value::Vector(_)
+                | Value::LowHalf(_)
+                | Value::PairwiseReduce(_)
+                | Value::Accumulator => return None,
             };
             let is_float_out = matches!(
                 value_scalar,

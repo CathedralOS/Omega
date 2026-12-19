@@ -2481,7 +2481,24 @@ impl Selector<'_> {
                         operation,
                         rounding,
                     } => (operation, AlphaRounding::from(rounding)),
-                    _ => unreachable!(),
+                    Op::DirectedSquareRoot { .. }
+                    | Op::DirectedFusedMultiplyAdd { .. }
+                    | Op::Minimum
+                    | Op::Maximum
+                    | Op::Negate
+                    | Op::SquareRoot
+                    | Op::ConvertFormat
+                    | Op::FromInteger(_)
+                    | Op::TruncateToInteger { .. }
+                    | Op::MultiplyThenAdd
+                    | Op::FusedMultiplyAdd
+                    | Op::IsNan
+                    | Op::IsInfinite
+                    | Op::IsFinite
+                    | Op::IsNormal
+                    | Op::IsSubnormal
+                    | Op::Classify
+                    | Op::Compare(_) => unreachable!(),
                 };
                 let [left, right] = *arguments else {
                     return Err("Alpha IEEE float binary op requires 2 arguments".into());
@@ -2533,7 +2550,27 @@ impl Selector<'_> {
                 let rounding = match realization.operation {
                     Op::SquareRoot => AlphaRounding::NearestEven,
                     Op::DirectedSquareRoot { rounding } => AlphaRounding::from(rounding),
-                    _ => unreachable!(),
+                    Op::DirectedBinary { .. }
+                    | Op::DirectedFusedMultiplyAdd { .. }
+                    | Op::Add
+                    | Op::Subtract
+                    | Op::Multiply
+                    | Op::Divide
+                    | Op::Minimum
+                    | Op::Maximum
+                    | Op::Negate
+                    | Op::ConvertFormat
+                    | Op::FromInteger(_)
+                    | Op::TruncateToInteger { .. }
+                    | Op::MultiplyThenAdd
+                    | Op::FusedMultiplyAdd
+                    | Op::IsNan
+                    | Op::IsInfinite
+                    | Op::IsFinite
+                    | Op::IsNormal
+                    | Op::IsSubnormal
+                    | Op::Classify
+                    | Op::Compare(_) => unreachable!(),
                 };
                 let [argument] = *arguments else {
                     return Err("Alpha IEEE float square root requires 1 argument".into());
@@ -2600,7 +2637,27 @@ impl Selector<'_> {
                 let rounding = match realization.operation {
                     Op::FusedMultiplyAdd => AlphaRounding::NearestEven,
                     Op::DirectedFusedMultiplyAdd { rounding } => AlphaRounding::from(rounding),
-                    _ => unreachable!(),
+                    Op::DirectedBinary { .. }
+                    | Op::DirectedSquareRoot { .. }
+                    | Op::Add
+                    | Op::Subtract
+                    | Op::Multiply
+                    | Op::Divide
+                    | Op::Minimum
+                    | Op::Maximum
+                    | Op::Negate
+                    | Op::SquareRoot
+                    | Op::ConvertFormat
+                    | Op::FromInteger(_)
+                    | Op::TruncateToInteger { .. }
+                    | Op::MultiplyThenAdd
+                    | Op::IsNan
+                    | Op::IsInfinite
+                    | Op::IsFinite
+                    | Op::IsNormal
+                    | Op::IsSubnormal
+                    | Op::Classify
+                    | Op::Compare(_) => unreachable!(),
                 };
                 let [left, right, addend] = *arguments else {
                     return Err("Alpha IEEE float FMA requires 3 arguments".into());
@@ -2689,7 +2746,24 @@ impl Selector<'_> {
                             Instruction::JumpLess(TEMP2, SCRATCH, is_true),
                         ]);
                     }
-                    _ => unreachable!(),
+                    Op::DirectedBinary { .. }
+                    | Op::DirectedSquareRoot { .. }
+                    | Op::DirectedFusedMultiplyAdd { .. }
+                    | Op::Add
+                    | Op::Subtract
+                    | Op::Multiply
+                    | Op::Divide
+                    | Op::Minimum
+                    | Op::Maximum
+                    | Op::Negate
+                    | Op::SquareRoot
+                    | Op::ConvertFormat
+                    | Op::FromInteger(_)
+                    | Op::TruncateToInteger { .. }
+                    | Op::MultiplyThenAdd
+                    | Op::FusedMultiplyAdd
+                    | Op::Classify
+                    | Op::Compare(_) => unreachable!(),
                 }
                 self.code.extend([
                     Instruction::Label(is_false),

@@ -30,7 +30,12 @@ pub(super) fn produce(
                 .strip_suffix(".wasm")
                 .unwrap_or(&shared.file_name),
         ),
-        _ => proposal.application().name.as_deref(),
+        target::ExecutableImageEmissionRequest::Direct { .. }
+        | target::ExecutableImageEmissionRequest::DynamicElf { .. }
+        | target::ExecutableImageEmissionRequest::WasmModule
+        | target::ExecutableImageEmissionRequest::WasmComponent => {
+            proposal.application().name.as_deref()
+        }
     };
     let emitted = crate::wasm::emit_wasm_module(crate::wasm::WasmEmitRequest {
         plan,
@@ -63,7 +68,10 @@ pub(super) fn produce(
         target::ExecutableImageEmissionRequest::ForeignSharedLibrary(shared) => {
             Some(shared.file_name.as_str())
         }
-        _ => None,
+        target::ExecutableImageEmissionRequest::Direct { .. }
+        | target::ExecutableImageEmissionRequest::DynamicElf { .. }
+        | target::ExecutableImageEmissionRequest::WasmModule
+        | target::ExecutableImageEmissionRequest::WasmComponent => None,
     };
     let file_name = wasm_output_file_name(shared_file_name, proposal.application().name.as_deref());
 

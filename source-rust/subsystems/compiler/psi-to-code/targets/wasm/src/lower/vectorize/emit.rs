@@ -101,7 +101,7 @@ impl CountedLoop {
                     | Node::SignExtendHalf(operand)
                     | Node::Abs(_, operand)
                     | Node::PairwiseSum(_, operand) => pending.push((operand, false)),
-                    _ => {}
+                    Node::Load { .. } | Node::Broadcast(_) => {}
                 }
                 continue;
             }
@@ -318,7 +318,14 @@ impl CountedLoop {
                     Node::Load { widening, .. } if widening != Widening::None => {
                         Some(context.alloc_local(ValType::V128))
                     }
-                    _ => None,
+                    Node::Load { .. }
+                    | Node::Broadcast(_)
+                    | Node::Binary(..)
+                    | Node::Shift(..)
+                    | Node::SignExtendHalf(_)
+                    | Node::Abs(..)
+                    | Node::AbsDiff(..)
+                    | Node::PairwiseSum(..) => None,
                 })
                 .collect()
         } else {
@@ -435,7 +442,7 @@ impl Uniform {
         match self {
             Self::F32Constant(bits) => out.push(F32Const(bits)),
             Self::Local(local, ValType::F32) => out.push(LocalGet(local)),
-            _ => unreachable!("integer uniform used as f32"),
+            Self::Constant(_) | Self::Local(..) => unreachable!("integer uniform used as f32"),
         }
     }
 }

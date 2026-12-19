@@ -5911,7 +5911,24 @@ fn nearest_ieee_float_arithmetic_predicates_negate_minmax_compare_classify_on_al
                 Op::IsFinite => x.is_finite(),
                 Op::IsNormal => x.is_normal(),
                 Op::IsSubnormal => x.is_subnormal(),
-                _ => unreachable!(),
+                Op::DirectedBinary { .. }
+                | Op::DirectedSquareRoot { .. }
+                | Op::DirectedFusedMultiplyAdd { .. }
+                | Op::Add
+                | Op::Subtract
+                | Op::Multiply
+                | Op::Divide
+                | Op::Minimum
+                | Op::Maximum
+                | Op::Negate
+                | Op::SquareRoot
+                | Op::ConvertFormat
+                | Op::FromInteger(_)
+                | Op::TruncateToInteger { .. }
+                | Op::MultiplyThenAdd
+                | Op::FusedMultiplyAdd
+                | Op::Classify
+                | Op::Compare(_) => unreachable!(),
             };
             assert_eq!(
                 eval_selected_with_locals(&s32.code, &[(v(1), raw), (v(2), 99)], v(2), 1).unwrap(),
@@ -5932,7 +5949,24 @@ fn nearest_ieee_float_arithmetic_predicates_negate_minmax_compare_classify_on_al
                 Op::IsFinite => x.is_finite(),
                 Op::IsNormal => x.is_normal(),
                 Op::IsSubnormal => x.is_subnormal(),
-                _ => unreachable!(),
+                Op::DirectedBinary { .. }
+                | Op::DirectedSquareRoot { .. }
+                | Op::DirectedFusedMultiplyAdd { .. }
+                | Op::Add
+                | Op::Subtract
+                | Op::Multiply
+                | Op::Divide
+                | Op::Minimum
+                | Op::Maximum
+                | Op::Negate
+                | Op::SquareRoot
+                | Op::ConvertFormat
+                | Op::FromInteger(_)
+                | Op::TruncateToInteger { .. }
+                | Op::MultiplyThenAdd
+                | Op::FusedMultiplyAdd
+                | Op::Classify
+                | Op::Compare(_) => unreachable!(),
             };
             assert_eq!(
                 eval_selected_with_locals(&s64.code, &[(v(1), bits), (v(2), 99)], v(2), 1).unwrap(),
@@ -6377,7 +6411,7 @@ fn ieee_float_convert_from_integer_and_truncate_execute_on_alpha_vm() {
                     Carrier::I16 => i16_vals,
                     Carrier::I32 => i32_vals,
                     Carrier::I64 => i64_vals,
-                    _ => unreachable!(),
+                    Carrier::U32 | Carrier::U8 | Carrier::U16 | Carrier::U64 => unreachable!(),
                 };
                 for &x in vals {
                     let expected = match format {
@@ -6397,7 +6431,7 @@ fn ieee_float_convert_from_integer_and_truncate_execute_on_alpha_vm() {
                     Carrier::U16 => u16_vals,
                     Carrier::U32 => u32_vals,
                     Carrier::U64 => u64_vals,
-                    _ => unreachable!(),
+                    Carrier::I32 | Carrier::I64 | Carrier::I8 | Carrier::I16 => unreachable!(),
                 };
                 for &x in vals {
                     let expected = match format {

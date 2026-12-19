@@ -623,7 +623,8 @@ fn resolve_saved_shared_library_roots(
         let matching_data = publication.exported_object(target_name, path);
         let explicit = match &export.target {
             target::ForeignSharedLibraryExportTarget::Function { machine_id } => Some(*machine_id),
-            _ => None,
+            target::ForeignSharedLibraryExportTarget::Unresolved
+            | target::ForeignSharedLibraryExportTarget::Data { .. } => None,
         };
         let matching_machine = publication
             .selected_export_machine(target_name, path, explicit)

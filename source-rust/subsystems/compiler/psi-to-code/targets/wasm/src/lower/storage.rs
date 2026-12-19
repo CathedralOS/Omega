@@ -293,7 +293,12 @@ pub fn resolve_field_in_layout(
             }
             None
         }
-        _ => None,
+        WasmTypeLayoutKind::Empty
+        | WasmTypeLayoutKind::Scalar(_)
+        | WasmTypeLayoutKind::PointerSized
+        | WasmTypeLayoutKind::FatDescriptor
+        | WasmTypeLayoutKind::Reference(_)
+        | WasmTypeLayoutKind::FixedBytes { .. } => None,
     }
 }
 

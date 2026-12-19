@@ -178,7 +178,16 @@ impl Difference {
             }
             TargetProfile::LinuxX64 | TargetProfile::MacosX64 => ("rdi", "rsi", "rax"),
             TargetProfile::WindowsX64 => ("rcx", "rdx", "rax"),
-            _ => return Err("unsupported target"),
+            TargetProfile::UefiX64
+            | TargetProfile::CrossPlatformCli
+            | TargetProfile::LocalUnchecked
+            | TargetProfile::AlphaBootstrap
+            | TargetProfile::Wasm32Wasi
+            | TargetProfile::Wasm32Freestanding
+            | TargetProfile::Wasm32WasiP2
+            | TargetProfile::Wasm64Wasi
+            | TargetProfile::Wasm64Freestanding
+            | TargetProfile::LinuxRiscv64 => return Err("unsupported target"),
         };
         let result = model.view_named(output).unwrap();
         let class = result.class;
@@ -409,7 +418,16 @@ impl Difference {
             TargetProfile::WindowsX64 => &[
                 0x48, 0x89, 0xc8, 0x48, 0x29, 0xd0, 0xc3, 0x66, 0x0f, 0x1f, 0x84, 0, 0, 0, 0, 0,
             ],
-            _ => unreachable!(),
+            TargetProfile::UefiX64
+            | TargetProfile::CrossPlatformCli
+            | TargetProfile::LocalUnchecked
+            | TargetProfile::AlphaBootstrap
+            | TargetProfile::Wasm32Wasi
+            | TargetProfile::Wasm32Freestanding
+            | TargetProfile::Wasm32WasiP2
+            | TargetProfile::Wasm64Wasi
+            | TargetProfile::Wasm64Freestanding
+            | TargetProfile::LinuxRiscv64 => unreachable!(),
         };
         assert_eq!(bytes, expected);
         for bit in 0..bytes.len() * 8 {

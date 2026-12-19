@@ -1047,7 +1047,35 @@ impl Selector<'_> {
             } => {
                 self.packed_integer_binary(result.place, *operation, left, right)?;
             }
-            op => {
+            op @ Operation::InstallStaticInterrupt { .. }
+            | op @ Operation::StaticInterrupt { .. }
+            | op @ Operation::AccessLifecycle { .. }
+            | op @ Operation::EstablishNativeCodeLayout { .. }
+            | op @ Operation::ProgramImageAddress { .. }
+            | op @ Operation::ActivateTaskRegister { .. }
+            | op @ Operation::ReloadSegmentDescriptors { .. }
+            | op @ Operation::ReadSegmentSelector { .. }
+            | op @ Operation::ReadTaskRegister { .. }
+            | op @ Operation::GlobalDescriptorTable { .. }
+            | op @ Operation::FxState { .. }
+            | op @ Operation::RegisterAccess { .. }
+            | op @ Operation::PortWrite { .. }
+            | op @ Operation::PackedFloatUnary { .. }
+            | op @ Operation::PackedFloatBinary { .. }
+            | op @ Operation::PackedIntegerTernary { .. }
+            | op @ Operation::PackedFloatTernary { .. }
+            | op @ Operation::StructuralLeafCopy { .. }
+            | op @ Operation::HostedWriteByteI32 { .. }
+            | op @ Operation::AlphaConsoleReadByte { .. }
+            | op @ Operation::AlphaConsoleWriteByte { .. }
+            | op @ Operation::BoundarySettlement(_)
+            | op @ Operation::NormalizedForeignCall(_)
+            | op @ Operation::WrappingRemainder { .. }
+            | op @ Operation::WrappingDivide { .. }
+            | op @ Operation::WrappingAdd { .. }
+            | op @ Operation::WrappingSubtract { .. }
+            | op @ Operation::WrappingMultiply { .. }
+            | op @ Operation::ExactBinary { .. } => {
                 let (operator, wrapping, left, right) = match op {
                     Operation::ExactBinary {
                         operator,
@@ -1068,7 +1096,109 @@ impl Selector<'_> {
                     Operation::WrappingRemainder { left, right, .. } => {
                         (Operator::Remainder, true, left, right)
                     }
-                    _ => {
+                    Operation::InstallStaticInterrupt { .. }
+                    | Operation::StaticInterrupt { .. }
+                    | Operation::AccessLifecycle { .. }
+                    | Operation::EstablishActivationClaim { .. }
+                    | Operation::ReleaseActivationClaim { .. }
+                    | Operation::SplitActivationClaim { .. }
+                    | Operation::MergeActivationClaim { .. }
+                    | Operation::SplitRun { .. }
+                    | Operation::MergeRun { .. }
+                    | Operation::InitializeByteRun { .. }
+                    | Operation::EstablishRunSlice { .. }
+                    | Operation::EstablishNativeCodeLayout { .. }
+                    | Operation::ProgramImageAddress { .. }
+                    | Operation::MachineAddress { .. }
+                    | Operation::ObserveStorageLocation { .. }
+                    | Operation::ActivateTaskRegister { .. }
+                    | Operation::ReloadSegmentDescriptors { .. }
+                    | Operation::ReadSegmentSelector { .. }
+                    | Operation::ReadTaskRegister { .. }
+                    | Operation::GlobalDescriptorTable { .. }
+                    | Operation::FxState { .. }
+                    | Operation::RegisterAccess { .. }
+                    | Operation::PortWrite { .. }
+                    | Operation::AccessorScalarAccess { .. }
+                    | Operation::AtomicFence { .. }
+                    | Operation::SelectMachine { .. }
+                    | Operation::FloatResultPolicy { .. }
+                    | Operation::AtomicAccess { .. }
+                    | Operation::IeeeFloatCompare { .. }
+                    | Operation::IeeeFloatClassify { .. }
+                    | Operation::NearestIeeeFloatArithmetic { .. }
+                    | Operation::EstablishByteSequenceConcatenation { .. }
+                    | Operation::PackedIntegerUnary { .. }
+                    | Operation::PackedIntegerBinary { .. }
+                    | Operation::PackedFloatUnary { .. }
+                    | Operation::PackedFloatBinary { .. }
+                    | Operation::PackedIntegerTernary { .. }
+                    | Operation::PackedFloatTernary { .. }
+                    | Operation::EstablishStructuralArray { .. }
+                    | Operation::EstablishScalarArray { .. }
+                    | Operation::EstablishRecord { .. }
+                    | Operation::EstablishZeroedStructural { .. }
+                    | Operation::EstablishStructuralLocal { .. }
+                    | Operation::EstablishCase { .. }
+                    | Operation::EstablishAccessReference { .. }
+                    | Operation::ElementViewFixedArray { .. }
+                    | Operation::BorrowAt { .. }
+                    | Operation::UpgradeMutability { .. }
+                    | Operation::EstablishReference { .. }
+                    | Operation::ReleaseReference { .. }
+                    | Operation::EstablishPrimitiveLocal { .. }
+                    | Operation::PrimitiveLocalStore { .. }
+                    | Operation::PrimitiveScalarRead { .. }
+                    | Operation::StructuralScalarFieldRead { .. }
+                    | Operation::StructuralByteSequenceFieldRead { .. }
+                    | Operation::StructuralByteSequenceFieldLength { .. }
+                    | Operation::ByteSequenceStore { .. }
+                    | Operation::StructuralByteSequenceFieldStore { .. }
+                    | Operation::StructuralByteViewFieldStore { .. }
+                    | Operation::StructuralByteSequenceFieldByteStore { .. }
+                    | Operation::StructuralCaseMembership { .. }
+                    | Operation::StructuralLeafCopy { .. }
+                    | Operation::StoreStructuralField { .. }
+                    | Operation::DecomposeStructuralValue { .. }
+                    | Operation::EstablishTrivialAffineLocal { .. }
+                    | Operation::WriteOnlyPrimitiveStore { .. }
+                    | Operation::HostedWriteByteI32 { .. }
+                    | Operation::AlphaConsoleReadByte { .. }
+                    | Operation::AlphaConsoleWriteByte { .. }
+                    | Operation::StructuralScalarFieldStore { .. }
+                    | Operation::EstablishByteSequenceLiteral { .. }
+                    | Operation::ByteSequenceSubslice { .. }
+                    | Operation::ByteSequenceWrite { .. }
+                    | Operation::ByteSequenceRead { .. }
+                    | Operation::ByteSequenceLength { .. }
+                    | Operation::ByteSequencePredicate { .. }
+                    | Operation::ByteSequenceEqual { .. }
+                    | Operation::EstablishElementView { .. }
+                    | Operation::ElementViewWrite { .. }
+                    | Operation::ElementViewSubslice { .. }
+                    | Operation::ElementViewRead { .. }
+                    | Operation::ElementViewLength { .. }
+                    | Operation::Constant(_)
+                    | Operation::BooleanNot { .. }
+                    | Operation::IntegerWiden { .. }
+                    | Operation::ScalarRepresentationView { .. }
+                    | Operation::IntegerExactCast { .. }
+                    | Operation::Call(_)
+                    | Operation::BoundarySettlement(_)
+                    | Operation::NormalizedForeignCall(_)
+                    | Operation::SaturatingBinary { .. }
+                    | Operation::TrappingBinary { .. }
+                    | Operation::TrappingConvert { .. }
+                    | Operation::WrappingShiftLeft { .. }
+                    | Operation::WrappingShiftRight { .. }
+                    | Operation::ExactShiftLeft { .. }
+                    | Operation::ExactShiftRight { .. }
+                    | Operation::BitwiseAnd { .. }
+                    | Operation::BitwiseOr { .. }
+                    | Operation::BitwiseXor { .. }
+                    | Operation::BitwiseNot { .. }
+                    | Operation::BitOp { .. }
+                    | Operation::Compare { .. } => {
                         return Err(format!(
                             "unsupported Alpha operation in {:?}: {op:?}",
                             self.machine

@@ -447,7 +447,10 @@ pub(crate) fn select_with_descriptors(
                         scalar_ref_descriptors.push(parameter.target.place);
                     }
                 }
-                _ => {
+                StructuralAccess::Owned
+                | StructuralAccess::SharedBorrow
+                | StructuralAccess::MutableBorrow
+                | StructuralAccess::WriteOnlyBorrow => {
                     return Err(format!(
                         "Alpha does not support {:?} ({:?}) structural parameter {:?}",
                         parameter.target.access,
@@ -826,7 +829,18 @@ pub(crate) fn select_with_descriptors(
                             },
                         ));
                     }
-                    _ => {
+                    StructuralTypeShape::Opaque
+                    | StructuralTypeShape::BorrowingOpaque { .. }
+                    | StructuralTypeShape::Reference { .. }
+                    | StructuralTypeShape::PrimitiveScalar(_)
+                    | StructuralTypeShape::ByteSequence(_)
+                    | StructuralTypeShape::Record { .. }
+                    | StructuralTypeShape::FixedArray { .. }
+                    | StructuralTypeShape::Sum { .. }
+                    | StructuralTypeShape::Mixed { .. }
+                    | StructuralTypeShape::TargetSum { .. }
+                    | StructuralTypeShape::AtomicCell(_)
+                    | StructuralTypeShape::TypeParameter => {
                         return Err(format!(
                             "unsupported Alpha EstablishElementView result type {:?}",
                             result.structural_type
@@ -893,7 +907,17 @@ pub(crate) fn select_with_descriptors(
                             scalar_ref_descriptors.push(result.place);
                         }
                     }
-                    _ => {
+                    StructuralTypeShape::Opaque
+                    | StructuralTypeShape::BorrowingOpaque { .. }
+                    | StructuralTypeShape::PrimitiveScalar(_)
+                    | StructuralTypeShape::ByteSequence(_)
+                    | StructuralTypeShape::Record { .. }
+                    | StructuralTypeShape::FixedArray { .. }
+                    | StructuralTypeShape::Sum { .. }
+                    | StructuralTypeShape::Mixed { .. }
+                    | StructuralTypeShape::TargetSum { .. }
+                    | StructuralTypeShape::AtomicCell(_)
+                    | StructuralTypeShape::TypeParameter => {
                         return Err(format!(
                             "unsupported Alpha UpgradeMutability result type {:?}",
                             result.structural_type
@@ -934,7 +958,18 @@ pub(crate) fn select_with_descriptors(
                                 },
                             ));
                         }
-                        _ => {
+                        StructuralTypeShape::Opaque
+                        | StructuralTypeShape::BorrowingOpaque { .. }
+                        | StructuralTypeShape::Reference { .. }
+                        | StructuralTypeShape::PrimitiveScalar(_)
+                        | StructuralTypeShape::ByteSequence(_)
+                        | StructuralTypeShape::Record { .. }
+                        | StructuralTypeShape::FixedArray { .. }
+                        | StructuralTypeShape::Sum { .. }
+                        | StructuralTypeShape::Mixed { .. }
+                        | StructuralTypeShape::TargetSum { .. }
+                        | StructuralTypeShape::AtomicCell(_)
+                        | StructuralTypeShape::TypeParameter => {
                             return Err(format!(
                                 "unsupported Alpha slice BorrowAt result type {:?}",
                                 result.structural_type
@@ -1140,7 +1175,86 @@ pub(crate) fn select_with_descriptors(
                     &mut byte_locals,
                 )?;
             }
-            _ => {}
+            Operation::InstallStaticInterrupt { .. }
+            | Operation::StaticInterrupt { .. }
+            | Operation::AccessLifecycle { .. }
+            | Operation::ReleaseActivationClaim { .. }
+            | Operation::EstablishNativeCodeLayout { .. }
+            | Operation::ProgramImageAddress { .. }
+            | Operation::MachineAddress { .. }
+            | Operation::ObserveStorageLocation { .. }
+            | Operation::ActivateTaskRegister { .. }
+            | Operation::ReloadSegmentDescriptors { .. }
+            | Operation::ReadSegmentSelector { .. }
+            | Operation::ReadTaskRegister { .. }
+            | Operation::GlobalDescriptorTable { .. }
+            | Operation::FxState { .. }
+            | Operation::RegisterAccess { .. }
+            | Operation::PortWrite { .. }
+            | Operation::AccessorScalarAccess { .. }
+            | Operation::AtomicFence { .. }
+            | Operation::SelectMachine { .. }
+            | Operation::FloatResultPolicy { .. }
+            | Operation::AtomicAccess { .. }
+            | Operation::IeeeFloatCompare { .. }
+            | Operation::NearestIeeeFloatArithmetic { .. }
+            | Operation::PackedFloatUnary { .. }
+            | Operation::PackedFloatBinary { .. }
+            | Operation::PackedIntegerTernary { .. }
+            | Operation::PackedFloatTernary { .. }
+            | Operation::ReleaseReference { .. }
+            | Operation::PrimitiveLocalStore { .. }
+            | Operation::PrimitiveScalarRead { .. }
+            | Operation::StructuralScalarFieldRead { .. }
+            | Operation::StructuralByteSequenceFieldRead { .. }
+            | Operation::StructuralByteSequenceFieldLength { .. }
+            | Operation::ByteSequenceStore { .. }
+            | Operation::StructuralByteSequenceFieldStore { .. }
+            | Operation::StructuralByteViewFieldStore { .. }
+            | Operation::StructuralByteSequenceFieldByteStore { .. }
+            | Operation::StructuralCaseMembership { .. }
+            | Operation::StoreStructuralField { .. }
+            | Operation::DecomposeStructuralValue { .. }
+            | Operation::EstablishTrivialAffineLocal { .. }
+            | Operation::WriteOnlyPrimitiveStore { .. }
+            | Operation::HostedWriteByteI32 { .. }
+            | Operation::AlphaConsoleReadByte { .. }
+            | Operation::AlphaConsoleWriteByte { .. }
+            | Operation::StructuralScalarFieldStore { .. }
+            | Operation::ByteSequenceWrite { .. }
+            | Operation::ByteSequenceRead { .. }
+            | Operation::ByteSequenceLength { .. }
+            | Operation::ByteSequencePredicate { .. }
+            | Operation::ByteSequenceEqual { .. }
+            | Operation::ElementViewWrite { .. }
+            | Operation::ElementViewRead { .. }
+            | Operation::ElementViewLength { .. }
+            | Operation::Constant(_)
+            | Operation::BooleanNot { .. }
+            | Operation::IntegerWiden { .. }
+            | Operation::ScalarRepresentationView { .. }
+            | Operation::IntegerExactCast { .. }
+            | Operation::BoundarySettlement(_)
+            | Operation::NormalizedForeignCall(_)
+            | Operation::SaturatingBinary { .. }
+            | Operation::TrappingBinary { .. }
+            | Operation::TrappingConvert { .. }
+            | Operation::WrappingRemainder { .. }
+            | Operation::WrappingDivide { .. }
+            | Operation::WrappingAdd { .. }
+            | Operation::WrappingSubtract { .. }
+            | Operation::WrappingMultiply { .. }
+            | Operation::WrappingShiftLeft { .. }
+            | Operation::WrappingShiftRight { .. }
+            | Operation::ExactShiftLeft { .. }
+            | Operation::ExactShiftRight { .. }
+            | Operation::ExactBinary { .. }
+            | Operation::BitwiseAnd { .. }
+            | Operation::BitwiseOr { .. }
+            | Operation::BitwiseXor { .. }
+            | Operation::BitwiseNot { .. }
+            | Operation::BitOp { .. }
+            | Operation::Compare { .. } => {}
         }
     }
     sort_by_key_if_needed(&mut block_structural_params, |&(place, _)| place);
@@ -1212,7 +1326,11 @@ pub(crate) fn select_with_descriptors(
                 max_call_descriptors = max_call_descriptors.max(count_call_descriptors(call));
                 max_call_copy_words = max_call_copy_words.max(count_call_copy_words(call)?);
             }
-            _ => {}
+            Terminator::EliminateEmpty { .. }
+            | Terminator::ExternalCompletion { .. }
+            | Terminator::Crash { .. }
+            | Terminator::PrivilegeExit { .. }
+            | Terminator::Return(_) => {}
         }
     }
     let call_descriptor_base = next_local_word;
