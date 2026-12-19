@@ -50,43 +50,12 @@ asm machine vextracti128_high_u8x32(
 public machine from_halves(
     lo: @|simd|::Lanes<u8, 16>,
     hi: @|simd|::Lanes<u8, 16>
-) -> |simd|::Lanes<u8, 32> {
-    |simd|::Lanes {
-        values: [
-            lo.values[0],
-            lo.values[1],
-            lo.values[2],
-            lo.values[3],
-            lo.values[4],
-            lo.values[5],
-            lo.values[6],
-            lo.values[7],
-            lo.values[8],
-            lo.values[9],
-            lo.values[10],
-            lo.values[11],
-            lo.values[12],
-            lo.values[13],
-            lo.values[14],
-            lo.values[15],
-            hi.values[0],
-            hi.values[1],
-            hi.values[2],
-            hi.values[3],
-            hi.values[4],
-            hi.values[5],
-            hi.values[6],
-            hi.values[7],
-            hi.values[8],
-            hi.values[9],
-            hi.values[10],
-            hi.values[11],
-            hi.values[12],
-            hi.values[13],
-            hi.values[14],
-            hi.values[15]
-        ]
-    }
+) -> |simd|::Lanes<u8, 32>
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2)
+{
+    mutable values: [u8; 32];
+    vinserti128_u8x32(@write values, @lo.values, @hi.values);
+    |simd|::Lanes { values: values }
 }
 
 public machine load(
