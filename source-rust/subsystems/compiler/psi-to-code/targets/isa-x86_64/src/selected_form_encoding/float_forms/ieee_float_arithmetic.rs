@@ -793,7 +793,9 @@ fn emit_trunc_landed(bytes: &mut Vec<u8>, target: IntCarrier, res: u8) {
             IntCarrier::I16 => (Some(0xc0e0_0000_0000_0000), 0x40df_ffc0_0000_0000),
             IntCarrier::U8 => (None, 0x406f_e000_0000_0000),
             IntCarrier::U16 => (None, 0x40ef_ffe0_0000_0000),
-            _ => (None, U32_MAX_F64),
+            IntCarrier::I32 | IntCarrier::I64 | IntCarrier::U32 | IntCarrier::U64 => {
+                (None, U32_MAX_F64)
+            }
         };
         match min {
             None => emit_op(
@@ -1057,7 +1059,24 @@ fn emit_predicate_program(bytes: &mut Vec<u8>, form: IeeeFloatArithmeticForm, re
             emit_slice(bytes, &[copy_in, shl1, Op::JccShort(ZERO_CC, skip)]);
             emit_slice(bytes, &tail);
         }
-        _ => unreachable!("predicate operation"),
+        FloatOp::DirectedBinary { .. }
+        | FloatOp::DirectedSquareRoot { .. }
+        | FloatOp::DirectedFusedMultiplyAdd { .. }
+        | FloatOp::Add
+        | FloatOp::Subtract
+        | FloatOp::Multiply
+        | FloatOp::Divide
+        | FloatOp::Minimum
+        | FloatOp::Maximum
+        | FloatOp::Negate
+        | FloatOp::SquareRoot
+        | FloatOp::ConvertFormat
+        | FloatOp::FromInteger(_)
+        | FloatOp::TruncateToInteger { .. }
+        | FloatOp::MultiplyThenAdd
+        | FloatOp::FusedMultiplyAdd
+        | FloatOp::Classify
+        | FloatOp::Compare(_) => unreachable!("predicate operation"),
     }
 }
 
@@ -1188,7 +1207,38 @@ fn emit_classify_program(bytes: &mut Vec<u8>, form: IeeeFloatArithmeticForm, reg
         let disp = (offsets[dst] as i64 - offsets[br + 1] as i64) as i32;
         match &mut p.ops[br] {
             Op::Jmp(d) | Op::Jcc(_, d) => *d = disp,
-            _ => unreachable!(),
+            Op::AdjustRsp(_)
+            | Op::Mxcsr { .. }
+            | Op::StoreMxcsr(_)
+            | Op::Xfer { .. }
+            | Op::Scalar { .. }
+            | Op::CvtDq2Pd { .. }
+            | Op::AllOnes(_)
+            | Op::ShlXmm { .. }
+            | Op::ShrXmm { .. }
+            | Op::XorXmm { .. }
+            | Op::IntToFloat { .. }
+            | Op::Mov32 { .. }
+            | Op::Mov64 { .. }
+            | Op::MovA { .. }
+            | Op::CmpScalar { .. }
+            | Op::AndXmm { .. }
+            | Op::MovImm64 { .. }
+            | Op::FloatToInt { .. }
+            | Op::Sext32 { .. }
+            | Op::OrXmm { .. }
+            | Op::ShiftGpr32 { .. }
+            | Op::ShiftGpr64 { .. }
+            | Op::RorGpr64 { .. }
+            | Op::CmpImm32 { .. }
+            | Op::CmpImm64 { .. }
+            | Op::SubImm32 { .. }
+            | Op::Setcc { .. }
+            | Op::Movzx8(_)
+            | Op::Test64(_)
+            | Op::JccShort(..)
+            | Op::Crash
+            | Op::Fma { .. } => unreachable!(),
         }
     }
     bytes.reserve(offsets[p.len]);
@@ -1464,7 +1514,12 @@ fn emit_program(
                 mv_out,
             ],
         ),
-        bin => {
+        bin @ FloatOp::Add
+        | bin @ FloatOp::Subtract
+        | bin @ FloatOp::Multiply
+        | bin @ FloatOp::Divide
+        | bin @ FloatOp::Minimum
+        | bin @ FloatOp::Maximum => {
             let opcode = match bin {
                 FloatOp::Add => 0x58,
                 FloatOp::Multiply => 0x59,
@@ -1472,7 +1527,23 @@ fn emit_program(
                 FloatOp::Minimum => 0x5d,
                 FloatOp::Divide => 0x5e,
                 FloatOp::Maximum => 0x5f,
-                _ => return Err(Error::EncodedFormMismatch),
+                FloatOp::DirectedBinary { .. }
+                | FloatOp::DirectedSquareRoot { .. }
+                | FloatOp::DirectedFusedMultiplyAdd { .. }
+                | FloatOp::Negate
+                | FloatOp::SquareRoot
+                | FloatOp::ConvertFormat
+                | FloatOp::FromInteger(_)
+                | FloatOp::TruncateToInteger { .. }
+                | FloatOp::MultiplyThenAdd
+                | FloatOp::FusedMultiplyAdd
+                | FloatOp::IsNan
+                | FloatOp::IsInfinite
+                | FloatOp::IsFinite
+                | FloatOp::IsNormal
+                | FloatOp::IsSubnormal
+                | FloatOp::Classify
+                | FloatOp::Compare(_) => return Err(Error::EncodedFormMismatch),
             };
             emit_slice(
                 bytes,

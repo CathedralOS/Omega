@@ -52,7 +52,9 @@ enum Unary {
 }
 
 fn unary(family: Family, kind: Kind) -> Result<Unary, Error> {
-    Ok(match family {
+    // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+    #[allow(clippy::wildcard_enum_match_arm)]
+    let op = match family {
         Family::PackedWidenI16x4ToI32x4
         | Family::PackedWidenI16x4ToI32x4Reg
         | Family::PackedWidenLowI16x8ToI32x4
@@ -72,7 +74,8 @@ fn unary(family: Family, kind: Kind) -> Result<Unary, Error> {
             }
             _ => return Err(Error::EncodedFormMismatch),
         },
-    })
+    };
+    Ok(op)
 }
 
 fn push_unary_instructions(op: Unary, src: u8, dst: u8, scratch: u8, ops: &mut Vec<Insn>) {
@@ -159,6 +162,8 @@ fn instructions(op: Unary, src: u8, dst: u8, scratch: u8) -> Vec<Insn> {
 }
 
 fn pack(family: Family, dst: u8, left: u8, right: u8) -> Insn {
+    // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+    #[allow(clippy::wildcard_enum_match_arm)]
     match family {
         Family::PackedPackI32x4PairToI16x8Saturating
         | Family::PackedPackI32x4PairToI16x8SaturatingReg => Insn::Vpackssdw {
@@ -180,6 +185,8 @@ pub(super) fn memory(
     alternative: MachineAlternativeKey,
     operands: &[RegisterViewId],
 ) -> Result<PackedSpec, Error> {
+    // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+    #[allow(clippy::wildcard_enum_match_arm)]
     let family = match kind {
         Kind::PackedWidenI16x4ToI32x4 => Family::PackedWidenI16x4ToI32x4,
         Kind::PackedWidenLowI16x8ToI32x4 => Family::PackedWidenLowI16x8ToI32x4,
@@ -230,6 +237,8 @@ pub(super) fn memory(
     };
     let [src, dst] = byte_loop_registers::<2>(physical, alternative, family, operands, 2)?;
     let op = unary(family, kind)?;
+    // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+    #[allow(clippy::wildcard_enum_match_arm)]
     let (load, eff) = match kind {
         Kind::PackedWidenI16x4ToI32x4 => (
             Insn::VmovqLoad {
@@ -361,6 +370,8 @@ pub(super) fn register(
     alternative: MachineAlternativeKey,
     operands: &[RegisterViewId],
 ) -> Result<PackedSpec, Error> {
+    // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+    #[allow(clippy::wildcard_enum_match_arm)]
     let family = match kind {
         Kind::PackedWidenI16x4ToI32x4Reg => Family::PackedWidenI16x4ToI32x4Reg,
         Kind::PackedWidenLowI16x8ToI32x4Reg => Family::PackedWidenLowI16x8ToI32x4Reg,
@@ -462,6 +473,8 @@ pub(super) fn unary_reg_spec(
     alternative: MachineAlternativeKey,
     operands: &[RegisterViewId],
 ) -> Result<PackedSpec, Error> {
+    // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+    #[allow(clippy::wildcard_enum_match_arm)]
     let family = match kind {
         Kind::PackedAbsI16x8Reg => Family::PackedAbsI16x8Reg,
         Kind::PackedAbsI8x16Reg => Family::PackedAbsI8x16Reg,
@@ -517,6 +530,8 @@ pub(super) fn unary_reg_spec(
         resolve_xmm(physical, src_id)?,
         resolve_xmm(physical, dst_id)?,
     );
+    // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+    #[allow(clippy::wildcard_enum_match_arm)]
     let insn = match kind {
         Kind::PackedAbsI16x8Reg => Insn::Vpabsw {
             destination_xmm: d,

@@ -10,6 +10,8 @@ fn request(
     operands: &[RegisterViewId],
     displacement: i64,
 ) -> Result<(bool, u32), Error> {
+    // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+    #[allow(clippy::wildcard_enum_match_arm)]
     let semantic = match kind {
         Kind::SaveFloatingControl {
             slot: LocalStorageSlotId::Boundary { .. },

@@ -157,6 +157,8 @@ pub fn encode_aarch64_selected_frame_form(
     if physical.identity() != crate::canonical_aarch64_physical_register_model_identity() {
         return Err(Error::EncodedFormMismatch);
     }
+    // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+    #[allow(clippy::wildcard_enum_match_arm)]
     match kind {
         Kind::Load8Frame { slot, byte_offset }
         | Kind::Load16Frame { slot, byte_offset }
@@ -165,6 +167,8 @@ pub fn encode_aarch64_selected_frame_form(
             if matches!(slot, FrameStorageSlotId::ActivationBase) {
                 return Err(Error::EncodedFormMismatch);
             }
+            // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+            #[allow(clippy::wildcard_enum_match_arm)]
             let (family, scale, scaled_op, unscaled_op) = match kind {
                 Kind::Load8Frame { .. } => {
                     (Fam::Load8Frame, 1_u32, 0x3940_0000_u32, 0x3840_0000_u32)
@@ -213,6 +217,8 @@ pub fn encode_aarch64_selected_frame_form(
             ) {
                 return Err(Error::EncodedFormMismatch);
             }
+            // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+            #[allow(clippy::wildcard_enum_match_arm)]
             let (family, scale, scaled_op, unscaled_op) = match kind {
                 Kind::Store8Frame { .. } => {
                     (Fam::Store8Frame, 1_u32, 0x3900_0000_u32, 0x3800_0000_u32)
@@ -627,6 +633,8 @@ pub fn encode_aarch64_selected_memory_form(
         );
     }
     let disp = u32::try_from(displacement).map_err(|_| Error::EncodedFormMismatch)?;
+    // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+    #[allow(clippy::wildcard_enum_match_arm)]
     match kind {
         Kind::Store64 { .. }
         | Kind::FrameAddress { .. }
@@ -647,6 +655,8 @@ pub fn encode_aarch64_selected_memory_form(
             if disp != 0 {
                 return Err(Error::EncodedFormMismatch);
             }
+            // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+            #[allow(clippy::wildcard_enum_match_arm)]
             let (family, opcode, byte_count) = match kind {
                 Kind::Load8Indexed => (Fam::Load8Indexed, 0x3860_6800_u32, 1_u16),
                 Kind::Load16Indexed => (Fam::Load16Indexed, 0x7860_7800_u32, 2_u16),
@@ -906,6 +916,8 @@ pub fn encode_aarch64_selected_memory_form(
         | Kind::Load16 { byte_offset }
         | Kind::Load32 { byte_offset }
         | Kind::Load64 { byte_offset } => {
+            // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+            #[allow(clippy::wildcard_enum_match_arm)]
             let (family, width, opcode) = match kind {
                 Kind::Load8 { .. } => (Fam::Load8, 1_u32, 0x3940_0000_u32),
                 Kind::Load16 { .. } => (Fam::Load16, 2, 0x7940_0000),

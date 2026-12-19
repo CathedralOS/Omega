@@ -37,6 +37,8 @@ fn request(
 ) -> Result<(bool, u8, u32, [u8; 3], X86_64SelectedFormFootprint), Error> {
     guard_canonical(physical)?;
     let disp = u32::try_from(displacement).map_err(|_| Error::EncodedFormMismatch)?;
+    // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+    #[allow(clippy::wildcard_enum_match_arm)]
     let (load, width, offset) = match kind {
         Kind::LoadPacked { byte_offset, width } => (true, width.byte_size(), byte_offset),
         Kind::StorePacked { byte_offset, width } => (false, width.byte_size(), byte_offset),

@@ -612,6 +612,8 @@ pub fn encode_x86_64_selected_form(
             | SelectedInstructionKind::VectorCopyBytes
             | SelectedInstructionKind::StreamingCopy
     ) {
+        // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+        #[allow(clippy::wildcard_enum_match_arm)]
         let family = match kind {
             SelectedInstructionKind::StreamingCopy => MachineAlternativeFamily::StreamingCopy,
             SelectedInstructionKind::VectorCopyBytes => MachineAlternativeFamily::VectorCopyBytes,
@@ -696,6 +698,8 @@ pub fn validate_x86_64_selected_form_encoding(
             | SelectedInstructionKind::VectorCopyBytes
             | SelectedInstructionKind::StreamingCopy
     ) {
+        // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+        #[allow(clippy::wildcard_enum_match_arm)]
         let family = match kind {
             SelectedInstructionKind::StreamingCopy => MachineAlternativeFamily::StreamingCopy,
             SelectedInstructionKind::VectorCopyBytes => MachineAlternativeFamily::VectorCopyBytes,

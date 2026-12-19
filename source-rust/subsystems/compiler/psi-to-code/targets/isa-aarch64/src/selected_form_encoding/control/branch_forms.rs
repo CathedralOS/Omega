@@ -34,6 +34,8 @@ fn arm(
     if alternative != (MachineAlternativeKey { family, variant: 0 }) {
         return Err(Error::AlternativeMismatch);
     }
+    // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+    #[allow(clippy::wildcard_enum_match_arm)]
     match family {
         Fam::ConditionalBranchNonZero => Ok((enc::NE, enc::EQ, Kind::ConditionalBranchNonZero)),
         Fam::ConditionalBranchZero => Ok((enc::EQ, enc::NE, Kind::ConditionalBranchZero)),
@@ -144,6 +146,8 @@ pub fn encode_aarch64_selected_branch_if_zero_form(
     if alternative != (MachineAlternativeKey { family, variant: 0 }) {
         return Err(Error::AlternativeMismatch);
     }
+    // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+    #[allow(clippy::wildcard_enum_match_arm)]
     let branch_on_zero = match family {
         Fam::BranchIfZeroI64 => true,
         Fam::BranchIfNonZeroI64 => false,

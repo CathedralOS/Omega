@@ -88,7 +88,7 @@ pub(super) fn float_minmax_num_insns(
             left_ymm: l,
             right_ymm: r,
         },
-        _ => Insn::Vpandn {
+        F32x4 | F64x2 => Insn::Vpandn {
             destination_xmm: d,
             left_xmm: l,
             right_xmm: r,
@@ -100,7 +100,7 @@ pub(super) fn float_minmax_num_insns(
             left_ymm: l,
             right_ymm: r,
         },
-        _ => Insn::Vpor {
+        F32x4 | F64x2 => Insn::Vpor {
             destination_xmm: d,
             left_xmm: l,
             right_xmm: r,

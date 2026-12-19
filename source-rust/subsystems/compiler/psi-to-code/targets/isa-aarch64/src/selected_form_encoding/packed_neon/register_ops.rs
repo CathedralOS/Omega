@@ -179,6 +179,8 @@ pub(super) fn encode(
     alternative: MachineAlternativeKey,
     operands: &[RegisterViewId],
 ) -> Result<Encoded, Error> {
+    // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+    #[allow(clippy::wildcard_enum_match_arm)]
     match kind {
         Kind::PackedLoad128 { byte_offset }
         | Kind::PackedLoad64ZeroExtend { byte_offset }
@@ -186,6 +188,8 @@ pub(super) fn encode(
         | Kind::PackedStore128 { byte_offset }
         | Kind::PackedStore64 { byte_offset }
         | Kind::PackedStore32 { byte_offset } => {
+            // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+            #[allow(clippy::wildcard_enum_match_arm)]
             let (family, byte_count, is_load) = match kind {
                 Kind::PackedLoad128 { .. } => (Fam::PackedLoad128, 16_u16, true),
                 Kind::PackedLoad64ZeroExtend { .. } => (Fam::PackedLoad64ZeroExtend, 8_u16, true),
@@ -286,6 +290,8 @@ pub(super) fn encode(
         | Kind::PackedStore128Indexed { byte_offset, scale }
         | Kind::PackedStore64Indexed { byte_offset, scale } => {
             // Register offsets are unscaled or shifted by log2(access bytes).
+            // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+            #[allow(clippy::wildcard_enum_match_arm)]
             let (family, byte_count, opcode) = match kind {
                 Kind::PackedLoad128Indexed { .. } => {
                     (Fam::PackedLoad128Indexed, 16, 0x3ce0_6800_u32)
@@ -373,6 +379,8 @@ pub(super) fn encode(
             // LDP Qt1, Qt2, [Xn, #imm] = 0xad40_0000 | (imm7 << 15) | (rt2 << 10) | (rn << 5) | rt1
             // STP Qt1, Qt2, [Xn, #imm] = 0xad00_0000 | (imm7 << 15) | (rt2 << 10) | (rn << 5) | rt1
             // STNP has the same operands, scaled offset and memory footprint as STP.
+            // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+            #[allow(clippy::wildcard_enum_match_arm)]
             let base_op = match kind {
                 Kind::PackedLoad128Pair { .. } => 0xad40_0000_u32,
                 Kind::PackedStore128Pair {
@@ -606,6 +614,8 @@ pub(super) fn encode(
             ))
         }
         Kind::Float64ToVector128 | Kind::Vector128ToFloat64 | Kind::CopyFloat64 => {
+            // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+            #[allow(clippy::wildcard_enum_match_arm)]
             let family = match kind {
                 Kind::Float64ToVector128 => Fam::Float64ToVector128,
                 Kind::Vector128ToFloat64 => Fam::Vector128ToFloat64,
@@ -615,6 +625,8 @@ pub(super) fn encode(
             let &[src_id, dst_id] = operands else {
                 return Err(Error::OperandCountMismatch);
             };
+            // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+            #[allow(clippy::wildcard_enum_match_arm)]
             let (s, d) = match kind {
                 Kind::Float64ToVector128 => (
                     resolve_float64(physical, src_id)?,
@@ -830,6 +842,8 @@ pub(super) fn encode(
         | Kind::PackedShiftLanesI16x8Reg
         | Kind::PackedShiftLanesU16x8Reg
         | Kind::PackedAlignRightBytesU8x16Reg { .. } => {
+            // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+            #[allow(clippy::wildcard_enum_match_arm)]
             let family = match kind {
                 Kind::PackedAddI16x8Reg => Fam::PackedAddI16x8Reg,
                 Kind::PackedSubI16x8Reg => Fam::PackedSubI16x8Reg,
@@ -926,6 +940,8 @@ pub(super) fn encode(
             let l = resolve_vec(physical, lhs_id)?;
             let r = resolve_vec(physical, rhs_id)?;
             let d = resolve_vec(physical, dst_id)?;
+            // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+            #[allow(clippy::wildcard_enum_match_arm)]
             let word = match kind {
                 Kind::PackedAddU8x16Reg => neon_rrr(0x4e20_8400, d, l, r),
                 Kind::PackedUnpackLowBytesU8x16Reg => neon_rrr(0x4e00_3800, d, l, r), // zip1.16b
@@ -1086,6 +1102,8 @@ pub(super) fn encode(
         | Kind::PackedWidenMulAddHighU8x16ToU16x8Reg
         | Kind::PackedWidenMulAddHighI16x8ToI32x4Reg
         | Kind::PackedWidenMulAddI16x4ToI32x4Reg => {
+            // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+            #[allow(clippy::wildcard_enum_match_arm)]
             let (fam, acc_op) = match kind {
                 Kind::PackedMulAddI32x4Reg => (Fam::PackedMulAddI32x4Reg, 0x4ea0_9400_u32), // mla vd.4s, va.4s, vb.4s
                 Kind::PackedMulAddI16x8Reg => (Fam::PackedMulAddI16x8Reg, 0x4e60_9400_u32), // mla vd.8h, va.8h, vb.8h
@@ -1292,6 +1310,8 @@ pub(super) fn encode(
             }
         }
         Kind::PackedBitSelectF32x4Reg | Kind::PackedBitSelectI16x8Reg => {
+            // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+            #[allow(clippy::wildcard_enum_match_arm)]
             let fam = match kind {
                 Kind::PackedBitSelectF32x4Reg => Fam::PackedBitSelectF32x4Reg,
                 _ => Fam::PackedBitSelectI16x8Reg,
@@ -1395,6 +1415,8 @@ pub(super) fn encode(
             ))
         }
         Kind::PackedMulHighI16x8 | Kind::PackedMulHighU16x8 | Kind::PackedMulAddWordsToI32x4 => {
+            // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+            #[allow(clippy::wildcard_enum_match_arm)]
             let (fam, lo_op, hi_op, combine_op) = match kind {
                 Kind::PackedMulHighI16x8 => (
                     Fam::PackedMulHighI16x8,
@@ -1443,6 +1465,8 @@ pub(super) fn encode(
         Kind::PackedMulHighI16x8Reg
         | Kind::PackedMulHighU16x8Reg
         | Kind::PackedMulAddWordsToI32x4Reg => {
+            // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+            #[allow(clippy::wildcard_enum_match_arm)]
             let (fam, lo_op, hi_op, combine_op) = match kind {
                 Kind::PackedMulHighI16x8Reg => (
                     Fam::PackedMulHighI16x8Reg,
@@ -1736,6 +1760,8 @@ pub(super) fn encode(
             if count >= 16 {
                 return Err(Error::EncodedFormMismatch);
             }
+            // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+            #[allow(clippy::wildcard_enum_match_arm)]
             let (family, is_left) = match kind {
                 Kind::PackedShiftLeftBytesU8x16Reg { .. } => {
                     (Fam::PackedShiftLeftBytesU8x16Reg, true)
@@ -1842,6 +1868,8 @@ pub(super) fn encode(
         | Kind::PackedNegF64x2Reg
         | Kind::PackedNarrowI32x4ToI16x4SaturatingReg
         | Kind::PackedNarrowI32x4ToI16x4WrappingReg => {
+            // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+            #[allow(clippy::wildcard_enum_match_arm)]
             let family = match kind {
                 Kind::PackedAbsI16x8Reg => Fam::PackedAbsI16x8Reg,
                 Kind::PackedAbsI8x16Reg => Fam::PackedAbsI8x16Reg,
@@ -1905,6 +1933,8 @@ pub(super) fn encode(
             };
             let s = resolve_vec(physical, src_id)?;
             let d = resolve_vec(physical, dst_id)?;
+            // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+            #[allow(clippy::wildcard_enum_match_arm)]
             let word = match kind {
                 Kind::PackedAbsI16x8Reg => neon_rr(0x4e60_b800, d, s),
                 Kind::PackedAbsI8x16Reg => neon_rr(0x4e20_b800, d, s),
@@ -2318,6 +2348,8 @@ pub(super) fn encode(
         Kind::PackedInterleave3U8x16RegsToMem
         | Kind::PackedInterleave4U8x16RegsToMem
         | Kind::PackedInterleave4U8x8RegsToMem => {
+            // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+            #[allow(clippy::wildcard_enum_match_arm)]
             let (fam, op, count, byte_count) = match kind {
                 Kind::PackedInterleave3U8x16RegsToMem => {
                     (Fam::PackedInterleave3U8x16RegsToMem, 0x4c00_4000, 3, 48_u16)

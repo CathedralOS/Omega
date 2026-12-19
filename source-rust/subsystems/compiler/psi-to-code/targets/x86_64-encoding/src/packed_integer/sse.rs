@@ -54,6 +54,8 @@ impl Instruction {
             ];
             return Some((instruction_bytes, 10));
         }
+        // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+        #[allow(clippy::wildcard_enum_match_arm)]
         match self {
             Self::VpgatherddYmm {
                 destination_ymm,
@@ -122,6 +124,8 @@ impl Instruction {
             if destination_xmm >= 16 || source_xmm >= 16 {
                 return None;
             }
+            // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+            #[allow(clippy::wildcard_enum_match_arm)]
             let opcode = match self {
                 Self::AddFloat32 { .. } => 0x58,
                 Self::MulFloat32 { .. } => 0x59,
@@ -214,6 +218,8 @@ impl Instruction {
             if destination_xmm >= 16 || source_xmm >= 16 {
                 return None;
             }
+            // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+            #[allow(clippy::wildcard_enum_match_arm)]
             let op3 = match self {
                 Self::AbsWordsSigned { .. } => 0x1d,
                 Self::AbsDoublewordsSigned { .. } => 0x1e,
@@ -251,6 +257,8 @@ impl Instruction {
             encoded_byte_count += 4;
             return Some((instruction_bytes, encoded_byte_count as u8));
         }
+        // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+        #[allow(clippy::wildcard_enum_match_arm)]
         let (prefix, opcode, reg, rm, register_operand, immediate) = match self {
             Self::LoadUnaligned {
                 destination_xmm,

@@ -57,6 +57,8 @@ pub(crate) fn encode(
     operands: &[RegisterViewId],
 ) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
     let form = request(physical, kind, alternative, operands)?;
+    // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+    #[allow(clippy::wildcard_enum_match_arm)]
     let bytes = match kind {
         Kind::InstalledInterruptCpuCheck { gdt_bytes } => {
             crate::encode_x86_64_installed_cpu_state_check(

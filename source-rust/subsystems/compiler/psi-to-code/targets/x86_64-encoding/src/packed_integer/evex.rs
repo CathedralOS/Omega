@@ -5,6 +5,8 @@ use super::Instruction;
 
 impl Instruction {
     pub(super) const fn encode_evex(self) -> Option<([u8; 15], u8)> {
+        // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+        #[allow(clippy::wildcard_enum_match_arm)]
         let (register, first_source, operand, map, prefix, opcode, memory) = match self {
             Self::Vfmadd231psZmm {
                 accumulator_zmm,
@@ -91,6 +93,8 @@ impl Instruction {
         if !memory {
             bytes[5] |= 0xc0;
         } else {
+            // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+            #[allow(clippy::wildcard_enum_match_arm)]
             let displacement = match self {
                 Self::VmovupsLoadZmm { displacement, .. }
                 | Self::VmovupsStoreZmm { displacement, .. } => displacement,

@@ -146,7 +146,7 @@ fn append_narrow_truncation(w: &mut enc::WordBuf<32>, double: bool, target: C, s
         C::I16 => (0xc0e0_0000_0000_0000, 0x40df_ffc0_0000_0000),
         C::U8 => (0, 0x406f_e000_0000_0000),
         C::U16 => (0, 0x40ef_ffe0_0000_0000),
-        _ => (0, 0),
+        C::I32 | C::I64 | C::U32 | C::U64 => (0, 0),
     };
     for (bound, op) in [(min_b, 0b0100), (max_b, 0b0101)] {
         materialize_top_down(w, bound, res);
@@ -223,7 +223,24 @@ fn append_predicate_words(w: &mut enc::WordBuf<32>, form: IeeeFloatArithmeticFor
                 enc::movz(res, 1, 0),
             ]);
         }
-        _ => unreachable!("predicate operation"),
+        Op::DirectedBinary { .. }
+        | Op::DirectedSquareRoot { .. }
+        | Op::DirectedFusedMultiplyAdd { .. }
+        | Op::Add
+        | Op::Subtract
+        | Op::Multiply
+        | Op::Divide
+        | Op::Minimum
+        | Op::Maximum
+        | Op::Negate
+        | Op::SquareRoot
+        | Op::ConvertFormat
+        | Op::FromInteger(_)
+        | Op::TruncateToInteger { .. }
+        | Op::MultiplyThenAdd
+        | Op::FusedMultiplyAdd
+        | Op::Classify
+        | Op::Compare(_) => unreachable!("predicate operation"),
     }
 }
 
@@ -457,13 +474,31 @@ pub(crate) fn encode(form: IeeeFloatArithmeticForm, regs: &[u8]) -> Result<Vec<u
             i_to_f(src.bits() == 64, double, !src.is_signed(), L, regs[0]),
             enc::fmov_to_g(double, res, L),
         ]),
-        op => {
+        op @ Op::Add | op @ Op::Subtract | op @ Op::Multiply | op @ Op::Divide => {
             let code = match op {
                 Op::Multiply => 0b0000,
                 Op::Divide => 0b0001,
                 Op::Add => 0b0010,
                 Op::Subtract => 0b0011,
-                _ => unreachable!("two-source float arithmetic"),
+                Op::DirectedBinary { .. }
+                | Op::DirectedSquareRoot { .. }
+                | Op::DirectedFusedMultiplyAdd { .. }
+                | Op::Minimum
+                | Op::Maximum
+                | Op::Negate
+                | Op::SquareRoot
+                | Op::ConvertFormat
+                | Op::FromInteger(_)
+                | Op::TruncateToInteger { .. }
+                | Op::MultiplyThenAdd
+                | Op::FusedMultiplyAdd
+                | Op::IsNan
+                | Op::IsInfinite
+                | Op::IsFinite
+                | Op::IsNormal
+                | Op::IsSubnormal
+                | Op::Classify
+                | Op::Compare(_) => unreachable!("two-source float arithmetic"),
             };
             w.extend_slice(&[
                 enc::fmov_to_v(double, L, regs[0]),

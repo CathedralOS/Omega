@@ -93,7 +93,9 @@ fn probe(format: ObjectFormat, feature: Feature, destination: u8) -> Result<Vec<
                 0xd280_0004,
             ]);
         }
-        _ => return Err(Error::AlternativeMismatch),
+        ObjectFormat::WasmModule | ObjectFormat::WasmComponent | ObjectFormat::AlphaTape => {
+            return Err(Error::AlternativeMismatch);
+        }
     }
     // Pad per-OS argument setup with NOPs so the BL always lands at
     // PROBE_CALL_OFFSET and the emitter can relocate a single fixed offset.
@@ -190,7 +192,9 @@ mod tests {
                         assert!(bytes[320..].starts_with(key.as_bytes()));
                         assert_eq!(bytes[320 + key.len()], 0);
                     }
-                    _ => unreachable!(),
+                    ObjectFormat::WasmModule
+                    | ObjectFormat::WasmComponent
+                    | ObjectFormat::AlphaTape => unreachable!(),
                 }
             }
         }

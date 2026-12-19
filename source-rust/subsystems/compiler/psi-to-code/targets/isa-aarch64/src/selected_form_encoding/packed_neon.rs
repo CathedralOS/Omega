@@ -635,6 +635,8 @@ fn encode(
         destination_pointer_operand: 2,
     };
 
+    // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+    #[allow(clippy::wildcard_enum_match_arm)]
     match kind {
         Kind::PackedAddU8x16
         | Kind::PackedAddI16x8
@@ -707,6 +709,8 @@ fn encode(
         | Kind::PackedCmpEqU64x2
         | Kind::PackedCmpGtI64x2
         | Kind::PackedAlignRightBytesU8x16 { .. } => {
+            // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+            #[allow(clippy::wildcard_enum_match_arm)]
             let (family, op) = match kind {
                 Kind::PackedAddU8x16 => (Fam::PackedAddU8x16, 0x4e21_8400_u32),
                 Kind::PackedAddI16x8 => (Fam::PackedAddI16x8, 0x4e61_8400_u32),
@@ -930,6 +934,8 @@ fn encode(
             ))
         }
         Kind::PackedFmaF32x4 | Kind::PackedFmaF64x2 => {
+            // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+            #[allow(clippy::wildcard_enum_match_arm)]
             let (fam, fmla_word) = match kind {
                 Kind::PackedFmaF32x4 => (Fam::PackedFmaF32x4, 0x4e22_cc20_u32), // fmla v0.4s, v1.4s, v2.4s
                 Kind::PackedFmaF64x2 => (Fam::PackedFmaF64x2, 0x4e62_cc20_u32), // fmla v0.2d, v1.2d, v2.2d
@@ -1030,6 +1036,8 @@ fn encode(
         Kind::PackedWidenAddU8x8ToI16x8
         | Kind::PackedWidenAddLowU8x16ToI16x8
         | Kind::PackedWidenAddHighU8x16ToI16x8 => {
+            // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+            #[allow(clippy::wildcard_enum_match_arm)]
             let (fam, load_base, op) = match kind {
                 Kind::PackedWidenAddU8x8ToI16x8 => (
                     Fam::PackedWidenAddU8x8ToI16x8,
@@ -1102,6 +1110,8 @@ fn encode(
         | Kind::PackedDeinterleave4U8x16
         | Kind::PackedInterleave4U8x16
         | Kind::PackedInterleave4U8x8 => {
+            // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+            #[allow(clippy::wildcard_enum_match_arm)]
             let (fam, load_op, store_op, clobbers): (Fam, u32, u32, ScratchRegisters) = match kind {
                 Kind::PackedDeinterleave3U8x16 => (
                     Fam::PackedDeinterleave3U8x16,
@@ -1474,6 +1484,8 @@ fn encode(
             const STR_S0: u32 = 0xbd00_0000;
             const NOP: u32 = 0xd503_201f;
 
+            // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+            #[allow(clippy::wildcard_enum_match_arm)]
             let (family, memory, load_base, body_op, store_base) = match kind {
                 Kind::PackedAbsI16x8 => (
                     Fam::PackedAbsI16x8,
@@ -1746,6 +1758,8 @@ fn encode(
             if count >= 16 {
                 return Err(Error::EncodedFormMismatch);
             }
+            // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+            #[allow(clippy::wildcard_enum_match_arm)]
             let (family, is_left) = match kind {
                 Kind::PackedShiftLeftBytesU8x16 { .. } => (Fam::PackedShiftLeftBytesU8x16, true),
                 _ => (Fam::PackedShiftRightBytesU8x16, false),

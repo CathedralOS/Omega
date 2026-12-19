@@ -121,12 +121,38 @@ fn commit_stream(
     let remap = |l| match l {
         Label::Refused => Label::ActRefused,
         Label::Done => Label::ActDone,
-        other => other,
+        other @ Label::Resumed | other @ Label::ActRefused | other @ Label::ActDone => other,
     };
     for (lbl, step) in activation() {
         let step = match step {
             Step::Br(c, l) => Step::Br(c, remap(l)),
-            other => other,
+            other @ Step::Cs
+            | other @ Step::Flags
+            | other @ Step::Sgdt
+            | other @ Step::WriteLimit
+            | other @ Step::WriteBase
+            | other @ Step::Lidt
+            | other @ Step::ClearBusy
+            | other @ Step::Stop
+            | other @ Step::Selector(_)
+            | other @ Step::Load { .. }
+            | other @ Step::Mov(..)
+            | other @ Step::Imm(..)
+            | other @ Step::Bin(..)
+            | other @ Step::ImmOp(..)
+            | other @ Step::Shift(..)
+            | other @ Step::ReadCr4
+            | other @ Step::Rdmsr
+            | other @ Step::Wrmsr
+            | other @ Step::LoadSeg(..)
+            | other @ Step::ReadSeg(..)
+            | other @ Step::Push(_)
+            | other @ Step::Cont(..)
+            | other @ Step::Retf
+            | other @ Step::Nop
+            | other @ Step::Ltr
+            | other @ Step::Str(_)
+            | other @ Step::End => other,
         };
         s.push((lbl.map(remap), step));
     }

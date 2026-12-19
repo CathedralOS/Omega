@@ -126,6 +126,8 @@ impl Instruction {
     }
 
     pub(super) const fn vex_spec(self) -> Option<VexSpec> {
+        // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+        #[allow(clippy::wildcard_enum_match_arm)]
         match self {
             Self::VmovdquLoad {
                 destination_xmm,
