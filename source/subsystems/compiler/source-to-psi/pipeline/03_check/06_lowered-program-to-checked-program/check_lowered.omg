@@ -5996,6 +5996,7 @@ machine guarded_read(
     program: @|lpir|::LoweredProgram,
     typed: @|tside|::TypedSyntaxSideTable,
     workspace: @MachineCheckWorkspace,
+    verdict: @|cverdict|::CheckedProgramVerdict,
     block: u64,
     collection: u32,
     index: u32
@@ -6012,9 +6013,13 @@ machine guarded_read(
             let slice: u32 = |tside|::type_data_a(@typed.pool, ty);
             let access: u32 = |tside|::type_data_b(@typed.pool, ty);
             let receiver: u32 = |branch_bounds|::stable_collection_local(program, typed, collection);
-            let selector: u32 = count_local(program, typed, index);
+            let affine_index: |branch_bounds|::Operand = |branch_bounds|::affine_operand(program, typed, verdict, index);
+            let index_op: |branch_bounds|::Operand = match affine_index.local != 0u32 {
+                true -> affine_index,
+                false -> |branch_bounds|::Operand { local: count_local(program, typed, index), .. }
+            };
             transition {
-                receiver == 0 || selector == 0 || receiver == selector -> false,
+                receiver == 0 || index_op.local == 0 -> false,
                 |tside|::type_kind(@typed.pool, ty) != |tside|::TY_KIND_REFERENCE || (access != |tside|::REF_ACCESS_SHARED && access != |tside|::REF_ACCESS_MUTABLE) ->
                     false,
                 |tside|::type_kind(@typed.pool, slice) != |tside|::TY_KIND_SLICE -> false,
@@ -6023,7 +6028,7 @@ machine guarded_read(
                         @workspace.branches[..],
                         @workspace.dominators[block].positive,
                         @workspace.dominators[block].negative,
-                        |branch_bounds|::Operand { local: selector, .. },
+                        index_op,
                         |branch_bounds|::Operand { local: receiver, .. }
                     );
                     order.less && !order.equal && !order.greater
@@ -6076,6 +6081,7 @@ machine check_index_bounds(
                         program,
                         typed,
                         workspace,
+                        verdict,
                         block_local_slot,
                         collection_val,
                         index_val
@@ -8019,7 +8025,7 @@ machine check_instruction(
                                             let rem_row: |lpir|::LoweredInst = program.insts[(rem_init - 1u32) as u64];
                                             let mod_div_local: u32 = |branch_bounds|::stable_local(program, rem_row.arg_b);
                                             rem_row.op == |lpir|::OP_MOD && rem_row.type_id == inst.type_id && (rem_row.arg_b == inst.arg_a || (mod_div_local != |lpir|::LOCAL_NONE
-                                                && mod_div_local == left.local))
+                                                && left.delta == 0i128 && mod_div_local == left.local))
                                         }
                                     };
                                     match {
@@ -8027,7 +8033,9 @@ machine check_instruction(
                                         sub_of_mod -> |branch_bounds|::Order { greater: true, .. },
                                         |guards|::ordered_difference(block_idx, program, @workspace.history, machine_idx, inst, program.guard_count) ->
                                             |branch_bounds|::Order { equal: true, greater: true, .. },
-                                        _ -> difference_order(program, machine_idx, inst.type_id, left.local, right.local, edge)
+                                        left.delta == 0i128 && right.delta == 0i128 ->
+                                            difference_order(program, machine_idx, inst.type_id, left.local, right.local, edge),
+                                        _ -> edge
                                     }
                                 }
                             };

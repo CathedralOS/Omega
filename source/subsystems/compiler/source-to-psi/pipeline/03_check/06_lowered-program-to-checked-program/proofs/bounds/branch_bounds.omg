@@ -8,14 +8,26 @@ use {stage06_proof_counterexample}/known_bits.omg as bits;
 
 const F32_INF_KEY: i128 = 2139095040i128;
 const F64_INF_KEY: i128 = 9218868437227405312i128;
+const DELTA_LIMIT: i128 = 1000000000000000000000000i128;
 const FLOAT_NONE: u8 = 0u8;
 const FLOAT_F32: u8 = 1u8;
 const FLOAT_F64: u8 = 2u8;
 
 public data Operand [copy] {
     local: u32;
+    delta: i128;
     range: |checks|::Interval;
     float_kind: u8;
+}
+
+data AffineTerm [copy] {
+    local: u32;
+    delta: i128;
+}
+
+data SingletonConst [copy] {
+    known: bool;
+    value: i128;
 }
 
 public data Branch [copy] {
@@ -45,6 +57,140 @@ public machine carrier(
     }
 }
 
+machine unwrap_integer_carrier(
+    typed: @|types|::TypedSyntaxSideTable,
+    raw_ty: u32
+) -> u32 {
+    let raw_kind: u8 = |types|::type_kind(@typed.pool, raw_ty);
+    let ty: u32 = match raw_kind == |types|::TY_KIND_POLICY_INTEGER || raw_kind == |types|::TY_KIND_CONST_INTEGER {
+        true -> |types|::type_data_a(@typed.pool, raw_ty),
+        false -> raw_ty
+    };
+    let kind: u32 = |types|::type_data_a(@typed.pool, ty);
+    let width: u32 = |types|::type_data_b(@typed.pool, ty);
+    match |types|::type_kind(@typed.pool, ty) == |types|::TY_KIND_INT && kind <= 1u32 && width > 0u32 && width <= 64u32 {
+        true -> ty,
+        false -> |types|::TYPE_NONE
+    }
+}
+
+machine exact_singleton(
+    verdict: @|checks|::CheckedProgramVerdict,
+    id: u32
+) -> SingletonConst {
+    let index: u64 = id as u64;
+    transition index > 0u64 && index <= verdict.ranges.length {
+        false -> SingletonConst { .. },
+        true -> {
+            let range: |checks|::Interval = verdict.ranges[index - 1u64];
+            match range.known && range.minimum == range.maximum && range.minimum >= -DELTA_LIMIT && range.minimum <= DELTA_LIMIT {
+                true -> SingletonConst { known: true, value: range.minimum },
+                false -> SingletonConst { .. }
+            }
+        }
+    }
+}
+
+machine affine_term(
+    program: @|ir|::LoweredProgram,
+    typed: @|types|::TypedSyntaxSideTable,
+    verdict: @|checks|::CheckedProgramVerdict,
+    id: u32,
+    follow_local_init: bool,
+    acc_delta: i128,
+    fallback_local: u32,
+    fallback_delta: i128,
+    depth: u64
+) -> AffineTerm
+    requires acc_delta >= -DELTA_LIMIT && acc_delta <= DELTA_LIMIT
+    terminates by depth
+{
+    let fallback: AffineTerm = AffineTerm { local: fallback_local, delta: fallback_delta };
+    let index: u64 = id as u64;
+    transition depth == 0u64 || index == 0u64 || index >(program.inst_count as u64) || index > program.insts.length {
+        true -> fallback,
+        false -> {
+            let slot: u64 = index - 1u64;
+            let inst: |ir|::LoweredInst = program.insts[slot];
+            transition {
+                inst.op == |ir|::OP_COLLECTION_LENGTH -> {
+                    let col: u32 = stable_collection_local(program, typed, inst.arg_a);
+                    match col != 0u32 {
+                        true -> AffineTerm { local: col, delta: acc_delta },
+                        false -> fallback
+                    }
+                },
+                inst.op == |ir|::OP_LOAD_LOCAL -> {
+                    let direct: u32 = stable_local(program, id);
+                    transition follow_local_init {
+                        false ->
+                            match direct != 0u32 {
+                                true -> AffineTerm { local: direct, delta: acc_delta },
+                                false -> fallback
+                            },
+                        true -> {
+                            let init: u32 = unique_immutable_init(program, id);
+                            let next_fb_local: u32 = match fallback_local == 0u32 && direct != 0u32 {
+                                true -> direct,
+                                false -> fallback_local
+                            };
+                            let next_fb_delta: i128 = match fallback_local == 0u32 && direct != 0u32 {
+                                true -> acc_delta,
+                                false -> fallback_delta
+                            };
+                            transition init != 0u32 && init != id {
+                                false ->
+                                    match direct != 0u32 {
+                                        true -> AffineTerm { local: direct, delta: acc_delta },
+                                        false -> fallback
+                                    },
+                                true -> affine_term(program, typed, verdict, init, true, acc_delta, next_fb_local, next_fb_delta, depth - 1u64)
+                            }
+                        }
+                    }
+                },
+                (inst.op == |ir|::OP_ADD || inst.op == |ir|::OP_SUB) && slot < verdict.exact_arithmetic_proved.length && verdict.exact_arithmetic_proved[slot] -> {
+                    let inst_ty: u32 = unwrap_integer_carrier(typed, inst.type_id);
+                    let a_idx: u64 = inst.arg_a as u64;
+                    let b_idx: u64 = inst.arg_b as u64;
+                    transition inst_ty != |types|::TYPE_NONE && a_idx > 0u64 && a_idx <= (program.inst_count as u64) && a_idx <= program.insts.length
+                            && b_idx > 0u64 && b_idx <= (program.inst_count as u64) && b_idx <= program.insts.length && unwrap_integer_carrier(
+                            typed,
+                            program.insts[a_idx - 1u64].type_id
+                        ) == inst_ty && unwrap_integer_carrier(typed, program.insts[b_idx - 1u64].type_id) == inst_ty {
+                        false -> fallback,
+                        true -> {
+                            let b_const: SingletonConst = exact_singleton(verdict, inst.arg_b);
+                            let a_const: SingletonConst = exact_singleton(verdict, inst.arg_a);
+                            transition {
+                                b_const.known && b_const.value >= -DELTA_LIMIT && b_const.value <= DELTA_LIMIT -> {
+                                    let next_delta: i128 = match inst.op == |ir|::OP_ADD {
+                                        true -> acc_delta + b_const.value,
+                                        false -> acc_delta - b_const.value
+                                    };
+                                    transition next_delta >= -DELTA_LIMIT && next_delta <= DELTA_LIMIT {
+                                        true -> affine_term(program, typed, verdict, inst.arg_a, true, next_delta, fallback_local, fallback_delta, depth - 1u64),
+                                        false -> fallback
+                                    }
+                                },
+                                inst.op == |ir|::OP_ADD && a_const.known && a_const.value >= -DELTA_LIMIT && a_const.value <= DELTA_LIMIT -> {
+                                    let next_delta: i128 = acc_delta + a_const.value;
+                                    transition next_delta >= -DELTA_LIMIT && next_delta <= DELTA_LIMIT {
+                                        true -> affine_term(program, typed, verdict, inst.arg_b, true, next_delta, fallback_local, fallback_delta, depth - 1u64),
+                                        false -> fallback
+                                    }
+                                },
+                                _ -> fallback
+                            }
+                        }
+                    }
+                },
+                _ -> fallback
+            }
+        }
+    }
+}
+
 // Arithmetic and comparison edges both need the full carrier interval
 // when a checked value has no narrower fact yet.
 public machine operand(
@@ -52,6 +198,25 @@ public machine operand(
     typed: @|types|::TypedSyntaxSideTable,
     verdict: @|checks|::CheckedProgramVerdict,
     id: u32
+) -> Operand {
+    operand_with_mode(program, typed, verdict, id, false)
+}
+
+public machine affine_operand(
+    program: @|ir|::LoweredProgram,
+    typed: @|types|::TypedSyntaxSideTable,
+    verdict: @|checks|::CheckedProgramVerdict,
+    id: u32
+) -> Operand {
+    operand_with_mode(program, typed, verdict, id, true)
+}
+
+machine operand_with_mode(
+    program: @|ir|::LoweredProgram,
+    typed: @|types|::TypedSyntaxSideTable,
+    verdict: @|checks|::CheckedProgramVerdict,
+    id: u32,
+    follow_local_init: bool
 ) -> Operand {
     let index: u64 = id as u64;
     transition index > 0 && index <= program.inst_count as u64 && index <= program.insts.length && index <= verdict.ranges.length {
@@ -69,13 +234,6 @@ public machine operand(
             let kind: u32 = |types|::type_data_a(@typed.pool, ty);
             let full: |checks|::Interval = carrier(width, kind == 1);
             let known: |checks|::Interval = verdict.ranges[slot];
-            // An immutable collection local (or a `@mutable [T]` slice parameter,
-            // whose binding and length are immutable) has one numeric observation:
-            // its length. The elements themselves have no such identity.
-            let storage: u32 = match inst.op == |ir|::OP_COLLECTION_LENGTH {
-                true -> stable_collection_local(program, typed, inst.arg_a),
-                false -> stable_local(program, id)
-            };
             let fkind: u8 = match {
                 ty == |types|::TYPE_F32 -> FLOAT_F32,
                 ty == |types|::TYPE_F64 -> FLOAT_F64,
@@ -84,9 +242,11 @@ public machine operand(
             let float_full: |checks|::Interval = float_carrier(fkind);
             transition {
                 fkind != FLOAT_NONE -> {
+                    let storage: u32 = stable_local(program, id);
                     let valid_known: bool = known.known && known.minimum >= float_full.minimum && known.minimum <= known.maximum && known.maximum <= float_full.maximum;
                     Operand {
                         local: storage,
+                        delta: 0i128,
                         range: match valid_known {
                             true -> known,
                             false -> |checks|::Interval { .. }
@@ -95,10 +255,19 @@ public machine operand(
                     }
                 },
                 |types|::type_kind(@typed.pool, ty) != |types|::TY_KIND_INT || kind > 1 || !full.known -> Operand { .. },
-                known.known && known.minimum >= full.minimum && known.minimum <= known.maximum && known.maximum <= full.maximum ->
-                    Operand { local: storage, range: known, .. },
-                inst.op == |ir|::OP_CONST_UINT || inst.op == |ir|::OP_CONST_INT -> Operand { .. },
-                _ -> Operand { local: storage, range: full, .. }
+                _ -> {
+                    // An immutable collection local (or a `@mutable [T]` slice parameter,
+                    // whose binding and length are immutable) has one numeric observation:
+                    // its length. Exact-proved `OP_ADD`/`OP_SUB` with a constant preserves
+                    // that identity plus an affine offset.
+                    let affine: AffineTerm = affine_term(program, typed, verdict, id, follow_local_init, 0i128, 0u32, 0i128, 4u64);
+                    transition {
+                        known.known && known.minimum >= full.minimum && known.minimum <= known.maximum && known.maximum <= full.maximum ->
+                            Operand { local: affine.local, delta: affine.delta, range: known, .. },
+                        inst.op == |ir|::OP_CONST_UINT || inst.op == |ir|::OP_CONST_INT -> Operand { .. },
+                        _ -> Operand { local: affine.local, delta: affine.delta, range: full, .. }
+                    }
+                }
             }
         }
     }
@@ -437,7 +606,7 @@ machine same(
     left: Operand,
     right: Operand
 ) -> bool {
-    (left.local != 0 && left.local == right.local) || (singleton(left) && singleton(right) && left.range.minimum == right.range.minimum)
+    (left.local != 0 && left.local == right.local && left.delta == right.delta) || (singleton(left) && singleton(right) && left.range.minimum == right.range.minimum)
 }
 
 // Intersect only comparisons whose chosen edge dominates this use.
@@ -644,6 +813,64 @@ public machine intersect(
     }
 }
 
+// Translate a dominating branch's relation on `(L + bl) vs (R + br)` to a
+// query on `(L + ql) vs (R + qr)` over exact mathematical integers.
+machine shift_difference(
+    edge: Order,
+    bl: i128,
+    br: i128,
+    ql: i128,
+    qr: i128
+) -> Order {
+    let any: Order = Order { less: true, equal: true, greater: true };
+    transition bl >= -DELTA_LIMIT && bl <= DELTA_LIMIT && br >= -DELTA_LIMIT && br <= DELTA_LIMIT && ql >= -DELTA_LIMIT && ql <= DELTA_LIMIT && qr >= -DELTA_LIMIT
+            && qr <= DELTA_LIMIT {
+        false -> any,
+        true -> {
+            let diff_branch: i128 = br - bl;
+            let diff_query: i128 = qr - ql;
+            transition {
+                diff_branch == diff_query -> edge,
+                diff_branch < diff_query ->
+                    Order {
+                        less: edge.less || edge.equal || (edge.greater && diff_branch + 1i128 < diff_query),
+                        equal: edge.greater,
+                        greater: edge.greater
+                    },
+                _ -> Order {
+                        less: edge.less,
+                        equal: edge.less,
+                        greater: edge.greater || edge.equal || (edge.less && diff_query + 1i128 < diff_branch)
+                    }
+            }
+        }
+    }
+}
+
+machine match_branch_edge(
+    branch_op: u8,
+    yes: bool,
+    forward: bool,
+    b_left: Operand,
+    b_right: Operand,
+    q_left: Operand,
+    q_right: Operand
+) -> Order {
+    let any: Order = Order { less: true, equal: true, greater: true };
+    let exact_same: bool = same(b_left, q_left) && same(b_right, q_right);
+    transition {
+        exact_same -> order(branch_op, yes, forward),
+        b_left.float_kind != FLOAT_NONE || b_right.float_kind != FLOAT_NONE || q_left.float_kind != FLOAT_NONE || q_right.float_kind != FLOAT_NONE -> any,
+        q_left.local != 0u32 && q_right.local != 0u32 && b_left.local == q_left.local && b_right.local == q_right.local ->
+            shift_difference(order(branch_op, yes, forward), b_left.delta, b_right.delta, q_left.delta, q_right.delta),
+        q_left.local != 0u32 && b_left.local == q_left.local && q_right.local == 0u32 && b_right.local == 0u32 && singleton(b_right) && singleton(q_right) ->
+            shift_difference(order(branch_op, yes, forward), b_left.delta, b_right.range.minimum, q_left.delta, q_right.range.minimum),
+        q_right.local != 0u32 && b_right.local == q_right.local && q_left.local == 0u32 && b_left.local == 0u32 && singleton(b_left) && singleton(q_left) ->
+            shift_difference(order(branch_op, yes, forward), b_left.range.minimum, b_right.delta, q_left.range.minimum, q_right.delta),
+        _ -> any
+    }
+}
+
 public machine relative(
     branches: @[Branch],
     positive: @BlockSet,
@@ -654,6 +881,13 @@ public machine relative(
     let any: Order = Order { less: true, equal: true, greater: true };
     transition {
         (left.local == 0 && !singleton(left)) || (right.local == 0 && !singleton(right)) -> any,
+        left.local != 0u32 && left.local == right.local -> {
+            transition {
+                left.delta < right.delta -> Order { less: true, .. },
+                left.delta > right.delta -> Order { greater: true, .. },
+                _ -> Order { equal: true, .. }
+            }
+        },
         same(left, right) -> Order { equal: true, .. },
         _ -> scan(branches, 0, positive, negative, left, right, any)
     }
@@ -676,16 +910,15 @@ public machine relative(
                 let yes: bool = has_block(positive, slot);
                 let no: bool = has_block(negative, slot);
                 let branch: Branch = branches[slot];
-                let forward: bool = same(branch.left, left) && same(branch.right, right);
-                let reverse: bool = same(branch.left, right) && same(branch.right, left);
-                let common: Order = match yes != no && (forward || reverse) {
+                let common: Order = match yes != no {
                     false -> prior,
                     true -> {
-                        let edge: Order = order(branch.op, yes, forward);
+                        let fwd: Order = match_branch_edge(branch.op, yes, true, branch.left, branch.right, left, right);
+                        let rev: Order = match_branch_edge(branch.op, yes, false, branch.right, branch.left, left, right);
                         Order {
-                            less: prior.less && edge.less,
-                            equal: prior.equal && edge.equal,
-                            greater: prior.greater && edge.greater
+                            less: prior.less && fwd.less && rev.less,
+                            equal: prior.equal && fwd.equal && rev.equal,
+                            greater: prior.greater && fwd.greater && rev.greater
                         }
                     }
                 };
@@ -704,8 +937,8 @@ public machine narrow(
     local: u64,
     prior: |checks|::Interval
 ) -> |checks|::Interval {
-    let left: bool = (branch.left.local as u64) == local;
-    let right: bool = (branch.right.local as u64) == local;
+    let left: bool = (branch.left.local as u64) == local && branch.left.delta == 0i128;
+    let right: bool = (branch.right.local as u64) == local && branch.right.delta == 0i128;
     let positive: bool = destination == branch.positive;
     match positive || destination == branch.negative {
         true -> narrow_operand(branch, positive, left, right, prior),

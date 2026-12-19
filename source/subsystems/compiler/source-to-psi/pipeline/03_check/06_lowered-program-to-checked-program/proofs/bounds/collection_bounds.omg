@@ -65,7 +65,7 @@ public machine window(
     };
     let stop_le_length: bool = instruction.imm_u64 == 0 || ordered(order(program, machine_idx, stop, stop_length, length, true, branches, positive, negative))
         || (sum_upper_local != 0u32 && ordered(parameter_order(program, machine_idx, sum_upper_local, false, length.local, true)));
-    let sum_delta: u32 = match stop_is_sum && start.local != 0u32 {
+    let sum_delta: u32 = match stop_is_sum && start.local != 0u32 && start.delta == 0i128 {
         true ->
             match {
                 |bounds|::stable_local(program, stop_sum_a) == start.local -> stop_sum_b,
@@ -140,7 +140,10 @@ machine order(
         left.range.minimum > right.range.maximum -> |bounds|::Order { greater: true, .. },
         _ -> {
             let edge: |bounds|::Order = |bounds|::relative(branches, positive, negative, left, right);
-            let entry: |bounds|::Order = parameter_order(program, machine_idx, left.local, left_length, right.local, right_length);
+            let entry: |bounds|::Order = match left.delta == 0i128 && right.delta == 0i128 {
+                true -> parameter_order(program, machine_idx, left.local, left_length, right.local, right_length),
+                false -> |bounds|::Order { less: true, equal: true, greater: true }
+            };
             |bounds|::Order {
                 less: left.range.minimum < right.range.maximum && edge.less && entry.less,
                 equal: edge.equal && entry.equal,
