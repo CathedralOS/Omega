@@ -60,6 +60,16 @@ public data PlannedEditRow [copy] {
     column: u64;
 }
 
+public data LineStartsResult [copy] {
+    line_count: u64;
+    overflowed: bool;
+}
+
+public data PlannedEditsSliceResult [copy] {
+    status: u8;
+    edit_count: u64;
+}
+
 public data PlannedEditTable [copy] {
     edits: [PlannedEditRow; 64];
     edit_count: u64;
@@ -206,20 +216,28 @@ public machine line_col_at_offset(
     }
 }
 
-/// Precompute byte start offsets of every line in `source` in one linear pass.
-public machine compute_line_starts(
+/// Precompute byte start offsets of every line in `source` into an arbitrary
+/// caller-owned slice (removes `MAX_LINE_STARTS = 256`).
+public machine compute_line_starts_slice(
     source: @[u8],
-    table: @mutable LineStartTable
-)
+    out_starts: @mutable [u64]
+) -> LineStartsResult
     reaches none
 {
-    table.starts[0u64] = 0u64;
-    table.line_count = 1u64;
-    scan_newlines(source, table, 0u64);
+    transition out_starts.length == 0u64 {
+        true -> LineStartsResult { line_count: 0u64, overflowed: true },
+        _ -> {
+            out_starts[0u64] = 0u64;
+            mutable result: LineStartsResult = LineStartsResult { line_count: 1u64, overflowed: false };
+            scan_newlines(source, out_starts, @mutable result, 0u64);
+            result
+        }
+    }
 
     machine scan_newlines(
         source: @[u8],
-        table: @mutable LineStartTable,
+        out_starts: @mutable [u64],
+        scan_state: @mutable LineStartsResult,
         byte_index: u64
     )
         requires byte_index <= source.length
@@ -229,14 +247,22 @@ public machine compute_line_starts(
         transition byte_index < source.length {
             true -> {
                 let next_index: u64 = byte_index + 1u64;
-                transition source[byte_index] == 10u8 && table.line_count < MAX_LINE_STARTS {
+                transition source[byte_index] == 10u8 {
                     true -> {
-                        let line_slot: u64 = table.line_count;
-                        table.starts[line_slot] = next_index;
-                        table.line_count = line_slot + 1u64;
-                        scan_newlines(source, table, next_index)
+                        let line_slot: u64 = scan_state.line_count;
+                        transition line_slot < out_starts.length {
+                            true -> {
+                                out_starts[line_slot] = next_index;
+                                scan_state.line_count = line_slot + 1u64;
+                                scan_newlines(source, out_starts, scan_state, next_index)
+                            },
+                            _ -> {
+                                scan_state.overflowed = true;
+                                scan_newlines(source, out_starts, scan_state, next_index)
+                            }
+                        }
                     },
-                    _ -> scan_newlines(source, table, next_index)
+                    _ -> scan_newlines(source, out_starts, scan_state, next_index)
                 }
             },
             _ -> {}
@@ -244,9 +270,21 @@ public machine compute_line_starts(
     }
 }
 
-/// O(log L) line/column lookup from precomputed `LineStartTable`.
-public machine line_col_from_starts(
-    table: @LineStartTable,
+/// Precompute byte start offsets of every line in `source` in one linear pass.
+public machine compute_line_starts(
+    source: @[u8],
+    table: @mutable LineStartTable
+)
+    reaches none
+{
+    let result: LineStartsResult = compute_line_starts_slice(source, @mutable table.starts[..]);
+    table.line_count = result.line_count;
+}
+
+/// O(log L) line/column lookup over an arbitrary precomputed `starts[0..line_count]` slice.
+public machine line_col_from_starts_slice(
+    starts: @[u64],
+    line_count: u64,
     source_length: u64,
     byte_offset: u64
 ) -> LineColumn
@@ -256,27 +294,27 @@ public machine line_col_from_starts(
         true -> byte_offset,
         false -> source_length
     };
-    let count: u64 = match table.line_count <= MAX_LINE_STARTS {
-        true -> table.line_count,
-        false -> MAX_LINE_STARTS
+    let count: u64 = match line_count <= starts.length {
+        true -> line_count,
+        false -> starts.length
     };
     transition count == 0u64 {
         true -> LineColumn { line: 1u64, column: 1u64 },
         _ -> {
-            let line_number: u64 = match table.starts[0u64] > clamped_offset {
+            let line_number: u64 = match starts[0u64] > clamped_offset {
                 true -> 0u64,
                 false -> {
                     let last_index: u64 = count - 1u64;
-                    match last_index == 0u64 || table.starts[last_index] <= clamped_offset {
+                    match last_index == 0u64 || starts[last_index] <= clamped_offset {
                         true -> count,
-                        false -> find_upper_bound(@table.starts[0u64..count], clamped_offset, 1u64, last_index - 1u64)
+                        false -> find_upper_bound(@starts[0u64..count], clamped_offset, 1u64, last_index - 1u64)
                     }
                 }
             };
-            transition line_number == 0u64 {
+            transition line_number == 0u64 || line_number > count {
                 true -> LineColumn { line: 1u64, column: 1u64 },
                 _ -> {
-                    let line_start: u64 = table.starts[line_number - 1u64];
+                    let line_start: u64 = starts[line_number - 1u64];
                     let column_offset: u64 = match clamped_offset >= line_start {
                         true -> clamped_offset - line_start,
                         false -> 0u64
@@ -320,6 +358,17 @@ public machine line_col_from_starts(
             }
         }
     }
+}
+
+/// O(log L) line/column lookup from precomputed `LineStartTable`.
+public machine line_col_from_starts(
+    table: @LineStartTable,
+    source_length: u64,
+    byte_offset: u64
+) -> LineColumn
+    reaches none
+{
+    line_col_from_starts_slice(@table.starts[..], table.line_count, source_length, byte_offset)
 }
 
 /// O(log T) lower-bound binary search for the first token with `token.start >= target_start`.
@@ -944,30 +993,31 @@ public machine resolve_invokes_clause(
     }
 }
 
-machine insert_planned_edit(
-    table: @mutable PlannedEditTable,
+machine insert_planned_edit_slice(
+    out_edits: @mutable [PlannedEditRow],
+    edit_count: @mutable u64,
     edit: PlannedEditRow
 ) -> u8
     reaches none
 {
-    transition table.edit_count > MAX_PLANNED_EDITS {
+    let count: u64 = $edit_count;
+    transition count > out_edits.length {
         true -> PLAN_ERR_CAPACITY_EXCEEDED,
         _ -> {
-            let count: u64 = table.edit_count;
-            let slot_index: u64 = find_edit_slot(@table.edits[0u64..count], edit.span, 0u64, count);
+            let slot_index: u64 = find_edit_slot(@out_edits[0u64..count], edit.span, 0u64, count);
             let is_duplicate: bool = match slot_index < count {
-                true -> table.edits[slot_index].span.start == edit.span.start && table.edits[slot_index].span.end == edit.span.end,
+                true -> out_edits[slot_index].span.start == edit.span.start && out_edits[slot_index].span.end == edit.span.end,
                 false -> false
             };
             transition is_duplicate {
                 true -> PLAN_OK,
                 _ -> {
-                    transition count >= MAX_PLANNED_EDITS {
+                    transition count >= out_edits.length {
                         true -> PLAN_ERR_CAPACITY_EXCEEDED,
                         _ -> {
-                            shift_edits_right(table, slot_index, count);
-                            table.edits[slot_index] = edit;
-                            table.edit_count = count + 1u64;
+                            shift_edits_right(out_edits, slot_index, count);
+                            out_edits[slot_index] = edit;
+                            $edit_count = count + 1u64;
                             PLAN_OK
                         }
                     }
@@ -1009,39 +1059,41 @@ machine insert_planned_edit(
     }
 
     machine shift_edits_right(
-        table: @mutable PlannedEditTable,
+        edits: @mutable [PlannedEditRow],
         insert_index: u64,
         move_index: u64
     )
-        requires insert_index <= move_index && move_index < MAX_PLANNED_EDITS
+        requires insert_index <= move_index && move_index < edits.length
         reaches none
         terminates by move_index - insert_index
     {
         transition move_index > insert_index {
             true -> {
-                table.edits[move_index] = table.edits[move_index - 1u64];
-                shift_edits_right(table, insert_index, move_index - 1u64)
+                edits[move_index] = edits[move_index - 1u64];
+                shift_edits_right(edits, insert_index, move_index - 1u64)
             },
             _ -> {}
         }
     }
 }
 
-machine resolve_and_insert_call_markers(
+machine resolve_and_insert_call_markers_slice(
     source: @[u8],
     tokens: @[|lex|::CodeToken],
-    line_starts: @LineStartTable,
+    line_starts: @[u64],
+    line_count: u64,
     candidate: RewriteCandidateRow,
-    output_table: @mutable PlannedEditTable
+    out_edits: @mutable [PlannedEditRow],
+    edit_count: @mutable u64
 ) -> u8
     reaches none
 {
     let call_start_index: u64 = find_token_lower_bound(tokens, candidate.anchor.start);
-    let forward_status: u8 = scan_forward_markers(source, tokens, line_starts, candidate, output_table, call_start_index, 0u64);
+    let forward_status: u8 = scan_forward_markers(source, tokens, line_starts, line_count, candidate, out_edits, edit_count, call_start_index, 0u64);
     // Return codes: 0 = inserted >= 1, 254 = found 0 forward markers, else PLAN_ERR_*
     transition forward_status == 254u8 {
         false -> forward_status,
-        true -> scan_backward_markers(source, tokens, line_starts, candidate, output_table, call_start_index, 0u64)
+        true -> scan_backward_markers(source, tokens, line_starts, line_count, candidate, out_edits, edit_count, call_start_index, 0u64)
     }
 
     machine is_call_ack_kind(
@@ -1055,9 +1107,11 @@ machine resolve_and_insert_call_markers(
     machine record_marker(
         source: @[u8],
         tokens: @[|lex|::CodeToken],
-        line_starts: @LineStartTable,
+        line_starts: @[u64],
+        line_count: u64,
         candidate: RewriteCandidateRow,
-        output_table: @mutable PlannedEditTable,
+        out_edits: @mutable [PlannedEditRow],
+        edit_count: @mutable u64,
         start_token_index: u64,
         end_token_index: u64,
         is_suspend: bool
@@ -1074,8 +1128,17 @@ machine resolve_and_insert_call_markers(
                     end: token_end(source.length, tokens[end_token_index])
                 };
                 let deletion: ByteSpan = expand_inline_prefix_deletion(source, raw);
-                let location: LineColumn = line_col_from_starts(line_starts, source.length, deletion.start);
-                insert_planned_edit(output_table, PlannedEditRow { span: deletion, rule: candidate.rule, line: location.line, column: location.column })
+                let location: LineColumn = line_col_from_starts_slice(line_starts, line_count, source.length, deletion.start);
+                insert_planned_edit_slice(
+                    out_edits,
+                    edit_count,
+                    PlannedEditRow {
+                        span: deletion,
+                        rule: candidate.rule,
+                        line: location.line,
+                        column: location.column
+                    }
+                )
             }
         }
     }
@@ -1083,9 +1146,11 @@ machine resolve_and_insert_call_markers(
     machine scan_forward_markers(
         source: @[u8],
         tokens: @[|lex|::CodeToken],
-        line_starts: @LineStartTable,
+        line_starts: @[u64],
+        line_count: u64,
         candidate: RewriteCandidateRow,
-        output_table: @mutable PlannedEditTable,
+        out_edits: @mutable [PlannedEditRow],
+        edit_count: @mutable u64,
         token_index: u64,
         inserted_count: u64
     ) -> u8
@@ -1112,15 +1177,36 @@ machine resolve_and_insert_call_markers(
                             true -> next_index,
                             false -> token_index
                         };
-                        let status: u8 = record_marker(source, tokens, line_starts, candidate, output_table, token_index, marker_end_index, is_suspend);
+                        let status: u8 = record_marker(
+                            source,
+                            tokens,
+                            line_starts,
+                            line_count,
+                            candidate,
+                            out_edits,
+                            edit_count,
+                            token_index,
+                            marker_end_index,
+                            is_suspend
+                        );
                         transition status != PLAN_OK && status != 253u8 {
                             true -> status,
                             _ -> {
-                                let next_count: u64 = match status == PLAN_OK && inserted_count < MAX_PLANNED_EDITS {
+                                let next_count: u64 = match status == PLAN_OK && inserted_count < 18446744073709551615u64 {
                                     true -> inserted_count + 1u64,
                                     false -> inserted_count
                                 };
-                                scan_forward_markers(source, tokens, line_starts, candidate, output_table, marker_end_index + 1u64, next_count)
+                                scan_forward_markers(
+                                    source,
+                                    tokens,
+                                    line_starts,
+                                    line_count,
+                                    candidate,
+                                    out_edits,
+                                    edit_count,
+                                    marker_end_index + 1u64,
+                                    next_count
+                                )
                             }
                         }
                     }
@@ -1138,9 +1224,11 @@ machine resolve_and_insert_call_markers(
     machine scan_backward_markers(
         source: @[u8],
         tokens: @[|lex|::CodeToken],
-        line_starts: @LineStartTable,
+        line_starts: @[u64],
+        line_count: u64,
         candidate: RewriteCandidateRow,
-        output_table: @mutable PlannedEditTable,
+        out_edits: @mutable [PlannedEditRow],
+        edit_count: @mutable u64,
         cursor_index: u64,
         inserted_count: u64
     ) -> u8
@@ -1158,15 +1246,26 @@ machine resolve_and_insert_call_markers(
                     true -> {
                         let ack_index: u64 = previous_index - 1u64;
                         let is_suspend: bool = tokens[ack_index].kind == |lex|::TOK_SUSPENDS;
-                        let status: u8 = record_marker(source, tokens, line_starts, candidate, output_table, ack_index, previous_index, is_suspend);
+                        let status: u8 = record_marker(
+                            source,
+                            tokens,
+                            line_starts,
+                            line_count,
+                            candidate,
+                            out_edits,
+                            edit_count,
+                            ack_index,
+                            previous_index,
+                            is_suspend
+                        );
                         transition status != PLAN_OK && status != 253u8 {
                             true -> status,
                             _ -> {
-                                let next_count: u64 = match status == PLAN_OK && inserted_count < MAX_PLANNED_EDITS {
+                                let next_count: u64 = match status == PLAN_OK && inserted_count < 18446744073709551615u64 {
                                     true -> inserted_count + 1u64,
                                     false -> inserted_count
                                 };
-                                scan_backward_markers(source, tokens, line_starts, candidate, output_table, ack_index, next_count)
+                                scan_backward_markers(source, tokens, line_starts, line_count, candidate, out_edits, edit_count, ack_index, next_count)
                             }
                         }
                     },
@@ -1174,15 +1273,36 @@ machine resolve_and_insert_call_markers(
                         transition is_call_ack_kind(previous_kind) {
                             true -> {
                                 let is_suspend: bool = previous_kind == |lex|::TOK_SUSPENDS;
-                                let status: u8 = record_marker(source, tokens, line_starts, candidate, output_table, previous_index, previous_index, is_suspend);
+                                let status: u8 = record_marker(
+                                    source,
+                                    tokens,
+                                    line_starts,
+                                    line_count,
+                                    candidate,
+                                    out_edits,
+                                    edit_count,
+                                    previous_index,
+                                    previous_index,
+                                    is_suspend
+                                );
                                 transition status != PLAN_OK && status != 253u8 {
                                     true -> status,
                                     _ -> {
-                                        let next_count: u64 = match status == PLAN_OK && inserted_count < MAX_PLANNED_EDITS {
+                                        let next_count: u64 = match status == PLAN_OK && inserted_count < 18446744073709551615u64 {
                                             true -> inserted_count + 1u64,
                                             false -> inserted_count
                                         };
-                                        scan_backward_markers(source, tokens, line_starts, candidate, output_table, previous_index, next_count)
+                                        scan_backward_markers(
+                                            source,
+                                            tokens,
+                                            line_starts,
+                                            line_count,
+                                            candidate,
+                                            out_edits,
+                                            edit_count,
+                                            previous_index,
+                                            next_count
+                                        )
                                     }
                                 }
                             },
@@ -1206,52 +1326,71 @@ machine resolve_and_insert_call_markers(
     }
 }
 
-/// 1:1 port of `plan_file_edits`: resolves all candidates against `tokens`,
-/// sorts and deduplicates identical byte spans, and rejects partial overlaps.
-public machine plan_file_edits(
+/// Unbounded slice-backed port of `plan_file_edits` (removes both
+/// `MAX_LINE_STARTS = 256` and `MAX_PLANNED_EDITS = 64`).
+public machine plan_file_edits_slices(
     source: @[u8],
     tokens: @[|lex|::CodeToken],
     candidates: @[RewriteCandidateRow],
-    output_table: @mutable PlannedEditTable
-) -> u8
+    line_starts_scratch: @mutable [u64],
+    out_edits: @mutable [PlannedEditRow]
+) -> PlannedEditsSliceResult
     reaches none
 {
-    output_table.edit_count = 0u64;
+    mutable edit_count: u64 = 0u64;
     transition candidates.length == 0u64 {
-        true -> PLAN_OK,
+        true -> PlannedEditsSliceResult { status: PLAN_OK, edit_count: 0u64 },
         _ -> {
-            // Fast path: single non-call-marker candidate avoids building `LineStartTable`.
+            // Fast path: single non-call-marker candidate avoids building line starts.
             transition candidates.length == 1u64 && candidates[0u64].target_kind != TARGET_CALL_MARKER {
                 true -> {
                     let single: RewriteCandidateRow = candidates[0u64];
                     let resolved: SpanResolveResult = resolve_clause_target(source, tokens, single);
                     transition resolved.status != PLAN_OK {
-                        true -> resolved.status,
+                        true -> PlannedEditsSliceResult { status: resolved.status, edit_count: 0u64 },
                         _ -> {
                             let deletion: ByteSpan = expand_clause_deletion_span(source, resolved.span);
                             let location: LineColumn = line_col_at_offset(source, resolved.span.start);
-                            insert_planned_edit(
-                                output_table,
+                            let st_code: u8 = insert_planned_edit_slice(
+                                out_edits,
+                                @mutable edit_count,
                                 PlannedEditRow {
                                     span: deletion,
                                     rule: single.rule,
                                     line: location.line,
                                     column: location.column
                                 }
-                            )
+                            );
+                            PlannedEditsSliceResult { status: st_code, edit_count: edit_count }
                         }
                     }
                 },
                 _ -> {
-                    mutable line_starts: LineStartTable;
-                    compute_line_starts(source, @mutable line_starts);
-                    let plan_status: u8 = process_candidates(source, tokens, @line_starts, candidates, output_table, 0u64);
-                    transition plan_status != PLAN_OK {
-                        true -> plan_status,
+                    let starts_res: LineStartsResult = compute_line_starts_slice(source, line_starts_scratch);
+                    transition starts_res.overflowed {
+                        true -> PlannedEditsSliceResult { status: PLAN_ERR_CAPACITY_EXCEEDED, edit_count: 0u64 },
                         _ -> {
-                            transition output_table.edit_count > MAX_PLANNED_EDITS {
-                                true -> PLAN_ERR_CAPACITY_EXCEEDED,
-                                _ -> check_non_overlapping(@output_table.edits[0u64..output_table.edit_count], 0u64)
+                            let plan_status: u8 = process_candidates(
+                                source,
+                                tokens,
+                                @line_starts_scratch[..],
+                                starts_res.line_count,
+                                candidates,
+                                out_edits,
+                                @mutable edit_count,
+                                0u64
+                            );
+                            transition plan_status != PLAN_OK {
+                                true -> PlannedEditsSliceResult { status: plan_status, edit_count: edit_count },
+                                _ -> {
+                                    transition edit_count > out_edits.length {
+                                        true -> PlannedEditsSliceResult { status: PLAN_ERR_CAPACITY_EXCEEDED, edit_count: 0u64 },
+                                        _ -> {
+                                            let overlap_status: u8 = check_non_overlapping(@out_edits[0u64..edit_count], 0u64);
+                                            PlannedEditsSliceResult { status: overlap_status, edit_count: edit_count }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -1263,9 +1402,11 @@ public machine plan_file_edits(
     machine process_candidates(
         source: @[u8],
         tokens: @[|lex|::CodeToken],
-        line_starts: @LineStartTable,
+        line_starts: @[u64],
+        line_count: u64,
         candidates: @[RewriteCandidateRow],
-        output_table: @mutable PlannedEditTable,
+        out_edits: @mutable [PlannedEditRow],
+        edit_count: @mutable u64,
         candidate_index: u64
     ) -> u8
         requires candidate_index <= candidates.length
@@ -1277,10 +1418,10 @@ public machine plan_file_edits(
                 let candidate: RewriteCandidateRow = candidates[candidate_index];
                 transition candidate.target_kind == TARGET_CALL_MARKER {
                     true -> {
-                        let status: u8 = resolve_and_insert_call_markers(source, tokens, line_starts, candidate, output_table);
+                        let status: u8 = resolve_and_insert_call_markers_slice(source, tokens, line_starts, line_count, candidate, out_edits, edit_count);
                         transition status != PLAN_OK {
                             true -> status,
-                            _ -> process_candidates(source, tokens, line_starts, candidates, output_table, candidate_index + 1u64)
+                            _ -> process_candidates(source, tokens, line_starts, line_count, candidates, out_edits, edit_count, candidate_index + 1u64)
                         }
                     },
                     _ -> {
@@ -1289,9 +1430,10 @@ public machine plan_file_edits(
                             true -> resolved.status,
                             _ -> {
                                 let deletion: ByteSpan = expand_clause_deletion_span(source, resolved.span);
-                                let location: LineColumn = line_col_from_starts(line_starts, source.length, resolved.span.start);
-                                let insert_status: u8 = insert_planned_edit(
-                                    output_table,
+                                let location: LineColumn = line_col_from_starts_slice(line_starts, line_count, source.length, resolved.span.start);
+                                let insert_status: u8 = insert_planned_edit_slice(
+                                    out_edits,
+                                    edit_count,
                                     PlannedEditRow {
                                         span: deletion,
                                         rule: candidate.rule,
@@ -1301,7 +1443,7 @@ public machine plan_file_edits(
                                 );
                                 transition insert_status != PLAN_OK {
                                     true -> insert_status,
-                                    _ -> process_candidates(source, tokens, line_starts, candidates, output_table, candidate_index + 1u64)
+                                    _ -> process_candidates(source, tokens, line_starts, line_count, candidates, out_edits, edit_count, candidate_index + 1u64)
                                 }
                             }
                         }
@@ -1374,18 +1516,32 @@ public machine plan_file_edits(
     }
 }
 
-/// 1:1 port of single-pass O(N) forward `apply_edits` (for deletion edits).
-public machine apply_deletion_edits(
+/// 1:1 port of `plan_file_edits`: resolves all candidates against `tokens`,
+/// sorts and deduplicates identical byte spans, and rejects partial overlaps.
+public machine plan_file_edits(
     source: @[u8],
-    table: @PlannedEditTable,
+    tokens: @[|lex|::CodeToken],
+    candidates: @[RewriteCandidateRow],
+    output_table: @mutable PlannedEditTable
+) -> u8
+    reaches none
+{
+    mutable line_starts: [u64; 256];
+    let outcome: PlannedEditsSliceResult = plan_file_edits_slices(source, tokens, candidates, @mutable line_starts[..], @mutable output_table.edits[..]);
+    output_table.edit_count = outcome.edit_count;
+    outcome.status
+}
+
+/// Single-pass O(N) forward `apply_edits` over an arbitrary caller-owned
+/// sorted `edits` slice (removes `MAX_PLANNED_EDITS = 64`).
+public machine apply_deletion_edits_slice(
+    source: @[u8],
+    edits: @[PlannedEditRow],
     output_buffer: @mutable [u8]
 ) -> ApplyEditsResult
     reaches none
 {
-    transition table.edit_count > MAX_PLANNED_EDITS {
-        true -> ApplyEditsResult { status: PLAN_ERR_CAPACITY_EXCEEDED, written_length: 0u64 },
-        _ -> apply_from(source, @table.edits[0u64..table.edit_count], output_buffer, 0u64, 0u64, 0u64)
-    }
+    apply_from(source, edits, output_buffer, 0u64, 0u64, 0u64)
 
     machine copy_range(
         source: @[u8],
@@ -1447,5 +1603,19 @@ public machine apply_deletion_edits(
             },
             _ -> copy_range(source, output_buffer, source_cursor, source.length, output_cursor)
         }
+    }
+}
+
+/// 1:1 port of single-pass O(N) forward `apply_edits` (for deletion edits).
+public machine apply_deletion_edits(
+    source: @[u8],
+    table: @PlannedEditTable,
+    output_buffer: @mutable [u8]
+) -> ApplyEditsResult
+    reaches none
+{
+    transition table.edit_count > MAX_PLANNED_EDITS {
+        true -> ApplyEditsResult { status: PLAN_ERR_CAPACITY_EXCEEDED, written_length: 0u64 },
+        _ -> apply_deletion_edits_slice(source, @table.edits[0u64..table.edit_count], output_buffer)
     }
 }

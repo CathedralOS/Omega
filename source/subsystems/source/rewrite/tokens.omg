@@ -56,6 +56,11 @@ public data CodeTokenTable [copy] {
     overflowed: bool;
 }
 
+public data CodeTokenScanResult [copy] {
+    token_count: u64;
+    overflowed: bool;
+}
+
 machine is_ident_start(
     byte_value: u8
 ) -> bool
@@ -270,39 +275,41 @@ machine scan_string_end(
     }
 }
 
-machine push_code_token(
-    table: @mutable CodeTokenTable,
+machine push_code_token_slice(
+    out_tokens: @mutable [CodeToken],
+    scan_state: @mutable CodeTokenScanResult,
     token: CodeToken
 )
     reaches none
 {
-    let count: u64 = table.token_count;
-    transition count < MAX_CODE_TOKENS {
+    let count: u64 = scan_state.token_count;
+    transition count < out_tokens.length {
         true -> {
-            table.tokens[count] = token;
-            table.token_count = count + 1u64;
+            out_tokens[count] = token;
+            scan_state.token_count = count + 1u64;
         },
         _ -> {
-            table.overflowed = true;
+            scan_state.overflowed = true;
         }
     }
 }
 
-/// Scan `source` into non-trivia `CodeToken`s (skipping whitespace and `//`/`/* */` comments).
-public machine scan_code_tokens(
+/// Scan `source` into non-trivia `CodeToken`s over an arbitrary caller-owned
+/// slice (removes the legacy `MAX_CODE_TOKENS = 256` cap).
+public machine scan_code_tokens_slice(
     source: @[u8],
-    table: @mutable CodeTokenTable
-) -> bool
+    out_tokens: @mutable [CodeToken]
+) -> CodeTokenScanResult
     reaches none
 {
-    table.token_count = 0u64;
-    table.overflowed = false;
-    scan_loop(source, table, 0u64);
-    !table.overflowed
+    mutable scan_state: CodeTokenScanResult = CodeTokenScanResult { token_count: 0u64, overflowed: false };
+    scan_loop(source, out_tokens, @mutable scan_state, 0u64);
+    scan_state
 
     machine scan_loop(
         source: @[u8],
-        table: @mutable CodeTokenTable,
+        out_tokens: @mutable [CodeToken],
+        scan_state: @mutable CodeTokenScanResult,
         byte_index: u64
     )
         requires byte_index <= source.length
@@ -314,13 +321,13 @@ public machine scan_code_tokens(
                 let current_byte: u8 = source[byte_index];
                 let next_byte_index: u64 = byte_index + 1u64;
                 transition is_whitespace(current_byte) {
-                    true -> scan_loop(source, table, next_byte_index),
+                    true -> scan_loop(source, out_tokens, scan_state, next_byte_index),
                     _ -> {
                         transition next_byte_index < source.length && current_byte == 47u8 && source[next_byte_index] == 47u8 {
                             true -> {
                                 let after_comment: u64 = skip_line_comment(source, next_byte_index + 1u64);
                                 transition after_comment <= source.length && source.length - after_comment < source.length - byte_index {
-                                    true -> scan_loop(source, table, after_comment),
+                                    true -> scan_loop(source, out_tokens, scan_state, after_comment),
                                     _ -> {}
                                 }
                             },
@@ -329,7 +336,7 @@ public machine scan_code_tokens(
                                     true -> {
                                         let after_comment: u64 = skip_block_comment(source, next_byte_index + 1u64, 1u64);
                                         transition after_comment <= source.length && source.length - after_comment < source.length - byte_index {
-                                            true -> scan_loop(source, table, after_comment),
+                                            true -> scan_loop(source, out_tokens, scan_state, after_comment),
                                             _ -> {}
                                         }
                                     },
@@ -338,9 +345,13 @@ public machine scan_code_tokens(
                                             true -> {
                                                 let word_end: u64 = scan_ident_end(source, next_byte_index);
                                                 let kind: u16 = classify_word(@source[byte_index..word_end]);
-                                                push_code_token(table, CodeToken { kind: kind, start: byte_index, len: word_end - byte_index });
+                                                push_code_token_slice(
+                                                    out_tokens,
+                                                    scan_state,
+                                                    CodeToken { kind: kind, start: byte_index, len: word_end - byte_index }
+                                                );
                                                 transition word_end <= source.length && source.length - word_end < source.length - byte_index {
-                                                    true -> scan_loop(source, table, word_end),
+                                                    true -> scan_loop(source, out_tokens, scan_state, word_end),
                                                     _ -> {}
                                                 }
                                             },
@@ -348,16 +359,24 @@ public machine scan_code_tokens(
                                                 transition current_byte == 34u8 {
                                                     true -> {
                                                         let string_end: u64 = scan_string_end(source, next_byte_index);
-                                                        push_code_token(table, CodeToken { kind: TOK_OTHER, start: byte_index, len: string_end - byte_index });
+                                                        push_code_token_slice(
+                                                            out_tokens,
+                                                            scan_state,
+                                                            CodeToken {
+                                                                kind: TOK_OTHER,
+                                                                start: byte_index,
+                                                                len: string_end - byte_index
+                                                            }
+                                                        );
                                                         transition string_end <= source.length && source.length - string_end < source.length - byte_index {
-                                                            true -> scan_loop(source, table, string_end),
+                                                            true -> scan_loop(source, out_tokens, scan_state, string_end),
                                                             _ -> {}
                                                         }
                                                     },
                                                     _ -> {
                                                         let kind: u16 = classify_punct(current_byte);
-                                                        push_code_token(table, CodeToken { kind: kind, start: byte_index, len: 1u64 });
-                                                        scan_loop(source, table, next_byte_index)
+                                                        push_code_token_slice(out_tokens, scan_state, CodeToken { kind: kind, start: byte_index, len: 1u64 });
+                                                        scan_loop(source, out_tokens, scan_state, next_byte_index)
                                                     }
                                                 }
                                             }
@@ -372,4 +391,17 @@ public machine scan_code_tokens(
             _ -> {}
         }
     }
+}
+
+/// Scan `source` into non-trivia `CodeToken`s (skipping whitespace and `//`/`/* */` comments).
+public machine scan_code_tokens(
+    source: @[u8],
+    table: @mutable CodeTokenTable
+) -> bool
+    reaches none
+{
+    let result: CodeTokenScanResult = scan_code_tokens_slice(source, @mutable table.tokens[..]);
+    table.token_count = result.token_count;
+    table.overflowed = result.overflowed;
+    !result.overflowed
 }
