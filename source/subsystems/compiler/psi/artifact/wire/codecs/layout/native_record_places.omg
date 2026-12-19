@@ -435,6 +435,7 @@ public data Locals {
     wire_base: u64;
     result_place: u64;
     open_reference: u64;
+    open_views: |sets|::PlaceSet;
     return_sources: |sets|::PlaceSet;
     forwards_result: bool;
     returned_access: u8;
@@ -513,6 +514,7 @@ public machine declarations(
     locals.wire_base = first;
     locals.result_place = 0;
     locals.open_reference = 0;
+    locals.open_views = |sets|::PlaceSet { .. };
     locals.return_sources = |sets|::PlaceSet { .. };
     locals.forwards_result = false;
     locals.returned_access = 0;
@@ -2040,7 +2042,7 @@ public machine block_parameter(
             transition {
                 declaration.block != block || declaration.position as u64 != position || declaration.live -> false,
                 (row.count == 0 && row.element.tag == 0) || row.multiplicity != parameter.multiplicity -> false,
-                row.referent != 0 && (locals.open_reference != 0 || row.record_loan || row.count != 1 || row.access != |tags|::ACCESS_MUTABLE_BORROW || row.multiplicity != |tags|::MULTIPLICITY_AFFINE) ->
+                row.referent != 0 && (locals.open_reference != 0 || has_open_views(locals) || row.record_loan || row.count != 1 || row.access != |tags|::ACCESS_MUTABLE_BORROW || row.multiplicity != |tags|::MULTIPLICITY_AFFINE) ->
                     false,
                 !copy_cases(locals, row.first_case, row.case_count) -> false,
                 _ -> {
@@ -2215,7 +2217,7 @@ public machine copy_member(
 ) -> Member {
     transition {
         source == 0 || source > locals.count || source > locals.slots.length || !locals.slots[source - 1].live -> Member { .. },
-        locals.open_reference != 0 || is_write_only(locals, source) || (!readable_record(locals, source) && (locals.closed || !owns_root(locals, source))) ->
+        locals.open_reference != 0 || open_view_aliases(locals, source, true) || is_write_only(locals, source) || (!readable_record(locals, source) && (locals.closed || !owns_root(locals, source))) ->
             Member { .. },
         _ -> {
             let home: Place = locals.slots[source - 1];
@@ -2340,12 +2342,11 @@ public machine bind_copy(
                 // Copy the descriptor, never its backing. The caller releases
                 // the new reference independently of the borrowed parameter.
                 home.byte_view -> {
-                    transition home.count == 2 && locals.open_reference == 0 && is_shared(locals, source) {
+                    transition home.count == 2 && locals.open_reference == 0 && !open_view_conflicts_borrow(locals, source, false) && is_shared(locals, source) {
                         false -> false,
                         true -> {
-                            locals.open_reference = destination;
                             locals.slots[destination - 1].origin = source;
-                            true
+                            add_open_view(locals, destination)
                         }
                     }
                 },
@@ -2411,6 +2412,7 @@ public machine record_arrival(
     root: |sets|::PlaceSet
 ) -> bool {
     transition {
+        has_open_views(locals) -> false,
         locals.open_reference != 0 && !keeps_loan(locals, root) -> false,
         locals.count == 0 -> |sets|::empty(root),
         !|sets|::subset(root, locals.roots) || !|sets|::subset(root, locals.plain) -> false,
@@ -2423,7 +2425,7 @@ public machine record_arrival(
                     transition {
                         // A loan may follow a single continuation. A fresh
                         // join must bind its own explicit block parameter.
-                        prior.reference != 0 || locals.open_reference != 0 -> false,
+                        prior.reference != 0 || locals.open_reference != 0 || has_open_views(locals) -> false,
                         !|sets|::equal(prior.root, root) -> false,
                         prior.entered -> |sets|::subset(prior.copies, locals.copies) && (prior.excluded & locals.excluded) == prior.excluded,
                         _ -> {
@@ -2568,29 +2570,230 @@ public machine move_reference_to_edge(
     }
 }
 
+public machine has_open_views(
+    locals: @Locals
+) -> bool {
+    !|sets|::empty(locals.open_views)
+}
+
+public machine is_open_view(
+    locals: @Locals,
+    place: u64
+) -> bool {
+    |sets|::contains (locals.open_views, place)
+}
+
+public machine add_open_view(
+    locals: @mutable Locals,
+    place: u64
+) -> bool {
+    transition place == 0 || place > |sets|::CAPACITY || place > locals.slots.length || !locals.slots[place - 1].byte_view {
+        true -> false,
+        false -> {
+            locals.open_views = |sets|::set(locals.open_views, place, true);
+            true
+        }
+    }
+}
+
+public machine view_root(
+    locals: @Locals,
+    place: u64
+) -> u64 {
+    walk(locals, place, locals.slots.length)
+
+    machine walk(
+        locals: @Locals,
+        current: u64,
+        remaining: u64
+    ) -> u64
+        terminates by remaining
+    {
+        transition {
+            remaining == 0 || current == 0 || current > locals.slots.length -> 0,
+            !locals.slots[current - 1].byte_view || locals.slots[current - 1].origin == 0 -> current,
+            _ -> walk(locals, locals.slots[current - 1].origin, remaining - 1)
+        }
+    }
+}
+
+public machine view_aliases_place(
+    locals: @Locals,
+    current: u64,
+    target: u64
+) -> bool {
+    walk(locals, current, target, locals.slots.length)
+
+    machine walk(
+        locals: @Locals,
+        current: u64,
+        target: u64,
+        remaining: u64
+    ) -> bool
+        terminates by remaining
+    {
+        transition {
+            remaining == 0 -> true,
+            current == 0 || current > locals.slots.length -> false,
+            current == target -> true,
+            !locals.slots[current - 1].byte_view || locals.slots[current - 1].origin == 0 -> false,
+            _ -> walk(locals, locals.slots[current - 1].origin, target, remaining - 1)
+        }
+    }
+}
+
+public machine has_child_view(
+    locals: @Locals,
+    place: u64,
+    mutable_only: bool
+) -> bool {
+    transition !has_open_views(locals) {
+        true -> false,
+        false -> {
+            let limit: u64 = match locals.count <= locals.slots.length {
+                true -> locals.count,
+                false -> locals.slots.length
+            };
+            scan(locals, place, mutable_only, limit)
+        }
+    }
+
+    machine scan(
+        locals: @Locals,
+        place: u64,
+        mutable_only: bool,
+        remaining: u64
+    ) -> bool
+        requires remaining <= locals.slots.length
+        terminates by remaining
+    {
+        transition remaining == 0 {
+            true -> false,
+            false -> {
+                let matches: bool = is_open_view(locals, remaining) && remaining != place && (!mutable_only || locals.slots[remaining - 1].view_mutable)
+                    && view_aliases_place(locals, remaining, place);
+                transition matches {
+                    true -> true,
+                    false -> scan(locals, place, mutable_only, remaining - 1)
+                }
+            }
+        }
+    }
+}
+
+public machine open_view_aliases(
+    locals: @Locals,
+    place: u64,
+    mutable_only: bool
+) -> bool {
+    transition !has_open_views(locals) {
+        true -> false,
+        false -> {
+            let limit: u64 = match locals.count <= locals.slots.length {
+                true -> locals.count,
+                false -> locals.slots.length
+            };
+            scan(locals, place, mutable_only, limit)
+        }
+    }
+
+    machine scan(
+        locals: @Locals,
+        place: u64,
+        mutable_only: bool,
+        remaining: u64
+    ) -> bool
+        requires remaining <= locals.slots.length
+        terminates by remaining
+    {
+        transition remaining == 0 {
+            true -> false,
+            false -> {
+                let matches: bool = is_open_view(locals, remaining) && (!mutable_only || locals.slots[remaining - 1].view_mutable) && view_aliases_place(
+                    locals,
+                    remaining,
+                    place
+                );
+                transition matches {
+                    true -> true,
+                    false -> scan(locals, place, mutable_only, remaining - 1)
+                }
+            }
+        }
+    }
+}
+
+public machine open_view_conflicts_borrow(
+    locals: @Locals,
+    source: u64,
+    writable: bool
+) -> bool {
+    transition !has_open_views(locals) {
+        true -> false,
+        false -> {
+            let source_root: u64 = view_root(locals, source);
+            let limit: u64 = match locals.count <= locals.slots.length {
+                true -> locals.count,
+                false -> locals.slots.length
+            };
+            transition source_root == 0 {
+                true -> true,
+                false -> scan(locals, source, source_root, writable, limit)
+            }
+        }
+    }
+
+    machine scan(
+        locals: @Locals,
+        source: u64,
+        source_root: u64,
+        writable: bool,
+        remaining: u64
+    ) -> bool
+        requires remaining <= locals.slots.length
+        terminates by remaining
+    {
+        transition remaining == 0 {
+            true -> false,
+            false -> {
+                transition !is_open_view(locals, remaining) || view_aliases_place(locals, source, remaining) {
+                    true -> scan(locals, source, source_root, writable, remaining - 1),
+                    false -> {
+                        let candidate_root: u64 = view_root(locals, remaining);
+                        transition candidate_root == 0 || (candidate_root == source_root && (writable || locals.slots[remaining - 1].view_mutable)) {
+                            true -> true,
+                            false -> scan(locals, source, source_root, writable, remaining - 1)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 public machine finish_reference(
     locals: @mutable Locals,
     place: u64,
     returning: bool
 ) -> bool {
     transition {
-        place == 0 || place > locals.slots.length || place != locals.open_reference -> false,
+        place == 0 || place > locals.slots.length -> false,
         locals.slots[place - 1].byte_view -> {
-            transition returning || !locals.slots[place - 1].live || locals.slots[place - 1].origin == 0 {
+            transition returning || !is_open_view(locals, place) || !locals.slots[place - 1].live || locals.slots[place - 1].origin == 0 || has_child_view(
+                    locals,
+                    place,
+                    false
+                ) {
                 true -> false,
                 false -> {
-                    let source: u64 = locals.slots[place - 1].origin;
-                    locals.open_reference = match source > 0 && source <= locals.slots.length && locals.slots[source - 1].byte_view && locals.slots[source - 1].origin != 0 {
-                        true -> source,
-                        false -> 0
-                    };
+                    locals.open_views = |sets|::set(locals.open_views, place, false);
                     consume(locals, place);
                     locals.slots[place - 1].live = false;
                     true
                 }
             }
         },
-        !owns_root(locals, place) -> false,
+        place != locals.open_reference || !owns_root(locals, place) -> false,
         _ -> {
             let home: Place = locals.slots[place - 1];
             transition {
@@ -3018,7 +3221,8 @@ public machine replace_record_element(
 ) -> bool {
     let source: u64 = argument.place;
     transition {
-        dest == 0 || dest > locals.count || dest > locals.slots.length || dest == source || locals.open_reference != 0 || locals.vacant != 0 -> false,
+        dest == 0 || dest > locals.count || dest > locals.slots.length || dest == source || locals.open_reference != 0 || has_open_views(locals) || locals.vacant != 0 ->
+            false,
         source == 0 || source > locals.slots.length || argument.path.len != 0 || argument.access != |tags|::ACCESS_OWNED -> false,
         is_shared(locals, dest) || is_write_only(locals, dest) -> false,
         !stable_record(locals, source) || borrowed_parameter(locals, source) -> false,
@@ -3042,7 +3246,8 @@ public machine replace_record(
 ) -> bool {
     let source: u64 = argument.place;
     transition {
-        dest == 0 || dest > locals.count || dest > locals.slots.length || dest == source || locals.open_reference != 0 || locals.vacant != 0 -> false,
+        dest == 0 || dest > locals.count || dest > locals.slots.length || dest == source || locals.open_reference != 0 || has_open_views(locals) || locals.vacant != 0 ->
+            false,
         source == 0 || source > locals.slots.length || argument.path.len != 0 || argument.access != |tags|::ACCESS_OWNED -> false,
         is_shared(locals, dest) || (!is_write_only(locals, dest) && !stable_record(locals, dest) && !live_sum(locals, dest)) -> false,
         (!stable_record(locals, source) && !live_sum(locals, source)) || borrowed_parameter(locals, source) -> false,
