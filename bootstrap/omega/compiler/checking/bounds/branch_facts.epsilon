@@ -262,11 +262,30 @@ machine OmegaScalarCompiler::expire_volatile_facts(@mutable self, state: i32) {
     let prev: OmegaBranchFact = self.value_guard;
     let prev_first: i32 = self.first_operand_fact;
     let prev_count: i32 = self.operand_fact_count;
-    self.collect_stable_outcome(state, prev.condition, prev.truth);
-    self.collect_stable_range(state, prev_first, prev_count);
-    transition self.operand_fact_count > prev_count {
-        true -> retained(prev_count)
-        _ -> cleared(prev_count)
+    transition (prev.condition < 0) ||
+        ((self.pure_value(prev.condition) == 1) && (self.stable_predicate(state, prev.condition) == 1)) {
+        true -> check_range_stable(prev, prev_first, prev_count, prev_first)
+        _ -> rebuild(prev, prev_first, prev_count)
+    }
+    machine check_range_stable(prev: OmegaBranchFact, prev_first: i32, prev_count: i32, cursor: i32) {
+        transition cursor < prev_count {
+            true -> check_one_stable(prev, prev_first, prev_count, cursor, self.operand_facts[cursor].condition)
+            _ -> {}
+        }
+    }
+    machine check_one_stable(prev: OmegaBranchFact, prev_first: i32, prev_count: i32, cursor: i32, cond: i32) {
+        transition (cond >= 0) && (self.pure_value(cond) == 1) && (self.stable_predicate(state, cond) == 1) {
+            true -> check_range_stable(prev, prev_first, prev_count, cursor + 1)
+            _ -> rebuild(prev, prev_first, prev_count)
+        }
+    }
+    machine rebuild(prev: OmegaBranchFact, prev_first: i32, prev_count: i32) {
+        self.collect_stable_outcome(state, prev.condition, prev.truth);
+        self.collect_stable_range(state, prev_first, prev_count);
+        transition self.operand_fact_count > prev_count {
+            true -> retained(prev_count)
+            _ -> cleared(prev_count)
+        }
     }
     machine retained(index: i32) {
         self.value_guard = self.operand_facts[index];

@@ -34722,6 +34722,288 @@ public machine main() -> u8 {
         ],
     )
 
+
+def write_refs_rec_rank_and_dead_arm_cases():
+    """PR #160: @write refs/slices/arrays, slice-minus-record-field rank, param-1<limit bounds, dead-arm integer match eq, and guarded u64 offset order."""
+    def pos_case(name, body):
+        wire, _, _, _ = encode([("app", 0)], [], [(0, body)], 0, b"main", paths=["main.omg"])
+        return (name, wire, 42)
+
+    def neg_case(name, body, status, needle):
+        wire, _, _, rows = encode([("app", 0)], [], [(0, body)], 0, b"main", paths=["main.omg"])
+        return (name, wire, (status, rows[0][1] + body.index(needle)))
+
+    pos_write_simd_and_slice = b"""asm machine combine_write(
+    dest: @write [u8; 16],
+    left: @[u8; 16],
+    right: @[u8; 16]
+) {
+    vpor $dest, left, right;
+    ret;
+}
+
+machine write_slice_first(dest: @write [u8], value: u8) -> u8
+    requires dest.length > 0u64
+{
+    dest[0u64] = value;
+    0u8
+}
+
+machine forward_mut_to_write(dest: @mutable [u8], value: u8) -> u8
+    requires dest.length > 0u64
+{
+    write_slice_first(dest, value)
+}
+
+public machine main() -> u8 {
+    let left: [u8; 16] = [40u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    let right: [u8; 16] = [2u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    mutable out: [u8; 16] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    combine_write(@write out, @left, @right);
+    mutable buf: [u8; 2] = [0u8, 0u8];
+    let _done: u8 = forward_mut_to_write(@mutable buf[..], out[0u64]);
+    buf[0u64]
+}
+"""
+
+    pos_slice_minus_rec_field_rank = b"""public data ScanState [copy] { pos: u64; acc: u64; }
+
+machine step_state(bytes: @[u8], st: ScanState) -> ScanState
+    requires st.pos < bytes.length
+{
+    let b: u64 = bytes[st.pos] as u64;
+    ScanState { pos: st.pos + 1u64, acc: b }
+}
+
+machine scan_all(bytes: @[u8]) -> u64 {
+    let init_st: ScanState = ScanState { pos: 0u64, acc: 0u64 };
+    loop_scan(bytes, init_st)
+
+    machine loop_scan(bytes: @[u8], st: ScanState) -> u64
+        requires st.pos <= bytes.length
+        terminates by bytes.length - st.pos
+    {
+        transition st.pos < bytes.length {
+            true -> {
+                let next_st: ScanState = step_state(bytes, st);
+                let next_pos: u64 = next_st.pos;
+                transition next_pos <= bytes.length && bytes.length - next_pos < bytes.length - st.pos {
+                    true -> loop_scan(bytes, next_st),
+                    _ -> st.acc
+                }
+            },
+            _ -> st.acc
+        }
+    }
+}
+
+public machine main() -> u8 {
+    let data_bytes: [u8; 3] = [10u8, 12u8, 42u8];
+    let total: u64 = scan_all(@data_bytes[..]);
+    match total == 42u64 { true -> 42u8, false -> 1u8 }
+}
+"""
+
+    pos_param_sub_one_lt_limit = b"""machine prev_byte(tokens: @[u8], lt_index: u64) -> u8
+    requires lt_index > 0u64, lt_index - 1u64 < tokens.length
+{
+    tokens[lt_index - 1u64]
+}
+
+machine call_prev(tokens: @[u8], idx: u64) -> u8 {
+    match idx > 0u64 && idx - 1u64 < tokens.length {
+        true -> prev_byte(tokens, idx),
+        false -> 0u8
+    }
+}
+
+public machine main() -> u8 {
+    let buf: [u8; 2] = [1u8, 42u8];
+    call_prev(@buf[..], 2u64)
+}
+"""
+
+    pos_dead_arm_joined_match_eq = b"""machine check_two(bytes: @[u8], start: u64) -> u64
+    requires start < bytes.length
+{
+    let has_second: bool = start + 1u64 < bytes.length;
+    let second_byte: u8 = match has_second == true {
+        true -> bytes[start + 1u64],
+        false -> 0u8
+    };
+    match second_byte == 37u8 {
+        true -> start + 2u64,
+        false -> start + 1u64
+    }
+}
+
+public machine main() -> u8 {
+    let buf: [u8; 3] = [1u8, 37u8, 9u8];
+    match check_two(@buf[..], 0u64) == 2u64 { true -> 42u8, false -> 1u8 }
+}
+"""
+
+    pos_guarded_u64_offset_order = b"""machine count_lines(bytes: @[u8], limit: u64, byte_index: u64, line: u64) -> u64
+    requires limit <= bytes.length
+    requires limit < 18446744073709551615u64
+    requires byte_index <= limit
+    requires line <= byte_index + 1u64
+    terminates by limit - byte_index
+{
+    match byte_index < limit {
+        true -> {
+            match bytes[byte_index] == 10u8 {
+                true -> count_lines(bytes, limit, byte_index + 1u64, line + 1u64),
+                false -> count_lines(bytes, limit, byte_index + 1u64, line)
+            }
+        },
+        false -> line
+    }
+}
+
+public machine main() -> u8 {
+    let buf: [u8; 3] = [10u8, 65u8, 10u8];
+    match count_lines(@buf[..], 3u64, 0u64, 1u64) == 3u64 { true -> 42u8, false -> 1u8 }
+}
+"""
+
+    neg_write_simd_read_input = b"""asm machine bad_simd_read(
+    out: @write [u8; 16],
+    write_in: @write [u8; 16],
+    right: @[u8; 16]
+) {
+    vpor $out, write_in, right;
+    ret;
+}
+
+public machine main() -> u8 {
+    let right: [u8; 16] = [1u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    mutable a: [u8; 16] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    mutable b: [u8; 16] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    bad_simd_read(@write a, @write b, @right);
+    42u8
+}
+"""
+
+    neg_write_slice_read = b"""machine read_write_slice(dest: @write [u8]) -> u8
+    requires dest.length > 0u64
+{
+    dest[0u64]
+}
+
+public machine main() -> u8 {
+    mutable buf: [u8; 2] = [42u8, 0u8];
+    read_write_slice(@write buf[..])
+}
+"""
+
+    neg_write_forward_to_shared = b"""machine take_shared(src: @[u8]) -> u8
+    requires src.length > 0u64
+{
+    src[0u64]
+}
+
+machine bad_forward(dest: @write [u8]) -> u8
+    requires dest.length > 0u64
+{
+    take_shared(dest)
+}
+
+public machine main() -> u8 {
+    mutable buf: [u8; 2] = [42u8, 0u8];
+    bad_forward(@write buf[..])
+}
+"""
+
+    neg_write_borrow_immutable = b"""machine write_one(dest: @write [u8]) -> u8
+    requires dest.length > 0u64
+{
+    dest[0u64] = 42u8;
+    0u8
+}
+
+public machine main() -> u8 {
+    let buf: [u8; 2] = [0u8, 0u8];
+    let _r: u8 = write_one(@write buf[..]);
+    buf[0u64]
+}
+"""
+
+    neg_write_alias_loan = b"""machine take_both(dest: @write [u8], other: @[u8]) -> u8
+    requires dest.length > 0u64, other.length > 0u64
+{
+    dest[0u64] = other[0u64];
+    0u8
+}
+
+public machine main() -> u8 {
+    mutable buf: [u8; 2] = [42u8, 0u8];
+    let _r: u8 = take_both(@write buf[..], @buf[..]);
+    buf[0u64]
+}
+"""
+
+    neg_dead_arm_not_dead = b"""machine bad_check_two(bytes: @[u8], start: u64) -> u64
+    requires start < bytes.length
+{
+    let has_second: bool = start + 1u64 < bytes.length;
+    let second_byte: u8 = match has_second == true {
+        true -> bytes[start + 1u64],
+        false -> 0u8
+    };
+    match second_byte == 0u8 {
+        true -> start + 2u64,
+        false -> start + 1u64
+    }
+}
+
+public machine main() -> u8 {
+    let buf: [u8; 3] = [1u8, 0u8, 9u8];
+    match bad_check_two(@buf[..], 0u64) == 2u64 { true -> 42u8, false -> 1u8 }
+}
+"""
+
+    neg_u64_offset_missing_below_max = b"""machine bad_count_lines(bytes: @[u8], limit: u64, byte_index: u64, line: u64) -> u64
+    requires limit <= bytes.length
+    requires byte_index <= limit
+    requires line <= byte_index + 1u64
+    terminates by limit - byte_index
+{
+    match byte_index < limit {
+        true -> {
+            match bytes[byte_index] == 10u8 {
+                true -> bad_count_lines(bytes, limit, byte_index + 1u64, line + 1u64),
+                false -> bad_count_lines(bytes, limit, byte_index + 1u64, line)
+            }
+        },
+        false -> line
+    }
+}
+
+public machine main() -> u8 {
+    let buf: [u8; 3] = [10u8, 65u8, 10u8];
+    match bad_count_lines(@buf[..], 3u64, 0u64, 1u64) == 3u64 { true -> 42u8, false -> 1u8 }
+}
+"""
+
+    positives = [
+        pos_case("pr160-write-simd-and-slice", pos_write_simd_and_slice),
+        pos_case("pr160-slice-minus-rec-field-rank", pos_slice_minus_rec_field_rank),
+        pos_case("pr160-param-sub-one-lt-limit", pos_param_sub_one_lt_limit),
+        pos_case("pr160-dead-arm-joined-match-eq", pos_dead_arm_joined_match_eq),
+        pos_case("pr160-guarded-u64-offset-order", pos_guarded_u64_offset_order),
+    ]
+    refusals = [
+        neg_case("pr160-write-simd-read-input", neg_write_simd_read_input, 1, b"write_in, right"),
+        neg_case("pr160-write-slice-read", neg_write_slice_read, 1, b"dest[0u64]"),
+        neg_case("pr160-write-forward-to-shared", neg_write_forward_to_shared, 2, b"machine bad_forward"),
+        neg_case("pr160-write-borrow-immutable", neg_write_borrow_immutable, 1, b"public machine main"),
+        neg_case("pr160-write-alias-loan", neg_write_alias_loan, 2, b"public machine main"),
+        neg_case("pr160-dead-arm-not-dead", neg_dead_arm_not_dead, 2, b"+ 2u64"),
+        neg_case("pr160-u64-offset-missing-below-max", neg_u64_offset_missing_below_max, 2, b"+ 1u64),"),
+    ]
+    return positives, refusals
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -35226,6 +35508,9 @@ if __name__ == "__main__":
     ai_pr164_pos, ai_pr164_neg = signed_cast_divmod_equation_and_index_proof_cases()
     programs.extend(ai_pr164_pos)
     refusals.extend(ai_pr164_neg)
+    wr_pr160_pos, wr_pr160_neg = write_refs_rec_rank_and_dead_arm_cases()
+    programs.extend(wr_pr160_pos)
+    refusals.extend(wr_pr160_neg)
     run_cases(__doc__, programs, refusals)
 
 

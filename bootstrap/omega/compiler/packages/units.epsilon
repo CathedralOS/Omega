@@ -513,7 +513,7 @@ machine OmegaScalarCompiler::index_demanded_units(@mutable self, source: @[u8], 
         }
     }
     machine referent(unit: i32, index: i32, type_index: i32, row: OmegaTypeReferenceSyntax) {
-        transition row.payload1 < 2 {
+        transition row.payload1 <= 2 {
             true -> referent_kind(unit, index, type_index, self.parser.type_references[row.payload0])
             _ -> mark_ineligible(unit, self.parser.machine_parameters[index].name.start)
         }
@@ -1210,7 +1210,7 @@ machine OmegaScalarCompiler::construction_slice(@mutable self, source: @[u8], in
     machine referent(view: OmegaTypeReferenceSyntax) {
         let target: OmegaTypeReferenceSyntax = self.parser.type_references[view.payload0];
         transition target.kind {
-            OmegaTypeReferenceKind::Slice -> (view.payload1 < 2) && (self.construction_element_supported(source, target.payload0) == 1)
+            OmegaTypeReferenceKind::Slice -> (view.payload1 <= 2) && (self.construction_element_supported(source, target.payload0) == 1)
             _ -> 0
         }
     }
