@@ -127,11 +127,32 @@ impl Selector<'_> {
     pub(super) fn emit_return(&mut self, value: &Returned) -> Result<(), String> {
         match value {
             Returned::Value { value, .. } => {
-                self.code.extend([
-                    Instruction::Mov(RESULT, Value(*value)),
-                    Instruction::LeaveFrame,
-                    Instruction::Return,
-                ]);
+                if self.is_wide_value(*value) {
+                    let sret_word = self
+                        .sret_slot
+                        .ok_or("missing Alpha sret slot for wide integer return")?;
+                    let slot = self.wide_value_slot(*value)?;
+                    self.code.extend([
+                        Instruction::LocalAddress(slot),
+                        Instruction::Load(TEMP2, SCRATCH),
+                        Instruction::Add(SCRATCH, STRIDE),
+                        Instruction::Load(TEMP3, SCRATCH),
+                        Instruction::LocalAddress(sret_word),
+                        Instruction::Load(TEMP1, SCRATCH),
+                        Instruction::Store(TEMP1, TEMP2),
+                        Instruction::Add(TEMP1, STRIDE),
+                        Instruction::Store(TEMP1, TEMP3),
+                        Instruction::Imm(RESULT, 0),
+                        Instruction::LeaveFrame,
+                        Instruction::Return,
+                    ]);
+                } else {
+                    self.code.extend([
+                        Instruction::Mov(RESULT, Value(*value)),
+                        Instruction::LeaveFrame,
+                        Instruction::Return,
+                    ]);
+                }
             }
             Returned::Unit => {
                 self.code.extend([
@@ -405,12 +426,19 @@ impl Selector<'_> {
         if !successor.structural_bindings.is_empty() {
             self.emit_structural_bindings(&successor.structural_bindings, 0)?;
         }
-        self.parallel_copy(
-            successor
-                .bindings
-                .iter()
-                .map(|binding| Ok((Value(binding.parameter), Value(binding.argument)))),
-        )?;
+        let mut narrow_copies = Vec::new();
+        let mut wide_copies = Vec::new();
+        for binding in &successor.bindings {
+            if self.is_wide_value(binding.parameter) {
+                wide_copies.push((binding.parameter, binding.argument));
+            } else {
+                narrow_copies.push((Value(binding.parameter), Value(binding.argument)));
+            }
+        }
+        if !wide_copies.is_empty() {
+            self.emit_wide_parallel_copy(&wide_copies)?;
+        }
+        self.parallel_copy(narrow_copies.into_iter().map(Ok))?;
         self.code.push(Instruction::Jump(Label::Block(
             self.machine,
             successor.target,
@@ -476,7 +504,24 @@ impl Selector<'_> {
         let mut max_stack_end = 0u64;
         for operand in &call.arguments {
             let home = match operand {
-                Argument::Scalar { placement, .. } => Some(argument(placement)?),
+                Argument::Scalar { source, placement } => {
+                    if self.is_wide_value(source.value) {
+                        match owned_argument(placement)? {
+                            OwnedArgPassing::IndirectCopy {
+                                home,
+                                byte_size: 16,
+                            } => Some(home),
+                            _ => {
+                                return Err(
+                                    "Alpha wide scalar argument requires 16-byte indirect copy"
+                                        .into(),
+                                );
+                            }
+                        }
+                    } else {
+                        Some(argument(placement)?)
+                    }
+                }
                 Argument::Structural { target, .. } => match target.access {
                     StructuralAccess::Owned if target.shape.class == ValueClass::Integer => {
                         match owned_argument(&target.destination)? {
@@ -552,14 +597,45 @@ impl Selector<'_> {
         for operand in &call.arguments {
             match operand {
                 Argument::Scalar { source, placement } => {
-                    let home = argument(placement)?;
-                    stage_outgoing(
-                        self,
-                        home,
-                        Value(source.value),
-                        &mut reg_staging_index,
-                        &mut writes,
-                    )?;
+                    if self.is_wide_value(source.value) {
+                        has_structural_args = true;
+                        let OwnedArgPassing::IndirectCopy {
+                            home,
+                            byte_size: 16,
+                        } = owned_argument(placement)?
+                        else {
+                            return Err(
+                                "Alpha wide scalar argument requires 16-byte indirect copy".into(),
+                            );
+                        };
+                        if copy_cursor + 2 > self.call_copy_words {
+                            return Err("Alpha owned call copy scratch bank exhausted".into());
+                        }
+                        let dst_word = self.call_copy_base + copy_cursor;
+                        copy_cursor += 2;
+                        let src_word = self.wide_value_slot(source.value)?;
+                        self.code.extend([
+                            Instruction::LocalAddress(src_word),
+                            Instruction::Load(TEMP2, SCRATCH),
+                            Instruction::Add(SCRATCH, STRIDE),
+                            Instruction::Load(TEMP3, SCRATCH),
+                            Instruction::LocalAddress(dst_word),
+                            Instruction::Store(SCRATCH, TEMP2),
+                            Instruction::Mov(TEMP1, SCRATCH),
+                            Instruction::Add(TEMP1, STRIDE),
+                            Instruction::Store(TEMP1, TEMP3),
+                        ]);
+                        stage_outgoing(self, home, SCRATCH, &mut reg_staging_index, &mut writes)?;
+                    } else {
+                        let home = argument(placement)?;
+                        stage_outgoing(
+                            self,
+                            home,
+                            Value(source.value),
+                            &mut reg_staging_index,
+                            &mut writes,
+                        )?;
+                    }
                 }
                 Argument::Structural {
                     semantic,
@@ -779,7 +855,20 @@ impl Selector<'_> {
             None
         };
         self.code.extend(writes);
-        if let Some(structural_result) = &call.structural_result
+        let wide_scalar_result = result.filter(|&value| self.is_wide_value(value));
+        if let Some(value) = wide_scalar_result {
+            if !matches!(
+                call_result,
+                AlphaResultPassing::IndirectSret { byte_size: 16 }
+            ) {
+                return Err("Alpha wide scalar call result requires 16-byte sret".into());
+            }
+            let slot = self.wide_value_slot(value)?;
+            self.code.extend([
+                Instruction::LocalAddress(slot),
+                Instruction::Mov(RESULT, SCRATCH),
+            ]);
+        } else if let Some(structural_result) = &call.structural_result
             && matches!(call_result, AlphaResultPassing::IndirectSret { .. })
         {
             self.local_address(structural_result.place)?;
@@ -787,10 +876,11 @@ impl Selector<'_> {
         }
         // Never tear down the caller frame before a call carrying borrowed
         // pointers, caller-owned indirect argument copies, outgoing stack
-        // arguments, indirect dispatch, or structural results.
+        // arguments, indirect dispatch, wide scalar sret, or structural results.
         let tail = direct_callee.is_some()
             && outgoing_stack_bytes == 0
             && !has_structural_args
+            && wide_scalar_result.is_none()
             && call.structural_result.is_none()
             && match next {
                 Some(Terminator::Return(returned)) => match returned.value {
@@ -829,7 +919,9 @@ impl Selector<'_> {
                 ]);
             }
             if let Some(value) = result {
-                self.code.push(Instruction::Mov(Value(value), RESULT));
+                if wide_scalar_result.is_none() {
+                    self.code.push(Instruction::Mov(Value(value), RESULT));
+                }
             } else if let Some(structural_result) = &call.structural_result
                 && matches!(call_result, AlphaResultPassing::DirectWord { .. })
             {

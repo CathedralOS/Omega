@@ -48,12 +48,69 @@ impl Selector<'_> {
             .map_err(|_| format!("unsupported Alpha non-local element view {place:?}"))
     }
 
+    fn emit_backing_pointer_from_scratch(
+        &mut self,
+        mut ty: StructuralTypeId,
+    ) -> Result<(), String> {
+        let resolver = self
+            .resolver
+            .as_ref()
+            .ok_or("missing structural contract for Alpha view window")?;
+        if let Ok(decl) = resolver.declaration(ty)
+            && let StructuralTypeShape::Reference { referent, .. } = decl.shape
+        {
+            self.code.push(Instruction::Load(SCRATCH, SCRATCH));
+            ty = referent;
+        }
+        let decl = resolver
+            .declaration(ty)
+            .map_err(|err| format!("unknown Alpha view window source type {ty:?}: {err:?}"))?;
+        match decl.shape {
+            StructuralTypeShape::ElementView { .. }
+            | StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView { .. }) => {
+                self.code.push(Instruction::Load(SCRATCH, SCRATCH));
+            }
+            StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BoundedOwned { .. }) => {
+                self.code.push(Instruction::Add(SCRATCH, STRIDE));
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    fn destination_reference_access(&self, destination: PlaceId) -> Option<StructuralAccess> {
+        let dst_ty = self.place_type(destination).ok()?;
+        let resolver = self.resolver.as_ref()?;
+        let decl = resolver.declaration(dst_ty).ok()?;
+        match decl.shape {
+            StructuralTypeShape::Reference { access, .. } => Some(access),
+            _ => None,
+        }
+    }
+
     pub(super) fn element_view_fixed_array(
         &mut self,
         destination: PlaceId,
         source: PlaceId,
         length: ValueId,
     ) -> Result<(), String> {
+        if let Some(access) = self.destination_reference_access(destination) {
+            if access == StructuralAccess::MutableBorrow
+                && self.readonly_param_places.binary_search(&source).is_ok()
+            {
+                return Err(
+                    "Alpha cannot derive a mutable fixed-array window from a shared parameter"
+                        .into(),
+                );
+            }
+            let src_ty = self.place_type(source)?;
+            self.local_address(source)?;
+            self.emit_backing_pointer_from_scratch(src_ty)?;
+            self.code.push(Instruction::Mov(TEMP1, SCRATCH));
+            self.local_address(destination)?;
+            self.code.push(Instruction::Store(SCRATCH, TEMP1));
+            return Ok(());
+        }
         let view = self.element_view_layout(destination)?;
         if view.writable && self.readonly_param_places.binary_search(&source).is_ok() {
             return Err(
@@ -115,10 +172,15 @@ impl Selector<'_> {
             match decl.shape {
                 StructuralTypeShape::ElementView {
                     element: view_elem,
-                    access: Some(access),
+                    access,
                 } if view_elem == element => {
-                    let view = resolve_local_element_view(resolver, result_type)?;
-                    (access == StructuralAccess::MutableBorrow, view.stride)
+                    let effective = access.unwrap_or(source.access);
+                    let view = resolve_local_element_view_with_access(
+                        resolver,
+                        result_type,
+                        Some(effective),
+                    )?;
+                    (effective == StructuralAccess::MutableBorrow, view.stride)
                 }
                 StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView { access }) => {
                     let elem_decl = resolver
@@ -458,7 +520,7 @@ impl Selector<'_> {
             return Err("Alpha element view write scalar mismatch".into());
         }
         self.element_view_element_address(place, view.stride, index)?;
-        self.store_le_bytes(Value(value), element_width)
+        self.store_value_le_bytes(value, element_width)
     }
 
     pub(super) fn element_view_element_type(
@@ -497,7 +559,7 @@ impl Selector<'_> {
         }
         let width = u8::try_from(projected.leaf_byte_size)
             .ok()
-            .filter(|w| matches!(w, 1 | 2 | 4 | 8))
+            .filter(|w| matches!(w, 1 | 2 | 4 | 8 | 16))
             .ok_or("unsupported Alpha projected element view read width")?;
         self.load_le_bytes(destination, width, scalar_type)
     }
@@ -527,9 +589,9 @@ impl Selector<'_> {
         }
         let width = u8::try_from(projected.leaf_byte_size)
             .ok()
-            .filter(|w| matches!(w, 1 | 2 | 4 | 8))
+            .filter(|w| matches!(w, 1 | 2 | 4 | 8 | 16))
             .ok_or("unsupported Alpha projected element view write width")?;
-        self.store_le_bytes(Value(value), width)
+        self.store_value_le_bytes(value, width)
     }
 
     pub(super) fn resolve_element_view_target(
@@ -565,6 +627,28 @@ impl Selector<'_> {
         indices: &[LegalizedRuntimeIndexOperand],
         length: ValueId,
     ) -> Result<(), String> {
+        if let Some(access) = self.destination_reference_access(destination) {
+            if access == StructuralAccess::MutableBorrow
+                && (source.access == StructuralAccess::SharedBorrow
+                    || self
+                        .readonly_param_places
+                        .binary_search(&source.place)
+                        .is_ok())
+            {
+                return Err(
+                    "Alpha cannot derive a mutable fixed-array window from a shared borrow".into(),
+                );
+            }
+            let projected = self.resolve_local_path(source.place, &source.path, indices)?;
+            let src_ty = projected
+                .leaf_type
+                .ok_or("Alpha projected fixed-array window source is not structural")?;
+            self.emit_backing_pointer_from_scratch(src_ty)?;
+            self.code.push(Instruction::Mov(TEMP1, SCRATCH));
+            self.local_address(destination)?;
+            self.code.push(Instruction::Store(SCRATCH, TEMP1));
+            return Ok(());
+        }
         let view = self.element_view_layout(destination)?;
         if view.writable
             && (source.access == StructuralAccess::SharedBorrow
@@ -716,7 +800,7 @@ impl Selector<'_> {
             }
             let width = u8::try_from(projected.leaf_byte_size)
                 .ok()
-                .filter(|w| matches!(w, 1 | 2 | 4 | 8))
+                .filter(|w| matches!(w, 1 | 2 | 4 | 8 | 16))
                 .ok_or("unsupported Alpha projected element view read width")?;
             self.load_le_bytes(destination, width, scalar_type)
         }
@@ -776,7 +860,7 @@ impl Selector<'_> {
             if value_type != Some(element_scalar) {
                 return Err("Alpha projected element view write scalar mismatch".into());
             }
-            self.store_le_bytes(Value(value), width)
+            self.store_value_le_bytes(value, width)
         } else {
             let projected = self.resolve_path_from_address(elem_type, path, elem_indices)?;
             if value_type != projected.leaf_scalar {
@@ -784,9 +868,9 @@ impl Selector<'_> {
             }
             let width = u8::try_from(projected.leaf_byte_size)
                 .ok()
-                .filter(|w| matches!(w, 1 | 2 | 4 | 8))
+                .filter(|w| matches!(w, 1 | 2 | 4 | 8 | 16))
                 .ok_or("unsupported Alpha projected element view write width")?;
-            self.store_le_bytes(Value(value), width)
+            self.store_value_le_bytes(value, width)
         }
     }
 }

@@ -33,6 +33,7 @@ fn selector() -> Selector<'static> {
         byte_locals: vec![],
         value_types: Vec::new(),
         code: vec![],
+        wide_values: Vec::new(),
         next_label: 0,
         descriptors: &[],
         indirect_targets: vec![],
@@ -2837,6 +2838,7 @@ fn projected_paths_and_establish_element_view_execute_on_alpha_vm() {
         byte_locals: vec![(p(4), LocalByteSequence::ViewSlot { writable: false })],
         value_types: vec![(v(5), u64_closed)],
         code: vec![],
+        wide_values: Vec::new(),
         next_label: 0,
         descriptors: &[],
         indirect_targets: vec![],
@@ -2964,6 +2966,7 @@ fn projected_paths_and_establish_element_view_execute_on_alpha_vm() {
         ],
         value_types: vec![],
         code: vec![],
+        wide_values: Vec::new(),
         next_label: 0,
         descriptors: &[],
         indirect_targets: vec![],
@@ -3137,6 +3140,7 @@ fn projected_paths_and_establish_element_view_execute_on_alpha_vm() {
         byte_locals: vec![],
         value_types: vec![],
         code: vec![],
+        wide_values: Vec::new(),
         next_label: 0,
         descriptors: &[],
         indirect_targets: vec![],
@@ -3376,6 +3380,7 @@ fn structural_block_bindings_swap_and_escalation_execute_on_alpha_vm() {
         byte_locals: vec![],
         value_types: vec![],
         code: vec![],
+        wide_values: Vec::new(),
         next_label: 0,
         descriptors: &[],
         indirect_targets: vec![],
@@ -3843,6 +3848,7 @@ fn structural_byte_sequence_and_view_fields_execute_on_alpha_vm() {
         ],
         value_types: vec![(v(4), u8_closed)],
         code: vec![],
+        wide_values: Vec::new(),
         next_label: 0,
         descriptors: &[],
         indirect_targets: vec![],
@@ -4099,6 +4105,7 @@ fn atomics_and_storage_location_execute_on_alpha_vm() {
         indirect_targets: vec![],
         uses_indirect_dispatch: false,
         code: vec![],
+        wide_values: Vec::new(),
         next_label: 0,
     };
 
@@ -8907,6 +8914,7 @@ fn accessor_scalar_and_structural_read_write_swap_execute_on_alpha_vm() {
             (v(6), u64_ty),
         ],
         code: vec![],
+        wide_values: Vec::new(),
         next_label: 0,
         descriptors: &[],
         indirect_targets: vec![],
@@ -9191,5 +9199,449 @@ fn abort_call_continuation_selects_and_non_alpha_plan_fails_closed() {
     assert!(
         err.contains("unsupported Alpha call contract") && err.contains("has_alpha_plan=false"),
         "unexpected error: {err}"
+    );
+}
+
+#[test]
+fn wide_128_bit_arithmetic_bitwise_shifts_compare_and_casts_execute_on_alpha_vm() {
+    use legalized_operations::{
+        LegalizedExactIntegerOperator as Op, LegalizedSaturatingOperator as SatOp,
+        LegalizedScalarComparison as Cmp,
+    };
+    use semantic_vocabulary::{ClosedScalarType, IntegerSign, IntegerType, IntegerValue};
+
+    let i128_ty = IntegerType::new(IntegerSign::Signed, 128).unwrap();
+    let u128_ty = IntegerType::new(IntegerSign::Unsigned, 128).unwrap();
+    let i64_ty = IntegerType::new(IntegerSign::Signed, 64).unwrap();
+    let u64_ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+    let i128_closed =
+        ClosedScalarType::try_from(semantic_vocabulary::ScalarType::Integer(i128_ty)).unwrap();
+    let u128_closed =
+        ClosedScalarType::try_from(semantic_vocabulary::ScalarType::Integer(u128_ty)).unwrap();
+    let i64_closed =
+        ClosedScalarType::try_from(semantic_vocabulary::ScalarType::Integer(i64_ty)).unwrap();
+    let u64_closed =
+        ClosedScalarType::try_from(semantic_vocabulary::ScalarType::Integer(u64_ty)).unwrap();
+
+    let v = |n: u64| ValueId::new(n).unwrap();
+    let run_wide_with_inputs = |build: &dyn Fn(&mut Selector<'_>) -> Result<(), String>,
+                                wide_vals: &[(ValueId, usize)],
+                                types: &[(ValueId, ClosedScalarType)],
+                                narrow_inputs: &[(ValueId, u64)],
+                                out_wide: ValueId|
+     -> u128 {
+        let mut sel = selector();
+        sel.wide_values = wide_vals.to_vec();
+        sel.wide_values.sort_by_key(|&(id, _)| id);
+        sel.value_types = types.to_vec();
+        sel.value_types.sort_by_key(|&(id, _)| id);
+        build(&mut sel).unwrap();
+        // Extract lo and hi into narrow outputs via two separate runs? No:
+        // pack lo and hi? Better: read lo in run 1 and hi in run 2, or emit lo/hi to two u64s!
+        let out_lo = v(900);
+        let out_hi = v(901);
+        let slot = sel.wide_value_slot(out_wide).unwrap();
+        let mut lo_code = sel.code.clone();
+        lo_code.extend([
+            Instruction::LocalAddress(slot),
+            Instruction::Load(Value(out_lo), SCRATCH),
+        ]);
+        let mut hi_code = sel.code;
+        hi_code.extend([
+            Instruction::LocalAddress(slot),
+            Instruction::Add(SCRATCH, STRIDE),
+            Instruction::Load(Value(out_hi), SCRATCH),
+        ]);
+        let local_words = wide_vals.iter().map(|&(_, s)| s + 2).max().unwrap_or(0);
+        let lo = eval_selected_with_locals(&lo_code, narrow_inputs, out_lo, local_words).unwrap();
+        let hi = eval_selected_with_locals(&hi_code, narrow_inputs, out_hi, local_words).unwrap();
+        u128::from(lo) | (u128::from(hi) << 64)
+    };
+    let run_wide = |build: &dyn Fn(&mut Selector<'_>) -> Result<(), String>,
+                    wide_vals: &[(ValueId, usize)],
+                    types: &[(ValueId, ClosedScalarType)],
+                    out_wide: ValueId|
+     -> u128 { run_wide_with_inputs(build, wide_vals, types, &[], out_wide) };
+
+    // 1. Add, Sub, Mul, Div, Rem (u128) including carry/borrow across bit 64 and d >= 2^127.
+    let u128_cases: &[(u128, u128)] = &[
+        (0, 1),
+        (u128::from(u64::MAX), 1),
+        (u128::from(u64::MAX), u128::from(u64::MAX)),
+        (u128::MAX, 1),
+        (u128::MAX, 1u128 << 127),
+        (u128::MAX, (1u128 << 127) + 7),
+        (
+            0x1234_5678_9abc_def0_fedc_ba98_7654_3210,
+            0x0000_0001_0000_0003,
+        ),
+    ];
+    let wv = [(v(1), 0), (v(2), 2), (v(3), 4)];
+    let utypes = [
+        (v(1), u128_closed),
+        (v(2), u128_closed),
+        (v(3), u128_closed),
+    ];
+    for &(a, b) in u128_cases {
+        for (op, expected) in [
+            (Op::Add, a.wrapping_add(b)),
+            (Op::Subtract, a.wrapping_sub(b)),
+            (Op::Multiply, a.wrapping_mul(b)),
+            (Op::Divide, a.wrapping_div(b)),
+            (Op::Remainder, a.wrapping_rem(b)),
+        ] {
+            let got = run_wide(
+                &|sel| {
+                    sel.wide_constant(v(1), IntegerValue::Unsigned(a))?;
+                    sel.wide_constant(v(2), IntegerValue::Unsigned(b))?;
+                    sel.arithmetic(op, true, u128_ty, v(3), v(1), v(2))
+                },
+                &wv,
+                &utypes,
+                v(3),
+            );
+            assert_eq!(got, expected, "u128 {op:?}({a:#x}, {b:#x})");
+        }
+    }
+
+    // 2. Signed i128 Add, Sub, Mul, Div, Rem including i128::MIN and negative combinations.
+    let i128_cases: &[(i128, i128)] = &[
+        (i128::MIN, -1),
+        (i128::MIN, 2),
+        (i128::MAX, -3),
+        (
+            -1_000_000_000_000_000_000_000_000_000i128,
+            123_456_789_012_345i128,
+        ),
+        (
+            -1_000_000_000_000_000_000_000_000_000i128,
+            -123_456_789_012_345i128,
+        ),
+    ];
+    let itypes = [
+        (v(1), i128_closed),
+        (v(2), i128_closed),
+        (v(3), i128_closed),
+    ];
+    for &(a, b) in i128_cases {
+        for (op, expected) in [
+            (Op::Add, a.wrapping_add(b) as u128),
+            (Op::Subtract, a.wrapping_sub(b) as u128),
+            (Op::Multiply, a.wrapping_mul(b) as u128),
+            (Op::Divide, a.wrapping_div(b) as u128),
+            (Op::Remainder, a.wrapping_rem(b) as u128),
+        ] {
+            let got = run_wide(
+                &|sel| {
+                    sel.wide_constant(v(1), IntegerValue::Signed(a))?;
+                    sel.wide_constant(v(2), IntegerValue::Signed(b))?;
+                    sel.arithmetic(op, true, i128_ty, v(3), v(1), v(2))
+                },
+                &wv,
+                &itypes,
+                v(3),
+            );
+            assert_eq!(got, expected, "i128 {op:?}({a}, {b})");
+        }
+    }
+
+    // 3. Bitwise NOT / AND / OR / XOR on 128-bit.
+    let a = 0xf0e1_d2c3_b4a5_9687_7869_5a4b_3c2d_1e0fu128;
+    let b = 0x0f1e_2d3c_4b5a_6978_8796_a5b4_c3d2_e1f0u128;
+    assert_eq!(
+        run_wide(
+            &|sel| {
+                sel.wide_constant(v(1), IntegerValue::Unsigned(a))?;
+                sel.bitwise_not(u128_ty, v(3), v(1))
+            },
+            &wv,
+            &utypes,
+            v(3),
+        ),
+        !a
+    );
+    for (op, expected) in [
+        (integer::BitwiseOp::And, a & b),
+        (integer::BitwiseOp::Or, a | b),
+        (integer::BitwiseOp::Xor, a ^ b),
+    ] {
+        let got = run_wide(
+            &|sel| {
+                sel.wide_constant(v(1), IntegerValue::Unsigned(a))?;
+                sel.wide_constant(v(2), IntegerValue::Unsigned(b))?;
+                sel.bitwise(op, u128_ty, v(3), v(1), v(2))
+            },
+            &wv,
+            &utypes,
+            v(3),
+        );
+        assert_eq!(got, expected, "u128 bitwise {op:?}");
+    }
+
+    // 4. Shifts (left, logical right, arithmetic right) across bit-64 boundary.
+    let shift_val_u = 0x8000_0000_0000_0001_0000_0000_0000_0005u128;
+    let shift_val_i = shift_val_u as i128;
+    for &cnt in &[0u32, 1, 63, 64, 65, 127, 130] {
+        let got_shl = run_wide_with_inputs(
+            &|sel| {
+                sel.wide_constant(v(1), IntegerValue::Unsigned(shift_val_u))?;
+                sel.shift(false, true, u128_ty, false, v(3), v(1), v(4))
+            },
+            &[(v(1), 0), (v(3), 2)],
+            &[(v(1), u128_closed), (v(3), u128_closed), (v(4), u64_closed)],
+            &[(v(4), u64::from(cnt))],
+            v(3),
+        );
+        assert_eq!(got_shl, shift_val_u.wrapping_shl(cnt), "u128 shl {cnt}");
+
+        let got_lshr = run_wide_with_inputs(
+            &|sel| {
+                sel.wide_constant(v(1), IntegerValue::Unsigned(shift_val_u))?;
+                sel.shift(true, true, u128_ty, false, v(3), v(1), v(4))
+            },
+            &[(v(1), 0), (v(3), 2)],
+            &[(v(1), u128_closed), (v(3), u128_closed), (v(4), u64_closed)],
+            &[(v(4), u64::from(cnt))],
+            v(3),
+        );
+        assert_eq!(got_lshr, shift_val_u.wrapping_shr(cnt), "u128 lshr {cnt}");
+
+        let got_ashr = run_wide_with_inputs(
+            &|sel| {
+                sel.wide_constant(v(1), IntegerValue::Signed(shift_val_i))?;
+                sel.shift(true, true, i128_ty, false, v(3), v(1), v(4))
+            },
+            &[(v(1), 0), (v(3), 2)],
+            &[(v(1), i128_closed), (v(3), i128_closed), (v(4), u64_closed)],
+            &[(v(4), u64::from(cnt))],
+            v(3),
+        );
+        assert_eq!(
+            got_ashr,
+            shift_val_i.wrapping_shr(cnt) as u128,
+            "i128 ashr {cnt}"
+        );
+    }
+
+    // 5. Comparisons (Equal, Less, LessOrEqual) on signed, unsigned, and mixed signed/unsigned.
+    for &(la, rb) in &[(-1i128, 0u128), (0i128, 0u128), (5i128, 1u128 << 100)] {
+        for (pred, expected) in [
+            (Cmp::Equal, la >= 0 && (la as u128) == rb),
+            (Cmp::LessThan, la < 0 || (la as u128) < rb),
+            (Cmp::LessOrEqual, la < 0 || (la as u128) <= rb),
+        ] {
+            let mut sel = selector();
+            sel.wide_values = vec![(v(1), 0), (v(2), 2)];
+            sel.value_types = vec![(v(1), i128_closed), (v(2), u128_closed)];
+            sel.wide_constant(v(1), IntegerValue::Signed(la)).unwrap();
+            sel.wide_constant(v(2), IntegerValue::Unsigned(rb)).unwrap();
+            sel.compare(pred, [i128_closed, u128_closed], v(3), v(1), v(2))
+                .unwrap();
+            let got = eval_selected_with_locals(&sel.code, &[], v(3), 4).unwrap();
+            assert_eq!(got, u64::from(expected), "mixed cmp {pred:?}({la}, {rb})");
+        }
+    }
+
+    // 6. Widen narrow -> wide and exact cast wide -> narrow.
+    let widened_neg = run_wide_with_inputs(
+        &|sel| sel.wide_cast_or_widen(v(3), v(4)),
+        &[(v(3), 0)],
+        &[(v(3), i128_closed), (v(4), i64_closed)],
+        &[(v(4), (-42i64) as u64)],
+        v(3),
+    );
+    assert_eq!(widened_neg, (-42i128) as u128);
+
+    let widened_u64 = run_wide_with_inputs(
+        &|sel| sel.wide_cast_or_widen(v(3), v(4)),
+        &[(v(3), 0)],
+        &[(v(3), u128_closed), (v(4), u64_closed)],
+        &[(v(4), u64::MAX)],
+        v(3),
+    );
+    assert_eq!(widened_u64, u128::from(u64::MAX));
+
+    // 7. Saturating u128 add/sub.
+    assert_eq!(
+        run_wide(
+            &|sel| {
+                sel.wide_constant(v(1), IntegerValue::Unsigned(u128::MAX - 5))?;
+                sel.wide_constant(v(2), IntegerValue::Unsigned(10))?;
+                sel.saturating_binary(SatOp::Add, u128_ty, v(3), v(1), v(2))
+            },
+            &wv,
+            &utypes,
+            v(3),
+        ),
+        u128::MAX
+    );
+    assert_eq!(
+        run_wide(
+            &|sel| {
+                sel.wide_constant(v(1), IntegerValue::Unsigned(5))?;
+                sel.wide_constant(v(2), IntegerValue::Unsigned(10))?;
+                sel.saturating_binary(SatOp::Subtract, u128_ty, v(3), v(1), v(2))
+            },
+            &wv,
+            &utypes,
+            v(3),
+        ),
+        0
+    );
+}
+
+#[test]
+fn packed_integer_14_ops_execute_bit_exact_on_alpha_vm() {
+    use semantic_vocabulary::{
+        PackedIntegerBinaryOperation as BinOp, PackedIntegerUnaryOperation as UnOp,
+    };
+    use terminal_psi::{StructuralAccess, StructuralArgument};
+
+    let p = |n: u64| PlaceId::new(n).unwrap();
+    let v = |n: u64| ValueId::new(n).unwrap();
+    let arg = |place: PlaceId| StructuralArgument {
+        place,
+        access: StructuralAccess::SharedBorrow,
+        path: vec![],
+    };
+
+    let emit_write_16 = |sel: &mut Selector<'_>, place: PlaceId, bytes: [u8; 16]| {
+        let lo = u64::from_le_bytes(bytes[0..8].try_into().unwrap());
+        let hi = u64::from_le_bytes(bytes[8..16].try_into().unwrap());
+        sel.local_address(place).unwrap();
+        sel.code.extend([
+            Instruction::Imm(TEMP1, lo),
+            Instruction::Imm(TEMP2, hi),
+            Instruction::Store(SCRATCH, TEMP1),
+            Instruction::Add(SCRATCH, STRIDE),
+            Instruction::Store(SCRATCH, TEMP2),
+        ]);
+    };
+
+    let eval_16 = |build: &dyn Fn(&mut Selector<'_>) -> Result<(), String>| -> [u8; 16] {
+        let mut sel = selector();
+        sel.locals = vec![(p(1), 0), (p(2), 2), (p(3), 4)];
+        build(&mut sel).unwrap();
+        let out_lo = v(50);
+        let out_hi = v(51);
+        let mut lo_code = sel.code.clone();
+        lo_code.extend([
+            Instruction::LocalAddress(4),
+            Instruction::Load(Value(out_lo), SCRATCH),
+        ]);
+        let mut hi_code = sel.code;
+        hi_code.extend([
+            Instruction::LocalAddress(4),
+            Instruction::Add(SCRATCH, STRIDE),
+            Instruction::Load(Value(out_hi), SCRATCH),
+        ]);
+        let lo = eval_selected_with_locals(&lo_code, &[], out_lo, 6).unwrap();
+        let hi = eval_selected_with_locals(&hi_code, &[], out_hi, 6).unwrap();
+        let mut out = [0u8; 16];
+        out[0..8].copy_from_slice(&lo.to_le_bytes());
+        out[8..16].copy_from_slice(&hi.to_le_bytes());
+        out
+    };
+
+    let left: [u8; 16] = [
+        0x00, 0x11, 0x22, 0x33, 0x80, 0x99, 0xaa, 0xff, 0x01, 0x02, 0x7f, 0x80, 0xc0, 0xd0, 0xe0,
+        0xf0,
+    ];
+    let right: [u8; 16] = [
+        0x0f, 0x11, 0x00, 0xcc, 0x05, 0x10, 0x80, 0x01, 0x01, 0x0f, 0x0a, 0x0b, 0xff, 0x02, 0x00,
+        0x07,
+    ];
+
+    // Binary ops (8)
+    let expected_or: [u8; 16] = std::array::from_fn(|i| left[i] | right[i]);
+    let expected_and: [u8; 16] = std::array::from_fn(|i| left[i] & right[i]);
+    let expected_andnot: [u8; 16] = std::array::from_fn(|i| (!left[i]) & right[i]);
+    let expected_add: [u8; 16] = std::array::from_fn(|i| left[i].wrapping_add(right[i]));
+    let expected_eq: [u8; 16] = std::array::from_fn(|i| if left[i] == right[i] { 0xff } else { 0 });
+    let expected_shuf: [u8; 16] = std::array::from_fn(|i| {
+        if (right[i] as usize) < 16 {
+            left[right[i] as usize]
+        } else {
+            0
+        }
+    });
+    let mut expected_unpack_lo = [0u8; 16];
+    expected_unpack_lo[0..8].copy_from_slice(&left[0..8]);
+    expected_unpack_lo[8..16].copy_from_slice(&right[0..8]);
+    let mut expected_unpack_hi = [0u8; 16];
+    expected_unpack_hi[0..8].copy_from_slice(&left[8..16]);
+    expected_unpack_hi[8..16].copy_from_slice(&right[8..16]);
+
+    for (op, expected) in [
+        (BinOp::BitOrU8x16, expected_or),
+        (BinOp::BitAndU8x16, expected_and),
+        (BinOp::BitAndNotU8x16, expected_andnot),
+        (BinOp::WrappingAddU8x16, expected_add),
+        (BinOp::CmpEqU8x16, expected_eq),
+        (BinOp::ShuffleBytesU8x16, expected_shuf),
+        (BinOp::UnpackLowQuadwordsU8x16, expected_unpack_lo),
+        (BinOp::UnpackHighQuadwordsU8x16, expected_unpack_hi),
+    ] {
+        let got = eval_16(&|sel| {
+            emit_write_16(sel, p(1), left);
+            emit_write_16(sel, p(2), right);
+            sel.packed_integer_binary(p(3), op, &arg(p(1)), &arg(p(2)))
+        });
+        assert_eq!(got, expected, "PackedIntegerBinary {op:?}");
+    }
+
+    // Unary copy/cast ops (4)
+    for op in [
+        UnOp::CastU16x8ToI16x8,
+        UnOp::CastI16x8ToU16x8,
+        UnOp::LoadLeU16x8,
+        UnOp::StoreLeU16x8,
+    ] {
+        let got = eval_16(&|sel| {
+            emit_write_16(sel, p(1), left);
+            sel.packed_integer_unary(p(3), op, &arg(p(1)))
+        });
+        assert_eq!(got, left, "PackedIntegerUnary {op:?}");
+    }
+
+    // ShiftRightLogicalI16x8 { count } (counts 0, 4, 15)
+    for &count in &[0u8, 4, 15] {
+        let mut expected = [0u8; 16];
+        for lane in 0..8 {
+            let val = u16::from_le_bytes([left[2 * lane], left[2 * lane + 1]]);
+            let shifted = val >> count;
+            expected[2 * lane..2 * lane + 2].copy_from_slice(&shifted.to_le_bytes());
+        }
+        let got = eval_16(&|sel| {
+            emit_write_16(sel, p(1), left);
+            sel.packed_integer_unary(p(3), UnOp::ShiftRightLogicalI16x8 { count }, &arg(p(1)))
+        });
+        assert_eq!(got, expected, "ShiftRightLogicalI16x8 {{ count: {count} }}");
+    }
+
+    // MovemaskU8x16 -> 4-byte LE u32 in result slot
+    let mut expected_mask = 0u32;
+    for (i, &byte) in left.iter().enumerate() {
+        if (byte & 0x80) != 0 {
+            expected_mask |= 1u32 << i;
+        }
+    }
+    let got_mask_bytes = eval_16(&|sel| {
+        emit_write_16(sel, p(1), left);
+        sel.packed_integer_unary(p(3), UnOp::MovemaskU8x16, &arg(p(1)))
+    });
+    assert_eq!(
+        u32::from_le_bytes(got_mask_bytes[0..4].try_into().unwrap()),
+        expected_mask,
+        "MovemaskU8x16"
+    );
+
+    // Negative twin: ShiftRightLogicalI16x8 with out-of-range count >= 16 fails closed.
+    let mut sel_bad = selector();
+    sel_bad.locals = vec![(p(1), 0), (p(3), 2)];
+    assert!(
+        sel_bad
+            .packed_integer_unary(p(3), UnOp::ShiftRightLogicalI16x8 { count: 16 }, &arg(p(1)))
+            .is_err()
     );
 }

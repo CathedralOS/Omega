@@ -23,8 +23,12 @@ pub(super) enum BitwiseOp {
 pub(super) fn width(integer: IntegerType) -> Result<u16, String> {
     integer
         .bits()
-        .filter(|bits| (1..=64).contains(bits))
-        .ok_or_else(|| format!("Alpha requires a fixed 1..64 bit integer, got {integer:?}"))
+        .filter(|bits| (1..=64).contains(bits) || *bits == 128)
+        .ok_or_else(|| format!("Alpha requires a fixed 1..64 or 128 bit integer, got {integer:?}"))
+}
+
+pub(super) fn is_wide_integer(scalar: ClosedScalarType) -> bool {
+    matches!(scalar, ClosedScalarType::Integer(int) if int.bits() == 128)
 }
 
 impl Selector<'_> {
@@ -36,6 +40,9 @@ impl Selector<'_> {
         left: ValueId,
         right: ValueId,
     ) -> Result<(), String> {
+        if self.is_wide_value(left) || self.is_wide_value(right) {
+            return self.wide_compare(predicate, types, result, left, right);
+        }
         let equal = predicate == Comparison::Equal;
         let invert = predicate == Comparison::LessOrEqual;
         let done = self.label();
@@ -103,6 +110,9 @@ impl Selector<'_> {
         right: ValueId,
     ) -> Result<(), String> {
         let bits = width(integer)?;
+        if bits == 128 {
+            return self.wide_arithmetic(operator, integer, result, left, right);
+        }
         let signed = integer.sign() == IntegerSign::Signed;
         self.code.push(Instruction::Mov(SCRATCH, Value(left)));
         let instruction = match operator {
@@ -153,6 +163,9 @@ impl Selector<'_> {
         operand: ValueId,
     ) -> Result<(), String> {
         let bits = width(integer)?;
+        if bits == 128 {
+            return self.wide_bitwise_not(result, operand);
+        }
         let signed = integer.sign() == IntegerSign::Signed;
         // Alpha has no bitwise instructions; in two's complement `~x == -1 - x`
         // for signed/64-bit values and `(2^bits - 1) - x` for narrow unsigned.
@@ -177,7 +190,10 @@ impl Selector<'_> {
         left: ValueId,
         right: ValueId,
     ) -> Result<(), String> {
-        let _bits = width(integer)?;
+        let bits = width(integer)?;
+        if bits == 128 {
+            return self.wide_bitwise(op, result, left, right);
+        }
         // Canonically sign- or zero-extended narrow operands already agree
         // on all upper bits, so 64-bit bitwise AND/OR/XOR preserves extension.
         self.bitwise_regs(op, Value(result), Value(left), Value(right));
@@ -264,6 +280,9 @@ impl Selector<'_> {
         count: ValueId,
     ) -> Result<(), String> {
         let bits = width(integer)?;
+        if bits == 128 {
+            return self.wide_shift(right, wrapping, integer, count_signed, result, value, count);
+        }
         let signed = integer.sign() == IntegerSign::Signed;
         self.code.extend([
             Instruction::Mov(SCRATCH, Value(value)),
@@ -434,6 +453,9 @@ impl Selector<'_> {
         right: ValueId,
     ) -> Result<(), String> {
         let bits = width(integer)?;
+        if bits == 128 {
+            return self.wide_saturating_binary(operator, integer, result, left, right);
+        }
         let signed = integer.sign() == IntegerSign::Signed;
         let (min, max) = carrier_bounds(bits, signed);
         self.code.extend([
