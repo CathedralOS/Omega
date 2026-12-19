@@ -4071,3 +4071,91 @@ fn pure_expr_cse_rejects_early_clobber_and_preserves_operation_continuation_prov
         3
     );
 }
+
+#[test]
+fn dead_view_descriptor_load_preserves_work_on_terminator_across_total_obligation_inst() {
+    use operation_evidence::provenance::{PsiProvenance, WorkSettlement};
+    use semantic_vocabulary::ObligationId;
+
+    let op_dead = OperationId::new(401).unwrap();
+    let op_mid = OperationId::new(402).unwrap();
+    let mut dead_load = inst(
+        1,
+        SelectedInstructionKind::Load64 { byte_offset: 0 },
+        vec![
+            op(0, 0, RegisterOperandAccess::Use),
+            op(1, 1, RegisterOperandAccess::Def),
+        ],
+    );
+    dead_load.provenance.operations.push(op_dead);
+    dead_load.provenance.work.push(WorkSettlement {
+        site: PsiProvenance::Operation(op_dead),
+        units: 2,
+    });
+    let mut mid_add = inst(
+        2,
+        SelectedInstructionKind::WrappingAddI64,
+        vec![
+            op(0, 0, RegisterOperandAccess::Use),
+            op(1, 0, RegisterOperandAccess::Use),
+            op(2, 2, RegisterOperandAccess::Def),
+        ],
+    );
+    mid_add.provenance.operations.push(op_mid);
+    mid_add
+        .provenance
+        .obligations
+        .push(ObligationId::new(11).unwrap());
+    mid_add.provenance.work.push(WorkSettlement {
+        site: PsiProvenance::Operation(op_mid),
+        units: 1,
+    });
+    let vregs = vec![
+        vreg(
+            0,
+            VirtualRegisterOrigin::EntryParameter {
+                source_value: ValueId::new(1).unwrap(),
+                parameter_index: 0,
+            },
+        ),
+        vreg(
+            1,
+            VirtualRegisterOrigin::InstructionResult {
+                instruction: SelectedInstructionId(1),
+                source_value: ValueId::new(2).unwrap(),
+            },
+        ),
+        vreg(
+            2,
+            VirtualRegisterOrigin::InstructionResult {
+                instruction: SelectedInstructionId(2),
+                source_value: ValueId::new(3).unwrap(),
+            },
+        ),
+    ];
+    let accesses = vec![SelectedMemoryAccess {
+        instruction: SelectedInstructionId(1),
+        origin: SelectedMemoryAccessOrigin::Operation(op_dead),
+        role: SelectedMemoryAccessRole::ReadPlace,
+        place: PlaceId::new(1).unwrap(),
+        byte_offset: 0,
+        byte_count: 8,
+    }];
+    let mut function = make_view_function(vec![dead_load, mid_add], vregs, accesses, 2);
+    cleanup(&mut function);
+    assert!(
+        !function.blocks[0]
+            .instructions
+            .iter()
+            .any(|row| matches!(row.kind, SelectedInstructionKind::Load64 { .. })),
+        "dead work-bearing view-descriptor Load64 should be deleted when work can move to terminator"
+    );
+    let term = selected_instructions::terminator_instruction(&function.blocks[0].terminator);
+    assert!(term.provenance.work_settles_only_claimed_sites());
+    assert_eq!(term.provenance.work.len(), 1);
+    assert_eq!(
+        term.provenance.work[0].site,
+        PsiProvenance::Operation(op_dead)
+    );
+    assert_eq!(term.provenance.work[0].units, 2);
+}

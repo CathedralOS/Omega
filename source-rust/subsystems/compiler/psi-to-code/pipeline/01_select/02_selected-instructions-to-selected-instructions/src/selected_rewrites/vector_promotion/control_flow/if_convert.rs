@@ -2818,36 +2818,116 @@ pub(super) fn if_convert_diamonds_with_ranges(
         }
 
         // Preserve logical work settlements soundly: both paths must settle the
-        // exact same total work units, and we carry one path's settlements onto
-        // the replacement `Jump` to `Join`.
+        // exact same control-flow edge work units. When an earlier cleanup pass
+        // folded an in-block operation onto one arm's `Jump` terminator while
+        // the other arm's `Jump` carries no work, re-home that arm's `Operation`
+        // work onto a surviving pure arm instruction (which executes
+        // unconditionally in `header`) so the replacement `Jump` to `Join`
+        // neither drops nor doubles work.
         let path_work_summary = |branch_edge: &selected_instructions::SelectedSuccessor,
                                  arm_blocks: &[usize]|
-         -> (u64, bool) {
-            let mut units = work_units(&branch_edge.work);
-            let mut has_any = !branch_edge.work.is_empty();
+         -> (u64, u64, bool, bool) {
+            let mut edge_units = work_units(&branch_edge.work);
+            let mut jinst_units = 0u64;
+            let mut has_edge_work = !branch_edge.work.is_empty();
+            let mut jinst_ops_only = true;
             for &idx in arm_blocks {
                 if let SelectedTerminator::Jump {
                     instruction,
                     successor,
                 } = &function.blocks[idx].terminator
                 {
-                    units += work_units(&successor.work);
-                    units += work_units(&instruction.provenance.work);
-                    has_any |= !successor.work.is_empty();
+                    edge_units += work_units(&successor.work);
+                    jinst_units += work_units(&instruction.provenance.work);
+                    has_edge_work |= !successor.work.is_empty();
+                    if !instruction.provenance.work.is_empty()
+                        && (!instruction.provenance.work_settles_only_claimed_sites()
+                            || !instruction.provenance.work.iter().all(|settlement| {
+                                matches!(
+                                    settlement.site,
+                                    operation_evidence::provenance::PsiProvenance::Operation(_)
+                                )
+                            }))
+                    {
+                        jinst_ops_only = false;
+                    }
                 }
             }
-            (units, has_any)
+            (edge_units, jinst_units, has_edge_work, jinst_ops_only)
         };
-        let (then_work_units, then_has_work) = path_work_summary(taken, &then_blocks);
-        let (else_work_units, _) = path_work_summary(fallthrough, &else_blocks);
-        if then_work_units != else_work_units
-            || (matches!(
-                join_role,
-                SelectedSuccessorRole::OperationContinuation { .. }
-            ) && then_has_work)
+        let (then_edge_units, then_jinst_units, then_has_work, then_jinst_ops_only) =
+            path_work_summary(taken, &then_blocks);
+        let (else_edge_units, else_jinst_units, _, else_jinst_ops_only) =
+            path_work_summary(fallthrough, &else_blocks);
+        let then_work_units = then_edge_units + then_jinst_units;
+        let else_work_units = else_edge_units + else_jinst_units;
+        let sunk_count = usize::from(has_sunk_store);
+        let rehome_jump_work_to_arm: Option<bool> = if then_work_units == else_work_units {
+            None
+        } else if then_edge_units == else_edge_units
+            && then_jinst_units == 0
+            && else_jinst_units > 0
+            && else_jinst_ops_only
+            && else_blocks
+                .iter()
+                .map(|&idx| function.blocks[idx].instructions.len())
+                .sum::<usize>()
+                > sunk_count
+        {
+            Some(false)
+        } else if then_edge_units == else_edge_units
+            && else_jinst_units == 0
+            && then_jinst_units > 0
+            && then_jinst_ops_only
+            && then_blocks
+                .iter()
+                .map(|&idx| function.blocks[idx].instructions.len())
+                .sum::<usize>()
+                > sunk_count
+        {
+            Some(true)
+        } else {
+            continue;
+        };
+        if matches!(
+            join_role,
+            SelectedSuccessorRole::OperationContinuation { .. }
+        ) && then_has_work
         {
             continue;
         }
+
+        let rehomed_arm_prov: Option<SelectedInstructionProvenance> = if let Some(is_then_arm) =
+            rehome_jump_work_to_arm
+        {
+            let arm_blocks = if is_then_arm {
+                &then_blocks
+            } else {
+                &else_blocks
+            };
+            let Some(first_inst) = arm_blocks
+                .iter()
+                .find_map(|&idx| function.blocks[idx].instructions.first())
+            else {
+                continue;
+            };
+            let mut host_prov = first_inst.provenance.clone();
+            for &idx in arm_blocks {
+                let SelectedTerminator::Jump { instruction, .. } = &function.blocks[idx].terminator
+                else {
+                    unreachable!()
+                };
+                if !instruction.provenance.work.is_empty() {
+                    merge_provenance_data(&mut host_prov, instruction.provenance.clone());
+                }
+            }
+            if !host_prov.work_settles_only_claimed_sites() {
+                continue;
+            }
+            Some(host_prov)
+        } else {
+            None
+        };
 
         let branch_id = branch_inst.id;
         let mut merged_prov = branch_inst.provenance.clone();
@@ -2857,7 +2937,11 @@ pub(super) fn if_convert_diamonds_with_ranges(
             else {
                 unreachable!()
             };
-            merge_provenance_data(&mut merged_prov, instruction.provenance.clone());
+            let mut then_prov = instruction.provenance.clone();
+            if rehome_jump_work_to_arm == Some(true) {
+                then_prov.clear_work();
+            }
+            merge_provenance_data(&mut merged_prov, then_prov);
         }
         for &idx in &else_blocks {
             let SelectedTerminator::Jump { instruction, .. } = &function.blocks[idx].terminator
@@ -2900,6 +2984,13 @@ pub(super) fn if_convert_diamonds_with_ranges(
         let mut raw_else = Vec::new();
         for &idx in &else_blocks {
             raw_else.extend(std::mem::take(&mut function.blocks[idx].instructions));
+        }
+        if let Some(host_prov) = rehomed_arm_prov {
+            if rehome_jump_work_to_arm == Some(true) {
+                raw_then[0].provenance = host_prov;
+            } else {
+                raw_else[0].provenance = host_prov;
+            }
         }
         let sunk_stores = if has_sunk_store {
             Some((
@@ -5308,6 +5399,61 @@ mod subst_target_set_tests {
         assert!(
             !if_convert_diamonds(&mut arm_inlined_obl, &env, &keys, gpr),
             "arm jump carrying inlined_obligations must block diamond conversion"
+        );
+
+        // Positive twin 2: one arm's Jump carries folded Operation work while the other arm's
+        // Jump carries none, and the work-bearing arm has a surviving pure instruction.
+        // Conversion re-homes the folded Operation work onto that arm instruction without
+        // dropping or doubling work.
+        let mut rehomed = build_case(1);
+        cleanup::term_prov_mut(&mut rehomed.blocks[1].terminator).clear_work();
+        let mat_row = env.constraint(keys.materialize_i64).unwrap();
+        let scratch_vreg = VirtualRegisterId(1);
+        rehomed.virtual_registers.push(test_vreg(
+            scratch_vreg.0,
+            gpr,
+            VirtualRegisterOrigin::InstructionScratch {
+                instruction: SelectedInstructionId(6),
+                operand: 0,
+            },
+        ));
+        rehomed.blocks[2].instructions.push(SelectedInstruction {
+            id: SelectedInstructionId(6),
+            kind: SelectedInstructionKind::MaterializeI64 {
+                value: semantic_vocabulary::IntegerValue::Unsigned(7),
+            },
+            constraint: keys.materialize_i64,
+            operands: vec![SelectedOperand {
+                operand: 0,
+                virtual_register: scratch_vreg,
+                access: RegisterOperandAccess::Def,
+                class: gpr,
+                fixed_view: None,
+                tied_to: None,
+                early_clobber: false,
+            }],
+            implicit_uses: mat_row.implicit_uses.clone(),
+            implicit_defs: mat_row.implicit_defs.clone(),
+            clobbers: mat_row.clobbers.clone(),
+            provenance: SelectedInstructionProvenance::default(),
+        });
+        assert!(
+            if_convert_diamonds(&mut rehomed, &env, &keys, gpr),
+            "single-arm folded Operation jump work should re-home onto the surviving arm instruction"
+        );
+        let moved_mat = rehomed.blocks[0]
+            .instructions
+            .iter()
+            .find(|inst| inst.id == SelectedInstructionId(6))
+            .expect("else arm instruction should be moved into header");
+        assert!(moved_mat.provenance.work_settles_only_claimed_sites());
+        assert_eq!(moved_mat.provenance.work.len(), 1);
+        assert_eq!(moved_mat.provenance.work[0].units, 1);
+        assert!(
+            cleanup::term_prov_mut(&mut rehomed.blocks[0].terminator)
+                .work
+                .is_empty(),
+            "re-homed arm jump work must not also remain on the header terminator"
         );
     }
 
