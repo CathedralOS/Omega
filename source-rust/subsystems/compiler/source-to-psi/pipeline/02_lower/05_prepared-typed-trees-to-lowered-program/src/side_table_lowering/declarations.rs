@@ -826,7 +826,9 @@ pub(crate) fn lower_declarations_and_signatures(
                     }
                     continue;
                 }
-                if needs_static_arguments(context, decl)
+                let is_callable_proof =
+                    super::structural_laws::is_callable_generic_proof_machine(context, decl);
+                if (!is_callable_proof && needs_static_arguments(context, decl))
                     || matches!(
                         source,
                         MachineSource::ConformanceMember {
@@ -838,7 +840,8 @@ pub(crate) fn lower_declarations_and_signatures(
                         )
                     )
                     || context.enclosing_machine_parameters(source).is_some()
-                    || machine_has_uninstantiated_generic_param(context, decl, &[])
+                    || (!is_callable_proof
+                        && machine_has_uninstantiated_generic_param(context, decl, &[]))
                 {
                     continue;
                 }
@@ -882,10 +885,14 @@ pub(crate) fn lower_declarations_and_signatures(
                 }
                 continue;
             }
-            if (!is_operator && !is_pending_cleanup)
-                || !decl.type_parameters.is_empty()
+            let is_callable_proof =
+                super::structural_laws::is_callable_generic_proof_machine(context, decl);
+            let is_proof_law = super::structural_laws::law_carrier(context, decl).is_some();
+            if (!is_operator && !is_pending_cleanup && !is_callable_proof && !is_proof_law)
+                || (!is_callable_proof && !decl.type_parameters.is_empty())
                 || context.enclosing_machine_parameters(source).is_some()
-                || machine_has_uninstantiated_generic_param(context, decl, &[])
+                || (!is_callable_proof
+                    && machine_has_uninstantiated_generic_param(context, decl, &[]))
             {
                 continue;
             }
@@ -911,7 +918,9 @@ pub(crate) fn lower_declarations_and_signatures(
                     }
                     continue;
                 }
-                if needs_static_arguments(context, decl)
+                let is_callable_proof =
+                    super::structural_laws::is_callable_generic_proof_machine(context, decl);
+                if (!is_callable_proof && needs_static_arguments(context, decl))
                     || matches!(
                         source,
                         MachineSource::ConformanceMember {
@@ -923,7 +932,8 @@ pub(crate) fn lower_declarations_and_signatures(
                         )
                     )
                     || context.enclosing_machine_parameters(source).is_some()
-                    || machine_has_uninstantiated_generic_param(context, decl, &[])
+                    || (!is_callable_proof
+                        && machine_has_uninstantiated_generic_param(context, decl, &[]))
                 {
                     continue;
                 }

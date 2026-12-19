@@ -57,6 +57,7 @@ pub(super) fn collect_reachable_machine_sources(
     let mut all_symbols: Vec<u32> = Vec::new();
 
     let mut seed_source_id = primary_source_id;
+    let mut entry_decl_source_id = None;
     if let Some(spec) = entry_spec
         && let Some(entry_row) = context.prepared.specs.get(spec.zero_based_index())
         && let Some(entry_source) =
@@ -64,10 +65,12 @@ pub(super) fn collect_reachable_machine_sources(
     {
         reachable.push(entry_source);
         worklist.push(entry_source);
-        if seed_source_id.is_none()
-            && let Some(entry_decl) = context.machine_decl(entry_source)
-        {
-            seed_source_id = Some(entry_decl.name.source_span().source_id);
+        if let Some(entry_decl) = context.machine_decl(entry_source) {
+            let sid = entry_decl.name.source_span().source_id;
+            entry_decl_source_id = Some(sid);
+            if seed_source_id.is_none() {
+                seed_source_id = Some(sid);
+            }
         }
         for &argument in context.prepared.specialization_type_args(spec) {
             if let Some(candidate) = context.static_machine_source(argument)
@@ -80,16 +83,20 @@ pub(super) fn collect_reachable_machine_sources(
     }
     // Seed all machines declared in the primary user file so every authored user machine
     // (including uncalled helpers and negative-test targets without `main`) stays checked.
-    // For explicit compile-time entry invocations (`entry_spec.is_some()`), keep reachability
-    // rooted strictly at `entry_spec` and its transitive callees/callbacks.
-    if seed_primary_file && let Some(entry_source_id) = seed_source_id {
+    // Even when an explicit compile-time entry is selected, seed proof laws declared in
+    // the entry's source file so their mathematical carriers are checked and published.
+    if seed_source_id.is_some() || entry_decl_source_id.is_some() {
         for &(_, candidate) in all_sources {
-            if let Some(cand_decl) = context.machine_decl(candidate)
-                && cand_decl.name.source_span().source_id == entry_source_id
-                && !reachable.contains(&candidate)
-            {
-                reachable.push(candidate);
-                worklist.push(candidate);
+            if let Some(cand_decl) = context.machine_decl(candidate) {
+                let cand_sid = cand_decl.name.source_span().source_id;
+                let in_primary = seed_primary_file && seed_source_id == Some(cand_sid);
+                let is_entry_file_law = (seed_source_id == Some(cand_sid)
+                    || entry_decl_source_id == Some(cand_sid))
+                    && super::super::structural_laws::law_carrier(context, cand_decl).is_some();
+                if (in_primary || is_entry_file_law) && !reachable.contains(&candidate) {
+                    reachable.push(candidate);
+                    worklist.push(candidate);
+                }
             }
         }
     }
