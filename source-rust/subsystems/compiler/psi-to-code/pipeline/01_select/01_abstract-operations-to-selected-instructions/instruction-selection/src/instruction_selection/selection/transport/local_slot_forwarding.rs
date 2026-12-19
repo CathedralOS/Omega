@@ -646,12 +646,14 @@ pub(super) fn forward_local_slot_loads(
                 } => {
                     if byte_offset.checked_add(8).is_some() {
                         invalidate_range(stored, slot, byte_offset, 8);
-                        if inst.operands.len() == 1
+                        if !inst.operands.is_empty()
                             && inst.operands[0].access == RegisterOperandAccess::Use
                             && inst.operands[0].fixed_view.is_none()
                             && inst.operands[0].tied_to.is_none()
                             && !inst.operands[0].early_clobber
-                            && inst.clobbers.is_empty()
+                            && inst.operands[1..]
+                                .iter()
+                                .all(|op| op.access == RegisterOperandAccess::Def)
                             && inst.implicit_defs.is_empty()
                         {
                             let val = resolve_if_active(

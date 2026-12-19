@@ -4362,3 +4362,885 @@ fn thread_boolean_joins_tracks_redirected_predecessor_counts_and_join_origins() 
         "live second join J2 (now targeted by threaded P1) must NOT be removed"
     );
 }
+
+#[test]
+fn jump_contraction_preserves_edge_settlements_and_blocks_parallel_copy_hazards() {
+    use crate::instruction_selection::selection::constraints::{instruction, row};
+    use selected_instructions::{
+        SelectedBoundarySettlement, SelectedBoundarySettlementPayload, SelectedValueBinding,
+        SelectedValueTransport, VirtualRegister, VirtualRegisterId, VirtualRegisterOrigin,
+    };
+    use semantic_vocabulary::{BoundaryMachineId, IntegerSign, IntegerType, ScalarType, ValueId};
+    use std::sync::Arc;
+    use target::NativeTarget;
+    use target_vocabulary::ValueBinding;
+
+    let env = register_environment::baseline_target_register_environment(NativeTarget::linux_x64())
+        .unwrap();
+    let catalog = env.constraints().clone();
+    let keys = env.selected_keys();
+    let constraints = SelectedSelectionConstraints {
+        keys: keys.clone(),
+        fixed_inputs: Vec::new(),
+    };
+    let gpr_class = row(&catalog, keys.copy_i64).unwrap().operands[0].class;
+    let u64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+
+    let mk_settlement = |block: u32, instruction_index: u32| SelectedBoundarySettlement {
+        block: SelectedBlockId(block),
+        instruction_index,
+        settlement: SelectedBoundarySettlementPayload::HostedExitProcessI32 {
+            edge: EdgeId::new(100 + u64::from(block) * 10 + u64::from(instruction_index)).unwrap(),
+            execution: target_vocabulary::BoundaryExecutionBinding::CompilerBuiltin(
+                target_vocabulary::CompilerBuiltinExecution::ZeroedRun,
+            ),
+            boundary: BoundaryMachineId::new(1).unwrap(),
+            source: ValueId::new(1).unwrap(),
+        },
+    };
+    let mk_succ = |block: u32, role: SelectedSuccessorRole, bindings: Vec<SelectedValueBinding>| {
+        SelectedSuccessor {
+            block: SelectedBlockId(block),
+            source_target: BlockId::new(u64::from(block) + 1).unwrap(),
+            role,
+            psi_edge: None,
+            bindings,
+            structural_bindings: Vec::new(),
+            structural_case: None,
+            work: Vec::new(),
+        }
+    };
+    let mk_contracts = |machine: u64,
+                        boundary_settlements: Vec<SelectedBoundarySettlement>,
+                        virtual_registers: Vec<VirtualRegister>| {
+        Arc::new(SelectedFunctionContracts {
+            machine: MachineId::new(machine).unwrap(),
+            attachment: None,
+            provenance: Default::default(),
+            structural: None,
+            structural_block_parameters: Vec::new(),
+            outgoing_arguments: Vec::new(),
+            local_storage_slots: Vec::new(),
+            calls: Vec::new(),
+            normalized_foreign_calls: Vec::new(),
+            memory_accesses: Vec::new(),
+            boundary_settlements,
+            virtual_registers,
+        })
+    };
+
+    // 1. BypassEmptyEdge: an empty EdgeTransfer block with a boundary settlement must NOT be
+    // bypassed and deleted, whereas without a settlement it bypasses cleanly.
+    let build_empty_edge = |with_settlement: bool| SelectedFunction {
+        contracts: mk_contracts(
+            1,
+            if with_settlement {
+                vec![mk_settlement(1, 0)]
+            } else {
+                Vec::new()
+            },
+            Vec::new(),
+        ),
+        entry_block: SelectedBlockId(0),
+        blocks: vec![
+            SelectedBlock {
+                id: SelectedBlockId(0),
+                origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                instructions: Vec::new(),
+                terminator: SelectedTerminator::ConditionalBranch {
+                    instruction: instruction(
+                        SelectedInstructionId(0),
+                        SelectedInstructionKind::ConditionalBranchNonZero,
+                        keys.conditional_branch,
+                        &[],
+                        SelectedInstructionProvenance::default(),
+                        &catalog,
+                    )
+                    .unwrap(),
+                    when_nonzero: mk_succ(4, SelectedSuccessorRole::Semantic, Vec::new()),
+                    when_zero: mk_succ(3, SelectedSuccessorRole::Semantic, Vec::new()),
+                },
+            },
+            SelectedBlock {
+                id: SelectedBlockId(4),
+                origin: SelectedBlockOrigin::Source(BlockId::new(4).unwrap()),
+                instructions: Vec::new(),
+                terminator: SelectedTerminator::Jump {
+                    instruction: jump_inst(1, keys.jump, &catalog),
+                    successor: mk_succ(1, SelectedSuccessorRole::Semantic, Vec::new()),
+                },
+            },
+            SelectedBlock {
+                id: SelectedBlockId(1),
+                origin: SelectedBlockOrigin::EdgeTransfer {
+                    edge: EdgeId::new(10).unwrap(),
+                    target: BlockId::new(2).unwrap(),
+                },
+                instructions: Vec::new(),
+                terminator: SelectedTerminator::Jump {
+                    instruction: jump_inst(2, keys.jump, &catalog),
+                    successor: mk_succ(
+                        2,
+                        SelectedSuccessorRole::EdgeTransferContinuation,
+                        Vec::new(),
+                    ),
+                },
+            },
+            // Extra reachable predecessor keeps block 2 at pred_count == 2 so BypassEmptyEdge is tested.
+            SelectedBlock {
+                id: SelectedBlockId(3),
+                origin: SelectedBlockOrigin::Source(BlockId::new(3).unwrap()),
+                instructions: Vec::new(),
+                terminator: SelectedTerminator::Jump {
+                    instruction: jump_inst(3, keys.jump, &catalog),
+                    successor: mk_succ(2, SelectedSuccessorRole::Semantic, Vec::new()),
+                },
+            },
+            SelectedBlock {
+                id: SelectedBlockId(2),
+                origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
+                instructions: Vec::new(),
+                terminator: SelectedTerminator::Return {
+                    instruction: ret_inst(4, keys.return_unit),
+                    psi_return_edge: EdgeId::new(1).unwrap(),
+                },
+            },
+        ]
+        .into(),
+    };
+
+    let mut settled_empty = build_empty_edge(true);
+    contract(&mut settled_empty, &constraints, &catalog).unwrap();
+    assert!(
+        settled_empty
+            .boundary_settlements
+            .iter()
+            .all(|s| settled_empty.blocks.iter().any(|b| b.id == s.block)),
+        "BypassEmptyEdge must never leave a dangling boundary settlement on deleted EdgeTransfer"
+    );
+    assert!(
+        settled_empty
+            .blocks
+            .iter()
+            .any(|b| matches!(b.origin, SelectedBlockOrigin::EdgeTransfer { .. })),
+        "EdgeTransfer block holding a boundary settlement must remain live"
+    );
+
+    let mut plain_empty = build_empty_edge(false);
+    contract(&mut plain_empty, &constraints, &catalog).unwrap();
+    assert!(
+        !plain_empty
+            .blocks
+            .iter()
+            .any(|b| matches!(b.origin, SelectedBlockOrigin::EdgeTransfer { .. })),
+        "empty EdgeTransfer block without settlement should be bypassed"
+    );
+
+    // 2. FoldThroughEdge: interior settlement on E shifts to A at `a_orig_len + idx`, while
+    // a terminator settlement on E blocks folding.
+    let build_through_edge = |settlement_idx: u32| SelectedFunction {
+        contracts: mk_contracts(
+            2,
+            vec![mk_settlement(1, settlement_idx)],
+            vec![
+                VirtualRegister {
+                    id: VirtualRegisterId(0),
+                    scalar_type: u64_ty,
+                    class: gpr_class,
+                    origin: VirtualRegisterOrigin::InstructionResult {
+                        instruction: SelectedInstructionId(0),
+                        source_value: ValueId::new(1).unwrap(),
+                    },
+                    definition_site: None,
+                    entry_fixed_view: None,
+                },
+                VirtualRegister {
+                    id: VirtualRegisterId(1),
+                    scalar_type: u64_ty,
+                    class: gpr_class,
+                    origin: VirtualRegisterOrigin::InstructionResult {
+                        instruction: SelectedInstructionId(2),
+                        source_value: ValueId::new(2).unwrap(),
+                    },
+                    definition_site: None,
+                    entry_fixed_view: None,
+                },
+            ],
+        ),
+        entry_block: SelectedBlockId(0),
+        blocks: vec![
+            SelectedBlock {
+                id: SelectedBlockId(0),
+                origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                instructions: vec![
+                    instruction(
+                        SelectedInstructionId(0),
+                        SelectedInstructionKind::MaterializeI64 {
+                            value: semantic_vocabulary::IntegerValue::Unsigned(11),
+                        },
+                        keys.materialize_i64,
+                        &[VirtualRegisterId(0)],
+                        SelectedInstructionProvenance::default(),
+                        &catalog,
+                    )
+                    .unwrap(),
+                ],
+                terminator: SelectedTerminator::Jump {
+                    instruction: jump_inst(1, keys.jump, &catalog),
+                    successor: mk_succ(1, SelectedSuccessorRole::Semantic, Vec::new()),
+                },
+            },
+            SelectedBlock {
+                id: SelectedBlockId(1),
+                origin: SelectedBlockOrigin::EdgeTransfer {
+                    edge: EdgeId::new(10).unwrap(),
+                    target: BlockId::new(2).unwrap(),
+                },
+                instructions: vec![
+                    instruction(
+                        SelectedInstructionId(2),
+                        SelectedInstructionKind::CopyI64,
+                        keys.copy_i64,
+                        &[VirtualRegisterId(0), VirtualRegisterId(1)],
+                        SelectedInstructionProvenance::default(),
+                        &catalog,
+                    )
+                    .unwrap(),
+                ],
+                terminator: SelectedTerminator::Jump {
+                    instruction: jump_inst(3, keys.jump, &catalog),
+                    successor: mk_succ(
+                        2,
+                        SelectedSuccessorRole::EdgeTransferContinuation,
+                        Vec::new(),
+                    ),
+                },
+            },
+            SelectedBlock {
+                id: SelectedBlockId(2),
+                origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
+                instructions: Vec::new(),
+                terminator: SelectedTerminator::Return {
+                    instruction: ret_inst(4, keys.return_unit),
+                    psi_return_edge: EdgeId::new(1).unwrap(),
+                },
+            },
+        ]
+        .into(),
+    };
+
+    let mut interior_settled = build_through_edge(0);
+    contract(&mut interior_settled, &constraints, &catalog).unwrap();
+    assert_eq!(
+        interior_settled.blocks.len(),
+        1,
+        "FoldThroughEdge should fold E with an interior settlement into A"
+    );
+    assert_eq!(interior_settled.boundary_settlements.len(), 1);
+    assert_eq!(
+        interior_settled.boundary_settlements[0].block,
+        SelectedBlockId(0)
+    );
+    assert_eq!(
+        interior_settled.boundary_settlements[0].instruction_index, 1,
+        "interior settlement from E[0] must shift by A's original instruction count (1)"
+    );
+
+    let mut term_settled = build_through_edge(1);
+    contract(&mut term_settled, &constraints, &catalog).unwrap();
+    assert!(
+        term_settled.blocks.len() >= 2
+            && term_settled
+                .boundary_settlements
+                .iter()
+                .all(|s| term_settled.blocks.iter().any(|b| b.id == s.block)),
+        "FoldThroughEdge must not delete E when a settlement is anchored on E's Jump terminator"
+    );
+
+    // 3. FoldDirect: parallel-copy read-after-write hazard `[(v0 -> v1), (v1 -> v2)]` must
+    // block folding, while safe write-after-read `[(v1 -> v2), (v0 -> v1)]` folds cleanly.
+    let build_parallel_bindings = |hazard_order: bool| {
+        let mk_bind = |arg: u32, param: u32, val: u64| SelectedValueBinding {
+            semantic: ValueBinding {
+                parameter: ValueId::new(val).unwrap(),
+                argument: ValueId::new(val + 10).unwrap(),
+                scalar_type: u64_ty,
+            },
+            transport: SelectedValueTransport::Registers {
+                argument: VirtualRegisterId(arg),
+                parameter: VirtualRegisterId(param),
+            },
+        };
+        let bindings = if hazard_order {
+            vec![mk_bind(0, 1, 1), mk_bind(1, 2, 2)]
+        } else {
+            vec![mk_bind(1, 2, 2), mk_bind(0, 1, 1)]
+        };
+        SelectedFunction {
+            contracts: mk_contracts(
+                3,
+                Vec::new(),
+                vec![
+                    VirtualRegister {
+                        id: VirtualRegisterId(0),
+                        scalar_type: u64_ty,
+                        class: gpr_class,
+                        origin: VirtualRegisterOrigin::EntryParameter {
+                            source_value: ValueId::new(11).unwrap(),
+                            parameter_index: 0,
+                        },
+                        definition_site: None,
+                        entry_fixed_view: None,
+                    },
+                    VirtualRegister {
+                        id: VirtualRegisterId(1),
+                        scalar_type: u64_ty,
+                        class: gpr_class,
+                        origin: VirtualRegisterOrigin::BlockParameter {
+                            block: SelectedBlockId(1),
+                            parameter_index: 0,
+                            source_value: ValueId::new(1).unwrap(),
+                        },
+                        definition_site: None,
+                        entry_fixed_view: None,
+                    },
+                    VirtualRegister {
+                        id: VirtualRegisterId(2),
+                        scalar_type: u64_ty,
+                        class: gpr_class,
+                        origin: VirtualRegisterOrigin::BlockParameter {
+                            block: SelectedBlockId(1),
+                            parameter_index: 1,
+                            source_value: ValueId::new(2).unwrap(),
+                        },
+                        definition_site: None,
+                        entry_fixed_view: None,
+                    },
+                ],
+            ),
+            entry_block: SelectedBlockId(0),
+            blocks: vec![
+                SelectedBlock {
+                    id: SelectedBlockId(0),
+                    origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                    instructions: vec![
+                        instruction(
+                            SelectedInstructionId(0),
+                            SelectedInstructionKind::MaterializeI64 {
+                                value: semantic_vocabulary::IntegerValue::Unsigned(77),
+                            },
+                            keys.materialize_i64,
+                            &[VirtualRegisterId(1)],
+                            SelectedInstructionProvenance::default(),
+                            &catalog,
+                        )
+                        .unwrap(),
+                    ],
+                    terminator: SelectedTerminator::Jump {
+                        instruction: jump_inst(1, keys.jump, &catalog),
+                        successor: mk_succ(1, SelectedSuccessorRole::Semantic, bindings),
+                    },
+                },
+                SelectedBlock {
+                    id: SelectedBlockId(1),
+                    origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
+                    instructions: Vec::new(),
+                    terminator: SelectedTerminator::Return {
+                        instruction: instruction(
+                            SelectedInstructionId(2),
+                            SelectedInstructionKind::ReturnScalar,
+                            keys.return_i64,
+                            &[VirtualRegisterId(2)],
+                            SelectedInstructionProvenance::default(),
+                            &catalog,
+                        )
+                        .unwrap(),
+                        psi_return_edge: EdgeId::new(2).unwrap(),
+                    },
+                },
+            ]
+            .into(),
+        }
+    };
+
+    let mut hazard_func = build_parallel_bindings(true);
+    contract(&mut hazard_func, &constraints, &catalog).unwrap();
+    assert_eq!(
+        hazard_func.blocks.len(),
+        2,
+        "read-after-write binding order `[(v0 -> v1), (v1 -> v2)]` must not fold into sequential copies"
+    );
+
+    let mut safe_func = build_parallel_bindings(false);
+    contract(&mut safe_func, &constraints, &catalog).unwrap();
+    assert_eq!(
+        safe_func.blocks.len(),
+        1,
+        "write-after-read binding order `[(v1 -> v2), (v0 -> v1)]` is sequentially equivalent and should fold"
+    );
+}
+
+#[test]
+fn tail_duplicate_empty_returns_guards_conflicting_fixed_views_and_early_clobber() {
+    use crate::instruction_selection::selection::constraints::{instruction, row};
+    use selected_instructions::{VirtualRegister, VirtualRegisterId, VirtualRegisterOrigin};
+    use semantic_vocabulary::{IntegerSign, IntegerType, ScalarType, ValueId};
+    use std::sync::Arc;
+    use target::NativeTarget;
+
+    let env = register_environment::baseline_target_register_environment(NativeTarget::linux_x64())
+        .unwrap();
+    let catalog = env.constraints().clone();
+    let keys = env.selected_keys();
+    let gpr_class = row(&catalog, keys.copy_i64).unwrap().operands[0].class;
+    let ret_view = row(&catalog, keys.return_i64).unwrap().operands[0]
+        .fixed_view
+        .expect("linux_x64 return_i64 carries fixed rax view");
+    let other_view = env
+        .physical()
+        .model()
+        .view_named("rsi")
+        .expect("rsi view")
+        .id;
+    assert_ne!(ret_view, other_view);
+    let u64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+
+    let mk_succ = |block: u32| SelectedSuccessor {
+        block: SelectedBlockId(block),
+        source_target: BlockId::new(u64::from(block) + 1).unwrap(),
+        role: SelectedSuccessorRole::Semantic,
+        psi_edge: None,
+        bindings: Vec::new(),
+        structural_bindings: Vec::new(),
+        structural_case: None,
+        work: Vec::new(),
+    };
+    let mk_contracts = |machine: u64, virtual_registers: Vec<VirtualRegister>| {
+        Arc::new(SelectedFunctionContracts {
+            machine: MachineId::new(machine).unwrap(),
+            attachment: None,
+            provenance: Default::default(),
+            structural: None,
+            structural_block_parameters: Vec::new(),
+            outgoing_arguments: Vec::new(),
+            local_storage_slots: Vec::new(),
+            calls: Vec::new(),
+            normalized_foreign_calls: Vec::new(),
+            memory_accesses: Vec::new(),
+            boundary_settlements: Vec::new(),
+            virtual_registers,
+        })
+    };
+
+    // Negative twin 1: trailing `CopyI64(entry_rsi -> tmp)` must not collapse `tmp` directly into
+    // `ReturnScalar(fixed rax)`, which would assign conflicting fixed views to `entry_rsi`.
+    let mut conflict_func = SelectedFunction {
+        contracts: mk_contracts(
+            1,
+            vec![
+                VirtualRegister {
+                    id: VirtualRegisterId(0),
+                    scalar_type: u64_ty,
+                    class: gpr_class,
+                    origin: VirtualRegisterOrigin::EntryParameter {
+                        source_value: ValueId::new(1).unwrap(),
+                        parameter_index: 0,
+                    },
+                    definition_site: None,
+                    entry_fixed_view: Some(other_view),
+                },
+                VirtualRegister {
+                    id: VirtualRegisterId(1),
+                    scalar_type: u64_ty,
+                    class: gpr_class,
+                    origin: VirtualRegisterOrigin::InstructionResult {
+                        instruction: SelectedInstructionId(0),
+                        source_value: ValueId::new(2).unwrap(),
+                    },
+                    definition_site: None,
+                    entry_fixed_view: None,
+                },
+            ],
+        ),
+        entry_block: SelectedBlockId(0),
+        blocks: vec![
+            SelectedBlock {
+                id: SelectedBlockId(0),
+                origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                instructions: vec![
+                    instruction(
+                        SelectedInstructionId(0),
+                        SelectedInstructionKind::CopyI64,
+                        keys.copy_i64,
+                        &[VirtualRegisterId(0), VirtualRegisterId(1)],
+                        SelectedInstructionProvenance::default(),
+                        &catalog,
+                    )
+                    .unwrap(),
+                ],
+                terminator: SelectedTerminator::Jump {
+                    instruction: jump_inst(1, keys.jump, &catalog),
+                    successor: mk_succ(1),
+                },
+            },
+            SelectedBlock {
+                id: SelectedBlockId(1),
+                origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
+                instructions: Vec::new(),
+                terminator: SelectedTerminator::Return {
+                    instruction: instruction(
+                        SelectedInstructionId(2),
+                        SelectedInstructionKind::ReturnScalar,
+                        keys.return_i64,
+                        &[VirtualRegisterId(1)],
+                        SelectedInstructionProvenance::default(),
+                        &catalog,
+                    )
+                    .unwrap(),
+                    psi_return_edge: EdgeId::new(1).unwrap(),
+                },
+            },
+        ]
+        .into(),
+    };
+    let mut removed = vec![false; conflict_func.blocks.len()];
+    let mut next_inst_id = 10u32;
+    assert!(super::tail_duplicate_empty_returns(
+        &mut conflict_func,
+        &[],
+        &mut removed,
+        &mut next_inst_id,
+    ));
+    assert_eq!(
+        conflict_func.blocks[0].instructions.len(),
+        1,
+        "copy from entry register in conflicting fixed view (rsi vs rax) must be preserved"
+    );
+    let SelectedTerminator::Return {
+        instruction: ret, ..
+    } = &conflict_func.blocks[0].terminator
+    else {
+        panic!("expected tail-duplicated Return");
+    };
+    assert_eq!(ret.operands[0].virtual_register, VirtualRegisterId(1));
+
+    // Negative twin 2: return block carrying an `early_clobber` CopyI64 must not be tail-duplicated
+    // by dropping that copy.
+    let mut ec_copy = instruction(
+        SelectedInstructionId(2),
+        SelectedInstructionKind::CopyI64,
+        keys.copy_i64,
+        &[VirtualRegisterId(0), VirtualRegisterId(1)],
+        SelectedInstructionProvenance::default(),
+        &catalog,
+    )
+    .unwrap();
+    ec_copy.operands[1].early_clobber = true;
+    let mut ec_func = SelectedFunction {
+        contracts: mk_contracts(
+            2,
+            vec![
+                VirtualRegister {
+                    id: VirtualRegisterId(0),
+                    scalar_type: u64_ty,
+                    class: gpr_class,
+                    origin: VirtualRegisterOrigin::InstructionResult {
+                        instruction: SelectedInstructionId(0),
+                        source_value: ValueId::new(1).unwrap(),
+                    },
+                    definition_site: None,
+                    entry_fixed_view: None,
+                },
+                VirtualRegister {
+                    id: VirtualRegisterId(1),
+                    scalar_type: u64_ty,
+                    class: gpr_class,
+                    origin: VirtualRegisterOrigin::InstructionResult {
+                        instruction: SelectedInstructionId(2),
+                        source_value: ValueId::new(2).unwrap(),
+                    },
+                    definition_site: None,
+                    entry_fixed_view: None,
+                },
+            ],
+        ),
+        entry_block: SelectedBlockId(0),
+        blocks: vec![
+            SelectedBlock {
+                id: SelectedBlockId(0),
+                origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                instructions: vec![
+                    instruction(
+                        SelectedInstructionId(0),
+                        SelectedInstructionKind::MaterializeI64 {
+                            value: semantic_vocabulary::IntegerValue::Unsigned(5),
+                        },
+                        keys.materialize_i64,
+                        &[VirtualRegisterId(0)],
+                        SelectedInstructionProvenance::default(),
+                        &catalog,
+                    )
+                    .unwrap(),
+                ],
+                terminator: SelectedTerminator::Jump {
+                    instruction: jump_inst(1, keys.jump, &catalog),
+                    successor: mk_succ(1),
+                },
+            },
+            SelectedBlock {
+                id: SelectedBlockId(1),
+                origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
+                instructions: vec![ec_copy],
+                terminator: SelectedTerminator::Return {
+                    instruction: instruction(
+                        SelectedInstructionId(3),
+                        SelectedInstructionKind::ReturnScalar,
+                        keys.return_i64,
+                        &[VirtualRegisterId(1)],
+                        SelectedInstructionProvenance::default(),
+                        &catalog,
+                    )
+                    .unwrap(),
+                    psi_return_edge: EdgeId::new(1).unwrap(),
+                },
+            },
+        ]
+        .into(),
+    };
+    let mut removed_ec = vec![false; ec_func.blocks.len()];
+    let mut next_ec_id = 10u32;
+    assert!(
+        !super::tail_duplicate_empty_returns(&mut ec_func, &[], &mut removed_ec, &mut next_ec_id),
+        "early_clobber copy inside return block must block tail duplication"
+    );
+
+    // Positive twin: clean unpinned CopyI64 inside return block tail-duplicates cleanly.
+    ec_func.blocks[1].instructions[0].operands[1].early_clobber = false;
+    assert!(super::tail_duplicate_empty_returns(
+        &mut ec_func,
+        &[],
+        &mut removed_ec,
+        &mut next_ec_id,
+    ));
+    let SelectedTerminator::Return {
+        instruction: ret, ..
+    } = &ec_func.blocks[0].terminator
+    else {
+        panic!("expected tail-duplicated Return");
+    };
+    assert_eq!(ret.operands[0].virtual_register, VirtualRegisterId(0));
+}
+
+#[test]
+fn forward_fixed_views_preserves_foreign_call_defining_copy_and_early_clobber() {
+    use crate::instruction_selection::selection::constraints::{instruction, row};
+    use selected_instructions::{
+        SelectedNormalizedForeignCall, VirtualRegister, VirtualRegisterId, VirtualRegisterOrigin,
+    };
+    use semantic_vocabulary::{
+        BoundaryMachineId, IntegerSign, IntegerType, OperationId, ScalarType, ValueId,
+    };
+    use std::sync::Arc;
+    use target::{ForeignLocatorCandidate, NativeTarget, TargetProfile};
+
+    let env = register_environment::baseline_target_register_environment(NativeTarget::linux_x64())
+        .unwrap();
+    let catalog = env.constraints().clone();
+    let keys = env.selected_keys();
+    let gpr_class = row(&catalog, keys.copy_i64).unwrap().operands[0].class;
+    let rax_view = row(&catalog, keys.return_i64).unwrap().operands[0]
+        .fixed_view
+        .expect("linux_x64 return_i64 fixed rax view");
+    let u64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+    let foreign_op = OperationId::new(77).unwrap();
+
+    let make_foreign_call = || {
+        let target_profile = TargetProfile::LinuxX64;
+        let entry_plan = calling_conventions::evaluate_ordinary_boundary_entry_plan(
+            calling_conventions::CallingPolicy::native_for_target(target_profile.native_target()),
+            &calling_conventions::CallSignature {
+                parameters: Vec::new(),
+                result: None,
+            },
+        )
+        .unwrap()
+        .plan()
+        .clone();
+        let locator = target::normalize_foreign_locator(
+            ForeignLocatorCandidate::ElfVersioned {
+                object: b"libc.so.6".to_vec(),
+                symbol: b"memcpy".to_vec(),
+                version: b"GLIBC_2.14".to_vec(),
+            },
+            target_profile,
+        )
+        .unwrap();
+        SelectedNormalizedForeignCall {
+            instruction: SelectedInstructionId(99),
+            invocation_site: foreign_op.into(),
+            call: target_vocabulary::LegalizedNormalizedForeignCall {
+                suspension_crossing: None,
+                boundary: BoundaryMachineId::new(1).unwrap(),
+                provider_execution: target_vocabulary::ExternalExecutionBinding::NativeBinding(
+                    target_vocabulary::NativeBindingExecution::from_commitments(
+                        [1; 32], [2; 32], [3; 32],
+                    )
+                    .unwrap(),
+                ),
+                binding: target_vocabulary::NormalizedForeignCallBinding {
+                    boundary_entry_plan: entry_plan,
+                    mechanism: target_vocabulary::NormalizedForeignCallMechanism::BuildImport {
+                        stack: target_vocabulary::NativeBindingStack::Hosted,
+                        locator,
+                        receipt: [1; 32],
+                        requirement_identity: "TestForeign::copy".to_owned(),
+                    },
+                },
+                scalar_arguments: Vec::new(),
+                structural_arguments: Vec::new(),
+                structural_indices: Vec::new(),
+                descriptor_input: None,
+                result: target_vocabulary::TargetBoundaryResult::Unit,
+                callbacks: Vec::new(),
+            },
+            effect: operation_evidence::provenance::EffectLink {
+                input: 1,
+                output: 2,
+            },
+            ownership: Vec::new(),
+        }
+    };
+
+    let build = |protect_foreign: bool, early_clobber_copy: bool| {
+        let mut copy1_prov = SelectedInstructionProvenance::default();
+        if protect_foreign {
+            copy1_prov.operations.push(foreign_op);
+        }
+        let mut copy1 = instruction(
+            SelectedInstructionId(0),
+            SelectedInstructionKind::CopyI64,
+            keys.copy_i64,
+            &[VirtualRegisterId(0), VirtualRegisterId(1)],
+            copy1_prov,
+            &catalog,
+        )
+        .unwrap();
+        if early_clobber_copy {
+            copy1.operands[1].early_clobber = true;
+        }
+        let copy2 = instruction(
+            SelectedInstructionId(1),
+            SelectedInstructionKind::CopyI64,
+            keys.copy_i64,
+            &[VirtualRegisterId(1), VirtualRegisterId(2)],
+            SelectedInstructionProvenance::default(),
+            &catalog,
+        )
+        .unwrap();
+        SelectedFunction {
+            contracts: Arc::new(SelectedFunctionContracts {
+                machine: MachineId::new(1).unwrap(),
+                attachment: None,
+                provenance: Default::default(),
+                structural: None,
+                structural_block_parameters: Vec::new(),
+                outgoing_arguments: Vec::new(),
+                local_storage_slots: Vec::new(),
+                calls: Vec::new(),
+                normalized_foreign_calls: if protect_foreign {
+                    vec![make_foreign_call()]
+                } else {
+                    Vec::new()
+                },
+                memory_accesses: Vec::new(),
+                boundary_settlements: Vec::new(),
+                virtual_registers: vec![
+                    VirtualRegister {
+                        id: VirtualRegisterId(0),
+                        scalar_type: u64_ty,
+                        class: gpr_class,
+                        origin: VirtualRegisterOrigin::EntryParameter {
+                            source_value: ValueId::new(1).unwrap(),
+                            parameter_index: 0,
+                        },
+                        definition_site: None,
+                        entry_fixed_view: Some(rax_view),
+                    },
+                    VirtualRegister {
+                        id: VirtualRegisterId(1),
+                        scalar_type: u64_ty,
+                        class: gpr_class,
+                        origin: VirtualRegisterOrigin::InstructionResult {
+                            instruction: SelectedInstructionId(0),
+                            source_value: ValueId::new(2).unwrap(),
+                        },
+                        definition_site: None,
+                        entry_fixed_view: None,
+                    },
+                    VirtualRegister {
+                        id: VirtualRegisterId(2),
+                        scalar_type: u64_ty,
+                        class: gpr_class,
+                        origin: VirtualRegisterOrigin::InstructionResult {
+                            instruction: SelectedInstructionId(1),
+                            source_value: ValueId::new(3).unwrap(),
+                        },
+                        definition_site: None,
+                        entry_fixed_view: None,
+                    },
+                ],
+            }),
+            entry_block: SelectedBlockId(0),
+            blocks: vec![SelectedBlock {
+                id: SelectedBlockId(0),
+                origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                instructions: vec![copy1, copy2],
+                terminator: SelectedTerminator::Return {
+                    instruction: instruction(
+                        SelectedInstructionId(2),
+                        SelectedInstructionKind::ReturnScalar,
+                        keys.return_i64,
+                        &[VirtualRegisterId(2)],
+                        SelectedInstructionProvenance::default(),
+                        &catalog,
+                    )
+                    .unwrap(),
+                    psi_return_edge: EdgeId::new(1).unwrap(),
+                },
+            }]
+            .into(),
+        }
+    };
+
+    // Negative twin 1: protected foreign-call defining copy must not be deleted even after forwarding.
+    let mut foreign_func = build(true, false);
+    super::forward_fixed_views(&mut foreign_func, env.physical());
+    assert_eq!(
+        foreign_func.blocks[0].instructions.len(),
+        2,
+        "copy tagged with a normalized foreign-call operation must not be deleted"
+    );
+
+    // Negative twin 2: early_clobber copy must not be forwarded.
+    let mut ec_func = build(false, true);
+    super::forward_fixed_views(&mut ec_func, env.physical());
+    assert_eq!(ec_func.blocks[0].instructions.len(), 2);
+    assert_eq!(
+        ec_func.blocks[0].instructions[1].operands[0].virtual_register,
+        VirtualRegisterId(1),
+        "early_clobber copy must not be treated as a pure forwarding copy"
+    );
+
+    // Positive twin: plain copy forwards and deletes the dead intermediate copy.
+    let mut plain_func = build(false, false);
+    super::forward_fixed_views(&mut plain_func, env.physical());
+    assert_eq!(
+        plain_func.blocks[0].instructions.len(),
+        1,
+        "unprotected dead alias copy should be removed after forwarding"
+    );
+    assert_eq!(
+        plain_func.blocks[0].instructions[0].operands[0].virtual_register,
+        VirtualRegisterId(0)
+    );
+}
