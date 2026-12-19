@@ -3,6 +3,7 @@
 // Mirrors `source-rust/foundation/record-storage/writer.rs` & `values.rs` 1:1
 // in the self-host Omega subset with zero heap allocations.
 
+use {omega}/language/core/numeric/numeric_policy.omg;
 use {wire}/codec_bytes.omg as cb;
 use limits.omg as lim;
 use {omega}/language/core/wire/compact_binary.omg as compact;
@@ -658,4 +659,329 @@ public machine rw_shared_identity(
     let res: SharedIdentityResult = rw_shared_identity_slice(@mutable h, @mutable w.shared_keys[..], type_tag, ptr_id, len);
     rw_header_write(w, h);
     res
+}
+
+// =========================================================================
+// #20367 O(1) flat open-addressed `SharedValues::Table` (identity 0 = empty,
+// power-of-two capacity, 70% max load factor, rehash, and in-place clear)
+// =========================================================================
+
+const SHARED_KEY_MIX: u64 = 5871781006564002453u64; // 0x517cc1b727220a95
+
+machine shared_key_mix_word(
+    acc: u64,
+    word: u64
+) -> u64
+    reaches none
+{
+    let rot: u64 = ((acc & 576460752303423487u64) << 5u64) | (acc >> 59u64);
+    let xored: u64 = rot ^ word;
+    let xw: u64 in |numeric_policy|::Wrapping = xored as + |numeric_policy|::Wrapping;
+    let mw: u64 in |numeric_policy|::Wrapping = SHARED_KEY_MIX as + |numeric_policy|::Wrapping;
+    let prod: u64 in |numeric_policy|::Wrapping = xw * mw;
+    prod as - |numeric_policy|::Wrapping
+}
+
+machine hash_shared_key(
+    type_tag: u64,
+    ptr_id: u64,
+    len: u64
+) -> u64
+    reaches none
+{
+    let h1: u64 = shared_key_mix_word(0u64, type_tag);
+    let h2: u64 = shared_key_mix_word(h1, ptr_id);
+    shared_key_mix_word(h2, len)
+}
+
+machine is_pow2_slots(
+    slot_cap: u64
+) -> bool
+    reaches none
+{
+    slot_cap >= 2u64 && (slot_cap & (slot_cap - 1u64)) == 0u64
+}
+
+/// Returns true when inserting one more entry into a table of `slot_cap` slots
+/// would exceed the `#20367` 70% max load factor (or `slot_cap` is not a power of two).
+public machine rw_shared_table_needs_grow(
+    count: u64,
+    slot_cap: u64
+) -> bool
+    reaches none
+{
+    transition !is_pow2_slots(slot_cap) || count >= slot_cap {
+        true -> true,
+        false -> {
+            transition count <= 1844674407370955160u64 && slot_cap <= 1844674407370955161u64 {
+                false -> true,
+                true -> (count + 1u64) * 10u64 > slot_cap * 7u64
+            }
+        }
+    }
+}
+
+/// Clears all slots in-place (`identity = 0`) and resets `h.shared_count = 0`
+/// for zero-allocation writer reuse (`#20367` + `#21667`).
+public machine rw_shared_table_clear(
+    h: @mutable RecordWriterHeader,
+    slots: @mutable [SharedKeyEntry]
+)
+    reaches none
+{
+    clear_loop(slots, 0u64);
+    h.shared_count = 0u64;
+
+    machine clear_loop(
+        slots: @mutable [SharedKeyEntry],
+        idx: u64
+    )
+        requires idx <= slots.length
+        reaches none
+        terminates by slots.length - idx
+    {
+        transition idx < slots.length {
+            false -> {},
+            true -> {
+                slots[idx] = SharedKeyEntry { type_tag: 0u64, ptr_id: 0u64, len: 0u64, identity: 0u64 };
+                clear_loop(slots, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine insert_rehashed_entry(
+    dst: @mutable [SharedKeyEntry],
+    mask: u64,
+    entry: SharedKeyEntry,
+    slot_idx: u64,
+    probes: u64
+) -> bool
+    requires dst.length >= 2u64 && mask == dst.length - 1u64 && slot_idx < dst.length && probes <= dst.length
+    reaches none
+    terminates by dst.length - probes
+{
+    transition probes < dst.length {
+        false -> false,
+        true -> {
+            match dst[slot_idx].identity == 0u64 {
+                true -> {
+                    dst[slot_idx] = entry;
+                    true
+                },
+                false -> {
+                    let next_idx: u64 = (slot_idx + 1u64) & mask;
+                    transition next_idx < dst.length {
+                        false -> false,
+                        true -> insert_rehashed_entry(dst, mask, entry, next_idx, probes + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Rehashes all live entries (`identity != 0`) from `old_slots` into a larger
+/// power-of-two `new_slots` table (`#20367` `SharedValues::grow_table` 1:1).
+public machine rw_shared_table_rehash(
+    old_slots: @[SharedKeyEntry],
+    new_slots: @mutable [SharedKeyEntry]
+) -> bool
+    reaches none
+{
+    transition new_slots.length < 2u64 || !is_pow2_slots(new_slots.length) {
+        true -> false,
+        false -> {
+            zero_new_slots(new_slots, 0u64);
+            let mask: u64 = new_slots.length - 1u64;
+            rehash_loop(old_slots, new_slots, mask, 0u64)
+        }
+    }
+
+    machine zero_new_slots(
+        slots: @mutable [SharedKeyEntry],
+        idx: u64
+    )
+        requires idx <= slots.length
+        reaches none
+        terminates by slots.length - idx
+    {
+        transition idx < slots.length {
+            false -> {},
+            true -> {
+                slots[idx] = SharedKeyEntry { type_tag: 0u64, ptr_id: 0u64, len: 0u64, identity: 0u64 };
+                zero_new_slots(slots, idx + 1u64)
+            }
+        }
+    }
+
+    machine rehash_loop(
+        old_slots: @[SharedKeyEntry],
+        new_slots: @mutable [SharedKeyEntry],
+        mask: u64,
+        idx: u64
+    ) -> bool
+        requires new_slots.length >= 2u64 && mask == new_slots.length - 1u64 && idx <= old_slots.length
+        reaches none
+        terminates by old_slots.length - idx
+    {
+        transition idx < old_slots.length {
+            false -> true,
+            true -> {
+                let entry: SharedKeyEntry = old_slots[idx];
+                transition entry.identity == 0u64 {
+                    true -> rehash_loop(old_slots, new_slots, mask, idx + 1u64),
+                    false -> {
+                        let start_idx: u64 = hash_shared_key(entry.type_tag, entry.ptr_id, entry.len) & mask;
+                        transition start_idx < new_slots.length {
+                            false -> false,
+                            true ->
+                                match insert_rehashed_entry(new_slots, mask, entry, start_idx, 0u64) {
+                                    false -> false,
+                                    true -> rehash_loop(old_slots, new_slots, mask, idx + 1u64)
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// 1:1 port of `#20367` `SharedValues::Table`: O(1) open-addressed linear-probing
+/// lookup and insertion over a power-of-two `slots` slice (identity `0` = empty).
+/// Fails closed with `REC_ERR_BUFFER_CAP` when `slots` needs growth (70% load
+/// factor) so callers can grow and call `rw_shared_table_rehash`.
+public machine rw_shared_identity_table(
+    h: @mutable RecordWriterHeader,
+    slots: @mutable [SharedKeyEntry],
+    type_tag: u64,
+    ptr_id: u64,
+    len: u64
+) -> SharedIdentityResult
+    reaches none
+{
+    transition slots.length < 2u64 || !is_pow2_slots(slots.length) {
+        true -> SharedIdentityResult {
+                status: |lim|::status_err(|lim|::REC_ERR_BUFFER_CAP, h.pos),
+                identity: 0u64,
+                first: false
+            },
+        false -> {
+            let mask: u64 = slots.length - 1u64;
+            let start_idx: u64 = hash_shared_key(type_tag, ptr_id, len) & mask;
+            transition start_idx < slots.length {
+                false -> SharedIdentityResult {
+                        status: |lim|::status_err(|lim|::REC_ERR_BUFFER_CAP, h.pos),
+                        identity: 0u64,
+                        first: false
+                    },
+                true -> probe_loop(h, slots, mask, type_tag, ptr_id, len, start_idx, 0u64)
+            }
+        }
+    }
+
+    machine probe_loop(
+        header: @mutable RecordWriterHeader,
+        slots: @mutable [SharedKeyEntry],
+        mask: u64,
+        type_tag: u64,
+        ptr_id: u64,
+        len: u64,
+        slot_idx: u64,
+        probes: u64
+    ) -> SharedIdentityResult
+        requires slots.length >= 2u64 && mask == slots.length - 1u64 && slot_idx < slots.length && probes <= slots.length
+        reaches none
+        terminates by slots.length - probes
+    {
+        transition probes < slots.length {
+            false -> SharedIdentityResult {
+                    status: |lim|::status_err(|lim|::REC_ERR_BUFFER_CAP, header.pos),
+                    identity: 0u64,
+                    first: false
+                },
+            true -> {
+                let existing: SharedKeyEntry = slots[slot_idx];
+                transition existing.identity == 0u64 {
+                    true -> insert_at_empty_slot(header, slots, slot_idx, type_tag, ptr_id, len),
+                    false -> {
+                        match existing.type_tag == type_tag && existing.ptr_id == ptr_id && existing.len == len {
+                            true -> SharedIdentityResult {
+                                    status: |lim|::status_ok(header.pos),
+                                    identity: existing.identity,
+                                    first: false
+                                },
+                            false -> {
+                                let next_idx: u64 = (slot_idx + 1u64) & mask;
+                                transition next_idx < slots.length {
+                                    false ->
+                                        SharedIdentityResult {
+                                            status: |lim|::status_err(|lim|::REC_ERR_BUFFER_CAP, header.pos),
+                                            identity: 0u64,
+                                            first: false
+                                        },
+                                    true -> probe_loop(header, slots, mask, type_tag, ptr_id, len, next_idx, probes + 1u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine insert_at_empty_slot(
+        header: @mutable RecordWriterHeader,
+        slots: @mutable [SharedKeyEntry],
+        slot_idx: u64,
+        type_tag: u64,
+        ptr_id: u64,
+        len: u64
+    ) -> SharedIdentityResult
+        requires slot_idx < slots.length
+        reaches none
+    {
+        match header.has_external && header.external_type_tag == type_tag {
+            true -> SharedIdentityResult {
+                    status: |lim|::status_err(|lim|::REC_ERR_EXTERNAL_SECOND, header.pos),
+                    identity: 0u64,
+                    first: false
+                },
+            false ->
+                match header.remaining_elements == 0u64 {
+                    true -> SharedIdentityResult {
+                            status: |lim|::status_err(|lim|::REC_ERR_ELEM_LIMIT, header.pos),
+                            identity: 0u64,
+                            first: false
+                        },
+                    false -> {
+                        let count: u64 = header.shared_count;
+                        transition rw_shared_table_needs_grow(count, slots.length) || count >= 18446744073709551615u64 {
+                            true -> SharedIdentityResult {
+                                    status: |lim|::status_err(|lim|::REC_ERR_BUFFER_CAP, header.pos),
+                                    identity: 0u64,
+                                    first: false
+                                },
+                            false -> {
+                                header.remaining_elements = header.remaining_elements - 1u64;
+                                let identity: u64 = count + 1u64;
+                                slots[slot_idx] = SharedKeyEntry {
+                                    type_tag: type_tag,
+                                    ptr_id: ptr_id,
+                                    len: len,
+                                    identity: identity
+                                };
+                                header.shared_count = identity;
+                                SharedIdentityResult {
+                                    status: |lim|::status_ok(header.pos),
+                                    identity: identity,
+                                    first: true
+                                }
+                            }
+                        }
+                    }
+                }
+        }
+    }
 }
