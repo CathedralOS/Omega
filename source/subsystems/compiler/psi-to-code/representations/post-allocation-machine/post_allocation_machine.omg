@@ -1,6 +1,8 @@
-// Unified parent facade wiring `body-facts` (`backend_body_facts`) and all 4
-// direct `post_allocation_machine` modules (`adapters`, `instructions`,
-// `operands`, and `program`).
+// Post-allocation machine representation entry point (`post_allocation_machine`).
+//
+// Directory map:
+// - Root: `post_allocation_machine.omg` (entry facade), `adapters.omg`, `instructions.omg`, `operands.omg`, `program.omg`
+// - `body-facts/`: body facts subpackage (`backend_body_facts`)
 
 use {backend_body_facts}/body_facts.omg as bf;
 use adapters.omg as ad;

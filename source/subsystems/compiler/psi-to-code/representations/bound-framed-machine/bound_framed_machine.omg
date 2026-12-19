@@ -1,3 +1,11 @@
+// Bound framed machine representation entry point (`bound_framed_machine`).
+//
+// Directory map:
+// - `bound_framed_machine.omg`: bound function bodies and validation
+// - `bound_framed_machine_program.omg`: bound framed machine program containers
+// - `entries.omg`: bound fixed activation calls and entries
+// - `issuer.omg`: binding issuers and origins
+//
 // Stage 09's installation binding binds the selected frame and installation resources
 // before stage 11 encodes them.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/bound-framed-machine/bound_framed_machine.rs` 1:1.

@@ -5,7 +5,6 @@ use {physical_recipes}/frame_and_imports.omg as pr_fi;
 use issuer.omg as iss;
 use entries.omg as ent;
 use encoded.omg as enc;
-use encoded_entrypoints.omg as ep;
 
 public trait EncodedBodyTests {
     machine run()
@@ -216,13 +215,13 @@ public machine test_wired_encoded_entrypoints()
     satisfies EncodedBodyTests::run
     crashes? Trap
 {
-    let issuer: |iss|::EncodingIssuer = |ep|::encoded_encoder();
+    let issuer: |iss|::EncodingIssuer = |iss|::encoder();
     mutable bad_issuer: |iss|::EncodingIssuer;
-    require_true(|ep|::encoded_issuer_is_valid(issuer));
-    require_true(!|ep|::encoded_issuer_is_valid(bad_issuer));
+    require_true(|iss|::issuer_is_valid(issuer));
+    require_true(!|iss|::issuer_is_valid(bad_issuer));
 
-    let fixed_call: |ent|::IssuedFixedActivationCall = |ep|::encoded_issue_fixed_activation_call(issuer, 0u8, 16u64, 4u32, 0u64);
+    let fixed_call: |ent|::IssuedFixedActivationCall = |ent|::issue_fixed_activation_call(issuer, 0u8, 16u64, 4u32, 0u64);
     let calls: [|ent|::IssuedFixedActivationCall; 1] = [fixed_call];
     mutable empty_body: |enc|::EncodedFunctionBody;
-    require_true(!|ep|::encoded_function_body_is_valid(empty_body, @calls[..]));
+    require_true(!|enc|::encoded_function_body_is_valid(empty_body, @calls[..]));
 }

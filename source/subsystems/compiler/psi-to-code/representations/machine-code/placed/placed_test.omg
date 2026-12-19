@@ -1,6 +1,5 @@
 use branches.omg as br;
 use placed.omg as pl;
-use placed_entrypoints.omg as ep;
 
 public trait PlacedBodyTests {
     machine run()
@@ -436,12 +435,12 @@ public machine test_wired_placed_entrypoints()
             checked_end: 8u64
         }
     ];
-    require_true(|ep|::placed_checked_branches_contains(@rows[..], 20u64));
-    require_true(!|ep|::placed_checked_branches_contains(@rows[..], 15u64));
+    require_true(|br|::checked_branches_contains(@rows[..], 20u64));
+    require_true(!|br|::checked_branches_contains(@rows[..], 15u64));
 
     mutable ev_yes: |pl|::PlacedBodyEvidenceSummary;
     ev_yes.has_installed_branch_checks = true;
     mutable ev_no: |pl|::PlacedBodyEvidenceSummary;
-    require_true(|ep|::placed_body_has_branch_checks(ev_yes));
-    require_true(!|ep|::placed_body_has_branch_checks(ev_no));
+    require_true(|pl|::placed_body_has_branch_checks(ev_yes));
+    require_true(!|pl|::placed_body_has_branch_checks(ev_no));
 }

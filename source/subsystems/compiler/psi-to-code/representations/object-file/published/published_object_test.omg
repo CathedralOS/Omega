@@ -2,7 +2,7 @@ use sections.omg as sec;
 use foreign_calls.omg as fc;
 use entries.omg as ent;
 use publication.omg as pubmod;
-use published_object_entrypoints.omg as poe;
+use published.omg as poe;
 
 public trait PublishedObjectTests {
     machine run()

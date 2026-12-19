@@ -1,6 +1,8 @@
-// Parent facade wiring all 4 direct `object_file` modules (`names`, `object_plan`,
-// `relocation_free_object`, `target_matrix`) plus child package `published`
-// (`published_object`) into `object_file`.
+// Object-file representation entry point (`object_file`).
+//
+// Directory map:
+// - Root: `object_file.omg` (entry facade), `names.omg`, `object_plan.omg`, `relocation_free_object.omg`, `target_matrix.omg`
+// - `published/`: published object representation subpackage
 
 use {wire}/codec_bytes.omg as cb;
 use {backend_calling_conventions}/layout/frame_unwind.omg as fu;

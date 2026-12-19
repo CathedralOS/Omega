@@ -11,7 +11,7 @@ use {encoding_admission_row_validation}/row_validation.omg as rv;
 use layout_geometry.omg as lg;
 use frame_address.omg as fa;
 use validate_encoding.omg as ve;
-use encoding_admission_entrypoints.omg as ep;
+use encoding_admission.omg as ep;
 
 public data EaTestBufs {
     tramps: |lg|::TrampolineTable;
