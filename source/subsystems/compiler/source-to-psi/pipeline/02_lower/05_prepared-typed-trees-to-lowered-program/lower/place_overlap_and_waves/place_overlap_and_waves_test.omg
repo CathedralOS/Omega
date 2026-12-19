@@ -1,6 +1,6 @@
 use place_overlap.omg;
 use specialization_waves.omg;
-use place_overlap_and_waves_entrypoints.omg as entry;
+use place_overlap_and_waves.omg as entry;
 
 public trait Stage05PlaceOverlapAndWavesTests {
     machine run()

@@ -1,3 +1,11 @@
+// Package entry point for Stage 05 `callables/signature_fuel_and_lifted`.
+//
+// Directory map:
+// - `signature_fuel_and_lifted.omg`: package entry point wiring recursion fuel and lifted operation signatures.
+// - `lifted_operations.omg`: lifted operation signature lowering.
+// - `recursion_fuel.omg`: recursion fuel signature rules.
+// - `signature_fuel_and_lifted_test.omg`: Psi + native verification suite.
+
 use lifted_operations.omg as lo;
 use recursion_fuel.omg as rf;
 
@@ -120,15 +128,5 @@ public machine plan_unfolding_case_slice(
     dispatch_has_default: bool,
     arms: @[|rf|::UnfoldingArmSpec]
 ) -> |rf|::UnfoldingResult {
-    |rf|::plan_unfolding_case_slice(
-        has_ranked,
-        ranked_case,
-        ranked_arity,
-        depth,
-        measure_slot,
-        has_dispatch,
-        dispatch_subject_slot,
-        dispatch_has_default,
-        arms
-    )
+    |rf|::plan_unfolding_case_slice(has_ranked, ranked_case, ranked_arity, depth, measure_slot, has_dispatch, dispatch_subject_slot, dispatch_has_default, arms)
 }

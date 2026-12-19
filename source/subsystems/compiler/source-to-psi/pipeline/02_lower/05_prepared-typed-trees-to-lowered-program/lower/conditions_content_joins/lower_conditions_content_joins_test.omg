@@ -1,7 +1,7 @@
 use conditions.omg as cond;
 use content_equations.omg as eq;
 use join_reads.omg as jr;
-use conditions_content_joins_entrypoints.omg as entry;
+use conditions_content_joins.omg as entry;
 
 public trait Stage05LowerConditionsContentJoinsTests {
     machine run()

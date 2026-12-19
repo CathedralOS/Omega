@@ -1,4 +1,11 @@
-// Package facade wiring all sibling Stage 05 `read/storage/array_storage` modules.
+// Package entry point for Stage 05 `read/storage/array_storage`.
+//
+// Directory map:
+// - `array_storage.omg`: package entry point wiring array argument types and extents.
+// - `argument_types.omg`: array argument type lowering.
+// - `extents.omg`: static and dynamic array extent lowering.
+// - `array_storage_test.omg`: Psi + native verification suite.
+
 use argument_types.omg as at;
 use extents.omg as ex;
 

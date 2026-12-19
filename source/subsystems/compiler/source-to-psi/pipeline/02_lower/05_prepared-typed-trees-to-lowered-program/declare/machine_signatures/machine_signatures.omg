@@ -1,3 +1,11 @@
+// Package entry point for Stage 05 `declare/machine_signatures`.
+//
+// Directory map:
+// - `machine_signatures.omg`: package entry point wiring callable and machine signature declarations.
+// - `callable_signatures.omg`: callable signature table lowering.
+// - `signatures.omg`: machine signature declaration lowering.
+// - `machine_signatures_test.omg`: Psi + native verification suite.
+
 use callable_signatures.omg as csig;
 use signatures.omg as msig;
 

@@ -1,6 +1,6 @@
 use identity_tables.omg as idt;
 use mathematics.omg as math;
-use compilation_entrypoints.omg as comp_ep;
+use compilation.omg as comp_ep;
 
 public data Trap {}
 

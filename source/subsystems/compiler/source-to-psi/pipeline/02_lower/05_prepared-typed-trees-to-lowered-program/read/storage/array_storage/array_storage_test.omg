@@ -1,5 +1,5 @@
 use argument_types.omg as at;
-use array_storage_entrypoints.omg as ep;
+use array_storage.omg as ep;
 use extents.omg as ex;
 
 public trait Stage05ArrayStorageTests {

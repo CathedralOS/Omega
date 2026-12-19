@@ -1,5 +1,5 @@
 use members.omg as mem;
-use places_members_and_indices_entrypoints.omg as ep;
+use places_members_and_indices.omg as ep;
 use value_indices.omg as vi;
 
 public trait Stage05StoragePlacesMembersAndIndicesTests {

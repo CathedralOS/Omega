@@ -1,3 +1,11 @@
+// Package entry point for Stage 05 `components/machine_shape_and_components`.
+//
+// Directory map:
+// - `machine_shape_and_components.omg`: package entry point wiring machine shape and component grouping.
+// - `components.omg`: SCC component construction.
+// - `shape.omg`: machine signature and body shape extraction.
+// - `machine_shape_and_components_test.omg`: Psi + native verification suite.
+
 use components.omg as cp;
 use shape.omg as sh;
 

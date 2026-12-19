@@ -4,7 +4,7 @@
 
 use assembly_graph.omg as ag;
 use machine_order.omg as mo;
-use control_entrypoints.omg as entry;
+use control.omg as entry;
 
 public trait Stage05LoweringControlTests {
     machine run()

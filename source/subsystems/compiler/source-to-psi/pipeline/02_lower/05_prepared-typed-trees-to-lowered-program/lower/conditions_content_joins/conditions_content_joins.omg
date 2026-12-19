@@ -1,3 +1,12 @@
+// Package entry point for Stage 05 `lower/conditions_content_joins`.
+//
+// Directory map:
+// - `conditions_content_joins.omg`: package entry point wiring conditions, content equations, and join reads.
+// - `conditions.omg`: branch condition lowering.
+// - `content_equations.omg`: content equation lowering.
+// - `join_reads.omg`: join-read lowering.
+// - `lower_conditions_content_joins_test.omg`: Psi + native verification suite.
+
 use conditions.omg as cond;
 use content_equations.omg as eq;
 use join_reads.omg as jr;

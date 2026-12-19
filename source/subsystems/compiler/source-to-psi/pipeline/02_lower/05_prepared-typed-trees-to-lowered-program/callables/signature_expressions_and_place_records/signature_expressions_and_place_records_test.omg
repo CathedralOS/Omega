@@ -1,6 +1,6 @@
 use expressions.omg as e;
 use records.omg as r;
-use signature_expressions_and_place_records_entrypoints.omg as entry;
+use signature_expressions_and_place_records.omg as entry;
 
 public trait Stage05SignatureExpressionsAndRecordsTests {
     machine run()

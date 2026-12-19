@@ -1,5 +1,5 @@
 use patterns.omg as pat;
-use patterns_and_record_params_entrypoints.omg as ep;
+use patterns_and_record_params.omg as ep;
 use record_parameters.omg as rp;
 
 public trait Stage05StoragePatternsAndRecordParamsTests {

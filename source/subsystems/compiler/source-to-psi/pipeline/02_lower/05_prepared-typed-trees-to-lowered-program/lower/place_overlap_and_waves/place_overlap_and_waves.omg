@@ -1,3 +1,11 @@
+// Package entry point for Stage 05 `lower/place_overlap_and_waves`.
+//
+// Directory map:
+// - `place_overlap_and_waves.omg`: package entry point wiring place overlap checks and specialization waves.
+// - `place_overlap.omg`: place path overlap classification.
+// - `specialization_waves.omg`: specialization wave ordering.
+// - `place_overlap_and_waves_test.omg`: Psi + native verification suite.
+
 use place_overlap.omg as po;
 use specialization_waves.omg as sw;
 

@@ -1,3 +1,11 @@
+// Package entry point for Stage 05 `components/machine_contracts`.
+//
+// Directory map:
+// - `machine_contracts.omg`: package entry point wiring component contracts and machine descriptors.
+// - `contracts.omg`: machine component contract lowering.
+// - `machine.omg`: component machine lowering helpers.
+// - `machine_contracts_test.omg`: Psi + native verification suite.
+
 use contracts.omg as ct;
 use machine.omg as mc;
 

@@ -1,6 +1,6 @@
 use callable_signatures.omg as csig;
 use signatures.omg as msig;
-use machine_signatures_entrypoints.omg as entry;
+use machine_signatures.omg as entry;
 
 public trait Stage05MachineSignaturesTests {
     machine run()

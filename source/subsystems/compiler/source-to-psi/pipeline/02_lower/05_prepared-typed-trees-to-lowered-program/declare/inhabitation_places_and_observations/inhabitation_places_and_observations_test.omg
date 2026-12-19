@@ -1,7 +1,7 @@
 use byte_observations.omg as bobs;
 use calls.omg as cal;
 use inhabitation.omg as inh;
-use inhabitation_places_and_observations_entrypoints.omg as entrypoints;
+use inhabitation_places_and_observations.omg as entrypoints;
 use places.omg as plc;
 
 public trait Stage05InhabitationPlacesAndObservationsTests {

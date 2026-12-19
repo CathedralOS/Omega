@@ -1,4 +1,13 @@
-// Unified package entrypoints for stage05 inhabitation, places, and byte observations.
+// Package entry point for Stage 05 `declare/inhabitation_places_and_observations`.
+//
+// Directory map:
+// - `inhabitation_places_and_observations.omg`: package entry point wiring inhabitation, places, calls, and byte observations.
+// - `byte_observations.omg`: byte observation declaration lowering.
+// - `calls.omg`: declared call signature helpers.
+// - `inhabitation.omg`: type inhabitation declaration checks.
+// - `places.omg`: place declaration lowering.
+// - `inhabitation_places_and_observations_test.omg`: Psi + native verification suite.
+
 use byte_observations.omg;
 use calls.omg;
 use inhabitation.omg;
