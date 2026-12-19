@@ -317,12 +317,15 @@ public machine test_slot_arena_generations_spans_and_hierarchy(
     require_true(|sa|::slot_arena_validate_storage(2u64, true, @gens_mixed[..], @occ_all[..], @empty_free[..], 1u32, true) == |sa|::SLOT_STORAGE_ERR_FRESH_DISAGREES);
     require_true(|sa|::slot_arena_validate_storage(2u64, true, @gens_mixed[..], @occ_all[..], @empty_free[..], 1u32, false) == |sa|::SLOT_STORAGE_OK);
 
-    // Clear bumps fresh_generation and invalidates all earlier handles.
+    // Clear advances fresh_generation past every per-slot generation so prior handles (including `reused` at gen 2) never alias new rows.
     |sa|::slot_arena_clear(@mutable bufs.arena);
     require_true(bufs.arena.active_count == 0u64 && bufs.arena.implicit_slot_metadata);
     require_true(!|sa|::slot_arena_is_valid(@bufs.arena, second.handle));
+    require_true(!|sa|::slot_arena_is_valid(@bufs.arena, reused.handle));
     let after: |h|::OptHandle = |sa|::slot_arena_alloc(@mutable bufs.arena);
-    require_true(after.some && after.handle.generation == 2u32);
+    require_true(after.some && after.handle.arena_index == 1u32 && after.handle.generation == 3u32);
+    require_true(!|sa|::slot_arena_is_valid(@bufs.arena, reused.handle));
+    require_true(|sa|::slot_arena_is_valid(@bufs.arena, after.handle));
 
     // Hierarchy cycle detector: top-down tree uses zero chain pushes,
     // out-of-order acyclic chain succeeds via chain walk, cycles reject.
@@ -714,8 +717,11 @@ public machine test_ordered_root_arena(
     require_true(|ord|::ordered_roots_validate(@bufs.ordered, @mutable bufs.hset_a));
     require_true(bufs.hset_a.len == 2u64);
 
-    // Duplicate root must fail validation.
+    // Duplicate root and out-of-range root_len must fail validation.
     bufs.ordered.roots[1] = r2.handle;
+    require_true(!|ord|::ordered_roots_validate(@bufs.ordered, @mutable bufs.hset_a));
+    bufs.ordered.roots[1] = r0.handle;
+    bufs.ordered.root_len = |sa|::ARENA_MAX_SLOTS + 1u64;
     require_true(!|ord|::ordered_roots_validate(@bufs.ordered, @mutable bufs.hset_a));
 
     // Prefix-truncation fast path (0 moved handles) and first/last endpoints.
@@ -1619,6 +1625,33 @@ public machine test_unbounded_slice_views_and_index_hasher(
     require_true(sview.len == 270u64 && sview.active_count == 270u64);
     require_true(|sa|::slot_arena_view_resolve(@sview, @s_big_gens[..], @s_big_occ[..], s1_reused.handle).valid);
     require_true(!|sa|::slot_arena_view_resolve(@sview, @s_big_gens[..], @s_big_occ[..], s1.handle).valid);
+    let zero_res: |sa|::SlotResolveResult = |sa|::slot_arena_view_resolve(@sview, @s_big_gens[..], @s_big_occ[..], |h|::handle_invalid());
+    require_true(!zero_res.valid && zero_res.is_zero);
+
+    // HandleSetView spill must enforce the 50% load cap without mutating `spilled` on failure.
+    mutable tight_items: [|h|::Handle; 32];
+    mutable tight_buckets: [u32; 32];
+    mutable grown_items: [|h|::Handle; 32];
+    mutable grown_buckets: [u32; 64];
+    mutable tight_view: |hs|::HandleSetView = |hs|::hset_view_init(@tight_items[..], @mutable tight_buckets[..]);
+    insert_handle_range(@mutable tight_view, @mutable tight_items[..], @mutable tight_buckets[..], 1u64, 17u64);
+    require_true(tight_view.len == 16u64 && !tight_view.spilled);
+    let spill_blocked: |hs|::HandleInsertResult = |hs|::hset_view_insert(
+        @mutable tight_view,
+        @mutable tight_items[..],
+        @mutable tight_buckets[..],
+        |h|::handle_from_parts(17u32, 1u32)
+    );
+    require_true(!spill_blocked.ok && !spill_blocked.inserted && tight_view.len == 16u64 && !tight_view.spilled);
+    require_true(|hs|::hset_view_grow(@mutable tight_view, @tight_items[..], @mutable grown_items[..], @mutable grown_buckets[..]));
+    let spill_ok: |hs|::HandleInsertResult = |hs|::hset_view_insert(
+        @mutable tight_view,
+        @mutable grown_items[..],
+        @mutable grown_buckets[..],
+        |h|::handle_from_parts(17u32, 1u32)
+    );
+    require_true(spill_ok.ok && spill_ok.inserted && tight_view.len == 17u64 && tight_view.spilled);
+    require_true(|hs|::hset_view_contains(@tight_view, @grown_items[..], @grown_buckets[..], |h|::handle_from_parts(17u32, 1u32)));
 
     // 5. NormalizedIdentitySetView: grow past old 64-item cap (70 IDs) + union merge.
     mutable n_small: [u64; 8];

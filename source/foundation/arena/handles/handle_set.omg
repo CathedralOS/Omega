@@ -863,24 +863,29 @@ public machine hset_view_insert(
                                             view.len = view.len + 1u64;
                                             HandleInsertResult { ok: true, inserted: true }
                                         },
-                                        _ -> {
-                                            let spilled_ok: bool = hset_view_rehash_all(items, buckets, view.len, view.bucket_cap);
-                                            match spilled_ok {
+                                        _ ->
+                                            // Keep load factor <= 50% when spilling and never flip `spilled` on failure.
+                                            match view.len + 1u64 <= view.bucket_cap / 2u64 {
                                                 false -> HandleInsertResult { ok: false, inserted: false },
                                                 true -> {
-                                                    view.spilled = true;
-                                                    let slot_index: u64 = view.len;
-                                                    match hset_view_insert_bucket_entry(buckets, view.bucket_cap, handle, slot_index) {
+                                                    let spilled_ok: bool = hset_view_rehash_all(items, buckets, view.len, view.bucket_cap);
+                                                    match spilled_ok {
+                                                        false -> HandleInsertResult { ok: false, inserted: false },
                                                         true -> {
-                                                            items[slot_index] = handle;
-                                                            view.len = slot_index + 1u64;
-                                                            HandleInsertResult { ok: true, inserted: true }
-                                                        },
-                                                        _ -> HandleInsertResult { ok: false, inserted: false }
+                                                            let slot_index: u64 = view.len;
+                                                            match hset_view_insert_bucket_entry(buckets, view.bucket_cap, handle, slot_index) {
+                                                                true -> {
+                                                                    items[slot_index] = handle;
+                                                                    view.len = slot_index + 1u64;
+                                                                    view.spilled = true;
+                                                                    HandleInsertResult { ok: true, inserted: true }
+                                                                },
+                                                                _ -> HandleInsertResult { ok: false, inserted: false }
+                                                            }
+                                                        }
                                                     }
                                                 }
                                             }
-                                        }
                                     },
                                 _ -> {
                                     // Keep load factor <= 50% when spilled so probing stays O(1).

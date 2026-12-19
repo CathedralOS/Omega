@@ -265,11 +265,10 @@ public machine ordered_roots_validate(
     arena: @OrderedRootArena,
     seen: @mutable |hs|::HandleSet
 ) -> bool {
-    let root_count: u64 = match arena.root_len <= |sa|::ARENA_MAX_SLOTS {
-        true -> arena.root_len,
-        _ -> |sa|::ARENA_MAX_SLOTS
-    };
-    check_ascending(arena, seen, 0u64, 0u32, root_count)
+    match arena.root_len <= |sa|::ARENA_MAX_SLOTS {
+        false -> false,
+        true -> check_ascending(arena, seen, 0u64, 0u32, arena.root_len)
+    }
 
     machine check_ascending(
         arena: @OrderedRootArena,
