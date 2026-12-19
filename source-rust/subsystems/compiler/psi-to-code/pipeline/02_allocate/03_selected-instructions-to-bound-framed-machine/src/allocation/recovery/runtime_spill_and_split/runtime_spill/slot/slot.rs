@@ -2532,7 +2532,9 @@ fn find_surviving_binding_replacement(
             selected_instructions::VirtualRegisterOrigin::EntryParameter {
                 source_value, ..
             } if source_value == semantic_argument
-                && dominance.dominates(0, target_block_index) =>
+                && function
+                    .block_index(function.entry_block)
+                    .is_some_and(|entry| dominance.dominates(entry, target_block_index)) =>
             {
                 return Some(reg.id);
             }
@@ -2555,6 +2557,9 @@ fn find_surviving_binding_replacement(
                 && !already_elided.iter().any(|&(_, id)| id == instruction)
                 && instruction_block(function, instruction).is_some_and(|def_block| {
                     dominance.dominates(def_block, target_block_index)
+                        && (def_block != target_block_index
+                            || super::control(&function.blocks[def_block].terminator).0.id
+                                != instruction)
                 }) =>
             {
                 return Some(reg.id);
@@ -3519,5 +3524,142 @@ mod tests {
             semantic_vocabulary::ObligationId::new(8).unwrap(),
         );
         assert_eq!(is_compiler_spill_load64(&load), None);
+    }
+
+    #[test]
+    fn binding_replacement_uses_actual_entry_block_and_rejects_same_block_terminator_def() {
+        use selected_instructions::{
+            SelectedBlock, SelectedBlockId, SelectedBlockOrigin, SelectedFunction,
+            SelectedFunctionContracts, SelectedInstruction, SelectedInstructionId,
+            SelectedInstructionKind, SelectedSuccessor, SelectedSuccessorRole, SelectedTerminator,
+            VirtualRegister, VirtualRegisterOrigin,
+        };
+        use semantic_vocabulary::{
+            BlockId, EdgeId, IntegerSign, IntegerType, MachineId, ScalarType, ValueId,
+        };
+
+        let i64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Signed, 64).unwrap());
+        let gpr = register_model::RegisterClassId(0);
+        let semantic_arg = ValueId::new(99).unwrap();
+        let mk_inst = |id: u32, kind: SelectedInstructionKind| SelectedInstruction {
+            id: SelectedInstructionId(id),
+            kind,
+            constraint: register_model::RegisterConstraintKey::instruction(0),
+            operands: Vec::new(),
+            implicit_uses: Vec::new(),
+            implicit_defs: Vec::new(),
+            clobbers: Vec::new(),
+            provenance: Default::default(),
+        };
+        let mk_succ = |edge: u64, block: u32| SelectedSuccessor {
+            role: SelectedSuccessorRole::Semantic,
+            psi_edge: Some(EdgeId::new(edge).unwrap()),
+            block: SelectedBlockId(block),
+            source_target: BlockId::new(u64::from(block) + 1).unwrap(),
+            bindings: Vec::new(),
+            structural_bindings: Vec::new(),
+            structural_case: None,
+            work: Vec::new(),
+        };
+
+        // Block 0 is unreachable; block 1 is `entry_block` -> block 2 (target).
+        let entry_param = VirtualRegister {
+            id: VirtualRegisterId(0),
+            scalar_type: i64_ty,
+            class: gpr,
+            origin: VirtualRegisterOrigin::EntryParameter {
+                source_value: semantic_arg,
+                parameter_index: 0,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        };
+        let same_block_term_result = VirtualRegister {
+            id: VirtualRegisterId(1),
+            scalar_type: i64_ty,
+            class: gpr,
+            origin: VirtualRegisterOrigin::InstructionResult {
+                instruction: SelectedInstructionId(20),
+                source_value: semantic_arg,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        };
+        let function = SelectedFunction {
+            contracts: std::sync::Arc::new(SelectedFunctionContracts {
+                machine: MachineId::new(1).unwrap(),
+                attachment: None,
+                provenance: target_vocabulary::TerminalPsiProvenance::default(),
+                structural: None,
+                structural_block_parameters: Vec::new(),
+                local_storage_slots: Vec::new(),
+                outgoing_arguments: Vec::new(),
+                calls: Vec::new(),
+                normalized_foreign_calls: Vec::new(),
+                memory_accesses: Vec::new(),
+                boundary_settlements: Vec::new(),
+                virtual_registers: vec![entry_param, same_block_term_result],
+            }),
+            entry_block: SelectedBlockId(1),
+            blocks: selected_instructions::SelectedBlocks::from(vec![
+                SelectedBlock {
+                    id: SelectedBlockId(0),
+                    origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                    instructions: Vec::new(),
+                    terminator: SelectedTerminator::Return {
+                        instruction: mk_inst(10, SelectedInstructionKind::ReturnUnit),
+                        psi_return_edge: EdgeId::new(1).unwrap(),
+                    },
+                },
+                SelectedBlock {
+                    id: SelectedBlockId(1),
+                    origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
+                    instructions: Vec::new(),
+                    terminator: SelectedTerminator::Jump {
+                        instruction: mk_inst(11, SelectedInstructionKind::Jump),
+                        successor: mk_succ(2, 2),
+                    },
+                },
+                SelectedBlock {
+                    id: SelectedBlockId(2),
+                    origin: SelectedBlockOrigin::Source(BlockId::new(3).unwrap()),
+                    instructions: Vec::new(),
+                    terminator: SelectedTerminator::Return {
+                        instruction: mk_inst(20, SelectedInstructionKind::ReturnUnit),
+                        psi_return_edge: EdgeId::new(3).unwrap(),
+                    },
+                },
+            ]),
+        };
+
+        let dominance = super::super::BlockDominance::of_function(0, &function).unwrap();
+        // EntryParameter is valid at block 2 because entry_block (1) dominates block 2,
+        // even though block 0 is unreachable and does NOT dominate block 2.
+        let found_entry = find_surviving_binding_replacement(&SurvivingBindingReplacementQuery {
+            function: &function,
+            dominance: &dominance,
+            target_block_index: 2,
+            semantic_argument: semantic_arg,
+            scalar_type: i64_ty,
+            class: gpr,
+            excluded_regs: &[VirtualRegisterId(1)],
+            excluded_insts: &[],
+            already_elided: &[],
+        });
+        assert_eq!(found_entry, Some(VirtualRegisterId(0)));
+
+        // Same-block terminator result (inst 20) must be rejected as a replacement in block 2.
+        let rejected_term = find_surviving_binding_replacement(&SurvivingBindingReplacementQuery {
+            function: &function,
+            dominance: &dominance,
+            target_block_index: 2,
+            semantic_argument: semantic_arg,
+            scalar_type: i64_ty,
+            class: gpr,
+            excluded_regs: &[VirtualRegisterId(0)],
+            excluded_insts: &[],
+            already_elided: &[],
+        });
+        assert_eq!(rejected_term, None);
     }
 }

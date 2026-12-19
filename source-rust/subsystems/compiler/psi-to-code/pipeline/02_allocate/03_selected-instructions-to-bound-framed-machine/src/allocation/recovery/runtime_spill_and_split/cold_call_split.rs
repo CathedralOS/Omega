@@ -708,7 +708,11 @@ pub(crate) fn try_split_cold_call_register(
     for class in &model.classes {
         let mut units = UnitBitSet::default();
         for &view_id in &class.views {
-            if let Some(view) = model.views.get(usize::from(view_id.0))
+            if let Some(view) = model
+                .views
+                .get(usize::from(view_id.0))
+                .filter(|view| view.id == view_id)
+                .or_else(|| model.views.iter().find(|view| view.id == view_id))
                 && view.allocatable
                 && view
                     .units
@@ -859,13 +863,39 @@ pub(crate) fn try_split_cold_call_register(
                 | SpillTransferKind::Packed256Indirect
                 | SpillTransferKind::Packed512Indirect
         );
-        let mut before_call_clobbers: Vec<RegisterUnitId> = constraints.store.clobbers.clone();
+        let mut before_call_clobbers: Vec<RegisterUnitId> = constraints
+            .store
+            .clobbers
+            .iter()
+            .chain(&constraints.store.implicit_defs)
+            .copied()
+            .collect();
         if store_uses_address {
-            before_call_clobbers.extend_from_slice(&constraints.address.clobbers);
+            before_call_clobbers.extend(
+                constraints
+                    .address
+                    .clobbers
+                    .iter()
+                    .chain(&constraints.address.implicit_defs)
+                    .copied(),
+            );
         }
-        let mut after_call_clobbers: Vec<RegisterUnitId> = constraints.load.clobbers.clone();
+        let mut after_call_clobbers: Vec<RegisterUnitId> = constraints
+            .load
+            .clobbers
+            .iter()
+            .chain(&constraints.load.implicit_defs)
+            .copied()
+            .collect();
         if reload_uses_address {
-            after_call_clobbers.extend_from_slice(&constraints.address.clobbers);
+            after_call_clobbers.extend(
+                constraints
+                    .address
+                    .clobbers
+                    .iter()
+                    .chain(&constraints.address.implicit_defs)
+                    .copied(),
+            );
         }
         if !before_call_clobbers.is_empty() || !after_call_clobbers.is_empty() {
             let mut before_call_positions = Vec::new();
