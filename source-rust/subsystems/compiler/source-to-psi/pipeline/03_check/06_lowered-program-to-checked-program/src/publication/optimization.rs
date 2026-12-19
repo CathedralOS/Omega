@@ -1283,6 +1283,17 @@ fn protected_values(
     scalar_qualifications: &terminal_psi::ScalarQualificationCatalog,
 ) -> IdSet<ValueId> {
     let mut protected = IdSet::default();
+    // Branch cleanup can unwrap the condition used to reach a crash. Its
+    // original value still appears in the proof, outside runtime operands.
+    for block in &machine.blocks {
+        if let Terminator::Crash { site_guard, .. } = &block.terminator {
+            for predicate in site_guard {
+                predicate.proposition().visit_value_ids(|id| {
+                    protected.insert(id);
+                });
+            }
+        }
+    }
     for (_, row) in tables.knowledge.iter() {
         if let Some(proposition) = tables.propositions.get(row.proposition) {
             proposition.visit_value_ids(|id| {
