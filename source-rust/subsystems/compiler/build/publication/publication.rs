@@ -23,6 +23,7 @@
 // `.app` package consistency tests live in `output/package_path_tests.rs`.
 
 #![forbid(unsafe_code)]
+#![deny(clippy::wildcard_enum_match_arm)]
 
 mod alpha;
 use alpha::publish_alpha_tape;

@@ -345,8 +345,12 @@ impl<'input> ArtifactInvocation<'input> {
                 &inputs,
                 self.input.inputs,
             ),
-            other => Err(format!(
-                "source invocation did not complete normally: {other:?}"
+            TerminalExecutionStatus::SponsorExhausted(_)
+            | TerminalExecutionStatus::AwaitingEffect(_)
+            | TerminalExecutionStatus::HostComputationPending(_)
+            | TerminalExecutionStatus::Crashed(_)
+            | TerminalExecutionStatus::ExternalCompletion(_) => Err(format!(
+                "source invocation did not complete normally: {status:?}"
             )),
         }?;
         Ok((value, instance.take_call_observations()))

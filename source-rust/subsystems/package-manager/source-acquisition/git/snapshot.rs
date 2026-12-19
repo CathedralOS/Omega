@@ -469,7 +469,11 @@ fn verify_captured_git_snapshot_shape(
         entry.validate_source_entry()?;
         match &entry.kind {
             GitTreeEntryKind::Tree => expected_directories.push(entry.relative_bytes.as_slice()),
-            _ => expected_leaves.push((entry.relative_bytes.as_slice(), &entry.kind)),
+            GitTreeEntryKind::Gitlink
+            | GitTreeEntryKind::File { .. }
+            | GitTreeEntryKind::Symlink { .. } => {
+                expected_leaves.push((entry.relative_bytes.as_slice(), &entry.kind));
+            }
         }
     }
     if !expected_directories

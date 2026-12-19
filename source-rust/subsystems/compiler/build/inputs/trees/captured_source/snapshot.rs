@@ -107,7 +107,9 @@ impl CapturedBuildSourceInput {
     pub fn read_link(&self, path: &[u8]) -> Result<&[u8], SourceSnapshotError> {
         match self.lookup(path)? {
             SourceSnapshotEntry::Symlink(target) => Ok(target),
-            _ => Err(SourceSnapshotError::NotSymlink),
+            SourceSnapshotEntry::Directory | SourceSnapshotEntry::File(_) => {
+                Err(SourceSnapshotError::NotSymlink)
+            }
         }
     }
 

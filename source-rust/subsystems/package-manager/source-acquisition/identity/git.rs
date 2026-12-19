@@ -114,13 +114,16 @@ impl GitHubRepositoryLineage {
             return Err(IdentityError::PortNotAllowed);
         }
         match parsed.transport {
-            GitTransport::Https if parsed.user.is_some() => {
-                return Err(IdentityError::CredentialsNotAllowed);
+            GitTransport::Https => {
+                if parsed.user.is_some() {
+                    return Err(IdentityError::CredentialsNotAllowed);
+                }
             }
-            GitTransport::SshUrl | GitTransport::ScpLike if parsed.user != Some("git") => {
-                return Err(IdentityError::UnexpectedGitHubSshUser);
+            GitTransport::SshUrl | GitTransport::ScpLike => {
+                if parsed.user != Some("git") {
+                    return Err(IdentityError::UnexpectedGitHubSshUser);
+                }
             }
-            _ => {}
         }
 
         let mut components = parsed.repository_path.split('/');
@@ -164,13 +167,16 @@ impl GitLabRepositoryLineage {
             return Err(IdentityError::PortNotAllowed);
         }
         match parsed.transport {
-            GitTransport::Https if parsed.user.is_some() => {
-                return Err(IdentityError::CredentialsNotAllowed);
+            GitTransport::Https => {
+                if parsed.user.is_some() {
+                    return Err(IdentityError::CredentialsNotAllowed);
+                }
             }
-            GitTransport::SshUrl | GitTransport::ScpLike if parsed.user != Some("git") => {
-                return Err(IdentityError::UnexpectedGitLabSshUser);
+            GitTransport::SshUrl | GitTransport::ScpLike => {
+                if parsed.user != Some("git") {
+                    return Err(IdentityError::UnexpectedGitLabSshUser);
+                }
             }
-            _ => {}
         }
 
         let repository_path = match parsed.repository_path.strip_suffix(".git") {

@@ -742,7 +742,12 @@ mod tests {
             |path| canonical_filesystem_metadata_path_is_canonical(path, false),
             |reason| match reason {
                 SourceSelectionError::RowLimit { limit } => Failure::TooManyFiles(limit),
-                other => Failure::Selection(other),
+                other @ (SourceSelectionError::RootNotDirectory
+                | SourceSelectionError::PathByteLimit { .. }
+                | SourceSelectionError::MissingRequired { .. }
+                | SourceSelectionError::MemberDisappeared { .. }
+                | SourceSelectionError::NoncanonicalPath { .. }
+                | SourceSelectionError::DuplicatePath { .. }) => Failure::Selection(other),
             },
         )
         .unwrap_err();

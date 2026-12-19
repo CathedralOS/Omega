@@ -22,6 +22,8 @@
 // Provenance: end-to-end confinement tests (image rebinding, signal/abort
 // handling, timeout, and descendant reaping) live in `tests/confined.rs`.
 
+#![deny(clippy::wildcard_enum_match_arm)]
+
 use bounded_process::PrivateFilesystemFiles;
 use std::{
     fs::File,

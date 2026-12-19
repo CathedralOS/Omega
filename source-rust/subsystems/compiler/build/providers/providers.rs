@@ -5,6 +5,7 @@
 //! compiler must not depend on this crate.
 
 #![forbid(unsafe_code)]
+#![deny(clippy::wildcard_enum_match_arm)]
 
 // We organize the shared provider data model into three modules:
 //   - `acceptance`: host-side acceptance of a package-owned service declaration
