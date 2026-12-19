@@ -543,7 +543,7 @@ fn attach_provider_selections_publishes_calling_policy_inherited_receivers_and_u
                 calling_policy: None,
                 selected: false,
                 trait_is_toolchain: false,
-                exported: false,
+                exported: true,
                 methods: &methods,
             },
         ],
@@ -585,6 +585,18 @@ fn attach_provider_selections_publishes_calling_policy_inherited_receivers_and_u
     // Unselected conformance is statically checked as a provider candidate
     // without being published as a selected Build provider in provider_selections.
     assert_eq!(elaboration.module.interfaces.provider_selections.len(), 1);
+    let exports = &elaboration.module.interfaces.provider_exports;
+    assert_eq!(exports.len(), 1);
+    assert_eq!(exports[0].members.len(), 1);
+    assert_eq!(exports[0].members[0].boundary, boundary_id);
+    assert_eq!(exports[0].members[0].machine, machine);
+    assert_eq!(
+        elaboration
+            .module
+            .identities
+            .text(exports[0].provider_identity),
+        Some("UnselectedBadMap")
+    );
     assert_eq!(elaboration.static_conformances.len(), 2);
     assert!(
         elaboration

@@ -1675,7 +1675,7 @@ pub struct PreparedProviderSelection {
     pub custody: semantic_vocabulary::compiler_evaluation::DeclarationCustody, // Custody attached to the published provider selection.
     pub selected: bool, // True for Build-selected providers; false for unselected conformances checked statically.
     pub trait_is_toolchain: bool, // True only when the boundary trait is declared in a toolchain/system source.
-    pub exported: bool, // True when the supplier publishes this closed provider record.
+    pub exported: bool,           // True when the supplier publishes this closed provider record.
     pub methods: Vec<DeclaredBoundaryMethod>, // Declared trait methods paired against lowered conformance members.
 }
 
@@ -2188,7 +2188,7 @@ fn attach_provider_contracts(
         }
         let schema_declaration = identities.intern(selection.schema_name);
         let schema_application = identities.intern(selection.schema_name);
-        if selection.selected
+        if (selection.selected || selection.exported)
             && !elaboration
                 .module
                 .interfaces
@@ -2386,17 +2386,24 @@ fn attach_provider_contracts(
                 .methods
                 .iter()
                 .filter_map(|method| {
-                    method.boundary_id.map(|boundary| terminal_psi::ProviderExportMember {
-                        boundary,
-                        machine: method.candidate_machine,
-                    })
+                    method
+                        .boundary_id
+                        .map(|boundary| terminal_psi::ProviderExportMember {
+                            boundary,
+                            machine: method.candidate_machine,
+                        })
                 })
                 .collect::<Vec<_>>();
             members.sort_unstable();
-            let existing = elaboration.module.interfaces.provider_exports.iter().find(|row| {
-                row.schema_declaration == schema_declaration
-                    && row.schema_application == schema_application
-            });
+            let existing = elaboration
+                .module
+                .interfaces
+                .provider_exports
+                .iter()
+                .find(|row| {
+                    row.schema_declaration == schema_declaration
+                        && row.schema_application == schema_application
+                });
             if let Some(existing) = existing {
                 if existing.provider_declaration != provider_declaration
                     || existing.provider_identity != provider_identity
@@ -2414,9 +2421,11 @@ fn attach_provider_contracts(
                         members,
                     },
                 );
-                elaboration.module.interfaces.provider_exports.sort_unstable_by_key(|row| {
-                    (row.schema_declaration, row.schema_application)
-                });
+                elaboration
+                    .module
+                    .interfaces
+                    .provider_exports
+                    .sort_unstable_by_key(|row| (row.schema_declaration, row.schema_application));
             }
         }
 
