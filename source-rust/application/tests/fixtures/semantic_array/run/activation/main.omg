@@ -1,0 +1,24 @@
+use {omega}/language/core/concurrency/activation.omg;
+use {omega}/language/core/concurrency/task.omg;
+use {omega}/language/core/types/never.omg;
+
+machine worker(input: u32) -> u32 reaches none { input +% 1u32 }
+machine failed() -> |never|::Never reaches none crashes Trap { crash Trap; }
+
+machine start<'storage>(backing: @'storage mutable [u8]) -> u32
+blocks? crashes? Trap crashes? Abort terminates? {
+    match |activation|::prepare::<u32, u32, worker, |task|::ActivationStorage::Fixed>(4294967295u32, backing) {
+        |activation|::ActivationPreparation::Ready { owner } -> match blocks? |activation|::step_fixed::<u32, u32, worker>(move owner) {
+            |activation|::ActivationStep::Returned { value, retained } -> value,
+            |activation|::ActivationStep::Parked { owner as parked } -> failed()
+        },
+        |activation|::ActivationPreparation::Rejected { arguments, retained } -> failed()
+    }
+}
+machine main() blocks? crashes? Trap crashes? Abort terminates? {
+    mutable stack: [u8; 65536];
+    let outcome: u32 = blocks? start(@mutable stack[..]);
+    transition outcome == 0u32 { true -> done(), false -> bad() }
+    machine done() {}
+    machine bad() crashes Trap { crash Trap; }
+}

@@ -1,0 +1,14 @@
+domain f32::Distance;
+data Callback = machine(value: f32 in Distance) -> f32 reaches none suspends?;
+machine twice(value: f32 in Distance) -> f32 { (value as -Distance) * 2.0f32 }
+machine invoke(callback: Callback, value: f32 in Distance) -> f32 invokes callback suspends? {
+    let answer: f32 = suspends? callback(value);
+    answer
+}
+machine main() crashes? Trap suspends? {
+    let selected: Callback = twice;
+    let answer: f32 = suspends? invoke(selected, 1.5f32 as +Distance);
+    transition answer == 3.0f32 { true -> done(), false -> wrong() }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}

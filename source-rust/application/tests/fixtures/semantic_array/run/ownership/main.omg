@@ -1,0 +1,22 @@
+data Token [linear] dropped by retire { word: u13; }
+machine retire(token: Token) { let Token { word as _ } = move token; }
+data Pair { left: Token; right: Token; }
+data Choice<T> { case Present(item: T); case Missing; }
+machine take<T>(item: T) -> Choice<T> { Choice::Present { item: move item } }
+
+machine main() crashes? Trap {
+    let pair: Pair = Pair { left: Token { word: 8191u13 }, right: Token { word: 42u13 } };
+    let selected: Choice<Token> = take::<Token>(move pair.left);
+    let sibling: u13 = pair.right.word;
+    transition selected {
+        Choice::Present { item } -> verify(move item, sibling),
+        Choice::Missing -> wrong()
+    }
+    machine verify(token: Token, sibling: u13) crashes? Trap {
+        transition token.word +% 1u13 == 0u13 && sibling == 42u13 {
+            true -> done(), false -> wrong()
+        }
+    }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}

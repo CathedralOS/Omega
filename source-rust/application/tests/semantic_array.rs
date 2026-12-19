@@ -82,7 +82,9 @@ machine build(builder: @mutable BuildPlan) {{
 }
 
 fn registered(body: &str, effects: &str) -> String {
-    let marker = if effects.contains("suspends?") {
+    let marker = if effects.contains("blocks?") {
+        "blocks? "
+    } else if effects.contains("suspends?") {
         "suspends? "
     } else {
         ""
@@ -96,24 +98,18 @@ machine probe() satisfies Checks::interaction {effects} {{ {marker}main(); }}"
 // The full width × storage × arithmetic product gives the high-risk triples.
 // Rotate the remaining factors independently, then check every projection.
 const WIDTHS: [u32; 6] = [8, 13, 16, 32, 64, 128];
-// The rectangular core covers copy, shared, mutable and write-only storage.
-// The fifth storage form is indexed access through mutable and shared slices.
-const LEVELS: [usize; 6] = [WIDTHS.len(), 4, 3, 3, 4, 3];
+const LEVELS: [usize; 6] = [WIDTHS.len(), 5, 3, 3, 4, 3];
 type Row = [usize; 6];
-
-fn row_for(width: usize, storage: usize, policy: usize) -> Row {
-    let contract = (width + storage + policy) % 3;
-    let flow = (width + 2 * storage + policy) % 3;
-    let call = (width + storage + 3 * policy) % 4;
-    [width, storage, contract, flow, call, policy]
-}
 
 fn rows() -> Vec<Row> {
     let mut rows = Vec::new();
     for width in 0..WIDTHS.len() {
         for storage in 0..LEVELS[1] {
             for policy in 0..LEVELS[5] {
-                rows.push(row_for(width, storage, policy));
+                let contract = (width + storage + policy) % 3;
+                let flow = (width + 2 * storage + policy) % 3;
+                let call = (width + storage + 3 * policy) % 4;
+                rows.push([width, storage, contract, flow, call, policy]);
             }
         }
     }
@@ -285,17 +281,20 @@ macro_rules! integer_tests {
 }
 integer_tests!(word8: 8, word13: 13, word16: 16, word32: 32, word64: 64, word128: 128);
 
-#[test]
-fn indexed_slices_through_one_register() {
-    for (width, _) in WIDTHS.iter().enumerate().filter(|(_, bits)| **bits <= 64) {
-        for policy in 0..LEVELS[5] {
-            integer(row_for(width, 4, policy));
-        }
-    }
-}
-
 fn fixture(name: &str, body: &str, effects: &str, from: &str, to: &str, diagnostic: &str) {
     twins(name, &registered(body, effects), from, to, diagnostic);
+}
+
+#[test]
+fn linear_sum_and_sibling_move() {
+    fixture(
+        "partial move",
+        include_str!("fixtures/semantic_array/run/ownership/main.omg"),
+        "crashes? Trap",
+        "pair.right.word",
+        "pair.left.word",
+        "owned storage is used after its value was transferred or consumed",
+    );
 }
 
 #[test]
@@ -391,6 +390,53 @@ fn service_reach_and_exact_subtraction() {
         "read() - 43u64",
         "may overflow",
     );
+}
+
+#[test]
+fn fixed_activation_and_never() {
+    let body = include_str!("fixtures/semantic_array/run/activation/main.omg");
+    let effects = "blocks? crashes? Trap crashes? Abort terminates?";
+    fixture(
+        "prepare",
+        body,
+        effects,
+        "ActivationStorage::Fixed",
+        "ActivationStorage::Split",
+        "differs from the parameter's generic application",
+    );
+    fixture(
+        "blocking step",
+        body,
+        effects,
+        "match blocks? |activation|",
+        "match |activation|",
+        "call may block",
+    );
+}
+
+#[test]
+fn phantom_distance_through_suspending_callable() {
+    for carrier in ["f32", "f64"] {
+        let body =
+            include_str!("fixtures/semantic_array/run/float/main.omg").replace("f32", carrier);
+        let effects = "crashes? Trap suspends?";
+        fixture(
+            carrier,
+            &body,
+            effects,
+            " as +Distance",
+            "",
+            "type carries no domain",
+        );
+        fixture(
+            carrier,
+            &body,
+            effects,
+            "suspends? callback(value)",
+            "callback(value)",
+            "call may suspend",
+        );
+    }
 }
 
 #[test]
