@@ -355,44 +355,47 @@ fn find_storage_slot(
 
 #[cfg(windows)]
 fn scalar_u32(args: &[TerminalScalarValue], idx: usize) -> Result<u32, TerminalEffectRejection> {
-    match args.get(idx) {
-        Some(TerminalScalarValue::Integer {
-            value: IntegerValue::Unsigned(v),
-            ..
-        }) => u32::try_from(*v)
-            .map_err(|_| TerminalEffectRejection::new("Windows GUI u32 argument out of range")),
-        _ => Err(TerminalEffectRejection::new(
+    let Some(TerminalScalarValue::Integer {
+        value: IntegerValue::Unsigned(v),
+        ..
+    }) = args.get(idx)
+    else {
+        return Err(TerminalEffectRejection::new(
             "Windows GUI expected u32 scalar argument",
-        )),
-    }
+        ));
+    };
+    u32::try_from(*v)
+        .map_err(|_| TerminalEffectRejection::new("Windows GUI u32 argument out of range"))
 }
 
 #[cfg(windows)]
 fn scalar_i32(args: &[TerminalScalarValue], idx: usize) -> Result<i32, TerminalEffectRejection> {
-    match args.get(idx) {
-        Some(TerminalScalarValue::Integer {
-            value: IntegerValue::Signed(v),
-            ..
-        }) => i32::try_from(*v)
-            .map_err(|_| TerminalEffectRejection::new("Windows GUI i32 argument out of range")),
-        _ => Err(TerminalEffectRejection::new(
+    let Some(TerminalScalarValue::Integer {
+        value: IntegerValue::Signed(v),
+        ..
+    }) = args.get(idx)
+    else {
+        return Err(TerminalEffectRejection::new(
             "Windows GUI expected i32 scalar argument",
-        )),
-    }
+        ));
+    };
+    i32::try_from(*v)
+        .map_err(|_| TerminalEffectRejection::new("Windows GUI i32 argument out of range"))
 }
 
 #[cfg(windows)]
 fn scalar_u64(args: &[TerminalScalarValue], idx: usize) -> Result<u64, TerminalEffectRejection> {
-    match args.get(idx) {
-        Some(TerminalScalarValue::Integer {
-            value: IntegerValue::Unsigned(v),
-            ..
-        }) => u64::try_from(*v)
-            .map_err(|_| TerminalEffectRejection::new("Windows GUI u64 argument out of range")),
-        _ => Err(TerminalEffectRejection::new(
+    let Some(TerminalScalarValue::Integer {
+        value: IntegerValue::Unsigned(v),
+        ..
+    }) = args.get(idx)
+    else {
+        return Err(TerminalEffectRejection::new(
             "Windows GUI expected u64 scalar argument",
-        )),
-    }
+        ));
+    };
+    u64::try_from(*v)
+        .map_err(|_| TerminalEffectRejection::new("Windows GUI u64 argument out of range"))
 }
 
 #[cfg(windows)]

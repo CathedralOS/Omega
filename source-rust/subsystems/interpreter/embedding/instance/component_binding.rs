@@ -369,7 +369,11 @@ impl<'host, 'artifact> TerminalComponentBinding<'host, 'artifact> {
                 }
                 Ok(None)
             }
-            status => Ok(Some(status)),
+            status @ TerminalExecutionStatus::SponsorExhausted(_)
+            | status @ TerminalExecutionStatus::AwaitingEffect(_)
+            | status @ TerminalExecutionStatus::HostComputationPending(_)
+            | status @ TerminalExecutionStatus::Crashed(_)
+            | status @ TerminalExecutionStatus::ExternalCompletion(_) => Ok(Some(status)),
         }
     }
 

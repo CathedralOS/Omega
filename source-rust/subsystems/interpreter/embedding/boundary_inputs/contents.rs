@@ -471,7 +471,11 @@ impl TerminalExecution<'_> {
                         destination,
                         |element| match &element.contents {
                             TerminalStorageContents::Scalar { value, .. } => Ok(value),
-                            _ => Err(invalid("byte array element is not a scalar")),
+                            TerminalStorageContents::Case(_)
+                            | TerminalStorageContents::Bytes(_)
+                            | TerminalStorageContents::Elements { .. } => {
+                                Err(invalid("byte array element is not a scalar"))
+                            }
                         },
                     )?;
                 }
@@ -481,7 +485,10 @@ impl TerminalExecution<'_> {
                 } => {
                     staged.stage_array(self, *structural_type, &[], destination)?;
                 }
-                _ => {}
+                StorageLeafKind::Scalar { .. }
+                | StorageLeafKind::Case { .. }
+                | StorageLeafKind::Opaque { .. }
+                | StorageLeafKind::ByteField { .. } => {}
             }
         }
         staged.bind_overlay_subtree(self, root)?;
@@ -670,7 +677,10 @@ impl TerminalExecution<'_> {
                     )),
                 )
             }
-            _ => Err(malformed()
+            StorageLeafKind::Scalar { .. }
+            | StorageLeafKind::Case { .. }
+            | StorageLeafKind::ByteArray { .. }
+            | StorageLeafKind::EmptyScalarArray { .. } => Err(malformed()
                 .in_argument_preparation("byte contents name scalar or non-byte storage")),
         }
     }

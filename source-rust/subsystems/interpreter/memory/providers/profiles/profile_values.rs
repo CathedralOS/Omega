@@ -160,7 +160,13 @@ fn unsigned(value: TerminalScalarValue) -> Result<u64, TerminalInterpretError> {
             value: IntegerValue::Unsigned(value),
             ..
         } => u64::try_from(value).map_err(|_| malformed()),
-        _ => Err(malformed()),
+        TerminalScalarValue::Boolean(_)
+        | TerminalScalarValue::Integer { .. }
+        | TerminalScalarValue::WideInteger { .. }
+        | TerminalScalarValue::IeeeFloat(_)
+        | TerminalScalarValue::Callable { .. }
+        | TerminalScalarValue::HostAddress { .. }
+        | TerminalScalarValue::UndeterminedNaN(_) => Err(malformed()),
     }
 }
 
@@ -223,7 +229,12 @@ impl<'execution, 'program> ProfileValue<'execution, 'program> {
     fn boolean(&self, position: usize) -> Result<bool, TerminalInterpretError> {
         match self.scalar(position)? {
             TerminalScalarValue::Boolean(value) => Ok(value),
-            _ => Err(malformed()),
+            TerminalScalarValue::Integer { .. }
+            | TerminalScalarValue::WideInteger { .. }
+            | TerminalScalarValue::IeeeFloat(_)
+            | TerminalScalarValue::Callable { .. }
+            | TerminalScalarValue::HostAddress { .. }
+            | TerminalScalarValue::UndeterminedNaN(_) => Err(malformed()),
         }
     }
 

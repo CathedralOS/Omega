@@ -168,7 +168,10 @@ impl ByteSequenceBinding {
     ) -> Result<&mut ByteSequenceView, TerminalInterpretError> {
         match self {
             Self::Immutable(view) => Ok(view),
-            _ => Err(malformed()),
+            Self::Representation(_)
+            | Self::MutableArray { .. }
+            | Self::MutableField { .. }
+            | Self::MutableOwner { .. } => Err(malformed()),
         }
     }
 
@@ -198,7 +201,10 @@ impl ByteSequenceBinding {
     ) -> Result<Self, TerminalInterpretError> {
         let home = match self {
             Self::Immutable(bytes) => bytes.descriptor_home(),
-            binding => binding.descriptor_home(),
+            binding @ Self::Representation(_)
+            | binding @ Self::MutableArray { .. }
+            | binding @ Self::MutableField { .. }
+            | binding @ Self::MutableOwner { .. } => binding.descriptor_home(),
         }
         .ok_or(malformed())?;
         if crate::boundary::values::StructuralRuntimePlace::from(home) != *source {
@@ -245,7 +251,9 @@ impl ByteSequenceBinding {
             Self::Representation(view) => Ok(super::read::TerminalByteRead::representation(
                 execution, view,
             )),
-            _ => Err(malformed()),
+            Self::MutableArray { .. } | Self::MutableField { .. } | Self::MutableOwner { .. } => {
+                Err(malformed())
+            }
         }
     }
 
@@ -253,7 +261,9 @@ impl ByteSequenceBinding {
         match self {
             Self::Immutable(view) => view.matches_descriptor_home(value),
             Self::Representation(view) => view.matches_descriptor_home(value),
-            _ => false,
+            Self::MutableArray { .. } | Self::MutableField { .. } | Self::MutableOwner { .. } => {
+                false
+            }
         }
     }
 
@@ -626,7 +636,10 @@ impl TerminalExecution<'_> {
             ByteSequenceBinding::Immutable(bytes) => {
                 u64::try_from(bytes.len()).map_err(|_| malformed())
             }
-            _ => {
+            ByteSequenceBinding::Representation(_)
+            | ByteSequenceBinding::MutableArray { .. }
+            | ByteSequenceBinding::MutableField { .. }
+            | ByteSequenceBinding::MutableOwner { .. } => {
                 self.byte_descriptor_length(binding, binding.descriptor_home().ok_or(malformed())?)
             }
         }
@@ -684,7 +697,9 @@ impl TerminalExecution<'_> {
                 ByteDescriptorSource::CapturedReferent(binding) => {
                     let access = match argument.access {
                         StructuralAccess::Owned => StructuralAccess::SharedBorrow,
-                        access => access,
+                        access @ StructuralAccess::SharedBorrow
+                        | access @ StructuralAccess::MutableBorrow
+                        | access @ StructuralAccess::WriteOnlyBorrow => access,
                     };
                     self.reborrow_byte_sequence_binding(&binding, selected, access)
                 }
@@ -798,7 +813,9 @@ impl TerminalExecution<'_> {
             ByteSequenceBinding::Representation(view) => ByteSequenceBinding::Representation(
                 std::sync::Arc::new(view.as_ref().clone().with_descriptor_home(selected.clone())),
             ),
-            binding => binding.clone(),
+            binding @ ByteSequenceBinding::MutableArray { .. }
+            | binding @ ByteSequenceBinding::MutableField { .. }
+            | binding @ ByteSequenceBinding::MutableOwner { .. } => binding.clone(),
         };
         let matches = |binding: &ByteSequenceBinding, home: &TerminalStructuralValue| match binding
         {
@@ -808,7 +825,9 @@ impl TerminalExecution<'_> {
             ByteSequenceBinding::Representation(view) => {
                 view.matches_bound_descriptor_home(home, selected)
             }
-            _ => {
+            ByteSequenceBinding::MutableArray { .. }
+            | ByteSequenceBinding::MutableField { .. }
+            | ByteSequenceBinding::MutableOwner { .. } => {
                 home.opaque_identity == selected.opaque_identity
                     && home.path == selected.path
                     && home.structural_type == selected.structural_type
@@ -843,7 +862,10 @@ impl TerminalExecution<'_> {
         ) {
             let home = match binding {
                 ByteSequenceBinding::Immutable(bytes) => bytes.descriptor_home(),
-                binding => binding.descriptor_home(),
+                binding @ ByteSequenceBinding::Representation(_)
+                | binding @ ByteSequenceBinding::MutableArray { .. }
+                | binding @ ByteSequenceBinding::MutableField { .. }
+                | binding @ ByteSequenceBinding::MutableOwner { .. } => binding.descriptor_home(),
             }
             .ok_or(malformed())?;
             return matches(binding, home)
@@ -969,7 +991,7 @@ impl TerminalExecution<'_> {
                 }
                 return Ok(*length);
             }
-            _ => {
+            ByteSequenceBinding::MutableField { .. } | ByteSequenceBinding::MutableOwner { .. } => {
                 binding.validate_mutable_referent(self, selected)?;
                 self.exclusive_owner_bytes(binding)?.0.len()
             }

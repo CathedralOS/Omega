@@ -734,7 +734,8 @@ impl FilesystemContext {
                 | IntegerReference(_, _, _)
                 | Formal::IntegerRecord { .. }
                 | Formal::SignedRecordArray { .. } => structural += 1,
-                _ => {}
+                crate::execution::host_imports::filesystem::Formal::Signed(_)
+                | crate::execution::host_imports::filesystem::Formal::Unsigned(_) => {}
             }
         }
         Ok(Some(FilesystemCall::Libc(LibcFilesystemCall {
@@ -775,7 +776,20 @@ fn glibc_realpath(
     let expected_version: &[u8] = match locator.target() {
         target::TargetProfile::LinuxX64 => b"GLIBC_2.3",
         target::TargetProfile::LinuxArm64 => b"GLIBC_2.17",
-        _ => return Ok(false),
+        target::TargetProfile::MacosArm64
+        | target::TargetProfile::MacosX64
+        | target::TargetProfile::WindowsX64
+        | target::TargetProfile::WindowsArm64
+        | target::TargetProfile::UefiX64
+        | target::TargetProfile::CrossPlatformCli
+        | target::TargetProfile::LocalUnchecked
+        | target::TargetProfile::AlphaBootstrap
+        | target::TargetProfile::Wasm32Wasi
+        | target::TargetProfile::Wasm32Freestanding
+        | target::TargetProfile::Wasm32WasiP2
+        | target::TargetProfile::Wasm64Wasi
+        | target::TargetProfile::Wasm64Freestanding
+        | target::TargetProfile::LinuxRiscv64 => return Ok(false),
     };
     Ok(matches!(
         locator.locator(),
@@ -1084,7 +1098,10 @@ impl LibcFilesystemCall {
                 let guest = self.context.descriptors.borrow_mut().acquire(native)?;
                 *value = i128::from(guest);
             }
-            _ => {}
+            DescriptorEffect::None
+            | DescriptorEffect::Use { .. }
+            | DescriptorEffect::Close
+            | DescriptorEffect::Io => {}
         }
         Ok(result)
     }

@@ -291,7 +291,13 @@ impl ValueImageDecoder<'_, '_> {
                 // A reference codec does not reconstruct custody from address bytes.
                 self.storage.require_resident_reference(self.home.clone())?;
             }
-            _ => {
+            StructuralTypeShape::Opaque
+            | StructuralTypeShape::BorrowingOpaque { .. }
+            | StructuralTypeShape::ByteSequence(_)
+            | StructuralTypeShape::ElementView { .. }
+            | StructuralTypeShape::FixedArray { .. }
+            | StructuralTypeShape::AtomicCell(_)
+            | StructuralTypeShape::TypeParameter => {
                 return Err(TerminalInterpretError::UnsupportedSemanticVariant(
                     "resident image is outside the retained schema reflection contract",
                 ));

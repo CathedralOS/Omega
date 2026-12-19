@@ -95,7 +95,18 @@ impl TerminalExecution<'_> {
                 | terminal_psi::sum_or_mixed_shape_pattern!() => {
                     let case = match &declaration.shape {
                         StructuralTypeShape::Record { .. } => None,
-                        _ => Some(
+                        StructuralTypeShape::Opaque
+                        | StructuralTypeShape::BorrowingOpaque { .. }
+                        | StructuralTypeShape::Reference { .. }
+                        | StructuralTypeShape::PrimitiveScalar(_)
+                        | StructuralTypeShape::ByteSequence(_)
+                        | StructuralTypeShape::ElementView { .. }
+                        | StructuralTypeShape::FixedArray { .. }
+                        | StructuralTypeShape::Sum { .. }
+                        | StructuralTypeShape::Mixed { .. }
+                        | StructuralTypeShape::TargetSum { .. }
+                        | StructuralTypeShape::AtomicCell(_)
+                        | StructuralTypeShape::TypeParameter => Some(
                             self.stored_case_at_value(root, &probe.path)
                                 .ok_or(malformed())?,
                         ),
@@ -129,7 +140,15 @@ impl TerminalExecution<'_> {
                     });
                     take_complete_siblings(frontier, &mut probe, elements)?
                 }
-                _ => break,
+                StructuralTypeShape::Opaque
+                | StructuralTypeShape::BorrowingOpaque { .. }
+                | StructuralTypeShape::Reference { .. }
+                | StructuralTypeShape::PrimitiveScalar(_)
+                | StructuralTypeShape::ByteSequence(_)
+                | StructuralTypeShape::ElementView { .. }
+                | StructuralTypeShape::FixedArray { .. }
+                | StructuralTypeShape::AtomicCell(_)
+                | StructuralTypeShape::TypeParameter => break,
             };
             if !complete {
                 break;

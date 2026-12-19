@@ -50,7 +50,10 @@ pub(in crate::execution::host_imports) fn native_word_envelope(
                 root = field.shape;
                 result.contains_record = true;
             }
-            _ => {
+            BoundaryValueClass::Float
+            | BoundaryValueClass::Reference
+            | BoundaryValueClass::FixedArray { .. }
+            | BoundaryValueClass::Record { .. } => {
                 return Err(
                     "native word wrapper must unwrap through single-field records to an integer",
                 );
@@ -112,7 +115,20 @@ fn scalar_payload(
                 return Err(invalid("free owned payload is not the exact scalar type"));
             }
         }
-        _ => return Err(invalid("native owned value is not a public scalar payload")),
+        terminal_psi::StructuralTypeShape::Opaque
+        | terminal_psi::StructuralTypeShape::BorrowingOpaque { .. }
+        | terminal_psi::StructuralTypeShape::Reference { .. }
+        | terminal_psi::StructuralTypeShape::PrimitiveScalar(_)
+        | terminal_psi::StructuralTypeShape::ByteSequence(_)
+        | terminal_psi::StructuralTypeShape::ElementView { .. }
+        | terminal_psi::StructuralTypeShape::FixedArray { .. }
+        | terminal_psi::StructuralTypeShape::Sum { .. }
+        | terminal_psi::StructuralTypeShape::Mixed { .. }
+        | terminal_psi::StructuralTypeShape::TargetSum { .. }
+        | terminal_psi::StructuralTypeShape::AtomicCell(_)
+        | terminal_psi::StructuralTypeShape::TypeParameter => {
+            return Err(invalid("native owned value is not a public scalar payload"));
+        }
     }
     visiting.pop();
     Ok(())

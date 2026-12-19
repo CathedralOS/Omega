@@ -337,44 +337,47 @@ fn find_storage_slot(
 
 #[cfg(windows)]
 fn scalar_u16(args: &[TerminalScalarValue], idx: usize) -> Result<u16, TerminalEffectRejection> {
-    match args.get(idx) {
-        Some(TerminalScalarValue::Integer {
-            value: IntegerValue::Unsigned(v),
-            ..
-        }) => u16::try_from(*v)
-            .map_err(|_| TerminalEffectRejection::new("Windows network u16 operand out of range")),
-        _ => Err(TerminalEffectRejection::new(
+    let Some(TerminalScalarValue::Integer {
+        value: IntegerValue::Unsigned(v),
+        ..
+    }) = args.get(idx)
+    else {
+        return Err(TerminalEffectRejection::new(
             "Windows network expected u16 operand",
-        )),
-    }
+        ));
+    };
+    u16::try_from(*v)
+        .map_err(|_| TerminalEffectRejection::new("Windows network u16 operand out of range"))
 }
 
 #[cfg(windows)]
 fn scalar_i32(args: &[TerminalScalarValue], idx: usize) -> Result<i32, TerminalEffectRejection> {
-    match args.get(idx) {
-        Some(TerminalScalarValue::Integer {
-            value: IntegerValue::Signed(v),
-            ..
-        }) => i32::try_from(*v)
-            .map_err(|_| TerminalEffectRejection::new("Windows network i32 operand out of range")),
-        _ => Err(TerminalEffectRejection::new(
+    let Some(TerminalScalarValue::Integer {
+        value: IntegerValue::Signed(v),
+        ..
+    }) = args.get(idx)
+    else {
+        return Err(TerminalEffectRejection::new(
             "Windows network expected i32 operand",
-        )),
-    }
+        ));
+    };
+    i32::try_from(*v)
+        .map_err(|_| TerminalEffectRejection::new("Windows network i32 operand out of range"))
 }
 
 #[cfg(windows)]
 fn scalar_u64(args: &[TerminalScalarValue], idx: usize) -> Result<u64, TerminalEffectRejection> {
-    match args.get(idx) {
-        Some(TerminalScalarValue::Integer {
-            value: IntegerValue::Unsigned(v),
-            ..
-        }) => u64::try_from(*v)
-            .map_err(|_| TerminalEffectRejection::new("Windows network u64 operand out of range")),
-        _ => Err(TerminalEffectRejection::new(
+    let Some(TerminalScalarValue::Integer {
+        value: IntegerValue::Unsigned(v),
+        ..
+    }) = args.get(idx)
+    else {
+        return Err(TerminalEffectRejection::new(
             "Windows network expected u64 operand",
-        )),
-    }
+        ));
+    };
+    u64::try_from(*v)
+        .map_err(|_| TerminalEffectRejection::new("Windows network u64 operand out of range"))
 }
 
 #[cfg(windows)]

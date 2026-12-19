@@ -242,7 +242,10 @@ impl TerminalExecution<'_> {
             ByteSequenceBinding::Immutable(bytes) => {
                 ByteSequenceBinding::Immutable(bytes.with_descriptor_home(destination.clone()))
             }
-            binding => binding,
+            binding @ ByteSequenceBinding::Representation(_)
+            | binding @ ByteSequenceBinding::MutableArray { .. }
+            | binding @ ByteSequenceBinding::MutableField { .. }
+            | binding @ ByteSequenceBinding::MutableOwner { .. } => binding,
         };
         Ok((destination, narrowed))
     }

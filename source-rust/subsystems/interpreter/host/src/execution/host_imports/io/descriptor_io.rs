@@ -377,7 +377,7 @@ impl TerminalEffectHandler for DescriptorIoImport<'_> {
             original: false,
             arguments: match self.contract.buffer {
                 DescriptorBuffer::Aggregate(_) => &[0],
-                _ => &[],
+                DescriptorBuffer::Scalar(_) | DescriptorBuffer::Bytes => &[],
             },
         }
     }
@@ -433,7 +433,9 @@ impl TerminalEffectHandler for DescriptorIoImport<'_> {
                             return Err(invalid_operands());
                         }
                     }
-                    _ => return Err(invalid_operands()),
+                    StructuralAccess::Owned
+                    | StructuralAccess::SharedBorrow
+                    | StructuralAccess::WriteOnlyBorrow => return Err(invalid_operands()),
                 }
                 validate_transfer_count(self.contract.abi, bytes.len())?;
                 (bytes.as_slice(), bytes.len())

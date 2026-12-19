@@ -237,7 +237,10 @@ fn capture_owned_byte_views(
                 .structural_declaration(*declaration)?
                 .shape
                 .is_shared_readable_byte_view(),
-            _ => false,
+            StorageLeafKind::Scalar { .. }
+            | StorageLeafKind::Case { .. }
+            | StorageLeafKind::ByteArray { .. }
+            | StorageLeafKind::EmptyScalarArray { .. } => false,
         };
         if !readable {
             continue;
@@ -534,7 +537,8 @@ impl BoundaryStorageInputs {
             .iter()
             .filter_map(|buffer| match buffer {
                 TerminalBoundaryStorageBuffer::Scalar(buffer) => Some(buffer),
-                _ => None,
+                TerminalBoundaryStorageBuffer::Structural(_)
+                | TerminalBoundaryStorageBuffer::ByteView(_) => None,
             })
             .collect();
         self.scalars
@@ -545,7 +549,9 @@ impl BoundaryStorageInputs {
             {
                 Some(buffer)
             }
-            _ => None,
+            TerminalBoundaryStorageBuffer::Scalar(_)
+            | TerminalBoundaryStorageBuffer::Structural(_)
+            | TerminalBoundaryStorageBuffer::ByteView(_) => None,
         });
         for original in &self.owned {
             let buffer = owned_buffers.next().ok_or(malformed())?;
@@ -567,7 +573,9 @@ impl BoundaryStorageInputs {
             {
                 Some(buffer)
             }
-            _ => None,
+            TerminalBoundaryStorageBuffer::Scalar(_)
+            | TerminalBoundaryStorageBuffer::Structural(_)
+            | TerminalBoundaryStorageBuffer::ByteView(_) => None,
         });
         for binding in &mut self.structural {
             let buffer = structural_buffers.next().ok_or(malformed())?;

@@ -1350,7 +1350,91 @@ fn compile_op(
                 };
             }
         }
-        _ => {}
+        OperationKind::CpuSupports { .. }
+        | OperationKind::ActivateTaskRegister { .. }
+        | OperationKind::PackedIntegerUnary { .. }
+        | OperationKind::PackedIntegerBinary { .. }
+        | OperationKind::PackedIntegerTernary { .. }
+        | OperationKind::PackedFloatUnary { .. }
+        | OperationKind::PackedFloatBinary { .. }
+        | OperationKind::PackedFloatTernary { .. }
+        | OperationKind::ReadTaskRegister { .. }
+        | OperationKind::ReloadSegmentDescriptors { .. }
+        | OperationKind::ReadSegmentSelector { .. }
+        | OperationKind::ReadScalarApplication { .. }
+        | OperationKind::EstablishNativeCodeLayout { .. }
+        | OperationKind::MachineAddress { .. }
+        | OperationKind::BorrowAt { .. }
+        | OperationKind::UpgradeMutability { .. }
+        | OperationKind::StorageAddress { .. }
+        | OperationKind::StorageAlignment { .. }
+        | OperationKind::FixedArrayLength { .. }
+        | OperationKind::GlobalDescriptorTable { .. }
+        | OperationKind::FxState { .. }
+        | OperationKind::EstablishAccessReference { .. }
+        | OperationKind::EstablishReference { .. }
+        | OperationKind::ReleaseReference { .. }
+        | OperationKind::EstablishScalarArray { .. }
+        | OperationKind::EstablishActivationClaim { .. }
+        | OperationKind::ReleaseActivationClaim { .. }
+        | OperationKind::SplitActivationClaim { .. }
+        | OperationKind::MergeActivationClaim { .. }
+        | OperationKind::EstablishStructuralArray { .. }
+        | OperationKind::EstablishZeroedStructural { .. }
+        | OperationKind::EstablishStructuralLocal { .. }
+        | OperationKind::EstablishPrimitiveLocal { .. }
+        | OperationKind::StructuralByteSequenceFieldLength { .. }
+        | OperationKind::StructuralByteSequenceFieldByteStore { .. }
+        | OperationKind::ByteSequenceStore { .. }
+        | OperationKind::StructuralByteSequenceFieldStore { .. }
+        | OperationKind::StructuralByteViewFieldStore { .. }
+        | OperationKind::StructuralByteSequenceFieldRead { .. }
+        | OperationKind::MoveStructuralField { .. }
+        | OperationKind::StoreStructuralField { .. }
+        | OperationKind::EstablishScalarCase { .. }
+        | OperationKind::EstablishStructuralCase { .. }
+        | OperationKind::StructuralCaseMembership { .. }
+        | OperationKind::MoveStructuralValue { .. }
+        | OperationKind::DecomposeStructuralValue { .. }
+        | OperationKind::TransformContent { .. }
+        | OperationKind::StructuralLeafCopy { .. }
+        | OperationKind::StructuralCaseLeafCopy { .. }
+        | OperationKind::EstablishByteSequenceConcatenation { .. }
+        | OperationKind::EstablishByteSequenceLiteral { .. }
+        | OperationKind::ByteSequenceLength { .. }
+        | OperationKind::ByteSequenceRead { .. }
+        | OperationKind::ByteSequenceWrite { .. }
+        | OperationKind::ByteSequenceSubslice { .. }
+        | OperationKind::ByteSequencePredicate { .. }
+        | OperationKind::ByteSequenceEqual { .. }
+        | OperationKind::EstablishElementView { .. }
+        | OperationKind::EstablishMutableElementView { .. }
+        | OperationKind::ElementViewLength { .. }
+        | OperationKind::ElementViewRead { .. }
+        | OperationKind::ElementViewSubslice { .. }
+        | OperationKind::ElementViewFixedArray { .. }
+        | OperationKind::ElementViewWrite { .. }
+        | OperationKind::EstablishTrivialAffineLocal { .. }
+        | OperationKind::EstablishRecord { .. }
+        | OperationKind::SelectMachine { .. }
+        | OperationKind::CallMachine { .. }
+        | OperationKind::CallStructuralScalar { .. }
+        | OperationKind::CallStructural { .. }
+        | OperationKind::CallStructuralWithScalarArguments { .. }
+        | OperationKind::BoundaryCall { .. }
+        | OperationKind::PortWrite { .. }
+        | OperationKind::RegisterAccess { .. }
+        | OperationKind::IeeeFloatConstant { .. }
+        | OperationKind::FloatResultPolicy { .. }
+        | OperationKind::IeeeFloatCompare { .. }
+        | OperationKind::ScalarRepresentationView { .. }
+        | OperationKind::NearestIeeeFloatFusedMultiplyAdd { .. }
+        | OperationKind::BooleanStructuralField { .. }
+        | OperationKind::ScalarStructuralField { .. }
+        | OperationKind::IntegerBitOp { .. }
+        | OperationKind::TrappingInteger { .. }
+        | OperationKind::AtomicAccess { .. }
+        | OperationKind::AtomicFence { .. } => {}
     }
     CompiledOp::Generic
 }
@@ -1554,7 +1638,14 @@ fn compile_terminator(
                 has_structural_locals,
             };
         }
-        _ => {}
+        Terminator::EliminateEmpty { .. }
+        | Terminator::InvokeNoNormal { .. }
+        | Terminator::ExternalCompletion { .. }
+        | Terminator::StructuralCase { .. }
+        | Terminator::ReturnUnit { .. }
+        | Terminator::ReturnStructural { .. }
+        | Terminator::Crash { .. }
+        | Terminator::PrivilegeExit { .. } => {}
     }
     CompiledTerminator::Generic
 }
@@ -1781,7 +1872,22 @@ impl TerminalExecution<'_> {
                         }
                         ty.exact_shift_right(lv, rt, rv)
                     }
-                    _ => {
+                    FastIntBinOp::WrappingAdd
+                    | FastIntBinOp::WrappingSub
+                    | FastIntBinOp::ExactMul
+                    | FastIntBinOp::WrappingMul
+                    | FastIntBinOp::ExactDiv
+                    | FastIntBinOp::ExactRem
+                    | FastIntBinOp::WrappingDiv
+                    | FastIntBinOp::WrappingRem
+                    | FastIntBinOp::SatDiv
+                    | FastIntBinOp::SatRem
+                    | FastIntBinOp::SatAdd
+                    | FastIntBinOp::SatSub
+                    | FastIntBinOp::SatMul
+                    | FastIntBinOp::BitAnd
+                    | FastIntBinOp::BitOr
+                    | FastIntBinOp::BitXor => {
                         if lt != *ty || rt != *ty {
                             return Err(malformed());
                         }
@@ -1802,7 +1908,12 @@ impl TerminalExecution<'_> {
                             FastIntBinOp::BitAnd => ty.bitwise_and(lv, rv),
                             FastIntBinOp::BitOr => ty.bitwise_or(lv, rv),
                             FastIntBinOp::BitXor => ty.bitwise_xor(lv, rv),
-                            _ => unreachable!(),
+                            FastIntBinOp::ExactAdd
+                            | FastIntBinOp::ExactSub
+                            | FastIntBinOp::WrapShl
+                            | FastIntBinOp::WrapShr
+                            | FastIntBinOp::ExactShl
+                            | FastIntBinOp::ExactShr => unreachable!(),
                         }
                     }
                 };
@@ -2665,7 +2776,13 @@ mod tests {
         let mut handler = RejectingHandler;
         match execution.resume(&mut meter, &mut handler).unwrap() {
             TerminalExecutionStatus::Complete(result) => result,
-            other => panic!("expected Complete, got {other:?}"),
+            other @ TerminalExecutionStatus::SponsorExhausted(_)
+            | other @ TerminalExecutionStatus::AwaitingEffect(_)
+            | other @ TerminalExecutionStatus::HostComputationPending(_)
+            | other @ TerminalExecutionStatus::Crashed(_)
+            | other @ TerminalExecutionStatus::ExternalCompletion(_) => {
+                panic!("expected Complete, got {other:?}")
+            }
         }
     }
 
@@ -3154,7 +3271,10 @@ mod tests {
         // Entry jump writes (3, 4) from (1, 2): disjoint, no self-rebind.
         match &compiled_machine.blocks[0].terminator {
             CompiledTerminator::FastJump(edge) => assert!(!edge.has_self_rebind),
-            other => panic!("expected FastJump, got {other:?}"),
+            other @ CompiledTerminator::FastConditional { .. }
+            | other @ CompiledTerminator::FastReturnScalar { .. }
+            | other @ CompiledTerminator::FastReturnUnit { .. }
+            | other @ CompiledTerminator::Generic => panic!("expected FastJump, got {other:?}"),
         }
         // Conditional true edge swaps (3, 4) <- (4, 3): requires self-rebind staging.
         // Conditional false edge writes (8, 9) <- (3, 4): disjoint, no self-rebind.
@@ -3167,7 +3287,12 @@ mod tests {
                 assert!(when_true.has_self_rebind);
                 assert!(!when_false.has_self_rebind);
             }
-            other => panic!("expected FastConditional, got {other:?}"),
+            other @ CompiledTerminator::FastJump(_)
+            | other @ CompiledTerminator::FastReturnScalar { .. }
+            | other @ CompiledTerminator::FastReturnUnit { .. }
+            | other @ CompiledTerminator::Generic => {
+                panic!("expected FastConditional, got {other:?}")
+            }
         }
 
         let reject = |edit: fn(&mut CompiledMachine)| {

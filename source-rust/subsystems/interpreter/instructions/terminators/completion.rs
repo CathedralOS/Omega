@@ -55,7 +55,9 @@ impl TerminalExecution<'_> {
                     .get(place)
                     .or_else(|| self.linear_homes.get(place))
                     .cloned(),
-                _ => None,
+                TerminalAffineCleanupAction::DiscardRoot(_)
+                | TerminalAffineCleanupAction::DiscardResidual(_)
+                | TerminalAffineCleanupAction::InvokeOwned(_) => None,
             };
             commit_cleanup_action(
                 &self.program.structural_types(),
@@ -345,7 +347,9 @@ impl TerminalExecution<'_> {
                         self.scalar_array_values
                             .publish(result.place, returned.value.clone())?;
                     }
-                    _ => return Err(malformed()),
+                    TerminalExecutionResult::Unit
+                    | TerminalExecutionResult::Scalar(_)
+                    | TerminalExecutionResult::ScalarCase(_) => return Err(malformed()),
                 }
                 let carried = crate::engine::custody::whole_value_frontier(
                     &self.structural_types(),

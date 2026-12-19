@@ -410,7 +410,9 @@ impl TerminalExecution<'_> {
                     failures,
                     ..
                 } => (result, rejected, returned, failures),
-                _ => return Err(malformed()),
+                AccessResultContract::View { .. } | AccessResultContract::MoveOut { .. } => {
+                    return Err(malformed());
+                }
             };
         super::validate_access_result_contract(
             result,

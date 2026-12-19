@@ -197,7 +197,10 @@ impl RepresentationView {
                     rel_end - rel_start,
                 )))
             }
-            _ => Ok(None),
+            ByteStorage::Empty
+            | ByteStorage::Array { .. }
+            | ByteStorage::Immutable(_)
+            | ByteStorage::Typed { .. } => Ok(None),
         }
     }
 
@@ -335,7 +338,10 @@ impl TerminalExecution<'_> {
                         return Err(malformed());
                     }
                 }
-                _ => return Err(malformed()),
+                ByteSequenceBinding::Immutable(_)
+                | ByteSequenceBinding::Representation(_)
+                | ByteSequenceBinding::MutableField { .. }
+                | ByteSequenceBinding::MutableOwner { .. } => return Err(malformed()),
             }
         } else {
             let mut cursor = self.local_structural_identities.cursor();
@@ -459,7 +465,7 @@ impl TerminalExecution<'_> {
                     bits |= u64::from(byte) << (byte_index * 8);
                 }
             }
-            _ => {
+            ByteStorage::Empty | ByteStorage::Array { .. } | ByteStorage::Typed { .. } => {
                 for byte_index in 0..width {
                     let index = position.checked_add(byte_index).ok_or(malformed())?;
                     let byte = self.representation_storage_byte(&representation.storage, index)?;
@@ -610,7 +616,9 @@ impl TerminalExecution<'_> {
                 }
                 Ok(())
             }
-            _ => Err(malformed()),
+            ByteStorage::Empty | ByteStorage::Immutable(_) | ByteStorage::Typed { .. } => {
+                Err(malformed())
+            }
         }
     }
 }
@@ -643,7 +651,9 @@ fn scalar_width(scalar: ClosedScalarType) -> Result<usize, TerminalInterpretErro
         }
         ClosedScalarType::IeeeFloat(IeeeFloatFormat::Binary32) => Ok(4),
         ClosedScalarType::IeeeFloat(IeeeFloatFormat::Binary64) => Ok(8),
-        _ => Err(malformed()),
+        ClosedScalarType::Boolean
+        | ClosedScalarType::Integer(_)
+        | ClosedScalarType::Callable(_) => Err(malformed()),
     }
 }
 fn bit_carrier(scalar: ClosedScalarType) -> Result<ScalarType, TerminalInterpretError> {
@@ -682,7 +692,11 @@ fn encode_scalar(
     let value = match scalar {
         TerminalScalarValue::Integer { value, .. } => ScalarViewValue::Integer(value),
         TerminalScalarValue::IeeeFloat(value) => ScalarViewValue::IeeeFloat(value),
-        _ => return Err(malformed()),
+        TerminalScalarValue::Boolean(_)
+        | TerminalScalarValue::WideInteger { .. }
+        | TerminalScalarValue::Callable { .. }
+        | TerminalScalarValue::HostAddress { .. }
+        | TerminalScalarValue::UndeterminedNaN(_) => return Err(malformed()),
     };
     let viewed = terminal_semantics::scalar_reference_view_value(
         scalar.scalar_type(),

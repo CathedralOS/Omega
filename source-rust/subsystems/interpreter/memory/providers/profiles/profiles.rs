@@ -159,7 +159,8 @@ impl TerminalExecution<'_> {
                     {
                         Some((plan, *result_type))
                     }
-                    _ => None,
+                    TerminalAccessLifecycleExecution::SelectedProvider
+                    | TerminalAccessLifecycleExecution::CompilerPrimitive { .. } => None,
                 })
         else {
             return Ok(None);

@@ -304,7 +304,90 @@ impl TerminalInterpretError {
             Self::StructuralArgumentPreparation { stage, detail } => {
                 format!("{stage}: {detail}")
             }
-            other => format!("{other:?}"),
+            other @ Self::UnsuppliedErasedEntryInputs { .. }
+            | other @ Self::ZeroInitializedArgumentInvalid { .. }
+            | other @ Self::StructuralContentsArgumentInvalid { .. }
+            | other @ Self::StructuralContentsResultInvalid { .. }
+            | other @ Self::UnboundExternalCompletions { .. }
+            | other @ Self::ExternalCompletion(_)
+            | other @ Self::ExternalCompletionProviderReturned { .. }
+            | other @ Self::NoNormalInvocationReturned { .. }
+            | other @ Self::ScalarEntryQualificationUnsupported
+            | other @ Self::HostAddressMixed
+            | other @ Self::UnsupportedCapability(_)
+            | other @ Self::UnsupportedSemanticVariant(_)
+            | other @ Self::ScalarDescriptorNotRetained { .. }
+            | other @ Self::ResidentStorage(_)
+            | other @ Self::AffineFrontierMismatch
+            | other @ Self::StructuralReturnAffineFrontierMismatch { .. }
+            | other @ Self::UnsettledReturnFrontier { .. }
+            | other @ Self::StructuralReturnClaimsMismatch { .. }
+            | other @ Self::AffineProjectionNotRepresentable { .. }
+            | other @ Self::AccessViewInputsRequireCustody
+            | other @ Self::AccessReference(_)
+            | other @ Self::AccessViewInputEstablishmentDuplicate { .. }
+            | other @ Self::AccessViewInputEstablishmentUnexpected { .. }
+            | other @ Self::AccessViewInputEstablishmentAliasing(_)
+            | other @ Self::AccessViewReferent(_)
+            | other @ Self::AccessViewInput(_)
+            | other @ Self::ArgumentCount { .. }
+            | other @ Self::ArgumentType { .. }
+            | other @ Self::ArgumentIntegerOutsideType { .. }
+            | other @ Self::StructuralArgumentCount { .. }
+            | other @ Self::StructuralArgumentType { .. }
+            | other @ Self::StructuralQualificationsNonCanonical
+            | other @ Self::StructuralCallResultContract { .. }
+            | other @ Self::StructuralStorePreparation { .. }
+            | other @ Self::ReferenceFormation { .. }
+            | other @ Self::StructuralQualificationMissing(_)
+            | other @ Self::StructuralArgumentAliasing(_)
+            | other @ Self::StructuralPrimitiveValueCount { .. }
+            | other @ Self::StructuralPrimitiveValueInvalid { .. }
+            | other @ Self::StructuralPrimitiveValueType { .. }
+            | other @ Self::StructuralPrimitiveStorageMissing(_)
+            | other @ Self::StructuralIdentityExhausted
+            | other @ Self::StructuralScalarFieldMissing { .. }
+            | other @ Self::StructuralScalarFieldArgumentInvalid { .. }
+            | other @ Self::StructuralBooleanFieldArgumentInvalid { .. }
+            | other @ Self::StructuralBooleanFieldMissing { .. }
+            | other @ Self::BoundaryQualificationMissing { .. }
+            | other @ Self::ClaimTransferMismatch
+            | other @ Self::OwnedValueCustodyMismatch { .. }
+            | other @ Self::ContentTransformationMismatch(_)
+            | other @ Self::ResourceProfile { .. }
+            | other @ Self::ValueImage(_)
+            | other @ Self::ValueImageGeometry(_)
+            | other @ Self::CompletionReceiptMismatch
+            | other @ Self::ProviderInstallationIdentityMismatch
+            | other @ Self::FoldedConstantClosure(_)
+            | other @ Self::InstallationServiceReach(_)
+            | other @ Self::EntryResultObservation(_)
+            | other @ Self::UnclosedScalarApplication(_)
+            | other @ Self::ScalarApplicationEvaluation(_)
+            | other @ Self::UnclosedArrayExtent(_)
+            | other @ Self::TargetContextIdentityMismatch
+            | other @ Self::TargetLayoutSelectionIdentityMismatch
+            | other @ Self::TargetLayoutSelectionMissing(_)
+            | other @ Self::TargetLayoutSelection(_)
+            | other @ Self::TerminalEntry(_)
+            | other @ Self::RuntimeSupplySelectionRejected { .. }
+            | other @ Self::ProviderInstallationMissing(_)
+            | other @ Self::VerifiedEntryMachineMissing
+            | other @ Self::VerifiedCallTargetMissing(_)
+            | other @ Self::VerifiedBoundaryMachineMissing(_)
+            | other @ Self::VerifiedBlockMissing
+            | other @ Self::VerifiedOperationMalformed { .. }
+            | other @ Self::ScalarObligationViolated { .. }
+            | other @ Self::VerifiedOperationContractInvalid { .. }
+            | other @ Self::ExecutionSite { .. }
+            | other @ Self::StructuralReplacement { .. }
+            | other @ Self::VerifiedStructuralPlaceMissing(_)
+            | other @ Self::VerifiedValueMissing(_)
+            | other @ Self::BoundaryCrashNotPermitted { .. }
+            | other @ Self::Crash(_)
+            | other @ Self::Work(_)
+            | other @ Self::Storage(_)
+            | other @ Self::StorageAllocationFailed { .. } => format!("{other:?}"),
         };
         Self::StructuralArgumentPreparation { stage, detail }
     }
@@ -361,7 +444,85 @@ impl std::fmt::Display for TerminalInterpretError {
             ),
             Self::Work(reason) => reason.fmt(formatter),
             Self::Storage(reason) => reason.fmt(formatter),
-            other => write!(formatter, "{other:?}"),
+            other @ Self::UnsuppliedErasedEntryInputs { .. }
+            | other @ Self::ZeroInitializedArgumentInvalid { .. }
+            | other @ Self::StructuralContentsArgumentInvalid { .. }
+            | other @ Self::StructuralContentsResultInvalid { .. }
+            | other @ Self::UnboundExternalCompletions { .. }
+            | other @ Self::ExternalCompletion(_)
+            | other @ Self::ExternalCompletionProviderReturned { .. }
+            | other @ Self::NoNormalInvocationReturned { .. }
+            | other @ Self::ScalarEntryQualificationUnsupported
+            | other @ Self::HostAddressMixed
+            | other @ Self::UnsupportedCapability(_)
+            | other @ Self::UnsupportedSemanticVariant(_)
+            | other @ Self::ScalarDescriptorNotRetained { .. }
+            | other @ Self::ResidentStorage(_)
+            | other @ Self::AffineFrontierMismatch
+            | other @ Self::StructuralReturnAffineFrontierMismatch { .. }
+            | other @ Self::UnsettledReturnFrontier { .. }
+            | other @ Self::StructuralReturnClaimsMismatch { .. }
+            | other @ Self::AffineProjectionNotRepresentable { .. }
+            | other @ Self::AccessViewInputsRequireCustody
+            | other @ Self::AccessReference(_)
+            | other @ Self::AccessViewInputEstablishmentDuplicate { .. }
+            | other @ Self::AccessViewInputEstablishmentUnexpected { .. }
+            | other @ Self::AccessViewInputEstablishmentAliasing(_)
+            | other @ Self::AccessViewReferent(_)
+            | other @ Self::AccessViewInput(_)
+            | other @ Self::ArgumentCount { .. }
+            | other @ Self::ArgumentType { .. }
+            | other @ Self::ArgumentIntegerOutsideType { .. }
+            | other @ Self::StructuralArgumentCount { .. }
+            | other @ Self::StructuralArgumentType { .. }
+            | other @ Self::StructuralQualificationsNonCanonical
+            | other @ Self::StructuralCallResultContract { .. }
+            | other @ Self::StructuralArgumentPreparation { .. }
+            | other @ Self::StructuralStorePreparation { .. }
+            | other @ Self::ReferenceFormation { .. }
+            | other @ Self::StructuralQualificationMissing(_)
+            | other @ Self::StructuralArgumentAliasing(_)
+            | other @ Self::StructuralPrimitiveValueCount { .. }
+            | other @ Self::StructuralPrimitiveValueInvalid { .. }
+            | other @ Self::StructuralPrimitiveValueType { .. }
+            | other @ Self::StructuralPrimitiveStorageMissing(_)
+            | other @ Self::StructuralIdentityExhausted
+            | other @ Self::StructuralScalarFieldMissing { .. }
+            | other @ Self::StructuralScalarFieldArgumentInvalid { .. }
+            | other @ Self::StructuralBooleanFieldArgumentInvalid { .. }
+            | other @ Self::StructuralBooleanFieldMissing { .. }
+            | other @ Self::BoundaryQualificationMissing { .. }
+            | other @ Self::ClaimTransferMismatch
+            | other @ Self::OwnedValueCustodyMismatch { .. }
+            | other @ Self::ContentTransformationMismatch(_)
+            | other @ Self::ResourceProfile { .. }
+            | other @ Self::ValueImage(_)
+            | other @ Self::ValueImageGeometry(_)
+            | other @ Self::CompletionReceiptMismatch
+            | other @ Self::ProviderInstallationIdentityMismatch
+            | other @ Self::FoldedConstantClosure(_)
+            | other @ Self::InstallationServiceReach(_)
+            | other @ Self::EntryResultObservation(_)
+            | other @ Self::UnclosedScalarApplication(_)
+            | other @ Self::ScalarApplicationEvaluation(_)
+            | other @ Self::UnclosedArrayExtent(_)
+            | other @ Self::TargetContextIdentityMismatch
+            | other @ Self::TargetLayoutSelectionIdentityMismatch
+            | other @ Self::TargetLayoutSelectionMissing(_)
+            | other @ Self::TargetLayoutSelection(_)
+            | other @ Self::TerminalEntry(_)
+            | other @ Self::RuntimeSupplySelectionRejected { .. }
+            | other @ Self::ProviderInstallationMissing(_)
+            | other @ Self::VerifiedEntryMachineMissing
+            | other @ Self::VerifiedCallTargetMissing(_)
+            | other @ Self::VerifiedBoundaryMachineMissing(_)
+            | other @ Self::VerifiedBlockMissing
+            | other @ Self::VerifiedOperationContractInvalid { .. }
+            | other @ Self::VerifiedStructuralPlaceMissing(_)
+            | other @ Self::VerifiedValueMissing(_)
+            | other @ Self::BoundaryCrashNotPermitted { .. }
+            | other @ Self::Crash(_)
+            | other @ Self::StorageAllocationFailed { .. } => write!(formatter, "{other:?}"),
         }
     }
 }

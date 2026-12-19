@@ -115,7 +115,12 @@ pub(crate) fn establish_access_view_inputs(
             terminal_semantics::AccessViewReferentError::QualificationsNonCanonical => {
                 TerminalInterpretError::StructuralQualificationsNonCanonical
             }
-            error => TerminalInterpretError::AccessViewReferent(error),
+            error @ terminal_semantics::AccessViewReferentError::BackingUndeclared(_)
+            | error @ terminal_semantics::AccessViewReferentError::RangeUnresolved
+            | error @ terminal_semantics::AccessViewReferentError::QualificationUndeclared(_)
+            | error @ terminal_semantics::AccessViewReferentError::QualificationCarrier(_) => {
+                TerminalInterpretError::AccessViewReferent(error)
+            }
         })?;
     }
     let entry_machine = module.machine(entry).ok_or(malformed())?;

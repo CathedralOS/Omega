@@ -125,7 +125,9 @@ impl TerminalExecution<'_> {
             {
                 Ok((cell, Some(capacity)))
             }
-            _ => Err(malformed()),
+            ByteSequenceCarrier::BorrowedView { .. } | ByteSequenceCarrier::BoundedView { .. } => {
+                Err(malformed())
+            }
         }
     }
 

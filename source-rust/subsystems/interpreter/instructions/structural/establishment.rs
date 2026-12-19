@@ -283,7 +283,9 @@ impl TerminalExecution<'_> {
                         StorageLeafKind::Scalar { .. } => leaves.push(leaf),
                         StorageLeafKind::ByteArray { .. }
                         | StorageLeafKind::EmptyScalarArray { .. } => {}
-                        _ => return Err(malformed()),
+                        StorageLeafKind::Case { .. }
+                        | StorageLeafKind::Opaque { .. }
+                        | StorageLeafKind::ByteField { .. } => return Err(malformed()),
                     }
                 }
                 if leaves.len() > 1 && !leaves.is_sorted_by(|left, right| left.path <= right.path) {

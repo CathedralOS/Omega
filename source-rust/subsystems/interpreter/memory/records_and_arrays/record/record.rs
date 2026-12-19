@@ -284,7 +284,18 @@ impl TerminalExecution<'_> {
             let composite = declaration.shape.is_composite_shape();
             let primitive = match declaration.shape {
                 StructuralTypeShape::PrimitiveScalar(scalar_type) => Some(scalar_type),
-                _ => None,
+                StructuralTypeShape::Opaque
+                | StructuralTypeShape::BorrowingOpaque { .. }
+                | StructuralTypeShape::Reference { .. }
+                | StructuralTypeShape::ByteSequence(_)
+                | StructuralTypeShape::ElementView { .. }
+                | StructuralTypeShape::Record { .. }
+                | StructuralTypeShape::FixedArray { .. }
+                | StructuralTypeShape::Sum { .. }
+                | StructuralTypeShape::Mixed { .. }
+                | StructuralTypeShape::TargetSum { .. }
+                | StructuralTypeShape::AtomicCell(_)
+                | StructuralTypeShape::TypeParameter => None,
             };
             if !composite && primitive.is_none() && !declaration.is_bounded_owned_byte_sequence() {
                 continue;

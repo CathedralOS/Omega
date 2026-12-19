@@ -96,16 +96,16 @@ fn scalar_i32(value: &TerminalScalarValue) -> Result<i32, TerminalEffectRejectio
 
 #[cfg(windows)]
 fn scalar_u64(value: &TerminalScalarValue) -> Result<u64, TerminalEffectRejection> {
-    match *value {
-        TerminalScalarValue::Integer {
-            value: IntegerValue::Unsigned(value),
-            ..
-        } => u64::try_from(value)
-            .map_err(|_| rejection("Windows unsigned operand exceeds u64 carrier")),
-        _ => Err(rejection(
+    let TerminalScalarValue::Integer {
+        value: IntegerValue::Unsigned(value),
+        ..
+    } = *value
+    else {
+        return Err(rejection(
             "Windows operand lost its unsigned scalar carrier",
-        )),
-    }
+        ));
+    };
+    u64::try_from(value).map_err(|_| rejection("Windows unsigned operand exceeds u64 carrier"))
 }
 
 #[cfg(windows)]
@@ -264,16 +264,17 @@ fn integer_carrier(
     sign: IntegerSign,
     bits: u16,
 ) -> Result<IntegerType, TerminalEffectRejection> {
-    match *value {
-        TerminalScalarValue::Integer { scalar_type, .. }
-            if scalar_type.sign() == sign
-                && scalar_type.width() == Some(IntegerWidth::Bits(bits)) =>
-        {
-            Ok(scalar_type)
-        }
-        _ => Err(rejection(
+    let TerminalScalarValue::Integer { scalar_type, .. } = *value else {
+        return Err(rejection(
             "Windows NtOpenFile output slot lost its integer carrier",
-        )),
+        ));
+    };
+    if scalar_type.sign() == sign && scalar_type.width() == Some(IntegerWidth::Bits(bits)) {
+        Ok(scalar_type)
+    } else {
+        Err(rejection(
+            "Windows NtOpenFile output slot lost its integer carrier",
+        ))
     }
 }
 
@@ -961,7 +962,25 @@ impl TerminalEffectHandler for WindowsFilesystemImport {
                     let (class, expected_bytes) = match self.effect {
                         Effect::Disposition => (4u32, 1u32),
                         Effect::SetInformation { class, bytes } => (class, bytes),
-                        _ => return Err(invalid()),
+                        Effect::Acquire
+                        | Effect::Reopen
+                        | Effect::Use
+                        | Effect::Close
+                        | Effect::Duplicate
+                        | Effect::Path { .. }
+                        | Effect::Pipe
+                        | Effect::Query { .. }
+                        | Effect::FinalPath { .. }
+                        | Effect::Directory { .. }
+                        | Effect::OpenRelative
+                        | Effect::LastError
+                        | Effect::SetLastError
+                        | Effect::CurrentProcess
+                        | Effect::NtStatusToDosError
+                        | Effect::HardLink
+                        | Effect::Utf8Convert
+                        | Effect::Lock
+                        | Effect::Unlock => return Err(invalid()),
                     };
                     let handle = scalar_i64(&call.arguments[0])?;
                     let input = observe_record(buffers, 0, layout_at(0)?, expected_bytes as usize)?;

@@ -351,7 +351,8 @@ impl BlockBindings {
             let path = match selected {
                 TerminalAffineCleanupAction::DiscardResidual(discard) => &mut discard.path,
                 TerminalAffineCleanupAction::InvokeOwned(cleanup) => &mut cleanup.subject.path,
-                _ => continue,
+                TerminalAffineCleanupAction::DiscardRoot(_)
+                | TerminalAffineCleanupAction::RetireHome(_) => continue,
             };
             if path.iter().any(|segment| segment.runtime_index().is_some()) {
                 execution.select_runtime_projection(
@@ -607,7 +608,7 @@ impl BlockBindings {
         if !matches!(exit, CleanupExit::Successor) {
             let returned_place = match exit {
                 CleanupExit::ReturnStructural(place, _) => Some(place),
-                _ => None,
+                CleanupExit::Successor | CleanupExit::Return => None,
             };
             let mut affine = frontier
                 .entries()

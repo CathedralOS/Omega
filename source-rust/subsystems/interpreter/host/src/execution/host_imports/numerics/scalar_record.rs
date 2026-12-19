@@ -77,7 +77,14 @@ pub(in crate::execution::host_imports) fn admit_c_word_record<const FIELD_COUNT:
                     StructuralFieldType::IeeeFloat(format) => {
                         scalar == ScalarType::IeeeFloat(format)
                     }
-                    _ => false,
+                    StructuralFieldType::Atomic(_)
+                    | StructuralFieldType::AtomicBoundedInteger(_)
+                    | StructuralFieldType::BoundedInteger(_)
+                    | StructuralFieldType::RefinedScalar(_)
+                    | StructuralFieldType::ByteSequence(_)
+                    | StructuralFieldType::PredicateByteSequence { .. }
+                    | StructuralFieldType::Structural(_)
+                    | StructuralFieldType::Erased { .. } => false,
                 };
                 field.relevance.is_erased()
                     || !unrestricted
@@ -233,7 +240,10 @@ fn word_class(scalar: ScalarType) -> Result<BoundaryValueClass, TerminalRuntimeE
             Ok(BoundaryValueClass::Integer)
         }
         ScalarType::IeeeFloat(IeeeFloatFormat::Binary64) => Ok(BoundaryValueClass::Float),
-        _ => Err(TerminalRuntimeError::InvalidProvision(
+        ScalarType::Boolean
+        | ScalarType::Integer(_)
+        | ScalarType::IeeeFloat(_)
+        | ScalarType::Callable(_) => Err(TerminalRuntimeError::InvalidProvision(
             "C word-record host contract requires a 64-bit integer or IEEE scalar",
         )),
     }

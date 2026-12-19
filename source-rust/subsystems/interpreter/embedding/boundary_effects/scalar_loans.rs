@@ -482,7 +482,16 @@ impl TerminalExecution<'_> {
         } else {
             match &declaration.shape {
                 terminal_psi::record_or_mixed_shape_pattern!(fields) => fields,
-                _ => return Err(malformed()),
+                terminal_psi::StructuralTypeShape::Opaque
+                | terminal_psi::StructuralTypeShape::BorrowingOpaque { .. }
+                | terminal_psi::StructuralTypeShape::Reference { .. }
+                | terminal_psi::StructuralTypeShape::PrimitiveScalar(_)
+                | terminal_psi::StructuralTypeShape::ByteSequence(_)
+                | terminal_psi::StructuralTypeShape::ElementView { .. }
+                | terminal_psi::StructuralTypeShape::FixedArray { .. }
+                | terminal_psi::StructuralTypeShape::Sum { .. }
+                | terminal_psi::StructuralTypeShape::AtomicCell(_)
+                | terminal_psi::StructuralTypeShape::TypeParameter => return Err(malformed()),
             }
         };
         let mut matching = fields.iter().filter(|field| field.id == cell.field);

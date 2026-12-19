@@ -775,17 +775,21 @@ pub(super) fn linux_errno_to_wasi(err: i64) -> i32 {
 
 pub(super) fn io_error_to_wasi(err: &std::io::Error) -> i32 {
     use std::io::ErrorKind;
-    match err.kind() {
-        ErrorKind::NotFound => wasi_p1::WASI_ENOENT,
-        ErrorKind::PermissionDenied => wasi_p1::WASI_EACCES,
-        ErrorKind::AlreadyExists => wasi_p1::WASI_EEXIST,
-        ErrorKind::InvalidInput => wasi_p1::WASI_EINVAL,
-        ErrorKind::WouldBlock => wasi_p1::WASI_EAGAIN,
-        ErrorKind::IsADirectory => wasi_p1::WASI_EISDIR,
-        ErrorKind::NotADirectory => wasi_p1::WASI_ENOTDIR,
-        ErrorKind::DirectoryNotEmpty => wasi_p1::WASI_ENOTEMPTY,
-        _ => wasi_p1::WASI_EIO,
-    }
+    const MAPPING: &[(ErrorKind, i32)] = &[
+        (ErrorKind::NotFound, wasi_p1::WASI_ENOENT),
+        (ErrorKind::PermissionDenied, wasi_p1::WASI_EACCES),
+        (ErrorKind::AlreadyExists, wasi_p1::WASI_EEXIST),
+        (ErrorKind::InvalidInput, wasi_p1::WASI_EINVAL),
+        (ErrorKind::WouldBlock, wasi_p1::WASI_EAGAIN),
+        (ErrorKind::IsADirectory, wasi_p1::WASI_EISDIR),
+        (ErrorKind::NotADirectory, wasi_p1::WASI_ENOTDIR),
+        (ErrorKind::DirectoryNotEmpty, wasi_p1::WASI_ENOTEMPTY),
+    ];
+    let kind = err.kind();
+    MAPPING
+        .iter()
+        .find_map(|&(expected, code)| (expected == kind).then_some(code))
+        .unwrap_or(wasi_p1::WASI_EIO)
 }
 
 pub(super) fn wasi_clock_now(

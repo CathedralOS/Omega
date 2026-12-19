@@ -195,7 +195,7 @@ impl TerminalExecution<'_> {
         let borrow = match source_access {
             StructuralAccess::SharedBorrow => BorrowPolarity::Shared,
             StructuralAccess::MutableBorrow => BorrowPolarity::Exclusive,
-            _ => return Err(malformed()),
+            StructuralAccess::Owned | StructuralAccess::WriteOnlyBorrow => return Err(malformed()),
         };
         // A region grants a uniform operation family and width; the entire
         // value must fit the region and the actual provider supply below.

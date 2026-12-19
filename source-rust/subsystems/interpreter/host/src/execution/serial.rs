@@ -80,7 +80,14 @@ impl Projection {
                         }
                         12
                     }
-                    _ => fact,
+                    terminal_codec::SynchronizationRow::Other(_)
+                    | terminal_codec::SynchronizationRow::MayBlock
+                    | terminal_codec::SynchronizationRow::CallerTransfer
+                    | terminal_codec::SynchronizationRow::Atomic(_)
+                    | terminal_codec::SynchronizationRow::Fence(_)
+                    | terminal_codec::SynchronizationRow::CatalogCall
+                    | terminal_codec::SynchronizationRow::BoundaryCall(_)
+                    | terminal_codec::SynchronizationRow::ProcessExit(_) => fact,
                 };
                 let tag = row.tag();
                 if let terminal_codec::SynchronizationRow::ProcessExit(id) = row {

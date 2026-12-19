@@ -53,7 +53,7 @@ fn closed_scalar_extent(scalar: ClosedScalarType) -> Result<usize, TerminalEffec
         {
             Ok(usize::from(integer.bits() / 8))
         }
-        _ => Err(invalid_operands()),
+        ClosedScalarType::Integer(_) | ClosedScalarType::Callable(_) => Err(invalid_operands()),
     }
 }
 

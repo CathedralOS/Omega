@@ -397,7 +397,12 @@ fn scalar_key(
         PrimitiveStorageEndpoint::ScalarField(field) => {
             Ok(ScalarStorageAddressKey::Field(field.clone()))
         }
-        _ => Err(reject()),
+        PrimitiveStorageEndpoint::CaseTagByte { .. }
+        | PrimitiveStorageEndpoint::RepresentationByte(_)
+        | PrimitiveStorageEndpoint::Projection { .. }
+        | PrimitiveStorageEndpoint::ArrayElement { .. }
+        | PrimitiveStorageEndpoint::OwnedArrayElement { .. }
+        | PrimitiveStorageEndpoint::ViewByte { .. } => Err(reject()),
     }
 }
 

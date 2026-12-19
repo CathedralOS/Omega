@@ -444,7 +444,10 @@ impl AdmittedTerminalProgram<'_> {
             psi_target_layouts::TerminalEntryError::MissingMachine(_) => {
                 TerminalInterpretError::VerifiedEntryMachineMissing
             }
-            other => TerminalInterpretError::TerminalEntry(other),
+            other @ psi_target_layouts::TerminalEntryError::TerminalIdentityMismatch
+            | other @ psi_target_layouts::TerminalEntryError::NonExecutableEntry(_) => {
+                TerminalInterpretError::TerminalEntry(other)
+            }
         })?;
         self.machines()
             .get(&machine)

@@ -280,7 +280,161 @@ impl TerminalExecution<'_> {
                 let r: [u64; 16] = self.packed_input_u64_lanes(right, input_check)?;
                 std::array::from_fn(|i| ((l[i + 8] & 0xff) as i16) + ((r[i + 8] & 0xff) as i16))
             }
-            _ => return Err(malformed()),
+            PackedIntegerBinaryOperation::WrappingAddI16x8
+            | PackedIntegerBinaryOperation::WrappingSubI16x8
+            | PackedIntegerBinaryOperation::ShuffleI16x8 { .. }
+            | PackedIntegerBinaryOperation::WrappingAddU8x16
+            | PackedIntegerBinaryOperation::MinI16x8
+            | PackedIntegerBinaryOperation::CmpGtI16x8
+            | PackedIntegerBinaryOperation::BitAndI16x8
+            | PackedIntegerBinaryOperation::BitAndNotI16x8
+            | PackedIntegerBinaryOperation::WrappingAddU32x4
+            | PackedIntegerBinaryOperation::UdotU8x16ToU32x4
+            | PackedIntegerBinaryOperation::BitXorU64x2
+            | PackedIntegerBinaryOperation::ClmulStepU64x2
+            | PackedIntegerBinaryOperation::AbsDiffI16x8
+            | PackedIntegerBinaryOperation::WrappingMulI16x8
+            | PackedIntegerBinaryOperation::ShuffleBytesU8x16
+            | PackedIntegerBinaryOperation::BitOrU8x16
+            | PackedIntegerBinaryOperation::WrappingAddI32x4
+            | PackedIntegerBinaryOperation::WrappingMulI32x4
+            | PackedIntegerBinaryOperation::WrappingSubI32x4
+            | PackedIntegerBinaryOperation::PackI32x4PairToI16x8Saturating
+            | PackedIntegerBinaryOperation::ConcatU8x8
+            | PackedIntegerBinaryOperation::NarrowPairI16x8ToU8x16Saturating
+            | PackedIntegerBinaryOperation::CmpEqU8x16
+            | PackedIntegerBinaryOperation::CmpGtI8x16
+            | PackedIntegerBinaryOperation::BitAndU8x16
+            | PackedIntegerBinaryOperation::BitAndU32x4
+            | PackedIntegerBinaryOperation::BitAndNotU32x4
+            | PackedIntegerBinaryOperation::BitXorU32x4
+            | PackedIntegerBinaryOperation::BitOrU32x4
+            | PackedIntegerBinaryOperation::UnpackLowDoublewordsU32x4
+            | PackedIntegerBinaryOperation::UnpackHighDoublewordsU32x4
+            | PackedIntegerBinaryOperation::UnpackLowQuadwordsU32x4
+            | PackedIntegerBinaryOperation::UnpackHighQuadwordsU32x4
+            | PackedIntegerBinaryOperation::WrappingSubU8x16
+            | PackedIntegerBinaryOperation::MinU8x16
+            | PackedIntegerBinaryOperation::MaxU8x16
+            | PackedIntegerBinaryOperation::CmpEqU32x4
+            | PackedIntegerBinaryOperation::CmpGtI32x4
+            | PackedIntegerBinaryOperation::MulHighI16x8
+            | PackedIntegerBinaryOperation::MulHighRoundScaleI16x8
+            | PackedIntegerBinaryOperation::WrappingAddU64x2
+            | PackedIntegerBinaryOperation::WrappingSubU64x2
+            | PackedIntegerBinaryOperation::MaxI16x8
+            | PackedIntegerBinaryOperation::CmpEqI16x8
+            | PackedIntegerBinaryOperation::WrappingSubU32x4
+            | PackedIntegerBinaryOperation::SaturatingAddU8x16
+            | PackedIntegerBinaryOperation::SaturatingSubU8x16
+            | PackedIntegerBinaryOperation::SaturatingAddI8x16
+            | PackedIntegerBinaryOperation::SaturatingSubI8x16
+            | PackedIntegerBinaryOperation::SaturatingAddI16x8
+            | PackedIntegerBinaryOperation::SaturatingSubI16x8
+            | PackedIntegerBinaryOperation::SaturatingAddU16x8
+            | PackedIntegerBinaryOperation::SaturatingSubU16x8
+            | PackedIntegerBinaryOperation::MinI8x16
+            | PackedIntegerBinaryOperation::MaxI8x16
+            | PackedIntegerBinaryOperation::MinU16x8
+            | PackedIntegerBinaryOperation::MaxU16x8
+            | PackedIntegerBinaryOperation::MinI32x4
+            | PackedIntegerBinaryOperation::MaxI32x4
+            | PackedIntegerBinaryOperation::MinU32x4
+            | PackedIntegerBinaryOperation::MaxU32x4
+            | PackedIntegerBinaryOperation::AvgU8x16
+            | PackedIntegerBinaryOperation::AvgU8x8
+            | PackedIntegerBinaryOperation::AvgU16x8
+            | PackedIntegerBinaryOperation::MulHighU16x8
+            | PackedIntegerBinaryOperation::MulAddWordsToI32x4
+            | PackedIntegerBinaryOperation::CmpEqU64x2
+            | PackedIntegerBinaryOperation::CmpGtI64x2
+            | PackedIntegerBinaryOperation::AlignRightBytesU8x16 { .. }
+            | PackedIntegerBinaryOperation::UnpackLowDoublewordsI32x4
+            | PackedIntegerBinaryOperation::UnpackHighDoublewordsI32x4
+            | PackedIntegerBinaryOperation::UnpackLowQuadwordsI32x4
+            | PackedIntegerBinaryOperation::UnpackHighQuadwordsI32x4
+            | PackedIntegerBinaryOperation::BitAndI32x4
+            | PackedIntegerBinaryOperation::BitAndNotI32x4
+            | PackedIntegerBinaryOperation::BitOrI32x4
+            | PackedIntegerBinaryOperation::BitXorI32x4
+            | PackedIntegerBinaryOperation::BitOrI16x8
+            | PackedIntegerBinaryOperation::BitXorI16x8
+            | PackedIntegerBinaryOperation::BitAndU16x8
+            | PackedIntegerBinaryOperation::BitAndNotU16x8
+            | PackedIntegerBinaryOperation::BitOrU16x8
+            | PackedIntegerBinaryOperation::BitXorU16x8
+            | PackedIntegerBinaryOperation::BitAndI8x16
+            | PackedIntegerBinaryOperation::BitAndNotI8x16
+            | PackedIntegerBinaryOperation::BitOrI8x16
+            | PackedIntegerBinaryOperation::BitXorI8x16
+            | PackedIntegerBinaryOperation::BitAndNotU8x16
+            | PackedIntegerBinaryOperation::WidenMulU8x8ToU16x8
+            | PackedIntegerBinaryOperation::WrappingAddI16x16
+            | PackedIntegerBinaryOperation::WrappingSubI16x16
+            | PackedIntegerBinaryOperation::MulAddWordsI16x16ToI32x8
+            | PackedIntegerBinaryOperation::WrappingAddI32x8
+            | PackedIntegerBinaryOperation::WrappingSubI32x8
+            | PackedIntegerBinaryOperation::WrappingMulI32x8
+            | PackedIntegerBinaryOperation::PackI32x8PairToI16x16Saturating
+            | PackedIntegerBinaryOperation::NarrowPairI16x16ToU8x32Saturating
+            | PackedIntegerBinaryOperation::WrappingAddU8x32
+            | PackedIntegerBinaryOperation::WrappingSubU8x32
+            | PackedIntegerBinaryOperation::BitXorU8x32
+            | PackedIntegerBinaryOperation::BitAndU8x32
+            | PackedIntegerBinaryOperation::BitOrU8x32
+            | PackedIntegerBinaryOperation::MinU8x32
+            | PackedIntegerBinaryOperation::ShuffleBytesU8x32
+            | PackedIntegerBinaryOperation::MaxU8x32
+            | PackedIntegerBinaryOperation::EqualU8x32
+            | PackedIntegerBinaryOperation::UnpackLowWordsInLanesI16x16
+            | PackedIntegerBinaryOperation::UnpackHighWordsInLanesI16x16
+            | PackedIntegerBinaryOperation::PackI32x8PairInLanesToI16x16Saturating
+            | PackedIntegerBinaryOperation::UnpackLowDoublewordsInLanesI16x16
+            | PackedIntegerBinaryOperation::UnpackHighDoublewordsInLanesI16x16
+            | PackedIntegerBinaryOperation::UnpackLowQuadwordsInLanesI16x16
+            | PackedIntegerBinaryOperation::UnpackHighQuadwordsInLanesI16x16
+            | PackedIntegerBinaryOperation::NarrowPairInLanesI16x16ToU8x32Saturating
+            | PackedIntegerBinaryOperation::BroadcastPairI16x4ToI16x16
+            | PackedIntegerBinaryOperation::ConcatPairU8x16ToU8x32
+            | PackedIntegerBinaryOperation::CmpGeU16x8
+            | PackedIntegerBinaryOperation::CmpGtU16x8
+            | PackedIntegerBinaryOperation::SubHalvingU16x8
+            | PackedIntegerBinaryOperation::ShiftLanesI16x8
+            | PackedIntegerBinaryOperation::ShiftLanesU16x8
+            | PackedIntegerBinaryOperation::WrappingMulI16x16
+            | PackedIntegerBinaryOperation::MulHighRoundScaleI16x16
+            | PackedIntegerBinaryOperation::UnpackLowDwordsInLanesI32x8
+            | PackedIntegerBinaryOperation::UnpackHighDwordsInLanesI32x8
+            | PackedIntegerBinaryOperation::UnpackLowBytesInLanesU8x32
+            | PackedIntegerBinaryOperation::UnpackHighBytesInLanesU8x32
+            | PackedIntegerBinaryOperation::UnpackLowWordsInLanesU8x32
+            | PackedIntegerBinaryOperation::UnpackHighWordsInLanesU8x32
+            | PackedIntegerBinaryOperation::MinI32x8
+            | PackedIntegerBinaryOperation::MaxI32x8
+            | PackedIntegerBinaryOperation::BitAndI32x8
+            | PackedIntegerBinaryOperation::BitOrI32x8
+            | PackedIntegerBinaryOperation::PermuteVarI32x8
+            | PackedIntegerBinaryOperation::MinI16x16
+            | PackedIntegerBinaryOperation::MaxI16x16
+            | PackedIntegerBinaryOperation::BitOrI16x16
+            | PackedIntegerBinaryOperation::CmpGtI16x16
+            | PackedIntegerBinaryOperation::BitAndI16x16
+            | PackedIntegerBinaryOperation::BitAndNotI16x16
+            | PackedIntegerBinaryOperation::AbsDiffI16x16
+            | PackedIntegerBinaryOperation::ConcatPairI16x8ToI16x16
+            | PackedIntegerBinaryOperation::MulHighI16x16
+            | PackedIntegerBinaryOperation::MulAddBytesU8x16I8x16SaturatingToI16x8
+            | PackedIntegerBinaryOperation::MulAddBytesU8x32I8x32SaturatingToI16x16
+            | PackedIntegerBinaryOperation::AlignRightBytesU8x32 { .. }
+            | PackedIntegerBinaryOperation::Permute2x128I16x16 { .. }
+            | PackedIntegerBinaryOperation::UnpackLowBytesU8x16
+            | PackedIntegerBinaryOperation::UnpackHighBytesU8x16
+            | PackedIntegerBinaryOperation::UnpackLowWordsU8x16
+            | PackedIntegerBinaryOperation::UnpackHighWordsU8x16
+            | PackedIntegerBinaryOperation::UnpackLowDoublewordsU8x16
+            | PackedIntegerBinaryOperation::UnpackHighDoublewordsU8x16
+            | PackedIntegerBinaryOperation::UnpackLowQuadwordsU8x16
+            | PackedIntegerBinaryOperation::UnpackHighQuadwordsU8x16 => return Err(malformed()),
         };
         let elements = out.into_iter().map(|v| {
             Ok(TerminalScalarValue::Integer {
@@ -466,7 +620,128 @@ impl TerminalExecution<'_> {
                     | Un::HighHalfI32x8),
                 source,
             } => Some(self.execute_packed_int256_unary(result, *op, source)),
-            _ => None,
+            terminal_psi::OperationKind::CpuSupports { .. }
+            | terminal_psi::OperationKind::ActivateTaskRegister { .. }
+            | terminal_psi::OperationKind::PackedIntegerUnary { .. }
+            | terminal_psi::OperationKind::PackedIntegerBinary { .. }
+            | terminal_psi::OperationKind::PackedIntegerTernary { .. }
+            | terminal_psi::OperationKind::PackedFloatUnary { .. }
+            | terminal_psi::OperationKind::PackedFloatBinary { .. }
+            | terminal_psi::OperationKind::PackedFloatTernary { .. }
+            | terminal_psi::OperationKind::ReadTaskRegister { .. }
+            | terminal_psi::OperationKind::ReloadSegmentDescriptors { .. }
+            | terminal_psi::OperationKind::ReadSegmentSelector { .. }
+            | terminal_psi::OperationKind::ReadScalarApplication { .. }
+            | terminal_psi::OperationKind::EstablishNativeCodeLayout { .. }
+            | terminal_psi::OperationKind::MachineAddress { .. }
+            | terminal_psi::OperationKind::BorrowAt { .. }
+            | terminal_psi::OperationKind::UpgradeMutability { .. }
+            | terminal_psi::OperationKind::StorageAddress { .. }
+            | terminal_psi::OperationKind::StorageAlignment { .. }
+            | terminal_psi::OperationKind::FixedArrayLength { .. }
+            | terminal_psi::OperationKind::GlobalDescriptorTable { .. }
+            | terminal_psi::OperationKind::FxState { .. }
+            | terminal_psi::OperationKind::EstablishAccessReference { .. }
+            | terminal_psi::OperationKind::EstablishReference { .. }
+            | terminal_psi::OperationKind::ReleaseReference { .. }
+            | terminal_psi::OperationKind::EstablishScalarArray { .. }
+            | terminal_psi::OperationKind::EstablishActivationClaim { .. }
+            | terminal_psi::OperationKind::ReleaseActivationClaim { .. }
+            | terminal_psi::OperationKind::SplitActivationClaim { .. }
+            | terminal_psi::OperationKind::MergeActivationClaim { .. }
+            | terminal_psi::OperationKind::EstablishStructuralArray { .. }
+            | terminal_psi::OperationKind::EstablishZeroedStructural { .. }
+            | terminal_psi::OperationKind::EstablishStructuralLocal { .. }
+            | terminal_psi::OperationKind::EstablishPrimitiveLocal { .. }
+            | terminal_psi::OperationKind::PrimitiveScalarRead { .. }
+            | terminal_psi::OperationKind::StructuralByteSequenceFieldLength { .. }
+            | terminal_psi::OperationKind::StructuralByteSequenceFieldByteStore { .. }
+            | terminal_psi::OperationKind::WriteOnlyPrimitiveStore { .. }
+            | terminal_psi::OperationKind::ByteSequenceStore { .. }
+            | terminal_psi::OperationKind::StructuralByteSequenceFieldStore { .. }
+            | terminal_psi::OperationKind::StructuralByteViewFieldStore { .. }
+            | terminal_psi::OperationKind::StructuralByteSequenceFieldRead { .. }
+            | terminal_psi::OperationKind::StructuralScalarFieldStore { .. }
+            | terminal_psi::OperationKind::MoveStructuralField { .. }
+            | terminal_psi::OperationKind::StoreStructuralField { .. }
+            | terminal_psi::OperationKind::EstablishScalarCase { .. }
+            | terminal_psi::OperationKind::EstablishStructuralCase { .. }
+            | terminal_psi::OperationKind::StructuralCaseMembership { .. }
+            | terminal_psi::OperationKind::MoveStructuralValue { .. }
+            | terminal_psi::OperationKind::DecomposeStructuralValue { .. }
+            | terminal_psi::OperationKind::TransformContent { .. }
+            | terminal_psi::OperationKind::StructuralLeafCopy { .. }
+            | terminal_psi::OperationKind::StructuralCaseLeafCopy { .. }
+            | terminal_psi::OperationKind::EstablishByteSequenceConcatenation { .. }
+            | terminal_psi::OperationKind::EstablishByteSequenceLiteral { .. }
+            | terminal_psi::OperationKind::ByteSequenceLength { .. }
+            | terminal_psi::OperationKind::ByteSequenceRead { .. }
+            | terminal_psi::OperationKind::ByteSequenceWrite { .. }
+            | terminal_psi::OperationKind::ByteSequenceSubslice { .. }
+            | terminal_psi::OperationKind::ByteSequencePredicate { .. }
+            | terminal_psi::OperationKind::ByteSequenceEqual { .. }
+            | terminal_psi::OperationKind::EstablishElementView { .. }
+            | terminal_psi::OperationKind::EstablishMutableElementView { .. }
+            | terminal_psi::OperationKind::ElementViewLength { .. }
+            | terminal_psi::OperationKind::ElementViewRead { .. }
+            | terminal_psi::OperationKind::ElementViewSubslice { .. }
+            | terminal_psi::OperationKind::ElementViewFixedArray { .. }
+            | terminal_psi::OperationKind::ElementViewWrite { .. }
+            | terminal_psi::OperationKind::EstablishTrivialAffineLocal { .. }
+            | terminal_psi::OperationKind::EstablishRecord { .. }
+            | terminal_psi::OperationKind::SelectMachine { .. }
+            | terminal_psi::OperationKind::CallMachine { .. }
+            | terminal_psi::OperationKind::Call { .. }
+            | terminal_psi::OperationKind::CallUnit { .. }
+            | terminal_psi::OperationKind::CallStructuralScalar { .. }
+            | terminal_psi::OperationKind::CallStructural { .. }
+            | terminal_psi::OperationKind::CallStructuralWithScalarArguments { .. }
+            | terminal_psi::OperationKind::BoundaryCall { .. }
+            | terminal_psi::OperationKind::PortWrite { .. }
+            | terminal_psi::OperationKind::RegisterAccess { .. }
+            | terminal_psi::OperationKind::IntegerConstant { .. }
+            | terminal_psi::OperationKind::BooleanConstant { .. }
+            | terminal_psi::OperationKind::IeeeFloatConstant { .. }
+            | terminal_psi::OperationKind::FloatResultPolicy { .. }
+            | terminal_psi::OperationKind::IeeeFloatCompare { .. }
+            | terminal_psi::OperationKind::ScalarRepresentationView { .. }
+            | terminal_psi::OperationKind::NearestIeeeFloatFusedMultiplyAdd { .. }
+            | terminal_psi::OperationKind::BooleanStructuralField { .. }
+            | terminal_psi::OperationKind::ScalarStructuralField { .. }
+            | terminal_psi::OperationKind::BooleanNot { .. }
+            | terminal_psi::OperationKind::BooleanEqual { .. }
+            | terminal_psi::OperationKind::IntegerEqual { .. }
+            | terminal_psi::OperationKind::IntegerLessThan { .. }
+            | terminal_psi::OperationKind::IntegerLessOrEqual { .. }
+            | terminal_psi::OperationKind::IntegerBitwiseNot { .. }
+            | terminal_psi::OperationKind::IntegerBitOp { .. }
+            | terminal_psi::OperationKind::IntegerWiden { .. }
+            | terminal_psi::OperationKind::IntegerExactCast { .. }
+            | terminal_psi::OperationKind::IntegerBitwiseAnd { .. }
+            | terminal_psi::OperationKind::IntegerBitwiseOr { .. }
+            | terminal_psi::OperationKind::IntegerBitwiseXor { .. }
+            | terminal_psi::OperationKind::WrappingIntegerShiftLeft { .. }
+            | terminal_psi::OperationKind::WrappingIntegerShiftRight { .. }
+            | terminal_psi::OperationKind::ExactIntegerShiftLeft { .. }
+            | terminal_psi::OperationKind::ExactIntegerShiftRight { .. }
+            | terminal_psi::OperationKind::ExactIntegerAdd { .. }
+            | terminal_psi::OperationKind::ExactIntegerSubtract { .. }
+            | terminal_psi::OperationKind::ExactIntegerMultiply { .. }
+            | terminal_psi::OperationKind::ExactIntegerDivide { .. }
+            | terminal_psi::OperationKind::ExactIntegerRemainder { .. }
+            | terminal_psi::OperationKind::WrappingIntegerDivide { .. }
+            | terminal_psi::OperationKind::WrappingIntegerRemainder { .. }
+            | terminal_psi::OperationKind::SaturatingIntegerDivide { .. }
+            | terminal_psi::OperationKind::SaturatingIntegerRemainder { .. }
+            | terminal_psi::OperationKind::WrappingIntegerAdd { .. }
+            | terminal_psi::OperationKind::SaturatingIntegerAdd { .. }
+            | terminal_psi::OperationKind::WrappingIntegerSubtract { .. }
+            | terminal_psi::OperationKind::SaturatingIntegerSubtract { .. }
+            | terminal_psi::OperationKind::WrappingIntegerMultiply { .. }
+            | terminal_psi::OperationKind::SaturatingIntegerMultiply { .. }
+            | terminal_psi::OperationKind::TrappingInteger { .. }
+            | terminal_psi::OperationKind::AtomicAccess { .. }
+            | terminal_psi::OperationKind::AtomicFence { .. } => None,
         }
     }
 
@@ -533,7 +808,7 @@ impl TerminalExecution<'_> {
                             PackedIntegerBinaryOperation::AbsDiffI16x16 => {
                                 (i32::from(a) - i32::from(b)).unsigned_abs() as u16 as i16
                             }
-                            _ => unreachable!(),
+                            PackedIntegerBinaryOperation::WrappingAddI16x8 | PackedIntegerBinaryOperation::WrappingSubI16x8 | PackedIntegerBinaryOperation::ShuffleI16x8 { .. } | PackedIntegerBinaryOperation::WrappingAddU8x16 | PackedIntegerBinaryOperation::MinI16x8 | PackedIntegerBinaryOperation::CmpGtI16x8 | PackedIntegerBinaryOperation::BitAndI16x8 | PackedIntegerBinaryOperation::BitAndNotI16x8 | PackedIntegerBinaryOperation::WrappingAddU32x4 | PackedIntegerBinaryOperation::UdotU8x16ToU32x4 | PackedIntegerBinaryOperation::BitXorU64x2 | PackedIntegerBinaryOperation::ClmulStepU64x2 | PackedIntegerBinaryOperation::AbsDiffI16x8 | PackedIntegerBinaryOperation::WrappingMulI16x8 | PackedIntegerBinaryOperation::ShuffleBytesU8x16 | PackedIntegerBinaryOperation::BitOrU8x16 | PackedIntegerBinaryOperation::WrappingAddI32x4 | PackedIntegerBinaryOperation::WrappingMulI32x4 | PackedIntegerBinaryOperation::WrappingSubI32x4 | PackedIntegerBinaryOperation::PackI32x4PairToI16x8Saturating | PackedIntegerBinaryOperation::ConcatU8x8 | PackedIntegerBinaryOperation::NarrowPairI16x8ToU8x16Saturating | PackedIntegerBinaryOperation::CmpEqU8x16 | PackedIntegerBinaryOperation::CmpGtI8x16 | PackedIntegerBinaryOperation::BitAndU8x16 | PackedIntegerBinaryOperation::BitAndU32x4 | PackedIntegerBinaryOperation::BitAndNotU32x4 | PackedIntegerBinaryOperation::BitXorU32x4 | PackedIntegerBinaryOperation::BitOrU32x4 | PackedIntegerBinaryOperation::UnpackLowDoublewordsU32x4 | PackedIntegerBinaryOperation::UnpackHighDoublewordsU32x4 | PackedIntegerBinaryOperation::UnpackLowQuadwordsU32x4 | PackedIntegerBinaryOperation::UnpackHighQuadwordsU32x4 | PackedIntegerBinaryOperation::WrappingSubU8x16 | PackedIntegerBinaryOperation::MinU8x16 | PackedIntegerBinaryOperation::MaxU8x16 | PackedIntegerBinaryOperation::CmpEqU32x4 | PackedIntegerBinaryOperation::CmpGtI32x4 | PackedIntegerBinaryOperation::MulHighI16x8 | PackedIntegerBinaryOperation::MulHighRoundScaleI16x8 | PackedIntegerBinaryOperation::WrappingAddU64x2 | PackedIntegerBinaryOperation::WrappingSubU64x2 | PackedIntegerBinaryOperation::MaxI16x8 | PackedIntegerBinaryOperation::CmpEqI16x8 | PackedIntegerBinaryOperation::WrappingSubU32x4 | PackedIntegerBinaryOperation::SaturatingAddU8x16 | PackedIntegerBinaryOperation::SaturatingSubU8x16 | PackedIntegerBinaryOperation::SaturatingAddI8x16 | PackedIntegerBinaryOperation::SaturatingSubI8x16 | PackedIntegerBinaryOperation::SaturatingAddI16x8 | PackedIntegerBinaryOperation::SaturatingSubI16x8 | PackedIntegerBinaryOperation::SaturatingAddU16x8 | PackedIntegerBinaryOperation::SaturatingSubU16x8 | PackedIntegerBinaryOperation::MinI8x16 | PackedIntegerBinaryOperation::MaxI8x16 | PackedIntegerBinaryOperation::MinU16x8 | PackedIntegerBinaryOperation::MaxU16x8 | PackedIntegerBinaryOperation::MinI32x4 | PackedIntegerBinaryOperation::MaxI32x4 | PackedIntegerBinaryOperation::MinU32x4 | PackedIntegerBinaryOperation::MaxU32x4 | PackedIntegerBinaryOperation::AvgU8x16 | PackedIntegerBinaryOperation::AvgU8x8 | PackedIntegerBinaryOperation::AvgU16x8 | PackedIntegerBinaryOperation::MulHighU16x8 | PackedIntegerBinaryOperation::MulAddWordsToI32x4 | PackedIntegerBinaryOperation::CmpEqU64x2 | PackedIntegerBinaryOperation::CmpGtI64x2 | PackedIntegerBinaryOperation::AlignRightBytesU8x16 { .. } | PackedIntegerBinaryOperation::UnpackLowDoublewordsI32x4 | PackedIntegerBinaryOperation::UnpackHighDoublewordsI32x4 | PackedIntegerBinaryOperation::UnpackLowQuadwordsI32x4 | PackedIntegerBinaryOperation::UnpackHighQuadwordsI32x4 | PackedIntegerBinaryOperation::BitAndI32x4 | PackedIntegerBinaryOperation::BitAndNotI32x4 | PackedIntegerBinaryOperation::BitOrI32x4 | PackedIntegerBinaryOperation::BitXorI32x4 | PackedIntegerBinaryOperation::BitOrI16x8 | PackedIntegerBinaryOperation::BitXorI16x8 | PackedIntegerBinaryOperation::BitAndU16x8 | PackedIntegerBinaryOperation::BitAndNotU16x8 | PackedIntegerBinaryOperation::BitOrU16x8 | PackedIntegerBinaryOperation::BitXorU16x8 | PackedIntegerBinaryOperation::BitAndI8x16 | PackedIntegerBinaryOperation::BitAndNotI8x16 | PackedIntegerBinaryOperation::BitOrI8x16 | PackedIntegerBinaryOperation::BitXorI8x16 | PackedIntegerBinaryOperation::BitAndNotU8x16 | PackedIntegerBinaryOperation::WidenAddU8x8ToI16x8 | PackedIntegerBinaryOperation::WidenAddLowU8x16ToI16x8 | PackedIntegerBinaryOperation::WidenAddHighU8x16ToI16x8 | PackedIntegerBinaryOperation::WidenMulU8x8ToU16x8 | PackedIntegerBinaryOperation::MulAddWordsI16x16ToI32x8 | PackedIntegerBinaryOperation::WrappingAddI32x8 | PackedIntegerBinaryOperation::WrappingSubI32x8 | PackedIntegerBinaryOperation::WrappingMulI32x8 | PackedIntegerBinaryOperation::PackI32x8PairToI16x16Saturating | PackedIntegerBinaryOperation::NarrowPairI16x16ToU8x32Saturating | PackedIntegerBinaryOperation::WrappingAddU8x32 | PackedIntegerBinaryOperation::WrappingSubU8x32 | PackedIntegerBinaryOperation::BitXorU8x32 | PackedIntegerBinaryOperation::BitAndU8x32 | PackedIntegerBinaryOperation::BitOrU8x32 | PackedIntegerBinaryOperation::MinU8x32 | PackedIntegerBinaryOperation::ShuffleBytesU8x32 | PackedIntegerBinaryOperation::MaxU8x32 | PackedIntegerBinaryOperation::EqualU8x32 | PackedIntegerBinaryOperation::UnpackLowWordsInLanesI16x16 | PackedIntegerBinaryOperation::UnpackHighWordsInLanesI16x16 | PackedIntegerBinaryOperation::PackI32x8PairInLanesToI16x16Saturating | PackedIntegerBinaryOperation::UnpackLowDoublewordsInLanesI16x16 | PackedIntegerBinaryOperation::UnpackHighDoublewordsInLanesI16x16 | PackedIntegerBinaryOperation::UnpackLowQuadwordsInLanesI16x16 | PackedIntegerBinaryOperation::UnpackHighQuadwordsInLanesI16x16 | PackedIntegerBinaryOperation::NarrowPairInLanesI16x16ToU8x32Saturating | PackedIntegerBinaryOperation::BroadcastPairI16x4ToI16x16 | PackedIntegerBinaryOperation::ConcatPairU8x16ToU8x32 | PackedIntegerBinaryOperation::CmpGeU16x8 | PackedIntegerBinaryOperation::CmpGtU16x8 | PackedIntegerBinaryOperation::SubHalvingU16x8 | PackedIntegerBinaryOperation::ShiftLanesI16x8 | PackedIntegerBinaryOperation::ShiftLanesU16x8 | PackedIntegerBinaryOperation::UnpackLowDwordsInLanesI32x8 | PackedIntegerBinaryOperation::UnpackHighDwordsInLanesI32x8 | PackedIntegerBinaryOperation::UnpackLowBytesInLanesU8x32 | PackedIntegerBinaryOperation::UnpackHighBytesInLanesU8x32 | PackedIntegerBinaryOperation::UnpackLowWordsInLanesU8x32 | PackedIntegerBinaryOperation::UnpackHighWordsInLanesU8x32 | PackedIntegerBinaryOperation::MinI32x8 | PackedIntegerBinaryOperation::MaxI32x8 | PackedIntegerBinaryOperation::BitAndI32x8 | PackedIntegerBinaryOperation::BitOrI32x8 | PackedIntegerBinaryOperation::PermuteVarI32x8 | PackedIntegerBinaryOperation::ConcatPairI16x8ToI16x16 | PackedIntegerBinaryOperation::MulAddBytesU8x16I8x16SaturatingToI16x8 | PackedIntegerBinaryOperation::MulAddBytesU8x32I8x32SaturatingToI16x16 | PackedIntegerBinaryOperation::AlignRightBytesU8x32 { .. } | PackedIntegerBinaryOperation::Permute2x128I16x16 { .. } | PackedIntegerBinaryOperation::UnpackLowBytesU8x16 | PackedIntegerBinaryOperation::UnpackHighBytesU8x16 | PackedIntegerBinaryOperation::UnpackLowWordsU8x16 | PackedIntegerBinaryOperation::UnpackHighWordsU8x16 | PackedIntegerBinaryOperation::UnpackLowDoublewordsU8x16 | PackedIntegerBinaryOperation::UnpackHighDoublewordsU8x16 | PackedIntegerBinaryOperation::UnpackLowQuadwordsU8x16 | PackedIntegerBinaryOperation::UnpackHighQuadwordsU8x16 => unreachable!(),
                         };
                         TerminalScalarValue::Integer {
                             scalar_type: result_int,
@@ -680,7 +955,7 @@ impl TerminalExecution<'_> {
                             PackedIntegerBinaryOperation::MaxI32x8 => a.max(b),
                             PackedIntegerBinaryOperation::BitAndI32x8 => a & b,
                             PackedIntegerBinaryOperation::BitOrI32x8 => a | b,
-                            _ => unreachable!(),
+                            PackedIntegerBinaryOperation::WrappingAddI16x8 | PackedIntegerBinaryOperation::WrappingSubI16x8 | PackedIntegerBinaryOperation::ShuffleI16x8 { .. } | PackedIntegerBinaryOperation::WrappingAddU8x16 | PackedIntegerBinaryOperation::MinI16x8 | PackedIntegerBinaryOperation::CmpGtI16x8 | PackedIntegerBinaryOperation::BitAndI16x8 | PackedIntegerBinaryOperation::BitAndNotI16x8 | PackedIntegerBinaryOperation::WrappingAddU32x4 | PackedIntegerBinaryOperation::UdotU8x16ToU32x4 | PackedIntegerBinaryOperation::BitXorU64x2 | PackedIntegerBinaryOperation::ClmulStepU64x2 | PackedIntegerBinaryOperation::AbsDiffI16x8 | PackedIntegerBinaryOperation::WrappingMulI16x8 | PackedIntegerBinaryOperation::ShuffleBytesU8x16 | PackedIntegerBinaryOperation::BitOrU8x16 | PackedIntegerBinaryOperation::WrappingAddI32x4 | PackedIntegerBinaryOperation::WrappingMulI32x4 | PackedIntegerBinaryOperation::WrappingSubI32x4 | PackedIntegerBinaryOperation::PackI32x4PairToI16x8Saturating | PackedIntegerBinaryOperation::ConcatU8x8 | PackedIntegerBinaryOperation::NarrowPairI16x8ToU8x16Saturating | PackedIntegerBinaryOperation::CmpEqU8x16 | PackedIntegerBinaryOperation::CmpGtI8x16 | PackedIntegerBinaryOperation::BitAndU8x16 | PackedIntegerBinaryOperation::BitAndU32x4 | PackedIntegerBinaryOperation::BitAndNotU32x4 | PackedIntegerBinaryOperation::BitXorU32x4 | PackedIntegerBinaryOperation::BitOrU32x4 | PackedIntegerBinaryOperation::UnpackLowDoublewordsU32x4 | PackedIntegerBinaryOperation::UnpackHighDoublewordsU32x4 | PackedIntegerBinaryOperation::UnpackLowQuadwordsU32x4 | PackedIntegerBinaryOperation::UnpackHighQuadwordsU32x4 | PackedIntegerBinaryOperation::WrappingSubU8x16 | PackedIntegerBinaryOperation::MinU8x16 | PackedIntegerBinaryOperation::MaxU8x16 | PackedIntegerBinaryOperation::CmpEqU32x4 | PackedIntegerBinaryOperation::CmpGtI32x4 | PackedIntegerBinaryOperation::MulHighI16x8 | PackedIntegerBinaryOperation::MulHighRoundScaleI16x8 | PackedIntegerBinaryOperation::WrappingAddU64x2 | PackedIntegerBinaryOperation::WrappingSubU64x2 | PackedIntegerBinaryOperation::MaxI16x8 | PackedIntegerBinaryOperation::CmpEqI16x8 | PackedIntegerBinaryOperation::WrappingSubU32x4 | PackedIntegerBinaryOperation::SaturatingAddU8x16 | PackedIntegerBinaryOperation::SaturatingSubU8x16 | PackedIntegerBinaryOperation::SaturatingAddI8x16 | PackedIntegerBinaryOperation::SaturatingSubI8x16 | PackedIntegerBinaryOperation::SaturatingAddI16x8 | PackedIntegerBinaryOperation::SaturatingSubI16x8 | PackedIntegerBinaryOperation::SaturatingAddU16x8 | PackedIntegerBinaryOperation::SaturatingSubU16x8 | PackedIntegerBinaryOperation::MinI8x16 | PackedIntegerBinaryOperation::MaxI8x16 | PackedIntegerBinaryOperation::MinU16x8 | PackedIntegerBinaryOperation::MaxU16x8 | PackedIntegerBinaryOperation::MinI32x4 | PackedIntegerBinaryOperation::MaxI32x4 | PackedIntegerBinaryOperation::MinU32x4 | PackedIntegerBinaryOperation::MaxU32x4 | PackedIntegerBinaryOperation::AvgU8x16 | PackedIntegerBinaryOperation::AvgU8x8 | PackedIntegerBinaryOperation::AvgU16x8 | PackedIntegerBinaryOperation::MulHighU16x8 | PackedIntegerBinaryOperation::MulAddWordsToI32x4 | PackedIntegerBinaryOperation::CmpEqU64x2 | PackedIntegerBinaryOperation::CmpGtI64x2 | PackedIntegerBinaryOperation::AlignRightBytesU8x16 { .. } | PackedIntegerBinaryOperation::UnpackLowDoublewordsI32x4 | PackedIntegerBinaryOperation::UnpackHighDoublewordsI32x4 | PackedIntegerBinaryOperation::UnpackLowQuadwordsI32x4 | PackedIntegerBinaryOperation::UnpackHighQuadwordsI32x4 | PackedIntegerBinaryOperation::BitAndI32x4 | PackedIntegerBinaryOperation::BitAndNotI32x4 | PackedIntegerBinaryOperation::BitOrI32x4 | PackedIntegerBinaryOperation::BitXorI32x4 | PackedIntegerBinaryOperation::BitOrI16x8 | PackedIntegerBinaryOperation::BitXorI16x8 | PackedIntegerBinaryOperation::BitAndU16x8 | PackedIntegerBinaryOperation::BitAndNotU16x8 | PackedIntegerBinaryOperation::BitOrU16x8 | PackedIntegerBinaryOperation::BitXorU16x8 | PackedIntegerBinaryOperation::BitAndI8x16 | PackedIntegerBinaryOperation::BitAndNotI8x16 | PackedIntegerBinaryOperation::BitOrI8x16 | PackedIntegerBinaryOperation::BitXorI8x16 | PackedIntegerBinaryOperation::BitAndNotU8x16 | PackedIntegerBinaryOperation::WidenAddU8x8ToI16x8 | PackedIntegerBinaryOperation::WidenAddLowU8x16ToI16x8 | PackedIntegerBinaryOperation::WidenAddHighU8x16ToI16x8 | PackedIntegerBinaryOperation::WidenMulU8x8ToU16x8 | PackedIntegerBinaryOperation::WrappingAddI16x16 | PackedIntegerBinaryOperation::WrappingSubI16x16 | PackedIntegerBinaryOperation::MulAddWordsI16x16ToI32x8 | PackedIntegerBinaryOperation::PackI32x8PairToI16x16Saturating | PackedIntegerBinaryOperation::NarrowPairI16x16ToU8x32Saturating | PackedIntegerBinaryOperation::WrappingAddU8x32 | PackedIntegerBinaryOperation::WrappingSubU8x32 | PackedIntegerBinaryOperation::BitXorU8x32 | PackedIntegerBinaryOperation::BitAndU8x32 | PackedIntegerBinaryOperation::BitOrU8x32 | PackedIntegerBinaryOperation::MinU8x32 | PackedIntegerBinaryOperation::ShuffleBytesU8x32 | PackedIntegerBinaryOperation::MaxU8x32 | PackedIntegerBinaryOperation::EqualU8x32 | PackedIntegerBinaryOperation::UnpackLowWordsInLanesI16x16 | PackedIntegerBinaryOperation::UnpackHighWordsInLanesI16x16 | PackedIntegerBinaryOperation::PackI32x8PairInLanesToI16x16Saturating | PackedIntegerBinaryOperation::UnpackLowDoublewordsInLanesI16x16 | PackedIntegerBinaryOperation::UnpackHighDoublewordsInLanesI16x16 | PackedIntegerBinaryOperation::UnpackLowQuadwordsInLanesI16x16 | PackedIntegerBinaryOperation::UnpackHighQuadwordsInLanesI16x16 | PackedIntegerBinaryOperation::NarrowPairInLanesI16x16ToU8x32Saturating | PackedIntegerBinaryOperation::BroadcastPairI16x4ToI16x16 | PackedIntegerBinaryOperation::ConcatPairU8x16ToU8x32 | PackedIntegerBinaryOperation::CmpGeU16x8 | PackedIntegerBinaryOperation::CmpGtU16x8 | PackedIntegerBinaryOperation::SubHalvingU16x8 | PackedIntegerBinaryOperation::ShiftLanesI16x8 | PackedIntegerBinaryOperation::ShiftLanesU16x8 | PackedIntegerBinaryOperation::WrappingMulI16x16 | PackedIntegerBinaryOperation::MulHighRoundScaleI16x16 | PackedIntegerBinaryOperation::UnpackLowDwordsInLanesI32x8 | PackedIntegerBinaryOperation::UnpackHighDwordsInLanesI32x8 | PackedIntegerBinaryOperation::UnpackLowBytesInLanesU8x32 | PackedIntegerBinaryOperation::UnpackHighBytesInLanesU8x32 | PackedIntegerBinaryOperation::UnpackLowWordsInLanesU8x32 | PackedIntegerBinaryOperation::UnpackHighWordsInLanesU8x32 | PackedIntegerBinaryOperation::PermuteVarI32x8 | PackedIntegerBinaryOperation::MinI16x16 | PackedIntegerBinaryOperation::MaxI16x16 | PackedIntegerBinaryOperation::BitOrI16x16 | PackedIntegerBinaryOperation::CmpGtI16x16 | PackedIntegerBinaryOperation::BitAndI16x16 | PackedIntegerBinaryOperation::BitAndNotI16x16 | PackedIntegerBinaryOperation::AbsDiffI16x16 | PackedIntegerBinaryOperation::ConcatPairI16x8ToI16x16 | PackedIntegerBinaryOperation::MulHighI16x16 | PackedIntegerBinaryOperation::MulAddBytesU8x16I8x16SaturatingToI16x8 | PackedIntegerBinaryOperation::MulAddBytesU8x32I8x32SaturatingToI16x16 | PackedIntegerBinaryOperation::AlignRightBytesU8x32 { .. } | PackedIntegerBinaryOperation::Permute2x128I16x16 { .. } | PackedIntegerBinaryOperation::UnpackLowBytesU8x16 | PackedIntegerBinaryOperation::UnpackHighBytesU8x16 | PackedIntegerBinaryOperation::UnpackLowWordsU8x16 | PackedIntegerBinaryOperation::UnpackHighWordsU8x16 | PackedIntegerBinaryOperation::UnpackLowDoublewordsU8x16 | PackedIntegerBinaryOperation::UnpackHighDoublewordsU8x16 | PackedIntegerBinaryOperation::UnpackLowQuadwordsU8x16 | PackedIntegerBinaryOperation::UnpackHighQuadwordsU8x16 => unreachable!(),
                         };
                         TerminalScalarValue::Integer {
                             scalar_type: result_int,
@@ -761,7 +1036,7 @@ impl TerminalExecution<'_> {
                                 }
                             }
                             PackedIntegerBinaryOperation::MaxU8x32 => a.max(b),
-                            _ => {
+                            PackedIntegerBinaryOperation::WrappingAddI16x8 | PackedIntegerBinaryOperation::WrappingSubI16x8 | PackedIntegerBinaryOperation::ShuffleI16x8 { .. } | PackedIntegerBinaryOperation::WrappingAddU8x16 | PackedIntegerBinaryOperation::MinI16x8 | PackedIntegerBinaryOperation::CmpGtI16x8 | PackedIntegerBinaryOperation::BitAndI16x8 | PackedIntegerBinaryOperation::BitAndNotI16x8 | PackedIntegerBinaryOperation::WrappingAddU32x4 | PackedIntegerBinaryOperation::UdotU8x16ToU32x4 | PackedIntegerBinaryOperation::BitXorU64x2 | PackedIntegerBinaryOperation::ClmulStepU64x2 | PackedIntegerBinaryOperation::AbsDiffI16x8 | PackedIntegerBinaryOperation::WrappingMulI16x8 | PackedIntegerBinaryOperation::ShuffleBytesU8x16 | PackedIntegerBinaryOperation::BitOrU8x16 | PackedIntegerBinaryOperation::WrappingAddI32x4 | PackedIntegerBinaryOperation::WrappingMulI32x4 | PackedIntegerBinaryOperation::WrappingSubI32x4 | PackedIntegerBinaryOperation::PackI32x4PairToI16x8Saturating | PackedIntegerBinaryOperation::ConcatU8x8 | PackedIntegerBinaryOperation::NarrowPairI16x8ToU8x16Saturating | PackedIntegerBinaryOperation::CmpEqU8x16 | PackedIntegerBinaryOperation::CmpGtI8x16 | PackedIntegerBinaryOperation::BitAndU8x16 | PackedIntegerBinaryOperation::BitAndU32x4 | PackedIntegerBinaryOperation::BitAndNotU32x4 | PackedIntegerBinaryOperation::BitXorU32x4 | PackedIntegerBinaryOperation::BitOrU32x4 | PackedIntegerBinaryOperation::UnpackLowDoublewordsU32x4 | PackedIntegerBinaryOperation::UnpackHighDoublewordsU32x4 | PackedIntegerBinaryOperation::UnpackLowQuadwordsU32x4 | PackedIntegerBinaryOperation::UnpackHighQuadwordsU32x4 | PackedIntegerBinaryOperation::WrappingSubU8x16 | PackedIntegerBinaryOperation::MinU8x16 | PackedIntegerBinaryOperation::MaxU8x16 | PackedIntegerBinaryOperation::CmpEqU32x4 | PackedIntegerBinaryOperation::CmpGtI32x4 | PackedIntegerBinaryOperation::MulHighI16x8 | PackedIntegerBinaryOperation::MulHighRoundScaleI16x8 | PackedIntegerBinaryOperation::WrappingAddU64x2 | PackedIntegerBinaryOperation::WrappingSubU64x2 | PackedIntegerBinaryOperation::MaxI16x8 | PackedIntegerBinaryOperation::CmpEqI16x8 | PackedIntegerBinaryOperation::WrappingSubU32x4 | PackedIntegerBinaryOperation::SaturatingAddU8x16 | PackedIntegerBinaryOperation::SaturatingSubU8x16 | PackedIntegerBinaryOperation::SaturatingAddI8x16 | PackedIntegerBinaryOperation::SaturatingSubI8x16 | PackedIntegerBinaryOperation::SaturatingAddI16x8 | PackedIntegerBinaryOperation::SaturatingSubI16x8 | PackedIntegerBinaryOperation::SaturatingAddU16x8 | PackedIntegerBinaryOperation::SaturatingSubU16x8 | PackedIntegerBinaryOperation::MinI8x16 | PackedIntegerBinaryOperation::MaxI8x16 | PackedIntegerBinaryOperation::MinU16x8 | PackedIntegerBinaryOperation::MaxU16x8 | PackedIntegerBinaryOperation::MinI32x4 | PackedIntegerBinaryOperation::MaxI32x4 | PackedIntegerBinaryOperation::MinU32x4 | PackedIntegerBinaryOperation::MaxU32x4 | PackedIntegerBinaryOperation::AvgU8x16 | PackedIntegerBinaryOperation::AvgU8x8 | PackedIntegerBinaryOperation::AvgU16x8 | PackedIntegerBinaryOperation::MulHighU16x8 | PackedIntegerBinaryOperation::MulAddWordsToI32x4 | PackedIntegerBinaryOperation::CmpEqU64x2 | PackedIntegerBinaryOperation::CmpGtI64x2 | PackedIntegerBinaryOperation::AlignRightBytesU8x16 { .. } | PackedIntegerBinaryOperation::UnpackLowDoublewordsI32x4 | PackedIntegerBinaryOperation::UnpackHighDoublewordsI32x4 | PackedIntegerBinaryOperation::UnpackLowQuadwordsI32x4 | PackedIntegerBinaryOperation::UnpackHighQuadwordsI32x4 | PackedIntegerBinaryOperation::BitAndI32x4 | PackedIntegerBinaryOperation::BitAndNotI32x4 | PackedIntegerBinaryOperation::BitOrI32x4 | PackedIntegerBinaryOperation::BitXorI32x4 | PackedIntegerBinaryOperation::BitOrI16x8 | PackedIntegerBinaryOperation::BitXorI16x8 | PackedIntegerBinaryOperation::BitAndU16x8 | PackedIntegerBinaryOperation::BitAndNotU16x8 | PackedIntegerBinaryOperation::BitOrU16x8 | PackedIntegerBinaryOperation::BitXorU16x8 | PackedIntegerBinaryOperation::BitAndI8x16 | PackedIntegerBinaryOperation::BitAndNotI8x16 | PackedIntegerBinaryOperation::BitOrI8x16 | PackedIntegerBinaryOperation::BitXorI8x16 | PackedIntegerBinaryOperation::BitAndNotU8x16 | PackedIntegerBinaryOperation::WidenAddU8x8ToI16x8 | PackedIntegerBinaryOperation::WidenAddLowU8x16ToI16x8 | PackedIntegerBinaryOperation::WidenAddHighU8x16ToI16x8 | PackedIntegerBinaryOperation::WidenMulU8x8ToU16x8 | PackedIntegerBinaryOperation::WrappingAddI16x16 | PackedIntegerBinaryOperation::WrappingSubI16x16 | PackedIntegerBinaryOperation::MulAddWordsI16x16ToI32x8 | PackedIntegerBinaryOperation::WrappingAddI32x8 | PackedIntegerBinaryOperation::WrappingSubI32x8 | PackedIntegerBinaryOperation::WrappingMulI32x8 | PackedIntegerBinaryOperation::PackI32x8PairToI16x16Saturating | PackedIntegerBinaryOperation::NarrowPairI16x16ToU8x32Saturating | PackedIntegerBinaryOperation::EqualU8x32 | PackedIntegerBinaryOperation::UnpackLowWordsInLanesI16x16 | PackedIntegerBinaryOperation::UnpackHighWordsInLanesI16x16 | PackedIntegerBinaryOperation::PackI32x8PairInLanesToI16x16Saturating | PackedIntegerBinaryOperation::UnpackLowDoublewordsInLanesI16x16 | PackedIntegerBinaryOperation::UnpackHighDoublewordsInLanesI16x16 | PackedIntegerBinaryOperation::UnpackLowQuadwordsInLanesI16x16 | PackedIntegerBinaryOperation::UnpackHighQuadwordsInLanesI16x16 | PackedIntegerBinaryOperation::NarrowPairInLanesI16x16ToU8x32Saturating | PackedIntegerBinaryOperation::BroadcastPairI16x4ToI16x16 | PackedIntegerBinaryOperation::ConcatPairU8x16ToU8x32 | PackedIntegerBinaryOperation::CmpGeU16x8 | PackedIntegerBinaryOperation::CmpGtU16x8 | PackedIntegerBinaryOperation::SubHalvingU16x8 | PackedIntegerBinaryOperation::ShiftLanesI16x8 | PackedIntegerBinaryOperation::ShiftLanesU16x8 | PackedIntegerBinaryOperation::WrappingMulI16x16 | PackedIntegerBinaryOperation::MulHighRoundScaleI16x16 | PackedIntegerBinaryOperation::UnpackLowDwordsInLanesI32x8 | PackedIntegerBinaryOperation::UnpackHighDwordsInLanesI32x8 | PackedIntegerBinaryOperation::UnpackLowBytesInLanesU8x32 | PackedIntegerBinaryOperation::UnpackHighBytesInLanesU8x32 | PackedIntegerBinaryOperation::UnpackLowWordsInLanesU8x32 | PackedIntegerBinaryOperation::UnpackHighWordsInLanesU8x32 | PackedIntegerBinaryOperation::MinI32x8 | PackedIntegerBinaryOperation::MaxI32x8 | PackedIntegerBinaryOperation::BitAndI32x8 | PackedIntegerBinaryOperation::BitOrI32x8 | PackedIntegerBinaryOperation::PermuteVarI32x8 | PackedIntegerBinaryOperation::MinI16x16 | PackedIntegerBinaryOperation::MaxI16x16 | PackedIntegerBinaryOperation::BitOrI16x16 | PackedIntegerBinaryOperation::CmpGtI16x16 | PackedIntegerBinaryOperation::BitAndI16x16 | PackedIntegerBinaryOperation::BitAndNotI16x16 | PackedIntegerBinaryOperation::AbsDiffI16x16 | PackedIntegerBinaryOperation::ConcatPairI16x8ToI16x16 | PackedIntegerBinaryOperation::MulHighI16x16 | PackedIntegerBinaryOperation::MulAddBytesU8x16I8x16SaturatingToI16x8 | PackedIntegerBinaryOperation::MulAddBytesU8x32I8x32SaturatingToI16x16 | PackedIntegerBinaryOperation::AlignRightBytesU8x32 { .. } | PackedIntegerBinaryOperation::Permute2x128I16x16 { .. } | PackedIntegerBinaryOperation::UnpackLowBytesU8x16 | PackedIntegerBinaryOperation::UnpackHighBytesU8x16 | PackedIntegerBinaryOperation::UnpackLowWordsU8x16 | PackedIntegerBinaryOperation::UnpackHighWordsU8x16 | PackedIntegerBinaryOperation::UnpackLowDoublewordsU8x16 | PackedIntegerBinaryOperation::UnpackHighDoublewordsU8x16 | PackedIntegerBinaryOperation::UnpackLowQuadwordsU8x16 | PackedIntegerBinaryOperation::UnpackHighQuadwordsU8x16 => {
                                 if a == b {
                                     0xFF
                                 } else {
@@ -1017,7 +1292,111 @@ impl TerminalExecution<'_> {
                     })
                     .collect()
             }
-            _ => return Err(malformed()),
+            PackedIntegerBinaryOperation::WrappingAddI16x8
+            | PackedIntegerBinaryOperation::WrappingSubI16x8
+            | PackedIntegerBinaryOperation::ShuffleI16x8 { .. }
+            | PackedIntegerBinaryOperation::WrappingAddU8x16
+            | PackedIntegerBinaryOperation::MinI16x8
+            | PackedIntegerBinaryOperation::CmpGtI16x8
+            | PackedIntegerBinaryOperation::BitAndI16x8
+            | PackedIntegerBinaryOperation::BitAndNotI16x8
+            | PackedIntegerBinaryOperation::WrappingAddU32x4
+            | PackedIntegerBinaryOperation::UdotU8x16ToU32x4
+            | PackedIntegerBinaryOperation::BitXorU64x2
+            | PackedIntegerBinaryOperation::ClmulStepU64x2
+            | PackedIntegerBinaryOperation::AbsDiffI16x8
+            | PackedIntegerBinaryOperation::WrappingMulI16x8
+            | PackedIntegerBinaryOperation::ShuffleBytesU8x16
+            | PackedIntegerBinaryOperation::BitOrU8x16
+            | PackedIntegerBinaryOperation::WrappingAddI32x4
+            | PackedIntegerBinaryOperation::WrappingMulI32x4
+            | PackedIntegerBinaryOperation::WrappingSubI32x4
+            | PackedIntegerBinaryOperation::PackI32x4PairToI16x8Saturating
+            | PackedIntegerBinaryOperation::ConcatU8x8
+            | PackedIntegerBinaryOperation::NarrowPairI16x8ToU8x16Saturating
+            | PackedIntegerBinaryOperation::CmpEqU8x16
+            | PackedIntegerBinaryOperation::CmpGtI8x16
+            | PackedIntegerBinaryOperation::BitAndU8x16
+            | PackedIntegerBinaryOperation::BitAndU32x4
+            | PackedIntegerBinaryOperation::BitAndNotU32x4
+            | PackedIntegerBinaryOperation::BitXorU32x4
+            | PackedIntegerBinaryOperation::BitOrU32x4
+            | PackedIntegerBinaryOperation::UnpackLowDoublewordsU32x4
+            | PackedIntegerBinaryOperation::UnpackHighDoublewordsU32x4
+            | PackedIntegerBinaryOperation::UnpackLowQuadwordsU32x4
+            | PackedIntegerBinaryOperation::UnpackHighQuadwordsU32x4
+            | PackedIntegerBinaryOperation::WrappingSubU8x16
+            | PackedIntegerBinaryOperation::MinU8x16
+            | PackedIntegerBinaryOperation::MaxU8x16
+            | PackedIntegerBinaryOperation::CmpEqU32x4
+            | PackedIntegerBinaryOperation::CmpGtI32x4
+            | PackedIntegerBinaryOperation::MulHighI16x8
+            | PackedIntegerBinaryOperation::MulHighRoundScaleI16x8
+            | PackedIntegerBinaryOperation::WrappingAddU64x2
+            | PackedIntegerBinaryOperation::WrappingSubU64x2
+            | PackedIntegerBinaryOperation::MaxI16x8
+            | PackedIntegerBinaryOperation::CmpEqI16x8
+            | PackedIntegerBinaryOperation::WrappingSubU32x4
+            | PackedIntegerBinaryOperation::SaturatingAddU8x16
+            | PackedIntegerBinaryOperation::SaturatingSubU8x16
+            | PackedIntegerBinaryOperation::SaturatingAddI8x16
+            | PackedIntegerBinaryOperation::SaturatingSubI8x16
+            | PackedIntegerBinaryOperation::SaturatingAddI16x8
+            | PackedIntegerBinaryOperation::SaturatingSubI16x8
+            | PackedIntegerBinaryOperation::SaturatingAddU16x8
+            | PackedIntegerBinaryOperation::SaturatingSubU16x8
+            | PackedIntegerBinaryOperation::MinI8x16
+            | PackedIntegerBinaryOperation::MaxI8x16
+            | PackedIntegerBinaryOperation::MinU16x8
+            | PackedIntegerBinaryOperation::MaxU16x8
+            | PackedIntegerBinaryOperation::MinI32x4
+            | PackedIntegerBinaryOperation::MaxI32x4
+            | PackedIntegerBinaryOperation::MinU32x4
+            | PackedIntegerBinaryOperation::MaxU32x4
+            | PackedIntegerBinaryOperation::AvgU8x16
+            | PackedIntegerBinaryOperation::AvgU8x8
+            | PackedIntegerBinaryOperation::AvgU16x8
+            | PackedIntegerBinaryOperation::MulHighU16x8
+            | PackedIntegerBinaryOperation::MulAddWordsToI32x4
+            | PackedIntegerBinaryOperation::CmpEqU64x2
+            | PackedIntegerBinaryOperation::CmpGtI64x2
+            | PackedIntegerBinaryOperation::AlignRightBytesU8x16 { .. }
+            | PackedIntegerBinaryOperation::UnpackLowDoublewordsI32x4
+            | PackedIntegerBinaryOperation::UnpackHighDoublewordsI32x4
+            | PackedIntegerBinaryOperation::UnpackLowQuadwordsI32x4
+            | PackedIntegerBinaryOperation::UnpackHighQuadwordsI32x4
+            | PackedIntegerBinaryOperation::BitAndI32x4
+            | PackedIntegerBinaryOperation::BitAndNotI32x4
+            | PackedIntegerBinaryOperation::BitOrI32x4
+            | PackedIntegerBinaryOperation::BitXorI32x4
+            | PackedIntegerBinaryOperation::BitOrI16x8
+            | PackedIntegerBinaryOperation::BitXorI16x8
+            | PackedIntegerBinaryOperation::BitAndU16x8
+            | PackedIntegerBinaryOperation::BitAndNotU16x8
+            | PackedIntegerBinaryOperation::BitOrU16x8
+            | PackedIntegerBinaryOperation::BitXorU16x8
+            | PackedIntegerBinaryOperation::BitAndI8x16
+            | PackedIntegerBinaryOperation::BitAndNotI8x16
+            | PackedIntegerBinaryOperation::BitOrI8x16
+            | PackedIntegerBinaryOperation::BitXorI8x16
+            | PackedIntegerBinaryOperation::BitAndNotU8x16
+            | PackedIntegerBinaryOperation::WidenAddU8x8ToI16x8
+            | PackedIntegerBinaryOperation::WidenAddLowU8x16ToI16x8
+            | PackedIntegerBinaryOperation::WidenAddHighU8x16ToI16x8
+            | PackedIntegerBinaryOperation::WidenMulU8x8ToU16x8
+            | PackedIntegerBinaryOperation::CmpGeU16x8
+            | PackedIntegerBinaryOperation::CmpGtU16x8
+            | PackedIntegerBinaryOperation::SubHalvingU16x8
+            | PackedIntegerBinaryOperation::ShiftLanesI16x8
+            | PackedIntegerBinaryOperation::ShiftLanesU16x8
+            | PackedIntegerBinaryOperation::UnpackLowBytesU8x16
+            | PackedIntegerBinaryOperation::UnpackHighBytesU8x16
+            | PackedIntegerBinaryOperation::UnpackLowWordsU8x16
+            | PackedIntegerBinaryOperation::UnpackHighWordsU8x16
+            | PackedIntegerBinaryOperation::UnpackLowDoublewordsU8x16
+            | PackedIntegerBinaryOperation::UnpackHighDoublewordsU8x16
+            | PackedIntegerBinaryOperation::UnpackLowQuadwordsU8x16
+            | PackedIntegerBinaryOperation::UnpackHighQuadwordsU8x16 => return Err(malformed()),
         };
         let len = values.len() as u64;
         self.publish_packed_scalar_array(
@@ -1229,7 +1608,70 @@ impl TerminalExecution<'_> {
                     })
                     .collect()
             }
-            _ => return Err(malformed()),
+            ShiftRightArithmeticI16x8 { .. }
+            | WidenU8x8ToI16x8
+            | NarrowI16x8ToU8x8Saturating
+            | LoadI16x4ZeroExtend
+            | WidenU8x4ToI16x8
+            | NarrowI16x8ToU8x4Saturating
+            | AbsI16x8
+            | ShiftRightArithmeticI32x4 { .. }
+            | WidenI16x4ToI32x4
+            | NarrowI32x4ToI16x4Saturating
+            | Deinterleave3U8x16
+            | Interleave3U8x16
+            | Deinterleave4U8x16
+            | Interleave4U8x16
+            | Interleave4U8x8
+            | WidenDupU8x4ToI16x8
+            | RoundingShiftRightArithmeticI32x4 { .. }
+            | WidenLowI16x8ToI32x4
+            | WidenHighI16x8ToI32x4
+            | MovemaskU8x16
+            | MovemaskU32x4
+            | MovemaskU64x2
+            | ShiftLeftU32x4 { .. }
+            | ShiftRightLogicalU32x4 { .. }
+            | LoadLeU32x4
+            | ShiftLeftI16x8 { .. }
+            | ShiftRightLogicalI16x8 { .. }
+            | ShiftLeftU64x2 { .. }
+            | ShiftRightLogicalU64x2 { .. }
+            | AbsI8x16
+            | AbsI32x4
+            | ShiftLeftBytesU8x16 { .. }
+            | ShiftRightBytesU8x16 { .. }
+            | ShuffleU32x4 { .. }
+            | ShiftLeftI32x4 { .. }
+            | ShiftRightLogicalI32x4 { .. }
+            | RoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturating { .. }
+            | RoundingShiftRightNarrowI16x8ToU8x8UnsignedSaturating { .. }
+            | ReduceAddU8x16
+            | ReduceMinU8x16
+            | ReduceMaxU8x16
+            | ReduceAddI16x8
+            | ReduceMinI16x8
+            | ReduceMaxI16x8
+            | ReduceMinU16x8
+            | ReduceMaxU16x8
+            | ReduceAddI32x4
+            | ReduceMinI32x4
+            | ReduceMaxI32x4
+            | ReduceMinU32x4
+            | ReduceMaxU32x4
+            | LoadLeI16x8
+            | StoreLeI16x8
+            | LoadLeU16x8
+            | StoreLeU16x8
+            | LoadLeI32x4
+            | StoreLeI32x4
+            | StoreLeU32x4
+            | CastU16x8ToI16x8
+            | CastI16x8ToU16x8
+            | CastU32x4ToI32x4
+            | CastI32x4ToU32x4
+            | CastU64x2ToU8x16
+            | CastU8x16ToU64x2 => return Err(malformed()),
         };
         let len = values.len() as u64;
         self.publish_packed_scalar_array(
@@ -1507,7 +1949,16 @@ impl TerminalExecution<'_> {
                 }
                 out
             }
-            _ => return Err(malformed()),
+            SplatF32x8
+            | HsumF32x8
+            | SqrtF32x4
+            | SqrtF64x2
+            | ConvertI32x4ToF32x4
+            | ConvertF32x4ToI32x4Saturating
+            | NegF32x4
+            | ShuffleF32x4 { .. }
+            | ConvertF32x8ToI32x8Saturating
+            | ConvertI32x8ToF32x8 => return Err(malformed()),
         };
         let len = values.len() as u64;
         self.publish_packed_scalar_array(
@@ -1567,7 +2018,128 @@ impl TerminalExecution<'_> {
                     | Un::CastU8x16ToU64x2),
                 source,
             } => Some(self.execute_packed_wave_z2_unary(result, *op, source)),
-            _ => None,
+            terminal_psi::OperationKind::CpuSupports { .. }
+            | terminal_psi::OperationKind::ActivateTaskRegister { .. }
+            | terminal_psi::OperationKind::PackedIntegerUnary { .. }
+            | terminal_psi::OperationKind::PackedIntegerBinary { .. }
+            | terminal_psi::OperationKind::PackedIntegerTernary { .. }
+            | terminal_psi::OperationKind::PackedFloatUnary { .. }
+            | terminal_psi::OperationKind::PackedFloatBinary { .. }
+            | terminal_psi::OperationKind::PackedFloatTernary { .. }
+            | terminal_psi::OperationKind::ReadTaskRegister { .. }
+            | terminal_psi::OperationKind::ReloadSegmentDescriptors { .. }
+            | terminal_psi::OperationKind::ReadSegmentSelector { .. }
+            | terminal_psi::OperationKind::ReadScalarApplication { .. }
+            | terminal_psi::OperationKind::EstablishNativeCodeLayout { .. }
+            | terminal_psi::OperationKind::MachineAddress { .. }
+            | terminal_psi::OperationKind::BorrowAt { .. }
+            | terminal_psi::OperationKind::UpgradeMutability { .. }
+            | terminal_psi::OperationKind::StorageAddress { .. }
+            | terminal_psi::OperationKind::StorageAlignment { .. }
+            | terminal_psi::OperationKind::FixedArrayLength { .. }
+            | terminal_psi::OperationKind::GlobalDescriptorTable { .. }
+            | terminal_psi::OperationKind::FxState { .. }
+            | terminal_psi::OperationKind::EstablishAccessReference { .. }
+            | terminal_psi::OperationKind::EstablishReference { .. }
+            | terminal_psi::OperationKind::ReleaseReference { .. }
+            | terminal_psi::OperationKind::EstablishScalarArray { .. }
+            | terminal_psi::OperationKind::EstablishActivationClaim { .. }
+            | terminal_psi::OperationKind::ReleaseActivationClaim { .. }
+            | terminal_psi::OperationKind::SplitActivationClaim { .. }
+            | terminal_psi::OperationKind::MergeActivationClaim { .. }
+            | terminal_psi::OperationKind::EstablishStructuralArray { .. }
+            | terminal_psi::OperationKind::EstablishZeroedStructural { .. }
+            | terminal_psi::OperationKind::EstablishStructuralLocal { .. }
+            | terminal_psi::OperationKind::EstablishPrimitiveLocal { .. }
+            | terminal_psi::OperationKind::PrimitiveScalarRead { .. }
+            | terminal_psi::OperationKind::StructuralByteSequenceFieldLength { .. }
+            | terminal_psi::OperationKind::StructuralByteSequenceFieldByteStore { .. }
+            | terminal_psi::OperationKind::WriteOnlyPrimitiveStore { .. }
+            | terminal_psi::OperationKind::ByteSequenceStore { .. }
+            | terminal_psi::OperationKind::StructuralByteSequenceFieldStore { .. }
+            | terminal_psi::OperationKind::StructuralByteViewFieldStore { .. }
+            | terminal_psi::OperationKind::StructuralByteSequenceFieldRead { .. }
+            | terminal_psi::OperationKind::StructuralScalarFieldStore { .. }
+            | terminal_psi::OperationKind::MoveStructuralField { .. }
+            | terminal_psi::OperationKind::StoreStructuralField { .. }
+            | terminal_psi::OperationKind::EstablishScalarCase { .. }
+            | terminal_psi::OperationKind::EstablishStructuralCase { .. }
+            | terminal_psi::OperationKind::StructuralCaseMembership { .. }
+            | terminal_psi::OperationKind::MoveStructuralValue { .. }
+            | terminal_psi::OperationKind::DecomposeStructuralValue { .. }
+            | terminal_psi::OperationKind::TransformContent { .. }
+            | terminal_psi::OperationKind::StructuralLeafCopy { .. }
+            | terminal_psi::OperationKind::StructuralCaseLeafCopy { .. }
+            | terminal_psi::OperationKind::EstablishByteSequenceConcatenation { .. }
+            | terminal_psi::OperationKind::EstablishByteSequenceLiteral { .. }
+            | terminal_psi::OperationKind::ByteSequenceLength { .. }
+            | terminal_psi::OperationKind::ByteSequenceRead { .. }
+            | terminal_psi::OperationKind::ByteSequenceWrite { .. }
+            | terminal_psi::OperationKind::ByteSequenceSubslice { .. }
+            | terminal_psi::OperationKind::ByteSequencePredicate { .. }
+            | terminal_psi::OperationKind::ByteSequenceEqual { .. }
+            | terminal_psi::OperationKind::EstablishElementView { .. }
+            | terminal_psi::OperationKind::EstablishMutableElementView { .. }
+            | terminal_psi::OperationKind::ElementViewLength { .. }
+            | terminal_psi::OperationKind::ElementViewRead { .. }
+            | terminal_psi::OperationKind::ElementViewSubslice { .. }
+            | terminal_psi::OperationKind::ElementViewFixedArray { .. }
+            | terminal_psi::OperationKind::ElementViewWrite { .. }
+            | terminal_psi::OperationKind::EstablishTrivialAffineLocal { .. }
+            | terminal_psi::OperationKind::EstablishRecord { .. }
+            | terminal_psi::OperationKind::SelectMachine { .. }
+            | terminal_psi::OperationKind::CallMachine { .. }
+            | terminal_psi::OperationKind::Call { .. }
+            | terminal_psi::OperationKind::CallUnit { .. }
+            | terminal_psi::OperationKind::CallStructuralScalar { .. }
+            | terminal_psi::OperationKind::CallStructural { .. }
+            | terminal_psi::OperationKind::CallStructuralWithScalarArguments { .. }
+            | terminal_psi::OperationKind::BoundaryCall { .. }
+            | terminal_psi::OperationKind::PortWrite { .. }
+            | terminal_psi::OperationKind::RegisterAccess { .. }
+            | terminal_psi::OperationKind::IntegerConstant { .. }
+            | terminal_psi::OperationKind::BooleanConstant { .. }
+            | terminal_psi::OperationKind::IeeeFloatConstant { .. }
+            | terminal_psi::OperationKind::FloatResultPolicy { .. }
+            | terminal_psi::OperationKind::IeeeFloatCompare { .. }
+            | terminal_psi::OperationKind::ScalarRepresentationView { .. }
+            | terminal_psi::OperationKind::NearestIeeeFloatFusedMultiplyAdd { .. }
+            | terminal_psi::OperationKind::BooleanStructuralField { .. }
+            | terminal_psi::OperationKind::ScalarStructuralField { .. }
+            | terminal_psi::OperationKind::BooleanNot { .. }
+            | terminal_psi::OperationKind::BooleanEqual { .. }
+            | terminal_psi::OperationKind::IntegerEqual { .. }
+            | terminal_psi::OperationKind::IntegerLessThan { .. }
+            | terminal_psi::OperationKind::IntegerLessOrEqual { .. }
+            | terminal_psi::OperationKind::IntegerBitwiseNot { .. }
+            | terminal_psi::OperationKind::IntegerBitOp { .. }
+            | terminal_psi::OperationKind::IntegerWiden { .. }
+            | terminal_psi::OperationKind::IntegerExactCast { .. }
+            | terminal_psi::OperationKind::IntegerBitwiseAnd { .. }
+            | terminal_psi::OperationKind::IntegerBitwiseOr { .. }
+            | terminal_psi::OperationKind::IntegerBitwiseXor { .. }
+            | terminal_psi::OperationKind::WrappingIntegerShiftLeft { .. }
+            | terminal_psi::OperationKind::WrappingIntegerShiftRight { .. }
+            | terminal_psi::OperationKind::ExactIntegerShiftLeft { .. }
+            | terminal_psi::OperationKind::ExactIntegerShiftRight { .. }
+            | terminal_psi::OperationKind::ExactIntegerAdd { .. }
+            | terminal_psi::OperationKind::ExactIntegerSubtract { .. }
+            | terminal_psi::OperationKind::ExactIntegerMultiply { .. }
+            | terminal_psi::OperationKind::ExactIntegerDivide { .. }
+            | terminal_psi::OperationKind::ExactIntegerRemainder { .. }
+            | terminal_psi::OperationKind::WrappingIntegerDivide { .. }
+            | terminal_psi::OperationKind::WrappingIntegerRemainder { .. }
+            | terminal_psi::OperationKind::SaturatingIntegerDivide { .. }
+            | terminal_psi::OperationKind::SaturatingIntegerRemainder { .. }
+            | terminal_psi::OperationKind::WrappingIntegerAdd { .. }
+            | terminal_psi::OperationKind::SaturatingIntegerAdd { .. }
+            | terminal_psi::OperationKind::WrappingIntegerSubtract { .. }
+            | terminal_psi::OperationKind::SaturatingIntegerSubtract { .. }
+            | terminal_psi::OperationKind::WrappingIntegerMultiply { .. }
+            | terminal_psi::OperationKind::SaturatingIntegerMultiply { .. }
+            | terminal_psi::OperationKind::TrappingInteger { .. }
+            | terminal_psi::OperationKind::AtomicAccess { .. }
+            | terminal_psi::OperationKind::AtomicFence { .. } => None,
         }
     }
 
@@ -1622,7 +2194,161 @@ impl TerminalExecution<'_> {
                                 }
                             }
                             SubHalvingU16x8 => ((i32::from(a) - i32::from(b)) >> 1) as u16,
-                            _ => unreachable!(),
+                            WrappingAddI16x8
+                            | WrappingSubI16x8
+                            | ShuffleI16x8 { .. }
+                            | WrappingAddU8x16
+                            | MinI16x8
+                            | CmpGtI16x8
+                            | BitAndI16x8
+                            | BitAndNotI16x8
+                            | WrappingAddU32x4
+                            | UdotU8x16ToU32x4
+                            | BitXorU64x2
+                            | ClmulStepU64x2
+                            | AbsDiffI16x8
+                            | WrappingMulI16x8
+                            | ShuffleBytesU8x16
+                            | BitOrU8x16
+                            | WrappingAddI32x4
+                            | WrappingMulI32x4
+                            | WrappingSubI32x4
+                            | PackI32x4PairToI16x8Saturating
+                            | ConcatU8x8
+                            | NarrowPairI16x8ToU8x16Saturating
+                            | CmpEqU8x16
+                            | CmpGtI8x16
+                            | BitAndU8x16
+                            | BitAndU32x4
+                            | BitAndNotU32x4
+                            | BitXorU32x4
+                            | BitOrU32x4
+                            | UnpackLowDoublewordsU32x4
+                            | UnpackHighDoublewordsU32x4
+                            | UnpackLowQuadwordsU32x4
+                            | UnpackHighQuadwordsU32x4
+                            | WrappingSubU8x16
+                            | MinU8x16
+                            | MaxU8x16
+                            | CmpEqU32x4
+                            | CmpGtI32x4
+                            | MulHighI16x8
+                            | MulHighRoundScaleI16x8
+                            | WrappingAddU64x2
+                            | WrappingSubU64x2
+                            | MaxI16x8
+                            | CmpEqI16x8
+                            | WrappingSubU32x4
+                            | SaturatingAddU8x16
+                            | SaturatingSubU8x16
+                            | SaturatingAddI8x16
+                            | SaturatingSubI8x16
+                            | SaturatingAddI16x8
+                            | SaturatingSubI16x8
+                            | SaturatingAddU16x8
+                            | SaturatingSubU16x8
+                            | MinI8x16
+                            | MaxI8x16
+                            | MinU16x8
+                            | MaxU16x8
+                            | MinI32x4
+                            | MaxI32x4
+                            | MinU32x4
+                            | MaxU32x4
+                            | AvgU8x16
+                            | AvgU8x8
+                            | AvgU16x8
+                            | MulHighU16x8
+                            | MulAddWordsToI32x4
+                            | CmpEqU64x2
+                            | CmpGtI64x2
+                            | AlignRightBytesU8x16 { .. }
+                            | UnpackLowDoublewordsI32x4
+                            | UnpackHighDoublewordsI32x4
+                            | UnpackLowQuadwordsI32x4
+                            | UnpackHighQuadwordsI32x4
+                            | BitAndI32x4
+                            | BitAndNotI32x4
+                            | BitOrI32x4
+                            | BitXorI32x4
+                            | BitOrI16x8
+                            | BitXorI16x8
+                            | BitAndU16x8
+                            | BitAndNotU16x8
+                            | BitOrU16x8
+                            | BitXorU16x8
+                            | BitAndI8x16
+                            | BitAndNotI8x16
+                            | BitOrI8x16
+                            | BitXorI8x16
+                            | BitAndNotU8x16
+                            | WidenAddU8x8ToI16x8
+                            | WidenAddLowU8x16ToI16x8
+                            | WidenAddHighU8x16ToI16x8
+                            | WidenMulU8x8ToU16x8
+                            | WrappingAddI16x16
+                            | WrappingSubI16x16
+                            | MulAddWordsI16x16ToI32x8
+                            | WrappingAddI32x8
+                            | WrappingSubI32x8
+                            | WrappingMulI32x8
+                            | PackI32x8PairToI16x16Saturating
+                            | NarrowPairI16x16ToU8x32Saturating
+                            | WrappingAddU8x32
+                            | WrappingSubU8x32
+                            | BitXorU8x32
+                            | BitAndU8x32
+                            | BitOrU8x32
+                            | MinU8x32
+                            | ShuffleBytesU8x32
+                            | MaxU8x32
+                            | EqualU8x32
+                            | UnpackLowWordsInLanesI16x16
+                            | UnpackHighWordsInLanesI16x16
+                            | PackI32x8PairInLanesToI16x16Saturating
+                            | UnpackLowDoublewordsInLanesI16x16
+                            | UnpackHighDoublewordsInLanesI16x16
+                            | UnpackLowQuadwordsInLanesI16x16
+                            | UnpackHighQuadwordsInLanesI16x16
+                            | NarrowPairInLanesI16x16ToU8x32Saturating
+                            | BroadcastPairI16x4ToI16x16
+                            | ConcatPairU8x16ToU8x32
+                            | ShiftLanesI16x8
+                            | ShiftLanesU16x8
+                            | WrappingMulI16x16
+                            | MulHighRoundScaleI16x16
+                            | UnpackLowDwordsInLanesI32x8
+                            | UnpackHighDwordsInLanesI32x8
+                            | UnpackLowBytesInLanesU8x32
+                            | UnpackHighBytesInLanesU8x32
+                            | UnpackLowWordsInLanesU8x32
+                            | UnpackHighWordsInLanesU8x32
+                            | MinI32x8
+                            | MaxI32x8
+                            | BitAndI32x8
+                            | BitOrI32x8
+                            | PermuteVarI32x8
+                            | MinI16x16
+                            | MaxI16x16
+                            | BitOrI16x16
+                            | CmpGtI16x16
+                            | BitAndI16x16
+                            | BitAndNotI16x16
+                            | AbsDiffI16x16
+                            | ConcatPairI16x8ToI16x16
+                            | MulHighI16x16
+                            | MulAddBytesU8x16I8x16SaturatingToI16x8
+                            | MulAddBytesU8x32I8x32SaturatingToI16x16
+                            | AlignRightBytesU8x32 { .. }
+                            | Permute2x128I16x16 { .. }
+                            | UnpackLowBytesU8x16
+                            | UnpackHighBytesU8x16
+                            | UnpackLowWordsU8x16
+                            | UnpackHighWordsU8x16
+                            | UnpackLowDoublewordsU8x16
+                            | UnpackHighDoublewordsU8x16
+                            | UnpackLowQuadwordsU8x16
+                            | UnpackHighQuadwordsU8x16 => unreachable!(),
                         };
                         TerminalScalarValue::Integer {
                             scalar_type: result_int,
@@ -1675,7 +2401,159 @@ impl TerminalExecution<'_> {
                     })
                     .collect()
             }
-            _ => return Err(malformed()),
+            WrappingAddI16x8
+            | WrappingSubI16x8
+            | ShuffleI16x8 { .. }
+            | WrappingAddU8x16
+            | MinI16x8
+            | CmpGtI16x8
+            | BitAndI16x8
+            | BitAndNotI16x8
+            | WrappingAddU32x4
+            | UdotU8x16ToU32x4
+            | BitXorU64x2
+            | ClmulStepU64x2
+            | AbsDiffI16x8
+            | WrappingMulI16x8
+            | ShuffleBytesU8x16
+            | BitOrU8x16
+            | WrappingAddI32x4
+            | WrappingMulI32x4
+            | WrappingSubI32x4
+            | PackI32x4PairToI16x8Saturating
+            | ConcatU8x8
+            | NarrowPairI16x8ToU8x16Saturating
+            | CmpEqU8x16
+            | CmpGtI8x16
+            | BitAndU8x16
+            | BitAndU32x4
+            | BitAndNotU32x4
+            | BitXorU32x4
+            | BitOrU32x4
+            | UnpackLowDoublewordsU32x4
+            | UnpackHighDoublewordsU32x4
+            | UnpackLowQuadwordsU32x4
+            | UnpackHighQuadwordsU32x4
+            | WrappingSubU8x16
+            | MinU8x16
+            | MaxU8x16
+            | CmpEqU32x4
+            | CmpGtI32x4
+            | MulHighI16x8
+            | MulHighRoundScaleI16x8
+            | WrappingAddU64x2
+            | WrappingSubU64x2
+            | MaxI16x8
+            | CmpEqI16x8
+            | WrappingSubU32x4
+            | SaturatingAddU8x16
+            | SaturatingSubU8x16
+            | SaturatingAddI8x16
+            | SaturatingSubI8x16
+            | SaturatingAddI16x8
+            | SaturatingSubI16x8
+            | SaturatingAddU16x8
+            | SaturatingSubU16x8
+            | MinI8x16
+            | MaxI8x16
+            | MinU16x8
+            | MaxU16x8
+            | MinI32x4
+            | MaxI32x4
+            | MinU32x4
+            | MaxU32x4
+            | AvgU8x16
+            | AvgU8x8
+            | AvgU16x8
+            | MulHighU16x8
+            | MulAddWordsToI32x4
+            | CmpEqU64x2
+            | CmpGtI64x2
+            | AlignRightBytesU8x16 { .. }
+            | UnpackLowDoublewordsI32x4
+            | UnpackHighDoublewordsI32x4
+            | UnpackLowQuadwordsI32x4
+            | UnpackHighQuadwordsI32x4
+            | BitAndI32x4
+            | BitAndNotI32x4
+            | BitOrI32x4
+            | BitXorI32x4
+            | BitOrI16x8
+            | BitXorI16x8
+            | BitAndU16x8
+            | BitAndNotU16x8
+            | BitOrU16x8
+            | BitXorU16x8
+            | BitAndI8x16
+            | BitAndNotI8x16
+            | BitOrI8x16
+            | BitXorI8x16
+            | BitAndNotU8x16
+            | WidenAddU8x8ToI16x8
+            | WidenAddLowU8x16ToI16x8
+            | WidenAddHighU8x16ToI16x8
+            | WidenMulU8x8ToU16x8
+            | WrappingAddI16x16
+            | WrappingSubI16x16
+            | MulAddWordsI16x16ToI32x8
+            | WrappingAddI32x8
+            | WrappingSubI32x8
+            | WrappingMulI32x8
+            | PackI32x8PairToI16x16Saturating
+            | NarrowPairI16x16ToU8x32Saturating
+            | WrappingAddU8x32
+            | WrappingSubU8x32
+            | BitXorU8x32
+            | BitAndU8x32
+            | BitOrU8x32
+            | MinU8x32
+            | ShuffleBytesU8x32
+            | MaxU8x32
+            | EqualU8x32
+            | UnpackLowWordsInLanesI16x16
+            | UnpackHighWordsInLanesI16x16
+            | PackI32x8PairInLanesToI16x16Saturating
+            | UnpackLowDoublewordsInLanesI16x16
+            | UnpackHighDoublewordsInLanesI16x16
+            | UnpackLowQuadwordsInLanesI16x16
+            | UnpackHighQuadwordsInLanesI16x16
+            | NarrowPairInLanesI16x16ToU8x32Saturating
+            | BroadcastPairI16x4ToI16x16
+            | ConcatPairU8x16ToU8x32
+            | WrappingMulI16x16
+            | MulHighRoundScaleI16x16
+            | UnpackLowDwordsInLanesI32x8
+            | UnpackHighDwordsInLanesI32x8
+            | UnpackLowBytesInLanesU8x32
+            | UnpackHighBytesInLanesU8x32
+            | UnpackLowWordsInLanesU8x32
+            | UnpackHighWordsInLanesU8x32
+            | MinI32x8
+            | MaxI32x8
+            | BitAndI32x8
+            | BitOrI32x8
+            | PermuteVarI32x8
+            | MinI16x16
+            | MaxI16x16
+            | BitOrI16x16
+            | CmpGtI16x16
+            | BitAndI16x16
+            | BitAndNotI16x16
+            | AbsDiffI16x16
+            | ConcatPairI16x8ToI16x16
+            | MulHighI16x16
+            | MulAddBytesU8x16I8x16SaturatingToI16x8
+            | MulAddBytesU8x32I8x32SaturatingToI16x16
+            | AlignRightBytesU8x32 { .. }
+            | Permute2x128I16x16 { .. }
+            | UnpackLowBytesU8x16
+            | UnpackHighBytesU8x16
+            | UnpackLowWordsU8x16
+            | UnpackHighWordsU8x16
+            | UnpackLowDoublewordsU8x16
+            | UnpackHighDoublewordsU8x16
+            | UnpackLowQuadwordsU8x16
+            | UnpackHighQuadwordsU8x16 => return Err(malformed()),
         };
         let len = values.len() as u64;
         self.publish_packed_scalar_array(
@@ -1741,7 +2619,85 @@ impl TerminalExecution<'_> {
                     ReduceAddU8x16 => src.into_iter().fold(0u8, |a, b| a.wrapping_add(b as u8)),
                     ReduceMinU8x16 => src.into_iter().map(|b| b as u8).min().unwrap_or(0),
                     ReduceMaxU8x16 => src.into_iter().map(|b| b as u8).max().unwrap_or(0),
-                    _ => unreachable!(),
+                    ShiftRightArithmeticI16x8 { .. }
+                    | WidenU8x8ToI16x8
+                    | NarrowI16x8ToU8x8Saturating
+                    | LoadI16x4ZeroExtend
+                    | WidenU8x4ToI16x8
+                    | NarrowI16x8ToU8x4Saturating
+                    | AbsI16x8
+                    | ShiftRightArithmeticI32x4 { .. }
+                    | WidenI16x4ToI32x4
+                    | NarrowI32x4ToI16x4Saturating
+                    | Deinterleave3U8x16
+                    | Interleave3U8x16
+                    | Deinterleave4U8x16
+                    | Interleave4U8x16
+                    | Interleave4U8x8
+                    | WidenDupU8x4ToI16x8
+                    | RoundingShiftRightArithmeticI32x4 { .. }
+                    | WidenLowI16x8ToI32x4
+                    | WidenHighI16x8ToI32x4
+                    | MovemaskU8x16
+                    | MovemaskU32x4
+                    | MovemaskU64x2
+                    | ShiftLeftU32x4 { .. }
+                    | ShiftRightLogicalU32x4 { .. }
+                    | LoadLeU32x4
+                    | ShiftLeftI16x8 { .. }
+                    | ShiftRightLogicalI16x8 { .. }
+                    | ShiftLeftU64x2 { .. }
+                    | ShiftRightLogicalU64x2 { .. }
+                    | AbsI8x16
+                    | AbsI32x4
+                    | ShiftLeftBytesU8x16 { .. }
+                    | ShiftRightBytesU8x16 { .. }
+                    | ShuffleU32x4 { .. }
+                    | ShiftLeftI32x4 { .. }
+                    | ShiftRightLogicalI32x4 { .. }
+                    | RoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturating { .. }
+                    | ShiftRightArithmeticI16x16 { .. }
+                    | ShiftRightArithmeticI32x8 { .. }
+                    | WidenU8x16ToI16x16
+                    | WidenI16x8ToI32x8
+                    | RoundingShiftRightNarrowI16x8ToU8x8UnsignedSaturating { .. }
+                    | ReduceAddI16x8
+                    | ReduceMinI16x8
+                    | ReduceMaxI16x8
+                    | ReduceMinU16x8
+                    | ReduceMaxU16x8
+                    | ReduceAddI32x4
+                    | ReduceMinI32x4
+                    | ReduceMaxI32x4
+                    | ReduceMinU32x4
+                    | ReduceMaxU32x4
+                    | LoadLeI16x8
+                    | StoreLeI16x8
+                    | LoadLeU16x8
+                    | StoreLeU16x8
+                    | LoadLeI32x4
+                    | StoreLeI32x4
+                    | StoreLeU32x4
+                    | CastU16x8ToI16x8
+                    | CastI16x8ToU16x8
+                    | CastU32x4ToI32x4
+                    | CastI32x4ToU32x4
+                    | WidenLowInLanesU8x32ToI16x16
+                    | WidenHighInLanesU8x32ToI16x16
+                    | LowHalfU8x32
+                    | HighHalfU8x32
+                    | LowHalfI16x16
+                    | HighHalfI16x16
+                    | LowHalfI32x8
+                    | HighHalfI32x8
+                    | WidenU8x8ToI32x8
+                    | ShiftRightLogicalI32x8 { .. }
+                    | BitcastI32x8ToU8x32
+                    | ShiftLeftI16x16 { .. }
+                    | BitcastI16x16ToU8x32
+                    | LoadLeI32x8
+                    | CastU64x2ToU8x16
+                    | CastU8x16ToU64x2 => unreachable!(),
                 };
                 vec![uval(u128::from(acc))]
             }
@@ -1751,7 +2707,85 @@ impl TerminalExecution<'_> {
                     ReduceAddI16x8 => src.into_iter().fold(0i16, |a, b| a.wrapping_add(b as i16)),
                     ReduceMinI16x8 => src.into_iter().map(|b| b as i16).min().unwrap_or(0),
                     ReduceMaxI16x8 => src.into_iter().map(|b| b as i16).max().unwrap_or(0),
-                    _ => unreachable!(),
+                    ShiftRightArithmeticI16x8 { .. }
+                    | WidenU8x8ToI16x8
+                    | NarrowI16x8ToU8x8Saturating
+                    | LoadI16x4ZeroExtend
+                    | WidenU8x4ToI16x8
+                    | NarrowI16x8ToU8x4Saturating
+                    | AbsI16x8
+                    | ShiftRightArithmeticI32x4 { .. }
+                    | WidenI16x4ToI32x4
+                    | NarrowI32x4ToI16x4Saturating
+                    | Deinterleave3U8x16
+                    | Interleave3U8x16
+                    | Deinterleave4U8x16
+                    | Interleave4U8x16
+                    | Interleave4U8x8
+                    | WidenDupU8x4ToI16x8
+                    | RoundingShiftRightArithmeticI32x4 { .. }
+                    | WidenLowI16x8ToI32x4
+                    | WidenHighI16x8ToI32x4
+                    | MovemaskU8x16
+                    | MovemaskU32x4
+                    | MovemaskU64x2
+                    | ShiftLeftU32x4 { .. }
+                    | ShiftRightLogicalU32x4 { .. }
+                    | LoadLeU32x4
+                    | ShiftLeftI16x8 { .. }
+                    | ShiftRightLogicalI16x8 { .. }
+                    | ShiftLeftU64x2 { .. }
+                    | ShiftRightLogicalU64x2 { .. }
+                    | AbsI8x16
+                    | AbsI32x4
+                    | ShiftLeftBytesU8x16 { .. }
+                    | ShiftRightBytesU8x16 { .. }
+                    | ShuffleU32x4 { .. }
+                    | ShiftLeftI32x4 { .. }
+                    | ShiftRightLogicalI32x4 { .. }
+                    | RoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturating { .. }
+                    | ShiftRightArithmeticI16x16 { .. }
+                    | ShiftRightArithmeticI32x8 { .. }
+                    | WidenU8x16ToI16x16
+                    | WidenI16x8ToI32x8
+                    | RoundingShiftRightNarrowI16x8ToU8x8UnsignedSaturating { .. }
+                    | ReduceAddU8x16
+                    | ReduceMinU8x16
+                    | ReduceMaxU8x16
+                    | ReduceMinU16x8
+                    | ReduceMaxU16x8
+                    | ReduceAddI32x4
+                    | ReduceMinI32x4
+                    | ReduceMaxI32x4
+                    | ReduceMinU32x4
+                    | ReduceMaxU32x4
+                    | LoadLeI16x8
+                    | StoreLeI16x8
+                    | LoadLeU16x8
+                    | StoreLeU16x8
+                    | LoadLeI32x4
+                    | StoreLeI32x4
+                    | StoreLeU32x4
+                    | CastU16x8ToI16x8
+                    | CastI16x8ToU16x8
+                    | CastU32x4ToI32x4
+                    | CastI32x4ToU32x4
+                    | WidenLowInLanesU8x32ToI16x16
+                    | WidenHighInLanesU8x32ToI16x16
+                    | LowHalfU8x32
+                    | HighHalfU8x32
+                    | LowHalfI16x16
+                    | HighHalfI16x16
+                    | LowHalfI32x8
+                    | HighHalfI32x8
+                    | WidenU8x8ToI32x8
+                    | ShiftRightLogicalI32x8 { .. }
+                    | BitcastI32x8ToU8x32
+                    | ShiftLeftI16x16 { .. }
+                    | BitcastI16x16ToU8x32
+                    | LoadLeI32x8
+                    | CastU64x2ToU8x16
+                    | CastU8x16ToU64x2 => unreachable!(),
                 };
                 vec![uval(u128::from(acc as u16))]
             }
@@ -1760,7 +2794,86 @@ impl TerminalExecution<'_> {
                 let acc: u16 = match op {
                     ReduceMinU16x8 => src.into_iter().map(|b| b as u16).min().unwrap_or(0),
                     ReduceMaxU16x8 => src.into_iter().map(|b| b as u16).max().unwrap_or(0),
-                    _ => unreachable!(),
+                    ShiftRightArithmeticI16x8 { .. }
+                    | WidenU8x8ToI16x8
+                    | NarrowI16x8ToU8x8Saturating
+                    | LoadI16x4ZeroExtend
+                    | WidenU8x4ToI16x8
+                    | NarrowI16x8ToU8x4Saturating
+                    | AbsI16x8
+                    | ShiftRightArithmeticI32x4 { .. }
+                    | WidenI16x4ToI32x4
+                    | NarrowI32x4ToI16x4Saturating
+                    | Deinterleave3U8x16
+                    | Interleave3U8x16
+                    | Deinterleave4U8x16
+                    | Interleave4U8x16
+                    | Interleave4U8x8
+                    | WidenDupU8x4ToI16x8
+                    | RoundingShiftRightArithmeticI32x4 { .. }
+                    | WidenLowI16x8ToI32x4
+                    | WidenHighI16x8ToI32x4
+                    | MovemaskU8x16
+                    | MovemaskU32x4
+                    | MovemaskU64x2
+                    | ShiftLeftU32x4 { .. }
+                    | ShiftRightLogicalU32x4 { .. }
+                    | LoadLeU32x4
+                    | ShiftLeftI16x8 { .. }
+                    | ShiftRightLogicalI16x8 { .. }
+                    | ShiftLeftU64x2 { .. }
+                    | ShiftRightLogicalU64x2 { .. }
+                    | AbsI8x16
+                    | AbsI32x4
+                    | ShiftLeftBytesU8x16 { .. }
+                    | ShiftRightBytesU8x16 { .. }
+                    | ShuffleU32x4 { .. }
+                    | ShiftLeftI32x4 { .. }
+                    | ShiftRightLogicalI32x4 { .. }
+                    | RoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturating { .. }
+                    | ShiftRightArithmeticI16x16 { .. }
+                    | ShiftRightArithmeticI32x8 { .. }
+                    | WidenU8x16ToI16x16
+                    | WidenI16x8ToI32x8
+                    | RoundingShiftRightNarrowI16x8ToU8x8UnsignedSaturating { .. }
+                    | ReduceAddU8x16
+                    | ReduceMinU8x16
+                    | ReduceMaxU8x16
+                    | ReduceAddI16x8
+                    | ReduceMinI16x8
+                    | ReduceMaxI16x8
+                    | ReduceAddI32x4
+                    | ReduceMinI32x4
+                    | ReduceMaxI32x4
+                    | ReduceMinU32x4
+                    | ReduceMaxU32x4
+                    | LoadLeI16x8
+                    | StoreLeI16x8
+                    | LoadLeU16x8
+                    | StoreLeU16x8
+                    | LoadLeI32x4
+                    | StoreLeI32x4
+                    | StoreLeU32x4
+                    | CastU16x8ToI16x8
+                    | CastI16x8ToU16x8
+                    | CastU32x4ToI32x4
+                    | CastI32x4ToU32x4
+                    | WidenLowInLanesU8x32ToI16x16
+                    | WidenHighInLanesU8x32ToI16x16
+                    | LowHalfU8x32
+                    | HighHalfU8x32
+                    | LowHalfI16x16
+                    | HighHalfI16x16
+                    | LowHalfI32x8
+                    | HighHalfI32x8
+                    | WidenU8x8ToI32x8
+                    | ShiftRightLogicalI32x8 { .. }
+                    | BitcastI32x8ToU8x32
+                    | ShiftLeftI16x16 { .. }
+                    | BitcastI16x16ToU8x32
+                    | LoadLeI32x8
+                    | CastU64x2ToU8x16
+                    | CastU8x16ToU64x2 => unreachable!(),
                 };
                 vec![uval(u128::from(acc))]
             }
@@ -1770,7 +2883,85 @@ impl TerminalExecution<'_> {
                     ReduceAddI32x4 => src.into_iter().fold(0i32, |a, b| a.wrapping_add(b as i32)),
                     ReduceMinI32x4 => src.into_iter().map(|b| b as i32).min().unwrap_or(0),
                     ReduceMaxI32x4 => src.into_iter().map(|b| b as i32).max().unwrap_or(0),
-                    _ => unreachable!(),
+                    ShiftRightArithmeticI16x8 { .. }
+                    | WidenU8x8ToI16x8
+                    | NarrowI16x8ToU8x8Saturating
+                    | LoadI16x4ZeroExtend
+                    | WidenU8x4ToI16x8
+                    | NarrowI16x8ToU8x4Saturating
+                    | AbsI16x8
+                    | ShiftRightArithmeticI32x4 { .. }
+                    | WidenI16x4ToI32x4
+                    | NarrowI32x4ToI16x4Saturating
+                    | Deinterleave3U8x16
+                    | Interleave3U8x16
+                    | Deinterleave4U8x16
+                    | Interleave4U8x16
+                    | Interleave4U8x8
+                    | WidenDupU8x4ToI16x8
+                    | RoundingShiftRightArithmeticI32x4 { .. }
+                    | WidenLowI16x8ToI32x4
+                    | WidenHighI16x8ToI32x4
+                    | MovemaskU8x16
+                    | MovemaskU32x4
+                    | MovemaskU64x2
+                    | ShiftLeftU32x4 { .. }
+                    | ShiftRightLogicalU32x4 { .. }
+                    | LoadLeU32x4
+                    | ShiftLeftI16x8 { .. }
+                    | ShiftRightLogicalI16x8 { .. }
+                    | ShiftLeftU64x2 { .. }
+                    | ShiftRightLogicalU64x2 { .. }
+                    | AbsI8x16
+                    | AbsI32x4
+                    | ShiftLeftBytesU8x16 { .. }
+                    | ShiftRightBytesU8x16 { .. }
+                    | ShuffleU32x4 { .. }
+                    | ShiftLeftI32x4 { .. }
+                    | ShiftRightLogicalI32x4 { .. }
+                    | RoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturating { .. }
+                    | ShiftRightArithmeticI16x16 { .. }
+                    | ShiftRightArithmeticI32x8 { .. }
+                    | WidenU8x16ToI16x16
+                    | WidenI16x8ToI32x8
+                    | RoundingShiftRightNarrowI16x8ToU8x8UnsignedSaturating { .. }
+                    | ReduceAddU8x16
+                    | ReduceMinU8x16
+                    | ReduceMaxU8x16
+                    | ReduceAddI16x8
+                    | ReduceMinI16x8
+                    | ReduceMaxI16x8
+                    | ReduceMinU16x8
+                    | ReduceMaxU16x8
+                    | ReduceMinU32x4
+                    | ReduceMaxU32x4
+                    | LoadLeI16x8
+                    | StoreLeI16x8
+                    | LoadLeU16x8
+                    | StoreLeU16x8
+                    | LoadLeI32x4
+                    | StoreLeI32x4
+                    | StoreLeU32x4
+                    | CastU16x8ToI16x8
+                    | CastI16x8ToU16x8
+                    | CastU32x4ToI32x4
+                    | CastI32x4ToU32x4
+                    | WidenLowInLanesU8x32ToI16x16
+                    | WidenHighInLanesU8x32ToI16x16
+                    | LowHalfU8x32
+                    | HighHalfU8x32
+                    | LowHalfI16x16
+                    | HighHalfI16x16
+                    | LowHalfI32x8
+                    | HighHalfI32x8
+                    | WidenU8x8ToI32x8
+                    | ShiftRightLogicalI32x8 { .. }
+                    | BitcastI32x8ToU8x32
+                    | ShiftLeftI16x16 { .. }
+                    | BitcastI16x16ToU8x32
+                    | LoadLeI32x8
+                    | CastU64x2ToU8x16
+                    | CastU8x16ToU64x2 => unreachable!(),
                 };
                 vec![uval(u128::from(acc as u32))]
             }
@@ -1779,7 +2970,86 @@ impl TerminalExecution<'_> {
                 let acc: u32 = match op {
                     ReduceMinU32x4 => src.into_iter().map(|b| b as u32).min().unwrap_or(0),
                     ReduceMaxU32x4 => src.into_iter().map(|b| b as u32).max().unwrap_or(0),
-                    _ => unreachable!(),
+                    ShiftRightArithmeticI16x8 { .. }
+                    | WidenU8x8ToI16x8
+                    | NarrowI16x8ToU8x8Saturating
+                    | LoadI16x4ZeroExtend
+                    | WidenU8x4ToI16x8
+                    | NarrowI16x8ToU8x4Saturating
+                    | AbsI16x8
+                    | ShiftRightArithmeticI32x4 { .. }
+                    | WidenI16x4ToI32x4
+                    | NarrowI32x4ToI16x4Saturating
+                    | Deinterleave3U8x16
+                    | Interleave3U8x16
+                    | Deinterleave4U8x16
+                    | Interleave4U8x16
+                    | Interleave4U8x8
+                    | WidenDupU8x4ToI16x8
+                    | RoundingShiftRightArithmeticI32x4 { .. }
+                    | WidenLowI16x8ToI32x4
+                    | WidenHighI16x8ToI32x4
+                    | MovemaskU8x16
+                    | MovemaskU32x4
+                    | MovemaskU64x2
+                    | ShiftLeftU32x4 { .. }
+                    | ShiftRightLogicalU32x4 { .. }
+                    | LoadLeU32x4
+                    | ShiftLeftI16x8 { .. }
+                    | ShiftRightLogicalI16x8 { .. }
+                    | ShiftLeftU64x2 { .. }
+                    | ShiftRightLogicalU64x2 { .. }
+                    | AbsI8x16
+                    | AbsI32x4
+                    | ShiftLeftBytesU8x16 { .. }
+                    | ShiftRightBytesU8x16 { .. }
+                    | ShuffleU32x4 { .. }
+                    | ShiftLeftI32x4 { .. }
+                    | ShiftRightLogicalI32x4 { .. }
+                    | RoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturating { .. }
+                    | ShiftRightArithmeticI16x16 { .. }
+                    | ShiftRightArithmeticI32x8 { .. }
+                    | WidenU8x16ToI16x16
+                    | WidenI16x8ToI32x8
+                    | RoundingShiftRightNarrowI16x8ToU8x8UnsignedSaturating { .. }
+                    | ReduceAddU8x16
+                    | ReduceMinU8x16
+                    | ReduceMaxU8x16
+                    | ReduceAddI16x8
+                    | ReduceMinI16x8
+                    | ReduceMaxI16x8
+                    | ReduceMinU16x8
+                    | ReduceMaxU16x8
+                    | ReduceAddI32x4
+                    | ReduceMinI32x4
+                    | ReduceMaxI32x4
+                    | LoadLeI16x8
+                    | StoreLeI16x8
+                    | LoadLeU16x8
+                    | StoreLeU16x8
+                    | LoadLeI32x4
+                    | StoreLeI32x4
+                    | StoreLeU32x4
+                    | CastU16x8ToI16x8
+                    | CastI16x8ToU16x8
+                    | CastU32x4ToI32x4
+                    | CastI32x4ToU32x4
+                    | WidenLowInLanesU8x32ToI16x16
+                    | WidenHighInLanesU8x32ToI16x16
+                    | LowHalfU8x32
+                    | HighHalfU8x32
+                    | LowHalfI16x16
+                    | HighHalfI16x16
+                    | LowHalfI32x8
+                    | HighHalfI32x8
+                    | WidenU8x8ToI32x8
+                    | ShiftRightLogicalI32x8 { .. }
+                    | BitcastI32x8ToU8x32
+                    | ShiftLeftI16x16 { .. }
+                    | BitcastI16x16ToU8x32
+                    | LoadLeI32x8
+                    | CastU64x2ToU8x16
+                    | CastU8x16ToU64x2 => unreachable!(),
                 };
                 vec![uval(u128::from(acc))]
             }
@@ -1895,7 +3165,61 @@ impl TerminalExecution<'_> {
                 let hi = u64::from_le_bytes(std::array::from_fn(|i| s[8 + i] as u8));
                 vec![uval(u128::from(lo)), uval(u128::from(hi))]
             }
-            _ => return Err(malformed()),
+            ShiftRightArithmeticI16x8 { .. }
+            | WidenU8x8ToI16x8
+            | NarrowI16x8ToU8x8Saturating
+            | LoadI16x4ZeroExtend
+            | WidenU8x4ToI16x8
+            | NarrowI16x8ToU8x4Saturating
+            | AbsI16x8
+            | ShiftRightArithmeticI32x4 { .. }
+            | WidenI16x4ToI32x4
+            | NarrowI32x4ToI16x4Saturating
+            | Deinterleave3U8x16
+            | Interleave3U8x16
+            | Deinterleave4U8x16
+            | Interleave4U8x16
+            | Interleave4U8x8
+            | WidenDupU8x4ToI16x8
+            | RoundingShiftRightArithmeticI32x4 { .. }
+            | WidenLowI16x8ToI32x4
+            | WidenHighI16x8ToI32x4
+            | MovemaskU8x16
+            | MovemaskU32x4
+            | MovemaskU64x2
+            | ShiftLeftU32x4 { .. }
+            | ShiftRightLogicalU32x4 { .. }
+            | LoadLeU32x4
+            | ShiftLeftI16x8 { .. }
+            | ShiftRightLogicalI16x8 { .. }
+            | ShiftLeftU64x2 { .. }
+            | ShiftRightLogicalU64x2 { .. }
+            | AbsI8x16
+            | AbsI32x4
+            | ShiftLeftBytesU8x16 { .. }
+            | ShiftRightBytesU8x16 { .. }
+            | ShuffleU32x4 { .. }
+            | ShiftLeftI32x4 { .. }
+            | ShiftRightLogicalI32x4 { .. }
+            | RoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturating { .. }
+            | ShiftRightArithmeticI16x16 { .. }
+            | ShiftRightArithmeticI32x8 { .. }
+            | WidenU8x16ToI16x16
+            | WidenI16x8ToI32x8
+            | WidenLowInLanesU8x32ToI16x16
+            | WidenHighInLanesU8x32ToI16x16
+            | LowHalfU8x32
+            | HighHalfU8x32
+            | LowHalfI16x16
+            | HighHalfI16x16
+            | LowHalfI32x8
+            | HighHalfI32x8
+            | WidenU8x8ToI32x8
+            | ShiftRightLogicalI32x8 { .. }
+            | BitcastI32x8ToU8x32
+            | ShiftLeftI16x16 { .. }
+            | BitcastI16x16ToU8x32
+            | LoadLeI32x8 => return Err(malformed()),
         };
         let len = values.len() as u64;
         self.publish_packed_scalar_array(

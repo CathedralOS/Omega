@@ -236,7 +236,7 @@ pub(in crate::execution::host_imports) fn matches_signed_record_array(
             StructuralFieldType::Structural(child) => program.structural_type(*child).is_some_and(
                 |child| matches!(&child.shape, StructuralTypeShape::PrimitiveScalar(scalar) if *scalar == expected),
             ),
-            _ => false,
+            StructuralFieldType::Atomic(_) | StructuralFieldType::AtomicBoundedInteger(_) | StructuralFieldType::IeeeFloat(_) | StructuralFieldType::ByteSequence(_) | StructuralFieldType::PredicateByteSequence { .. } | StructuralFieldType::Erased { .. } => false,
         };
         if !matches_expected {
             return false;
@@ -487,7 +487,7 @@ pub(in crate::execution::host_imports) fn matches_integer_record(
                             Some(count),
                         )
                 }
-                _ => false,
+                IntegerRecordField::Scalar(..) | IntegerRecordField::Array(..) => false,
             };
             if !matches {
                 return false;
@@ -503,7 +503,9 @@ pub(in crate::execution::host_imports) fn matches_integer_record(
         let (sign, bits, count) = match contract {
             IntegerRecordField::Scalar(sign, bits) => (sign, bits, 1),
             IntegerRecordField::Array(sign, bits, count) => (sign, bits, count),
-            _ => return false,
+            IntegerRecordField::ReferenceRecord(..) | IntegerRecordField::ReferenceArray(..) => {
+                return false;
+            }
         };
         let Ok(integer) = IntegerType::new(sign, bits) else {
             return false;
@@ -537,7 +539,12 @@ pub(in crate::execution::host_imports) fn matches_integer_record(
                 matches!(program.structural_type(*child).map(|row| &row.shape),
                 Some(StructuralTypeShape::PrimitiveScalar(value)) if *value == scalar)
             }
-            _ => false,
+            StructuralFieldType::Atomic(_)
+            | StructuralFieldType::AtomicBoundedInteger(_)
+            | StructuralFieldType::IeeeFloat(_)
+            | StructuralFieldType::ByteSequence(_)
+            | StructuralFieldType::PredicateByteSequence { .. }
+            | StructuralFieldType::Erased { .. } => false,
         };
         match contract {
             IntegerRecordField::Scalar(..) if scalar_field(&field.field_type) => {}
@@ -557,7 +564,9 @@ pub(in crate::execution::host_imports) fn matches_integer_record(
                     return false;
                 }
             }
-            _ => return false,
+            IntegerRecordField::Scalar(..)
+            | IntegerRecordField::ReferenceRecord(..)
+            | IntegerRecordField::ReferenceArray(..) => return false,
         }
         if codec.alignment < bytes {
             return false;
@@ -801,7 +810,17 @@ pub(super) fn validate<'declaration>(
                         });
                         pending.push(SchemaVisit::Type(element, public_element));
                     }
-                    _ => {
+                    StructuralTypeShape::Opaque
+                    | StructuralTypeShape::BorrowingOpaque { .. }
+                    | StructuralTypeShape::Reference { .. }
+                    | StructuralTypeShape::ByteSequence(_)
+                    | StructuralTypeShape::ElementView { .. }
+                    | StructuralTypeShape::FixedArray { .. }
+                    | StructuralTypeShape::Sum { .. }
+                    | StructuralTypeShape::Mixed { .. }
+                    | StructuralTypeShape::TargetSum { .. }
+                    | StructuralTypeShape::AtomicCell(_)
+                    | StructuralTypeShape::TypeParameter => {
                         return Err(rejection(
                             "native value ABI needs plain scalar or finite record/array storage",
                         ));
@@ -836,7 +855,13 @@ pub(super) fn validate<'declaration>(
                         })?;
                     pending.push(SchemaVisit::Type(child, identity));
                 }
-                _ => {
+                StructuralFieldType::Atomic(_)
+                | StructuralFieldType::AtomicBoundedInteger(_)
+                | StructuralFieldType::BoundedInteger(_)
+                | StructuralFieldType::RefinedScalar(_)
+                | StructuralFieldType::ByteSequence(_)
+                | StructuralFieldType::PredicateByteSequence { .. }
+                | StructuralFieldType::Erased { .. } => {
                     return Err(rejection(
                         "native value ABI needs plain scalar or finite record/array fields",
                     ));

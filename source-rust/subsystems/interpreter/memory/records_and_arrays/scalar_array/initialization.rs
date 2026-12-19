@@ -53,7 +53,11 @@ impl ArrayInitializationState {
                                 return Ok(None);
                             }
                         }
-                        _ => return Ok(None),
+                        StructuralPathSegment::AllElements
+                        | StructuralPathSegment::FixedRange { .. }
+                        | StructuralPathSegment::RuntimeIndex { .. }
+                        | StructuralPathSegment::RepresentationView { .. }
+                        | StructuralPathSegment::Referent => return Ok(None),
                     }
                 }
                 crate::engine::custody::resolve_structural_path_type(
@@ -203,7 +207,17 @@ impl ArrayInitialization {
         let scalar = match declaration.shape {
             StructuralTypeShape::PrimitiveScalar(scalar) => scalar,
             StructuralTypeShape::AtomicCell(cell) => cell.scalar_type(),
-            _ => return Ok(None),
+            StructuralTypeShape::Opaque
+            | StructuralTypeShape::BorrowingOpaque { .. }
+            | StructuralTypeShape::Reference { .. }
+            | StructuralTypeShape::ByteSequence(_)
+            | StructuralTypeShape::ElementView { .. }
+            | StructuralTypeShape::Record { .. }
+            | StructuralTypeShape::FixedArray { .. }
+            | StructuralTypeShape::Sum { .. }
+            | StructuralTypeShape::Mixed { .. }
+            | StructuralTypeShape::TargetSum { .. }
+            | StructuralTypeShape::TypeParameter => return Ok(None),
         };
         crate::TerminalScalarValue::zero(scalar)
             .map(Some)

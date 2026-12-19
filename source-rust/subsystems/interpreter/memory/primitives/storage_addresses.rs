@@ -141,7 +141,11 @@ fn push_path_coordinates(
             StructuralPathSegment::FixedIndex(index) => (0, *index),
             StructuralPathSegment::Field(field) => (1, u64::from(field.0)),
             StructuralPathSegment::Case(case) => (2, case.get()),
-            _ => return Err(malformed()),
+            StructuralPathSegment::AllElements
+            | StructuralPathSegment::FixedRange { .. }
+            | StructuralPathSegment::RuntimeIndex { .. }
+            | StructuralPathSegment::RepresentationView { .. }
+            | StructuralPathSegment::Referent => return Err(malformed()),
         });
     }
     Ok(())

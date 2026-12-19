@@ -57,7 +57,7 @@ impl TerminalExecution<'_> {
         let source_borrow = match source_access {
             StructuralAccess::SharedBorrow => BorrowPolarity::Shared,
             StructuralAccess::MutableBorrow => BorrowPolarity::Exclusive,
-            _ => return Err(malformed()),
+            StructuralAccess::Owned | StructuralAccess::WriteOnlyBorrow => return Err(malformed()),
         };
         let projected = if access.field_region(entry.key()).is_some() {
             Some(

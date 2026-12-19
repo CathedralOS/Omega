@@ -525,7 +525,19 @@ impl TerminalExecution<'_> {
                         StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BoundedOwned {
                             ..
                         }) => BoundaryByteWriteScope::Owner,
-                        _ => return Err(malformed()),
+                        StructuralTypeShape::Opaque
+                        | StructuralTypeShape::BorrowingOpaque { .. }
+                        | StructuralTypeShape::Reference { .. }
+                        | StructuralTypeShape::PrimitiveScalar(_)
+                        | StructuralTypeShape::ByteSequence(_)
+                        | StructuralTypeShape::ElementView { .. }
+                        | StructuralTypeShape::Record { .. }
+                        | StructuralTypeShape::FixedArray { .. }
+                        | StructuralTypeShape::Sum { .. }
+                        | StructuralTypeShape::Mixed { .. }
+                        | StructuralTypeShape::TargetSum { .. }
+                        | StructuralTypeShape::AtomicCell(_)
+                        | StructuralTypeShape::TypeParameter => return Err(malformed()),
                     };
                     let (binding, buffer) =
                         BoundaryByteBufferBinding::capture(self, argument_index, binding, scope)?;
@@ -884,7 +896,18 @@ impl TerminalExecution<'_> {
             .get(&owner.structural_type)
             .and_then(|declaration| match &declaration.shape {
                 StructuralTypeShape::ByteSequence(carrier) => Some(*carrier),
-                _ => None,
+                StructuralTypeShape::Opaque
+                | StructuralTypeShape::BorrowingOpaque { .. }
+                | StructuralTypeShape::Reference { .. }
+                | StructuralTypeShape::PrimitiveScalar(_)
+                | StructuralTypeShape::ElementView { .. }
+                | StructuralTypeShape::Record { .. }
+                | StructuralTypeShape::FixedArray { .. }
+                | StructuralTypeShape::Sum { .. }
+                | StructuralTypeShape::Mixed { .. }
+                | StructuralTypeShape::TargetSum { .. }
+                | StructuralTypeShape::AtomicCell(_)
+                | StructuralTypeShape::TypeParameter => None,
             })
         else {
             return Err(malformed());
@@ -948,7 +971,9 @@ impl TerminalExecution<'_> {
                                 break;
                             }
                         }
-                        _ => {}
+                        ByteSequenceBinding::Immutable(_)
+                        | ByteSequenceBinding::Representation(_)
+                        | ByteSequenceBinding::MutableArray { .. } => {}
                     }
                 }
                 if selected_home.is_some() {

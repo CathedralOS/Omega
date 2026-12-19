@@ -167,7 +167,19 @@ impl TerminalExecution<'_> {
                 element,
                 length: terminal_psi::ArrayExtent::Literal(length),
             } => (*element, *length),
-            _ => return Err(malformed()),
+            StructuralTypeShape::Opaque
+            | StructuralTypeShape::BorrowingOpaque { .. }
+            | StructuralTypeShape::Reference { .. }
+            | StructuralTypeShape::PrimitiveScalar(_)
+            | StructuralTypeShape::ByteSequence(_)
+            | StructuralTypeShape::ElementView { .. }
+            | StructuralTypeShape::Record { .. }
+            | StructuralTypeShape::FixedArray { .. }
+            | StructuralTypeShape::Sum { .. }
+            | StructuralTypeShape::Mixed { .. }
+            | StructuralTypeShape::TargetSum { .. }
+            | StructuralTypeShape::AtomicCell(_)
+            | StructuralTypeShape::TypeParameter => return Err(malformed()),
         };
         if u64::try_from(elements.len()).ok() != Some(length)
             || !result.qualifications.is_empty()

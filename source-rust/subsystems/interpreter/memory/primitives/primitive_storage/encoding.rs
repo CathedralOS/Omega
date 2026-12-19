@@ -210,7 +210,12 @@ impl TerminalExecution<'_> {
                 PrimitiveStorageEndpoint::Scalar(_) | PrimitiveStorageEndpoint::ScalarField(_) => {
                     loan.scalar_type
                 }
-                _ => stored_scalar,
+                PrimitiveStorageEndpoint::CaseTagByte { .. }
+                | PrimitiveStorageEndpoint::RepresentationByte(_)
+                | PrimitiveStorageEndpoint::Projection { .. }
+                | PrimitiveStorageEndpoint::ArrayElement { .. }
+                | PrimitiveStorageEndpoint::OwnedArrayElement { .. }
+                | PrimitiveStorageEndpoint::ViewByte { .. } => stored_scalar,
             };
             self.position_reference_storage(loan, byte_offset, width)?;
             loan.storage.encoding = Some(PrimitiveStorageEncoding {
@@ -464,7 +469,12 @@ impl TerminalExecution<'_> {
                 };
                 decode(stored_scalar, bits)?
             }
-            _ => {
+            PrimitiveStorageEndpoint::CaseTagByte { .. }
+            | PrimitiveStorageEndpoint::RepresentationByte(_)
+            | PrimitiveStorageEndpoint::Projection { .. }
+            | PrimitiveStorageEndpoint::ArrayElement { .. }
+            | PrimitiveStorageEndpoint::OwnedArrayElement { .. }
+            | PrimitiveStorageEndpoint::ViewByte { .. } => {
                 let width = reference_storage_byte_width(stored_scalar).ok_or(malformed())?;
                 let mut bits = 0_u128;
                 for byte_index in 0..usize::from(width) {
@@ -522,7 +532,12 @@ impl TerminalExecution<'_> {
                     replacement,
                 )
             }
-            _ => {
+            PrimitiveStorageEndpoint::CaseTagByte { .. }
+            | PrimitiveStorageEndpoint::RepresentationByte(_)
+            | PrimitiveStorageEndpoint::Projection { .. }
+            | PrimitiveStorageEndpoint::ArrayElement { .. }
+            | PrimitiveStorageEndpoint::OwnedArrayElement { .. }
+            | PrimitiveStorageEndpoint::ViewByte { .. } => {
                 let width = reference_storage_byte_width(stored_scalar).ok_or(malformed())?;
                 for byte_index in 0..usize::from(width) {
                     let byte = unsigned_byte_scalar(((bits >> (byte_index * 8)) & 255) as u8)?;
@@ -547,7 +562,12 @@ impl TerminalExecution<'_> {
         let value = match endpoint {
             PrimitiveStorageEndpoint::Scalar(place) => self.primitive_cell(place)?,
             PrimitiveStorageEndpoint::ScalarField(field) => self.scalar_field_cell(field)?,
-            _ => return Err(malformed()),
+            PrimitiveStorageEndpoint::CaseTagByte { .. }
+            | PrimitiveStorageEndpoint::RepresentationByte(_)
+            | PrimitiveStorageEndpoint::Projection { .. }
+            | PrimitiveStorageEndpoint::ArrayElement { .. }
+            | PrimitiveStorageEndpoint::OwnedArrayElement { .. }
+            | PrimitiveStorageEndpoint::ViewByte { .. } => return Err(malformed()),
         }
         .ok_or(
             crate::boundary::errors::TerminalInterpretError::StructuralPrimitiveStorageMissing(
@@ -663,7 +683,9 @@ pub(crate) fn shifted_byte_endpoint(
         {
             Ok(endpoint.clone())
         }
-        _ => Err(malformed()),
+        PrimitiveStorageEndpoint::CaseTagByte { .. }
+        | PrimitiveStorageEndpoint::Scalar(_)
+        | PrimitiveStorageEndpoint::ScalarField(_) => Err(malformed()),
     }
 }
 
@@ -740,7 +762,12 @@ pub(super) fn encoded_bit_width(stored: ScalarType) -> Option<u16> {
         ScalarType::Integer(integer) if !integer.is_address() => {
             integer.bits().filter(|bits| *bits <= 128)
         }
-        _ => reference_storage_byte_width(stored).map(|bytes| u16::from(bytes) * 8),
+        ScalarType::Boolean
+        | ScalarType::Integer(_)
+        | ScalarType::IeeeFloat(_)
+        | ScalarType::Callable(_) => {
+            reference_storage_byte_width(stored).map(|bytes| u16::from(bytes) * 8)
+        }
     }
 }
 

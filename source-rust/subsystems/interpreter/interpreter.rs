@@ -22,6 +22,8 @@
 // `instructions/calls/`, terminator settlement in `instructions/terminators/`,
 // and runtime storage tables in `memory/`.
 
+#![deny(clippy::wildcard_enum_match_arm)]
+
 mod embedding;
 mod instructions;
 mod memory;

@@ -48,7 +48,12 @@ impl TerminalExecution<'_> {
                     index,
                 )
             }
-            _ => return Ok(None),
+            PrimitiveStorageEndpoint::CaseTagByte { .. }
+            | PrimitiveStorageEndpoint::RepresentationByte(_)
+            | PrimitiveStorageEndpoint::Projection { .. }
+            | PrimitiveStorageEndpoint::Scalar(_)
+            | PrimitiveStorageEndpoint::ScalarField(_)
+            | PrimitiveStorageEndpoint::ViewByte { .. } => return Ok(None),
         };
         self.owned_array_home(&home)?;
         let (depth, place, structural_type) = home.scalar_array_frame();
@@ -240,7 +245,12 @@ impl TerminalExecution<'_> {
                         .allocate_staged(identity_cursor)?,
                     argument.path.clone(),
                 ),
-                _ => return Err(malformed()),
+                PrimitiveStorageEndpoint::CaseTagByte { .. }
+                | PrimitiveStorageEndpoint::RepresentationByte(_)
+                | PrimitiveStorageEndpoint::Projection { .. }
+                | PrimitiveStorageEndpoint::Scalar(_)
+                | PrimitiveStorageEndpoint::ScalarField(_)
+                | PrimitiveStorageEndpoint::ViewByte { .. } => return Err(malformed()),
             };
             (
                 TerminalStructuralValue {
@@ -433,7 +443,10 @@ impl TerminalExecution<'_> {
                     index: usize::try_from(index).map_err(|_| malformed())?,
                 }
             }
-            _ => return Err(malformed()),
+            ByteSequenceBinding::Immutable(_)
+            | ByteSequenceBinding::Representation(_)
+            | ByteSequenceBinding::MutableField { .. }
+            | ByteSequenceBinding::MutableOwner { .. } => return Err(malformed()),
         };
         Ok(ByteElementStorage {
             storage: PrimitiveStorage::canonical(endpoint),

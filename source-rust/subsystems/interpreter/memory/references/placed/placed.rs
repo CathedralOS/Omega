@@ -91,7 +91,7 @@ impl AccessReference {
         let source_borrow = match self.access {
             StructuralAccess::MutableBorrow => BorrowPolarity::Exclusive,
             StructuralAccess::SharedBorrow => BorrowPolarity::Shared,
-            _ => return Err(malformed()),
+            StructuralAccess::Owned | StructuralAccess::WriteOnlyBorrow => return Err(malformed()),
         };
         let access = plan.placement.access();
         let key = access
@@ -264,7 +264,50 @@ impl TerminalExecution<'_> {
                     semantic_vocabulary::ScalarTerm::Integer { scalar_type, value } => {
                         crate::TerminalScalarValue::Integer { scalar_type, value }
                     }
-                    _ => return Err(malformed()),
+                    semantic_vocabulary::ScalarTerm::DeclarationApplication { .. }
+                    | semantic_vocabulary::ScalarTerm::Application { .. }
+                    | semantic_vocabulary::ScalarTerm::StructuralRead { .. }
+                    | semantic_vocabulary::ScalarTerm::IeeeFloatLiteral(_)
+                    | semantic_vocabulary::ScalarTerm::Value { .. }
+                    | semantic_vocabulary::ScalarTerm::BooleanField { .. }
+                    | semantic_vocabulary::ScalarTerm::IntegerField { .. }
+                    | semantic_vocabulary::ScalarTerm::IeeeFloatField { .. }
+                    | semantic_vocabulary::ScalarTerm::ViewExtent { .. }
+                    | semantic_vocabulary::ScalarTerm::BooleanNot { .. }
+                    | semantic_vocabulary::ScalarTerm::BooleanEqual { .. }
+                    | semantic_vocabulary::ScalarTerm::IntegerEqual { .. }
+                    | semantic_vocabulary::ScalarTerm::IntegerLessThan { .. }
+                    | semantic_vocabulary::ScalarTerm::IntegerLessOrEqual { .. }
+                    | semantic_vocabulary::ScalarTerm::IntegerBitwiseAnd { .. }
+                    | semantic_vocabulary::ScalarTerm::IntegerBitwiseNot { .. }
+                    | semantic_vocabulary::ScalarTerm::IntegerWiden { .. }
+                    | semantic_vocabulary::ScalarTerm::IntegerExactCast { .. }
+                    | semantic_vocabulary::ScalarTerm::IntegerBitwiseOr { .. }
+                    | semantic_vocabulary::ScalarTerm::IntegerBitwiseXor { .. }
+                    | semantic_vocabulary::ScalarTerm::WrappingIntegerShiftLeft { .. }
+                    | semantic_vocabulary::ScalarTerm::WrappingIntegerShiftRight { .. }
+                    | semantic_vocabulary::ScalarTerm::ExactIntegerShiftLeft { .. }
+                    | semantic_vocabulary::ScalarTerm::ExactIntegerShiftRight { .. }
+                    | semantic_vocabulary::ScalarTerm::ExactIntegerAdd { .. }
+                    | semantic_vocabulary::ScalarTerm::ExactIntegerSubtract { .. }
+                    | semantic_vocabulary::ScalarTerm::ExactIntegerMultiply { .. }
+                    | semantic_vocabulary::ScalarTerm::ExactIntegerDivide { .. }
+                    | semantic_vocabulary::ScalarTerm::ExactIntegerRemainder { .. }
+                    | semantic_vocabulary::ScalarTerm::WrappingIntegerDivide { .. }
+                    | semantic_vocabulary::ScalarTerm::WrappingIntegerRemainder { .. }
+                    | semantic_vocabulary::ScalarTerm::SaturatingIntegerDivide { .. }
+                    | semantic_vocabulary::ScalarTerm::SaturatingIntegerRemainder { .. }
+                    | semantic_vocabulary::ScalarTerm::WrappingIntegerAdd { .. }
+                    | semantic_vocabulary::ScalarTerm::SaturatingIntegerAdd { .. }
+                    | semantic_vocabulary::ScalarTerm::WrappingIntegerSubtract { .. }
+                    | semantic_vocabulary::ScalarTerm::SaturatingIntegerSubtract { .. }
+                    | semantic_vocabulary::ScalarTerm::WrappingIntegerMultiply { .. }
+                    | semantic_vocabulary::ScalarTerm::SaturatingIntegerMultiply { .. }
+                    | semantic_vocabulary::ScalarTerm::ByteSequencePredicate { .. }
+                    | semantic_vocabulary::ScalarTerm::WideInteger { .. }
+                    | semantic_vocabulary::ScalarTerm::IeeeFloatBits { .. } => {
+                        return Err(malformed());
+                    }
                 };
                 if self
                     .structural_scalar_fields
@@ -346,7 +389,11 @@ impl TerminalExecution<'_> {
                             value: semantic_vocabulary::IntegerValue::Signed(value),
                             ..
                         } => value as u128,
-                        _ => return Err(malformed()),
+                        crate::TerminalScalarValue::WideInteger { .. }
+                        | crate::TerminalScalarValue::IeeeFloat(_)
+                        | crate::TerminalScalarValue::Callable { .. }
+                        | crate::TerminalScalarValue::HostAddress { .. }
+                        | crate::TerminalScalarValue::UndeterminedNaN(_) => return Err(malformed()),
                     };
                     let end = field
                         .byte_offset
@@ -796,7 +843,7 @@ impl TerminalExecution<'_> {
                     terminal_psi::AccessRamFieldCodec::Structural(value) => Some((source, value)),
                     terminal_psi::AccessRamFieldCodec::Scalar { .. } => None,
                 }),
-            _ => None,
+            AccessStorage::Resident { .. } | AccessStorage::External { .. } => None,
         };
         if structural_transfer && let AccessStorage::Resident { binding, .. } = &ram.storage {
             if !arguments.is_empty() {

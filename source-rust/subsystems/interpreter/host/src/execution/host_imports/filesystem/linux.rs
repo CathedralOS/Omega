@@ -352,7 +352,9 @@ impl Operand {
                 ValueShape::integer(4, 4)
             }
             Self::InputView | Self::OutputView => ValueShape::integer(16, 8),
-            _ => ValueShape::integer(8, 8),
+            Self::Value(_) | Self::NullAddress | Self::Path | Self::Input(_) | Self::Metadata => {
+                ValueShape::integer(8, 8)
+            }
         }
     }
 
@@ -418,7 +420,9 @@ impl LinuxFilesystemImport {
                 BoundaryMachineResult::Scalar(result) => {
                     super::scalar_matches(result.scalar_type, call.result)
                 }
-                _ => declaration.result.is_unit() && matches!(call.result, Formal::Signed(32)),
+                BoundaryMachineResult::Unit | BoundaryMachineResult::Structural(_) => {
+                    declaration.result.is_unit() && matches!(call.result, Formal::Signed(32))
+                }
             };
         if !shape_matches {
             return Err(invalid());
@@ -432,7 +436,14 @@ impl LinuxFilesystemImport {
                 .collect(),
             result: (!signature.result.is_unit()).then(|| match call.result {
                 Formal::Signed(64) => ValueShape::integer(8, 8),
-                _ => ValueShape::integer(4, 4),
+                Formal::Signed(_)
+                | Formal::Unsigned(_)
+                | Formal::UnsignedArray(..)
+                | Formal::UnsignedWindow { .. }
+                | Formal::ByteView(_)
+                | Formal::IntegerReference(..)
+                | Formal::IntegerRecord { .. }
+                | Formal::SignedRecordArray { .. } => ValueShape::integer(4, 4),
             }),
         };
         super::super::admit_exact_foreign_call(&signature, declaration, binding, &native)?;
@@ -580,7 +591,13 @@ impl TerminalEffectHandler for LinuxFilesystemImport {
                         outputs += 1;
                         Staged::OutputView(output)
                     }
-                    _ => {
+                    Operand::Directory
+                    | Operand::Descriptor
+                    | Operand::Value(_)
+                    | Operand::NullAddress
+                    | Operand::Path
+                    | Operand::Input(_)
+                    | Operand::Metadata => {
                         let (slot, (argument, layout)) = captured.next().ok_or_else(invalid)?;
                         if *argument != index || presented.is_some() {
                             return Err(invalid());
@@ -601,7 +618,13 @@ impl TerminalEffectHandler for LinuxFilesystemImport {
                                     StorageTransfer::Observe,
                                 )?)
                             }
-                            _ => Staged::Metadata(
+                            Operand::Directory
+                            | Operand::Descriptor
+                            | Operand::Value(_)
+                            | Operand::NullAddress
+                            | Operand::Metadata
+                            | Operand::InputView
+                            | Operand::OutputView => Staged::Metadata(
                                 slot,
                                 CapturedStorage::capture(
                                     index,
@@ -631,7 +654,13 @@ impl TerminalEffectHandler for LinuxFilesystemImport {
                     } if ScalarType::Integer(*scalar_type) == *expected => {
                         i64::try_from(*value).map_err(|_| invalid())?
                     }
-                    _ => return Err(invalid()),
+                    TerminalScalarValue::Boolean(_)
+                    | TerminalScalarValue::Integer { .. }
+                    | TerminalScalarValue::WideInteger { .. }
+                    | TerminalScalarValue::IeeeFloat(_)
+                    | TerminalScalarValue::Callable { .. }
+                    | TerminalScalarValue::HostAddress { .. }
+                    | TerminalScalarValue::UndeterminedNaN(_) => return Err(invalid()),
                 };
                 match operand {
                     Operand::Directory | Operand::Descriptor => {
@@ -640,7 +669,13 @@ impl TerminalEffectHandler for LinuxFilesystemImport {
                     // The provider passes no path; a nonzero address would
                     // name interpreter memory the guest never lent.
                     Operand::NullAddress if value != 0 => return Err(invalid()),
-                    _ => {}
+                    Operand::Value(_)
+                    | Operand::NullAddress
+                    | Operand::Path
+                    | Operand::Input(_)
+                    | Operand::Metadata
+                    | Operand::InputView
+                    | Operand::OutputView => {}
                 }
                 Staged::Scalar(value)
             };

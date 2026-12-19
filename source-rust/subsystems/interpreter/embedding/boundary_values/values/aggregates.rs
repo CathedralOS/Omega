@@ -92,7 +92,18 @@ pub(crate) fn result_cases(
     match shape {
         StructuralTypeShape::Sum { cases } => Some(cases),
         StructuralTypeShape::TargetSum { fields, cases, .. } if fields.is_empty() => Some(cases),
-        _ => None,
+        StructuralTypeShape::Opaque
+        | StructuralTypeShape::BorrowingOpaque { .. }
+        | StructuralTypeShape::Reference { .. }
+        | StructuralTypeShape::PrimitiveScalar(_)
+        | StructuralTypeShape::ByteSequence(_)
+        | StructuralTypeShape::ElementView { .. }
+        | StructuralTypeShape::Record { .. }
+        | StructuralTypeShape::FixedArray { .. }
+        | StructuralTypeShape::Mixed { .. }
+        | StructuralTypeShape::TargetSum { .. }
+        | StructuralTypeShape::AtomicCell(_)
+        | StructuralTypeShape::TypeParameter => None,
     }
 }
 
@@ -193,7 +204,18 @@ impl<'declaration> AggregatePlan<'declaration> {
                     root: 0,
                 });
             }
-            _ => {}
+            StructuralTypeShape::Opaque
+            | StructuralTypeShape::BorrowingOpaque { .. }
+            | StructuralTypeShape::Reference { .. }
+            | StructuralTypeShape::ByteSequence(_)
+            | StructuralTypeShape::ElementView { .. }
+            | StructuralTypeShape::Record { .. }
+            | StructuralTypeShape::FixedArray { .. }
+            | StructuralTypeShape::Sum { .. }
+            | StructuralTypeShape::Mixed { .. }
+            | StructuralTypeShape::TargetSum { .. }
+            | StructuralTypeShape::AtomicCell(_)
+            | StructuralTypeShape::TypeParameter => {}
         }
         // Iterative post-order build: `active` tracks the current DFS stack so
         // cyclic type graphs are rejected even when hidden behind a zero-length array.
@@ -263,7 +285,16 @@ impl<'declaration> AggregatePlan<'declaration> {
                             add_fields(&case.fields)?;
                         }
                     }
-                    _ => return Err(malformed()),
+                    StructuralTypeShape::Opaque
+                    | StructuralTypeShape::BorrowingOpaque { .. }
+                    | StructuralTypeShape::Reference { .. }
+                    | StructuralTypeShape::ByteSequence(_)
+                    | StructuralTypeShape::ElementView { .. }
+                    | StructuralTypeShape::Sum { .. }
+                    | StructuralTypeShape::Mixed { .. }
+                    | StructuralTypeShape::TargetSum { .. }
+                    | StructuralTypeShape::AtomicCell(_)
+                    | StructuralTypeShape::TypeParameter => return Err(malformed()),
                 }
                 continue;
             }
@@ -312,7 +343,15 @@ impl<'declaration> AggregatePlan<'declaration> {
                                 requires_erased |= nodes[node_index].requires_erased_establishment;
                                 (Element::Structural(node_index), nodes[node_index].count)
                             }
-                            _ => (Element::Scalar, Some(1)),
+                            StructuralFieldType::Scalar(_)
+                            | StructuralFieldType::Atomic(_)
+                            | StructuralFieldType::AtomicBoundedInteger(_)
+                            | StructuralFieldType::BoundedInteger(_)
+                            | StructuralFieldType::RefinedScalar(_)
+                            | StructuralFieldType::IeeeFloat(_)
+                            | StructuralFieldType::ByteSequence(_)
+                            | StructuralFieldType::PredicateByteSequence { .. }
+                            | StructuralFieldType::Erased { .. } => (Element::Scalar, Some(1)),
                         };
                         count = count
                             .zip(leaves)
@@ -357,7 +396,15 @@ impl<'declaration> AggregatePlan<'declaration> {
                                     requires_erased |= node.requires_erased_establishment;
                                     node.count.ok_or(malformed())?
                                 }
-                                _ => 1,
+                                StructuralFieldType::Scalar(_)
+                                | StructuralFieldType::Atomic(_)
+                                | StructuralFieldType::AtomicBoundedInteger(_)
+                                | StructuralFieldType::BoundedInteger(_)
+                                | StructuralFieldType::RefinedScalar(_)
+                                | StructuralFieldType::IeeeFloat(_)
+                                | StructuralFieldType::ByteSequence(_)
+                                | StructuralFieldType::PredicateByteSequence { .. }
+                                | StructuralFieldType::Erased { .. } => 1,
                             };
                             count = count.checked_add(leaves).ok_or(malformed())?;
                         }
@@ -365,7 +412,17 @@ impl<'declaration> AggregatePlan<'declaration> {
                     }
                     (Shape::Sum, Some(maximum), requires_erased)
                 }
-                _ => return Err(malformed()),
+                StructuralTypeShape::Opaque
+                | StructuralTypeShape::BorrowingOpaque { .. }
+                | StructuralTypeShape::Reference { .. }
+                | StructuralTypeShape::ByteSequence(_)
+                | StructuralTypeShape::ElementView { .. }
+                | StructuralTypeShape::FixedArray { .. }
+                | StructuralTypeShape::Sum { .. }
+                | StructuralTypeShape::Mixed { .. }
+                | StructuralTypeShape::TargetSum { .. }
+                | StructuralTypeShape::AtomicCell(_)
+                | StructuralTypeShape::TypeParameter => return Err(malformed()),
             };
             let node_index = nodes.len();
             nodes.push(Node {

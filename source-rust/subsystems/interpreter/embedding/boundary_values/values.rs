@@ -76,7 +76,10 @@ impl TerminalAggregateValue {
         };
         self.fields.iter().find_map(|field| match field.contents {
             crate::TerminalStorageContents::Case(case) if field.path == payload => Some(case),
-            _ => None,
+            crate::TerminalStorageContents::Scalar { .. }
+            | crate::TerminalStorageContents::Case(_)
+            | crate::TerminalStorageContents::Bytes(_)
+            | crate::TerminalStorageContents::Elements { .. } => None,
         })
     }
 

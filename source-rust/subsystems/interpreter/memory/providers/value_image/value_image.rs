@@ -268,9 +268,17 @@ impl ValueImageReader<'_, '_, '_> {
                 // and forwarded on extraction; occupy their pointer-sized slot in the image.
                 zeroed(size, self.execution.account.as_ref())
             }
-            _ => Err(TerminalInterpretError::UnsupportedSemanticVariant(
-                "owned image shape is outside the retained schema reflection contract",
-            )),
+            StructuralTypeShape::Opaque
+            | StructuralTypeShape::BorrowingOpaque { .. }
+            | StructuralTypeShape::ByteSequence(_)
+            | StructuralTypeShape::ElementView { .. }
+            | StructuralTypeShape::FixedArray { .. }
+            | StructuralTypeShape::AtomicCell(_)
+            | StructuralTypeShape::TypeParameter => {
+                Err(TerminalInterpretError::UnsupportedSemanticVariant(
+                    "owned image shape is outside the retained schema reflection contract",
+                ))
+            }
         };
         self.active.pop();
         result
@@ -389,7 +397,19 @@ fn field_schema(
                     let (size, alignment) = geometry.layout(element).ok()?;
                     Some((size, alignment, length))
                 }
-                _ => None,
+                StructuralTypeShape::Opaque
+                | StructuralTypeShape::BorrowingOpaque { .. }
+                | StructuralTypeShape::Reference { .. }
+                | StructuralTypeShape::PrimitiveScalar(_)
+                | StructuralTypeShape::ByteSequence(_)
+                | StructuralTypeShape::ElementView { .. }
+                | StructuralTypeShape::Record { .. }
+                | StructuralTypeShape::FixedArray { .. }
+                | StructuralTypeShape::Sum { .. }
+                | StructuralTypeShape::Mixed { .. }
+                | StructuralTypeShape::TargetSum { .. }
+                | StructuralTypeShape::AtomicCell(_)
+                | StructuralTypeShape::TypeParameter => None,
             });
     match (repeated, member_identity) {
         (Some((size, alignment, count)), Some(identity)) => {

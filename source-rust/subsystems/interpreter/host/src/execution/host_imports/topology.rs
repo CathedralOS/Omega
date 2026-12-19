@@ -142,12 +142,38 @@ impl TopologyOperation {
                 let expected_base_version: &[u8] = match target {
                     TargetProfile::LinuxX64 => b"GLIBC_2.2.5",
                     TargetProfile::LinuxArm64 => b"GLIBC_2.17",
-                    _ => unreachable!(),
+                    TargetProfile::MacosArm64
+                    | TargetProfile::MacosX64
+                    | TargetProfile::WindowsX64
+                    | TargetProfile::WindowsArm64
+                    | TargetProfile::UefiX64
+                    | TargetProfile::CrossPlatformCli
+                    | TargetProfile::LocalUnchecked
+                    | TargetProfile::AlphaBootstrap
+                    | TargetProfile::Wasm32Wasi
+                    | TargetProfile::Wasm32Freestanding
+                    | TargetProfile::Wasm32WasiP2
+                    | TargetProfile::Wasm64Wasi
+                    | TargetProfile::Wasm64Freestanding
+                    | TargetProfile::LinuxRiscv64 => unreachable!(),
                 };
                 let expected_open2_version: &[u8] = match target {
                     TargetProfile::LinuxX64 => b"GLIBC_2.7",
                     TargetProfile::LinuxArm64 => b"GLIBC_2.17",
-                    _ => unreachable!(),
+                    TargetProfile::MacosArm64
+                    | TargetProfile::MacosX64
+                    | TargetProfile::WindowsX64
+                    | TargetProfile::WindowsArm64
+                    | TargetProfile::UefiX64
+                    | TargetProfile::CrossPlatformCli
+                    | TargetProfile::LocalUnchecked
+                    | TargetProfile::AlphaBootstrap
+                    | TargetProfile::Wasm32Wasi
+                    | TargetProfile::Wasm32Freestanding
+                    | TargetProfile::Wasm32WasiP2
+                    | TargetProfile::Wasm64Wasi
+                    | TargetProfile::Wasm64Freestanding
+                    | TargetProfile::LinuxRiscv64 => unreachable!(),
                 };
                 let ForeignLocatorCandidate::ElfVersioned {
                     object,
@@ -196,7 +222,16 @@ impl TopologyOperation {
                     _ => None,
                 }
             }
-            _ => None,
+            TargetProfile::UefiX64
+            | TargetProfile::CrossPlatformCli
+            | TargetProfile::LocalUnchecked
+            | TargetProfile::AlphaBootstrap
+            | TargetProfile::Wasm32Wasi
+            | TargetProfile::Wasm32Freestanding
+            | TargetProfile::Wasm32WasiP2
+            | TargetProfile::Wasm64Wasi
+            | TargetProfile::Wasm64Freestanding
+            | TargetProfile::LinuxRiscv64 => None,
         }
     }
 }

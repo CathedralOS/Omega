@@ -360,7 +360,16 @@ pub(super) fn host_supplies_target(target: TargetProfile) -> bool {
         TargetProfile::MacosX64 => cfg!(all(target_os = "macos", target_arch = "x86_64")),
         TargetProfile::WindowsX64 => cfg!(all(target_os = "windows", target_arch = "x86_64")),
         TargetProfile::WindowsArm64 => cfg!(all(target_os = "windows", target_arch = "aarch64")),
-        _ => false,
+        TargetProfile::UefiX64
+        | TargetProfile::CrossPlatformCli
+        | TargetProfile::LocalUnchecked
+        | TargetProfile::AlphaBootstrap
+        | TargetProfile::Wasm32Wasi
+        | TargetProfile::Wasm32Freestanding
+        | TargetProfile::Wasm32WasiP2
+        | TargetProfile::Wasm64Wasi
+        | TargetProfile::Wasm64Freestanding
+        | TargetProfile::LinuxRiscv64 => false,
     }
 }
 
@@ -453,7 +462,16 @@ pub(super) fn matches_c_library_symbol(
             }
             None => Ok(false),
         },
-        _ => Ok(false),
+        TargetProfile::UefiX64
+        | TargetProfile::CrossPlatformCli
+        | TargetProfile::LocalUnchecked
+        | TargetProfile::AlphaBootstrap
+        | TargetProfile::Wasm32Wasi
+        | TargetProfile::Wasm32Freestanding
+        | TargetProfile::Wasm32WasiP2
+        | TargetProfile::Wasm64Wasi
+        | TargetProfile::Wasm64Freestanding
+        | TargetProfile::LinuxRiscv64 => Ok(false),
     }
 }
 
@@ -539,11 +557,19 @@ impl<'host> HostContext<'host> {
         });
         let host_directory = match &filesystem {
             super::TerminalFilesystemDelegation::HostDirectory(root) => Some(root.clone()),
-            _ => None,
+            super::TerminalFilesystemDelegation::Unprovided
+            | super::TerminalFilesystemDelegation::StandardStreamsOnly
+            | super::TerminalFilesystemDelegation::HostNamespace
+            | super::TerminalFilesystemDelegation::Mapped(_)
+            | super::TerminalFilesystemDelegation::Private { .. } => None,
         };
         let mapped_directories = match &filesystem {
             super::TerminalFilesystemDelegation::Mapped(mappings) => Some(mappings.clone()),
-            _ => None,
+            super::TerminalFilesystemDelegation::Unprovided
+            | super::TerminalFilesystemDelegation::StandardStreamsOnly
+            | super::TerminalFilesystemDelegation::HostNamespace
+            | super::TerminalFilesystemDelegation::HostDirectory(_)
+            | super::TerminalFilesystemDelegation::Private { .. } => None,
         };
         let allocations = std::sync::Arc::new(std::sync::Mutex::new(
             allocation::AllocationValues::default(),

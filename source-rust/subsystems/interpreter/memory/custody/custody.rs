@@ -470,7 +470,95 @@ impl crate::engine::execution::TerminalExecution<'_> {
                         reason: "owned operand is not a complete live value",
                     }
                 }
-                other => other,
+                other @ TerminalInterpretError::UnsuppliedErasedEntryInputs { .. }
+                | other @ TerminalInterpretError::ZeroInitializedArgumentInvalid { .. }
+                | other @ TerminalInterpretError::StructuralContentsArgumentInvalid { .. }
+                | other @ TerminalInterpretError::StructuralContentsResultInvalid { .. }
+                | other @ TerminalInterpretError::UnboundExternalCompletions { .. }
+                | other @ TerminalInterpretError::ExternalCompletion(_)
+                | other @ TerminalInterpretError::ExternalCompletionProviderReturned { .. }
+                | other @ TerminalInterpretError::NoNormalInvocationReturned { .. }
+                | other @ TerminalInterpretError::ScalarEntryQualificationUnsupported
+                | other @ TerminalInterpretError::HostAddressMixed
+                | other @ TerminalInterpretError::UnsupportedCapability(_)
+                | other @ TerminalInterpretError::UnsupportedSemanticVariant(_)
+                | other @ TerminalInterpretError::ScalarDescriptorNotRetained { .. }
+                | other @ TerminalInterpretError::ResidentStorage(_)
+                | other @ TerminalInterpretError::StructuralReturnAffineFrontierMismatch {
+                    ..
+                }
+                | other @ TerminalInterpretError::UnsettledReturnFrontier { .. }
+                | other @ TerminalInterpretError::StructuralReturnClaimsMismatch { .. }
+                | other @ TerminalInterpretError::AffineProjectionNotRepresentable { .. }
+                | other @ TerminalInterpretError::AccessViewInputsRequireCustody
+                | other @ TerminalInterpretError::AccessReference(_)
+                | other @ TerminalInterpretError::AccessViewInputEstablishmentDuplicate { .. }
+                | other @ TerminalInterpretError::AccessViewInputEstablishmentUnexpected {
+                    ..
+                }
+                | other @ TerminalInterpretError::AccessViewInputEstablishmentAliasing(_)
+                | other @ TerminalInterpretError::AccessViewReferent(_)
+                | other @ TerminalInterpretError::AccessViewInput(_)
+                | other @ TerminalInterpretError::ArgumentCount { .. }
+                | other @ TerminalInterpretError::ArgumentType { .. }
+                | other @ TerminalInterpretError::ArgumentIntegerOutsideType { .. }
+                | other @ TerminalInterpretError::StructuralArgumentCount { .. }
+                | other @ TerminalInterpretError::StructuralArgumentType { .. }
+                | other @ TerminalInterpretError::StructuralQualificationsNonCanonical
+                | other @ TerminalInterpretError::StructuralCallResultContract { .. }
+                | other @ TerminalInterpretError::StructuralArgumentPreparation { .. }
+                | other @ TerminalInterpretError::StructuralStorePreparation { .. }
+                | other @ TerminalInterpretError::ReferenceFormation { .. }
+                | other @ TerminalInterpretError::StructuralQualificationMissing(_)
+                | other @ TerminalInterpretError::StructuralArgumentAliasing(_)
+                | other @ TerminalInterpretError::StructuralPrimitiveValueCount { .. }
+                | other @ TerminalInterpretError::StructuralPrimitiveValueInvalid { .. }
+                | other @ TerminalInterpretError::StructuralPrimitiveValueType { .. }
+                | other @ TerminalInterpretError::StructuralPrimitiveStorageMissing(_)
+                | other @ TerminalInterpretError::StructuralIdentityExhausted
+                | other @ TerminalInterpretError::StructuralScalarFieldMissing { .. }
+                | other @ TerminalInterpretError::StructuralScalarFieldArgumentInvalid { .. }
+                | other @ TerminalInterpretError::StructuralBooleanFieldArgumentInvalid { .. }
+                | other @ TerminalInterpretError::StructuralBooleanFieldMissing { .. }
+                | other @ TerminalInterpretError::BoundaryQualificationMissing { .. }
+                | other @ TerminalInterpretError::ClaimTransferMismatch
+                | other @ TerminalInterpretError::OwnedValueCustodyMismatch { .. }
+                | other @ TerminalInterpretError::ContentTransformationMismatch(_)
+                | other @ TerminalInterpretError::ResourceProfile { .. }
+                | other @ TerminalInterpretError::ValueImage(_)
+                | other @ TerminalInterpretError::ValueImageGeometry(_)
+                | other @ TerminalInterpretError::CompletionReceiptMismatch
+                | other @ TerminalInterpretError::ProviderInstallationIdentityMismatch
+                | other @ TerminalInterpretError::FoldedConstantClosure(_)
+                | other @ TerminalInterpretError::InstallationServiceReach(_)
+                | other @ TerminalInterpretError::EntryResultObservation(_)
+                | other @ TerminalInterpretError::UnclosedScalarApplication(_)
+                | other @ TerminalInterpretError::ScalarApplicationEvaluation(_)
+                | other @ TerminalInterpretError::UnclosedArrayExtent(_)
+                | other @ TerminalInterpretError::TargetContextIdentityMismatch
+                | other @ TerminalInterpretError::TargetLayoutSelectionIdentityMismatch
+                | other @ TerminalInterpretError::TargetLayoutSelectionMissing(_)
+                | other @ TerminalInterpretError::TargetLayoutSelection(_)
+                | other @ TerminalInterpretError::TerminalEntry(_)
+                | other @ TerminalInterpretError::RuntimeSupplySelectionRejected { .. }
+                | other @ TerminalInterpretError::ProviderInstallationMissing(_)
+                | other @ TerminalInterpretError::VerifiedEntryMachineMissing
+                | other @ TerminalInterpretError::VerifiedCallTargetMissing(_)
+                | other @ TerminalInterpretError::VerifiedBoundaryMachineMissing(_)
+                | other @ TerminalInterpretError::VerifiedBlockMissing
+                | other @ TerminalInterpretError::VerifiedOperationMalformed { .. }
+                | other @ TerminalInterpretError::ScalarObligationViolated { .. }
+                | other @ TerminalInterpretError::VerifiedOperationContractInvalid { .. }
+                | other @ TerminalInterpretError::ExecutionSite { .. }
+                | other @ TerminalInterpretError::StructuralReplacement { .. }
+                | other @ TerminalInterpretError::VerifiedStructuralPlaceMissing(_)
+                | other @ TerminalInterpretError::VerifiedValueMissing(_)
+                | other @ TerminalInterpretError::EffectRejected { .. }
+                | other @ TerminalInterpretError::BoundaryCrashNotPermitted { .. }
+                | other @ TerminalInterpretError::Crash(_)
+                | other @ TerminalInterpretError::Work(_)
+                | other @ TerminalInterpretError::Storage(_)
+                | other @ TerminalInterpretError::StorageAllocationFailed { .. } => other,
             })?;
         }
         let roster = self.program.claim_roster();

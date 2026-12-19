@@ -430,12 +430,15 @@ impl<'host> NativeImport<'host> {
                     alignment: codec.alignment,
                 }
             }
-            _ => NativeResultStorage::Value,
+            ResultCodec::Unit
+            | ResultCodec::Scalar(_)
+            | ResultCodec::Record(_)
+            | ResultCodec::Reference { .. } => NativeResultStorage::Value,
         };
         let adapter = native
             .sponsor
             .borrow_mut()
-            .with(|process| process.install_published_with_result(product, &parameters.iter().map(|parameter| match parameter { Parameter::Structural { access: StructuralAccess::SharedBorrow | StructuralAccess::MutableBorrow, codec, .. } => NativeParameterStorage::OriginalReference { byte_size: codec.extent, alignment: codec.alignment }, Parameter::ByteView { .. } => NativeParameterStorage::OriginalByteView, _ => NativeParameterStorage::Value }).collect::<Vec<_>>(), result_storage))
+            .with(|process| process.install_published_with_result(product, &parameters.iter().map(|parameter| match parameter { Parameter::Structural { access: StructuralAccess::SharedBorrow | StructuralAccess::MutableBorrow, codec, .. } => NativeParameterStorage::OriginalReference { byte_size: codec.extent, alignment: codec.alignment }, Parameter::ByteView { .. } => NativeParameterStorage::OriginalByteView, Parameter::Scalar { .. } | Parameter::Structural { .. } => NativeParameterStorage::Value }).collect::<Vec<_>>(), result_storage))
             .map_err(|error| missing(error.reason))?;
         let references = reference_outputs::ReferenceOutputs::admit(
             program,
@@ -755,7 +758,7 @@ impl TerminalEffectHandler for NativeImport<'_> {
                 Parameter::ByteView { index, access } => {
                     let mut matching = buffers.iter().filter_map(|buffer| match buffer {
                         TerminalBoundaryStorageBuffer::ByteView(buffer) if buffer.argument_index() == *index => Some(buffer),
-                        _ => None,
+                        TerminalBoundaryStorageBuffer::Scalar(_) | TerminalBoundaryStorageBuffer::Structural(_) | TerminalBoundaryStorageBuffer::ByteView(_) => None,
                     });
                     let buffer = matching.next().ok_or_else(|| rejection("native byte view lost its captured original window"))?;
                     if matching.next().is_some() || buffer.access() != *access {
@@ -837,7 +840,10 @@ impl TerminalEffectHandler for NativeImport<'_> {
                 .native
                 .call_provider_reference(self.adapter, &native_arguments)
                 .map(|reference| (Vec::new(), Some(reference))),
-            _ => self
+            ResultCodec::Unit
+            | ResultCodec::Scalar(_)
+            | ResultCodec::Record(_)
+            | ResultCodec::Reference { .. } => self
                 .native
                 .sponsor
                 .borrow_mut()
@@ -854,7 +860,10 @@ impl TerminalEffectHandler for NativeImport<'_> {
         self.references.complete(&self.native, buffers)?;
         let scalar_result = match self.result {
             ResultCodec::Scalar(scalar) => Some(self.scalar_result(&returned, scalar)?),
-            _ => None,
+            ResultCodec::Unit
+            | ResultCodec::Record(_)
+            | ResultCodec::Reference { .. }
+            | ResultCodec::ProviderReference { .. } => None,
         };
         for parameter in &self.parameters {
             let Parameter::ByteView {
@@ -872,7 +881,9 @@ impl TerminalEffectHandler for NativeImport<'_> {
                     {
                         Some(buffer)
                     }
-                    _ => None,
+                    TerminalBoundaryStorageBuffer::Scalar(_)
+                    | TerminalBoundaryStorageBuffer::Structural(_)
+                    | TerminalBoundaryStorageBuffer::ByteView(_) => None,
                 })
                 .ok_or_else(|| {
                     rejection("native mutable byte completion lost its original window")
