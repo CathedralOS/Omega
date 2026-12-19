@@ -37,7 +37,7 @@ fn match_constant_header_branch(
     const_defs: &StampMap<IntegerValue>,
 ) -> Option<HeaderBranchMatch> {
     let (compare_inst, setup_insts) = header.instructions.split_last()?;
-    if !compare_inst.provenance.obligations.is_empty()
+    if compare_inst.provenance.has_any_obligations()
         || !compare_inst.provenance.work.is_empty()
         || !compare_inst.provenance.edges.is_empty()
         || compare_inst.operands.iter().any(|operand| {
@@ -150,7 +150,7 @@ fn match_constant_header_branch(
                 let (bound_value, header_mat_reg) = match setup_insts {
                     [] => (*const_defs.get(bound_reg.0)?, None),
                     [mat_inst]
-                        if mat_inst.provenance.obligations.is_empty()
+                        if !mat_inst.provenance.has_any_obligations()
                             && mat_inst.provenance.work.is_empty()
                             && mat_inst.provenance.edges.is_empty()
                             && mat_inst.operands.len() == 1
@@ -675,7 +675,7 @@ pub(super) fn unroll_tiny_constant_loops(
                     continue 'header_loop;
                 };
                 if !jump_inst.provenance.work.is_empty()
-                    || !jump_inst.provenance.obligations.is_empty()
+                    || jump_inst.provenance.has_any_obligations()
                     || !edge_is_plain(successor)
                 {
                     continue 'header_loop;
@@ -716,13 +716,13 @@ pub(super) fn unroll_tiny_constant_loops(
 
             // Verify header's own edges and entry edge from preheader are plain.
             let header_succs = terminator_successors(&function.blocks[header_idx].terminator);
+            let header_term_prov =
+                &terminator_instruction(&function.blocks[header_idx].terminator).provenance;
             if header_succs.len() != 2
                 || !edge_is_plain(header_succs[0])
                 || !edge_is_plain(header_succs[1])
-                || !terminator_instruction(&function.blocks[header_idx].terminator)
-                    .provenance
-                    .work
-                    .is_empty()
+                || !header_term_prov.work.is_empty()
+                || header_term_prov.has_any_obligations()
             {
                 continue;
             }
@@ -829,9 +829,9 @@ pub(super) fn unroll_tiny_constant_loops(
                 for inst in &function.blocks[body_idx].instructions {
                     if is_call_like_inst(&inst.kind)
                         || inst.kind.is_call_or_barrier()
-                        || matches!(inst.kind, SelectedInstructionKind::Crash)
+                        || inst.kind.effect().may_trap
                         || !inst.provenance.work.is_empty()
-                        || !inst.provenance.obligations.is_empty()
+                        || inst.provenance.has_any_obligations()
                         || !inst.provenance.edges.is_empty()
                         || inst.operands.iter().any(|operand| {
                             operand.access == RegisterOperandAccess::UseDef
@@ -1919,5 +1919,108 @@ mod tests {
                 }
             )
         ));
+    }
+
+    #[test]
+    fn unroll_guards_inlined_obligations_header_terminator_and_trapping_body_ops() {
+        let fixture = LoopFixture::new();
+
+        // Positive baseline: clean loop unrolls.
+        let mut clean = fixture.build_loop_with_header_bound(false);
+        assert!(
+            unroll_tiny_constant_loops(&mut clean, &fixture.env, &fixture.keys, fixture.gpr_class),
+            "clean constant-bound loop should unroll"
+        );
+
+        // Negative 1: header terminator carrying an obligation must refuse unrolling.
+        let mut header_term_obl = fixture.build_loop_with_header_bound(false);
+        super::cleanup::term_prov_mut(&mut header_term_obl.blocks[1].terminator)
+            .obligations
+            .push(semantic_vocabulary::ObligationId::new(1).unwrap());
+        assert!(
+            !unroll_tiny_constant_loops(
+                &mut header_term_obl,
+                &fixture.env,
+                &fixture.keys,
+                fixture.gpr_class
+            ),
+            "header terminator carrying obligations must refuse unrolling"
+        );
+
+        // Negative 2: header compare carrying `inlined_obligations` must refuse unrolling.
+        let mut cmp_inlined_obl = fixture.build_loop_with_header_bound(false);
+        cmp_inlined_obl.blocks[1]
+            .instructions
+            .last_mut()
+            .expect("header compare")
+            .provenance
+            .push_inlined_obligation(
+                semantic_vocabulary::MachineId::new(9).unwrap(),
+                semantic_vocabulary::ObligationId::new(2).unwrap(),
+            );
+        assert!(
+            !unroll_tiny_constant_loops(
+                &mut cmp_inlined_obl,
+                &fixture.env,
+                &fixture.keys,
+                fixture.gpr_class
+            ),
+            "header compare carrying inlined_obligations must refuse unrolling"
+        );
+
+        // Negative 3: body instruction carrying `inlined_obligations` must refuse unrolling.
+        let mut body_inlined_obl = fixture.build_loop_with_header_bound(false);
+        body_inlined_obl.blocks[2].instructions[0]
+            .provenance
+            .push_inlined_obligation(
+                semantic_vocabulary::MachineId::new(9).unwrap(),
+                semantic_vocabulary::ObligationId::new(3).unwrap(),
+            );
+        assert!(
+            !unroll_tiny_constant_loops(
+                &mut body_inlined_obl,
+                &fixture.env,
+                &fixture.keys,
+                fixture.gpr_class
+            ),
+            "body instruction carrying inlined_obligations must refuse unrolling"
+        );
+
+        // Negative 4: trapping body instruction (`ExactRemainderI64`) must refuse unrolling.
+        let mut trap_body = fixture.build_loop_with_header_bound(false);
+        trap_body.virtual_registers.push(fixture.vreg(
+            9,
+            VirtualRegisterOrigin::InstructionScratch {
+                instruction: SelectedInstructionId(90),
+                operand: 2,
+            },
+        ));
+        trap_body.blocks[2].instructions.insert(
+            0,
+            fixture.inst(
+                90,
+                SelectedInstructionKind::ExactRemainderI64 {
+                    obligation: semantic_vocabulary::ObligationId::new(4).unwrap(),
+                    accepted_fact: optimization_core::AcceptedObligationFactIdentity::from_bytes(
+                        [1; 32],
+                    ),
+                },
+                fixture.keys.add_i64,
+                &[
+                    VirtualRegisterId(2),
+                    VirtualRegisterId(3),
+                    VirtualRegisterId(9),
+                ],
+            ),
+        );
+        assert!(
+            !unroll_tiny_constant_loops(
+                &mut trap_body,
+                &fixture.env,
+                &fixture.keys,
+                fixture.gpr_class
+            ),
+            "trapping body instruction must refuse unrolling"
+        );
     }
 }
