@@ -6205,6 +6205,7 @@ public data MachineSyncScanState [copy] {
     rows: u64;
     obligations: u64;
     catalog_calls: u64;
+    may_block_rows: u64;
     // Ordinary boundary calls can enter an installed local body. Exits
     // remain obligations and never count toward this total.
     boundary_calls: u64;
@@ -6224,6 +6225,7 @@ public machine zero_machine_sync_scan_state(
         rows: 0u64,
         obligations: 0u64,
         catalog_calls: 0u64,
+        may_block_rows: 0u64,
         boundary_calls: 0u64,
         first_row: 0u64,
         first_tag: 0u8,

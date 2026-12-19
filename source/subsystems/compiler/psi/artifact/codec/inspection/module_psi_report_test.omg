@@ -1232,6 +1232,17 @@ public machine test_module_report_populated_and_fail_closed(
                     let s_end: u64 = s_start + s_len;
                     require_ok(|report|::synchronization_free(@bufs.artifact[s_start..s_end], @summary, @bufs.tables));
                     require_ok(!|report|::synchronization_free(@bufs.artifact[..0u64], @summary, @bufs.tables));
+                    // All three effects render as tag 121. Only MayBlock is reviewed.
+                    bufs.tables.machines[0].contract.published_may_block = true;
+                    require_ok(!|report|::synchronization_free(@bufs.artifact[s_start..s_end], @summary, @bufs.tables));
+                    require_ok(|report|::matches_sync_obligation_count(@bufs.artifact[s_start..s_end], @summary, @bufs.tables, 0));
+                    bufs.tables.machines[0].contract.declared_must_block = true;
+                    require_ok(!|report|::matches_sync_obligation_count(@bufs.artifact[s_start..s_end], @summary, @bufs.tables, 0));
+                    bufs.tables.machines[0].contract.declared_must_block = false;
+                    bufs.tables.machines[0].contract.published_may_suspend = true;
+                    require_ok(!|report|::matches_sync_obligation_count(@bufs.artifact[s_start..s_end], @summary, @bufs.tables, 0));
+                    bufs.tables.machines[0].contract.published_may_suspend = false;
+                    bufs.tables.machines[0].contract.published_may_block = false;
                     mutable suspended: |mi|::ModuleSummary = summary;
                     suspended.counts.suspension_call_plan_count = 1u64;
                     require_ok(!|report|::synchronization_free(@bufs.artifact[s_start..s_end], @suspended, @bufs.tables));

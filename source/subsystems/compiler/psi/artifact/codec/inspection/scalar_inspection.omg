@@ -606,7 +606,7 @@ machine linked_heads(
                     transition {
                         id == 0 -> linked_heads(graph, reach, summary, params, owner, remaining - 1),
                         index >= summary.count || index >= graph.rows.length || index >= summary.machines.length -> false,
-                        graph.rows[index].decl.envelope_terminates || !reaches_machine(reach.rows[index], owner) -> false,
+                        graph.rows[index].decl.may_block || graph.rows[index].decl.envelope_terminates || !reaches_machine(reach.rows[index], owner) -> false,
                         _ -> {
                             let callee: MachineSummary = summary.machines[index];
                             let first: u64 = callee.first_parameter;
@@ -804,7 +804,7 @@ machine call_rows(
             let row: |scope|::GraphMachine = graph.rows[index];
             let body: |scalar|::ScalarBodyResult = summary.machines[index].body;
             transition (body.tail_count == 0 || folded(graph, @reach.heads[..], @mutable reach.rows[index], body.first_block, body.block_count))
-                    && calls(graph, @mutable reach.rows[index], row.first_call, row.call_count, row.decl.envelope_terminates) {
+                    && calls(graph, @mutable reach.rows[index], row.first_call, row.call_count, row.decl.envelope_terminates, row.decl.may_block) {
                 true -> call_rows(graph, summary, reach, index + 1),
                 _ -> false
             }
@@ -859,7 +859,8 @@ machine call_rows(
         targets: @mutable CallTargets,
         site: u64,
         remaining: u64,
-        needs_progress: bool
+        needs_progress: bool,
+        may_block: bool
     ) -> bool
         terminates by remaining
     {
@@ -871,9 +872,10 @@ machine call_rows(
                 transition {
                     target >= graph.count || target >= graph.rows.length -> false,
                     needs_progress && !graph.rows[target].decl.envelope_terminates -> false,
+                    graph.sites[site].may_block != graph.rows[target].decl.may_block || (graph.sites[site].may_block && !may_block) -> false,
                     _ -> {
                         add_target(targets, target);
-                        calls(graph, targets, site + 1, remaining - 1, needs_progress)
+                        calls(graph, targets, site + 1, remaining - 1, needs_progress, may_block)
                     }
                 }
             }

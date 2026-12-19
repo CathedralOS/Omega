@@ -333,6 +333,15 @@ public machine test_invoke_no_normal_keeps_its_edge_and_checks_the_callee()
     sites[0].location.tag = |formation|::TAG_CALL_SITE_OPERATION;
     require_true(!read(@wire[..], @sites[..], @mutable ops[..], @mutable table, true).ok);
     sites[0].location.tag = |formation|::TAG_CALL_SITE_EDGE;
+    // The exact edge must acknowledge a possibly blocking callee.
+    sites[0].may_block = true;
+    require_true(!read(@wire[..], @sites[..], @mutable ops[..], @mutable table, true).ok);
+    wire[93] = |formation|::TAG_MODALITY_MAY;
+    require_true(read(@wire[..], @sites[..], @mutable ops[..], @mutable table, true).ok);
+    wire[93] = |formation|::TAG_MODALITY_MUST;
+    require_true(!read(@wire[..], @sites[..], @mutable ops[..], @mutable table, true).ok);
+    sites[0].may_block = false;
+    wire[93] = |formation|::TAG_MODALITY_NEVER;
     wire[83] = 2; // Formation names another edge.
     require_true(!read(@wire[..], @sites[..], @mutable ops[..], @mutable table, true).ok);
     wire[83] = 1;

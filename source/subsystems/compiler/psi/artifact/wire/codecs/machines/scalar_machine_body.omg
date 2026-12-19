@@ -175,6 +175,7 @@ public const MAX_CALL_SITES: u64 = 1024;
 // A boundary site retains the logical target even when installation
 // later gives it an executable callee. A direct site has boundary zero.
 public data CallSite [copy] {
+    may_block: bool;
     boundary: u64;
     block: u64;
     location: |formation|::CallSiteRecord;
@@ -4008,9 +4009,13 @@ machine contract_tail(
     body.semantic_declaration = header.semantic_declaration;
     body.contract = header.contract;
     body.has_services = services != 0;
+    let blocking: u8 = match header.published_may_block {
+        true -> 1u8,
+        false -> 0u8
+    };
     // No boundary lifetimes, entry claims or synchronous entries.
     // Explicit crash routes with checked guards and explicit
-    // non-suspending/non-blocking promises.
+    // non-suspending promises. The blocking ceiling must match publication.
     transition {
         !byte_is(bytes, pos, 0) || !count_is(bytes, pos, 0) -> false,
         !service_ceiling(bytes, pos, services, true) || !service_ceiling(bytes, pos, 0, true) -> false,
@@ -4020,11 +4025,12 @@ machine contract_tail(
             let declared_mask: u8 = |crash_routes|::read(bytes, pos, locals, @mutable declared);
             transition {
                 declared_mask == 255u8 -> false,
-                !byte_is(bytes, pos, 1) || !byte_is(bytes, pos, 0) || !byte_is(bytes, pos, 1) || !byte_is(bytes, pos, 0) -> false,
+                !byte_is(bytes, pos, 1) || !byte_is(bytes, pos, 0) || !byte_is(bytes, pos, 1) || !byte_is(bytes, pos, blocking) -> false,
                 // Only the crash axis may carry a guarantee in this profile.
                 !byte_is(bytes, pos, 0) || !byte_is(bytes, pos, 0) || !crash_promise(bytes, pos, body) -> false,
                 // Published suspension and blocking, then the retained application.
-                !byte_is(bytes, pos, 0) || !byte_is(bytes, pos, 0) || !|callbacks|::read(bytes, pos, header, operations, body, table, @mutable effects) -> false,
+                !byte_is(bytes, pos, 0) || !byte_is(bytes, pos, blocking) || !|callbacks|::read(bytes, pos, header, operations, body, table, @mutable effects) ->
+                    false,
                 // Checked service ceiling and no synchronous entries, then optional writes.
                 !service_ceiling(bytes, pos, services, false) || !count_is(bytes, pos, 0) || !published_writes(bytes, pos, locals, body) -> false,
                 !termination_promise(bytes, pos, body) -> false,
@@ -4325,7 +4331,7 @@ public machine supports_declaration(
 ) -> bool {
     let spec: @|declaration|::CheckedMachineSpecialization = @header.specialization;
     transition {
-        header.published_may_suspend || header.published_may_block -> false,
+        header.published_may_suspend -> false,
         !header.has_specialization -> true,
         _ ->
             |names|::has_text(bytes, identities, spec.template) && |names|::has_text(bytes, identities, spec.template_entry) && |names|::has_text(
@@ -6242,17 +6248,19 @@ machine read_formations(
     native_admission: bool
 ) -> bool {
     mutable ids: [u64; MAX_CALL_SITES];
+    mutable blocking: [bool; MAX_CALL_SITES];
     let count: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, pos);
     let total: u64 = count.value as u64;
     let operations: u64 = order_call_sites(sites, @mutable ids[..], 0, 0);
     transition {
         !count.ok || total < sites.length || sites.length > ids.length || operations > sites.length -> false,
         !native_admission && operations != sites.length -> false,
-        total - operations > MAX_BLOCKS || !formations(bytes, pos, @ids[..operations], 0) -> false,
+        !mark_blocking(sites, @ids[..sites.length], operations, @mutable blocking[..sites.length], 0) -> false,
+        total - operations > MAX_BLOCKS || !formations(bytes, pos, @ids[..operations], @blocking[..operations], 0) -> false,
         _ -> {
             tails.count = 0;
             tails.owner_edge = 0;
-            edges(bytes, pos, owner, tails, @ids[operations..sites.length], total - operations, 0, 0)
+            edges(bytes, pos, owner, tails, @ids[operations..sites.length], @blocking[operations..sites.length], total - operations, 0, 0)
         }
     }
 
@@ -6262,6 +6270,7 @@ machine read_formations(
         owner: u64,
         tails: @mutable TailSites,
         calls: @[u64],
+        blocking: @[bool],
         remaining: u64,
         index: u64,
         previous: u64
@@ -6279,12 +6288,13 @@ machine read_formations(
                     decoded.code != |formation|::OK || !local_formation(row) || row.site.tag != |formation|::TAG_CALL_SITE_EDGE || row.site.id <= previous ->
                         false,
                     !row.has_tail_callee -> {
-                        transition index < calls.length && calls[index] == row.site.id {
-                            true -> edges(bytes, pos, owner, tails, calls, remaining - 1, index + 1, row.site.id),
+                        transition index < calls.length && calls[index] == row.site.id && index < blocking.length && permits_blocking(row, blocking[index]) {
+                            true -> edges(bytes, pos, owner, tails, calls, blocking, remaining - 1, index + 1, row.site.id),
                             false -> false
                         }
                     },
-                    row.tail_callee == 0 || at >= tails.edges.length -> false,
+                    // A folded jump has no direct proof call to discharge an effect.
+                    row.acknowledgement.block_modality != |formation|::TAG_MODALITY_NEVER || row.tail_callee == 0 || at >= tails.edges.length -> false,
                     _ -> {
                         tails.edges[at] = row.site.id;
                         tails.callees[at] = row.tail_callee;
@@ -6295,7 +6305,7 @@ machine read_formations(
                             },
                             _ -> {}
                         };
-                        edges(bytes, pos, owner, tails, calls, remaining - 1, index, row.site.id)
+                        edges(bytes, pos, owner, tails, calls, blocking, remaining - 1, index, row.site.id)
                     }
                 }
             }
@@ -6433,7 +6443,7 @@ machine local_formation(
     row: |formation|::CallFormationRecord
 ) -> bool {
     let acknowledgement: |formation|::CallAcknowledgementRecord = row.acknowledgement;
-    acknowledgement.origin == |formation|::TAG_CALL_ORIGIN_AUTHORED && acknowledgement.suspend_modality == |formation|::TAG_MODALITY_NEVER && acknowledgement.block_modality == |formation|::TAG_MODALITY_NEVER
+    acknowledgement.origin == |formation|::TAG_CALL_ORIGIN_AUTHORED && acknowledgement.suspend_modality == |formation|::TAG_MODALITY_NEVER && acknowledgement.block_modality <= |formation|::TAG_MODALITY_MAY
 }
 
 // Proof calls follow block order. Rust lower.rs orders formations by
@@ -6482,10 +6492,51 @@ machine order_call_sites(
     }
 }
 
+// The proof summary is in block order. Match the callee effect to the
+// same namespace and ID as its acknowledgement in the sorted formation table.
+machine mark_blocking(
+    sites: @[CallSite],
+    ids: @[u64],
+    split: u64,
+    blocking: @mutable [bool],
+    index: u64
+) -> bool
+    requires index <= sites.length
+    terminates by sites.length - index
+{
+    transition {
+        index == sites.length -> true,
+        !sites[index].may_block -> mark_blocking(sites, ids, split, blocking, index + 1),
+        split > ids.length -> false,
+        _ -> {
+            let location: |formation|::CallSiteRecord = sites[index].location;
+            let slot: u64 = match location.tag == |formation|::TAG_CALL_SITE_OPERATION {
+                true -> |foundation|::bsearch_u64(ids, location.id, 0, split),
+                false -> |foundation|::bsearch_u64(ids, location.id, split, ids.length)
+            };
+            transition slot < blocking.length {
+                false -> false,
+                true -> {
+                    blocking[slot] = true;
+                    mark_blocking(sites, ids, split, blocking, index + 1)
+                }
+            }
+        }
+    }
+}
+
+machine permits_blocking(
+    row: |formation|::CallFormationRecord,
+    possible: bool
+) -> bool {
+    !possible || row.acknowledgement.block_modality == |formation|::TAG_MODALITY_MAY
+}
+
 machine formations(
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor,
     sites: @[u64],
+    blocking: @[bool],
     site_index: u64
 ) -> bool
     requires site_index <= sites.length
@@ -6498,8 +6549,8 @@ machine formations(
             let row: |formation|::CallFormationRecord = decoded.value;
             pos.offset = decoded.offset;
             transition decoded.code == |formation|::OK && local_formation(row) && row.site.tag == |formation|::TAG_CALL_SITE_OPERATION && row.site.id == sites[site_index]
-                    && !row.has_tail_callee {
-                true -> formations(bytes, pos, sites, site_index + 1),
+                    && !row.has_tail_callee && site_index < blocking.length && permits_blocking(row, blocking[site_index]) {
+                true -> formations(bytes, pos, sites, blocking, site_index + 1),
                 _ -> false
             }
         }
