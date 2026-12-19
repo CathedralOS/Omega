@@ -640,10 +640,13 @@ pub(crate) fn strength_reduce_constant_multiplies(
             };
 
             let simple = (!has_mem_accesses || !mem_access_insts.contains(inst.id.0))
-                && inst
-                    .operands
-                    .iter()
-                    .all(|op| op.fixed_view.is_none() && op.tied_to.is_none());
+                && inst.implicit_uses.is_empty()
+                && inst.implicit_defs.is_empty()
+                && inst.operands.iter().all(|op| {
+                    op.fixed_view.is_none()
+                        && op.tied_to.is_none()
+                        && (op.access == RegisterOperandAccess::Def || !op.early_clobber)
+                });
 
             let mut handled = false;
             if simple
@@ -1509,8 +1512,14 @@ pub(crate) fn strength_reduce_constant_multiplies(
 
                     if is_rem {
                         let prod_id = next_instruction_id(&mut next_inst);
-                        let prod =
-                            alloc_scratch_vreg(function, &mut next_vreg, prod_id, 2, gpr64_class);
+                        let prod_operand = if c.is_power_of_two() { 1 } else { 2 };
+                        let prod = alloc_scratch_vreg(
+                            function,
+                            &mut next_vreg,
+                            prod_id,
+                            prod_operand,
+                            gpr64_class,
+                        );
                         if c.is_power_of_two() {
                             let k = c.trailing_zeros() as u8;
                             new_insts.push(SelectedInstruction {
@@ -1960,10 +1969,14 @@ fn fold_branch_range_checks(
                 continue;
             };
             if cmp1.operands.len() != 1
+                || cmp1.operands[0].access != RegisterOperandAccess::Use
+                || !cmp1.implicit_uses.is_empty()
+                || cmp1.implicit_defs != cmp_row.implicit_defs
                 || cmp1.provenance.has_any_obligations()
                 || (has_mem_accesses && mem_access_insts.contains(cmp1.id.0))
                 || cmp1.operands[0].fixed_view.is_some()
                 || cmp1.operands[0].tied_to.is_some()
+                || cmp1.operands[0].early_clobber
             {
                 continue;
             }
@@ -2011,9 +2024,13 @@ fn fold_branch_range_checks(
                     continue;
                 };
                 if cmp2.operands.len() != 1
+                    || cmp2.operands[0].access != RegisterOperandAccess::Use
                     || cmp2.operands[0].virtual_register != x
                     || cmp2.operands[0].fixed_view.is_some()
                     || cmp2.operands[0].tied_to.is_some()
+                    || cmp2.operands[0].early_clobber
+                    || !cmp2.implicit_uses.is_empty()
+                    || cmp2.implicit_defs != cmp_row.implicit_defs
                     || cmp2.provenance.has_any_obligations()
                     || (has_mem_accesses && mem_access_insts.contains(cmp2.id.0))
                     || origin_index.has_any(cmp2.id)
@@ -2035,7 +2052,9 @@ fn fold_branch_range_checks(
                     } else {
                         (v2.when_not_less, v2.when_less)
                     };
-                    if shared2.block != shared1.block
+                    if shared1.role != SelectedSuccessorRole::Semantic
+                        || other2.role != SelectedSuccessorRole::Semantic
+                        || shared2.block != shared1.block
                         || shared2.source_target != shared1.source_target
                         || shared2.role != shared1.role
                         || !same_edge_bindings(&shared1.bindings, &shared2.bindings)
@@ -3056,7 +3075,7 @@ pub(crate) fn fuse_shifted_alu_and_adds(
                             .iter()
                             .any(|&(id, pos)| id == block.id && (fold.first()..=k).contains(&pos)))
                 {
-                    let (key, row, operands) =
+                    let (key, row, operands, is_zero_extend) =
                         if block.instructions[k].kind == SelectedInstructionKind::ZeroExtendU32 {
                             (
                                 keys.add_i64,
@@ -3069,6 +3088,7 @@ pub(crate) fn fuse_shifted_alu_and_adds(
                                         block.instructions[k].operands[1].virtual_register,
                                     ],
                                 ),
+                                true,
                             )
                         } else {
                             let row = cmp_row.expect("flag folds require a compare row");
@@ -3076,8 +3096,20 @@ pub(crate) fn fuse_shifted_alu_and_adds(
                                 keys.compare_i64,
                                 row,
                                 make_operands(row, &[fold.lhs, fold.rhs]),
+                                false,
                             )
                         };
+                    let clobbers_incompatible = if is_zero_extend {
+                        row_clobbers_beyond(row, &block.instructions[k].clobbers)
+                    } else {
+                        row.clobbers
+                            .iter()
+                            .any(|u| !block.instructions[k].clobbers.contains(u))
+                            || block.instructions[k].implicit_defs != row.implicit_defs
+                    };
+                    if clobbers_incompatible {
+                        continue;
+                    }
                     for pos in fold.removed.into_iter().flatten() {
                         if let Some(def_op) = block.instructions[pos]
                             .operands
@@ -3126,14 +3158,17 @@ pub(crate) fn fuse_shifted_alu_and_adds(
                     };
                     if let Some(width) = width
                         && inst.operands.len() == 2
+                        && inst.implicit_uses.is_empty()
+                        && inst.implicit_defs.is_empty()
                         && mem_inst_ids.binary_search(&inst.id).is_err()
                         && !row_clobbers_beyond(erow, &inst.clobbers)
                         && inst.operands[0].access == RegisterOperandAccess::Use
                         && inst.operands[1].access == RegisterOperandAccess::Def
-                        && inst
-                            .operands
-                            .iter()
-                            .all(|op| op.fixed_view.is_none() && op.tied_to.is_none())
+                        && inst.operands.iter().all(|op| {
+                            op.fixed_view.is_none()
+                                && op.tied_to.is_none()
+                                && (op.access == RegisterOperandAccess::Def || !op.early_clobber)
+                        })
                         && is_gpr64
                             .get(inst.operands[0].virtual_register.0 as usize)
                             .copied()
@@ -3179,6 +3214,7 @@ pub(crate) fn fuse_shifted_alu_and_adds(
                                     && inst.operands[0].access == RegisterOperandAccess::Use
                                     && inst.operands[0].fixed_view.is_none()
                                     && inst.operands[0].tied_to.is_none()
+                                    && !inst.operands[0].early_clobber
                                     && inst.operands[1].fixed_view.is_none()
                                     && inst.operands[1].tied_to.is_none()
                                     && is_gpr64
@@ -3273,6 +3309,8 @@ pub(crate) fn fuse_shifted_alu_and_adds(
                 let inst = &block.instructions[k];
                 let compare = is_aarch64 && inst.kind == SelectedInstructionKind::CompareI64;
                 if inst.operands.len() != if compare { 2 } else { 3 }
+                    || !inst.implicit_uses.is_empty()
+                    || (!compare && !inst.implicit_defs.is_empty())
                     || mem_inst_ids.binary_search(&inst.id).is_ok()
                     || (!compare && row_clobbers_beyond(add_row, &inst.clobbers))
                     || inst.operands[0].access != RegisterOperandAccess::Use
@@ -3284,6 +3322,7 @@ pub(crate) fn fuse_shifted_alu_and_adds(
                     || inst.operands.iter().any(|op| {
                         op.fixed_view.is_some()
                             || op.tied_to.is_some()
+                            || (op.access != RegisterOperandAccess::Def && op.early_clobber)
                             || !is_gpr64
                                 .get(op.virtual_register.0 as usize)
                                 .copied()
@@ -3354,6 +3393,7 @@ pub(crate) fn fuse_shifted_alu_and_adds(
                             && inst.operands[0].access == RegisterOperandAccess::Use
                             && inst.operands[0].fixed_view.is_none()
                             && inst.operands[0].tied_to.is_none()
+                            && !inst.operands[0].early_clobber
                             && inst.operands[1].fixed_view.is_none()
                             && inst.operands[1].tied_to.is_none()
                             && is_gpr64
@@ -4145,6 +4185,19 @@ mod tests {
             );
             assert_eq!(func.blocks.len(), 4);
         }
+
+        // Negative twin: non-Semantic successor role on `other2` must refuse folding.
+        let mut non_semantic = make_func(None, None);
+        if let SelectedTerminator::ConditionalBranchU64LessThan { when_less, .. } =
+            &mut non_semantic.blocks[1].terminator
+        {
+            when_less.role = SelectedSuccessorRole::CaseDispatchContinuation;
+        }
+        assert!(
+            !super::fold_branch_range_checks(&mut non_semantic, &env, &keys, gpr_class),
+            "must not fold range check when other2 has a non-Semantic successor role"
+        );
+        assert_eq!(non_semantic.blocks.len(), 4);
     }
 
     #[test]
@@ -4879,6 +4932,295 @@ mod tests {
         assert!(
             !super::fold_select_range_checks(&mut trap_sel, &env, &keys, gpr_class),
             "work-bearing select range check must not move work across trapping ExactRemainderI64"
+        );
+    }
+
+    #[test]
+    fn signed_remainder_by_power_of_two_preserves_scratch_operand_invariants() {
+        use semantic_vocabulary::{
+            BlockId, EdgeId, IntegerSign, IntegerType, IntegerValue, MachineId, ObligationId,
+            ScalarType, ValueId,
+        };
+
+        let env = baseline_target_register_environment(NativeTarget::linux_arm64()).unwrap();
+        let keys = env.selected_keys();
+        let mat_row = env.constraint(keys.materialize_i64).unwrap();
+        let rem_row = env.constraint(keys.remainder_i64).unwrap();
+        let ret_row = env.constraint(keys.return_i64).unwrap();
+        let gpr_class = mat_row.operands[0].class;
+        let ty = ScalarType::Integer(IntegerType::new(IntegerSign::Signed, 64).unwrap());
+
+        let mut function = SelectedFunction {
+            contracts: std::sync::Arc::new(selected_instructions::SelectedFunctionContracts {
+                machine: MachineId::new(1).unwrap(),
+                attachment: None,
+                provenance: target_vocabulary::TerminalPsiProvenance::default(),
+                structural: None,
+                local_storage_slots: vec![],
+                outgoing_arguments: vec![],
+                calls: vec![],
+                normalized_foreign_calls: vec![],
+                memory_accesses: vec![],
+                boundary_settlements: vec![],
+                structural_block_parameters: vec![],
+                virtual_registers: vec![
+                    VirtualRegister {
+                        id: VirtualRegisterId(0),
+                        class: gpr_class,
+                        scalar_type: ty,
+                        origin: VirtualRegisterOrigin::EntryParameter {
+                            source_value: ValueId::new(1).unwrap(),
+                            parameter_index: 0,
+                        },
+                        definition_site: None,
+                        entry_fixed_view: None,
+                    },
+                    VirtualRegister {
+                        id: VirtualRegisterId(1),
+                        class: gpr_class,
+                        scalar_type: ty,
+                        origin: VirtualRegisterOrigin::InstructionScratch {
+                            instruction: SelectedInstructionId(1),
+                            operand: 0,
+                        },
+                        definition_site: None,
+                        entry_fixed_view: None,
+                    },
+                    VirtualRegister {
+                        id: VirtualRegisterId(2),
+                        class: gpr_class,
+                        scalar_type: ty,
+                        origin: VirtualRegisterOrigin::InstructionResult {
+                            instruction: SelectedInstructionId(2),
+                            source_value: ValueId::new(2).unwrap(),
+                        },
+                        definition_site: None,
+                        entry_fixed_view: None,
+                    },
+                ],
+            }),
+            entry_block: SelectedBlockId(0),
+            blocks: vec![SelectedBlock {
+                id: SelectedBlockId(0),
+                origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                instructions: vec![
+                    SelectedInstruction {
+                        id: SelectedInstructionId(1),
+                        kind: SelectedInstructionKind::MaterializeI64 {
+                            value: IntegerValue::Signed(8),
+                        },
+                        constraint: keys.materialize_i64,
+                        operands: super::make_operands(mat_row, &[VirtualRegisterId(1)]),
+                        implicit_uses: mat_row.implicit_uses.clone(),
+                        implicit_defs: mat_row.implicit_defs.clone(),
+                        clobbers: mat_row.clobbers.clone(),
+                        provenance: SelectedInstructionProvenance::default(),
+                    },
+                    SelectedInstruction {
+                        id: SelectedInstructionId(2),
+                        kind: SelectedInstructionKind::ExactRemainderI64 {
+                            obligation: ObligationId::new(1).unwrap(),
+                            accepted_fact:
+                                optimization_core::AcceptedObligationFactIdentity::from_bytes(
+                                    [7; 32],
+                                ),
+                        },
+                        constraint: keys.remainder_i64,
+                        operands: super::make_operands(
+                            rem_row,
+                            &[
+                                VirtualRegisterId(0),
+                                VirtualRegisterId(1),
+                                VirtualRegisterId(2),
+                            ],
+                        ),
+                        implicit_uses: rem_row.implicit_uses.clone(),
+                        implicit_defs: rem_row.implicit_defs.clone(),
+                        clobbers: rem_row.clobbers.clone(),
+                        provenance: SelectedInstructionProvenance::default(),
+                    },
+                ],
+                terminator: SelectedTerminator::Return {
+                    instruction: SelectedInstruction {
+                        id: SelectedInstructionId(3),
+                        kind: SelectedInstructionKind::ReturnScalar,
+                        constraint: keys.return_i64,
+                        operands: super::make_operands(ret_row, &[VirtualRegisterId(2)]),
+                        implicit_uses: ret_row.implicit_uses.clone(),
+                        implicit_defs: ret_row.implicit_defs.clone(),
+                        clobbers: ret_row.clobbers.clone(),
+                        provenance: SelectedInstructionProvenance::default(),
+                    },
+                    psi_return_edge: EdgeId::new(1).unwrap(),
+                },
+            }]
+            .into(),
+        };
+
+        assert!(
+            super::strength_reduce_constant_multiplies(&mut function, &env, &keys, gpr_class),
+            "signed remainder by power of two should strength-reduce"
+        );
+        assert!(
+            function.blocks[0].instructions.iter().any(|inst| matches!(
+                inst.kind,
+                SelectedInstructionKind::ShiftLeftI64Immediate { shift: 3 }
+            )),
+            "expected ShiftLeftI64Immediate shift=3 in lowered signed remainder"
+        );
+        selected_instructions::verify_selected_function_invariants(&function)
+            .expect("lowered signed remainder must preserve all InstructionScratch operand bounds");
+    }
+
+    #[test]
+    fn fuse_shifted_alu_guards_implicit_defs_and_use_early_clobber() {
+        use semantic_vocabulary::{
+            BlockId, EdgeId, IntegerSign, IntegerType, MachineId, ScalarType, ValueId,
+        };
+
+        let env = baseline_target_register_environment(NativeTarget::linux_arm64()).unwrap();
+        let keys = env.selected_keys();
+        let ext_row = env.constraint(keys.extend_integer_word).unwrap();
+        let add_row = env.constraint(keys.add_i64).unwrap();
+        let ret_row = env.constraint(keys.return_i64).unwrap();
+        let gpr_class = add_row.operands[0].class;
+        let flag_unit = env.constraint(keys.compare_i64).unwrap().implicit_defs[0];
+        let ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+
+        let build = |add_implicit_def: bool, shift_use_early_clobber: bool| {
+            let mut sh_ops =
+                super::make_operands(ext_row, &[VirtualRegisterId(0), VirtualRegisterId(2)]);
+            if shift_use_early_clobber {
+                sh_ops[0].early_clobber = true;
+            }
+            SelectedFunction {
+                contracts: std::sync::Arc::new(selected_instructions::SelectedFunctionContracts {
+                    machine: MachineId::new(1).unwrap(),
+                    attachment: None,
+                    provenance: target_vocabulary::TerminalPsiProvenance::default(),
+                    structural: None,
+                    local_storage_slots: vec![],
+                    outgoing_arguments: vec![],
+                    calls: vec![],
+                    normalized_foreign_calls: vec![],
+                    memory_accesses: vec![],
+                    boundary_settlements: vec![],
+                    structural_block_parameters: vec![],
+                    virtual_registers: vec![
+                        VirtualRegister {
+                            id: VirtualRegisterId(0),
+                            class: gpr_class,
+                            scalar_type: ty,
+                            origin: VirtualRegisterOrigin::EntryParameter {
+                                source_value: ValueId::new(1).unwrap(),
+                                parameter_index: 0,
+                            },
+                            definition_site: None,
+                            entry_fixed_view: None,
+                        },
+                        VirtualRegister {
+                            id: VirtualRegisterId(1),
+                            class: gpr_class,
+                            scalar_type: ty,
+                            origin: VirtualRegisterOrigin::EntryParameter {
+                                source_value: ValueId::new(2).unwrap(),
+                                parameter_index: 1,
+                            },
+                            definition_site: None,
+                            entry_fixed_view: None,
+                        },
+                        VirtualRegister {
+                            id: VirtualRegisterId(2),
+                            class: gpr_class,
+                            scalar_type: ty,
+                            origin: VirtualRegisterOrigin::InstructionScratch {
+                                instruction: SelectedInstructionId(1),
+                                operand: 1,
+                            },
+                            definition_site: None,
+                            entry_fixed_view: None,
+                        },
+                        VirtualRegister {
+                            id: VirtualRegisterId(3),
+                            class: gpr_class,
+                            scalar_type: ty,
+                            origin: VirtualRegisterOrigin::InstructionScratch {
+                                instruction: SelectedInstructionId(2),
+                                operand: 2,
+                            },
+                            definition_site: None,
+                            entry_fixed_view: None,
+                        },
+                    ],
+                }),
+                entry_block: SelectedBlockId(0),
+                blocks: vec![SelectedBlock {
+                    id: SelectedBlockId(0),
+                    origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                    instructions: vec![
+                        SelectedInstruction {
+                            id: SelectedInstructionId(1),
+                            kind: SelectedInstructionKind::ShiftLeftI64Immediate { shift: 2 },
+                            constraint: keys.extend_integer_word,
+                            operands: sh_ops,
+                            implicit_uses: vec![],
+                            implicit_defs: vec![],
+                            clobbers: vec![],
+                            provenance: SelectedInstructionProvenance::default(),
+                        },
+                        SelectedInstruction {
+                            id: SelectedInstructionId(2),
+                            kind: SelectedInstructionKind::WrappingAddI64,
+                            constraint: keys.add_i64,
+                            operands: super::make_operands(
+                                add_row,
+                                &[
+                                    VirtualRegisterId(1),
+                                    VirtualRegisterId(2),
+                                    VirtualRegisterId(3),
+                                ],
+                            ),
+                            implicit_uses: vec![],
+                            implicit_defs: if add_implicit_def {
+                                vec![flag_unit]
+                            } else {
+                                vec![]
+                            },
+                            clobbers: vec![],
+                            provenance: SelectedInstructionProvenance::default(),
+                        },
+                    ],
+                    terminator: SelectedTerminator::Return {
+                        instruction: SelectedInstruction {
+                            id: SelectedInstructionId(3),
+                            kind: SelectedInstructionKind::ReturnScalar,
+                            constraint: keys.return_i64,
+                            operands: super::make_operands(ret_row, &[VirtualRegisterId(3)]),
+                            implicit_uses: ret_row.implicit_uses.clone(),
+                            implicit_defs: ret_row.implicit_defs.clone(),
+                            clobbers: ret_row.clobbers.clone(),
+                            provenance: SelectedInstructionProvenance::default(),
+                        },
+                        psi_return_edge: EdgeId::new(1).unwrap(),
+                    },
+                }]
+                .into(),
+            }
+        };
+
+        let mut clean = build(false, false);
+        assert!(super::fuse_shifted_alu_and_adds(
+            &mut clean, &env, &keys, gpr_class
+        ));
+        let mut implicit_def_add = build(true, false);
+        assert!(
+            !super::fuse_shifted_alu_and_adds(&mut implicit_def_add, &env, &keys, gpr_class),
+            "must not overwrite an add instruction with non-empty implicit_defs"
+        );
+        let mut early_clobber_shift = build(false, true);
+        assert!(
+            !super::fuse_shifted_alu_and_adds(&mut early_clobber_shift, &env, &keys, gpr_class),
+            "must not fuse across an early_clobber shift Use operand"
         );
     }
 }
