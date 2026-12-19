@@ -1,31 +1,86 @@
 #!/usr/bin/env python3
-"""Bottom-Up DAG DP Swarm Scheduler for root-cause-burn-down.
+"""Bottom-Up DAG DP Swarm Scheduler with Vector Machine Specs & Live Load.
 
-Reads a JSON backlog spec (from a file path or stdin), coalesces small sibling
-leaves bottom-up to amortize fixed startup/build/CI overhead O, computes unlock
-weight U(v) and critical-path depth D(v) in reverse topological order, and
-prints the ranked ready frontier subject to host, shared-pin, and write-set caps.
+Reads a JSON backlog spec (file path or stdin), coalesces small sibling leaves
+bottom-up to amortize fixed startup/build/CI overhead O, computes unlock weight
+U(v) and critical-path depth D(v) in reverse topological order, and assigns
+ready frontier nodes dynamically to the best eligible host minimizing effective
+completion time under vector capacity (cores, RAM, disk, arch) and live load:
 
-Example input JSON:
-{
-  "max_total_workers": 4,
-  "b_min_weight": 25,
-  "host_caps": {"desktop": 2, "m4": 2, "intel": 2, "linux": 2},
-  "pin_caps": {"none": 99, "bootstrap-pins": 2, "stage05": 2},
-  "nodes": [
-    {
-      "id": "hub-1", "desc": "Raise arena cap", "weight": 7, "cost": 1.5,
-      "overhead": 1.0, "host": "linux", "pin_group": "bootstrap-pins",
-      "write_set": ["bootstrap/delta"], "deps": [], "active": true, "done": false
-    }
-  ]
-}
+    T_eff(v, h) = ((O(v) + c(v)) / speed(h)) * (1 + alpha * load_ratio(h))
+
+Usage:
+    python3 dag_dp_scheduler.py [--probe] [spec.json]
 """
 
+from __future__ import annotations
+
 from collections import defaultdict, deque
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
+import argparse
 import json
+import subprocess
 import sys
+
+
+JOB_PROFILES: dict[str, tuple[float, float, float]] = {
+    # profile: (req_cores, req_ram_gb, req_disk_gb)
+    "omg-light": (1.0, 1.0, 1.0),
+    "rust-release": (4.0, 4.0, 8.0),
+    "boot-gamma": (2.0, 6.0, 6.0),
+}
+
+DEFAULT_HOSTS: dict[str, dict] = {
+    "desktop": {
+        "cores": 12.0, "ram_gb": 32.0, "disk_gb": 100.0, "speed": 1.6,
+        "arch": "windows_x86_64", "live_load": 0.0, "ssh_host": None,
+    },
+    "m4": {
+        "cores": 10.0, "ram_gb": 16.0, "disk_gb": 85.0, "speed": 2.0,
+        "arch": "macos_arm64", "live_load": 0.0, "ssh_host": "omega-macbookair",
+    },
+    "intel": {
+        "cores": 8.0, "ram_gb": 16.0, "disk_gb": 55.0, "speed": 1.0,
+        "arch": "macos_x86_64", "live_load": 0.0, "ssh_host": "omega-mac-intel",
+    },
+    "linux": {
+        "cores": 6.0, "ram_gb": 11.0, "disk_gb": 44.0, "speed": 1.2,
+        "arch": "linux_x86_64", "live_load": 0.0, "ssh_host": "omega-linux",
+    },
+}
+
+
+@dataclass
+class HostSpec:
+    name: str
+    cores: float
+    ram_gb: float
+    disk_gb: float
+    speed: float
+    arch: str
+    live_load: float = 0.0
+    ssh_host: str | None = None
+    used_cores: float = 0.0
+    used_ram_gb: float = 0.0
+    used_disk_gb: float = 0.0
+
+    @property
+    def free_cores(self) -> float:
+        return max(0.0, self.cores - self.used_cores)
+
+    @property
+    def free_ram_gb(self) -> float:
+        return max(0.0, self.ram_gb - self.used_ram_gb)
+
+    @property
+    def free_disk_gb(self) -> float:
+        return max(0.0, self.disk_gb - self.used_disk_gb)
+
+    @property
+    def load_ratio(self) -> float:
+        effective_used = max(self.used_cores, self.live_load)
+        return effective_used / max(self.cores, 1.0)
 
 
 @dataclass
@@ -35,13 +90,47 @@ class Node:
     weight: int
     cost: float
     overhead: float
-    host: str
     pin_group: str
     write_set: set[str]
+    req_cores: float = 2.0
+    req_ram_gb: float = 4.0
+    req_disk_gb: float = 4.0
+    allowed_hosts: list[str] = field(default_factory=list)
+    allowed_arches: list[str] = field(default_factory=list)
+    assigned_host: str | None = None
     deps: list[str] = field(default_factory=list)
     coalesce_key: str = ""
     active: bool = False
     done: bool = False
+
+
+def probe_remote_host(host: HostSpec) -> None:
+    """Fast non-blocking SSH probe for live 1-min loadavg and free disk GiB."""
+    if not host.ssh_host:
+        return
+    probe_cmd = (
+        "python3 -c 'import os, shutil; "
+        "l=os.getloadavg()[0]; "
+        "d=shutil.disk_usage(os.path.expanduser(\"~\")).free/(1024**3); "
+        "print(f\"{l:.2f} {d:.1f}\")'"
+    )
+    try:
+        out = subprocess.check_output(
+            ["ssh", "-n", "-o", "ConnectTimeout=3", "-o", "BatchMode=yes", host.ssh_host, probe_cmd],
+            stderr=subprocess.DEVNULL,
+            timeout=6,
+            text=True,
+        ).strip()
+        load_str, disk_str = out.split()
+        host.live_load = float(load_str)
+        host.disk_gb = float(disk_str)
+    except Exception:
+        pass
+
+
+def probe_all_hosts(hosts: dict[str, HostSpec]) -> None:
+    with ThreadPoolExecutor(max_workers=len(hosts) or 1) as pool:
+        list(pool.map(probe_remote_host, hosts.values()))
 
 
 def _merge(new_id: str, items: list[Node], deps: list[str]) -> Node:
@@ -53,9 +142,13 @@ def _merge(new_id: str, items: list[Node], deps: list[str]) -> Node:
         weight=sum(item.weight for item in items),
         cost=sum(item.cost for item in items),
         overhead=items[0].overhead,
-        host=items[0].host,
         pin_group=items[0].pin_group,
         write_set=set().union(*(item.write_set for item in items)),
+        req_cores=max(item.req_cores for item in items),
+        req_ram_gb=max(item.req_ram_gb for item in items),
+        req_disk_gb=max(item.req_disk_gb for item in items),
+        allowed_hosts=items[0].allowed_hosts,
+        allowed_arches=items[0].allowed_arches,
         deps=deps,
         coalesce_key=items[0].coalesce_key,
     )
@@ -78,12 +171,18 @@ def coalesce_leaves(nodes: dict[str, Node], b_min_weight: int) -> dict[str, Node
             and node.coalesce_key
             and node.weight < b_min_weight
         ):
-            key = (node.coalesce_key, node.pin_group, node.host, tuple(sorted(node.deps)))
+            key = (
+                node.coalesce_key,
+                node.pin_group,
+                tuple(sorted(node.allowed_hosts)),
+                tuple(sorted(node.allowed_arches)),
+                tuple(sorted(node.deps)),
+            )
             buckets[key].append(node)
         else:
             kept[node_id] = node
 
-    for (ckey, _pin, _host, deps_tuple), group in buckets.items():
+    for (ckey, _pin, _hosts, _arches, deps_tuple), group in buckets.items():
         group.sort(key=lambda item: -item.weight)
         batch: list[Node] = []
         batch_weight = 0
@@ -145,24 +244,45 @@ def run_bottom_up_dp(nodes: dict[str, Node]):
     return topo, unlock, depth, score
 
 
+def pick_best_host(node: Node, hosts: dict[str, HostSpec], load_alpha: float) -> tuple[HostSpec | None, float]:
+    best: HostSpec | None = None
+    best_teff = float("inf")
+    for host in hosts.values():
+        if node.allowed_hosts and host.name not in node.allowed_hosts:
+            continue
+        if node.allowed_arches and host.arch not in node.allowed_arches:
+            continue
+        if host.free_cores < node.req_cores or host.free_ram_gb < node.req_ram_gb or host.free_disk_gb < node.req_disk_gb:
+            continue
+        t_eff = ((node.overhead + node.cost) / max(host.speed, 0.1)) * (1.0 + load_alpha * host.load_ratio)
+        if t_eff < best_teff:
+            best_teff = t_eff
+            best = host
+    return best, best_teff
+
+
 def schedule_frontier(
     nodes: dict[str, Node],
     score: dict[str, float],
-    host_caps: dict[str, int],
+    hosts: dict[str, HostSpec],
     pin_caps: dict[str, int],
     max_total_workers: int,
+    load_alpha: float,
 ):
-    active_hosts: dict[str, int] = defaultdict(int)
     active_pins: dict[str, int] = defaultdict(int)
     active_writes: set[str] = set()
     active_count = 0
 
     for node in nodes.values():
         if node.active and not node.done:
-            active_hosts[node.host] += 1
             active_pins[node.pin_group] += 1
             active_writes |= node.write_set
             active_count += 1
+            host_name = node.assigned_host or (node.allowed_hosts[0] if len(node.allowed_hosts) == 1 else None)
+            if host_name and host_name in hosts:
+                hosts[host_name].used_cores += node.req_cores
+                hosts[host_name].used_ram_gb += node.req_ram_gb
+                hosts[host_name].used_disk_gb += node.req_disk_gb
 
     ready = [
         node
@@ -171,14 +291,11 @@ def schedule_frontier(
     ]
     ready.sort(key=lambda node: -score[node.id])
 
-    picked: list[Node] = []
+    picked: list[tuple[Node, HostSpec, float]] = []
     skipped: list[tuple[str, str]] = []
     for node in ready:
         if active_count >= max_total_workers:
             skipped.append((node.id, f"global cap ({max_total_workers})"))
-            continue
-        if active_hosts[node.host] >= host_caps.get(node.host, 2):
-            skipped.append((node.id, f"host cap ({node.host})"))
             continue
         if active_pins[node.pin_group] >= pin_caps.get(node.pin_group, 99):
             skipped.append((node.id, f"pin cap ({node.pin_group})"))
@@ -187,55 +304,116 @@ def schedule_frontier(
         if overlap:
             skipped.append((node.id, f"write overlap ({sorted(overlap)})"))
             continue
-        picked.append(node)
-        active_hosts[node.host] += 1
+        host, t_eff = pick_best_host(node, hosts, load_alpha)
+        if host is None:
+            skipped.append((node.id, f"no host fits ({node.req_cores:.0f}c/{node.req_ram_gb:.0f}G/{node.req_disk_gb:.0f}G)"))
+            continue
+        node.assigned_host = host.name
+        host.used_cores += node.req_cores
+        host.used_ram_gb += node.req_ram_gb
+        host.used_disk_gb += node.req_disk_gb
         active_pins[node.pin_group] += 1
         active_writes |= node.write_set
         active_count += 1
+        picked.append((node, host, t_eff))
 
     return picked, skipped
 
 
+def parse_node(entry: dict) -> Node:
+    prof = JOB_PROFILES.get(entry.get("profile", ""), (2.0, 4.0, 4.0))
+    allowed_hosts = list(entry.get("allowed_hosts", []))
+    if not allowed_hosts and entry.get("host"):
+        allowed_hosts = [entry["host"]]
+    return Node(
+        id=entry["id"],
+        desc=entry.get("desc", entry["id"]),
+        weight=int(entry["weight"]),
+        cost=float(entry["cost"]),
+        overhead=float(entry.get("overhead", 1.0)),
+        pin_group=entry.get("pin_group", "none"),
+        write_set=set(entry.get("write_set", [entry["id"]])),
+        req_cores=float(entry.get("req_cores", prof[0])),
+        req_ram_gb=float(entry.get("req_ram_gb", prof[1])),
+        req_disk_gb=float(entry.get("req_disk_gb", prof[2])),
+        allowed_hosts=allowed_hosts,
+        allowed_arches=list(entry.get("allowed_arches", [])),
+        assigned_host=entry.get("assigned_host") or (entry.get("host") if entry.get("active") else None),
+        deps=list(entry.get("deps", [])),
+        coalesce_key=entry.get("coalesce_key", ""),
+        active=bool(entry.get("active", False)),
+        done=bool(entry.get("done", False)),
+    )
+
+
 def main() -> int:
-    raw_text = open(sys.argv[1], encoding="utf-8").read() if len(sys.argv) > 1 else sys.stdin.read()
+    parser = argparse.ArgumentParser(description="Bottom-Up DAG DP Swarm Scheduler")
+    parser.add_argument("spec", nargs="?", help="JSON backlog file (default: stdin)")
+    parser.add_argument("--probe", action="store_true", help="Probe live load/disk on remote SSH hosts")
+    args = parser.parse_args()
+
+    raw_text = open(args.spec, encoding="utf-8-sig").read() if args.spec else sys.stdin.read().lstrip("\ufeff")
     spec = json.loads(raw_text)
-    raw_nodes = {
-        entry["id"]: Node(
-            id=entry["id"],
-            desc=entry.get("desc", entry["id"]),
-            weight=int(entry["weight"]),
-            cost=float(entry["cost"]),
-            overhead=float(entry.get("overhead", 1.0)),
-            host=entry["host"],
-            pin_group=entry.get("pin_group", "none"),
-            write_set=set(entry.get("write_set", [entry["id"]])),
-            deps=list(entry.get("deps", [])),
-            coalesce_key=entry.get("coalesce_key", ""),
-            active=bool(entry.get("active", False)),
-            done=bool(entry.get("done", False)),
+
+    host_defs = spec.get("hosts", DEFAULT_HOSTS)
+    hosts = {
+        name: HostSpec(
+            name=name,
+            cores=float(cfg["cores"]),
+            ram_gb=float(cfg["ram_gb"]),
+            disk_gb=float(cfg["disk_gb"]),
+            speed=float(cfg.get("speed", 1.0)),
+            arch=cfg.get("arch", "any"),
+            live_load=float(cfg.get("live_load", 0.0)),
+            ssh_host=cfg.get("ssh_host"),
         )
-        for entry in spec["nodes"]
+        for name, cfg in host_defs.items()
     }
+    if args.probe:
+        probe_all_hosts(hosts)
+
+    raw_nodes = {entry["id"]: parse_node(entry) for entry in spec["nodes"]}
     nodes = coalesce_leaves(raw_nodes, int(spec.get("b_min_weight", 25)))
     topo, unlock, depth, score = run_bottom_up_dp(nodes)
     picked, skipped = schedule_frontier(
         nodes,
         score,
-        spec.get("host_caps", {"desktop": 2, "m4": 2, "intel": 2, "linux": 2}),
+        hosts,
         spec.get("pin_caps", {"none": 99, "bootstrap-pins": 2, "stage05": 2}),
         int(spec.get("max_total_workers", 4)),
+        float(spec.get("load_alpha", 0.75)),
     )
 
-    print(f"{'Node':<28} {'State':<8} {'W':>4} {'U(v)':>5} {'D(v)':>5} {'Score':>7} {'Host':<8} {'Pin':<15}")
+    print("HOST FLEET CAPACITY (post-dispatch):")
+    print(f"{'Host':<10} {'Arch':<15} {'Speed':>5} {'Load':>5} {'FreeCore':>8} {'FreeRAM':>8} {'FreeDisk':>9}")
+    print("-" * 66)
+    for host in hosts.values():
+        print(
+            f"{host.name:<10} {host.arch:<15} {host.speed:>5.1f} {host.live_load:>5.1f} "
+            f"{host.free_cores:>7.1f}c {host.free_ram_gb:>7.1f}G {host.free_disk_gb:>8.1f}G"
+        )
+
+    print(f"\n{'Node':<28} {'State':<8} {'W':>4} {'U(v)':>5} {'D(v)':>5} {'Score':>7} {'Req':<10} {'Pin':<15}")
     print("-" * 92)
     for node_id in sorted(topo, key=lambda x: -score[x]):
         node = nodes[node_id]
-        state = "DONE" if node.done else ("ACTIVE" if node.active else ("READY" if all(nodes[d].done for d in node.deps if d in nodes) else "BLOCKED"))
-        print(f"{node_id:<28} {state:<8} {node.weight:>4} {unlock[node_id]:>5} {depth[node_id]:>5.1f} {score[node_id]:>7.1f} {node.host:<8} {node.pin_group:<15}")
+        state = (
+            "DONE" if node.done else
+            ("ACTIVE" if node.active else
+             ("READY" if all(nodes[d].done for d in node.deps if d in nodes) else "BLOCKED"))
+        )
+        req_str = f"{node.req_cores:.0f}c/{node.req_ram_gb:.0f}G"
+        print(
+            f"{node_id:<28} {state:<8} {node.weight:>4} {unlock[node_id]:>5} "
+            f"{depth[node_id]:>5.1f} {score[node_id]:>7.1f} {req_str:<10} {node.pin_group:<15}"
+        )
 
     print("\nRECOMMENDED NEXT SPAWN(S):")
-    for node in picked:
-        print(f"  + {node.id} [{node.host}, pin={node.pin_group}, W={node.weight}, Score={score[node.id]:.1f}]: {node.desc}")
+    for node, host, t_eff in picked:
+        print(
+            f"  + {node.id} -> {host.name} (T_eff={t_eff:.2f}, pin={node.pin_group}, "
+            f"W={node.weight}, Score={score[node.id]:.1f}): {node.desc}"
+        )
     if skipped:
         print("HELD BACK:")
         for node_id, reason in skipped:
