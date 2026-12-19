@@ -174,6 +174,7 @@ public data MachineContractSummary [copy] {
     published_write_count: u64;
     termination: u8;
     content_entry_claim_count: u64;
+    crash_routes_start: u64;
     crash_route_count: u64;
     erased_scalar_formal_count: u64;
     erased_proof_formal_count: u64;
@@ -288,6 +289,7 @@ public machine zero_machine_contract_summary(
         published_write_count: 0u64,
         termination: 0u8,
         content_entry_claim_count: 0u64,
+        crash_routes_start: 0u64,
         crash_route_count: 0u64,
         erased_scalar_formal_count: 0u64,
         erased_proof_formal_count: 0u64,
@@ -3158,6 +3160,7 @@ machine decode_machine_contract_tail(
         false -> |wire|::ReadU64Result { status: termination_result.status, value: 0u64 }
     };
     // 26. crash_routes: CrashRoutes
+    let routes_start: u64 = reader.offset;
     let crash_routes: |wire|::ReadU64Result = match content_claims.status == |codec|::CODEC_OK {
         true -> decode_crash_routes_list(reader, bytes),
         false -> |wire|::ReadU64Result { status: content_claims.status, value: 0u64 }
@@ -3222,6 +3225,7 @@ machine decode_machine_contract_tail(
             out_contract.published_write_count = published_writes.count;
             out_contract.termination = termination_result.value;
             out_contract.content_entry_claim_count = content_claims.value;
+            out_contract.crash_routes_start = routes_start;
             out_contract.crash_route_count = crash_routes.value;
             out_contract.erased_scalar_formal_count = erased_scalars.value;
             out_contract.erased_proof_formal_count = erased_proofs.value;

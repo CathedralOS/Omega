@@ -542,6 +542,7 @@ const CATALOG_MACHINE_CAPACITY: u64 = 512;
 const CATALOG_DECLARATION_CAPACITY: u64 = 1024;
 
 public data ProviderBody [copy] {
+    crash_mask: u8;
     boundary: u64;
     callee: u64;
     callable: u32;
@@ -1234,6 +1235,7 @@ machine link_calls(
                 false -> false,
                 true -> {
                     graph.sites[i].callee = bodies[slot].callee;
+                    graph.sites[i].boundary_crash_mask = bodies[slot].crash_mask;
                     graph.boundary_call_count = graph.boundary_call_count +| 1;
                     link_calls(graph, rows, bodies, i + 1)
                 }
