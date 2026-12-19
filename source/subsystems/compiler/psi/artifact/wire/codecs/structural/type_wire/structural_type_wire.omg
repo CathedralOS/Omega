@@ -45,6 +45,7 @@ public const TAG_OPAQUE: u8 = 19u8;
 public const TAG_BORROWING_OPAQUE: u8 = 21u8;
 public const TAG_TARGET_SUM: u8 = 22u8;
 public const TAG_TARGET_SUM_WITH_REQUIRES: u8 = 23u8;
+public const TAG_FINITE_FAMILY: u8 = 24u8;
 public const TAG_TYPE_PARAMETER: u8 = 255u8;
 
 public const EXTENT_LITERAL: u8 = 0u8;
@@ -162,6 +163,13 @@ machine read_u64_le(
 
 // --- Tag & pre-encode validation ---
 
+// Finite families have record fields but cannot carry the requires wrapper.
+public machine is_record_storage_tag(
+    tag: u8
+) -> bool {
+    tag == TAG_FINITE_FAMILY || is_ordinary_record_storage_tag(tag)
+}
+
 public machine is_ordinary_record_storage_tag(
     tag: u8
 ) -> bool {
@@ -195,7 +203,7 @@ public machine validate_encodable_shape(
     array_extent_kind: u8,
     target_sum_has_target_storage: bool
 ) -> u32 {
-    let known_shape: bool = is_ordinary_record_storage_tag(shape_tag) || shape_tag == TAG_FIXED_ARRAY || shape_tag == TAG_SUM || shape_tag == TAG_BYTE_SEQUENCE
+    let known_shape: bool = is_record_storage_tag(shape_tag) || shape_tag == TAG_FIXED_ARRAY || shape_tag == TAG_SUM || shape_tag == TAG_BYTE_SEQUENCE
         || shape_tag == TAG_MIXED || shape_tag == TAG_PRIMITIVE_SCALAR || shape_tag == TAG_REFERENCE || shape_tag == TAG_ELEMENT_VIEW || shape_tag == TAG_PRIMITIVE_RESTRICTED
         || shape_tag == TAG_ATOMIC_CELL || shape_tag == TAG_OPAQUE || shape_tag == TAG_BORROWING_OPAQUE || shape_tag == TAG_TARGET_SUM;
     transition {
@@ -407,7 +415,7 @@ public machine decode_shape_header(
                         }
                     },
                 false -> {
-                    let valid_tag: bool = is_ordinary_record_storage_tag(tag) || tag == TAG_FIXED_ARRAY || tag == TAG_SUM || tag == TAG_SUM_WITH_REQUIRES
+                    let valid_tag: bool = is_record_storage_tag(tag) || tag == TAG_FIXED_ARRAY || tag == TAG_SUM || tag == TAG_SUM_WITH_REQUIRES
                         || tag == TAG_BYTE_SEQUENCE || tag == TAG_MIXED || tag == TAG_PRIMITIVE_SCALAR || tag == TAG_REFERENCE || tag == TAG_ELEMENT_VIEW
                         || tag == TAG_PRIMITIVE_RESTRICTED || tag == TAG_ATOMIC_CELL || tag == TAG_OPAQUE || tag == TAG_BORROWING_OPAQUE || tag == TAG_TARGET_SUM
                         || tag == TAG_TARGET_SUM_WITH_REQUIRES;

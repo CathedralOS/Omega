@@ -519,6 +519,43 @@ machine single_header(
     bytes[27] = shape;
 }
 
+public machine test_finite_family_requires_live_callable_fields()
+    satisfies StructuralCatalogTests::run
+    crashes? Trap
+{
+    // Rust finite_family_const_roster has two distinct callable contracts.
+    mutable bytes: [u8; 88];
+    single_header(@mutable bytes[..], 24);
+    check_status(@bytes[..32], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    bytes[28] = 2;
+    bytes[32] = 1;
+    bytes[40] = 3;
+    bytes[48] = 1;
+    bytes[50] = 1;
+    bytes[51] = 4;
+    bytes[52] = 1;
+    bytes[60] = 2;
+    bytes[68] = 4;
+    bytes[76] = 1;
+    bytes[78] = 1;
+    bytes[79] = 4;
+    bytes[80] = 2;
+    mutable rows: [|catalog|::StructuralRow; 1];
+    mutable scratch: CatalogScratch;
+    let read: |catalog|::CatalogResult = decode_catalog(@bytes[..], 0, @mutable rows[..], @mutable scratch);
+    require_true(read.status == |codec|::CODEC_OK && read.type_count == 1 && read.next == bytes.length);
+    require_true(rows[0].header.shape.shape_tag == 24 && rows[0].field_count == 2 && rows[0].end == bytes.length);
+    require_true(|catalog|::record_fields_start(@bytes[..], rows[0]) == 32);
+    check_status(@bytes[..87], |codec|::CODEC_ERR_UNEXPECTED_END);
+    bytes[76] = 2;
+    check_status(@bytes[..], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    bytes[76] = 1;
+    bytes[79] = 1; // Boolean instead of callable.
+    check_status(@bytes[..80], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    bytes[27] = 1; // The same fields are legal in a packed record.
+    check_status(@bytes[..80], |codec|::CODEC_OK);
+}
+
 public machine test_shared_byte_parameter_layout_and_access()
     satisfies StructuralCatalogTests::run
     crashes? Trap

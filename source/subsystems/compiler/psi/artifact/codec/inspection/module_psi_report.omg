@@ -680,7 +680,7 @@ machine write_structural_shape(
                 },
                 tag == |types|::TAG_ATOMIC_CELL -> write_atomic_cell_shape(cursor, out, semantic, payload_offset, row.payload_end),
                 tag == |types|::TAG_BYTE_SEQUENCE -> write_byte_sequence_shape(cursor, out, semantic, payload_offset, row.payload_end),
-                |types|::is_ordinary_record_storage_tag(tag) -> {
+                |types|::is_record_storage_tag(tag) -> {
                     write_slice(cursor, out, "record(fields=");
                     write_u64(cursor, out, row.field_count);
                     write_slice(cursor, out, ")");

@@ -193,6 +193,11 @@ public machine test_shape_headers_requires_wrappers_and_prechecks()
     assert_eq_u32(|stw|::validate_encodable_shape(99u8, false, false, false, true, 0u8, true), |stw|::ERR_INVALID_SHAPE_TAG);
     assert_eq_u32(|stw|::validate_encodable_shape(|stw|::TAG_FIXED_ARRAY, false, false, false, true, 99u8, true), |stw|::ERR_INVALID_EXTENT_TAG);
 
+    let family: u8 = |stw|::TAG_FINITE_FAMILY;
+    assert_eq_u32(|stw|::validate_encodable_shape(family, false, false, false, true, 0, true), |stw|::OK);
+    assert_eq_u32(|stw|::validate_encodable_shape(family, false, false, true, true, 0, true), |stw|::ERR_REQUIRES_NON_RECORD_SUM);
+    assert_eq_u32(|stw|::decode_shape_header("\x11\x18", 0).code, |stw|::ERR_RECORD_WRAPPER_INNER);
+
     // RECORD_WITH_REQUIRES wrapper admits ordinary record shapes and refuses non-records.
     let valid_wrapped: [u8; 2] = [|stw|::TAG_RECORD_WITH_REQUIRES, |stw|::TAG_RECORD_AUTHORED];
     let h_ok: |stw|::ShapeHeaderDecoded = |stw|::decode_shape_header(@valid_wrapped[..], 0u64);
