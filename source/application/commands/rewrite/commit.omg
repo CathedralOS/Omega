@@ -4,8 +4,8 @@
 use {omega}/language/core/authority/filesystem_authority.omg as authority;
 use {omega}/language/core/collections/byte_observation.omg as bytes;
 use {source_rewrite}/transaction.omg;
-use {system}/filesystem.omg;
-use {system}/filesystem_host.omg as paths;
+use {system}/filesystem/filesystem.omg;
+use {system}/filesystem/filesystem_host.omg as paths;
 use {wire}/codec_bytes.omg as codec;
 
 machine symlink_metadata(
