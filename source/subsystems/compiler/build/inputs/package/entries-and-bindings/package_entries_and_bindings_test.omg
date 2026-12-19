@@ -1,7 +1,7 @@
 use {wire}/hashes/digest_encoder.omg as dde;
 use package_bindings.omg as bindings;
 use package_build_entries.omg as entries;
-use package_entries_and_bindings_entrypoints.omg as entrypoints;
+use entries_and_bindings.omg as entrypoints;
 
 public trait BuildPackageEntriesAndBindingsTests {
     machine run()

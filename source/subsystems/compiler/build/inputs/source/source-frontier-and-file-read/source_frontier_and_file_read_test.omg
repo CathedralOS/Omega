@@ -1,7 +1,7 @@
 use {wire}/hashes/digest_encoder.omg as dde;
 use file_read_drift.omg as fr;
 use source_frontier.omg as sf;
-use source_frontier_and_file_read_entrypoints.omg as entrypoints;
+use source_frontier_and_file_read.omg as entrypoints;
 
 public trait SourceFrontierAndFileReadTests {
     machine run()

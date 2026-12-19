@@ -1,6 +1,12 @@
-// Unified entrypoints for all 4 `build_inputs_package_selection_and_generated`
-// modules: `entry_contract_seed`, `generated_files_mount`,
-// `installed_contracts`, and `package_selection_and_contracts`.
+// Package entry point for `build_inputs_package_selection_and_generated`.
+//
+// Directory map (`source/subsystems/compiler/build/inputs/package/selection-and-generated/`):
+// - `selection_and_generated.omg` (this file) — package entry point
+// - `entry_contract_seed.omg` — installed entry contract seeding and projection
+// - `generated_files_mount.omg` — generated file mounting and text span ordering
+// - `installed_contracts.omg` — installed library/runtime contract definitions
+// - `package_selection_and_contracts.omg` — package selection flags and contract bitmasks
+// - `entry_contract_seed_test.omg`, `package_selection_and_generated_test.omg` — package tests
 
 use {compiler_driver_entry_targets_and_contracts}/source_targets.omg as driver;
 use entry_contract_seed.omg as ecs;

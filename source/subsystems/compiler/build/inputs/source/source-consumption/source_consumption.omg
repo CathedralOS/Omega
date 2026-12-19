@@ -1,6 +1,12 @@
-// Canonical source-consumption commitment (`OMEGA-PACKAGE-SOURCE-CONSUMPTION-V5\0`),
+// Package entry point for `compiler_build_inputs_source_consumption`: canonical
+// source-consumption commitment (`OMEGA-PACKAGE-SOURCE-CONSUMPTION-V5\0`),
 // coordinate comparison, generated-source join validation, and sorted source-ID lookup.
 // Mirrors `source-rust/subsystems/compiler/build/inputs/source/source_consumption/source_consumption.rs` 1:1.
+//
+// Directory map (`source/subsystems/compiler/build/inputs/source/source-consumption/`):
+// - `source_consumption.omg` (this file) — package entry point, custody, and consumption commitments
+// - `source_provenance.omg` — source provenance records and canonical identity encoding
+// - `source_consumption_test.omg` — package tests
 
 use {build_package_entries_and_bindings}/package_build_entries.omg as entries;
 use {wire}/hashes/digest_encoder.omg as dde;
@@ -695,4 +701,10 @@ public machine require_source_free_custody_owner(
                 false -> CUSTODY_CHECK_ERR_OWNER_MISMATCH
             }
     }
+}
+
+public machine is_valid_unit_kind(
+    kind: u8
+) -> bool {
+    |sp|::is_valid_unit_kind(kind)
 }

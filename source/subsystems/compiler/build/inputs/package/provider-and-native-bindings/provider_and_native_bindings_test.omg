@@ -1,5 +1,5 @@
 use native_bindings.omg as nb;
-use provider_and_native_bindings_entrypoints.omg as entrypoints;
+use provider_and_native_bindings.omg as entrypoints;
 use provider_selections.omg as ps;
 
 public trait ProviderAndNativeBindingsTests {

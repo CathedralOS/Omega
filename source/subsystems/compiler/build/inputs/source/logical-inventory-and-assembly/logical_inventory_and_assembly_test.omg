@@ -1,5 +1,5 @@
 use logical_inventory.omg as inv;
-use logical_inventory_and_assembly_entrypoints.omg as entrypoints;
+use logical_inventory_and_assembly.omg as entrypoints;
 use stage_assembly.omg as asm;
 
 public trait LogicalInventoryAndAssemblyTests {

@@ -1,4 +1,10 @@
-// Unified package entrypoints for compiler build source frontier and file read drift.
+// Package entry point for `build_inputs_source_frontier_and_file_read`.
+//
+// Directory map (`source/subsystems/compiler/build/inputs/source/source-frontier-and-file-read/`):
+// - `source_frontier_and_file_read.omg` (this file) — package entry point
+// - `file_read_drift.omg` — canonical file metadata drift checks
+// - `source_frontier.omg` — registered build-file frontier and sorted operand tracking
+// - `source_frontier_and_file_read_test.omg` — package tests
 use file_read_drift.omg;
 use source_frontier.omg;
 

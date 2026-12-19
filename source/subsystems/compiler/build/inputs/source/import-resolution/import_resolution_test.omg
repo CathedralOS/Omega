@@ -1,6 +1,6 @@
 use file_imports.omg as fi;
 use import_bindings.omg as ib;
-use import_resolution_entrypoints.omg as entrypoints;
+use import_resolution.omg as entrypoints;
 
 public trait ImportResolutionTests {
     machine run()

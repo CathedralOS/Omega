@@ -3,7 +3,7 @@ use {compiler_driver_entry_targets_and_contracts}/source_targets.omg as driver;
 use entry_contract_seed.omg as ecs;
 use package_selection_and_contracts.omg as sel;
 use generated_files_mount.omg as gen;
-use selection_and_generated_entrypoints.omg as sge;
+use selection_and_generated.omg as sge;
 
 public trait PackageSelectionAndGeneratedTests {
     machine run()

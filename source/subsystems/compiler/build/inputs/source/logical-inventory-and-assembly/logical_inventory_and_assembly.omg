@@ -1,4 +1,10 @@
-// Unified package entrypoints for compiler build logical inventory and assembly.
+// Package entry point for `build_inputs_logical_inventory_and_assembly`.
+//
+// Directory map (`source/subsystems/compiler/build/inputs/source/logical-inventory-and-assembly/`):
+// - `logical_inventory_and_assembly.omg` (this file) — package entry point
+// - `logical_inventory.omg` — logical source inventory span comparisons and rows
+// - `stage_assembly.omg` — sorted stage assembly search and indexing
+// - `logical_inventory_and_assembly_test.omg` — package tests
 use logical_inventory.omg;
 use stage_assembly.omg;
 
