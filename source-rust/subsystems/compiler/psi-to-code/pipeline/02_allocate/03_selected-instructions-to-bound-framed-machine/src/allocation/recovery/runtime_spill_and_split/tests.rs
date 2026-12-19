@@ -10384,6 +10384,71 @@ fn read_only_packed_load_refuses_non_write_place_writes_and_single_use_work_sett
             .is_err(),
             "single-use non-constant rematerialization with provenance.work must be refused"
         );
+
+        // 5b. Direct and inlined obligations on a non-constant rematerialization must also be
+        //     refused so obligations are never duplicated across regenerated copies.
+        let mut with_direct_obl = selected.clone();
+        std::sync::Arc::make_mut(&mut with_direct_obl.plan).functions[0].blocks[0].instructions
+            [0]
+        .provenance = selected_instructions::SelectedInstructionProvenance::from_data(
+            selected_instructions::SelectedInstructionProvenanceData {
+                obligations: vec![semantic_vocabulary::ObligationId::new(1).unwrap()],
+                ..Default::default()
+            },
+        );
+        assert_eq!(
+            rematerialize_selected_runtime_value(
+                &with_direct_obl,
+                0,
+                VirtualRegisterId(1),
+                &env,
+                budget(),
+                &dominance(&with_direct_obl),
+            )
+            .err(),
+            Some(RuntimeRematerializationError::UnsupportedValue),
+            "non-constant rematerialization with direct obligations must be refused"
+        );
+
+        let mut with_inlined_obl = selected.clone();
+        let mut inlined_prov = selected_instructions::SelectedInstructionProvenance::default();
+        inlined_prov.push_inlined_obligation(
+            semantic_vocabulary::MachineId::new(9).unwrap(),
+            semantic_vocabulary::ObligationId::new(2).unwrap(),
+        );
+        std::sync::Arc::make_mut(&mut with_inlined_obl.plan).functions[0].blocks[0].instructions
+            [0]
+        .provenance = inlined_prov;
+        assert_eq!(
+            rematerialize_selected_runtime_value(
+                &with_inlined_obl,
+                0,
+                VirtualRegisterId(1),
+                &env,
+                budget(),
+                &dominance(&with_inlined_obl),
+            )
+            .err(),
+            Some(RuntimeRematerializationError::UnsupportedValue),
+            "non-constant rematerialization with inlined obligations must be refused"
+        );
+
+        // Positive twin: clearing provenance obligations/work admits the same rematerialization.
+        let mut clean = selected;
+        std::sync::Arc::make_mut(&mut clean.plan).functions[0].blocks[0].instructions[0]
+            .provenance = selected_instructions::SelectedInstructionProvenance::default();
+        assert!(
+            rematerialize_selected_runtime_value(
+                &clean,
+                0,
+                VirtualRegisterId(1),
+                &env,
+                budget(),
+                &dominance(&clean),
+            )
+            .is_ok(),
+            "clean non-constant rematerialization without work or obligations should succeed"
+        );
     }
 }
 

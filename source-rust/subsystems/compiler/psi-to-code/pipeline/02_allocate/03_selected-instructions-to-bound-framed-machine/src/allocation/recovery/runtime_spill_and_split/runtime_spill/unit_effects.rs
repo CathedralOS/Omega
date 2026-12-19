@@ -207,17 +207,22 @@ fn preserve_live_units_inner(
                     .instruction_index_in_block(definition.block_index, def_inst)
             {
                 let func_insts = &function.blocks[definition.block_index].instructions;
-                // Stop scanning as soon as any intervening instruction reads or
-                // redefines the stored register or spilled victim, or anchors
-                // another spill definition in this block: deferring past a use
-                // would leave the slot stale, and deferring past a redef or
-                // another store would overwrite the newer value. Never anchor a
-                // deferred store to an instruction removed by `self_pass_edges`.
+                // Stop scanning as soon as any intervening instruction is a call
+                // or barrier, reads or redefines the stored register or spilled
+                // victim, or anchors another spill definition in this block:
+                // deferring past a call/barrier would extend the spilled value's
+                // live range across it, deferring past a use would leave the slot
+                // stale, and deferring past a redef or another store would
+                // overwrite the newer value. Never anchor a deferred store to an
+                // instruction removed by `self_pass_edges`.
                 for (k, inst) in func_insts.iter().enumerate().skip(def_idx + 1) {
-                    if inst.operands.iter().any(|op| {
-                        op.virtual_register == definition.register
-                            || victim.is_some_and(|victim_reg| op.virtual_register == victim_reg)
-                    }) {
+                    if inst.kind.is_call_or_barrier()
+                        || inst.operands.iter().any(|op| {
+                            op.virtual_register == definition.register
+                                || victim
+                                    .is_some_and(|victim_reg| op.virtual_register == victim_reg)
+                        })
+                    {
                         break;
                     }
                     let anchors_other_definition =
@@ -523,6 +528,35 @@ mod tests {
             &[flags],
         )
         .expect_err("must not defer a parameter store across a victim reference");
+        assert_eq!(err, RuntimeSpillError::UnsupportedUse);
+
+        // 4. If inst 2 is a barrier while flags remain live until inst 3, deferral must not cross it.
+        let mut barrier_function = function.clone();
+        barrier_function.blocks[0].instructions[2].kind = SelectedInstructionKind::AtomicFence;
+        barrier_function.blocks[0].instructions[2].operands.clear();
+        barrier_function.blocks[0].instructions[2]
+            .implicit_uses
+            .clear();
+        barrier_function.blocks[0].instructions[3].implicit_uses = vec![flags];
+        let mut barrier_defs = vec![StorageDefinition {
+            block_index: 0,
+            position: StoragePosition::AfterInstruction(SelectedInstructionId(1)),
+            register: VirtualRegisterId(1),
+        }];
+        let mut barrier_anchors =
+            vec![super::super::derivation::encode_definition_anchor(Some(1)).unwrap()];
+        let err = preserve_or_defer_live_units(
+            0,
+            &barrier_function,
+            VirtualRegisterId(0),
+            &mut barrier_defs,
+            &mut barrier_anchors,
+            &[],
+            &uses,
+            &[],
+            &[flags],
+        )
+        .expect_err("must not defer a spill store across a barrier");
         assert_eq!(err, RuntimeSpillError::UnsupportedUse);
     }
 }

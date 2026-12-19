@@ -887,8 +887,11 @@ fn admit_inner<'source>(
     // Non-constant rematerialization retains `defined_instruction` and clones
     // `defined_instruction.provenance` onto each regenerated copy when
     // `initializer.is_none()`; refuse if that would duplicate `WorkSettlement`
-    // entries across the original definition and any regenerated copy.
-    if !is_pure_constant && initializer.is_none() && !defined_instruction.provenance.work.is_empty()
+    // entries or obligations across the original definition and any regenerated copy.
+    if !is_pure_constant
+        && initializer.is_none()
+        && (!defined_instruction.provenance.work.is_empty()
+            || defined_instruction.provenance.has_any_obligations())
     {
         return Err(RuntimeRematerializationError::UnsupportedValue);
     }
