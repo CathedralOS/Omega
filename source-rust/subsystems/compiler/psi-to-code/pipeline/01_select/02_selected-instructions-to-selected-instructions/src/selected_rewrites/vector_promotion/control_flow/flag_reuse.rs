@@ -26,7 +26,8 @@ impl LiveCompare {
 }
 
 fn extract_live_compare(inst: &SelectedInstruction) -> Option<LiveCompare> {
-    if !inst.provenance.obligations.is_empty()
+    if inst.provenance.has_any_obligations()
+        || !inst.implicit_uses.is_empty()
         || inst.operands.iter().any(|op| {
             op.access != RegisterOperandAccess::Use
                 || op.fixed_view.is_some()
@@ -84,7 +85,9 @@ fn inst_reads_nzcv(
 }
 
 fn is_work_motion_barrier(inst: &SelectedInstruction) -> bool {
-    inst.kind.is_call_or_barrier() || matches!(inst.kind, SelectedInstructionKind::Crash)
+    inst.provenance.has_any_obligations()
+        || inst.kind.is_call_or_barrier()
+        || inst.kind.effect().may_trap
 }
 
 fn merged_provenance_valid(
@@ -387,6 +390,7 @@ pub(super) fn fold_select_flag_reuse(
                         let cur_inst = &block.instructions[i];
                         let cmp_ok = !delete[saved.cmp_idx]
                             && extract_live_compare(src_cmp) == Some(saved.cmp)
+                            && src_cmp.implicit_uses == cur_inst.implicit_uses
                             && src_cmp.implicit_defs == cur_inst.implicit_defs
                             && src_cmp
                                 .clobbers
@@ -1150,7 +1154,7 @@ pub(super) fn fold_select_flag_reuse(
                     || (has_mem_accesses && mem_access_insts.contains(inst.id.0))
                     || !inst.implicit_defs.is_empty()
                     || !inst.clobbers.is_empty()
-                    || !inst.provenance.obligations.is_empty()
+                    || inst.provenance.has_any_obligations()
                     || !inst.provenance.edges.is_empty()
                     || inst
                         .operands
@@ -1239,6 +1243,8 @@ pub(super) fn fold_select_flag_reuse(
                     && !flags_live
                     && (!has_mem_accesses || !mem_access_insts.contains(inst.id.0))
                     && !origin_index.has_any(inst.id)
+                    && inst.implicit_defs.iter().all(|u| nzcv_units.contains(u))
+                    && inst.clobbers.iter().all(|u| nzcv_units.contains(u))
                     && inst.provenance.edges.is_empty()
                 {
                     let has_work = !inst.provenance.work.is_empty();
@@ -1855,5 +1861,32 @@ mod tests {
             "must not delete duplicate compare carrying provenance edges"
         );
         assert_eq!(blocked_edge.blocks[0].instructions.len(), 3);
+
+        // Negative twin: duplicate compare carrying inlined_obligations must not be elided.
+        let mut blocked_inlined_obl = make_func(false, false);
+        blocked_inlined_obl.blocks[0].instructions[1]
+            .provenance
+            .push_inlined_obligation(
+                MachineId::new(2).unwrap(),
+                semantic_vocabulary::ObligationId::new(1).unwrap(),
+            );
+        assert!(
+            !fold_select_flag_reuse(&mut blocked_inlined_obl, &env, &keys),
+            "must not elide duplicate compare carrying inlined_obligations"
+        );
+
+        // Negative twin: duplicate compare work must not move backward across an inlined_obligations barrier.
+        let mut blocked_obl_barrier = make_func(true, false);
+        let mut obl_prov = SelectedInstructionProvenance::default();
+        obl_prov.push_inlined_obligation(
+            MachineId::new(2).unwrap(),
+            semantic_vocabulary::ObligationId::new(1).unwrap(),
+        );
+        blocked_obl_barrier.blocks[0].instructions[1].kind = SelectedInstructionKind::CopyI64;
+        blocked_obl_barrier.blocks[0].instructions[1].provenance = obl_prov;
+        assert!(
+            !fold_select_flag_reuse(&mut blocked_obl_barrier, &env, &keys),
+            "must not move duplicate compare work backward across an inlined_obligations barrier"
+        );
     }
 }

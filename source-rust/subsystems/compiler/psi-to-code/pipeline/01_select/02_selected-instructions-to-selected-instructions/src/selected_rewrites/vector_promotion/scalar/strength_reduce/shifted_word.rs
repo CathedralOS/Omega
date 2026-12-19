@@ -139,13 +139,29 @@ impl WordFolder<'_> {
         }
     }
     pub fn can_move(&self, fold: &WordFold, end: usize) -> bool {
-        fold.removed.iter().flatten().all(|&p| {
+        let mut merged = self.instructions[end].provenance.clone();
+        for &p in fold.removed.iter().flatten() {
             let prov = &self.instructions[p].provenance;
-            (prov.work.is_empty() && prov.obligations.is_empty())
-                || !self.instructions[p + 1..end].iter().any(|i| {
-                    i.kind.is_call_or_barrier() || matches!(i.kind, SelectedInstructionKind::Crash)
-                })
-        })
+            let has_work = !prov.work.is_empty();
+            let has_obl = prov.has_any_obligations();
+            if has_work || has_obl {
+                let blocked = (p + 1..end).any(|k| {
+                    if self.deleted[k] || fold.removed.contains(&Some(k)) {
+                        return false;
+                    }
+                    let mid = &self.instructions[k];
+                    mid.kind.is_call_or_barrier()
+                        || mid.kind.effect().may_trap
+                        || mid.provenance.has_any_obligations()
+                        || (has_obl && !mid.provenance.work.is_empty())
+                });
+                if blocked {
+                    return false;
+                }
+            }
+            merge_provenance_into(&mut merged, prov.clone());
+        }
+        merged.work_settles_only_claimed_sites()
     }
     pub fn test(&self, end: usize) -> Option<(WordFold, bool)> {
         use SelectedInstructionKind as K;
@@ -155,6 +171,9 @@ impl WordFolder<'_> {
         };
         if tested.access != RegisterOperandAccess::Use
             || tested.class != self.class
+            || tested.fixed_view.is_some()
+            || tested.tied_to.is_some()
+            || !cmp.implicit_uses.is_empty()
             || !self.single(tested.virtual_register)
             || (!self.memory.is_empty() && self.memory.binary_search(&cmp.id).is_ok())
         {
@@ -194,6 +213,7 @@ impl WordFolder<'_> {
             return None;
         };
         if (!self.memory.is_empty() && self.memory.binary_search(&cmp.id).is_ok())
+            || !cmp.implicit_uses.is_empty()
             || cmp.operands.iter().any(|op| {
                 op.class != self.class
                     || op.access != RegisterOperandAccess::Use
@@ -302,5 +322,167 @@ impl WordFolder<'_> {
             }
         }
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use operation_evidence::provenance::{PsiProvenance, WorkSettlement};
+    use register_model::{RegisterClassId, RegisterConstraintKey};
+    use selected_instructions::{SelectedInstructionProvenance, SelectedOperand};
+    use semantic_vocabulary::{MachineId, ObligationId, OperationId};
+
+    #[test]
+    fn word_folder_guards_inlined_obligations_traps_unclaimed_work_and_fixed_test() {
+        let gpr = RegisterClassId(0);
+        let key = RegisterConstraintKey::instruction(1);
+        let mk_op = |operand, reg, access, fixed_view| SelectedOperand {
+            operand,
+            virtual_register: VirtualRegisterId(reg),
+            access,
+            class: gpr,
+            fixed_view,
+            tied_to: None,
+            early_clobber: false,
+        };
+        let mk_inst = |id, kind, operands, provenance| SelectedInstruction {
+            id: SelectedInstructionId(id),
+            kind,
+            constraint: key,
+            operands,
+            implicit_uses: vec![],
+            implicit_defs: vec![],
+            clobbers: vec![],
+            provenance,
+        };
+        let op_id = OperationId::new(1).unwrap();
+        let mut work_prov = SelectedInstructionProvenance::default();
+        work_prov.operations.push(op_id);
+        work_prov.work.push(WorkSettlement {
+            site: PsiProvenance::Operation(op_id),
+            units: 1,
+        });
+        let mut inlined_obl_prov = SelectedInstructionProvenance::default();
+        inlined_obl_prov
+            .push_inlined_obligation(MachineId::new(2).unwrap(), ObligationId::new(1).unwrap());
+
+        let build_insts = |mid_prov: SelectedInstructionProvenance,
+                           mid_kind: SelectedInstructionKind,
+                           prod_prov: SelectedInstructionProvenance,
+                           fixed_test: bool| {
+            vec![
+                mk_inst(
+                    1,
+                    SelectedInstructionKind::ShiftedAluI64 {
+                        op: ShiftedAluOp::BitwiseAnd,
+                        shift_kind: ShiftDirection::Left,
+                        shift: 1,
+                    },
+                    vec![
+                        mk_op(0, 0, RegisterOperandAccess::Use, None),
+                        mk_op(1, 1, RegisterOperandAccess::Use, None),
+                        mk_op(2, 2, RegisterOperandAccess::Def, None),
+                    ],
+                    prod_prov,
+                ),
+                mk_inst(2, mid_kind, vec![], mid_prov),
+                mk_inst(
+                    3,
+                    SelectedInstructionKind::CompareI64Zero,
+                    vec![mk_op(
+                        0,
+                        2,
+                        RegisterOperandAccess::Use,
+                        fixed_test.then_some(register_model::RegisterViewId(0)),
+                    )],
+                    SelectedInstructionProvenance::default(),
+                ),
+            ]
+        };
+
+        let check = |insts: &[SelectedInstruction]| {
+            let deleted = vec![false; insts.len()];
+            let defs = vec![1u32; 4];
+            let uses = vec![1u32; 4];
+            let pinned = vec![false; 4];
+            let folder = WordFolder {
+                instructions: insts,
+                deleted: &deleted,
+                defs: &defs,
+                uses: &uses,
+                pinned: &pinned,
+                memory: &[],
+                class: gpr,
+            };
+            folder.test(2).is_some_and(|(f, _)| folder.can_move(&f, 2))
+        };
+
+        // Positive twin: clean CopyI64 between producer and test allows folding.
+        let pos = build_insts(
+            SelectedInstructionProvenance::default(),
+            SelectedInstructionKind::CopyI64,
+            work_prov.clone(),
+            false,
+        );
+        assert!(check(&pos), "clean shifted-word test fold should succeed");
+
+        // Negative twin 1: moving work across an intervening inlined_obligations barrier.
+        let neg_obl_barrier = build_insts(
+            inlined_obl_prov.clone(),
+            SelectedInstructionKind::CopyI64,
+            work_prov.clone(),
+            false,
+        );
+        assert!(
+            !check(&neg_obl_barrier),
+            "must not move producer work across an intervening inlined_obligations barrier"
+        );
+
+        // Negative twin 2: moving inlined_obligations across a may-trap instruction (ExactRemainderI64).
+        let neg_trap = build_insts(
+            SelectedInstructionProvenance::default(),
+            SelectedInstructionKind::ExactRemainderI64 {
+                obligation: ObligationId::new(1).unwrap(),
+                accepted_fact: optimization_core::AcceptedObligationFactIdentity::from_bytes(
+                    [1; 32],
+                ),
+            },
+            inlined_obl_prov,
+            false,
+        );
+        assert!(
+            !check(&neg_trap),
+            "must not move producer inlined_obligations across a trapping ExactRemainderI64"
+        );
+
+        // Negative twin 3: unclaimed work settlement site on producer.
+        let mut unclaimed_work = SelectedInstructionProvenance::default();
+        unclaimed_work.work.push(WorkSettlement {
+            site: PsiProvenance::Operation(op_id),
+            units: 1,
+        });
+        let neg_unclaimed = build_insts(
+            SelectedInstructionProvenance::default(),
+            SelectedInstructionKind::CopyI64,
+            unclaimed_work,
+            false,
+        );
+        assert!(
+            !check(&neg_unclaimed),
+            "must not merge producer with unclaimed work settlement site"
+        );
+
+        // Negative twin 4: CompareI64Zero with fixed_view operand must not fold in test().
+        let neg_fixed = build_insts(
+            SelectedInstructionProvenance::default(),
+            SelectedInstructionKind::CopyI64,
+            SelectedInstructionProvenance::default(),
+            true,
+        );
+        assert!(
+            !check(&neg_fixed),
+            "CompareI64Zero with fixed_view operand must not fold in WordFolder::test"
+        );
     }
 }

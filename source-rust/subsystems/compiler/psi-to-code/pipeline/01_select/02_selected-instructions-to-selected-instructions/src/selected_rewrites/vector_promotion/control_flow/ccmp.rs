@@ -105,7 +105,7 @@ fn is_simple_inst(
     mem_access_insts: &StampSet,
 ) -> bool {
     (!has_mem_accesses || !mem_access_insts.contains(inst.id.0))
-        && inst.provenance.obligations.is_empty()
+        && !inst.provenance.has_any_obligations()
         && inst
             .operands
             .iter()
@@ -113,7 +113,9 @@ fn is_simple_inst(
 }
 
 fn is_work_motion_barrier(inst: &SelectedInstruction) -> bool {
-    inst.kind.is_call_or_barrier() || matches!(inst.kind, SelectedInstructionKind::Crash)
+    inst.provenance.has_any_obligations()
+        || inst.kind.is_call_or_barrier()
+        || inst.kind.effect().may_trap
 }
 
 fn row_effects_fit(row: &RegisterInstructionConstraint, existing: &SelectedInstruction) -> bool {
@@ -883,6 +885,7 @@ fn cleanup_dead_materialize_i64(
         let inst = &block.instructions[i];
         if !matches!(inst.kind, SelectedInstructionKind::MaterializeI64 { .. })
             || !is_simple_inst(inst, has_mem_accesses, mem_access_insts)
+            || !inst.implicit_uses.is_empty()
             || !inst.implicit_defs.is_empty()
             || !inst.clobbers.is_empty()
             || !inst.provenance.edges.is_empty()
@@ -1466,6 +1469,56 @@ mod tests {
         assert!(
             !fold_select_chains_to_ccmp(&mut with_barrier, &env, &keys),
             "must not move mat1 work settlement across an AtomicFence barrier"
+        );
+
+        // Negative twin: mat1 carrying inlined_obligations must block ccmp folding.
+        let mut with_inlined_obl = build(false, false);
+        with_inlined_obl.blocks[0].instructions[2]
+            .provenance
+            .push_inlined_obligation(
+                MachineId::new(2).unwrap(),
+                semantic_vocabulary::ObligationId::new(1).unwrap(),
+            );
+        assert!(
+            !fold_select_chains_to_ccmp(&mut with_inlined_obl, &env, &keys),
+            "must not fold ccmp chain when MaterializeBoolean carries inlined_obligations"
+        );
+
+        // Negative twin: mat1 work settlement moving across an intervening inlined_obligations barrier.
+        let mut with_obl_barrier = build(false, false);
+        let op_id = OperationId::new(1).unwrap();
+        with_obl_barrier.blocks[0].instructions[2]
+            .provenance
+            .operations
+            .push(op_id);
+        with_obl_barrier.blocks[0].instructions[2]
+            .provenance
+            .work
+            .push(WorkSettlement {
+                site: PsiProvenance::Operation(op_id),
+                units: 1,
+            });
+        let mut obl_prov = SelectedInstructionProvenance::default();
+        obl_prov.push_inlined_obligation(
+            MachineId::new(2).unwrap(),
+            semantic_vocabulary::ObligationId::new(1).unwrap(),
+        );
+        with_obl_barrier.blocks[0].instructions.insert(
+            3,
+            SelectedInstruction {
+                id: SelectedInstructionId(99),
+                kind: SelectedInstructionKind::CopyI64,
+                constraint: keys.copy_i64,
+                operands: vec![],
+                implicit_uses: vec![],
+                implicit_defs: vec![],
+                clobbers: vec![],
+                provenance: obl_prov,
+            },
+        );
+        assert!(
+            !fold_select_chains_to_ccmp(&mut with_obl_barrier, &env, &keys),
+            "must not move mat1 work settlement across an intervening inlined_obligations barrier"
         );
     }
 }
