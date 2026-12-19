@@ -232,7 +232,7 @@ impl<'a> SideTableContext<'a> {
             .collect()
     }
 
-    fn active_spec_arg_ref_for_type_reference(
+    pub(in crate::side_table_lowering) fn active_spec_arg_ref_for_type_reference(
         &self,
         handle: TypeReferenceHandle,
     ) -> Option<(usize, TypeReferenceHandle)> {

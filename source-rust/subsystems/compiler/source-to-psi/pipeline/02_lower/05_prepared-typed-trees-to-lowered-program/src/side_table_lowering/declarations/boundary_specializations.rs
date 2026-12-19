@@ -1,6 +1,8 @@
 // Structural type-argument inference for generic boundaries, generic boundary machine specialization (including `Run` custody checks), and static callback reach-bound verification.
 
 use super::*;
+use syntax_trees::types::TypeReferenceHandle;
+use typed_trees::side_table::TypeKind;
 
 // Structurally matches `param_ty` against `actual_ty` (capped at depth 16) to fill
 // omitted generic boundary arguments. We match `GenericParam` by symbol ID before
@@ -157,6 +159,179 @@ pub(super) fn infer_generic_boundary_type_args(
     }
 }
 
+fn local_type_references(context: &SideTableContext<'_>) -> Vec<Option<TypeReferenceHandle>> {
+    let mut references = vec![None; context.typed.symbol_types.len()];
+    for (_, handle) in context.dense_index.statements.handles() {
+        if let syntax_trees::statement::StatementNode::LocalData(local) =
+            context.syntax.statements.statement(handle)
+            && let Some(symbol) = context.resolved.local_symbol(context.dense_index, handle)
+            && let Some(slot) = references.get_mut(symbol.zero_based_index())
+        {
+            *slot = Some(local.type_reference);
+        }
+    }
+    references
+}
+
+// Structural inference sees only the type pool. Keep the syntax of an
+// inferred argument too, so e.g. borrowing a Run retains its placement.
+fn boundary_argument_reference(
+    context: &SideTableContext<'_>,
+    locals: &[Option<TypeReferenceHandle>],
+    spec: Option<SpecId>,
+    mut expression: syntax_trees::expression::ExpressionHandle,
+) -> Option<TypeReferenceHandle> {
+    use syntax_trees::expression::ExpressionNode;
+    let items = &context.syntax.items;
+    loop {
+        match context.syntax.expressions.expression(expression) {
+            ExpressionNode::Borrow(borrow) => expression = borrow.target,
+            ExpressionNode::Unary(unary) => expression = unary.operand,
+            ExpressionNode::Member(member) => {
+                let receiver = context.effective_expression_type(spec, member.receiver)?;
+                let ty = unwrap_reference_type_id(context.typed, receiver);
+                let row = context.typed.type_pool.row(ty)?;
+                if !matches!(row.kind, TypeKind::Data | TypeKind::GenericInstance) {
+                    return None;
+                }
+                let Item::Data(definition) = items.item(context.item_for_symbol(row.data_first)?)
+                else {
+                    return None;
+                };
+                return items
+                    .data_members(definition.members)
+                    .iter()
+                    .find_map(|field| {
+                        let syntax_trees::item::DataMember::Field(field) = field else {
+                            return None;
+                        };
+                        (field.name.as_str(context.syntax) == member.member.as_str(context.syntax))
+                            .then_some(field.type_reference)
+                    });
+            }
+            ExpressionNode::Name { members, .. } => {
+                if let Some(symbol) = context.effective_expression_symbol(spec, expression)
+                    && let Some(&Some(reference)) = locals.get(symbol.zero_based_index())
+                {
+                    return reference.is_valid().then_some(reference);
+                }
+                // Stage 02 records symbols for type parameters only. Value
+                // parameters use the caller's formal names, as in body lowering.
+                let [name] = context.syntax.expressions.identifier_path_members(*members) else {
+                    return None;
+                };
+                let caller = context.prepared.specialization(spec?)?;
+                let machine = context.machine_decl(
+                    context.machine_source_for_symbol(caller.declaration_symbol_id)?,
+                )?;
+                let mut matching = items
+                    .state_handles(machine.states)
+                    .iter()
+                    .flat_map(|&state| items.state_parameters(items.state(state).parameters))
+                    .map(|&parameter| items.state_parameter(parameter))
+                    .filter(|param| {
+                        param.name.as_str(context.syntax) == name.as_str(context.syntax)
+                    });
+                let parameter = matching.next()?;
+                return matching
+                    .next()
+                    .is_none()
+                    .then_some(parameter.type_reference);
+            }
+            _ => return None,
+        }
+    }
+}
+
+fn infer_boundary_argument_refs(
+    context: &SideTableContext<'_>,
+    param_ty: TypeId,
+    mut actual: TypeReferenceHandle,
+    param_symbols: &[u32],
+    explicit_count: usize,
+    caller_refs: &[TypeReferenceHandle],
+    type_arg_refs: &mut [TypeReferenceHandle],
+) {
+    use syntax_trees::types::TypeReferenceNode;
+    let pool = &context.typed.type_pool;
+    let Some(row) = pool.row(unwrap_reference_type_id(context.typed, param_ty)) else {
+        return;
+    };
+    if row.kind != TypeKind::GenericInstance {
+        return;
+    }
+    let types = &context.syntax.type_references;
+    for _ in 0..16 {
+        if !actual.is_valid() {
+            return;
+        }
+        match types.type_reference(actual) {
+            TypeReferenceNode::Reference { referee, .. } => actual = *referee,
+            TypeReferenceNode::Constrained { base_type, .. } => actual = *base_type,
+            TypeReferenceNode::Named(_) => {
+                let Some(item) = context
+                    .resolved
+                    .type_symbol(context.dense_index, actual)
+                    .and_then(|symbol| context.item_for_symbol(symbol.raw()))
+                else {
+                    return;
+                };
+                let Item::TypeAlias(alias) = context.syntax.items.item(item) else {
+                    return;
+                };
+                actual = if alias.expansion.is_valid() {
+                    alias.expansion
+                } else {
+                    alias.authored_expansion
+                };
+            }
+            TypeReferenceNode::Generic { arguments, .. } => {
+                let Some(source) = context
+                    .type_reference_type(actual)
+                    .and_then(|ty| pool.row(ty))
+                else {
+                    return;
+                };
+                if source.kind != TypeKind::GenericInstance || source.data_first != row.data_first {
+                    return;
+                }
+                let args = pool.arguments_slice(row.data_second, row.data_third);
+                for (&raw, &reference) in args.iter().zip(types.type_reference_handles(*arguments))
+                {
+                    let Some(param) = TypeId::new(raw).and_then(|id| pool.row(id)) else {
+                        continue;
+                    };
+                    if param.kind != TypeKind::GenericParam {
+                        continue;
+                    }
+                    let index = param_symbols
+                        .iter()
+                        .position(|&symbol| symbol != 0 && symbol == param.data_first)
+                        .unwrap_or(param.data_second as usize);
+                    if index < explicit_count
+                        || index >= type_arg_refs.len()
+                        || type_arg_refs[index].is_valid()
+                    {
+                        continue;
+                    }
+                    if context.type_reference_has_constrained_descendant(reference) {
+                        type_arg_refs[index] = reference;
+                    } else if let Some(arg) = context
+                        .type_reference_type(reference)
+                        .and_then(|id| pool.row(id))
+                        && arg.kind == TypeKind::GenericParam
+                        && let Some(&forwarded) = caller_refs.get(arg.data_second as usize)
+                    {
+                        type_arg_refs[index] = forwarded;
+                    }
+                }
+                return;
+            }
+            _ => return,
+        }
+    }
+}
+
 pub(super) fn register_specialized_generic_boundary_machines(
     context: &mut SideTableContext<'_>,
     bootstrap_machine: MachineId,
@@ -240,6 +415,7 @@ pub(super) fn register_specialized_generic_boundary_machines(
     // Run's lowered carrier erases the placement domain. Keep the resolved
     // placement alongside its arguments until the signature is registered.
     let mut run_placements = Vec::new();
+    let mut local_references = None;
     let mut registered_specializations: Vec<(
         u32,
         Vec<u32>,
@@ -572,6 +748,29 @@ pub(super) fn register_specialized_generic_boundary_machines(
                     &mut const_overrides,
                     0,
                 );
+                if explicit_static_args.len() < total_params
+                    && context
+                        .typed
+                        .type_pool
+                        .kind(unwrap_reference_type_id(context.typed, param_ty))
+                        == Some(TypeKind::GenericInstance)
+                    && let Some(reference) = boundary_argument_reference(
+                        context,
+                        local_references.get_or_insert_with(|| local_type_references(context)),
+                        spec_opt,
+                        actual_expr,
+                    )
+                {
+                    infer_boundary_argument_refs(
+                        context,
+                        param_ty,
+                        reference,
+                        &machine_type_param_symbols,
+                        explicit_static_args.len(),
+                        &caller_spec_arg_refs,
+                        &mut type_arg_refs,
+                    );
+                }
             }
             if return_type_ref.is_valid()
                 && let Some(param_return_ty) = context.type_reference_type(return_type_ref)
@@ -610,6 +809,8 @@ pub(super) fn register_specialized_generic_boundary_machines(
                 intrinsic,
                 Some(
                     Intrinsic::ZeroedRun
+                        | Intrinsic::RunSliceShared
+                        | Intrinsic::RunSliceMutable
                         | Intrinsic::ByteRunRetirePlainRun
                         | Intrinsic::ByteRunInitializeZeroedBytes
                         | Intrinsic::ByteRunRetireByteRun
@@ -628,20 +829,13 @@ pub(super) fn register_specialized_generic_boundary_machines(
                         .resolved
                         .constraint_domain(context.dense_index, *reference, 0)
             {
-                // Different syntax handles for the same domain must select the
-                // same boundary. Never substitute a different domain merely
-                // because the unqualified type pool IDs agree.
-                if let Some((_, previous_domain, canonical)) = run_placements
-                    .iter()
-                    .find(|(arguments, _, _)| arguments == &type_args)
+                // Canonicalize repeated syntax for one placement. Two domains
+                // on the same carrier still need distinct boundary signatures.
+                if let Some((_, _, canonical)) =
+                    run_placements.iter().find(|(arguments, placement, _)| {
+                        arguments == &type_args && *placement == domain
+                    })
                 {
-                    if *previous_domain != domain {
-                        return Err(crate::reject(
-                            bootstrap_machine,
-                            call_source,
-                            "distinct Run placements share an erased carrier",
-                        ));
-                    }
                     *reference = *canonical;
                 } else {
                     run_placements.push((type_args.clone(), domain, *reference));

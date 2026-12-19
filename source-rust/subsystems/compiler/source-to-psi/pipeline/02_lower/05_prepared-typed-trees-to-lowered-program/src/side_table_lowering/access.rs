@@ -715,7 +715,7 @@ pub(super) fn instance_with_arguments(
         .type_reference_handles(arguments);
     if generic_type_only && arg_handles.len() == params.len() {
         use application_identity::type_identity::encoding::{atom, compound};
-        use application_identity::type_identity::vocabulary::{Label, TypeForm};
+        use application_identity::type_identity::vocabulary::{ConstraintForm, Label, TypeForm};
         use typed_trees::side_table::{TypeId, TypeKind};
         let mut canonical_args = Vec::with_capacity(arg_handles.len());
         let mut labels = Vec::with_capacity(arg_handles.len());
@@ -773,10 +773,16 @@ pub(super) fn instance_with_arguments(
                 }
             };
             let (canonical, _) = context.canonicalize_generic_arg(raw_ty, spec_type_args, 0);
-            let label = context
-                .nominal_index_label(&canonical)
+            let scalar = match &canonical {
+                super::context::CanonicalGenericArg::Raw(raw) => {
+                    TypeId::new(*raw).and_then(|ty| context.typed.type_pool.scalar_name(ty))
+                }
+                _ => None,
+            };
+            let mut label = scalar
+                .or_else(|| context.nominal_index_label(&canonical))
                 .unwrap_or_else(|| format!("{canonical:?}"));
-            let identity = match &canonical {
+            let mut identity = match &canonical {
                 super::context::CanonicalGenericArg::ConstU64(const_val) => {
                     compound(TypeForm::Named, [atom(Label::Name, &const_val.to_string())])
                 }
@@ -868,6 +874,50 @@ pub(super) fn instance_with_arguments(
                     compound(TypeForm::Named, [atom(Label::Name, &fallback)])
                 }
             };
+            // The type pool erases placement domains. Include them in the
+            // same application identity used for lookup and publication.
+            let actual = context
+                .active_spec_arg_ref_for_type_reference(arg_ref)
+                .map_or(arg_ref, |(_, reference)| reference);
+            if let TypeReferenceNode::Constrained { constraints, .. } =
+                context.syntax.type_references.type_reference(actual)
+            {
+                let mut qualifiers = Vec::new();
+                for (ordinal, constraint) in context
+                    .syntax
+                    .type_references
+                    .constraints(*constraints)
+                    .iter()
+                    .enumerate()
+                {
+                    if !constraint.arguments.is_empty() {
+                        return Err(unsupported(machine));
+                    }
+                    let domain = context
+                        .constraint_definition(actual, ordinal)
+                        .ok_or_else(|| unsupported(machine))?;
+                    let symbol =
+                        domain_symbol(context, domain).ok_or_else(|| unsupported(machine))?;
+                    let name =
+                        super::contracts::format_domain_qualified_name(context.syntax, domain);
+                    let encoded = compound(
+                        ConstraintForm::DeclaredDomain,
+                        [atom(Label::Name, &format!("{name}@{symbol}"))],
+                    );
+                    qualifiers.push((encoded, name));
+                }
+                qualifiers.sort_unstable();
+                qualifiers.dedup();
+                for (index, (_, name)) in qualifiers.iter().enumerate() {
+                    label.push_str(if index == 0 { " in " } else { " & " });
+                    label.push_str(name);
+                }
+                identity = compound(
+                    TypeForm::Constrained,
+                    std::iter::once(identity)
+                        .chain(qualifiers.into_iter().map(|(encoded, _)| encoded)),
+                );
+            }
             canonical_args.push(canonical);
             labels.push(label);
             arg_identities.push(identity);

@@ -7697,6 +7697,96 @@ reaches none {
 }
 
 #[test]
+fn byte_run_specializations_distinguish_domains_on_the_same_carrier() {
+    let source = r#"
+use {omega}/language/core/memory/extent.omg;
+use {omega}/language/core/memory/run.omg;
+
+public domain<T> T::Inbox;
+public domain<T> T::Outbox;
+
+public data InboxBytes = |run|::Run<u8 in Inbox, u8> in |run|::Run::Live<u8 in Inbox, u8>;
+
+public data Mailbox {
+    outgoing: |run|::Run<u8 in Outbox, u8> in |run|::Run::Live<u8 in Outbox, u8>;
+}
+
+public machine main(
+    incoming: @InboxBytes,
+    mailbox: @Mailbox,
+    storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
+) -> |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
+    reaches none
+{
+    let _received: u64 = |run|::Run::as_slice(incoming).length;
+    let _sent: u64 = |run|::Run::as_slice(@mailbox.outgoing).length;
+    let first: |run|::Run<u8 in Inbox, u8> in |run|::Run::Live<u8 in Inbox, u8> =
+        |run|::Run::initialize_zeroed_bytes::<u8 in Inbox>(move storage);
+    let next: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant =
+        |run|::Run::retire_byte_run::<u8 in Inbox>(move first);
+    let second: |run|::Run<u8 in Outbox, u8> in |run|::Run::Live<u8 in Outbox, u8> =
+        |run|::Run::initialize_zeroed_bytes::<u8 in Outbox>(move next);
+    let last: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant =
+        |run|::Run::retire_byte_run::<u8 in Outbox>(move second);
+    let again: |run|::Run<u8 in Inbox, u8> in |run|::Run::Live<u8 in Inbox, u8> =
+        |run|::Run::initialize_zeroed_bytes::<u8 in Inbox>(move last);
+    |run|::Run::retire_byte_run::<u8 in Inbox>(move again)
+}
+"#;
+    let inferred = source.replace("retire_byte_run::<u8 in Inbox>", "retire_byte_run");
+    for (name, example) in [
+        ("run_placements", source),
+        ("inferred_run_placement", inferred.as_str()),
+    ] {
+        let artifact = publish_inline_with_bundled_library(name, example)
+            .unwrap_or_else(|errors| panic!("{name} must publish: {errors:?}"));
+        let module = artifact.view().module();
+        let identities: Vec<_> = module
+            .interfaces
+            .boundary_machines
+            .iter()
+            .map(|row| {
+                module
+                    .identities
+                    .text(row.identity)
+                    .expect("boundary identity")
+            })
+            .collect();
+        for operation in ["initialize_zeroed_bytes", "retire_byte_run", "as_slice"] {
+            let names: Vec<_> = identities
+                .iter()
+                .filter(|name| name.contains(operation))
+                .collect();
+            assert_eq!(
+                names.len(),
+                2,
+                "{operation} must reuse Inbox: {identities:?}"
+            );
+            assert_ne!(names[0], names[1], "each placement needs its own callable");
+        }
+    }
+
+    let crossed = source.replace(
+        "retire_byte_run::<u8 in Inbox>(move first)",
+        "retire_byte_run::<u8 in Outbox>(move first)",
+    );
+    let errors = publish_inline_with_bundled_library("crossed_run_placement", &crossed)
+        .expect_err("an Inbox run must not be retired as an Outbox run");
+    assert!(
+        errors.iter().any(|error| {
+            error.refusal_kind == Some(diagnostics::CheckingRefusalKind::RuleViolation.into())
+                && error.message.contains("Run::Live")
+                && error.message.contains("Inbox")
+                && error.message.contains("Outbox")
+                && error.source_span.is_some_and(|source| {
+                    crossed.get(source.span.start..source.span.end) == Some("first")
+                })
+        }),
+        "{errors:?}"
+    );
+}
+
+#[test]
 fn build_obligations_preserve_source_identity() {
     for (valid, original, replacement, expected) in [
         (
