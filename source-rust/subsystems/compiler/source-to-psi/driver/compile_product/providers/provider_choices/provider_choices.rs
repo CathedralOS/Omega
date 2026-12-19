@@ -57,13 +57,22 @@ pub fn prepare_provider_choices_from_side_tables(
                 && targets_overlap(existing.target, selection.target)
             {
                 if existing.provider.symbol != selection.provider.symbol {
-                    return Err(diagnostic(
-                        DriverRefusalKind::ProviderSelectionInvalid,
-                        format!(
+                    let conflict_target = selection
+                        .target
+                        .or(existing.target)
+                        .map(|choice_target| choice_target.canonical_name())
+                        .or(target);
+                    let message = match conflict_target {
+                        Some(target_name) => format!(
+                            "conflicting providers on target `{target_name}`: the Build declares `{}` and `{}`",
+                            existing.provider.path, selection.provider.path
+                        ),
+                        None => format!(
                             "provider slot `{}` has conflicting selections `{}` and `{}`",
                             selection.subject.path, existing.provider.path, selection.provider.path
                         ),
-                    ));
+                    };
+                    return Err(diagnostic(DriverRefusalKind::ConflictingProviders, message));
                 }
                 if existing.target == selection.target || existing.target.is_none() {
                     already_covered = true;

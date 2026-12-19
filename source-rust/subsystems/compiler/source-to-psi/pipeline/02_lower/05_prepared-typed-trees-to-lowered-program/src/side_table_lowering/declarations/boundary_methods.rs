@@ -32,6 +32,14 @@ pub(in crate::side_table_lowering) fn register_boundary_trait_method(
             context.resolved.boundary_member(sig_handle)?,
             BuildRequestOperation::LaunchProgram,
         )),
+        (Some(BuildCompanionFile::SandboxDatagram), "Datagram", "send") => Some((
+            context.resolved.boundary_member(sig_handle)?,
+            BuildRequestOperation::SendDatagram,
+        )),
+        (Some(BuildCompanionFile::SandboxDatagram), "DatagramReplies", "receive") => Some((
+            context.resolved.boundary_member(sig_handle)?,
+            BuildRequestOperation::ReceiveDatagram,
+        )),
         _ => request,
     };
     let filesystem = match (companion, trait_name) {
