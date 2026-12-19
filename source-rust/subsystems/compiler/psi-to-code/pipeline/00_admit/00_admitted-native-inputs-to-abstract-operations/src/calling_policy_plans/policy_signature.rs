@@ -614,7 +614,14 @@ mod tests {
                         assert_member_labels(value);
                     }
                 }
-                _ => {}
+                BuildTimeValue::Unit
+                | BuildTimeValue::LayoutTarget(_)
+                | BuildTimeValue::Int(_)
+                | BuildTimeValue::Bool(_)
+                | BuildTimeValue::Float(_)
+                | BuildTimeValue::UndeterminedNaN(_)
+                | BuildTimeValue::Text(_)
+                | BuildTimeValue::StaticCallable { .. } => {}
             }
         }
         let encoded = encode_calling_policy_signature(&signature).expect("canonical input");

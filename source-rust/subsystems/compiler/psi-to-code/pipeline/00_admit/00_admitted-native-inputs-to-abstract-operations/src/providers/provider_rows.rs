@@ -226,7 +226,10 @@ pub fn direct_compiler_primitive_leaves(
                     language_core::sealed_intrinsics::HostedOperation::ProcessExit => {
                         native_intrinsics::CompilerIntrinsicExecutionIdentity::HostedExitProcessI32
                     }
-                    _ => return Err(fail("hosted primitive has no native catalog projection")),
+                    language_core::sealed_intrinsics::HostedOperation::ConsoleWriteByte
+                    | language_core::sealed_intrinsics::HostedOperation::ConsoleReadByte => {
+                        return Err(fail("hosted primitive has no native catalog projection"));
+                    }
                 };
                 let canonical = module
                     .boundary_machine(requirement)
@@ -282,7 +285,25 @@ pub fn direct_compiler_primitive_leaves(
                     }
                 }
             }
-            _ => continue,
+            terminal_psi::CheckedBoundaryExecution::Provider
+            | terminal_psi::CheckedBoundaryExecution::LayoutTargetFacts
+            | terminal_psi::CheckedBoundaryExecution::OwnedActivation(_)
+            | terminal_psi::CheckedBoundaryExecution::AccessInitialize
+            | terminal_psi::CheckedBoundaryExecution::AccessMoveOut
+            | terminal_psi::CheckedBoundaryExecution::AccessRelocate
+            | terminal_psi::CheckedBoundaryExecution::AccessView
+            | terminal_psi::CheckedBoundaryExecution::EmptyRunRelease
+            | terminal_psi::CheckedBoundaryExecution::RunPartition(_)
+            | terminal_psi::CheckedBoundaryExecution::RunSlice(_)
+            | terminal_psi::CheckedBoundaryExecution::ByteRun(_)
+            | terminal_psi::CheckedBoundaryExecution::ZeroedRun { .. }
+            | terminal_psi::CheckedBoundaryExecution::StaticInterruptInstall
+            | terminal_psi::CheckedBoundaryExecution::StaticInterruptContext
+            | terminal_psi::CheckedBoundaryExecution::StaticInterruptBeginCompletion
+            | terminal_psi::CheckedBoundaryExecution::StaticInterruptFinishCompletion
+            | terminal_psi::CheckedBoundaryExecution::StaticInterruptArrivalFrame
+            | terminal_psi::CheckedBoundaryExecution::AlphaConsoleReadByte
+            | terminal_psi::CheckedBoundaryExecution::AlphaConsoleWriteByte => continue,
         };
         let canonical = match target_kind {
             PrimitiveTarget::Intrinsic { canonical, .. }

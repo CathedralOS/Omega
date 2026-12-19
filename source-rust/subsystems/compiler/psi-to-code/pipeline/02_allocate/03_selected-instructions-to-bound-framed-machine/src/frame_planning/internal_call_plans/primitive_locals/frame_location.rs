@@ -110,7 +110,18 @@ pub(super) fn argument_matches_source(
         }
         match declaration.shape {
             StructuralTypeShape::PrimitiveScalar(scalar) => Some(scalar),
-            _ => None,
+            StructuralTypeShape::Opaque
+            | StructuralTypeShape::BorrowingOpaque { .. }
+            | StructuralTypeShape::Reference { .. }
+            | StructuralTypeShape::ByteSequence(_)
+            | StructuralTypeShape::ElementView { .. }
+            | StructuralTypeShape::Record { .. }
+            | StructuralTypeShape::FixedArray { .. }
+            | StructuralTypeShape::Sum { .. }
+            | StructuralTypeShape::Mixed { .. }
+            | StructuralTypeShape::TargetSum { .. }
+            | StructuralTypeShape::AtomicCell(_)
+            | StructuralTypeShape::TypeParameter => None,
         }
     };
     if argument.root_structural_type != source_type || scalar(source_type) != Some(source_scalar) {

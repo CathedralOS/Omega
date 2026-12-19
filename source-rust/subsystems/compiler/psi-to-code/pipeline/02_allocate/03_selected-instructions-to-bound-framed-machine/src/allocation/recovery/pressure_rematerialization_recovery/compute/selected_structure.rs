@@ -22,7 +22,24 @@ pub(crate) fn find_instruction(
         {
             Some(instruction)
         }
-        _ => None,
+        SelectedTerminator::EliminateEmpty { .. }
+        | SelectedTerminator::InvokeNoNormal { .. }
+        | SelectedTerminator::OperationInvokeNoNormal { .. }
+        | SelectedTerminator::OperationTrap { .. }
+        | SelectedTerminator::Crash { .. }
+        | SelectedTerminator::PrivilegeExit { .. }
+        | SelectedTerminator::HostedExitProcess { .. }
+        | SelectedTerminator::Jump { .. }
+        | SelectedTerminator::ConditionalBranch { .. }
+        | SelectedTerminator::ConditionalBranchZero { .. }
+        | SelectedTerminator::ConditionalBranchU64LessThan { .. }
+        | SelectedTerminator::ConditionalBranchI64LessThan { .. }
+        | SelectedTerminator::ConditionalBranchU64GreaterOrEqual { .. }
+        | SelectedTerminator::ConditionalBranchI64GreaterOrEqual { .. }
+        | SelectedTerminator::ConditionalBranchU64LessOrEqual { .. }
+        | SelectedTerminator::ConditionalBranchU64GreaterThan { .. }
+        | SelectedTerminator::Return { .. }
+        | SelectedTerminator::TailCall { .. } => None,
     })
 }
 

@@ -23,6 +23,10 @@ pub(crate) fn lower(
     packages: &terminal_semantics::packages::CheckedPackageSites,
     value_types: &crate::abstract_lowering::operations::ValueTypeTable,
 ) -> Result<AbstractOperation, LoweringError> {
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "subset dispatch over full 120+ variant PSI OperationKind catalog"
+    )]
     match &operation.kind {
         OperationKind::StructuralScalarFieldStore {
             destination,
@@ -110,7 +114,10 @@ pub(crate) fn store_destination(
             producer,
             structural_type,
         } => owned_storage_destination_for(machine, destination, producer, structural_type),
-        _ => None,
+        StructuralPlaceKind::Result
+        | StructuralPlaceKind::ByteSequenceLiteral { .. }
+        | StructuralPlaceKind::ProviderAttachment { .. }
+        | StructuralPlaceKind::TrivialAffineLocal { .. } => None,
     }
 }
 
@@ -428,7 +435,10 @@ fn readable_source_type(
                     return check_result(result);
                 }
             }
-            _ => {}
+            StructuralPlaceKind::Result
+            | StructuralPlaceKind::ByteSequenceLiteral { .. }
+            | StructuralPlaceKind::ProviderAttachment { .. }
+            | StructuralPlaceKind::TrivialAffineLocal { .. } => {}
         }
     }
     if let Some(parameter) = machine.parameter(source) {

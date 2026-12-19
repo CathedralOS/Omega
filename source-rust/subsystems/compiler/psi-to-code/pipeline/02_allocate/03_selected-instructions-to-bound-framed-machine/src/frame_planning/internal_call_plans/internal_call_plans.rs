@@ -239,7 +239,10 @@ fn prepare(
                                 selected_instructions::SelectedMemoryAccessOrigin::Operation(
                                     op,
                                 ) => Some((op, row.place, idx)),
-                                _ => None,
+                                selected_instructions::SelectedMemoryAccessOrigin::Edge(_)
+                                | selected_instructions::SelectedMemoryAccessOrigin::Block(_) => {
+                                    None
+                                }
                             })
                             .collect();
                         rows.sort_by_key(|&(op, place, _)| (op, place));
@@ -418,7 +421,9 @@ fn published_call(
                                 )
                         })
                 }
-                _ => false,
+                TargetStructuralArgumentSource::EstablishedPrimitiveLocal { .. }
+                | TargetStructuralArgumentSource::EstablishedByteView { .. }
+                | TargetStructuralArgumentSource::EstablishedElementView { .. } => false,
             }
         })
         && (contract.call.result_placement.is_none()

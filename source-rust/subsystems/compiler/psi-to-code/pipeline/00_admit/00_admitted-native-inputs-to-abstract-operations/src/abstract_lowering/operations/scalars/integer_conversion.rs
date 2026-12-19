@@ -13,6 +13,10 @@ pub(crate) fn lower(
     value_types: &ValueTypeTable,
 ) -> Result<AbstractOperation, LoweringError> {
     let result = operation.result.expect_scalar();
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "subset dispatch over full 120+ variant PSI OperationKind catalog; parent router is exhaustive"
+    )]
     Ok(match &operation.kind {
         OperationKind::IntegerWiden { operand } => {
             let Some(ScalarType::Integer(source_type)) = value_types.get(operand).copied() else {

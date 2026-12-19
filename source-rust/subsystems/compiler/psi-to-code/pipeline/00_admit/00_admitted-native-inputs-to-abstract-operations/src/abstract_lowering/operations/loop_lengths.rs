@@ -9,6 +9,10 @@ use terminal_psi::{StructuralAccess, StructuralPathSegment};
 use super::loop_fusion::{FlatMap, build_predecessor_map, is_pure_header_op};
 
 fn invariant_input(function: &AbstractFunction, op: &AbstractOperation) -> bool {
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "subset query over full 104-variant AbstractOperation catalog"
+    )]
     let (place, path) = match op {
         AbstractOperation::ByteSequenceLength { source, .. }
         | AbstractOperation::ElementViewLength { source, .. }
@@ -29,6 +33,10 @@ fn invariant_input(function: &AbstractFunction, op: &AbstractOperation) -> bool 
 }
 
 fn read_only(op: &AbstractOperation) -> bool {
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "subset query over full 104-variant AbstractOperation catalog"
+    )]
     match op {
         AbstractOperation::Jump {
             structural_bindings,

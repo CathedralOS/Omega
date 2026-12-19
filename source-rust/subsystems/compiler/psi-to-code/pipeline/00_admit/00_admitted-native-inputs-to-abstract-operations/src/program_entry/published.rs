@@ -173,7 +173,11 @@ fn admit_entry_schema(
     let owner = match custody {
         DeclarationCustody::Package(owner) => Some(owner),
         DeclarationCustody::ToolchainContract => None,
-        _ => return Err("entry schema lacks authenticated contract custody".into()),
+        DeclarationCustody::Toolchain
+        | DeclarationCustody::UnownedUser
+        | DeclarationCustody::Missing => {
+            return Err("entry schema lacks authenticated contract custody".into());
+        }
     };
     if schema.declaration.trait_package_identity != owner
         || slot.boundary_schema != Some(schema.identity_text(schema.declaration.trait_name))

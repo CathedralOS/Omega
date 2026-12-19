@@ -13,6 +13,10 @@ pub(super) fn lower(
     module: &terminal_psi::TerminalModule,
     packages: &terminal_semantics::packages::CheckedPackageSites,
 ) -> Result<AbstractOperation, LoweringError> {
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "subset dispatch over full 120+ variant PSI OperationKind catalog; parent router is exhaustive"
+    )]
     Ok(match &operation.kind {
         OperationKind::SelectMachine { descriptor } => {
             let result = operation

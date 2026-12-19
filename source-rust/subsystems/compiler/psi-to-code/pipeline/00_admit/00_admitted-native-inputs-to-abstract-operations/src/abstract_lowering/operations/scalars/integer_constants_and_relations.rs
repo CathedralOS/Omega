@@ -7,6 +7,10 @@ use crate::abstract_lowering::operations::LoweringError;
 
 pub(crate) fn lower(operation: &Operation) -> Result<AbstractOperation, LoweringError> {
     let result = operation.result.expect_scalar();
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "subset dispatch over full 120+ variant PSI OperationKind catalog; parent router is exhaustive"
+    )]
     Ok(match &operation.kind {
         OperationKind::IntegerConstant { value } => AbstractOperation::IntegerConstant {
             observed: None,

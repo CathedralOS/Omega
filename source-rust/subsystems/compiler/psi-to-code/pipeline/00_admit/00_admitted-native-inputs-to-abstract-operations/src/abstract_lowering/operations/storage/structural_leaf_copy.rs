@@ -87,7 +87,7 @@ pub(crate) fn lower(
         StructuralCopyPath::Ordinary(path) if path.is_empty() => {
             Some(signature.descriptor_access(structural_types))
         }
-        _ => None,
+        StructuralCopyPath::Ordinary(_) | StructuralCopyPath::Case(_) => None,
     };
     if selected_type != expected_type
         && package_storage_type.is_none()

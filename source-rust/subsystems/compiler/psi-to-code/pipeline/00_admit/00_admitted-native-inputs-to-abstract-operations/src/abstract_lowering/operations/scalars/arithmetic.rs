@@ -16,6 +16,10 @@ pub(crate) fn lower(operation: &Operation) -> Result<AbstractOperation, Lowering
             ($a, $b, $c, $d, $e)
         };
     }
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "subset dispatch over full 120+ variant PSI OperationKind catalog"
+    )]
     let (policy, operator, obligation, left, right) = match &operation.kind {
         OperationKind::WrappingIntegerAdd { left, right } => {
             (Policy::Wrapping, Operator::Add, None, *left, *right)

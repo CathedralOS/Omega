@@ -220,7 +220,20 @@ fn validate_hardware_entry(
                 MachineEncodedControlEffect::PrivilegedStopV1 => {
                     saw_privileged_stop = true;
                 }
-                _ => {}
+                MachineEncodedControlEffect::CrashV1
+                | MachineEncodedControlEffect::FallThroughOrTrapV1
+                | MachineEncodedControlEffect::FallThroughOrStopV1
+                | MachineEncodedControlEffect::HostedExitOrTrapV1
+                | MachineEncodedControlEffect::HostedWriteReturnOrTrapV1
+                | MachineEncodedControlEffect::FallThroughV1
+                | MachineEncodedControlEffect::AtomicRetryUntilCommitV1
+                | MachineEncodedControlEffect::ConditionalRelativeBranchV1
+                | MachineEncodedControlEffect::DirectRelativeCallV1
+                | MachineEncodedControlEffect::DirectRelativeTailCallV1
+                | MachineEncodedControlEffect::IndirectExternalCallV1
+                | MachineEncodedControlEffect::IndirectTableCallOrTrapV1
+                | MachineEncodedControlEffect::SupervisorCallV1
+                | MachineEncodedControlEffect::UnconditionalRelativeBranchV1 => {}
             }
         }
     }

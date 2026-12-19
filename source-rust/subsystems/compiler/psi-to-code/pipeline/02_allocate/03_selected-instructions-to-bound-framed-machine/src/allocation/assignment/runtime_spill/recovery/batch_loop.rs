@@ -532,7 +532,16 @@ fn recover_over_unsealed(
             | crate::allocation::RegisterHomeError::UnresolvedEntryTransitions {
                 function, ..
             } => Some(*function),
-            _ => None,
+            crate::allocation::RegisterHomeError::RootMismatch
+            | crate::allocation::RegisterHomeError::FunctionMismatch { .. }
+            | crate::allocation::RegisterHomeError::VirtualRegisterMismatch { .. }
+            | crate::allocation::RegisterHomeError::NoLivePoints { .. }
+            | crate::allocation::RegisterHomeError::IntervalOverflow { .. }
+            | crate::allocation::RegisterHomeError::UnknownOrIncompatibleView { .. }
+            | crate::allocation::RegisterHomeError::UnsupportedTiedTopology { .. }
+            | crate::allocation::RegisterHomeError::UnsupportedEdgeTransfer { .. }
+            | crate::allocation::RegisterHomeError::TiedRegistersInterfere { .. }
+            | crate::allocation::RegisterHomeError::NoCommonTiedComponent { .. } => None,
         };
         if let Some(func_idx) = failure_function
             && batch_indices.get(func_idx).is_none_or(Option::is_none)
@@ -863,7 +872,10 @@ fn recover_over_unsealed(
             RuntimeSpillStepRewrite::Spill(bounded) => {
                 failed_crossing.and_then(|probe| probe.reuse_for(bounded))
             }
-            _ => None,
+            RuntimeSpillStepRewrite::FixedOccurrences(_)
+            | RuntimeSpillStepRewrite::Split(_)
+            | RuntimeSpillStepRewrite::Rematerialization(_)
+            | RuntimeSpillStepRewrite::Merged(_) => None,
         };
         let (unsealed, probe_result) = if let Some((unsealed, pressure)) = reused_pressure {
             (unsealed, Err(pressure))

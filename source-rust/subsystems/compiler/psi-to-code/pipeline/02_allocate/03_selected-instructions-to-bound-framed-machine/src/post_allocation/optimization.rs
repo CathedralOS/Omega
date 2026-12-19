@@ -227,6 +227,10 @@ struct RuleExecutor {
 }
 
 fn executor(optimization: Optimization) -> Option<RuleExecutor> {
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "post-allocation rule dispatcher over full 75+ variant Optimization catalog"
+    )]
     match optimization {
         Optimization::X86SelectXorZeroI64Materialization => Some(RuleExecutor {
             required_architecture: Architecture::X86_64,
@@ -244,6 +248,10 @@ fn run_x86_select_xor_zero_i64_materialization(
 }
 
 fn materializes_exact_zero(kind: SelectedInstructionKind) -> bool {
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "subset dispatch over full 595+ variant SelectedInstructionKind ISA catalog"
+    )]
     match kind {
         SelectedInstructionKind::MaterializeI64 { value } => match value {
             IntegerValue::Signed(value) => value == 0,

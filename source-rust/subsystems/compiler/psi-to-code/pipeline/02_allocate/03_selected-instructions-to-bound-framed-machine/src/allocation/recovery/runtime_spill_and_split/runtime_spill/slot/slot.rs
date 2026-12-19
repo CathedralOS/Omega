@@ -1147,7 +1147,7 @@ pub(crate) fn assign(request: SlotAssignmentRequest<'_>) -> Assignment {
                                     }
                                     Some(seen)
                                 }
-                                _ => None,
+                                selected_instructions::VirtualRegisterOrigin::ActivationOwner | selected_instructions::VirtualRegisterOrigin::InstructionScratch { .. } | selected_instructions::VirtualRegisterOrigin::StructuralObservation { .. } | selected_instructions::VirtualRegisterOrigin::ScalarAbiAddress { .. } | selected_instructions::VirtualRegisterOrigin::SpillAddress { .. } | selected_instructions::VirtualRegisterOrigin::StructuralParameter { .. } | selected_instructions::VirtualRegisterOrigin::AbiTransport { .. } | selected_instructions::VirtualRegisterOrigin::EntryParameter { .. } | selected_instructions::VirtualRegisterOrigin::InstructionResult { .. } => None,
                             })
                     });
                     let is_hot = header_reachable
@@ -1402,7 +1402,18 @@ impl RawCandidateSlots {
             .iter()
             .filter_map(|slot| match slot {
                 LocalStorageSlotId::Spill { register } => Some(register.0 as usize),
-                _ => None,
+                LocalStorageSlotId::InvocationResult { .. }
+                | LocalStorageSlotId::InvocationArgument { .. }
+                | LocalStorageSlotId::StructuralParameter { .. }
+                | LocalStorageSlotId::StructuralBlockParameter { .. }
+                | LocalStorageSlotId::Structural { .. }
+                | LocalStorageSlotId::StructuralCallArgument { .. }
+                | LocalStorageSlotId::EdgeSnapshot { .. }
+                | LocalStorageSlotId::Boundary { .. }
+                | LocalStorageSlotId::BoundaryResult { .. }
+                | LocalStorageSlotId::Inlined { .. }
+                | LocalStorageSlotId::WideScalar { .. }
+                | LocalStorageSlotId::WideScratch { .. } => None,
             })
             .max()
             .unwrap_or(0);
@@ -1419,7 +1430,18 @@ impl RawCandidateSlots {
                     .copied()
                     .filter(|&idx| idx != u32::MAX)
                     .map(|idx| idx as usize),
-                _ => None,
+                LocalStorageSlotId::InvocationResult { .. }
+                | LocalStorageSlotId::InvocationArgument { .. }
+                | LocalStorageSlotId::StructuralParameter { .. }
+                | LocalStorageSlotId::StructuralBlockParameter { .. }
+                | LocalStorageSlotId::Structural { .. }
+                | LocalStorageSlotId::StructuralCallArgument { .. }
+                | LocalStorageSlotId::EdgeSnapshot { .. }
+                | LocalStorageSlotId::Boundary { .. }
+                | LocalStorageSlotId::BoundaryResult { .. }
+                | LocalStorageSlotId::Inlined { .. }
+                | LocalStorageSlotId::WideScalar { .. }
+                | LocalStorageSlotId::WideScratch { .. } => None,
             }
         };
 
@@ -1653,7 +1675,18 @@ impl RawCandidateSlots {
                 .copied()
                 .filter(|&idx| idx != u32::MAX)
                 .map(|idx| idx as usize),
-            _ => None,
+            LocalStorageSlotId::InvocationResult { .. }
+            | LocalStorageSlotId::InvocationArgument { .. }
+            | LocalStorageSlotId::StructuralParameter { .. }
+            | LocalStorageSlotId::StructuralBlockParameter { .. }
+            | LocalStorageSlotId::Structural { .. }
+            | LocalStorageSlotId::StructuralCallArgument { .. }
+            | LocalStorageSlotId::EdgeSnapshot { .. }
+            | LocalStorageSlotId::Boundary { .. }
+            | LocalStorageSlotId::BoundaryResult { .. }
+            | LocalStorageSlotId::Inlined { .. }
+            | LocalStorageSlotId::WideScalar { .. }
+            | LocalStorageSlotId::WideScratch { .. } => None,
         }
     }
 
@@ -1941,7 +1974,9 @@ pub(crate) fn bits_transport<'source>(
             SelectedInstructionKind::Float64ToBits,
             SelectedInstructionKind::BitsToFloat64,
         ),
-        _ => return Err(RuntimeSpillError::UnsupportedValue),
+        ScalarType::Boolean | ScalarType::Integer(_) | ScalarType::Callable(_) => {
+            return Err(RuntimeSpillError::UnsupportedValue);
+        }
     };
     let to_bits = environment
         .constraint(to_key.ok_or(RuntimeSpillError::UnsupportedValue)?)
@@ -2163,7 +2198,13 @@ fn register_source_value(reg: &VirtualRegister) -> Option<semantic_vocabulary::V
         | selected_instructions::VirtualRegisterOrigin::InstructionResult {
             source_value, ..
         } => Some(source_value),
-        _ => None,
+        selected_instructions::VirtualRegisterOrigin::ActivationOwner
+        | selected_instructions::VirtualRegisterOrigin::InstructionScratch { .. }
+        | selected_instructions::VirtualRegisterOrigin::StructuralObservation { .. }
+        | selected_instructions::VirtualRegisterOrigin::ScalarAbiAddress { .. }
+        | selected_instructions::VirtualRegisterOrigin::SpillAddress { .. }
+        | selected_instructions::VirtualRegisterOrigin::StructuralParameter { .. }
+        | selected_instructions::VirtualRegisterOrigin::AbiTransport { .. } => None,
     }
 }
 
@@ -2223,7 +2264,11 @@ fn register_is_dead_parameter(function: &SelectedFunction, parameter: VirtualReg
                         base: selected_instructions::SelectedAddressBase::Register(reg),
                         ..
                     } => reg == parameter,
-                    _ => false,
+                    selected_instructions::SelectedStructuralTransport::Unused
+                    | selected_instructions::SelectedStructuralTransport::ScalarReference {
+                        ..
+                    }
+                    | selected_instructions::SelectedStructuralTransport::Address { .. } => false,
                 };
                 if uses_param {
                     return false;
@@ -2280,7 +2325,9 @@ fn terminator_non_binding_references(
                     base: selected_instructions::SelectedAddressBase::Register(r),
                     ..
                 } => r == reg,
-                _ => false,
+                selected_instructions::SelectedStructuralTransport::Unused
+                | selected_instructions::SelectedStructuralTransport::ScalarReference { .. }
+                | selected_instructions::SelectedStructuralTransport::Address { .. } => false,
             };
             if uses_reg {
                 return true;
@@ -2459,7 +2506,16 @@ fn find_surviving_binding_replacement(
             {
                 return Some(reg.id);
             }
-            _ => {}
+            selected_instructions::VirtualRegisterOrigin::ActivationOwner
+            | selected_instructions::VirtualRegisterOrigin::InstructionScratch { .. }
+            | selected_instructions::VirtualRegisterOrigin::StructuralObservation { .. }
+            | selected_instructions::VirtualRegisterOrigin::ScalarAbiAddress { .. }
+            | selected_instructions::VirtualRegisterOrigin::SpillAddress { .. }
+            | selected_instructions::VirtualRegisterOrigin::StructuralParameter { .. }
+            | selected_instructions::VirtualRegisterOrigin::AbiTransport { .. }
+            | selected_instructions::VirtualRegisterOrigin::EntryParameter { .. }
+            | selected_instructions::VirtualRegisterOrigin::BlockParameter { .. }
+            | selected_instructions::VirtualRegisterOrigin::InstructionResult { .. } => {}
         }
     }
     None

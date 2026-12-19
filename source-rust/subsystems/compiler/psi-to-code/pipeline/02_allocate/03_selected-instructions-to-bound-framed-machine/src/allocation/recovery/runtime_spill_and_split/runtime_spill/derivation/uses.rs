@@ -95,7 +95,13 @@ pub(crate) fn is_foreign_call_return_transport(
                 .iter()
                 .any(|inst| inst.id == instruction)
         }),
-        _ => false,
+        VirtualRegisterOrigin::ActivationOwner
+        | VirtualRegisterOrigin::InstructionScratch { .. }
+        | VirtualRegisterOrigin::StructuralObservation { .. }
+        | VirtualRegisterOrigin::SpillAddress { .. }
+        | VirtualRegisterOrigin::StructuralParameter { .. }
+        | VirtualRegisterOrigin::EntryParameter { .. }
+        | VirtualRegisterOrigin::BlockParameter { .. } => false,
     }
 }
 
@@ -222,7 +228,11 @@ pub(super) fn collect_victim_uses<'source>(
                 .ok_or(RuntimeSpillError::UnsupportedValue)?;
             (VictimLineage::Scratch, Some(instruction), block_index)
         }
-        _ => return Err(RuntimeSpillError::UnsupportedValue),
+        VirtualRegisterOrigin::ActivationOwner
+        | VirtualRegisterOrigin::ScalarAbiAddress { .. }
+        | VirtualRegisterOrigin::SpillAddress { .. } => {
+            return Err(RuntimeSpillError::UnsupportedValue);
+        }
     };
     // The spill width comes from the value's scalar type, never from its
     // register class: an `f64` in a vector register spills 8 bytes, a 128-bit
@@ -426,7 +436,9 @@ pub(super) fn collect_victim_uses<'source>(
                         .checked_add(1)
                         .ok_or(RuntimeSpillError::IdentityOverflow)?;
                 }
-                _ => return Err(RuntimeSpillError::UnsupportedUse),
+                RegisterOperandAccess::Use
+                | RegisterOperandAccess::Def
+                | RegisterOperandAccess::UseDef => return Err(RuntimeSpillError::UnsupportedUse),
             }
         }
         for successor in successors.into_iter().flatten() {
@@ -592,7 +604,8 @@ pub(super) fn collect_victim_uses<'source>(
                         {
                             return Err(RuntimeSpillError::UnsupportedUse);
                         }
-                        _ => {}
+                        SelectedCasePayloadTransport::Unmaterialized { .. }
+                        | SelectedCasePayloadTransport::Unused => {}
                     }
                 }
             }
@@ -668,6 +681,10 @@ pub(super) fn collect_victim_uses<'source>(
                                     && established_stores.binary_search(&instruction.id).is_ok()
                                 {
                                     // Keep the operand that establishes the place.
+                                    #[allow(
+                                        clippy::wildcard_enum_match_arm,
+                                        reason = "subset dispatch over full 595+ variant SelectedInstructionKind ISA catalog"
+                                    )]
                                     let destination = match instruction.kind {
                                         kind if super::is_byte_copy(kind) => 1,
                                         SelectedInstructionKind::Store { .. }
@@ -779,7 +796,11 @@ pub(super) fn collect_victim_uses<'source>(
                                     .checked_add(1)
                                     .ok_or(RuntimeSpillError::IdentityOverflow)?;
                             }
-                            _ => return Err(RuntimeSpillError::UnsupportedUse),
+                            RegisterOperandAccess::Use
+                            | RegisterOperandAccess::Def
+                            | RegisterOperandAccess::UseDef => {
+                                return Err(RuntimeSpillError::UnsupportedUse);
+                            }
                         }
                     }
                     if saw_origin_def
@@ -1164,7 +1185,15 @@ fn parameter_definitions(
                             StoragePosition::AfterInstruction(last.id)
                         })
                 }
-                _ => return Err(RuntimeSpillError::UnsupportedValue),
+                VirtualRegisterOrigin::ActivationOwner
+                | VirtualRegisterOrigin::InstructionScratch { .. }
+                | VirtualRegisterOrigin::StructuralObservation { .. }
+                | VirtualRegisterOrigin::ScalarAbiAddress { .. }
+                | VirtualRegisterOrigin::SpillAddress { .. }
+                | VirtualRegisterOrigin::StructuralParameter { .. }
+                | VirtualRegisterOrigin::AbiTransport { .. } => {
+                    return Err(RuntimeSpillError::UnsupportedValue);
+                }
             };
             definitions.push(StorageDefinition {
                 block_index,
@@ -1311,7 +1340,10 @@ fn pure_self_copy_chain(
                         base: selected_instructions::SelectedAddressBase::Register(arg),
                         ..
                     } if arg == current => return None,
-                    _ => {}
+                    SelectedStructuralTransport::Unused
+                    | SelectedStructuralTransport::ScalarReference { .. }
+                    | SelectedStructuralTransport::WholeValue { .. }
+                    | SelectedStructuralTransport::Address { .. } => {}
                 }
             }
             if let Some(case) = &succ.structural_case {
@@ -1418,6 +1450,10 @@ fn unwrap_local_spill_reload(
             return register;
         };
         let load = &instructions[load_pos];
+        #[allow(
+            clippy::wildcard_enum_match_arm,
+            reason = "subset dispatch over full 595+ variant SelectedInstructionKind ISA catalog"
+        )]
         let (addr_pos, spill_slot, expected_store_kind) = match load.kind {
             SelectedInstructionKind::Load64Frame {
                 slot: FrameStorageSlotId::Local(spill_slot @ LocalStorageSlotId::Spill { .. }),

@@ -44,7 +44,13 @@ fn is_spill_slot_reload_def(function: &SelectedFunction, victim: &VirtualRegiste
         VirtualRegisterOrigin::InstructionResult { instruction, .. }
         | VirtualRegisterOrigin::InstructionScratch { instruction, .. }
         | VirtualRegisterOrigin::AbiTransport { instruction, .. } => instruction,
-        _ => return false,
+        VirtualRegisterOrigin::ActivationOwner
+        | VirtualRegisterOrigin::StructuralObservation { .. }
+        | VirtualRegisterOrigin::ScalarAbiAddress { .. }
+        | VirtualRegisterOrigin::SpillAddress { .. }
+        | VirtualRegisterOrigin::StructuralParameter { .. }
+        | VirtualRegisterOrigin::EntryParameter { .. }
+        | VirtualRegisterOrigin::BlockParameter { .. } => return false,
     };
     let Some(block_idx) = function.blocks.instruction_block(def_id) else {
         return false;

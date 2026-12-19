@@ -42,6 +42,7 @@
 //! use admitted_native_inputs_to_abstract_operations::select_published_providers;
 //! ```
 #![forbid(unsafe_code)]
+#![deny(clippy::wildcard_enum_match_arm)]
 
 // Mechanism:
 // This crate is the admission and target-binding entry stage of `psi-to-code`. Every binding

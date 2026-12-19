@@ -361,7 +361,7 @@ pub(crate) fn apply_runtime_spills_batch(
                                 .operand(operand)
                                 .map(|operand| operand.virtual_register)
                                 .ok_or(RuntimeSpillError::SourceMismatch)?,
-                            _ => definition.register,
+                            super::StoragePosition::AfterInstruction(_) | super::StoragePosition::BlockStart => definition.register,
                         };
                         let store_slot = admitted.assignment.store_slot(def_idx);
                         if is_redundant_immediate_spill_store(
@@ -1209,7 +1209,7 @@ pub(crate) fn apply_runtime_spill(
                                                 .and_then(|emitted| emitted.operand(operand))
                                                 .map(|operand| operand.virtual_register)
                                                 .ok_or(RuntimeSpillError::SourceMismatch)?,
-                                            _ => definition.register,
+                                            super::StoragePosition::AfterInstruction(_) | super::StoragePosition::BlockStart => definition.register,
                                         };
                                         if is_redundant_immediate_spill_store(
                                             &admitted,

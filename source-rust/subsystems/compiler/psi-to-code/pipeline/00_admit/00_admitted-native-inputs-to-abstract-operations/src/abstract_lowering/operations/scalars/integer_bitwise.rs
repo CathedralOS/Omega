@@ -10,6 +10,10 @@ pub(crate) fn lower(operation: &Operation) -> Result<AbstractOperation, Lowering
     let Some(scalar_type) = result.scalar_type.as_integer() else {
         return Err(LoweringError::VerifiedIntegerBitwiseMalformed(operation.id));
     };
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "subset dispatch over full 120+ variant PSI OperationKind catalog; parent router is exhaustive"
+    )]
     Ok(match &operation.kind {
         OperationKind::IntegerBitwiseNot { operand } => AbstractOperation::IntegerBitwiseNot {
             psi_operation: operation.id,

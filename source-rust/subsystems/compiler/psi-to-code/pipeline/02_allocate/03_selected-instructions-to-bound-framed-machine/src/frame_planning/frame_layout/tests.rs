@@ -507,7 +507,11 @@ fn narrow_outgoing_payload_aligns_preservation_without_activation_locals() {
         let saved = &layout.callee_save_slots[0];
         let expected_offset = match target.architecture {
             target::Architecture::X86_64 => layout.frame_size_bytes - saved.size_bytes,
-            _ => outgoing_end + 4,
+            target::Architecture::Aarch64
+            | target::Architecture::Wasm32
+            | target::Architecture::Wasm64
+            | target::Architecture::Alpha
+            | target::Architecture::Riscv64 => outgoing_end + 4,
         };
         assert_eq!(saved.frame_offset_bytes, expected_offset);
         assert!(saved.frame_offset_bytes >= outgoing_end + 4);

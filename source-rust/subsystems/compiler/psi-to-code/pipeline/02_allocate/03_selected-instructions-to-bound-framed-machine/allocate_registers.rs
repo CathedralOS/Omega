@@ -51,6 +51,7 @@
 //! ```
 
 #![forbid(unsafe_code)]
+#![deny(clippy::wildcard_enum_match_arm)]
 
 #[macro_use]
 extern crate selected_instruction_analyses;
@@ -393,7 +394,17 @@ impl RegisterAllocationError {
     pub fn unimplemented_optimization(&self) -> Option<optimization_core::Optimization> {
         match self {
             Self::PostAllocationMachine(error) => error.unimplemented_optimization(),
-            _ => None,
+            Self::RecoveryCatalog(_)
+            | Self::FixedSegments(_)
+            | Self::FixedViewCopies(_)
+            | Self::FixedViewHomes(_)
+            | Self::Reanalysis(_)
+            | Self::Rematerialization(_)
+            | Self::RuntimeSpill(_)
+            | Self::Legality(_)
+            | Self::Homes(_)
+            | Self::Admission(_)
+            | Self::Frame(_) => None,
         }
     }
 }

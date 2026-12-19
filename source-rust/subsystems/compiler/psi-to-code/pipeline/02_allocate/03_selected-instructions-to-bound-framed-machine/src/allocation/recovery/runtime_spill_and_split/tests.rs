@@ -6531,12 +6531,16 @@ fn runtime_spill_retained_immediate_use_does_not_alias_slot_overwritten_before_l
         let b0_reload_slots: Vec<_> = b0_interfering
             .instructions
             .iter()
-            .filter_map(|inst| match inst.kind {
-                SelectedInstructionKind::Load64Frame {
+            .filter_map(|inst| {
+                if let SelectedInstructionKind::Load64Frame {
                     slot: FrameStorageSlotId::Local(slot),
                     ..
-                } => Some(slot),
-                _ => None,
+                } = inst.kind
+                {
+                    Some(slot)
+                } else {
+                    None
+                }
             })
             .collect();
         assert_eq!(
@@ -6565,12 +6569,16 @@ fn runtime_spill_retained_immediate_use_does_not_alias_slot_overwritten_before_l
         let b0_disjoint_reload_slots: Vec<_> = b0_disjoint
             .instructions
             .iter()
-            .filter_map(|inst| match inst.kind {
-                SelectedInstructionKind::Load64Frame {
+            .filter_map(|inst| {
+                if let SelectedInstructionKind::Load64Frame {
                     slot: FrameStorageSlotId::Local(slot),
                     ..
-                } => Some(slot),
-                _ => None,
+                } = inst.kind
+                {
+                    Some(slot)
+                } else {
+                    None
+                }
             })
             .collect();
         assert_eq!(
@@ -8045,6 +8053,10 @@ fn direct_spill_batch_does_not_evict_extra_call_survivors() {
     let mut stores = 0;
     let mut reloads = 0;
     for row in &recovered.function.blocks[0].instructions {
+        #[allow(
+            clippy::wildcard_enum_match_arm,
+            reason = "subset dispatch over full 595+ variant SelectedInstructionKind ISA catalog"
+        )]
         match row.kind {
             SelectedInstructionKind::Store64 {
                 slot: FrameStorageSlotId::Local(LocalStorageSlotId::Spill { register }),
@@ -8163,16 +8175,22 @@ fn loop_pressure_spills_the_vector_used_only_after_exit() {
             block
                 .instructions
                 .iter()
-                .filter_map(|row| match row.kind {
-                    SelectedInstructionKind::PackedLoad128Frame {
-                        slot: FrameStorageSlotId::Local(LocalStorageSlotId::Spill { register }),
-                        ..
-                    } => Some(("reload", register.0)),
-                    SelectedInstructionKind::PackedStore128Frame {
-                        slot: FrameStorageSlotId::Local(LocalStorageSlotId::Spill { register }),
-                        ..
-                    } => Some(("store", register.0)),
-                    _ => None,
+                .filter_map(|row| {
+                    #[allow(
+                        clippy::wildcard_enum_match_arm,
+                        reason = "test filters full 595+ variant SelectedInstructionKind catalog for spill loads and stores"
+                    )]
+                    match row.kind {
+                        SelectedInstructionKind::PackedLoad128Frame {
+                            slot: FrameStorageSlotId::Local(LocalStorageSlotId::Spill { register }),
+                            ..
+                        } => Some(("reload", register.0)),
+                        SelectedInstructionKind::PackedStore128Frame {
+                            slot: FrameStorageSlotId::Local(LocalStorageSlotId::Spill { register }),
+                            ..
+                        } => Some(("store", register.0)),
+                        _ => None,
+                    }
                 })
                 .collect::<Vec<_>>()
         })

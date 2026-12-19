@@ -218,7 +218,12 @@ impl PreparedTerminalCallingPolicy<'_> {
         match result {
             TerminalExecutionStatus::Complete(TerminalExecutionResult::Structural(_))
             | TerminalExecutionStatus::Complete(TerminalExecutionResult::ScalarCase(_)) => {}
-            status => {
+            status @ TerminalExecutionStatus::Complete(_)
+            | status @ TerminalExecutionStatus::SponsorExhausted(_)
+            | status @ TerminalExecutionStatus::AwaitingEffect(_)
+            | status @ TerminalExecutionStatus::HostComputationPending(_)
+            | status @ TerminalExecutionStatus::Crashed(_)
+            | status @ TerminalExecutionStatus::ExternalCompletion(_) => {
                 return Err(format!(
                     "calling policy did not return a structural plan: {status:?}"
                 ));

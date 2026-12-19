@@ -248,15 +248,17 @@ pub fn admit_prepared_native_realization<'execution>(
             .functions
             .iter()
             .flat_map(|function| {
-                function
-                    .operations()
-                    .filter_map(move |operation| match operation {
-                        abstract_operations::AbstractOperation::BoundaryCall {
-                            psi_operation,
-                            ..
-                        } => Some((function.machine, *psi_operation)),
-                        _ => None,
-                    })
+                function.operations().filter_map(move |operation| {
+                    if let abstract_operations::AbstractOperation::BoundaryCall {
+                        psi_operation,
+                        ..
+                    } = operation
+                    {
+                        Some((function.machine, *psi_operation))
+                    } else {
+                        None
+                    }
+                })
             })
             .collect();
         if plan_boundary_call_ops.len() > 1 && !plan_boundary_call_ops.is_sorted() {

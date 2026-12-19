@@ -33,7 +33,7 @@ impl ValidatedRuntimeSplit {
             ScalarType::Integer(integer) => {
                 !integer.is_address() && matches!(integer.bits(), Some(1..=64))
             }
-            _ => false,
+            ScalarType::Boolean | ScalarType::Callable(_) => false,
         };
         if !supported {
             return Err(RuntimeSplitError::UnsupportedValue);
@@ -42,7 +42,15 @@ impl ValidatedRuntimeSplit {
             VirtualRegisterOrigin::InstructionResult { source_value, .. }
             | VirtualRegisterOrigin::BlockParameter { source_value, .. }
             | VirtualRegisterOrigin::EntryParameter { source_value, .. } => source_value,
-            _ => return Err(RuntimeSplitError::UnsupportedValue),
+            VirtualRegisterOrigin::ActivationOwner
+            | VirtualRegisterOrigin::InstructionScratch { .. }
+            | VirtualRegisterOrigin::StructuralObservation { .. }
+            | VirtualRegisterOrigin::ScalarAbiAddress { .. }
+            | VirtualRegisterOrigin::SpillAddress { .. }
+            | VirtualRegisterOrigin::StructuralParameter { .. }
+            | VirtualRegisterOrigin::AbiTransport { .. } => {
+                return Err(RuntimeSplitError::UnsupportedValue);
+            }
         };
         if victim.definition_site.is_none()
             && !matches!(
