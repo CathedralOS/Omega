@@ -1855,6 +1855,58 @@ machine OmegaScalarCompiler::pair_add_order_match(
     }
 }
 
+// True when `cand` resolves to a checked unsigned subtraction `X - Y` with
+// `Y == base_expr` and `X <= right` (or `X < right` when `need_strict == 1`).
+machine OmegaScalarCompiler::expr_is_sub_from_base(
+    @mutable self, source: @[u8], state_index: i32, before: i32,
+    cand: i32, base_expr: i32, right: i32, guard: i32, truth: i32, need_strict: i32
+) -> i32 {
+    let orig: i32 = self.immutable_value_source(cand);
+    transition (orig >= 0) && (omega_unsigned_width(self.cell_types[98304 + orig]) > 0) &&
+        (self.derived_order_depth < 4) {
+        true -> kind(orig)
+        _ -> 0
+    }
+    machine kind(orig: i32) {
+        transition self.value_kinds[orig] {
+            OmegaCheckedValueKind::ExactSubtraction -> check(orig,
+                self.parser.binary_expressions[self.value_payloads[orig]])
+            OmegaCheckedValueKind::ExactWordArithmetic -> word(orig,
+                self.parser.binary_expressions[self.parser.expressions[orig].payload0])
+            OmegaCheckedValueKind::WidthBoundArithmetic -> word(orig,
+                self.parser.binary_expressions[self.parser.expressions[orig].payload0])
+            _ -> 0
+        }
+    }
+    machine word(orig: i32, row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Subtract -> check(orig, row)
+            _ -> 0
+        }
+    }
+    machine check(orig: i32, row: OmegaBinaryExpressionSyntax) {
+        transition ((orig == cand) ||
+                ((self.stable_predicate(state_index, row.left) == 1) &&
+                 (self.stable_predicate(state_index, row.right) == 1))) &&
+            (self.same_unsigned_value(row.right, base_expr) == 1) {
+            true -> bound_top(row.left)
+            _ -> 0
+        }
+    }
+    machine bound_top(top: i32) {
+        transition (need_strict == 0) && (self.same_unsigned_value(top, right) == 1) {
+            true -> 1
+            _ -> prove_top(top)
+        }
+    }
+    machine prove_top(top: i32) {
+        self.derived_order_depth = self.derived_order_depth + 1;
+        let ok: i32 = self.prove_actual_scalar_order(source, state_index, before, top, right, guard, truth, need_strict);
+        self.derived_order_depth = self.derived_order_depth - 1;
+        return ok;
+    }
+}
+
 machine OmegaScalarCompiler::derived_scalar_order(
     @mutable self, source: @[u8], state_index: i32, before: i32,
     left: i32, right: i32, guard: i32, truth: i32, strict: i32
@@ -2056,12 +2108,132 @@ machine OmegaScalarCompiler::derived_scalar_order(
     // Pairwise monotonicity for checked unsigned sums: `a <= b && c <= d`
     // implies `a + c <= b + d` (and with one strict inequality implies `<`),
     // in either operand order. Both sums are already proved non-overflowing.
+    // Checked unsigned sum `base + delta <= right` when `delta <= X - base`
+    // (for a checked subtraction `X - base` with `X <= right`), proved either
+    // from a Call's `result_param_upper` or a JoinedMatchValue whose root
+    // MatchTest compares against `X - base`.
+    machine add_sub_cancel(origin: i32, row: OmegaBinaryExpressionSyntax, r_origin: i32) {
+        transition (self.derived_order_depth < 4) &&
+            (omega_unsigned_width(self.cell_types[98304 + origin]) > 0) &&
+            ((origin == left) ||
+             ((self.stable_predicate(state_index, row.left) == 1) &&
+              (self.stable_predicate(state_index, row.right) == 1))) {
+            true -> add_sub_try(origin, row, r_origin, row.left, row.right, 1)
+            _ -> right_sum(r_origin)
+        }
+    }
+    machine add_sub_try(origin: i32, row: OmegaBinaryExpressionSyntax, r_origin: i32,
+        base_expr: i32, delta_expr: i32, retry: i32) {
+        let d_orig: i32 = self.immutable_value_source(delta_expr);
+        transition self.value_kinds[d_orig] {
+            OmegaCheckedValueKind::Call -> add_sub_call(origin, row, r_origin, base_expr, delta_expr, d_orig,
+                self.value_payloads[d_orig],
+                self.parser.call_expressions[self.parser.expressions[d_orig].payload0], retry)
+            OmegaCheckedValueKind::JoinedMatchValue -> add_sub_jmatch(origin, row, r_origin, base_expr, delta_expr, d_orig,
+                self.value_payloads[d_orig], retry)
+            OmegaCheckedValueKind::MatchExpr -> add_sub_match_expr(origin, row, r_origin, base_expr, d_orig,
+                self.parser.expressions[d_orig], retry)
+            _ -> add_sub_next(origin, row, r_origin, retry)
+        }
+    }
+    machine add_sub_next(origin: i32, row: OmegaBinaryExpressionSyntax, r_origin: i32, retry: i32) {
+        transition retry {
+            1 -> add_sub_try(origin, row, r_origin, row.right, row.left, 0)
+            _ -> right_sum(r_origin)
+        }
+    }
+    machine add_sub_call(origin: i32, row: OmegaBinaryExpressionSyntax, r_origin: i32,
+        base_expr: i32, delta_expr: i32, d_orig: i32, callee: i32,
+        crow: OmegaCallExpressionSyntax, retry: i32) {
+        transition (callee >= 0) && (callee < self.program_state_count()) &&
+            (self.result_param_upper[callee] >= 0) && (self.result_param_upper[callee] < crow.argument_count) {
+            true -> add_sub_call_arg(origin, row, r_origin, base_expr, delta_expr, d_orig, callee,
+                self.parser.call_arguments[crow.first_argument + self.result_param_upper[callee]], retry)
+            _ -> add_sub_next(origin, row, r_origin, retry)
+        }
+    }
+    machine add_sub_call_arg(origin: i32, row: OmegaBinaryExpressionSyntax, r_origin: i32,
+        base_expr: i32, delta_expr: i32, d_orig: i32, callee: i32, arg: i32, retry: i32) {
+        let need_strict: i32 = (strict == 1) && (self.result_param_strict[callee] == 0);
+        transition ((d_orig == delta_expr) || (self.stable_predicate(state_index, arg) == 1)) &&
+            (self.expr_is_sub_from_base(source, state_index, before, arg, base_expr, right, guard, truth, need_strict) == 1) {
+            true -> 1
+            _ -> add_sub_next(origin, row, r_origin, retry)
+        }
+    }
+    machine add_sub_jmatch(origin: i32, row: OmegaBinaryExpressionSyntax, r_origin: i32,
+        base_expr: i32, delta_expr: i32, d_orig: i32, test: i32, retry: i32) {
+        let body: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(state_index)];
+        transition (test >= body.first_statement) && (test < body.first_statement + body.statement_count) {
+            true -> add_sub_jmatch_cond(origin, row, r_origin, base_expr, test,
+                self.parser.statements[test].item_index, retry)
+            _ -> add_sub_next(origin, row, r_origin, retry)
+        }
+    }
+    machine add_sub_jmatch_cond(origin: i32, row: OmegaBinaryExpressionSyntax, r_origin: i32,
+        base_expr: i32, test: i32, cond: i32, retry: i32) {
+        transition cond >= 0 {
+            true -> add_sub_jmatch_kind(origin, row, r_origin, base_expr, test, cond, retry)
+            _ -> add_sub_next(origin, row, r_origin, retry)
+        }
+    }
+    machine add_sub_jmatch_kind(origin: i32, row: OmegaBinaryExpressionSyntax, r_origin: i32,
+        base_expr: i32, test: i32, cond: i32, retry: i32) {
+        transition self.parser.expressions[cond].kind {
+            OmegaExpressionKind::Binary -> add_sub_jmatch_bin(origin, row, r_origin, base_expr, test,
+                self.parser.binary_expressions[self.parser.expressions[cond].payload0], retry)
+            _ -> add_sub_next(origin, row, r_origin, retry)
+        }
+    }
+    machine add_sub_jmatch_bin(origin: i32, row: OmegaBinaryExpressionSyntax, r_origin: i32,
+        base_expr: i32, test: i32, brow: OmegaBinaryExpressionSyntax, retry: i32) {
+        transition ((self.expr_is_sub_from_base(source, state_index, before, brow.left, base_expr, right, guard, truth, 0) == 1) &&
+                (self.joined_match_meets_bound(source, state_index, test, OmegaMatchBound::ScalarUpper(brow.left, strict)) == 1)) ||
+            ((self.expr_is_sub_from_base(source, state_index, before, brow.right, base_expr, right, guard, truth, 0) == 1) &&
+                (self.joined_match_meets_bound(source, state_index, test, OmegaMatchBound::ScalarUpper(brow.right, strict)) == 1)) {
+            true -> 1
+            _ -> add_sub_next(origin, row, r_origin, retry)
+        }
+    }
+    machine add_sub_match_expr(origin: i32, row: OmegaBinaryExpressionSyntax, r_origin: i32,
+        base_expr: i32, d_orig: i32, mrow: OmegaExpressionSyntax, retry: i32) {
+        transition (mrow.payload2 < 0) && (mrow.payload0 >= 0) {
+            true -> add_sub_match_cond(origin, row, r_origin, base_expr, d_orig, mrow,
+                self.parser.match_arms[mrow.payload0].condition, retry)
+            _ -> add_sub_next(origin, row, r_origin, retry)
+        }
+    }
+    machine add_sub_match_cond(origin: i32, row: OmegaBinaryExpressionSyntax, r_origin: i32,
+        base_expr: i32, d_orig: i32, mrow: OmegaExpressionSyntax, cond: i32, retry: i32) {
+        transition cond >= 0 {
+            true -> add_sub_match_kind(origin, row, r_origin, base_expr, d_orig, mrow, cond, retry)
+            _ -> add_sub_next(origin, row, r_origin, retry)
+        }
+    }
+    machine add_sub_match_kind(origin: i32, row: OmegaBinaryExpressionSyntax, r_origin: i32,
+        base_expr: i32, d_orig: i32, mrow: OmegaExpressionSyntax, cond: i32, retry: i32) {
+        transition self.parser.expressions[cond].kind {
+            OmegaExpressionKind::Binary -> add_sub_match_bin(origin, row, r_origin, base_expr, d_orig, mrow,
+                self.parser.binary_expressions[self.parser.expressions[cond].payload0], retry)
+            _ -> add_sub_next(origin, row, r_origin, retry)
+        }
+    }
+    machine add_sub_match_bin(origin: i32, row: OmegaBinaryExpressionSyntax, r_origin: i32,
+        base_expr: i32, d_orig: i32, mrow: OmegaExpressionSyntax, brow: OmegaBinaryExpressionSyntax, retry: i32) {
+        transition ((self.expr_is_sub_from_base(source, state_index, before, brow.left, base_expr, right, guard, truth, 0) == 1) &&
+                (self.match_meets_bound(source, state_index, self.value_befores[d_orig], mrow, OmegaMatchBound::ScalarUpper(brow.left, strict)) == 1)) ||
+            ((self.expr_is_sub_from_base(source, state_index, before, brow.right, base_expr, right, guard, truth, 0) == 1) &&
+                (self.match_meets_bound(source, state_index, self.value_befores[d_orig], mrow, OmegaMatchBound::ScalarUpper(brow.right, strict)) == 1)) {
+            true -> 1
+            _ -> add_sub_next(origin, row, r_origin, retry)
+        }
+    }
     machine add_pair(origin: i32, row: OmegaBinaryExpressionSyntax, r_origin: i32) {
         transition (self.derived_order_depth < 4) &&
             (omega_unsigned_width(self.cell_types[98304 + origin]) > 0) &&
             (omega_unsigned_width(self.cell_types[98304 + r_origin]) > 0) {
             true -> add_pair_kind(origin, row, r_origin)
-            _ -> right_sum(r_origin)
+            _ -> add_sub_cancel(origin, row, r_origin)
         }
     }
     machine add_pair_kind(origin: i32, row: OmegaBinaryExpressionSyntax, r_origin: i32) {
@@ -2072,13 +2244,13 @@ machine OmegaScalarCompiler::derived_scalar_order(
                 self.parser.binary_expressions[self.parser.expressions[r_origin].payload0])
             OmegaCheckedValueKind::WidthBoundArithmetic -> add_pair_word(origin, row, r_origin,
                 self.parser.binary_expressions[self.parser.expressions[r_origin].payload0])
-            _ -> right_sum(r_origin)
+            _ -> add_sub_cancel(origin, row, r_origin)
         }
     }
     machine add_pair_word(origin: i32, row: OmegaBinaryExpressionSyntax, r_origin: i32, rrow: OmegaBinaryExpressionSyntax) {
         transition rrow.operator {
             OmegaBinaryOperatorKind::Add -> add_pair_stable(origin, row, r_origin, rrow)
-            _ -> right_sum(r_origin)
+            _ -> add_sub_cancel(origin, row, r_origin)
         }
     }
     machine add_pair_stable(origin: i32, row: OmegaBinaryExpressionSyntax, r_origin: i32, rrow: OmegaBinaryExpressionSyntax) {
@@ -2086,11 +2258,11 @@ machine OmegaScalarCompiler::derived_scalar_order(
                 ((self.stable_predicate(state_index, row.left) == 1) && (self.stable_predicate(state_index, row.right) == 1))) &&
             ((r_origin == right) ||
                 ((self.stable_predicate(state_index, rrow.left) == 1) && (self.stable_predicate(state_index, rrow.right) == 1))) {
-            true -> add_pair_check(row, rrow, r_origin)
-            _ -> right_sum(r_origin)
+            true -> add_pair_check(origin, row, rrow, r_origin)
+            _ -> add_sub_cancel(origin, row, r_origin)
         }
     }
-    machine add_pair_check(row: OmegaBinaryExpressionSyntax, rrow: OmegaBinaryExpressionSyntax, r_origin: i32) {
+    machine add_pair_check(origin: i32, row: OmegaBinaryExpressionSyntax, rrow: OmegaBinaryExpressionSyntax, r_origin: i32) {
         self.derived_order_depth = self.derived_order_depth + 1;
         let ok: i32 = (self.pair_add_order_match(source, state_index, before,
                 row.left, row.right, rrow.left, rrow.right, guard, truth, strict) == 1) ||
@@ -2099,7 +2271,7 @@ machine OmegaScalarCompiler::derived_scalar_order(
         self.derived_order_depth = self.derived_order_depth - 1;
         transition ok {
             1 -> 1
-            _ -> right_sum(r_origin)
+            _ -> add_sub_cancel(origin, row, r_origin)
         }
     }
     machine sub(origin: i32, row: OmegaBinaryExpressionSyntax) {
@@ -3053,6 +3225,14 @@ machine OmegaScalarCompiler::local_slice_known_length(@mutable self, slot: i32) 
 
 // Return a known logical extent only for checked values. Dynamic endpoints
 // keep their standing proof in the caller and never become literal bounds.
+machine OmegaScalarCompiler::slice_range_known_bound(@mutable self, source: @[u8], expr: i32) -> i32 {
+    let lit: i32 = self.slice_range_bound(source, 1, expr, 0);
+    transition lit >= 0 {
+        true -> lit
+        _ -> self.interval_literal(expr)
+    }
+}
+
 machine OmegaScalarCompiler::known_slice_length(@mutable self, source: @[u8], value: i32) -> i32 {
     let resolved: i32 = self.immutable_value_source(value);
     transition self.value_kinds[resolved] {
@@ -3063,7 +3243,7 @@ machine OmegaScalarCompiler::known_slice_length(@mutable self, source: @[u8], va
     }
     machine range(view: OmegaSliceSubrange) {
         transition view.end >= 0 {
-            true -> range_end(view, self.slice_range_bound(source, 1, view.end, 0))
+            true -> range_end(view, self.slice_range_known_bound(source, view.end))
             _ -> backing(view.start, view.backing)
         }
     }
@@ -3082,7 +3262,7 @@ machine OmegaScalarCompiler::known_slice_length(@mutable self, source: @[u8], va
     }
     machine backing_start(first: i32, limit: i32) {
         transition first >= 0 {
-            true -> backing_span(self.slice_range_bound(source, 1, first, 0), limit)
+            true -> backing_span(self.slice_range_known_bound(source, first), limit)
             _ -> limit
         }
     }
@@ -3091,7 +3271,7 @@ machine OmegaScalarCompiler::known_slice_length(@mutable self, source: @[u8], va
     }
     machine start(view: OmegaSliceSubrange, first: i32, limit: i32) {
         transition first >= 0 {
-            true -> span(view, self.slice_range_bound(source, 1, first, 0), limit)
+            true -> span(view, self.slice_range_known_bound(source, first), limit)
             _ -> limit
         }
     }
@@ -3501,6 +3681,13 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
         transition self.parameter_order(source, state_index, before,
             self.ordered_scalar_cell(source, state_index, before, index, 1, 1), 0, slot, 8, guard, truth, strict) {
             1 -> 1
+            _ -> direct_slice_len(self.checked_slice_length_slot(self.immutable_value_source(index)))
+        }
+    }
+    machine direct_slice_len(idx_slice: i32) {
+        transition (idx_slice >= 0) &&
+            (self.parameter_order(source, state_index, before, idx_slice, 8, slot, 8, guard, truth, strict) == 1) {
+            true -> 1
             _ -> direct_record_field(self.immutable_value_source(index))
         }
     }

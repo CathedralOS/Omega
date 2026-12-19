@@ -30523,6 +30523,329 @@ public machine main() -> u8 { match bad(Kind::Empty, Kind::Empty) == 0u64 { true
         ],
     )
 
+def call_precond_mut_ensures_const_slice_sub_cancel_and_sum_match_cases():
+    """PR #153: tag-14 mut-record call ensures in prove_assigned_place_bound, const subrange lengths, local slice-length aliases, add-sub cancellation, and MatchExpr sum-ceiling splitting."""
+    pos_mut_ensures = b"""data Hasher {
+    block_len: u64;
+}
+machine flush_block(h: @mutable Hasher)
+    requires h.block_len == 64u64
+    ensures h.block_len == 0u64
+{
+    h.block_len = 0u64;
+}
+machine flush_then_append(h: @mutable Hasher)
+    requires h.block_len == 64u64
+{
+    flush_block(h);
+    append_only(h)
+    machine append_only(h: @mutable Hasher)
+        requires h.block_len < 64u64
+    {
+        h.block_len = h.block_len + 1u64;
+    }
+}
+public machine main() -> u8 {
+    mutable h: Hasher = Hasher { block_len: 64u64 };
+    match h.block_len == 64u64 {
+        true -> {
+            flush_then_append(@mutable h);
+            match h.block_len == 1u64 { true -> 42u8, _ -> 1u8 }
+        },
+        _ -> 2u8
+    }
+}
+"""
+    neg_mut_ensures_clobber = b"""data Hasher {
+    block_len: u64;
+}
+machine flush_block(h: @mutable Hasher)
+    requires h.block_len == 64u64
+    ensures h.block_len == 0u64
+{
+    h.block_len = 0u64;
+}
+machine clobber(h: @mutable Hasher) {
+    h.block_len = 64u64;
+}
+machine flush_then_append(h: @mutable Hasher)
+    requires h.block_len == 64u64
+{
+    flush_block(h);
+    clobber(h);
+    append_only(h)
+    machine append_only(h: @mutable Hasher)
+        requires h.block_len < 64u64
+    {
+        h.block_len = h.block_len + 1u64;
+    }
+}
+public machine main() -> u8 {
+    mutable h: Hasher = Hasher { block_len: 64u64 };
+    match h.block_len == 64u64 {
+        true -> { flush_then_append(@mutable h); 42u8 },
+        _ -> 2u8
+    }
+}
+"""
+    pos_const_subrange = b"""const LEN: u64 = 4u64;
+machine copy_bytes(dst: @mutable [u8], src: @[u8], i: u64)
+    requires dst.length == src.length
+    requires i <= src.length
+    terminates by src.length - i
+{
+    match i < src.length {
+        true -> { dst[i] = src[i]; copy_bytes(dst, src, i + 1u64) },
+        false -> {}
+    }
+}
+machine fmt(out: @mutable [u8]) -> u8 {
+    let fname: [u8; 4] = "abcd";
+    match out.length < LEN {
+        true -> 1u8,
+        false -> {
+            copy_bytes(@mutable out[0u64..LEN], @fname[..], 0u64);
+            match out[0] == 97u8 && out[3] == 100u8 { true -> 42u8, _ -> 3u8 }
+        }
+    }
+}
+public machine main() -> u8 {
+    mutable buf: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    fmt(@mutable buf[..])
+}
+"""
+    neg_const_subrange_mismatch = b"""const LEN: u64 = 5u64;
+machine copy_bytes(dst: @mutable [u8], src: @[u8], i: u64)
+    requires dst.length == src.length
+    requires i <= src.length
+    terminates by src.length - i
+{
+    match i < src.length {
+        true -> { dst[i] = src[i]; copy_bytes(dst, src, i + 1u64) },
+        false -> {}
+    }
+}
+machine fmt(out: @mutable [u8]) -> u8 {
+    let fname: [u8; 4] = "abcd";
+    match out.length < LEN {
+        true -> 1u8,
+        false -> {
+            copy_bytes(@mutable out[0u64..LEN], @fname[..], 0u64);
+            42u8
+        }
+    }
+}
+public machine main() -> u8 {
+    mutable buf: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    fmt(@mutable buf[..])
+}
+"""
+    pos_slice_len_alias = b"""machine touch(a: @[u32], b: @mutable [u32])
+    requires a.length <= b.length
+{ }
+machine heapify(vals: @mutable [u32], count: u64, rem: u64) -> u64
+    requires count <= vals.length
+    requires rem <= count
+    terminates by rem
+{
+    match rem > 0u64 {
+        true -> heapify(vals, count, rem - 1u64),
+        false -> count
+    }
+}
+machine run(a: @[u32], b: @mutable [u32]) -> u64
+    requires a.length <= b.length
+{
+    touch(a, b);
+    let n: u64 = a.length;
+    heapify(b, n, n / 2u64)
+}
+public machine main() -> u8 {
+    let a: [u32; 4] = [1u32, 2u32, 3u32, 4u32];
+    mutable b: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    match run(@a[..], @mutable b[..]) == 4u64 { true -> 42u8, _ -> 1u8 }
+}
+"""
+    neg_slice_len_alias_missing_req = b"""machine heapify(vals: @mutable [u32], count: u64, rem: u64) -> u64
+    requires count <= vals.length
+    requires rem <= count
+{ count }
+machine run(a: @[u32], b: @mutable [u32]) -> u64 {
+    let n: u64 = a.length;
+    heapify(b, n, n / 2u64)
+}
+public machine main() -> u8 {
+    let a: [u32; 4] = [1u32, 2u32, 3u32, 4u32];
+    mutable b: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    match run(@a[..], @mutable b[..]) == 4u64 { true -> 42u8, _ -> 1u8 }
+}
+"""
+    pos_add_sub_call = b"""machine sel(rem: u64) -> u64
+    requires rem >= 1u64
+    ensures result >= 1u64
+    ensures result <= rem
+{
+    match rem >= 2u64 { true -> 2u64, false -> 1u64 }
+}
+machine emit(cursor: u64, total: u64, cnt: u64) -> u64
+    requires total <= 64u64
+    requires cursor <= total
+    requires cnt <= cursor
+    terminates by 64u64 - cnt
+{
+    transition cursor < total {
+        false -> cnt,
+        true -> {
+            let rem: u64 = total - cursor;
+            let w: u64 = sel(rem);
+            emit(cursor + w, total, cnt + 1u64)
+        }
+    }
+}
+public machine main() -> u8 {
+    match emit(0u64, 5u64, 0u64) == 3u64 { true -> 42u8, _ -> 1u8 }
+}
+"""
+    neg_add_sub_call_unbounded = b"""machine sel(rem: u64) -> u64
+    requires rem >= 1u64
+    ensures result >= 1u64
+    ensures result <= 8u64
+{
+    match rem >= 2u64 { true -> 2u64, false -> 1u64 }
+}
+machine emit(cursor: u64, total: u64, cnt: u64) -> u64
+    requires total <= 64u64
+    requires cursor <= total
+    requires cnt <= cursor
+    terminates by 64u64 - cnt
+{
+    transition cursor < total {
+        false -> cnt,
+        true -> {
+            let rem: u64 = total - cursor;
+            let w: u64 = sel(rem);
+            emit(cursor + w, total, cnt + 1u64)
+        }
+    }
+}
+public machine main() -> u8 {
+    match emit(0u64, 5u64, 0u64) == 3u64 { true -> 42u8, _ -> 1u8 }
+}
+"""
+    pos_add_sub_match = b"""machine emit_match(cursor: u64, total: u64, cnt: u64) -> u64
+    requires total <= 64u64
+    requires cursor <= total
+    requires cnt <= cursor
+    terminates by 64u64 - cnt
+{
+    transition cursor < total {
+        false -> cnt,
+        true -> {
+            let rem: u64 = total - cursor;
+            let w: u64 = match rem >= 4u64 {
+                true -> 4u64,
+                false -> match rem >= 2u64 { true -> 2u64, false -> 1u64 }
+            };
+            emit_match(cursor + w, total, cnt + 1u64)
+        }
+    }
+}
+public machine main() -> u8 {
+    match emit_match(0u64, 7u64, 0u64) == 3u64 { true -> 42u8, _ -> 1u8 }
+}
+"""
+    neg_add_sub_match_over = b"""machine emit_match(cursor: u64, total: u64, cnt: u64) -> u64
+    requires total <= 64u64
+    requires cursor <= total
+    requires cnt <= cursor
+    terminates by 64u64 - cnt
+{
+    transition cursor < total {
+        false -> cnt,
+        true -> {
+            let rem: u64 = total - cursor;
+            let w: u64 = match rem >= 4u64 {
+                true -> 4u64,
+                false -> 2u64
+            };
+            emit_match(cursor + w, total, cnt + 1u64)
+        }
+    }
+}
+public machine main() -> u8 {
+    match emit_match(0u64, 7u64, 0u64) == 3u64 { true -> 42u8, _ -> 1u8 }
+}
+"""
+    pos_sum_match = b"""machine count_bits(val: u64, acc: u64, rem: u64) -> u64
+    requires acc <= 64u64 && rem <= 64u64 && acc + rem <= 64u64
+    terminates by rem
+{
+    transition rem > 0u64 {
+        true -> {
+            let next_acc: u64 = match (val & 1u64) != 0u64 {
+                true -> acc + 1u64,
+                _ -> acc
+            };
+            count_bits(val >> 1u64, next_acc, rem - 1u64)
+        },
+        _ -> acc
+    }
+}
+public machine main() -> u8 {
+    match count_bits(42u64, 0u64, 64u64) == 3u64 { true -> 42u8, _ -> 1u8 }
+}
+"""
+    neg_sum_match_over = b"""machine count_bits(val: u64, acc: u64, rem: u64) -> u64
+    requires acc <= 64u64 && rem <= 64u64 && acc + rem <= 64u64
+    terminates by rem
+{
+    transition rem > 0u64 {
+        true -> {
+            let next_acc: u64 = match (val & 1u64) != 0u64 {
+                true -> match acc <= 62u64 { true -> acc + 2u64, _ -> acc },
+                _ -> acc
+            };
+            count_bits(val >> 1u64, next_acc, rem - 1u64)
+        },
+        _ -> acc
+    }
+}
+public machine main() -> u8 {
+    match count_bits(42u64, 0u64, 64u64) == 3u64 { true -> 42u8, _ -> 1u8 }
+}
+"""
+    p1 = encode([("app", 0)], [], [(0, pos_mut_ensures)], 0, b"main", paths=["main.omg"])[0]
+    p2 = encode([("app", 0)], [], [(0, pos_const_subrange)], 0, b"main", paths=["main.omg"])[0]
+    p3 = encode([("app", 0)], [], [(0, pos_slice_len_alias)], 0, b"main", paths=["main.omg"])[0]
+    p4 = encode([("app", 0)], [], [(0, pos_add_sub_call)], 0, b"main", paths=["main.omg"])[0]
+    p5 = encode([("app", 0)], [], [(0, pos_add_sub_match)], 0, b"main", paths=["main.omg"])[0]
+    p6 = encode([("app", 0)], [], [(0, pos_sum_match)], 0, b"main", paths=["main.omg"])[0]
+    n1, _, _, n1r = encode([("app", 0)], [], [(0, neg_mut_ensures_clobber)], 0, b"main", paths=["main.omg"])
+    n2, _, _, n2r = encode([("app", 0)], [], [(0, neg_const_subrange_mismatch)], 0, b"main", paths=["main.omg"])
+    n3, _, _, n3r = encode([("app", 0)], [], [(0, neg_slice_len_alias_missing_req)], 0, b"main", paths=["main.omg"])
+    n4, _, _, n4r = encode([("app", 0)], [], [(0, neg_add_sub_call_unbounded)], 0, b"main", paths=["main.omg"])
+    n5, _, _, n5r = encode([("app", 0)], [], [(0, neg_add_sub_match_over)], 0, b"main", paths=["main.omg"])
+    n6, _, _, n6r = encode([("app", 0)], [], [(0, neg_sum_match_over)], 0, b"main", paths=["main.omg"])
+    return (
+        [
+            ("mut-record-call-ensures-precond-pr153", p1, 42),
+            ("const-subrange-known-length-pr153", p2, 42),
+            ("local-slice-len-alias-precond-pr153", p3, 42),
+            ("add-sub-cancel-call-upper-pr153", p4, 42),
+            ("add-sub-cancel-match-upper-pr153", p5, 42),
+            ("sum-ceiling-match-expr-split-pr153", p6, 42),
+        ],
+        [
+            ("mut-record-call-ensures-clobber-pr153", n1, (2, n1r[0][1] + neg_mut_ensures_clobber.index(b"append_only(h)"))),
+            ("const-subrange-len-mismatch-pr153", n2, (2, n2r[0][1] + neg_const_subrange_mismatch.index(b"copy_bytes(@mutable"))),
+            ("local-slice-len-alias-missing-req-pr153", n3, (2, n3r[0][1] + neg_slice_len_alias_missing_req.index(b"heapify(b, n"))),
+            ("add-sub-cancel-call-unbounded-pr153", n4, (2, n4r[0][1] + neg_add_sub_call_unbounded.index(b"emit(cursor + w"))),
+            ("add-sub-cancel-match-over-pr153", n5, (2, n5r[0][1] + neg_add_sub_match_over.index(b"emit_match(cursor + w"))),
+            ("sum-ceiling-match-expr-over-pr153", n6, (2, n6r[0][1] + neg_sum_match_over.index(b"count_bits(val >> 1u64"))),
+        ],
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -30985,6 +31308,9 @@ if __name__ == "__main__":
     it_pr155_pos, it_pr155_neg = i64_const_arith_and_tuple_case_match_cases()
     programs.extend(it_pr155_pos)
     refusals.extend(it_pr155_neg)
+    cp_pr153_pos, cp_pr153_neg = call_precond_mut_ensures_const_slice_sub_cancel_and_sum_match_cases()
+    programs.extend(cp_pr153_pos)
+    refusals.extend(cp_pr153_neg)
     run_cases(__doc__, programs, refusals)
 
 
