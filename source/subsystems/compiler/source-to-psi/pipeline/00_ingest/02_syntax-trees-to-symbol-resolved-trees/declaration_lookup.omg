@@ -1065,6 +1065,19 @@ public machine byte_view_domain(
     leaf: u32,
     remaining: u64,
     selected: u32
+) -> u32 {
+    unique_domain_leaf(resolved, scope, leaf, true, remaining, selected)
+}
+
+// Attached domains are indexed by full name. Short casts name the leaf
+// in one selected file, and cannot choose between multiple carriers.
+machine unique_domain_leaf(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    scope: u32,
+    leaf: u32,
+    bytes_only: bool,
+    remaining: u64,
+    selected: u32
 ) -> u32
     terminates by remaining
 {
@@ -1074,11 +1087,12 @@ public machine byte_view_domain(
         _ -> {
             let item: |rside|::MembershipDomain = resolved.domains[remaining - 1];
             let id: u64 = item.symbol as u64;
-            let applicable: bool = item.byte_slice && item.leaf_name == leaf && id > 0 && id <= resolved.symbol_parent.length && resolved.symbol_parent[id - 1] == scope;
+            let applicable: bool = (!bytes_only || item.byte_slice) && item.leaf_name == leaf && id > 0 && id <= resolved.symbol_parent.length
+                && resolved.symbol_parent[id - 1] == scope;
             transition {
-                !applicable -> byte_view_domain(resolved, scope, leaf, remaining - 1, selected),
+                !applicable -> unique_domain_leaf(resolved, scope, leaf, bytes_only, remaining - 1, selected),
                 selected != |rside|::SYMBOL_NONE -> |rside|::SYMBOL_NONE,
-                _ -> byte_view_domain(resolved, scope, leaf, remaining - 1, item.symbol)
+                _ -> unique_domain_leaf(resolved, scope, leaf, bytes_only, remaining - 1, item.symbol)
             }
         }
     }
@@ -1657,7 +1671,8 @@ public machine domain_constraint(
                 _ -> attachment(resolved, file, leaf, owner, resolved.domain_count)
             };
             let result: u32 = match selected == 0 && count == 1 {
-                true -> imported_domain(source, tables, name, resolved),
+                // A known carrier must match exactly, except for a generic domain.
+                true -> visible_symbol(resolved, file, leaf, |rside|::NS_DOMAIN),
                 false -> selected
             };
             match result == 0 {
@@ -1690,7 +1705,11 @@ public machine imported_domain(
                 alias == 0 || file.scope == 0 -> |rside|::SYMBOL_NONE,
                 count == 1 -> {
                     let leaf: u32 = identifier_name(source, @tables.type_references.generated_names, tables.type_references.names[at - 1], false, resolved);
-                    visible_symbol(resolved, file, leaf, |rside|::NS_DOMAIN)
+                    let domain: u32 = unique_domain_leaf(resolved, file.scope, leaf, false, resolved.domain_count, 0);
+                    transition domain > 0 && (domain as u64) <= resolved.symbol_is_public.length && (file.same_instance || resolved.symbol_is_public[(domain - 1) as u64]) {
+                        true -> domain,
+                        false -> |rside|::SYMBOL_NONE
+                    }
                 },
                 at >= tables.type_references.names.length -> |rside|::SYMBOL_NONE,
                 _ -> {
