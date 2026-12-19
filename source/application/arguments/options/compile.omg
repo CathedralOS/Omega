@@ -32,6 +32,7 @@ public data PreparedProductKind [copy] {
 public data CompileFlagValidation [copy] {
     case Valid;
     case NoOptWithDisableOptimization;
+    case CheckWithOptimizationRollback;
     case AssumptionsWithCheckOnly;
     case FloorOnlyRequiresCheck;
     case VerifyRequiresCheck;
@@ -168,36 +169,40 @@ public machine validate_compile_flag_combinations(
     match no_opt && has_disabled_opts {
         true -> CompileFlagValidation::NoOptWithDisableOptimization,
         false ->
-            match check_only && has_assumptions {
-                true -> CompileFlagValidation::AssumptionsWithCheckOnly,
+            match check_only && (no_opt || has_disabled_opts) {
+                true -> CompileFlagValidation::CheckWithOptimizationRollback,
                 false ->
-                    match floor_only && !check_only {
-                        true -> CompileFlagValidation::FloorOnlyRequiresCheck,
+                    match check_only && has_assumptions {
+                        true -> CompileFlagValidation::AssumptionsWithCheckOnly,
                         false ->
-                            match verify && !check_only {
-                                true -> CompileFlagValidation::VerifyRequiresCheck,
+                            match floor_only && !check_only {
+                                true -> CompileFlagValidation::FloorOnlyRequiresCheck,
                                 false ->
-                                    match compare_tests && (check_only || has_emit_psi || is_saved_psi) {
-                                        true -> CompileFlagValidation::CompareTestsInvalidMode,
+                                    match verify && !check_only {
+                                        true -> CompileFlagValidation::VerifyRequiresCheck,
                                         false ->
-                                            match has_max_psi_out && !has_emit_psi {
-                                                true -> CompileFlagValidation::MaxPsiOutputRequiresEmitPsi,
+                                            match compare_tests && (check_only || has_emit_psi || is_saved_psi) {
+                                                true -> CompileFlagValidation::CompareTestsInvalidMode,
                                                 false ->
-                                                    match has_max_psi_in && !is_saved_psi {
-                                                        true -> CompileFlagValidation::MaxPsiInputRequiresSavedPsi,
+                                                    match has_max_psi_out && !has_emit_psi {
+                                                        true -> CompileFlagValidation::MaxPsiOutputRequiresEmitPsi,
                                                         false ->
-                                                            match has_trusted_artifact && !is_saved_psi {
-                                                                true -> CompileFlagValidation::TrustedRequiresSavedPsi,
+                                                            match has_max_psi_in && !is_saved_psi {
+                                                                true -> CompileFlagValidation::MaxPsiInputRequiresSavedPsi,
                                                                 false ->
-                                                                    match is_saved_psi && has_saved_disallowed_flags {
-                                                                        true -> CompileFlagValidation::SavedPsiDisallowedFlags,
+                                                                    match has_trusted_artifact && !is_saved_psi {
+                                                                        true -> CompileFlagValidation::TrustedRequiresSavedPsi,
                                                                         false ->
-                                                                            match has_emit_psi && (check_only || has_assumptions) {
-                                                                                true -> CompileFlagValidation::EmitPsiDisallowedFlags,
+                                                                            match is_saved_psi && has_saved_disallowed_flags {
+                                                                                true -> CompileFlagValidation::SavedPsiDisallowedFlags,
                                                                                 false ->
-                                                                                    match has_emit_psi && has_build_dir {
-                                                                                        true -> CompileFlagValidation::EmitPsiWithBuildDir,
-                                                                                        false -> CompileFlagValidation::Valid
+                                                                                    match has_emit_psi && (check_only || has_assumptions) {
+                                                                                        true -> CompileFlagValidation::EmitPsiDisallowedFlags,
+                                                                                        false ->
+                                                                                            match has_emit_psi && has_build_dir {
+                                                                                                true -> CompileFlagValidation::EmitPsiWithBuildDir,
+                                                                                                false -> CompileFlagValidation::Valid
+                                                                                            }
                                                                                     }
                                                                             }
                                                                     }
@@ -317,6 +322,7 @@ public data BuildRefusal [copy] {
     case CheckOnly;
     case RequiresBuild;
     case NoOptWithDisableOptimization;
+    case CheckWithOptimizationRollback;
     case MissingDisableOptimization;
     case InvalidDisableOptimization;
     case MissingValidator;
@@ -398,6 +404,7 @@ public machine finish_build_arguments(
     transition {
         options.help -> BuildDecision::Help,
         mode in CompileFlagValidation::NoOptWithDisableOptimization -> BuildDecision::Refused { reason: BuildRefusal::NoOptWithDisableOptimization },
+        mode in CompileFlagValidation::CheckWithOptimizationRollback -> BuildDecision::Refused { reason: BuildRefusal::CheckWithOptimizationRollback },
         mode in CompileFlagValidation::AssumptionsWithCheckOnly -> BuildDecision::Refused { reason: BuildRefusal::AssumptionsWithCheckOnly },
         mode in CompileFlagValidation::FloorOnlyRequiresCheck -> BuildDecision::Refused { reason: BuildRefusal::FloorOnly },
         mode in CompileFlagValidation::VerifyRequiresCheck -> BuildDecision::Refused { reason: BuildRefusal::Verify },

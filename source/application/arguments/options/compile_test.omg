@@ -471,4 +471,29 @@ public machine test_wired_build_flags_and_refusal_twins()
         |pb|::BuildDecision::Refused { reason } -> assert_true(reason in |pb|::BuildRefusal::SavedFlags),
         _ -> assert_true(false)
     };
+
+    // Negative twin: --check refuses --no-opt and --disable-optimization (RollbackScope::Check parity).
+    mutable check_no_opt: |pb|::BuildOptions = |pb|::BuildOptions {
+        bare: true,
+        check_only: true,
+        no_opt: true,
+        root_arg_index: 2,
+        ..
+    };
+    match |pb|::finish_build_arguments(@check_no_opt) {
+        |pb|::BuildDecision::Refused { reason } -> assert_true(reason in |pb|::BuildRefusal::CheckWithOptimizationRollback),
+        _ -> assert_true(false)
+    };
+    check_no_opt.no_opt = false;
+    check_no_opt.disabled_opt_count = 1;
+    match |pb|::finish_build_arguments(@check_no_opt) {
+        |pb|::BuildDecision::Refused { reason } -> assert_true(reason in |pb|::BuildRefusal::CheckWithOptimizationRollback),
+        _ -> assert_true(false)
+    };
+    // Positive twin: removing optimization rollback allows --check.
+    check_no_opt.disabled_opt_count = 0;
+    match |pb|::finish_build_arguments(@check_no_opt) {
+        |pb|::BuildDecision::Build { request } -> assert_true(request.mode in |pb|::ProjectBuildModeKind::Check),
+        _ -> assert_true(false)
+    };
 }

@@ -653,7 +653,10 @@ machine compile_and_run(
                                     );
                                     transition test_outcome {
                                         |project|::TestGroupOutcome::Failed -> |run_policy|::compile_failure_exit_status(true, false),
-                                        _ -> blocks? present(|engine|::RunEvent::CompleteUnit, target, options.outputs_arg_index)
+                                        |project|::TestGroupOutcome::Empty ->
+                                            blocks? present(|engine|::RunEvent::CompleteUnit, target, options.outputs_arg_index),
+                                        |project|::TestGroupOutcome::Passed { .. } ->
+                                            blocks? present(|engine|::RunEvent::CompleteUnit, target, options.outputs_arg_index)
                                     }
                                 },
                                 false -> {
