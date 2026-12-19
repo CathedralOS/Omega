@@ -258,7 +258,7 @@ public machine admission_reason_message(
         ADMISSION_NON_ORDINARY_DEPENDENCY -> "Build inputs still require package and provider admission (non-ordinary dependency source or ceiling)",
         ADMISSION_CHILD_QUERY -> "Build inputs still require package and provider admission (pending child Build query)",
         ADMISSION_CHILD_SELECTIONS_CAPTURE -> "Build inputs still require package and provider admission (child provider or native selection capture failed)",
-        _ -> "Build inputs still require package and provider admission"
+        _ -> "package admission refused without a recognized reason"
     }
 }
 

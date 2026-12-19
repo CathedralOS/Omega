@@ -344,10 +344,40 @@ machine find(
 // reuses the Build publication workspace.
 public data SelectedRoots = |executed|::Executed;
 
+public data Admission [copy] {
+    case Accepted;
+    case NotApplication;
+    case UnsupportedProofLimit;
+    case InvalidReceiver;
+    case MissingBinding;
+    case UnsupportedRequests;
+    case WrongOwner;
+    case UnaccountedTickets;
+    case InvalidProviders;
+    case InvalidBindings;
+}
+
+public machine admission_message(
+    verdict: Admission
+) -> @[u8] {
+    match verdict {
+        Admission::Accepted -> "",
+        Admission::NotApplication -> "Build did not return a named Application for this request",
+        Admission::UnsupportedProofLimit -> "unsupported Application proof expansion limit",
+        Admission::InvalidReceiver -> "Application returned a different or invalid Build receiver",
+        Admission::MissingBinding -> "Application entry bindings are missing or disagree with the published sites",
+        Admission::UnsupportedRequests -> "Application has unsupported test group, native or unsafe requests",
+        Admission::WrongOwner -> "Application tickets do not belong to the completed Build activation",
+        Admission::UnaccountedTickets -> "local Application has unaccounted Build requests",
+        Admission::InvalidProviders -> "Application provider selections do not match the executed Build",
+        Admission::InvalidBindings -> "Application entry bindings do not match the published names"
+    }
+}
+
 // Authenticate the returned Application before acquiring children. Running
 // a child advances the command's activation counter, but the original issuer
 // still owns the root paths, dependency markers and provider selections.
-public machine accepts(
+public machine admit(
     invocation: |receiver|::Invocation,
     session: @|installed|::Session,
     text: @[u8],
@@ -355,7 +385,7 @@ public machine accepts(
     target: u8,
     policy: @mutable |providers|::Targeted,
     selected: @mutable SelectedRoots
-) -> bool {
+) -> Admission {
     policy.target = |catalog|::TARGET_NONE;
     policy.original = |tickets|::Receiver { .. };
     |providers|::clear(@mutable policy.requests);
@@ -380,21 +410,25 @@ public machine accepts(
             let roots: @|tickets|::Activation = @session.host.roots;
             let local: bool = |installed|::pending(session) == 0;
             transition {
-                !ordinary || !named || receiver_type == 0 || root_id == 0 || session.last_activation == 0 -> false,
-                session.host.roots.original.root != root_id || session.host.roots.original.record_type != receiver_type -> false,
-                session.host.roots.root_count != companion.roots.count || session.host.roots.committed == 0 -> false,
-                session.host.roots.group_count != 0 || session.host.roots.native_count != 0 || session.host.roots.enabled_unsafe_atoms.bits != 0 -> false,
-                !|tickets|::returned_to(@session.host.roots, owner) -> false,
+                !named -> Admission::NotApplication,
+                !ordinary -> Admission::UnsupportedProofLimit,
+                receiver_type == 0 || root_id == 0 || session.last_activation == 0 -> Admission::InvalidReceiver,
+                session.host.roots.original.root != root_id || session.host.roots.original.record_type != receiver_type -> Admission::InvalidReceiver,
+                session.host.roots.root_count != companion.roots.count || session.host.roots.committed == 0 -> Admission::MissingBinding,
+                session.host.roots.group_count != 0 || session.host.roots.native_count != 0 || session.host.roots.enabled_unsafe_atoms.bits != 0 ->
+                    Admission::UnsupportedRequests,
+                !|tickets|::returned_to(@session.host.roots, owner) -> Admission::WrongOwner,
                 // A provider consumes its own ticket without binding another
                 // entry. Account for every execution before filtering by target.
-                local && (roots.service_count != 0 || roots.deferred_count != 0 || roots.option_count != 0) -> false,
-                local && roots.consumed -| roots.committed != roots.provider_count -> false,
+                local && (roots.service_count != 0 || roots.deferred_count != 0 || roots.option_count != 0) -> Admission::UnaccountedTickets,
+                local && roots.consumed -| roots.committed != roots.provider_count -> Admission::UnaccountedTickets,
                 (!local || roots.provider_count != 0) && !|providers|::for_target(companion, @session.host, session.last_activation, session.host.roots.original, @session.providers, |catalog|::product_target_from_canonical_name(|targets|::profile_target_name(target)), policy) ->
-                    false,
-                _ -> |executed|::retain(@session.host.roots, owner, @companion.roots.names, selected)
+                    Admission::InvalidProviders,
+                !|executed|::retain(@session.host.roots, owner, @companion.roots.names, selected) -> Admission::InvalidBindings,
+                _ -> Admission::Accepted
             }
         },
-        _ -> false
+        _ -> Admission::NotApplication
     }
 }
 
