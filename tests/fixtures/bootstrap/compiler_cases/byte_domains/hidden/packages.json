@@ -1,5 +1,5 @@
 [
   {"name": "app", "uses": ["system"], "files": ["main.omg"]},
-  {"name": "system", "files": ["filesystem_host.omg"]},
+  {"name": "system", "files": ["filesystem/filesystem_host.omg"]},
   {"name": "omega_language_core", "role": 1, "root": "source/library/core", "files": ["collections/byte_observation.omg"]}
 ]

@@ -1,5 +1,5 @@
 use {omega}/language/core/collections/byte_observation.omg as obs;
-use {system}/filesystem_host.omg as paths;
+use {system}/filesystem/filesystem_host.omg as paths;
 
 machine use_raw(p: @[u8]) -> u8 requires |obs|::no_nul(p) { 42 }
 
