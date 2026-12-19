@@ -31446,6 +31446,298 @@ public machine main() -> u8 {
         ],
     )
 
+
+def source_to_psi_driver_closure_cases():
+    # 1. Case-membership + equality ConditionalOrder: `!(layout in Layout::Reuse) || retained.length == count`
+    cond_header = b"""data Layout [copy] {
+    case Shared;
+    case Reuse;
+}
+
+machine page_plan(count: u64, layout: Layout, retained: @[bool]) -> u64
+    requires !(layout in Layout::Reuse) || retained.length == count
+{
+    match layout in Layout::Reuse {
+        true -> retained.length,
+        false -> count
+    }
+}
+"""
+    pos_cond = cond_header + b"""
+public machine main() -> u8 {
+    let flags: [bool; 2] = [true, false];
+    let a: u64 = page_plan(40u64, Layout::Shared, @flags[0..0]);
+    let b: u64 = page_plan(2u64, Layout::Reuse, @flags[..]);
+    match a == 40u64 && b == 2u64 { true -> 42u8, _ -> 1u8 }
+}
+"""
+    neg_cond = cond_header + b"""
+public machine main() -> u8 {
+    let flags: [bool; 2] = [true, false];
+    let b: u64 = page_plan(3u64, Layout::Reuse, @flags[0..2]);
+    match b == 2u64 { true -> 42u8, _ -> 1u8 }
+}
+"""
+
+    # 2. Nested immutable record place entry bound
+    nested_header = b"""const MAX_ARGS: u64 = 4u64;
+
+data Inner [copy] {
+    count: u64;
+}
+
+data Outer [copy] {
+    inner: Inner;
+}
+
+machine check_inner(rec: Inner) -> u64
+    requires rec.count <= MAX_ARGS
+{
+    rec.count
+}
+"""
+    pos_nested = nested_header + b"""
+machine run_outer(outer: Outer) -> u64 {
+    match outer.inner.count > MAX_ARGS {
+        true -> 0u64,
+        false -> check_inner(outer.inner)
+    }
+}
+
+public machine main() -> u8 {
+    let o: Outer = Outer { inner: Inner { count: 3u64 } };
+    match run_outer(o) == 3u64 { true -> 42u8, _ -> 1u8 }
+}
+"""
+    neg_nested = nested_header + b"""
+machine run_outer(outer: Outer) -> u64 {
+    check_inner(outer.inner)
+}
+
+public machine main() -> u8 {
+    let o: Outer = Outer { inner: Inner { count: 3u64 } };
+    match run_outer(o) == 3u64 { true -> 42u8, _ -> 1u8 }
+}
+"""
+
+    # 3. Subrange transitive slice bound in rf_len_slice_transitive
+    subrange_header = b"""machine lb(items: @[u64]) -> u64
+    ensures result <= items.length
+{
+    0u64
+}
+"""
+    pos_subrange = subrange_header + b"""
+machine write_slot(buf: @mutable [u64], compacted: u64)
+    requires compacted <= buf.length
+{
+    let slot: u64 = lb(@buf[0u64..compacted]);
+    match compacted >= buf.length {
+        true -> {},
+        false -> { buf[slot] = 42u64; }
+    }
+}
+
+public machine main() -> u8 {
+    mutable a: [u64; 2] = [0u64, 0u64];
+    write_slot(@mutable a[0..2], 1u64);
+    match a[0] == 42u64 { true -> 42u8, _ -> 1u8 }
+}
+"""
+    neg_subrange = subrange_header + b"""
+machine write_slot(buf: @mutable [u64], compacted: u64)
+    requires compacted <= buf.length
+{
+    let slot: u64 = lb(@buf[0u64..compacted]);
+    buf[slot] = 42u64;
+}
+
+public machine main() -> u8 {
+    mutable a: [u64; 2] = [0u64, 0u64];
+    write_slot(@mutable a[0..2], 1u64);
+    match a[0] == 42u64 { true -> 42u8, _ -> 1u8 }
+}
+"""
+
+    # 4. Record-field guard_cells_ne (`p.start > p.end || p.end > items.length`, `p.start == p.end`)
+    pos_field_ne = b"""data Span [copy] {
+    start: u64;
+    end: u64;
+}
+
+machine first_item(p: Span, items: @[u64]) -> u64 {
+    transition {
+        p.start > p.end || p.end > items.length -> 0u64,
+        p.start == p.end -> 0u64,
+        _ -> items[p.start]
+    }
+}
+
+public machine main() -> u8 {
+    let a: [u64; 2] = [42u64, 1u64];
+    match first_item(Span { start: 0u64, end: 1u64 }, @a[0..2]) == 42u64 { true -> 42u8, _ -> 1u8 }
+}
+"""
+    neg_field_ne = b"""data Span [copy] {
+    start: u64;
+    end: u64;
+}
+
+machine first_item(p: Span, items: @[u64]) -> u64 {
+    transition {
+        p.start > p.end || p.end > items.length -> 0u64,
+        _ -> items[p.start]
+    }
+}
+
+public machine main() -> u8 {
+    let a: [u64; 2] = [42u64, 1u64];
+    match first_item(Span { start: 0u64, end: 1u64 }, @a[0..2]) == 42u64 { true -> 42u8, _ -> 1u8 }
+}
+"""
+
+    # 5. Record-place exact-const exit, transfer Equal exit, and reversed scalar ensures (`start <= result`)
+    pos_exit = b"""data Outcome [copy] {
+    count: u64;
+    edges: u64;
+}
+
+machine fail_out() -> Outcome
+    ensures result.edges == 0u64
+{
+    Outcome { count: 0u64, edges: 0u64 }
+}
+
+machine walk(n: u64, acc: Outcome) -> Outcome
+    requires acc.edges == 0u64
+    ensures result.edges == 0u64
+    terminates by n
+{
+    transition n == 0u64 {
+        true -> acc,
+        false -> {
+            transition {
+                n == 1u64 -> fail_out(),
+                _ -> walk(n - 1u64, acc)
+            }
+        }
+    }
+}
+
+machine clamp_lo(start: u64, end: u64) -> u64
+    requires start <= end
+    ensures start <= result, result <= end
+    terminates by end - start
+{
+    transition start < end {
+        false -> start,
+        true -> {
+            let middle: u64 = start + (end - start) / 2u64;
+            transition middle >= start && middle < end && middle - start < end - start && end - (middle + 1u64) < end - start {
+                false -> start,
+                true -> clamp_lo(middle + 1u64, end)
+            }
+        }
+    }
+}
+
+public machine main() -> u8 {
+    let seed: Outcome = fail_out();
+    let o: Outcome = walk(2u64, seed);
+    let c: u64 = clamp_lo(10u64, 42u64);
+    match o.edges == 0u64 && c == 42u64 { true -> 42u8, _ -> 1u8 }
+}
+"""
+    neg_exit = b"""data Outcome [copy] {
+    count: u64;
+    edges: u64;
+}
+
+machine walk(n: u64, acc: Outcome) -> Outcome
+    ensures result.edges == 0u64
+{
+    acc
+}
+
+public machine main() -> u8 {
+    let o: Outcome = walk(0u64, Outcome { count: 1u64, edges: 0u64 });
+    match o.edges == 0u64 { true -> 42u8, _ -> 1u8 }
+}
+"""
+
+    # 6. SliceLength monotone residual capacity in guard_slice_term_monotone
+    slice_mono_header = b"""data FieldSpan [copy] {
+    offset: u64;
+    length: u64;
+}
+
+machine cmp_loop(src: @[u8], base: u64, tgt: @[u8]) -> bool
+    requires base <= src.length && tgt.length <= src.length - base
+{
+    true
+}
+"""
+    pos_slice_mono = slice_mono_header + b"""
+machine check_span(backing: @[u8], span: FieldSpan, expected: @[u8]) -> bool {
+    match span.offset <= backing.length && span.length <= backing.length - span.offset && span.length == expected.length {
+        true -> cmp_loop(backing, span.offset, expected),
+        _ -> false
+    }
+}
+
+public machine main() -> u8 {
+    let a: [u8; 4] = [1u8, 2u8, 3u8, 4u8];
+    let b: [u8; 2] = [2u8, 3u8];
+    match check_span(@a[0..4], FieldSpan { offset: 1u64, length: 2u64 }, @b[0..2]) { true -> 42u8, _ -> 1u8 }
+}
+"""
+    neg_slice_mono = slice_mono_header + b"""
+machine check_span(backing: @[u8], span: FieldSpan, expected: @[u8]) -> bool {
+    match span.offset <= backing.length && span.length <= backing.length - span.offset {
+        true -> cmp_loop(backing, span.offset, expected),
+        _ -> false
+    }
+}
+
+public machine main() -> u8 {
+    let a: [u8; 4] = [1u8, 2u8, 3u8, 4u8];
+    let b: [u8; 2] = [2u8, 3u8];
+    match check_span(@a[0..4], FieldSpan { offset: 1u64, length: 2u64 }, @b[0..2]) { true -> 42u8, _ -> 1u8 }
+}
+"""
+
+    p1 = encode([("app", 0)], [], [(0, pos_cond)], 0, b"main", paths=["main.omg"])[0]
+    p2 = encode([("app", 0)], [], [(0, pos_nested)], 0, b"main", paths=["main.omg"])[0]
+    p3 = encode([("app", 0)], [], [(0, pos_subrange)], 0, b"main", paths=["main.omg"])[0]
+    p4 = encode([("app", 0)], [], [(0, pos_field_ne)], 0, b"main", paths=["main.omg"])[0]
+    p5 = encode([("app", 0)], [], [(0, pos_exit)], 0, b"main", paths=["main.omg"])[0]
+    p6 = encode([("app", 0)], [], [(0, pos_slice_mono)], 0, b"main", paths=["main.omg"])[0]
+
+    n1, _, _, n1r = encode([("app", 0)], [], [(0, neg_cond)], 0, b"main", paths=["main.omg"])
+    n2, _, _, n2r = encode([("app", 0)], [], [(0, neg_nested)], 0, b"main", paths=["main.omg"])
+    n3, _, _, n3r = encode([("app", 0)], [], [(0, neg_subrange)], 0, b"main", paths=["main.omg"])
+    n4, _, _, n4r = encode([("app", 0)], [], [(0, neg_field_ne)], 0, b"main", paths=["main.omg"])
+    n5, _, _, n5r = encode([("app", 0)], [], [(0, neg_exit)], 0, b"main", paths=["main.omg"])
+    n6, _, _, n6r = encode([("app", 0)], [], [(0, neg_slice_mono)], 0, b"main", paths=["main.omg"])
+    return (
+        [
+            ("cond-case-membership-eq-pr150", p1, 42),
+            ("nested-imm-record-place-pr150", p2, 42),
+            ("subrange-rf-len-transitive-pr150", p3, 42),
+            ("record-field-cells-ne-pr150", p4, 42),
+            ("exit-const-transfer-and-rev-scalar-pr150", p5, 42),
+            ("slice-len-monotone-residual-pr150", p6, 42),
+        ],
+        [
+            ("cond-case-membership-mismatch-pr150", n1, (2, n1r[0][1] + neg_cond.index(b"page_plan(3u64"))),
+            ("nested-imm-record-unguarded-pr150", n2, (2, n2r[0][1] + neg_nested.index(b"check_inner(outer.inner)"))),
+            ("subrange-rf-len-unguarded-pr150", n3, (2, n3r[0][1] + neg_subrange.index(b"buf[slot]"))),
+            ("record-field-cells-ne-missing-pr150", n4, (2, n4r[0][1] + neg_field_ne.index(b"items[p.start]"))),
+            ("exit-const-missing-req-pr150", n5, (2, n5r[0][1] + neg_exit.index(b"ensures result.edges == 0u64"))),
+            ("slice-len-monotone-missing-eq-pr150", n6, (2, n6r[0][1] + neg_slice_mono.index(b"cmp_loop(backing"))),
+        ],
+    )
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -31917,6 +32209,9 @@ if __name__ == "__main__":
     tr_pr152_pos, tr_pr152_neg = terminates_arrow_and_weighted_polynomial_rank_cases()
     programs.extend(tr_pr152_pos)
     refusals.extend(tr_pr152_neg)
+    sd_pr150_pos, sd_pr150_neg = source_to_psi_driver_closure_cases()
+    programs.extend(sd_pr150_pos)
+    refusals.extend(sd_pr150_neg)
     run_cases(__doc__, programs, refusals)
 
 

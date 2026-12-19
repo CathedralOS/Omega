@@ -937,9 +937,14 @@ machine OmegaScalarCompiler::parameter_order(
         let gval: i32 = (is_bool * flag_want) + ((1 - is_bool) * row.minimum);
         let gfield: i32 = row.maximum;
         let goff: i32 = (gfield >= 0) * row.ceiling_high;
-        transition (bound_strict >= need) && (row.right_field < 0) &&
-            (row.root == left) && (row.offset == left_offset) &&
-            (row.right == right) && (row.right_offset == offset) &&
+        let order_ok: i32 = (row.right_field < 0) &&
+            ((((bound_strict == 1) || ((need == 0) && ((bound_strict == 0) || (bound_strict == 2)))) &&
+              (row.root == left) && (row.offset == left_offset) &&
+              (row.right == right) && (row.right_offset == offset)) ||
+             ((bound_strict == 2) && (need == 0) &&
+              (row.right == left) && (row.right_offset == left_offset) &&
+              (row.root == right) && (row.offset == offset)));
+        transition (order_ok == 1) &&
             (self.preserve_entry_place(state_index, before, flag_slot, goff) == 1) &&
             (self.place_cond_guard_discharged(state_index, before, flag_slot, goff, gfield,
                 self.cond_guard_place_type(flag_slot, gfield), is_ne, gval, guard, truth) == 1) {
@@ -4633,9 +4638,50 @@ machine OmegaScalarCompiler::rf_len_slice_transitive(
     slot: i32, guard: i32, truth: i32, need_strict: i32
 ) -> i32 {
     let arg_slot: i32 = self.arg_slice_param_slot(arg);
-    transition (arg_slot >= 0) && (arg_slot < 65536) {
-        true -> self.parameter_order(source, state_index, before, arg_slot, 8, slot, 8, guard, truth, need_strict)
-        _ -> 0
+    transition (arg_slot >= 0) && (arg_slot < 65536) &&
+        (self.parameter_order(source, state_index, before, arg_slot, 8, slot, 8, guard, truth, need_strict) == 1) {
+        true -> 1
+        _ -> subrange_kind()
+    }
+    machine subrange_kind() {
+        transition (arg >= 0) && (self.derived_order_depth < 4) {
+            true -> check_kind()
+            _ -> 0
+        }
+    }
+    machine check_kind() {
+        transition self.value_kinds[arg] {
+            OmegaCheckedValueKind::SliceSubrange -> subrange_bound(self.slice_subranges[arg])
+            _ -> 0
+        }
+    }
+    machine subrange_bound(sub: OmegaSliceSubrange) {
+        let len_expr: i32 = self.subrange_exact_length_expr(state_index, sub);
+        transition (len_expr >= 0) && (self.stable_predicate(state_index, len_expr) == 1) {
+            true -> prove_upper(len_expr, sub.end)
+            _ -> try_end(sub.end)
+        }
+    }
+    machine prove_upper(expr: i32, fallback_end: i32) {
+        self.derived_order_depth = self.derived_order_depth + 1;
+        let ok: i32 = self.prove_index_at_length(source, state_index, before, expr, slot, guard, truth, need_strict);
+        self.derived_order_depth = self.derived_order_depth - 1;
+        transition ok {
+            1 -> 1
+            _ -> try_end(fallback_end)
+        }
+    }
+    machine try_end(end_expr: i32) {
+        transition (end_expr >= 0) && (self.stable_predicate(state_index, end_expr) == 1) {
+            true -> prove_end(end_expr)
+            _ -> 0
+        }
+    }
+    machine prove_end(end_expr: i32) {
+        self.derived_order_depth = self.derived_order_depth + 1;
+        let ok: i32 = self.prove_index_at_length(source, state_index, before, end_expr, slot, guard, truth, need_strict);
+        self.derived_order_depth = self.derived_order_depth - 1;
+        return ok;
     }
 }
 

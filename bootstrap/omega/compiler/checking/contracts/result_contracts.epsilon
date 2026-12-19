@@ -209,6 +209,13 @@ machine OmegaScalarCompiler::record_result_exit_bounds(@mutable self, source: @[
     machine scalar_leaf(kind: i32, row: OmegaBinaryExpressionSyntax) {
         transition (kind != 2) && (self.is_result_binding(source, row.left) == 1) {
             true -> dispatch_kind(kind, row)
+            _ -> scalar_leaf_rhs(kind, row)
+        }
+    }
+    machine scalar_leaf_rhs(kind: i32, row: OmegaBinaryExpressionSyntax) {
+        transition (kind != 2) && (self.is_result_binding(source, row.right) == 1) &&
+            (self.is_reversible_comparison(row.operator) == 1) {
+            true -> dispatch_kind(kind, self.flip_exit_comparison(row))
             _ -> record_param_field_pair_op(row)
         }
     }
@@ -1397,6 +1404,13 @@ machine OmegaScalarCompiler::transfer_exit_predicate_holds(
         let kind: i32 = self.state_types[state_index];
         transition self.is_result_binding(source, row.left) {
             1 -> dispatch_kind(kind, row)
+            _ -> leaf_rhs(kind, row)
+        }
+    }
+    machine leaf_rhs(kind: i32, row: OmegaBinaryExpressionSyntax) {
+        transition (self.is_result_binding(source, row.right) == 1) &&
+            (self.is_reversible_comparison(row.operator) == 1) {
+            true -> dispatch_kind(kind, self.flip_exit_comparison(row))
             _ -> field_path(row, self.resolve_result_field_path(source, state_index, row.left))
         }
     }
@@ -1528,7 +1542,28 @@ machine OmegaScalarCompiler::transfer_exit_predicate_holds(
             OmegaBinaryOperatorKind::Less -> field_rhs(row.right, field, field_kind, 1)
             OmegaBinaryOperatorKind::GreaterEqual -> field_lower_rhs(row.right, field, field_kind, 0)
             OmegaBinaryOperatorKind::Greater -> field_lower_rhs(row.right, field, field_kind, 1)
+            OmegaBinaryOperatorKind::Equal -> field_eq_const(row.right, field, field_kind)
             _ -> 0
+        }
+    }
+    machine field_eq_const(right_expr: i32, field: i32, field_kind: i32) {
+        transition self.resolve_exit_const_word(source, state_index, right_expr, field_kind) == 1 {
+            true -> field_eq_const_scan(field, self.literal_value, self.literal_high, 0)
+            _ -> 0
+        }
+    }
+    machine field_eq_const_scan(field: i32, low: i32, high: i32, offset: i32) {
+        transition offset < self.result_field_bound_count[target] {
+            true -> field_eq_const_row(field, low, high, offset,
+                self.result_field_bounds[self.result_field_bound_first[target] + offset])
+            _ -> 0
+        }
+    }
+    machine field_eq_const_row(field: i32, low: i32, high: i32, offset: i32, b: OmegaResultFieldBound) {
+        transition (b.outer_field < 0) && (b.field == field) && (b.is_slice_len == 8) &&
+            (b.param_offset == low) && (b.strict == high) {
+            true -> 1
+            _ -> field_eq_const_scan(field, low, high, offset + 1)
         }
     }
     machine field_lower_rhs(right_expr: i32, field: i32, field_kind: i32, strict: i32) {
@@ -1965,6 +2000,13 @@ machine OmegaScalarCompiler::prove_result_predicate(
     machine subject_kind(row: OmegaBinaryExpressionSyntax) {
         transition self.is_result_binding(source, row.left) {
             1 -> require_result(row)
+            _ -> subject_kind_rhs(row)
+        }
+    }
+    machine subject_kind_rhs(row: OmegaBinaryExpressionSyntax) {
+        transition (self.is_result_binding(source, row.right) == 1) &&
+            (self.is_reversible_comparison(row.operator) == 1) {
+            true -> require_result(self.flip_exit_comparison(row))
             _ -> field_result_path(row, self.resolve_result_field_path(source, state_index, row.left))
         }
     }
@@ -5776,6 +5818,36 @@ machine OmegaScalarCompiler::prove_result_field_pair_order(
     }
 }
 
+machine OmegaScalarCompiler::is_reversible_comparison(@mutable self, op: OmegaBinaryOperatorKind) -> i32 {
+    transition op {
+        OmegaBinaryOperatorKind::Less -> 1
+        OmegaBinaryOperatorKind::LessEqual -> 1
+        OmegaBinaryOperatorKind::Greater -> 1
+        OmegaBinaryOperatorKind::GreaterEqual -> 1
+        OmegaBinaryOperatorKind::Equal -> 1
+        OmegaBinaryOperatorKind::NotEqual -> 1
+        _ -> 0
+    }
+}
+
+machine OmegaScalarCompiler::flip_comparison_op(@mutable self, op: OmegaBinaryOperatorKind) -> OmegaBinaryOperatorKind {
+    transition op {
+        OmegaBinaryOperatorKind::Less -> OmegaBinaryOperatorKind::Greater
+        OmegaBinaryOperatorKind::LessEqual -> OmegaBinaryOperatorKind::GreaterEqual
+        OmegaBinaryOperatorKind::Greater -> OmegaBinaryOperatorKind::Less
+        OmegaBinaryOperatorKind::GreaterEqual -> OmegaBinaryOperatorKind::LessEqual
+        _ -> op
+    }
+}
+
+machine OmegaScalarCompiler::flip_exit_comparison(@mutable self, row: OmegaBinaryExpressionSyntax) -> OmegaBinaryExpressionSyntax {
+    let flipped: OmegaBinaryExpressionSyntax = row;
+    flipped.left = row.right;
+    flipped.right = row.left;
+    flipped.operator = self.flip_comparison_op(row.operator);
+    return flipped;
+}
+
 machine OmegaScalarCompiler::is_result_binding(@mutable self, source: @[u8], expression: i32) -> i32 {
     let row: OmegaExpressionSyntax = self.parser.expressions[expression];
     transition row.kind { OmegaExpressionKind::Path -> path(row) _ -> 0 }
@@ -6176,6 +6248,12 @@ machine OmegaScalarCompiler::place_cond_guard_discharged(
     machine check_unsigned() {
         transition (omega_unsigned_width(kind) > 0) && (val >= 0) {
             true -> dispatch_unsigned()
+            _ -> check_sum()
+        }
+    }
+    machine check_sum() {
+        transition (self.inhabited_sum(kind) == 1) && (val >= 0) {
+            true -> check_one(OmegaGuardGoal::PlaceCaseTag(lroot, off, val, is_ne))
             _ -> 0
         }
     }
@@ -6543,9 +6621,18 @@ machine OmegaScalarCompiler::prove_result_field_exact_const(
     }
     machine place_origin() {
         let origin: i32 = self.immutable_value_source(value);
-        transition (origin >= 0) && (origin != value) {
-            true -> self.prove_result_field_exact_const(source, state_index, before, origin,
-                field, low, high, guard, truth, depth - 1)
+        transition (origin >= 0) && (origin != value) &&
+            (self.prove_result_field_exact_const(source, state_index, before, origin,
+                field, low, high, guard, truth, depth - 1) == 1) {
+            true -> 1
+            _ -> place_field_bound()
+        }
+    }
+    machine place_field_bound() {
+        transition (high == 0) && (low >= 0) && (self.immutable_record_place(state_index, value) == 1) {
+            true -> self.prove_place_bound(source, state_index, before,
+                self.place_roots[value], self.place_offsets[value] + self.field_offsets[field],
+                field, self.field_types[field], low, low, guard, truth)
             _ -> 0
         }
     }
