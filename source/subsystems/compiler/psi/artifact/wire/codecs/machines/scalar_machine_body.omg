@@ -2439,12 +2439,15 @@ machine subslice(
 // EstablishElementView / EstablishMutableElementView name both the descriptor
 // and the source element declaration. A matching integer width alone does not
 // identify the type.
-machine establish_byte_view(
+public machine establish_byte_view(
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor,
     op: @mutable ScalarOperation,
     locals: @mutable |local_records|::Locals,
-    produced: @|result_wire|::DecodeOperationResult
+    produced: @|result_wire|::DecodeOperationResult,
+    layout: @FieldLayout,
+    entry: bool,
+    records: @mutable |inputs|::Table
 ) -> bool {
     let writable: bool = op.kind == |structural|::OP_ESTABLISH_MUTABLE_ELEMENT_VIEW;
     let expected_access: u8 = match writable {
@@ -2463,9 +2466,34 @@ machine establish_byte_view(
         destination.status != |err|::CODEC_OK || result == 0 || result > locals.slots.length || |local_records|::local_id(locals, destination.value) != result ->
             false,
         !locals.slots[result - 1].byte_view || locals.slots[result - 1].view_mutable != writable || status != |err|::CODEC_OK -> false,
-        element.status != |err|::CODEC_OK || source.path.len != 0 || source.access != expected_access -> false,
+        element.status != |err|::CODEC_OK || source.access != expected_access -> false,
         !byte_is(bytes, pos, |structural|::ELEMENT_VIEW_REGION_WHOLE_COLLECTION) -> false,
         place == 0 || place > locals.slots.length -> false,
+        source.path.len > 0 -> {
+            let record: |local_records|::Place = locals.slots[place - 1];
+            let target: |local_records|::Place = locals.slots[result - 1];
+            let member: |local_records|::Member = |local_records|::copy_member(locals, place, @source.path);
+            let source_element: ScalarType = local_field_type(layout, place, member.first);
+            let target_element: ScalarType = view_scalar_type(target);
+            transition {
+                !record.live || record.byte_view || record.extent != 0 || element.value == 0 -> false,
+                member.storage == 0 || member.nested || member.width == 0 || member.first >= record.count || member.width > record.count - member.first -> false,
+                target.element_storage != 0 && target.element_storage != element.value -> false,
+                view_stride(target_element) == 0 || !same_type(source_element, target_element) -> false,
+                writable && (|local_records|::is_shared(locals, place) || record.requirements.end != 0) -> false,
+                !mark_address(locals, layout, records, place, entry) -> false,
+                !|local_records|::establish(produced, op.id, locals).live -> false,
+                _ -> {
+                    locals.open_reference = result;
+                    locals.slots[result - 1].origin = place;
+                    op.left = result;
+                    op.right = place;
+                    op.constant = member.width;
+                    op.runtime_index.field = member.first +| 1;
+                    true
+                }
+            }
+        },
         _ -> {
             let array: |local_records|::Place = locals.slots[place - 1];
             let target: |local_records|::Place = locals.slots[result - 1];
@@ -2574,7 +2602,7 @@ machine read_operands(
         locals.open_reference != 0 && op.kind != |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED && (local_record_operation(op.kind) || op.kind == |structural|::OP_PRIMITIVE_SCALAR_READ) ->
             false,
         op.kind == |structural|::OP_ESTABLISH_ELEMENT_VIEW || op.kind == |structural|::OP_ESTABLISH_MUTABLE_ELEMENT_VIEW ->
-            establish_byte_view(bytes, pos, op, locals, produced),
+            establish_byte_view(bytes, pos, op, locals, produced, layout, entry, records),
         produced.prefix.slot_id > 0 && produced.prefix.slot_id <= locals.slots.length && locals.slots[produced.prefix.slot_id - 1].byte_view && op.kind != |structural|::OP_STRUCTURAL_LEAF_COPY ->
             false,
         op.kind == |storage_ops|::OP_ESTABLISH_REFERENCE -> establish_reference(bytes, pos, op, locals, produced, layout, entry, records),
@@ -5489,6 +5517,15 @@ machine check_array_reads(
                             false -> place
                         }
                     )
+                },
+                view && runtime.field != 0 -> {
+                    match operation.right >(body.layout.parameters.span.count as u64) && operation.right <= definitions.storage.length {
+                        true -> {
+                            definitions.storage[operation.right - 1] = true;
+                        },
+                        false -> {}
+                    };
+                    true
                 },
                 view -> array_use(table, body, definitions, slot, operation.right, true),
                 runtime.field == 0 && !array_use(table, body, definitions, slot, place, array_write || runtime.value != 0) -> false,
