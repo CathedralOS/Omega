@@ -258,11 +258,34 @@ fn recover_over_unsealed(
                     crate::allocation::RegisterHomeError::FunctionMismatch { function: index },
                 ));
             }
-            if home_reuse.has_matching(env_id, index, legality, ranges) {
+            let selected = selected_plan.functions.get(index);
+            let refined = ipra_ctx.as_ref().zip(selected).and_then(|(ctx, sel)| {
+                match crate::allocation::assignment::home_assignment::compute::ipra::refine_caller_legality(
+                    sel,
+                    legality,
+                    ranges,
+                    physical,
+                    ctx,
+                    home_reuse.ipra(),
+                ) {
+                    std::borrow::Cow::Owned(refined) => Some(refined),
+                    std::borrow::Cow::Borrowed(_) => None,
+                }
+            });
+            if home_reuse.has_matching(env_id, index, legality, refined.as_ref(), ranges) {
+                if ipra_eligible
+                    && let (Some(ctx), Some(sel)) = (&ipra_ctx, selected)
+                    && home_reuse.ipra().get(sel.machine).is_none()
+                    && let Some(homes) = home_reuse.cached_homes(index).cloned()
+                {
+                    home_reuse
+                        .ipra_mut()
+                        .record_function(sel, &homes, physical, ctx);
+                }
                 return Ok(());
             }
             if let Some((err, mut local_pressure)) =
-                home_reuse.take_matching_failure(env_id, index, legality, ranges)
+                home_reuse.take_matching_failure(env_id, index, legality, refined.as_ref(), ranges)
             {
                 let remapped_err = remap_home_error_function(err, 0);
                 local_pressure.reverse();
@@ -275,18 +298,7 @@ fn recover_over_unsealed(
                 failing.push((index, remapped_err, local_pressure));
                 return Ok(());
             }
-            let selected = selected_plan.functions.get(index);
-            let refined = ipra_ctx.as_ref().zip(selected).map(|(ctx, sel)| {
-                    crate::allocation::assignment::home_assignment::compute::ipra::refine_caller_legality(
-                        sel,
-                        legality,
-                        ranges,
-                        physical,
-                        ctx,
-                        home_reuse.ipra(),
-                    )
-                });
-            let effective_legality = refined.as_deref().unwrap_or(legality.as_ref());
+            let effective_legality = refined.as_ref().unwrap_or(legality.as_ref());
             let mut local_pressure = Vec::new();
             match crate::allocation::assignment::home_assignment::compute::compute_function_with_avoided_views_and_scratch(
                     crate::allocation::assignment::home_assignment::compute::PlacementInputs {
@@ -313,6 +325,7 @@ fn recover_over_unsealed(
                             env_id,
                             index,
                             std::sync::Arc::clone(legality),
+                            refined.map(std::sync::Arc::new),
                             std::sync::Arc::clone(ranges),
                             homes,
                         );
@@ -434,23 +447,27 @@ fn recover_over_unsealed(
             let mut item = item?;
             // Use the same finalized direct callees as the recovery probes.
             // Do not change a function whose summary a caller may have used.
-            if let Some(context) = &ipra_ctx
+            let item_refined = ipra_ctx.as_ref().and_then(|context| {
+                match crate::allocation::home_assignment::compute::ipra::refine_caller_legality(
+                    &item.function,
+                    &item.legality,
+                    &item.ranges,
+                    physical,
+                    context,
+                    home_reuse.ipra(),
+                ) {
+                    std::borrow::Cow::Owned(refined) => Some(std::sync::Arc::new(refined)),
+                    std::borrow::Cow::Borrowed(_) => None,
+                }
+            });
+            if let Some(refined) = item_refined.as_deref()
                 && search.post_coloring_coalescing
                 && crate::allocation::home_assignment::compute::placement::exchanges_enabled()
                 && home_reuse.ipra().get(item.legality.machine).is_none()
-                && let std::borrow::Cow::Owned(refined) =
-                    crate::allocation::home_assignment::compute::ipra::refine_caller_legality(
-                        &item.function,
-                        &item.legality,
-                        &item.ranges,
-                        physical,
-                        context,
-                        home_reuse.ipra(),
-                    )
             {
                 crate::allocation::home_assignment::compute::placement::reuse_caller_scratch(
                     item.func_idx,
-                    &refined,
+                    refined,
                     &item.ranges,
                     physical,
                     &mut item.homes,
@@ -464,6 +481,7 @@ fn recover_over_unsealed(
                 env_id,
                 item.func_idx,
                 std::sync::Arc::clone(&item.legality),
+                item_refined,
                 std::sync::Arc::clone(&item.ranges),
                 item.homes,
             );

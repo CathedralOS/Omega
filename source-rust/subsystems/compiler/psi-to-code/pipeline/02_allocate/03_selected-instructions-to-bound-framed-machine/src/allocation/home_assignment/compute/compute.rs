@@ -68,15 +68,109 @@ pub(crate) struct FunctionHomeReuse {
 
 struct ReusableFunctionHomes {
     legality: Arc<FunctionAllocationLegality>,
+    refined_legality: Option<Arc<FunctionAllocationLegality>>,
     ranges: Arc<FunctionLiveRanges>,
     homes: FunctionRegisterHomes,
 }
 
 struct ReusableFunctionFailure {
     legality: Arc<FunctionAllocationLegality>,
+    refined_legality: Option<Arc<FunctionAllocationLegality>>,
     ranges: Arc<FunctionLiveRanges>,
     error: RegisterHomeError,
     pressure: Vec<RegisterHomeError>,
+}
+
+fn refined_legality_matches(
+    prior: Option<&FunctionAllocationLegality>,
+    current: Option<&FunctionAllocationLegality>,
+) -> bool {
+    match (prior, current) {
+        (None, None) => true,
+        (Some(prev), Some(curr)) => prev == curr,
+        (None, Some(_)) | (Some(_), None) => false,
+    }
+}
+
+fn homes_admitted_by_legality(
+    homes: &FunctionRegisterHomes,
+    legality: &FunctionAllocationLegality,
+) -> bool {
+    if homes.machine != legality.machine {
+        return false;
+    }
+    let assignments_sorted = homes
+        .assignments
+        .windows(2)
+        .all(|pair| pair[0].virtual_register < pair[1].virtual_register);
+    for register in &legality.virtual_registers {
+        if register.spans.is_empty() {
+            continue;
+        }
+        if !register.entry_transitions.is_empty() {
+            return false;
+        }
+        let home = if assignments_sorted {
+            homes
+                .assignments
+                .binary_search_by_key(&register.virtual_register, |entry| entry.virtual_register)
+                .ok()
+                .map(|pos| &homes.assignments[pos])
+        } else {
+            homes
+                .assignments
+                .iter()
+                .find(|entry| entry.virtual_register == register.virtual_register)
+        };
+        let Some(home) = home else {
+            return false;
+        };
+        if home.class != register.class
+            || !register
+                .spans
+                .iter()
+                .all(|span| span.candidates.contains(&home.view))
+            || !register
+                .early_clobber_points
+                .iter()
+                .all(|point| point.candidates.contains(&home.view))
+        {
+            return false;
+        }
+    }
+    true
+}
+
+impl ReusableFunctionHomes {
+    fn matches_inputs(
+        &self,
+        legality: &Arc<FunctionAllocationLegality>,
+        refined_legality: Option<&FunctionAllocationLegality>,
+        ranges: &Arc<FunctionLiveRanges>,
+    ) -> bool {
+        if !(Arc::ptr_eq(&self.legality, legality) || self.legality == *legality)
+            || !(Arc::ptr_eq(&self.ranges, ranges) || self.ranges == *ranges)
+        {
+            return false;
+        }
+        if refined_legality_matches(self.refined_legality.as_deref(), refined_legality) {
+            return true;
+        }
+        homes_admitted_by_legality(&self.homes, refined_legality.unwrap_or(legality.as_ref()))
+    }
+}
+
+impl ReusableFunctionFailure {
+    fn matches_inputs(
+        &self,
+        legality: &Arc<FunctionAllocationLegality>,
+        refined_legality: Option<&FunctionAllocationLegality>,
+        ranges: &Arc<FunctionLiveRanges>,
+    ) -> bool {
+        (Arc::ptr_eq(&self.legality, legality) || self.legality == *legality)
+            && (Arc::ptr_eq(&self.ranges, ranges) || self.ranges == *ranges)
+            && refined_legality_matches(self.refined_legality.as_deref(), refined_legality)
+    }
 }
 
 impl FunctionHomeReuse {
@@ -117,6 +211,7 @@ impl FunctionHomeReuse {
         register_environment: TargetRegisterEnvironmentIdentity,
         index: usize,
         legality: Arc<FunctionAllocationLegality>,
+        refined_legality: Option<Arc<FunctionAllocationLegality>>,
         ranges: Arc<FunctionLiveRanges>,
         homes: FunctionRegisterHomes,
     ) {
@@ -131,6 +226,7 @@ impl FunctionHomeReuse {
         }
         self.functions[index] = Some(ReusableFunctionHomes {
             legality,
+            refined_legality,
             ranges,
             homes,
         });
@@ -144,6 +240,7 @@ impl FunctionHomeReuse {
         register_environment: TargetRegisterEnvironmentIdentity,
         index: usize,
         legality: &Arc<FunctionAllocationLegality>,
+        refined_legality: Option<&FunctionAllocationLegality>,
         ranges: &Arc<FunctionLiveRanges>,
     ) -> bool {
         self.register_environment == Some(register_environment)
@@ -151,10 +248,14 @@ impl FunctionHomeReuse {
                 .functions
                 .get(index)
                 .and_then(Option::as_ref)
-                .is_some_and(|prior| {
-                    (Arc::ptr_eq(&prior.legality, legality) || prior.legality == *legality)
-                        && (Arc::ptr_eq(&prior.ranges, ranges) || prior.ranges == *ranges)
-                })
+                .is_some_and(|prior| prior.matches_inputs(legality, refined_legality, ranges))
+    }
+
+    pub(crate) fn cached_homes(&self, index: usize) -> Option<&FunctionRegisterHomes> {
+        self.functions
+            .get(index)
+            .and_then(Option::as_ref)
+            .map(|entry| &entry.homes)
     }
 
     pub(crate) fn take_matching_failure(
@@ -162,6 +263,7 @@ impl FunctionHomeReuse {
         register_environment: TargetRegisterEnvironmentIdentity,
         index: usize,
         legality: &Arc<FunctionAllocationLegality>,
+        refined_legality: Option<&FunctionAllocationLegality>,
         ranges: &Arc<FunctionLiveRanges>,
     ) -> Option<(RegisterHomeError, Vec<RegisterHomeError>)> {
         if self.register_environment != Some(register_environment) {
@@ -171,10 +273,7 @@ impl FunctionHomeReuse {
             .failures
             .get(index)
             .and_then(Option::as_ref)
-            .is_some_and(|prior| {
-                (Arc::ptr_eq(&prior.legality, legality) || prior.legality == *legality)
-                    && (Arc::ptr_eq(&prior.ranges, ranges) || prior.ranges == *ranges)
-            });
+            .is_some_and(|prior| prior.matches_inputs(legality, refined_legality, ranges));
         if !matches {
             return None;
         }
@@ -190,6 +289,7 @@ impl FunctionHomeReuse {
             .map(|entry| entry.homes)
     }
 
+    #[cfg(test)]
     pub(crate) fn compute(
         &mut self,
         register_environment: TargetRegisterEnvironmentIdentity,
@@ -231,21 +331,20 @@ impl FunctionHomeReuse {
             self.ipra.clear();
         }
         if let Some(Some(prior)) = self.functions.get(index)
-            && (Arc::ptr_eq(&prior.legality, legality) || prior.legality == *legality)
-            && (Arc::ptr_eq(&prior.ranges, ranges) || prior.ranges == *ranges)
+            && prior.matches_inputs(legality, refined_legality, ranges)
         {
             let homes = prior.homes.clone();
             return Ok(homes);
         }
         if let Some(Some(prior)) = self.failures.get(index)
-            && (Arc::ptr_eq(&prior.legality, legality) || prior.legality == *legality)
-            && (Arc::ptr_eq(&prior.ranges, ranges) || prior.ranges == *ranges)
+            && prior.matches_inputs(legality, refined_legality, ranges)
         {
             self.pressure.extend(prior.pressure.iter().cloned());
             return Err(prior.error.clone());
         }
         let mut local_pressure = Vec::new();
         let effective_legality = refined_legality.unwrap_or(legality.as_ref());
+        let stored_refined = refined_legality.map(|refined| Arc::new(refined.clone()));
         let homes = match compute_function_with_avoided_views_and_scratch(
             PlacementInputs {
                 function: index,
@@ -267,6 +366,7 @@ impl FunctionHomeReuse {
                     }
                     self.failures[index] = Some(ReusableFunctionFailure {
                         legality: Arc::clone(legality),
+                        refined_legality: stored_refined,
                         ranges: Arc::clone(ranges),
                         error: error.clone(),
                         pressure: local_pressure.clone(),
@@ -281,6 +381,7 @@ impl FunctionHomeReuse {
         }
         self.functions[index] = Some(ReusableFunctionHomes {
             legality: Arc::clone(legality),
+            refined_legality: stored_refined,
             ranges: Arc::clone(ranges),
             homes: homes.clone(),
         });
@@ -311,49 +412,37 @@ impl FunctionHomeReuse {
         for (index, (legality, ranges)) in
             legality_functions.iter().zip(range_functions).enumerate()
         {
-            if let Some(Some(prior)) = self.functions.get(index)
-                && Arc::ptr_eq(&prior.legality, legality)
-                && Arc::ptr_eq(&prior.ranges, ranges)
-            {
-                continue;
-            }
             if legality.machine != ranges.machine {
                 return Err(RegisterHomeError::FunctionMismatch { function: index });
-            }
-            if let Some(Some(prior)) = self.functions.get(index)
-                && prior.legality == *legality
-                && prior.ranges == *ranges
-            {
-                continue;
             }
             let selected = selected_plan.functions.get(index);
             // Retry on the rewritten live ranges. Only use completed callees
             // from the immutable batch snapshot, never a parallel job's output.
-            if let (Some((context, summaries)), Some(body)) = (callees, selected)
-                && let std::borrow::Cow::Owned(refined) = ipra::refine_caller_legality(
-                    body, legality, ranges, physical, context, summaries,
-                )
+            let refined = callees
+                .zip(selected)
+                .and_then(|((context, summaries), body)| {
+                    match ipra::refine_caller_legality(
+                        body, legality, ranges, physical, context, summaries,
+                    ) {
+                        std::borrow::Cow::Owned(refined) => Some(refined),
+                        std::borrow::Cow::Borrowed(_) => None,
+                    }
+                });
+            if let Some(Some(prior)) = self.functions.get(index)
+                && prior.matches_inputs(legality, refined.as_ref(), ranges)
             {
-                self.compute_with_refined(
-                    register_environment,
-                    index,
-                    legality,
-                    Some(&refined),
-                    ranges,
-                    selected,
-                    physical,
-                    0,
-                    &[],
-                )?;
                 continue;
             }
-            self.compute(
+            self.compute_with_refined(
                 register_environment,
                 index,
                 legality,
+                refined.as_ref(),
                 ranges,
                 selected,
                 physical,
+                0,
+                &[],
             )?;
         }
         Ok(())
@@ -427,21 +516,24 @@ pub(crate) fn compute_terminal_register_homes(
             let selected = selected_plan.functions.get(index);
             let homes = match reuse.as_deref_mut() {
                 Some(reuse) => {
-                    let refined = selected.map(|sel| {
-                        ipra::refine_caller_legality(
+                    let refined = selected.and_then(|sel| {
+                        match ipra::refine_caller_legality(
                             sel,
                             fn_legality,
                             fn_ranges,
                             environment.physical(),
                             &ctx,
                             reuse.ipra(),
-                        )
+                        ) {
+                            std::borrow::Cow::Owned(refined) => Some(refined),
+                            std::borrow::Cow::Borrowed(_) => None,
+                        }
                     });
                     let homes = reuse.compute_with_refined(
                         register_environment,
                         index,
                         fn_legality,
-                        refined.as_deref(),
+                        refined.as_ref(),
                         fn_ranges,
                         selected,
                         environment.physical(),
@@ -632,17 +724,17 @@ mod tests {
         ));
         assert!(
             reuse
-                .take_matching_failure(other_env.identity(), 1, &legality, &ranges)
+                .take_matching_failure(other_env.identity(), 1, &legality, None, &ranges)
                 .is_none()
         );
         let (retained_err, retained_pressure) = reuse
-            .take_matching_failure(env.identity(), 1, &legality, &ranges)
+            .take_matching_failure(env.identity(), 1, &legality, None, &ranges)
             .expect("identical legality and ranges should reuse the retained failure");
         assert_eq!(retained_err, err);
         assert_eq!(retained_pressure, vec![err.clone()]);
         assert!(
             reuse
-                .take_matching_failure(env.identity(), 1, &legality, &ranges)
+                .take_matching_failure(env.identity(), 1, &legality, None, &ranges)
                 .is_none()
         );
 
@@ -654,6 +746,7 @@ mod tests {
             env.identity(),
             1,
             Arc::clone(&legality),
+            None,
             Arc::clone(&ranges),
             FunctionRegisterHomes {
                 machine,
@@ -666,9 +759,171 @@ mod tests {
         );
         assert!(
             reuse
-                .take_matching_failure(env.identity(), 1, &legality, &ranges)
+                .take_matching_failure(env.identity(), 1, &legality, None, &ranges)
                 .is_none()
         );
+    }
+
+    #[test]
+    fn function_home_reuse_checks_refined_legality_for_cached_homes_and_failures() {
+        let env = baseline_target_register_environment(NativeTarget::linux_arm64()).unwrap();
+        let gpr_class = env.physical().model().views[0].class;
+        let class_views: Vec<RegisterViewId> = env
+            .physical()
+            .model()
+            .views
+            .iter()
+            .filter(|v| v.class == gpr_class && v.allocatable)
+            .map(|v| v.id)
+            .collect();
+        let view_a = class_views[0];
+        let view_b = class_views[1];
+        let machine = MachineId::new(2).unwrap();
+
+        let make_legality = |v0_views: &[RegisterViewId], v1_views: &[RegisterViewId]| {
+            Arc::new(FunctionAllocationLegality {
+                machine,
+                virtual_registers: vec![
+                    VirtualRegisterAllocationLegality {
+                        virtual_register: VirtualRegisterId(0),
+                        class: gpr_class,
+                        spans: vec![VirtualLegalitySpan {
+                            block: SelectedBlockId(0),
+                            start: LiveRangePoint(0),
+                            end: LiveRangePoint(10),
+                            candidates: Arc::from(v0_views),
+                        }],
+                        early_clobber_points: Vec::new(),
+                        entry_transitions: Vec::new(),
+                    },
+                    VirtualRegisterAllocationLegality {
+                        virtual_register: VirtualRegisterId(1),
+                        class: gpr_class,
+                        spans: vec![VirtualLegalitySpan {
+                            block: SelectedBlockId(0),
+                            start: LiveRangePoint(0),
+                            end: LiveRangePoint(10),
+                            candidates: Arc::from(v1_views),
+                        }],
+                        early_clobber_points: Vec::new(),
+                        entry_transitions: Vec::new(),
+                    },
+                ],
+            })
+        };
+        let range_of = |id: u32| VirtualLiveRange {
+            virtual_register: VirtualRegisterId(id),
+            class: gpr_class,
+            occurrences: Vec::new(),
+            fixed_constraints: Vec::new(),
+            fragments: vec![LiveRangeFragment {
+                block: SelectedBlockId(0),
+                start: LiveRangePoint(0),
+                end: LiveRangePoint(10),
+            }],
+            edge_connectors: Vec::new(),
+        };
+        let ranges = Arc::new(FunctionLiveRanges {
+            machine,
+            block_domains: Vec::new(),
+            virtual_registers: vec![range_of(0), range_of(1)],
+            architectural_units: Vec::new(),
+            interference: vec![VirtualInterference {
+                lower: VirtualRegisterId(0),
+                higher: VirtualRegisterId(1),
+            }]
+            .into(),
+            tied_pairs: Vec::new(),
+            edge_transfers: Vec::new(),
+            copy_affinities: Vec::new(),
+            consecutive_tuples: Vec::new(),
+            early_clobbers: Vec::new(),
+        });
+
+        let unrefined_conflict = make_legality(&[view_a], &[view_a]);
+        let refined_a_then_b = make_legality(&[view_a], &[view_b]);
+        let refined_b_then_a = make_legality(&[view_b], &[view_a]);
+        let refined_both = make_legality(&[view_a, view_b], &[view_a, view_b]);
+
+        // 1. A cached failure under unrefined legality must NOT block a more permissive
+        //    refined legality that admits a valid coloring.
+        let mut reuse = FunctionHomeReuse::default();
+        assert!(
+            reuse
+                .compute_with_refined(
+                    env.identity(),
+                    0,
+                    &unrefined_conflict,
+                    None,
+                    &ranges,
+                    None,
+                    env.physical(),
+                    0,
+                    &[],
+                )
+                .is_err()
+        );
+        assert!(
+            reuse
+                .take_matching_failure(
+                    env.identity(),
+                    0,
+                    &unrefined_conflict,
+                    Some(&refined_a_then_b),
+                    &ranges,
+                )
+                .is_none()
+        );
+        let homes_a = reuse
+            .compute_with_refined(
+                env.identity(),
+                0,
+                &unrefined_conflict,
+                Some(&refined_a_then_b),
+                &ranges,
+                None,
+                env.physical(),
+                0,
+                &[],
+            )
+            .expect("permissive refined legality must bypass stale unrefined failure");
+        assert_eq!(homes_a.assignments[0].view, view_a);
+        assert_eq!(homes_a.assignments[1].view, view_b);
+
+        // 2. Cached homes remain reusable when a new refined legality still admits every
+        //    assigned view (e.g. a newly finalized callee only widens caller candidates).
+        assert!(reuse.has_matching(
+            env.identity(),
+            0,
+            &unrefined_conflict,
+            Some(&refined_both),
+            &ranges,
+        ));
+
+        // 3. Stricter/incompatible refined legality MUST invalidate cached homes that
+        //    assign a now-forbidden view and re-allocate under the new legality.
+        assert!(!reuse.has_matching(
+            env.identity(),
+            0,
+            &unrefined_conflict,
+            Some(&refined_b_then_a),
+            &ranges,
+        ));
+        let homes_b = reuse
+            .compute_with_refined(
+                env.identity(),
+                0,
+                &unrefined_conflict,
+                Some(&refined_b_then_a),
+                &ranges,
+                None,
+                env.physical(),
+                0,
+                &[],
+            )
+            .expect("re-allocation under stricter refined legality must succeed with valid views");
+        assert_eq!(homes_b.assignments[0].view, view_b);
+        assert_eq!(homes_b.assignments[1].view, view_a);
     }
     #[cfg(feature = "home-probes")]
     fn check_pressure_probe(
