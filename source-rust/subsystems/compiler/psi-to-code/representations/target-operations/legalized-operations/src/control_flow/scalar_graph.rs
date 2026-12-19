@@ -368,6 +368,38 @@ impl LegalizedScalarInstruction {
         });
     }
 
+    fn try_visit_call_operands(
+        call: &LegalizedScalarCall,
+        visit: &mut impl FnMut(ValueId) -> std::ops::ControlFlow<()>,
+    ) -> std::ops::ControlFlow<()> {
+        if let Some(selector) = call.target.selector() {
+            visit(selector)?;
+        }
+        for argument in &call.arguments {
+            match argument {
+                LegalizedScalarArgument::Scalar { source, .. } => visit(source.value)?,
+                LegalizedScalarArgument::Structural { indices, .. } => {
+                    for index in indices {
+                        visit(index.operand.value)?;
+                    }
+                }
+            }
+        }
+        std::ops::ControlFlow::Continue(())
+    }
+
+    fn try_visit_path_indices(
+        path: &[terminal_psi::StructuralPathSegment],
+        visit: &mut impl FnMut(ValueId) -> std::ops::ControlFlow<()>,
+    ) -> std::ops::ControlFlow<()> {
+        for segment in path {
+            if let Some((index, _)) = segment.runtime_index() {
+                visit(index)?;
+            }
+        }
+        std::ops::ControlFlow::Continue(())
+    }
+
     // Visits scalar operands in evaluation order: indexed stores and copies
     // visit index operands before the stored value, and calls visit the target
     // selector (if any) before arguments.
@@ -376,9 +408,12 @@ impl LegalizedScalarInstruction {
         mut visit: impl FnMut(ValueId) -> std::ops::ControlFlow<()>,
     ) -> std::ops::ControlFlow<()> {
         match &self.kind {
-            LegalizedScalarInstructionKind::InstallStaticInterrupt { indices, .. } => {
+            LegalizedScalarInstructionKind::InstallStaticInterrupt { indices, calls, .. } => {
                 for operand in indices.iter().flatten() {
                     visit(operand.operand.value)?;
+                }
+                for call in calls {
+                    Self::try_visit_call_operands(call, &mut visit)?;
                 }
             }
             LegalizedScalarInstructionKind::StaticInterrupt { indices, .. }
@@ -395,10 +430,42 @@ impl LegalizedScalarInstruction {
             | LegalizedScalarInstructionKind::SplitRun { cut: committed, .. } => {
                 visit(*committed)?;
             }
-            LegalizedScalarInstructionKind::ReleaseActivationClaim { .. }
-            | LegalizedScalarInstructionKind::MergeActivationClaim { .. }
-            | LegalizedScalarInstructionKind::MergeRun { .. }
-            | LegalizedScalarInstructionKind::EstablishNativeCodeLayout { .. } => {}
+            LegalizedScalarInstructionKind::ReleaseActivationClaim { source, .. }
+            | LegalizedScalarInstructionKind::InitializeByteRun { source, .. }
+            | LegalizedScalarInstructionKind::EstablishRunSlice { source, .. }
+            | LegalizedScalarInstructionKind::PackedIntegerUnary { source, .. }
+            | LegalizedScalarInstructionKind::PackedFloatUnary { source, .. }
+            | LegalizedScalarInstructionKind::StructuralScalarFieldRead { source, .. } => {
+                Self::try_visit_path_indices(&source.path, &mut visit)?;
+            }
+            LegalizedScalarInstructionKind::MergeActivationClaim { lower, upper, .. } => {
+                Self::try_visit_path_indices(&lower.path, &mut visit)?;
+                Self::try_visit_path_indices(&upper.path, &mut visit)?;
+            }
+            LegalizedScalarInstructionKind::MergeRun { left, right, .. }
+            | LegalizedScalarInstructionKind::PackedIntegerBinary { left, right, .. }
+            | LegalizedScalarInstructionKind::PackedFloatBinary { left, right, .. } => {
+                Self::try_visit_path_indices(&left.path, &mut visit)?;
+                Self::try_visit_path_indices(&right.path, &mut visit)?;
+            }
+            LegalizedScalarInstructionKind::PackedIntegerTernary { a, b, c, .. }
+            | LegalizedScalarInstructionKind::PackedFloatTernary { a, b, c, .. } => {
+                Self::try_visit_path_indices(&a.path, &mut visit)?;
+                Self::try_visit_path_indices(&b.path, &mut visit)?;
+                Self::try_visit_path_indices(&c.path, &mut visit)?;
+            }
+            LegalizedScalarInstructionKind::EstablishStructuralArray { elements, .. } => {
+                for element in elements {
+                    Self::try_visit_path_indices(&element.path, &mut visit)?;
+                }
+            }
+            LegalizedScalarInstructionKind::DecomposeStructuralValue { subject } => {
+                Self::try_visit_path_indices(&subject.path, &mut visit)?;
+            }
+            LegalizedScalarInstructionKind::ReleaseReference { path, .. } => {
+                Self::try_visit_path_indices(path, &mut visit)?;
+            }
+            LegalizedScalarInstructionKind::EstablishNativeCodeLayout { .. } => {}
             LegalizedScalarInstructionKind::EstablishByteSequenceConcatenation {
                 left,
                 right,
@@ -415,10 +482,15 @@ impl LegalizedScalarInstruction {
             LegalizedScalarInstructionKind::EstablishRecord { fields, .. }
             | LegalizedScalarInstructionKind::EstablishCase { fields, .. } => {
                 for field in fields {
-                    if let terminal_psi::RecordFieldValue::Scalar { value, .. }
-                    | terminal_psi::RecordFieldValue::PendingScalar { value } = &field.value
-                    {
-                        visit(*value)?;
+                    match &field.value {
+                        terminal_psi::RecordFieldValue::Scalar { value, .. }
+                        | terminal_psi::RecordFieldValue::PendingScalar { value } => {
+                            visit(*value)?;
+                        }
+                        terminal_psi::RecordFieldValue::Structural(argument) => {
+                            Self::try_visit_path_indices(&argument.path, &mut visit)?;
+                        }
+                        terminal_psi::RecordFieldValue::Uninitialized => {}
                     }
                 }
             }
@@ -500,8 +572,15 @@ impl LegalizedScalarInstruction {
                 visit(*end)?;
                 visit(*length)?;
             }
-            LegalizedScalarInstructionKind::ByteSequenceStore { length, .. }
-            | LegalizedScalarInstructionKind::StructuralByteSequenceFieldStore { length, .. } => {
+            LegalizedScalarInstructionKind::ByteSequenceStore { length, .. } => {
+                visit(*length)?;
+            }
+            LegalizedScalarInstructionKind::StructuralByteSequenceFieldStore {
+                destination,
+                length,
+                ..
+            } => {
+                Self::try_visit_path_indices(&destination.path, &mut visit)?;
                 visit(*length)?;
             }
             LegalizedScalarInstructionKind::ByteSequenceWrite {
@@ -509,13 +588,19 @@ impl LegalizedScalarInstruction {
                 value,
                 length,
                 ..
+            } => {
+                visit(*index)?;
+                visit(*value)?;
+                visit(*length)?;
             }
-            | LegalizedScalarInstructionKind::StructuralByteSequenceFieldByteStore {
+            LegalizedScalarInstructionKind::StructuralByteSequenceFieldByteStore {
+                destination,
                 index,
                 value,
                 length,
                 ..
             } => {
+                Self::try_visit_path_indices(&destination.path, &mut visit)?;
                 visit(*index)?;
                 visit(*value)?;
                 visit(*length)?;
@@ -572,20 +657,10 @@ impl LegalizedScalarInstruction {
             LegalizedScalarInstructionKind::ProgramImageAddress { .. }
             | LegalizedScalarInstructionKind::MachineAddress { .. }
             | LegalizedScalarInstructionKind::SelectMachine { .. }
-            | LegalizedScalarInstructionKind::PackedIntegerUnary { .. }
-            | LegalizedScalarInstructionKind::PackedIntegerBinary { .. }
-            | LegalizedScalarInstructionKind::PackedIntegerTernary { .. }
-            | LegalizedScalarInstructionKind::PackedFloatUnary { .. }
-            | LegalizedScalarInstructionKind::PackedFloatBinary { .. }
-            | LegalizedScalarInstructionKind::PackedFloatTernary { .. }
-            | LegalizedScalarInstructionKind::EstablishStructuralArray { .. }
             | LegalizedScalarInstructionKind::Constant(_)
-            | LegalizedScalarInstructionKind::DecomposeStructuralValue { .. }
             | LegalizedScalarInstructionKind::EstablishTrivialAffineLocal { .. }
             | LegalizedScalarInstructionKind::EstablishZeroedStructural { .. }
             | LegalizedScalarInstructionKind::EstablishStructuralLocal { .. }
-            | LegalizedScalarInstructionKind::ReleaseReference { .. }
-            | LegalizedScalarInstructionKind::StructuralScalarFieldRead { .. }
             | LegalizedScalarInstructionKind::EstablishByteSequenceLiteral { .. }
             | LegalizedScalarInstructionKind::BoundarySettlement(_) => {}
             LegalizedScalarInstructionKind::BorrowAt {
@@ -699,19 +774,7 @@ impl LegalizedScalarInstruction {
                 visit(*operand)?;
             }
             LegalizedScalarInstructionKind::Call(call) => {
-                if let Some(selector) = call.target.selector() {
-                    visit(selector)?;
-                }
-                for argument in &call.arguments {
-                    match argument {
-                        LegalizedScalarArgument::Scalar { source, .. } => visit(source.value)?,
-                        LegalizedScalarArgument::Structural { indices, .. } => {
-                            for index in indices {
-                                visit(index.operand.value)?;
-                            }
-                        }
-                    }
-                }
+                Self::try_visit_call_operands(call, &mut visit)?;
             }
             LegalizedScalarInstructionKind::SaturatingBinary { left, right, .. }
             | LegalizedScalarInstructionKind::TrappingBinary { left, right, .. }
@@ -760,8 +823,6 @@ impl LegalizedScalarInstruction {
                     visit(operand)?;
                 }
             }
-            LegalizedScalarInstructionKind::InitializeByteRun { .. }
-            | LegalizedScalarInstructionKind::EstablishRunSlice { .. } => {}
         }
         std::ops::ControlFlow::Continue(())
     }
@@ -1807,6 +1868,17 @@ impl LegalizedScalarTerminator {
     }
 
     pub fn references_value(&self, value: ValueId) -> bool {
+        let call_references = |call: &LegalizedScalarCall| {
+            call.target.selector() == Some(value)
+                || call.arguments.iter().any(|argument| {
+                    argument.scalar_source() == Some(value)
+                        || matches!(argument, LegalizedScalarArgument::Structural { indices, .. }
+                            if indices.iter().any(|index| index.operand.value == value))
+                })
+        };
+        if self.cleanup_calls().any(|(_, call)| call_references(call)) {
+            return true;
+        }
         let binds = |successor: &LegalizedScalarSuccessor| {
             successor
                 .bindings
@@ -1820,14 +1892,21 @@ impl LegalizedScalarTerminator {
                 })
         };
         match self {
-            Self::InvokeNoNormal { call, .. } => call.arguments.iter().any(|argument| {
-                argument.scalar_source() == Some(value)
-                    || matches!(argument, LegalizedScalarArgument::Structural { indices, .. }
-                        if indices.iter().any(|index| index.operand.value == value))
-            }),
-            Self::ExternalCompletion { arguments, .. } => arguments
-                .iter()
-                .any(|argument| argument.source.source_value() == value),
+            Self::InvokeNoNormal { call, .. } => call_references(call),
+            Self::ExternalCompletion {
+                arguments,
+                structural_arguments,
+                ..
+            } => {
+                arguments
+                    .iter()
+                    .any(|argument| argument.source.source_value() == value)
+                    || structural_arguments.iter().any(|argument| {
+                        argument.path.iter().any(|segment| {
+                            segment.runtime_index().is_some_and(|(idx, _)| idx == value)
+                        })
+                    })
+            }
             Self::EliminateEmpty { path, .. } => path.iter().any(|segment| match segment {
                 terminal_psi::StructuralPathSegment::RuntimeIndex { index, .. } => *index == value,
                 terminal_psi::StructuralPathSegment::AllElements
@@ -1916,5 +1995,163 @@ impl LegalizedScalarSuccessor {
             .iter()
             .map(|binding| &binding.semantic)
             .find(|binding| binding.parameter == parameter)
+    }
+}
+
+#[cfg(test)]
+mod operand_visitor_tests {
+    use super::*;
+    use calling_conventions::{CallSignature, CallingPolicy, evaluate_call_plan};
+    use semantic_vocabulary::{CallableContractId, IntegerSign, PlaceId};
+
+    fn dummy_call(
+        target: target_vocabulary::NativeCallTarget,
+        arg: Option<ValueId>,
+    ) -> LegalizedScalarCall {
+        let u64_ty =
+            ClosedScalarType::Integer(ClosedIntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+        let shape = calling_conventions::ValueShape::for_closed_scalar(u64_ty).unwrap();
+        let call_plan = evaluate_call_plan(
+            CallingPolicy::Aapcs64,
+            &CallSignature {
+                parameters: if arg.is_some() {
+                    vec![shape]
+                } else {
+                    Vec::new()
+                },
+                result: None,
+            },
+        )
+        .unwrap();
+        let placement = call_plan.parameters.first().cloned();
+        LegalizedScalarCall {
+            suspension_crossing: None,
+            descriptor_origins: Vec::new(),
+            access_bindings: Vec::new(),
+            source: target_vocabulary::NativeCallOrigin::Authored,
+            target,
+            call_plan,
+            arguments: arg
+                .into_iter()
+                .map(|value| LegalizedScalarArgument::Scalar {
+                    source: operation_operands::values::AbstractResult {
+                        value,
+                        scalar_type: u64_ty.into(),
+                    },
+                    placement: placement.clone().unwrap(),
+                })
+                .collect(),
+            result_placement: None,
+            structural_result: None,
+            claim_transfers: Vec::new(),
+            requirement_obligations: Vec::new(),
+            crash_continuations: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn references_value_tracks_invoke_callable_selector_cleanup_calls_and_install_calls() {
+        let callee_val = ValueId::new(10).unwrap();
+        let cleanup_arg = ValueId::new(11).unwrap();
+        let install_arg = ValueId::new(12).unwrap();
+        let unused_val = ValueId::new(99).unwrap();
+
+        let invoke_term = LegalizedScalarTerminator::InvokeNoNormal {
+            psi_edge: EdgeId::new(1).unwrap(),
+            call: dummy_call(
+                target_vocabulary::NativeCallTarget::Callable {
+                    callee: callee_val,
+                    contract: CallableContractId::new(1).unwrap(),
+                },
+                None,
+            ),
+            declared_result: operation_operands::values::AbstractFunctionResult::Unit,
+            work: Vec::new(),
+            effect: EffectLink {
+                input: 0,
+                output: 1,
+            },
+            ownership: Vec::new(),
+        };
+        assert!(invoke_term.references_value(callee_val));
+        assert!(!invoke_term.references_value(unused_val));
+
+        let cleanup_term = LegalizedScalarTerminator::ReturnCleanup {
+            returned: LegalizedScalarReturn {
+                edge: EdgeId::new(2).unwrap(),
+                value: LegalizedScalarReturnValue::Unit,
+                work: Vec::new(),
+                effect: EffectLink {
+                    input: 1,
+                    output: 2,
+                },
+                ownership: Vec::new(),
+            },
+            calls: vec![(
+                target_vocabulary::CallSiteOwner::CleanupAction {
+                    edge: EdgeId::new(2).unwrap(),
+                    action_ordinal: 0,
+                },
+                dummy_call(
+                    target_vocabulary::NativeCallTarget::Machine(MachineId::new(2).unwrap()),
+                    Some(cleanup_arg),
+                ),
+            )],
+        };
+        assert!(cleanup_term.references_value(cleanup_arg));
+        assert!(!cleanup_term.references_value(unused_val));
+
+        let install_inst = LegalizedScalarInstruction {
+            operation: OperationId::new(5).unwrap(),
+            result: None,
+            kind: LegalizedScalarInstructionKind::InstallStaticInterrupt {
+                boundary: BoundaryMachineId::new(1).unwrap(),
+                arguments: Vec::new(),
+                indices: Vec::new(),
+                calls: [
+                    dummy_call(
+                        target_vocabulary::NativeCallTarget::Machine(MachineId::new(3).unwrap()),
+                        Some(install_arg),
+                    ),
+                    dummy_call(
+                        target_vocabulary::NativeCallTarget::Machine(MachineId::new(4).unwrap()),
+                        None,
+                    ),
+                ],
+            },
+            work: Vec::new(),
+            effect: EffectLink {
+                input: 2,
+                output: 3,
+            },
+            ownership: Vec::new(),
+        };
+        assert!(install_inst.references_value(install_arg));
+        assert!(!install_inst.references_value(unused_val));
+
+        let read_inst = LegalizedScalarInstruction {
+            operation: OperationId::new(6).unwrap(),
+            result: None,
+            kind: LegalizedScalarInstructionKind::StructuralScalarFieldRead {
+                source: terminal_psi::StructuralArgument {
+                    place: PlaceId::new(1).unwrap(),
+                    access: terminal_psi::StructuralAccess::SharedBorrow,
+                    path: vec![terminal_psi::StructuralPathSegment::RuntimeIndex {
+                        index: cleanup_arg,
+                        obligation: ObligationId::new(1).unwrap(),
+                    }],
+                },
+                case: None,
+                field: semantic_vocabulary::StructuralFieldId::new(1).unwrap(),
+            },
+            work: Vec::new(),
+            effect: EffectLink {
+                input: 3,
+                output: 4,
+            },
+            ownership: Vec::new(),
+        };
+        assert!(read_inst.references_value(cleanup_arg));
+        assert!(!read_inst.references_value(unused_val));
     }
 }

@@ -391,9 +391,15 @@ pub(super) fn hoist_loop_float_constants(
             continue;
         };
         if cfg.succs(preheader).len() != 1
+            || matches!(
+                function.blocks[preheader].origin,
+                selected_instructions::SelectedBlockOrigin::EdgeTransfer { .. }
+                    | selected_instructions::SelectedBlockOrigin::CaseDispatch { .. }
+            )
             || !matches!(
-                function.blocks[preheader].terminator,
-                selected_instructions::SelectedTerminator::Jump { .. }
+                &function.blocks[preheader].terminator,
+                selected_instructions::SelectedTerminator::Jump { successor, .. }
+                    if successor.role == selected_instructions::SelectedSuccessorRole::Semantic
             )
             || (has_settlements
                 && function
@@ -413,7 +419,12 @@ pub(super) fn hoist_loop_float_constants(
         let mut loop_has_machine_call = false;
         let mut loop_has_unsafe_barrier = false;
         'barrier_scan: for &b_u32 in &loop_blocks {
-            for inst in &function.blocks[b_u32 as usize].instructions {
+            let block = &function.blocks[b_u32 as usize];
+            for inst in block
+                .instructions
+                .iter()
+                .chain(std::iter::once(terminator_instruction(&block.terminator)))
+            {
                 if is_cse_call_barrier(inst) {
                     if inst.kind.call_target().is_some() {
                         loop_has_machine_call = true;
@@ -662,6 +673,51 @@ pub(super) fn hoist_loop_float_constants(
                         assign_fp_slot(argument, &mut fp_reg_slot, &mut touched_fp_regs);
                     }
                 }
+                for binding in &succ.structural_bindings {
+                    match binding.transport {
+                        selected_instructions::SelectedStructuralTransport::Address {
+                            base: selected_instructions::SelectedAddressBase::Register(reg),
+                            ..
+                        }
+                        | selected_instructions::SelectedStructuralTransport::ScalarReference {
+                            base: selected_instructions::SelectedAddressBase::Register(reg),
+                            ..
+                        }
+                        | selected_instructions::SelectedStructuralTransport::WholeValue {
+                            argument: reg,
+                            ..
+                        } => {
+                            assign_fp_slot(reg, &mut fp_reg_slot, &mut touched_fp_regs);
+                        }
+                        selected_instructions::SelectedStructuralTransport::Address {
+                            base: selected_instructions::SelectedAddressBase::Local(_),
+                            ..
+                        }
+                        | selected_instructions::SelectedStructuralTransport::ScalarReference {
+                            base: selected_instructions::SelectedAddressBase::Local(_),
+                            ..
+                        }
+                        | selected_instructions::SelectedStructuralTransport::Unused => {}
+                    }
+                }
+                if let Some(case) = &succ.structural_case {
+                    if let selected_instructions::SelectedCaseDispatchSource::Borrowed {
+                        pointer,
+                        ..
+                    } = case.source
+                    {
+                        assign_fp_slot(pointer, &mut fp_reg_slot, &mut touched_fp_regs);
+                    }
+                    for payload in &case.payloads {
+                        if let selected_instructions::SelectedCasePayloadTransport::Registers {
+                            argument,
+                            ..
+                        } = payload.transport
+                        {
+                            assign_fp_slot(argument, &mut fp_reg_slot, &mut touched_fp_regs);
+                        }
+                    }
+                }
             }
         }
 
@@ -742,20 +798,68 @@ pub(super) fn hoist_loop_float_constants(
                     }
                 }
                 for succ in terminator_successors(&block.terminator) {
+                    let mut record_edge_arg = |reg: VirtualRegisterId| {
+                        let reg_idx = reg.0 as usize;
+                        if let Some(&slot) = fp_reg_slot.get(reg_idx)
+                            && slot != u32::MAX
+                        {
+                            let word = (slot as usize) >> 6;
+                            let mask = 1u64 << ((slot as usize) & 63);
+                            edge_arg_bits[row + word] |= mask;
+                            if (block_def_bits[row + word] & mask) == 0 {
+                                block_use_bits[row + word] |= mask;
+                            }
+                        }
+                    };
                     for binding in &succ.bindings {
                         if let SelectedValueTransport::Registers { argument, .. } =
                             binding.transport
                         {
-                            let reg_idx = argument.0 as usize;
-                            if let Some(&slot) = fp_reg_slot.get(reg_idx)
-                                && slot != u32::MAX
+                            record_edge_arg(argument);
+                        }
+                    }
+                    for binding in &succ.structural_bindings {
+                        match binding.transport {
+                            selected_instructions::SelectedStructuralTransport::Address {
+                                base: selected_instructions::SelectedAddressBase::Register(reg),
+                                ..
+                            }
+                            | selected_instructions::SelectedStructuralTransport::ScalarReference {
+                                base: selected_instructions::SelectedAddressBase::Register(reg),
+                                ..
+                            }
+                            | selected_instructions::SelectedStructuralTransport::WholeValue {
+                                argument: reg,
+                                ..
+                            } => {
+                                record_edge_arg(reg);
+                            }
+                            selected_instructions::SelectedStructuralTransport::Address {
+                                base: selected_instructions::SelectedAddressBase::Local(_),
+                                ..
+                            }
+                            | selected_instructions::SelectedStructuralTransport::ScalarReference {
+                                base: selected_instructions::SelectedAddressBase::Local(_),
+                                ..
+                            }
+                            | selected_instructions::SelectedStructuralTransport::Unused => {}
+                        }
+                    }
+                    if let Some(case) = &succ.structural_case {
+                        if let selected_instructions::SelectedCaseDispatchSource::Borrowed {
+                            pointer,
+                            ..
+                        } = case.source
+                        {
+                            record_edge_arg(pointer);
+                        }
+                        for payload in &case.payloads {
+                            if let selected_instructions::SelectedCasePayloadTransport::Registers {
+                                argument,
+                                ..
+                            } = payload.transport
                             {
-                                let word = (slot as usize) >> 6;
-                                let mask = 1u64 << ((slot as usize) & 63);
-                                edge_arg_bits[row + word] |= mask;
-                                if (block_def_bits[row + word] & mask) == 0 {
-                                    block_use_bits[row + word] |= mask;
-                                }
+                                record_edge_arg(argument);
                             }
                         }
                     }
@@ -1526,5 +1630,35 @@ mod tests {
         let mut cfg = None;
         assert!(!hoist_loop_float_constants(&mut ec_fn, 8, &mut cfg, &[]));
         assert!(ec_fn.blocks[0].instructions.is_empty());
+
+        // Negative 5: EdgeTransfer preheader or non-Semantic preheader Jump must NOT receive hoisted constants.
+        let mut edge_pre_fn = build_loop_float_fn(false);
+        edge_pre_fn.blocks[0].origin = SelectedBlockOrigin::EdgeTransfer {
+            edge: EdgeId::new(5).unwrap(),
+            target: BlockId::new(2).unwrap(),
+        };
+        let mut cfg = None;
+        assert!(!hoist_loop_float_constants(
+            &mut edge_pre_fn,
+            8,
+            &mut cfg,
+            &[]
+        ));
+        assert!(edge_pre_fn.blocks[0].instructions.is_empty());
+
+        let mut cont_pre_fn = build_loop_float_fn(false);
+        if let SelectedTerminator::Jump { successor, .. } = &mut cont_pre_fn.blocks[0].terminator {
+            successor.role = SelectedSuccessorRole::OperationContinuation {
+                operation: OperationId::new(9).unwrap(),
+            };
+        }
+        let mut cfg = None;
+        assert!(!hoist_loop_float_constants(
+            &mut cont_pre_fn,
+            8,
+            &mut cfg,
+            &[]
+        ));
+        assert!(cont_pre_fn.blocks[0].instructions.is_empty());
     }
 }

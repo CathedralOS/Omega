@@ -608,6 +608,7 @@ fn candidate(
         || !operands_unpinned_and_untied(&first.operands)
         || first.operands[0].class != store_base_class
         || !encodable_offset(offset)
+        || offset.checked_add(PACK_BYTES as u32).is_none()
     {
         return None;
     }
@@ -747,7 +748,7 @@ fn candidate(
     for p in &packs {
         if let Some(load) = &p.access {
             has_load = true;
-            load.byte_offset.checked_add(15)?;
+            load.byte_offset.checked_add(PACK_BYTES as u32)?;
             let addr = p.inputs[0];
             if !live_bases[..live_base_count].contains(&addr) {
                 if live_base_count < live_bases.len() {
@@ -1923,5 +1924,34 @@ mod tests {
         let before_clobber = clobber_fn.clone();
         vectorize(&mut clobber_fn, &constraints, &prepared).unwrap();
         assert_eq!(clobber_fn, before_clobber);
+    }
+
+    #[test]
+    fn rejects_near_u32_max_load_and_store_offsets_that_overflow_16byte_end() {
+        // An offset of `u32::MAX - 15` passes `checked_add(15)` but overflows
+        // `offset + 16` for a 16-byte packed access.
+        let (mut func, constraints, catalog) = fixture(4, false, false);
+        let base_off = u32::MAX - 15;
+        for (lane, inst_idx) in [12usize, 13, 14, 15].into_iter().enumerate() {
+            let off = base_off + (lane as u32) * 4;
+            func.blocks[0].instructions[inst_idx].kind = Kind::Store {
+                byte_offset: off,
+                byte_size: 4,
+            };
+            let inst_id = func.blocks[0].instructions[inst_idx].id;
+            if let Some(access) = func
+                .memory_accesses
+                .iter_mut()
+                .find(|a| a.instruction == inst_id)
+            {
+                access.byte_offset = off;
+            }
+        }
+        let before = func.clone();
+        vectorize(&mut func, &constraints, &catalog).unwrap();
+        assert_eq!(
+            func, before,
+            "store window whose 16-byte end overflows u32 must not vectorize"
+        );
     }
 }

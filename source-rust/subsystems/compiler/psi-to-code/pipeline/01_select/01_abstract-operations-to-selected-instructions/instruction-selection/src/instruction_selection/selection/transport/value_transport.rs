@@ -265,26 +265,45 @@ pub(crate) fn required_values_with_ranges(
                 incoming.push((binding.parameter, binding.argument));
             }
         };
-        match &block.terminator {
-            Terminator::InvokeNoNormal { call, .. } => {
-                for argument in &call.arguments {
-                    if let Some(value) = argument.scalar_source() {
-                        pending.push(value);
-                    }
-                    if let legalized_operations::LegalizedScalarArgument::Structural {
-                        indices,
-                        ..
-                    } = argument
-                    {
-                        pending.extend(indices.iter().map(|index| index.operand.value));
-                    }
+        let record_call = |call: &legalized_operations::LegalizedScalarCall,
+                           pending: &mut Vec<ValueId>| {
+            if let Some(selector) = call.target.selector() {
+                pending.push(selector);
+            }
+            for argument in &call.arguments {
+                if let Some(value) = argument.scalar_source() {
+                    pending.push(value);
+                }
+                if let legalized_operations::LegalizedScalarArgument::Structural {
+                    indices, ..
+                } = argument
+                {
+                    pending.extend(indices.iter().map(|index| index.operand.value));
                 }
             }
-            Terminator::ExternalCompletion { arguments, .. } => {
+        };
+        for (_, call) in block.terminator.cleanup_calls() {
+            record_call(call, &mut pending);
+        }
+        match &block.terminator {
+            Terminator::InvokeNoNormal { call, .. } => {
+                record_call(call, &mut pending);
+            }
+            Terminator::ExternalCompletion {
+                arguments,
+                structural_arguments,
+                ..
+            } => {
                 pending.extend(
                     arguments
                         .iter()
                         .map(|argument| argument.source.source_value()),
+                );
+                pending.extend(
+                    structural_arguments
+                        .iter()
+                        .flat_map(|argument| &argument.path)
+                        .filter_map(|segment| segment.runtime_index().map(|(index, _)| index)),
                 );
             }
             Terminator::Return(returned) | Terminator::ReturnCleanup { returned, .. } => {
@@ -383,4 +402,200 @@ pub(crate) fn required_values_with_ranges(
         }
     }
     required
+}
+
+#[cfg(test)]
+mod tests {
+    use super::required_values;
+    use calling_conventions::{CallSignature, CallingPolicy, evaluate_call_plan};
+    use legalized_operations::{
+        LegalizedScalarArgument, LegalizedScalarBlock, LegalizedScalarCall,
+        LegalizedScalarFunction, LegalizedScalarInstruction, LegalizedScalarInstructionKind,
+        LegalizedScalarReturn, LegalizedScalarReturnValue, LegalizedScalarTerminator,
+        LegalizedValueDefinition,
+    };
+    use operation_evidence::provenance::EffectLink;
+    use semantic_vocabulary::{
+        BlockId, CallableContractId, ClosedIntegerType, ClosedScalarType, EdgeId, IntegerSign,
+        IntegerValue, MachineId, OperationId, ValueId,
+    };
+    use target_vocabulary::{CallSiteOwner, NativeCallOrigin, NativeCallTarget};
+
+    fn u64_ty() -> ClosedScalarType {
+        ClosedScalarType::Integer(ClosedIntegerType::new(IntegerSign::Unsigned, 64).unwrap())
+    }
+
+    fn const_inst(op: u64, val: u64, imm: u128) -> LegalizedScalarInstruction {
+        LegalizedScalarInstruction {
+            operation: OperationId::new(op).unwrap(),
+            result: Some(LegalizedValueDefinition {
+                value: ValueId::new(val).unwrap(),
+                scalar_type: u64_ty(),
+                definition_site: operation_evidence::provenance::ValueDefinitionSite::Node {
+                    block: BlockId::new(1).unwrap(),
+                    node: op as u32,
+                },
+            }),
+            kind: LegalizedScalarInstructionKind::Constant(IntegerValue::Unsigned(imm)),
+            work: Vec::new(),
+            effect: EffectLink {
+                input: op,
+                output: op + 1,
+            },
+            ownership: Vec::new(),
+        }
+    }
+
+    fn mk_call(target: NativeCallTarget, arg: Option<ValueId>) -> LegalizedScalarCall {
+        let shape = calling_conventions::ValueShape::for_closed_scalar(u64_ty()).unwrap();
+        let call_plan = evaluate_call_plan(
+            CallingPolicy::Aapcs64,
+            &CallSignature {
+                parameters: if arg.is_some() {
+                    vec![shape]
+                } else {
+                    Vec::new()
+                },
+                result: None,
+            },
+        )
+        .unwrap();
+        let placement = call_plan.parameters.first().cloned();
+        LegalizedScalarCall {
+            suspension_crossing: None,
+            descriptor_origins: Vec::new(),
+            access_bindings: Vec::new(),
+            source: NativeCallOrigin::Authored,
+            target,
+            call_plan,
+            arguments: arg
+                .into_iter()
+                .map(|value| LegalizedScalarArgument::Scalar {
+                    source: operation_operands::values::AbstractResult {
+                        value,
+                        scalar_type: u64_ty().into(),
+                    },
+                    placement: placement.clone().unwrap(),
+                })
+                .collect(),
+            result_placement: None,
+            structural_result: None,
+            claim_transfers: Vec::new(),
+            requirement_obligations: Vec::new(),
+            crash_continuations: Vec::new(),
+        }
+    }
+
+    fn mk_function(
+        instructions: Vec<LegalizedScalarInstruction>,
+        terminator: LegalizedScalarTerminator,
+    ) -> LegalizedScalarFunction {
+        let call_plan = evaluate_call_plan(
+            CallingPolicy::Aapcs64,
+            &CallSignature {
+                parameters: Vec::new(),
+                result: None,
+            },
+        )
+        .unwrap();
+        LegalizedScalarFunction {
+            machine: MachineId::new(1).unwrap(),
+            attachment: None,
+            provenance: Default::default(),
+            call_plan,
+            parameters: Vec::new(),
+            structural: None,
+            entry_block: BlockId::new(1).unwrap(),
+            blocks: vec![LegalizedScalarBlock {
+                id: BlockId::new(1).unwrap(),
+                parameters: Vec::new(),
+                structural_parameters: std::sync::Arc::from([]),
+                instructions,
+                terminator,
+            }],
+        }
+    }
+
+    #[test]
+    fn required_values_tracks_invoke_callable_selector_and_cleanup_call_operands() {
+        let selector_val = ValueId::new(1).unwrap();
+        let dead_val = ValueId::new(2).unwrap();
+        let invoke_fn = mk_function(
+            vec![const_inst(1, 1, 7), const_inst(2, 2, 99)],
+            LegalizedScalarTerminator::InvokeNoNormal {
+                psi_edge: EdgeId::new(1).unwrap(),
+                call: mk_call(
+                    NativeCallTarget::Callable {
+                        callee: selector_val,
+                        contract: CallableContractId::new(1).unwrap(),
+                    },
+                    None,
+                ),
+                declared_result: operation_operands::values::AbstractFunctionResult::Unit,
+                work: Vec::new(),
+                effect: EffectLink {
+                    input: 3,
+                    output: 4,
+                },
+                ownership: Vec::new(),
+            },
+        );
+        let invoke_req = required_values(&invoke_fn, &[]);
+        assert!(
+            invoke_req.contains(&selector_val),
+            "InvokeNoNormal callable selector must be demanded as a live value"
+        );
+        assert!(
+            !invoke_req.contains(&dead_val),
+            "unused pure constant should remain unrequired"
+        );
+
+        let cleanup_arg = ValueId::new(3).unwrap();
+        let cleanup_selector = ValueId::new(4).unwrap();
+        let cleanup_fn = mk_function(
+            vec![
+                const_inst(1, 3, 42),
+                const_inst(2, 4, 8),
+                const_inst(3, 2, 99),
+            ],
+            LegalizedScalarTerminator::ReturnCleanup {
+                returned: LegalizedScalarReturn {
+                    edge: EdgeId::new(2).unwrap(),
+                    value: LegalizedScalarReturnValue::Unit,
+                    work: Vec::new(),
+                    effect: EffectLink {
+                        input: 4,
+                        output: 5,
+                    },
+                    ownership: Vec::new(),
+                },
+                calls: vec![(
+                    CallSiteOwner::CleanupAction {
+                        edge: EdgeId::new(2).unwrap(),
+                        action_ordinal: 0,
+                    },
+                    mk_call(
+                        NativeCallTarget::Callable {
+                            callee: cleanup_selector,
+                            contract: CallableContractId::new(2).unwrap(),
+                        },
+                        Some(cleanup_arg),
+                    ),
+                )],
+            },
+        );
+        let cleanup_req = required_values(&cleanup_fn, &[]);
+        assert!(
+            cleanup_req.contains(&cleanup_arg),
+            "ReturnCleanup cleanup-call scalar argument must be demanded"
+        );
+        assert!(
+            cleanup_req.contains(&cleanup_selector),
+            "ReturnCleanup cleanup-call callable selector must be demanded"
+        );
+        assert!(
+            !cleanup_req.contains(&dead_val),
+            "unused pure constant should remain unrequired"
+        );
+    }
 }
