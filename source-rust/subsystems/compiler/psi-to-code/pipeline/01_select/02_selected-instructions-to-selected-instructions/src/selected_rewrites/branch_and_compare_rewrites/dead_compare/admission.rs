@@ -644,6 +644,18 @@ pub(crate) fn agree_compare_removal_row<E>(
     }
     if function.call(compare).is_some()
         || function.memory_access(compare).is_some()
+        || compare_instruction.provenance.has_any_obligations()
+        || !compare_instruction.provenance.edges.is_empty()
+        || compare_instruction
+            .provenance
+            .work
+            .iter()
+            .any(|settlement| {
+                matches!(
+                    settlement.site,
+                    operation_evidence::provenance::PsiProvenance::Edge(_)
+                )
+            })
         || function
             .virtual_registers
             .iter()
@@ -804,6 +816,132 @@ mod tests {
         assert!(matches!(
             result,
             Err(super::super::RedundantCompareError::UnsupportedUse)
+        ));
+    }
+
+    #[test]
+    fn compare_removal_refuses_work_obligations_and_edge_provenance() {
+        use crate::selected_rewrites::SelectedProgramRef;
+        use crate::selected_rewrites::call_inlining::tests::caller_and_callee;
+        use operation_evidence::provenance::{PsiProvenance, WorkSettlement};
+        use optimization_core::OptimizationWorkBudget;
+        use register_environment::baseline_target_register_environment;
+        use selected_instruction_analyses::rewriting::instruction;
+        use selected_instructions::{
+            SelectedInstructionProvenanceData, SelectedProgram, SelectedTerminator,
+        };
+        use semantic_vocabulary::{EdgeId, MachineId, ObligationId, OperationId};
+        use std::sync::Arc;
+
+        let environment =
+            baseline_target_register_environment(target::NativeTarget::linux_x64()).unwrap();
+        let keys = environment.selected_keys();
+        let cmp_row = environment.constraint(keys.compare_i64_zero).unwrap();
+        let budget = OptimizationWorkBudget::new(1, 1, 10_000, 1, 1).unwrap();
+
+        let run_dead = |provenance: SelectedInstructionProvenance| {
+            let mut function = caller_and_callee(&environment).caller;
+            function.calls.clear();
+            function.memory_accesses.clear();
+            function.blocks.truncate(1);
+            let mut cmp1 = instruction(
+                SelectedInstructionId(10),
+                SelectedInstructionKind::CompareI64Zero,
+                cmp_row,
+                &[VirtualRegisterId(0)],
+            );
+            cmp1.provenance = provenance;
+            let cmp2 = instruction(
+                SelectedInstructionId(11),
+                SelectedInstructionKind::CompareI64Zero,
+                cmp_row,
+                &[VirtualRegisterId(0)],
+            );
+            function.blocks[0].instructions = vec![cmp1, cmp2];
+            function.blocks[0].terminator = SelectedTerminator::Return {
+                instruction: instruction(
+                    SelectedInstructionId(12),
+                    SelectedInstructionKind::ReturnUnit,
+                    environment.constraint(keys.return_unit).unwrap(),
+                    &[],
+                ),
+                psi_return_edge: EdgeId::new(1).unwrap(),
+            };
+            let mut plan = (*selected_instructions::test_support::placeholder_plan(1)).clone();
+            plan.target = environment.target();
+            plan.entry = function.machine;
+            plan.functions = vec![function].into();
+            let program = SelectedProgram {
+                work_schedule: plan.work_schedule,
+                plan: Arc::new(plan),
+                optimization_unit: optimization_core::OptimizationUnitIdentity::from_bytes([4; 32]),
+            };
+            let program_ref = SelectedProgramRef::new(&program);
+            super::super::remove_dead_compare(
+                &program_ref,
+                0,
+                SelectedInstructionId(10),
+                &environment,
+                budget,
+            )
+        };
+
+        // Positive twin: clean dead compare (including operation-only work) removes cleanly.
+        let op = OperationId::new(1).unwrap();
+        let with_op_work =
+            SelectedInstructionProvenance::from_data(SelectedInstructionProvenanceData {
+                operations: vec![op],
+                work: vec![WorkSettlement {
+                    site: PsiProvenance::Operation(op),
+                    units: 1,
+                }],
+                ..Default::default()
+            });
+        assert!(run_dead(with_op_work).is_ok());
+
+        // Negative 1: edge work settlement on compare must not be dropped.
+        let with_edge_work =
+            SelectedInstructionProvenance::from_data(SelectedInstructionProvenanceData {
+                work: vec![WorkSettlement {
+                    site: PsiProvenance::Edge(EdgeId::new(4).unwrap()),
+                    units: 1,
+                }],
+                ..Default::default()
+            });
+        assert!(matches!(
+            run_dead(with_edge_work),
+            Err(DeadCompareError::UnsupportedInstruction)
+        ));
+
+        // Negative 2: direct obligation on compare must not be dropped.
+        let with_obl =
+            SelectedInstructionProvenance::from_data(SelectedInstructionProvenanceData {
+                obligations: vec![ObligationId::new(1).unwrap()],
+                ..Default::default()
+            });
+        assert!(matches!(
+            run_dead(with_obl),
+            Err(DeadCompareError::UnsupportedInstruction)
+        ));
+
+        // Negative 3: inlined obligation on compare must not be dropped.
+        let mut with_inlined_obl = SelectedInstructionProvenance::default();
+        with_inlined_obl
+            .push_inlined_obligation(MachineId::new(7).unwrap(), ObligationId::new(2).unwrap());
+        assert!(matches!(
+            run_dead(with_inlined_obl),
+            Err(DeadCompareError::UnsupportedInstruction)
+        ));
+
+        // Negative 4: edge provenance on compare must not be dropped.
+        let with_edge =
+            SelectedInstructionProvenance::from_data(SelectedInstructionProvenanceData {
+                edges: vec![EdgeId::new(4).unwrap()],
+                ..Default::default()
+            });
+        assert!(matches!(
+            run_dead(with_edge),
+            Err(DeadCompareError::UnsupportedInstruction)
         ));
     }
 }
