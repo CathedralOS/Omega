@@ -2012,48 +2012,93 @@ machine OmegaScalarCompiler::prove_sum_ceiling_at(@mutable self, source: @[u8], 
     machine joined_match_split() {
         transition (left_off <= 0) && (left_field < 0) && (right_off <= 0) && (right_field < 0) &&
             (self.derived_order_depth < 4) {
-            true -> try_joined_side(left, right, 1)
+            true -> try_guard_monotone()
             _ -> 0
+        }
+    }
+    machine try_guard_monotone() {
+        transition self.prove_sum_guard_monotone(source, state, before, left, right, maximum, cap_high, guard, truth) {
+            1 -> 1
+            _ -> try_joined_side(left, right, 1)
         }
     }
     machine try_joined_side(cand: i32, other: i32, retry: i32) {
         let orig: i32 = self.immutable_value_source(cand);
         transition (orig >= 0) && (self.stable_predicate(state, other) == 1) {
-            true -> try_joined_kind(orig, other, retry)
+            true -> try_joined_kind(cand, orig, other, retry)
             _ -> next_joined_side(retry)
         }
     }
-    machine try_joined_kind(orig: i32, other: i32, retry: i32) {
+    machine try_joined_kind(cand: i32, orig: i32, other: i32, retry: i32) {
         transition self.value_kinds[orig] {
             OmegaCheckedValueKind::JoinedMatchValue -> run_joined(self.value_payloads[orig], other, retry)
-            OmegaCheckedValueKind::MatchExpr -> run_match_expr(self.parser.expressions[orig], other, retry)
+            OmegaCheckedValueKind::MatchExpr -> run_match_expr(cand, orig, self.parser.expressions[orig], other, retry)
             _ -> next_joined_side(retry)
         }
     }
-    machine run_match_expr(mrow: OmegaExpressionSyntax, other: i32, retry: i32) {
+    machine run_match_expr(cand: i32, orig: i32, mrow: OmegaExpressionSyntax, other: i32, retry: i32) {
         transition (mrow.payload2 < 0) || (self.pure_value(mrow.payload2) == 1) ||
             (self.read_only_value(mrow.payload2, 16) == 1) {
-            true -> walk_match_arms(mrow, other, retry, mrow.payload0)
+            true -> walk_match_arms(cand, orig, mrow, other, retry, mrow.payload0, -1, 0, 0)
             _ -> next_joined_side(retry)
         }
     }
-    machine walk_match_arms(mrow: OmegaExpressionSyntax, other: i32, retry: i32, idx: i32) {
+    machine walk_match_arms(cand: i32, orig: i32, mrow: OmegaExpressionSyntax, other: i32, retry: i32,
+        idx: i32, last_cond: i32, last_neg: i32, arm_count: i32) {
         transition idx >= 0 {
-            true -> check_match_arm(mrow, other, retry, self.parser.match_arms[idx])
-            _ -> check_match_fallback(mrow, other, retry)
+            true -> check_match_arm(cand, orig, mrow, other, retry, self.parser.match_arms[idx], arm_count)
+            _ -> check_match_fallback(mrow, other, retry, last_cond, last_neg, arm_count)
         }
     }
-    machine check_match_arm(mrow: OmegaExpressionSyntax, other: i32, retry: i32, arm: OmegaValueMatchArm) {
-        transition ((self.stable_predicate(state, arm.value) == 1) || (self.immutable_integer_place(state, arm.value) == 1)) &&
-            (self.prove_sum_match_arm(source, state, before, arm.value, other, maximum, cap_high, guard, truth) == 1) {
-            true -> walk_match_arms(mrow, other, retry, arm.next_arm)
+    machine check_match_arm(cand: i32, orig: i32, mrow: OmegaExpressionSyntax, other: i32, retry: i32,
+        arm: OmegaValueMatchArm, arm_count: i32) {
+        transition (self.stable_predicate(state, arm.value) == 1) || (self.immutable_integer_place(state, arm.value) == 1) {
+            true -> check_match_arm_guard(cand, orig, mrow, other, retry, arm, arm_count)
             _ -> next_joined_side(retry)
         }
     }
-    machine check_match_fallback(mrow: OmegaExpressionSyntax, other: i32, retry: i32) {
+    machine check_match_arm_guard(cand: i32, orig: i32, mrow: OmegaExpressionSyntax, other: i32, retry: i32,
+        arm: OmegaValueMatchArm, arm_count: i32) {
+        transition self.resolve_match_arm_guard(mrow, arm) {
+            OmegaMatchArmGuard::Guard{cond, gtruth, neg_truth} ->
+                check_match_arm_enter(cand, orig, mrow, other, retry, arm, cond, gtruth, neg_truth, arm_count)
+            _ -> check_match_arm_plain(cand, orig, mrow, other, retry, arm, arm_count)
+        }
+    }
+    machine check_match_arm_enter(cand: i32, orig: i32, mrow: OmegaExpressionSyntax, other: i32, retry: i32,
+        arm: OmegaValueMatchArm, cond: i32, gtruth: i32, neg_truth: i32, arm_count: i32) {
+        transition ((self.pure_value(cond) == 1) || (self.read_only_value(cond, 16) == 1)) &&
+            ((orig == cand) || (self.stable_predicate(state, cond) == 1)) {
+            true -> check_match_arm_scoped(cand, orig, mrow, other, retry, arm, cond, gtruth, neg_truth, arm_count)
+            _ -> check_match_arm_plain(cand, orig, mrow, other, retry, arm, arm_count)
+        }
+    }
+    machine check_match_arm_scoped(cand: i32, orig: i32, mrow: OmegaExpressionSyntax, other: i32, retry: i32,
+        arm: OmegaValueMatchArm, cond: i32, gtruth: i32, neg_truth: i32, arm_count: i32) {
+        let outer: OmegaBranchFact = self.value_guard;
+        let first_f: i32 = self.first_operand_fact;
+        let count_f: i32 = self.operand_fact_count;
+        self.enter_branch_outcome(state, cond, gtruth, 1);
+        let ok: i32 = self.prove_sum_match_arm(source, state, before, arm.value, other,
+            maximum, cap_high, self.value_guard.condition, self.value_guard.truth);
+        self.restore_branch_scope(outer, first_f, count_f);
+        transition ok {
+            1 -> walk_match_arms(cand, orig, mrow, other, retry, arm.next_arm, cond, neg_truth, arm_count + 1)
+            _ -> next_joined_side(retry)
+        }
+    }
+    machine check_match_arm_plain(cand: i32, orig: i32, mrow: OmegaExpressionSyntax, other: i32, retry: i32,
+        arm: OmegaValueMatchArm, arm_count: i32) {
+        transition self.prove_sum_match_arm(source, state, before, arm.value, other, maximum, cap_high, guard, truth) {
+            1 -> walk_match_arms(cand, orig, mrow, other, retry, arm.next_arm, -1, 0, arm_count + 1)
+            _ -> next_joined_side(retry)
+        }
+    }
+    machine check_match_fallback(mrow: OmegaExpressionSyntax, other: i32, retry: i32,
+        last_cond: i32, last_neg: i32, arm_count: i32) {
         transition mrow.payload1 < 0 {
             true -> check_match_exhaustive(mrow, retry)
-            _ -> check_match_fallback_val(mrow.payload1, other, retry)
+            _ -> check_match_fallback_val(mrow.payload1, other, retry, last_cond, last_neg, arm_count)
         }
     }
     machine check_match_exhaustive(mrow: OmegaExpressionSyntax, retry: i32) {
@@ -2062,10 +2107,36 @@ machine OmegaScalarCompiler::prove_sum_ceiling_at(@mutable self, source: @[u8], 
             _ -> next_joined_side(retry)
         }
     }
-    machine check_match_fallback_val(fallback: i32, other: i32, retry: i32) {
-        transition ((self.stable_predicate(state, fallback) == 1) || (self.immutable_integer_place(state, fallback) == 1)) &&
-            (self.prove_sum_match_arm(source, state, before, fallback, other, maximum, cap_high, guard, truth) == 1) {
-            true -> 1
+    machine check_match_fallback_val(fallback: i32, other: i32, retry: i32,
+        last_cond: i32, last_neg: i32, arm_count: i32) {
+        transition (self.stable_predicate(state, fallback) == 1) || (self.immutable_integer_place(state, fallback) == 1) {
+            true -> check_match_fallback_guard(fallback, other, retry, last_cond, last_neg, arm_count)
+            _ -> next_joined_side(retry)
+        }
+    }
+    machine check_match_fallback_guard(fallback: i32, other: i32, retry: i32,
+        last_cond: i32, last_neg: i32, arm_count: i32) {
+        transition (arm_count == 1) && (last_cond >= 0) {
+            true -> check_match_fallback_scoped(fallback, other, retry, last_cond, last_neg)
+            _ -> check_match_fallback_plain(fallback, other, retry)
+        }
+    }
+    machine check_match_fallback_scoped(fallback: i32, other: i32, retry: i32, last_cond: i32, last_neg: i32) {
+        let outer: OmegaBranchFact = self.value_guard;
+        let first_f: i32 = self.first_operand_fact;
+        let count_f: i32 = self.operand_fact_count;
+        self.enter_branch_outcome(state, last_cond, last_neg, 1);
+        let ok: i32 = self.prove_sum_match_arm(source, state, before, fallback, other,
+            maximum, cap_high, self.value_guard.condition, self.value_guard.truth);
+        self.restore_branch_scope(outer, first_f, count_f);
+        transition ok {
+            1 -> 1
+            _ -> next_joined_side(retry)
+        }
+    }
+    machine check_match_fallback_plain(fallback: i32, other: i32, retry: i32) {
+        transition self.prove_sum_match_arm(source, state, before, fallback, other, maximum, cap_high, guard, truth) {
+            1 -> 1
             _ -> next_joined_side(retry)
         }
     }
@@ -2195,6 +2266,136 @@ machine OmegaScalarCompiler::prove_sum_ceiling_at(@mutable self, source: @[u8], 
     }
     machine other_slice_known(count: i32, ceil_low: i32, ceil_high: i32) {
         return (count >= 0) && (omega_word_at_most(count, 0, ceil_low, ceil_high) == 1);
+    }
+}
+
+// Monotonicity of unsigned addition under active ordering guards:
+// if an active guard establishes `left <= u` (or `right <= u`) for a stable
+// unsigned expression `u`, then `left + right <= cap` follows from `u + right <= cap`
+// (or `left + u <= cap`).
+machine OmegaScalarCompiler::prove_sum_guard_monotone(
+    @mutable self, source: @[u8], state: i32, before: i32,
+    left: i32, right: i32, maximum: i32, cap_high: i32, guard: i32, truth: i32
+) -> i32 {
+    transition (guard >= 0) &&
+        (self.prove_sum_guard_expr(source, state, before, left, right, maximum, cap_high, guard, truth, guard, truth, 8) == 1) {
+        true -> 1
+        _ -> scan_facts(self.first_operand_fact)
+    }
+    machine scan_facts(idx: i32) {
+        transition idx < self.operand_fact_count {
+            true -> check_fact(idx, self.operand_facts[idx])
+            _ -> 0
+        }
+    }
+    machine check_fact(idx: i32, fact: OmegaBranchFact) {
+        transition (fact.condition >= 0) &&
+            (self.prove_sum_guard_expr(source, state, before, left, right, maximum, cap_high,
+                guard, truth, fact.condition, fact.truth, 8) == 1) {
+            true -> 1
+            _ -> scan_facts(idx + 1)
+        }
+    }
+}
+
+machine OmegaScalarCompiler::prove_sum_guard_expr(
+    @mutable self, source: @[u8], state: i32, before: i32,
+    left: i32, right: i32, maximum: i32, cap_high: i32,
+    guard: i32, truth: i32, expr: i32, cur_truth: i32, depth: i32
+) -> i32 {
+    transition (expr >= 0) && (depth > 0) {
+        true -> kind(self.parser.expressions[expr])
+        _ -> 0
+    }
+    machine kind(node: OmegaExpressionSyntax) {
+        transition node.kind {
+            OmegaExpressionKind::Unary -> unary(self.parser.unary_expressions[node.payload0])
+            OmegaExpressionKind::Binary -> binary(self.parser.binary_expressions[node.payload0])
+            _ -> 0
+        }
+    }
+    machine unary(u: OmegaUnaryExpressionSyntax) {
+        transition u.operator {
+            OmegaUnaryOperatorKind::LogicalNot -> self.prove_sum_guard_expr(source, state, before, left, right,
+                maximum, cap_high, guard, truth, u.operand, 1 - cur_truth, depth - 1)
+            _ -> 0
+        }
+    }
+    machine binary(row: OmegaBinaryExpressionSyntax) {
+        transition cur_truth {
+            1 -> true_op(row)
+            0 -> false_op(row)
+            _ -> 0
+        }
+    }
+    machine true_op(row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::And -> both_conj(row)
+            OmegaBinaryOperatorKind::Less -> try_order(row.left, row.right, 0)
+            OmegaBinaryOperatorKind::LessEqual -> try_order(row.left, row.right, 0)
+            OmegaBinaryOperatorKind::Greater -> try_order(row.right, row.left, 0)
+            OmegaBinaryOperatorKind::GreaterEqual -> try_order(row.right, row.left, 0)
+            OmegaBinaryOperatorKind::Equal -> try_order(row.left, row.right, 1)
+            _ -> 0
+        }
+    }
+    machine false_op(row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Or -> both_conj(row)
+            OmegaBinaryOperatorKind::Greater -> try_order(row.left, row.right, 0)
+            OmegaBinaryOperatorKind::GreaterEqual -> try_order(row.left, row.right, 0)
+            OmegaBinaryOperatorKind::Less -> try_order(row.right, row.left, 0)
+            OmegaBinaryOperatorKind::LessEqual -> try_order(row.right, row.left, 0)
+            _ -> 0
+        }
+    }
+    machine both_conj(row: OmegaBinaryExpressionSyntax) {
+        return (self.prove_sum_guard_expr(source, state, before, left, right, maximum, cap_high,
+                guard, truth, row.left, cur_truth, depth - 1) == 1) ||
+            (self.prove_sum_guard_expr(source, state, before, left, right, maximum, cap_high,
+                guard, truth, row.right, cur_truth, depth - 1) == 1);
+    }
+    machine try_order(lo: i32, hi: i32, swap_eq: i32) {
+        transition (omega_unsigned_width(self.cell_types[98304 + lo]) > 0) &&
+            (omega_unsigned_width(self.cell_types[98304 + hi]) > 0) &&
+            ((self.stable_predicate(state, hi) == 1) || (self.immutable_integer_place(state, hi) == 1)) {
+            true -> try_left(lo, hi, swap_eq)
+            _ -> try_swap(lo, hi, swap_eq)
+        }
+    }
+    machine try_left(lo: i32, hi: i32, swap_eq: i32) {
+        transition (self.same_unsigned_value(lo, left) == 1) && (self.same_unsigned_value(hi, left) == 0) {
+            true -> check_sub(hi, right, lo, hi, 1, swap_eq)
+            _ -> try_right(lo, hi, swap_eq)
+        }
+    }
+    machine try_right(lo: i32, hi: i32, swap_eq: i32) {
+        transition (self.same_unsigned_value(lo, right) == 1) && (self.same_unsigned_value(hi, right) == 0) {
+            true -> check_sub(left, hi, lo, hi, 0, swap_eq)
+            _ -> try_swap(lo, hi, swap_eq)
+        }
+    }
+    machine check_sub(a: i32, b: i32, lo: i32, hi: i32, retry_right: i32, swap_eq: i32) {
+        self.derived_order_depth = self.derived_order_depth + 1;
+        let ok: i32 = self.prove_sum_ceiling_at(source, state, before, a, 0, -1, b, 0, -1,
+            maximum, cap_high, guard, truth);
+        self.derived_order_depth = self.derived_order_depth - 1;
+        transition ok {
+            1 -> 1
+            _ -> retry(lo, hi, retry_right, swap_eq)
+        }
+    }
+    machine retry(lo: i32, hi: i32, retry_right: i32, swap_eq: i32) {
+        transition retry_right {
+            1 -> try_right(lo, hi, swap_eq)
+            _ -> try_swap(lo, hi, swap_eq)
+        }
+    }
+    machine try_swap(lo: i32, hi: i32, swap_eq: i32) {
+        transition swap_eq {
+            1 -> try_order(hi, lo, 0)
+            _ -> 0
+        }
     }
 }
 

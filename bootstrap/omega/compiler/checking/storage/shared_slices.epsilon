@@ -1900,8 +1900,86 @@ machine OmegaScalarCompiler::prove_actual_scalar_order(
         transition (row.payload2 < 0) &&
             ((src == left) || (self.stable_predicate(state_index, right) == 1)) {
             true -> match_left_arms(src, row, row.payload0, -1, 0)
+            _ -> match_left_subject(src, row)
+        }
+    }
+    machine match_left_subject(src: i32, row: OmegaExpressionSyntax) {
+        transition (row.payload2 >= 0) &&
+            ((self.pure_value(row.payload2) == 1) || (self.read_only_value(row.payload2, 16) == 1)) &&
+            ((src == left) ||
+             ((self.stable_predicate(state_index, right) == 1) && (self.stable_predicate(state_index, row.payload2) == 1))) {
+            true -> match_subj_arms(src, row, row.payload0, -1, 0, 0)
             _ -> 0
         }
+    }
+    machine match_subj_arms(src: i32, row: OmegaExpressionSyntax, idx: i32, last_cond: i32, last_neg: i32, arm_count: i32) {
+        transition idx >= 0 {
+            true -> match_subj_arm(src, row, self.parser.match_arms[idx], arm_count)
+            _ -> match_subj_fallback(src, row.payload1, last_cond, last_neg, arm_count)
+        }
+    }
+    machine match_subj_arm(src: i32, row: OmegaExpressionSyntax, choice: OmegaValueMatchArm, arm_count: i32) {
+        transition self.resolve_match_arm_guard(row, choice) {
+            OmegaMatchArmGuard::Guard{cond, gtruth, neg_truth} ->
+                match_subj_bool_arm(src, row, choice, cond, gtruth, neg_truth, arm_count)
+            _ -> match_subj_scalar_arm(src, row, choice, arm_count)
+        }
+    }
+    machine match_subj_bool_arm(src: i32, row: OmegaExpressionSyntax, choice: OmegaValueMatchArm,
+        cond: i32, gtruth: i32, neg_truth: i32, arm_count: i32) {
+        let outer: OmegaBranchFact = self.value_guard;
+        let first_f: i32 = self.first_operand_fact;
+        let count_f: i32 = self.operand_fact_count;
+        self.enter_branch_outcome(state_index, cond, gtruth, 1);
+        self.derived_order_depth = self.derived_order_depth + 1;
+        let ok: i32 = self.prove_actual_scalar_order(source, state_index, before,
+            choice.value, right, self.value_guard.condition, self.value_guard.truth, strict);
+        self.derived_order_depth = self.derived_order_depth - 1;
+        self.restore_branch_scope(outer, first_f, count_f);
+        transition ok {
+            1 -> match_subj_arms(src, row, choice.next_arm, cond, neg_truth, arm_count + 1)
+            _ -> 0
+        }
+    }
+    machine match_subj_scalar_arm(src: i32, row: OmegaExpressionSyntax, choice: OmegaValueMatchArm, arm_count: i32) {
+        self.derived_order_depth = self.derived_order_depth + 1;
+        let ok_pat: i32 = (choice.condition >= 0) &&
+            (self.same_unsigned_value(row.payload2, right) == 1) &&
+            (self.prove_actual_scalar_order(source, state_index, before,
+                choice.value, choice.condition, guard, truth, strict) == 1);
+        let ok: i32 = (ok_pat == 1) ||
+            (self.prove_actual_scalar_order(source, state_index, before,
+                choice.value, right, guard, truth, strict) == 1);
+        self.derived_order_depth = self.derived_order_depth - 1;
+        transition ok {
+            1 -> match_subj_arms(src, row, choice.next_arm, -1, 0, arm_count + 1)
+            _ -> 0
+        }
+    }
+    machine match_subj_fallback(src: i32, fallback: i32, last_cond: i32, last_neg: i32, arm_count: i32) {
+        transition fallback >= 0 {
+            true -> match_subj_fb_check(src, fallback, last_cond, last_neg, arm_count)
+            _ -> 0
+        }
+    }
+    machine match_subj_fb_check(src: i32, fallback: i32, last_cond: i32, last_neg: i32, arm_count: i32) {
+        let outer: OmegaBranchFact = self.value_guard;
+        let first_f: i32 = self.first_operand_fact;
+        let count_f: i32 = self.operand_fact_count;
+        transition (arm_count == 1) && (last_cond >= 0) {
+            true -> match_subj_fb_enter(fallback, last_cond, last_neg, outer, first_f, count_f)
+            _ -> match_left_fb_plain(fallback)
+        }
+    }
+    machine match_subj_fb_enter(fallback: i32, last_cond: i32, last_neg: i32,
+        outer: OmegaBranchFact, first_f: i32, count_f: i32) {
+        self.enter_branch_outcome(state_index, last_cond, last_neg, 1);
+        self.derived_order_depth = self.derived_order_depth + 1;
+        let ok: i32 = self.prove_actual_scalar_order(source, state_index, before,
+            fallback, right, self.value_guard.condition, self.value_guard.truth, strict);
+        self.derived_order_depth = self.derived_order_depth - 1;
+        self.restore_branch_scope(outer, first_f, count_f);
+        return ok;
     }
     machine match_left_arms(src: i32, row: OmegaExpressionSyntax, idx: i32, last_cond: i32, arm_count: i32) {
         transition idx >= 0 {

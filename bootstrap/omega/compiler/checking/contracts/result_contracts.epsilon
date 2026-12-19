@@ -502,6 +502,15 @@ machine OmegaScalarCompiler::record_result_exit_bounds(@mutable self, source: @[
         let other: i32 = self.is_result_field_binding(source, state_index, right_expr);
         transition (other >= 0) && (other != field) && (self.field_types[other] == field_kind) {
             true -> push_field_bound(other, field, 4, strict)
+            _ -> record_field_lower_const(field, field_kind, right_expr, strict)
+        }
+    }
+    machine record_field_lower_const(field: i32, field_kind: i32, right_expr: i32, strict: i32) {
+        transition (omega_unsigned_width(field_kind) > 0) &&
+            (self.resolve_exit_const_word(source, state_index, right_expr, field_kind) == 1) &&
+            (self.literal_high == 0) && (self.literal_value >= 0) &&
+            (self.literal_value <= 2147483647 - strict) {
+            true -> push_field_bound(field, self.literal_value + strict, 32, 0)
             _ -> {}
         }
     }
@@ -2455,7 +2464,31 @@ machine OmegaScalarCompiler::transfer_exit_predicate_holds(
         let other: i32 = self.is_result_field_binding(source, state_index, right_expr);
         transition (other >= 0) && (other != field) && (self.field_types[other] == field_kind) {
             true -> field_bound_scan(-1, other, field, 4, strict, 0)
+            _ -> field_lower_const(right_expr, field, field_kind, strict)
+        }
+    }
+    machine field_lower_const(right_expr: i32, field: i32, field_kind: i32, strict: i32) {
+        transition (omega_unsigned_width(field_kind) > 0) &&
+            (self.resolve_exit_const_word(source, state_index, right_expr, field_kind) == 1) &&
+            (self.literal_high == 0) && (self.literal_value >= 0) &&
+            (self.literal_value <= 2147483647 - strict) {
+            true -> field_lower_const_scan(field, self.literal_value + strict, 0)
             _ -> 0
+        }
+    }
+    machine field_lower_const_scan(field: i32, need: i32, offset: i32) {
+        transition offset < self.result_field_bound_count[target] {
+            true -> field_lower_const_row(field, need, offset,
+                self.result_field_bounds[self.result_field_bound_first[target] + offset])
+            _ -> 0
+        }
+    }
+    machine field_lower_const_row(field: i32, need: i32, offset: i32, b: OmegaResultFieldBound) {
+        transition (b.outer_field < 0) && (b.field == field) &&
+            (((b.is_slice_len == 32) && (b.param_offset >= need)) ||
+             ((b.is_slice_len == 8) && (omega_word_at_most(need, 0, b.param_offset, b.strict) == 1))) {
+            true -> 1
+            _ -> field_lower_const_scan(field, need, offset + 1)
         }
     }
     machine field_rhs(right_expr: i32, field: i32, field_kind: i32, strict: i32) {
@@ -3342,6 +3375,22 @@ machine OmegaScalarCompiler::prove_result_predicate(
         let other: i32 = self.is_result_field_binding(source, state_index, right_expr);
         transition (other >= 0) && (other != field) && (self.field_types[other] == field_kind) {
             true -> field_result_pair_prove(other, field, strict)
+            _ -> field_result_lower_const(right_expr, field, field_kind, strict)
+        }
+    }
+    machine field_result_lower_const(right_expr: i32, field: i32, field_kind: i32, strict: i32) {
+        transition (omega_unsigned_width(field_kind) > 0) &&
+            (self.resolve_exit_const_word(source, state_index, right_expr, field_kind) == 1) &&
+            (self.literal_high == 0) && (self.literal_value >= 0) &&
+            (self.literal_value <= 2147483647 - strict) {
+            true -> field_result_lower_const_prove(field, self.literal_value + strict)
+            _ -> unsupported()
+        }
+    }
+    machine field_result_lower_const_prove(field: i32, minimum: i32) {
+        transition self.prove_result_field_const_lower(source, state_index, before, result_expression,
+            field, minimum, self.value_guard.condition, self.value_guard.truth, 24) {
+            1 -> 1
             _ -> unsupported()
         }
     }
@@ -6780,8 +6829,9 @@ machine OmegaScalarCompiler::prove_result_field_const_lower(
         }
     }
     machine call_bound(callee: i32, row: OmegaCallExpressionSyntax, offset: i32, b: OmegaResultFieldBound) {
-        transition (b.outer_field < 0) && (b.field == field) && (b.is_slice_len == 8) &&
-            (omega_word_at_most(minimum, 0, b.param_offset, b.strict) == 1) {
+        transition (b.outer_field < 0) && (b.field == field) &&
+            (((b.is_slice_len == 32) && (b.param_offset >= minimum)) ||
+             ((b.is_slice_len == 8) && (omega_word_at_most(minimum, 0, b.param_offset, b.strict) == 1))) {
             true -> 1
             _ -> call_param_lower(callee, row, offset, b)
         }
@@ -6808,23 +6858,30 @@ machine OmegaScalarCompiler::prove_result_field_const_lower(
         }
     }
     machine match_expr(row: OmegaExpressionSyntax) {
-        transition true { true -> match_next(row, row.payload0, -1, 0) }
+        transition true { true -> match_next(row, row.payload0, -1, 0, 0) }
     }
-    machine match_next(row: OmegaExpressionSyntax, idx: i32, last_cond: i32, arm_count: i32) {
+    machine match_next(row: OmegaExpressionSyntax, idx: i32, last_cond: i32, last_neg: i32, arm_count: i32) {
         transition idx >= 0 {
             true -> match_arm(row, self.parser.match_arms[idx], arm_count)
-            _ -> match_fallback(row.payload1, last_cond, arm_count)
+            _ -> match_fallback(row.payload1, last_cond, last_neg, arm_count)
         }
     }
     machine match_arm(row: OmegaExpressionSyntax, choice: OmegaValueMatchArm, arm_count: i32) {
-        transition (row.payload2 < 0) &&
-            ((self.pure_value(choice.condition) == 1) || (self.read_only_value(choice.condition, 16) == 1)) {
-            true -> match_arm_check(row, choice, choice.condition, 1, choice.condition, arm_count + 1)
-            _ -> match_arm_check(row, choice, -1, 0, -1, arm_count + 1)
+        transition self.resolve_match_arm_guard(row, choice) {
+            OmegaMatchArmGuard::Guard{cond, gtruth, neg_truth} ->
+                match_arm_guard(row, choice, cond, gtruth, neg_truth, arm_count)
+            _ -> match_arm_check(row, choice, -1, 0, -1, 0, arm_count + 1)
+        }
+    }
+    machine match_arm_guard(row: OmegaExpressionSyntax, choice: OmegaValueMatchArm,
+        cond: i32, gtruth: i32, neg_truth: i32, arm_count: i32) {
+        transition (self.pure_value(cond) == 1) || (self.read_only_value(cond, 16) == 1) {
+            true -> match_arm_check(row, choice, cond, gtruth, cond, neg_truth, arm_count + 1)
+            _ -> match_arm_check(row, choice, -1, 0, -1, 0, arm_count + 1)
         }
     }
     machine match_arm_check(row: OmegaExpressionSyntax, choice: OmegaValueMatchArm,
-        ag: i32, at: i32, next_last: i32, next_count: i32) {
+        ag: i32, at: i32, next_last: i32, next_neg: i32, next_count: i32) {
         let outer: OmegaBranchFact = self.value_guard;
         let first: i32 = self.first_operand_fact;
         let count: i32 = self.operand_fact_count;
@@ -6834,22 +6891,22 @@ machine OmegaScalarCompiler::prove_result_field_const_lower(
             field, minimum, self.value_guard.condition, self.value_guard.truth, depth - 1);
         self.restore_branch_scope(outer, first, count);
         transition ok {
-            1 -> match_next(row, choice.next_arm, next_last, next_count)
+            1 -> match_next(row, choice.next_arm, next_last, next_neg, next_count)
             _ -> 0
         }
     }
-    machine match_fallback(fallback: i32, last_cond: i32, arm_count: i32) {
+    machine match_fallback(fallback: i32, last_cond: i32, last_neg: i32, arm_count: i32) {
         transition (arm_count == 1) && (last_cond >= 0) {
-            true -> match_fallback_guarded(fallback, last_cond)
-            _ -> match_fallback_guarded(fallback, -1)
+            true -> match_fallback_guarded(fallback, last_cond, last_neg)
+            _ -> match_fallback_guarded(fallback, -1, 0)
         }
     }
-    machine match_fallback_guarded(fallback: i32, cond: i32) {
+    machine match_fallback_guarded(fallback: i32, cond: i32, ftruth: i32) {
         let outer: OmegaBranchFact = self.value_guard;
         let first: i32 = self.first_operand_fact;
         let count: i32 = self.operand_fact_count;
         self.expire_volatile_facts(state_index);
-        self.enter_branch_outcome(state_index, cond, 0, 1);
+        self.enter_branch_outcome(state_index, cond, ftruth, 1);
         let ok: i32 = self.prove_result_field_const_lower(source, state_index, before, fallback,
             field, minimum, self.value_guard.condition, self.value_guard.truth, depth - 1);
         self.restore_branch_scope(outer, first, count);

@@ -5030,6 +5030,125 @@ machine OmegaScalarCompiler::base_rank_change(
             OmegaCheckedValueKind::WordOperation -> word_shrink(self.parser.binary_expressions[self.parser.expressions[value].payload0], current)
             OmegaCheckedValueKind::Place -> descending_place(value, current)
             OmegaCheckedValueKind::Literal -> descending_lit(self.value_payloads[value], current)
+            OmegaCheckedValueKind::MatchExpr -> descending_match(value, self.parser.expressions[value], current)
+            _ -> OmegaRankChange::Unknown
+        }
+    }
+    machine descending_match(value: i32, row: OmegaExpressionSyntax, current: i32) {
+        transition (self.derived_order_depth < 4) &&
+            (self.preserve_entry_place(caller, before, current, 0) == 1) &&
+            (row.payload1 >= 0) {
+            true -> descending_match_kind(value, row, current)
+            _ -> OmegaRankChange::Unknown
+        }
+    }
+    machine descending_match_kind(value: i32, row: OmegaExpressionSyntax, current: i32) {
+        transition (row.payload2 >= 0) &&
+            ((self.pure_value(row.payload2) == 1) || (self.read_only_value(row.payload2, 16) == 1)) &&
+            (self.entry_rank_operand(self.immutable_value_source(row.payload2), current) == 1) {
+            true -> descending_subj_arms(row, row.payload0, current)
+            _ -> descending_guard_match(value, row, current)
+        }
+    }
+    machine descending_subj_arms(row: OmegaExpressionSyntax, idx: i32, current: i32) {
+        transition idx >= 0 {
+            true -> descending_subj_arm(row, self.parser.match_arms[idx], current)
+            _ -> descending_subj_fb(row.payload1, current)
+        }
+    }
+    machine descending_subj_arm(row: OmegaExpressionSyntax, choice: OmegaValueMatchArm, current: i32) {
+        self.derived_order_depth = self.derived_order_depth + 1;
+        let ok: i32 = (choice.condition >= 0) &&
+            (self.prove_actual_scalar_order(source, caller, before, choice.value, choice.condition, guard, truth, 1) == 1);
+        self.derived_order_depth = self.derived_order_depth - 1;
+        transition ok {
+            1 -> descending_subj_arms(row, choice.next_arm, current)
+            _ -> OmegaRankChange::Unknown
+        }
+    }
+    machine descending_subj_fb(fallback: i32, current: i32) {
+        let lit: i32 = self.interval_literal(fallback);
+        transition (lit >= 0) && (lit < 2147483647) &&
+            (self.prove_place_bound(source, caller, before, current, 0, -1,
+                self.parameter_types[current], lit + 1, -1, guard, truth) == 1) {
+            true -> OmegaRankChange::Strict
+            _ -> descending_subj_fb_rec(fallback, current)
+        }
+    }
+    machine descending_subj_fb_rec(fallback: i32, current: i32) {
+        self.derived_order_depth = self.derived_order_depth + 1;
+        let ch: OmegaRankChange = self.base_rank_change(source, caller, target, before, first, count,
+            guard, truth, fallback, current, 0);
+        self.derived_order_depth = self.derived_order_depth - 1;
+        transition ch {
+            OmegaRankChange::Strict -> OmegaRankChange::Strict
+            _ -> OmegaRankChange::Unknown
+        }
+    }
+    machine descending_guard_match(value: i32, row: OmegaExpressionSyntax, current: i32) {
+        transition (row.payload2 < 0) || (self.pure_value(row.payload2) == 1) ||
+            (self.read_only_value(row.payload2, 16) == 1) {
+            true -> descending_guard_arms(value, row, row.payload0, current, -1, 0, 0)
+            _ -> OmegaRankChange::Unknown
+        }
+    }
+    machine descending_guard_arms(value: i32, row: OmegaExpressionSyntax, idx: i32, current: i32,
+        last_cond: i32, last_neg: i32, arm_count: i32) {
+        transition idx >= 0 {
+            true -> descending_guard_arm(value, row, self.parser.match_arms[idx], current, arm_count)
+            _ -> descending_guard_fb(row.payload1, current, last_cond, last_neg, arm_count)
+        }
+    }
+    machine descending_guard_arm(value: i32, row: OmegaExpressionSyntax, choice: OmegaValueMatchArm,
+        current: i32, arm_count: i32) {
+        transition self.resolve_match_arm_guard(row, choice) {
+            OmegaMatchArmGuard::Guard{cond, gtruth, neg_truth} ->
+                descending_guard_arm_ok(value, row, choice, current, cond, gtruth, neg_truth, arm_count)
+            _ -> descending_guard_arm_run(value, row, choice, current, -1, 0, -1, 0, arm_count)
+        }
+    }
+    machine descending_guard_arm_ok(value: i32, row: OmegaExpressionSyntax, choice: OmegaValueMatchArm,
+        current: i32, cond: i32, gtruth: i32, neg_truth: i32, arm_count: i32) {
+        transition ((self.pure_value(cond) == 1) || (self.read_only_value(cond, 16) == 1)) &&
+            ((value == actual) || (self.stable_predicate(caller, cond) == 1)) {
+            true -> descending_guard_arm_run(value, row, choice, current, cond, gtruth, cond, neg_truth, arm_count)
+            _ -> descending_guard_arm_run(value, row, choice, current, -1, 0, -1, 0, arm_count)
+        }
+    }
+    machine descending_guard_arm_run(value: i32, row: OmegaExpressionSyntax, choice: OmegaValueMatchArm,
+        current: i32, ag: i32, at: i32, next_last: i32, next_neg: i32, arm_count: i32) {
+        let outer: OmegaBranchFact = self.value_guard;
+        let first_f: i32 = self.first_operand_fact;
+        let count_f: i32 = self.operand_fact_count;
+        self.enter_branch_outcome(caller, ag, at, 1);
+        self.derived_order_depth = self.derived_order_depth + 1;
+        let ch: OmegaRankChange = self.base_rank_change(source, caller, target, before, first, count,
+            self.value_guard.condition, self.value_guard.truth, choice.value, current, 0);
+        self.derived_order_depth = self.derived_order_depth - 1;
+        self.restore_branch_scope(outer, first_f, count_f);
+        transition ch {
+            OmegaRankChange::Strict -> descending_guard_arms(value, row, choice.next_arm, current, next_last, next_neg, arm_count + 1)
+            _ -> OmegaRankChange::Unknown
+        }
+    }
+    machine descending_guard_fb(fallback: i32, current: i32, last_cond: i32, last_neg: i32, arm_count: i32) {
+        transition (arm_count == 1) && (last_cond >= 0) {
+            true -> descending_guard_fb_run(fallback, current, last_cond, last_neg)
+            _ -> descending_guard_fb_run(fallback, current, -1, 0)
+        }
+    }
+    machine descending_guard_fb_run(fallback: i32, current: i32, cond: i32, ftruth: i32) {
+        let outer: OmegaBranchFact = self.value_guard;
+        let first_f: i32 = self.first_operand_fact;
+        let count_f: i32 = self.operand_fact_count;
+        self.enter_branch_outcome(caller, cond, ftruth, 1);
+        self.derived_order_depth = self.derived_order_depth + 1;
+        let ch: OmegaRankChange = self.base_rank_change(source, caller, target, before, first, count,
+            self.value_guard.condition, self.value_guard.truth, fallback, current, 0);
+        self.derived_order_depth = self.derived_order_depth - 1;
+        self.restore_branch_scope(outer, first_f, count_f);
+        transition ch {
+            OmegaRankChange::Strict -> OmegaRankChange::Strict
             _ -> OmegaRankChange::Unknown
         }
     }

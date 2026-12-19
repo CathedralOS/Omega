@@ -12974,9 +12974,9 @@ machine OmegaScalarCompiler::prove_place_bound(
     }
     machine local_record_field() {
         transition (root >= 65536) && (root < 81920) && (field >= 0) &&
-            (minimum <= 0) && (maximum >= 0) && (omega_unsigned_width(kind) > 0) {
+            ((minimum >= 1) || (maximum >= 0)) && (omega_unsigned_width(kind) > 0) {
             true -> local_record_field_init(root - 65536, self.parser.local_data_statements[root - 65536])
-            _ -> local_record_field_lower()
+            _ -> preserved_entry()
         }
     }
     machine local_record_field_lower() {
@@ -13029,12 +13029,17 @@ machine OmegaScalarCompiler::prove_place_bound(
         transition ((row.is_mutable == 0) ||
                 (self.place_unchanged_between(state_index, self.local_befores[idx] + 1, before,
                     root, offset, omega_unsigned_width(kind) / 8) == 1)) &&
-            (row.has_initial_value == 1) &&
-            (self.prove_result_field_const_upper(source, state_index, self.local_befores[idx],
-                row.initial_value, field, maximum,
-                self.local_guard_conditions[idx] - 1, self.local_guard_truths[idx], 8) == 1) {
+            (row.has_initial_value == 1) && (row.initial_value >= 0) &&
+            ((minimum <= 0) ||
+                (self.prove_result_field_const_lower(source, state_index, self.local_befores[idx],
+                    row.initial_value, field, minimum,
+                    self.local_guard_conditions[idx] - 1, self.local_guard_truths[idx], 8) == 1)) &&
+            ((maximum < 0) ||
+                (self.prove_result_field_const_upper(source, state_index, self.local_befores[idx],
+                    row.initial_value, field, maximum,
+                    self.local_guard_conditions[idx] - 1, self.local_guard_truths[idx], 8) == 1)) {
             true -> 1
-            _ -> preserved_entry()
+            _ -> local_record_field_lower()
         }
     }
     machine preserved_entry() {

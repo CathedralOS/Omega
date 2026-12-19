@@ -744,12 +744,150 @@ machine OmegaScalarCompiler::slice_sub_cancels_addend(
         _ -> 0
     }
     machine actual(expr: i32) {
-        transition expr >= 0 { true -> subtraction(self.immutable_value_source(expr)) _ -> 0 }
+        transition expr >= 0 { true -> subtraction(expr, self.immutable_value_source(expr)) _ -> 0 }
     }
-    machine subtraction(expr: i32) {
+    machine subtraction(orig_expr: i32, expr: i32) {
         transition self.value_kinds[expr] {
             OmegaCheckedValueKind::ExactSubtraction -> difference(self.parser.binary_expressions[self.value_payloads[expr]])
+            OmegaCheckedValueKind::ExactAddition -> shifted_add(orig_expr, expr, self.parser.binary_expressions[self.value_payloads[expr]])
+            OmegaCheckedValueKind::ExactWordArithmetic -> word_arith(orig_expr, expr, self.parser.binary_expressions[self.parser.expressions[expr].payload0])
+            OmegaCheckedValueKind::WidthBoundArithmetic -> word_arith(orig_expr, expr, self.parser.binary_expressions[self.parser.expressions[expr].payload0])
             _ -> 0
+        }
+    }
+    machine word_arith(orig_expr: i32, expr: i32, row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Subtract -> difference(row)
+            OmegaBinaryOperatorKind::Add -> shifted_add(orig_expr, expr, row)
+            _ -> 0
+        }
+    }
+    // For checked exact ((slot.length - k) + d) + x <=/< slot.length with constant shift d >= 0,
+    // k <= slot.length holds at the checked subtraction, so it suffices that d + x + strict <= k.
+    machine shifted_add(orig_expr: i32, expr: i32, row: OmegaBinaryExpressionSyntax) {
+        transition (orig_expr == expr) ||
+            ((self.stable_predicate(state, row.left) == 1) && (self.stable_predicate(state, row.right) == 1)) {
+            true -> shifted_try(row.left, row.right, row, 1)
+            _ -> 0
+        }
+    }
+    machine shifted_try(base_expr: i32, shift_expr: i32, row: OmegaBinaryExpressionSyntax, retry: i32) {
+        let shift_val: i32 = self.interval_literal(shift_expr);
+        transition shift_val >= 0 {
+            true -> shifted_base(base_expr, self.immutable_value_source(base_expr), shift_val, row, retry)
+            _ -> shifted_retry(row, retry)
+        }
+    }
+    machine shifted_retry(row: OmegaBinaryExpressionSyntax, retry: i32) {
+        transition retry {
+            1 -> shifted_try(row.right, row.left, row, 0)
+            _ -> 0
+        }
+    }
+    machine shifted_base(base_expr: i32, base_src: i32, shift_val: i32, row: OmegaBinaryExpressionSyntax, retry: i32) {
+        transition self.value_kinds[base_src] {
+            OmegaCheckedValueKind::ExactSubtraction -> shifted_sub(base_expr, base_src, shift_val,
+                self.parser.binary_expressions[self.value_payloads[base_src]], row, retry)
+            OmegaCheckedValueKind::ExactWordArithmetic -> shifted_sub_word(base_expr, base_src, shift_val,
+                self.parser.binary_expressions[self.parser.expressions[base_src].payload0], row, retry)
+            OmegaCheckedValueKind::WidthBoundArithmetic -> shifted_sub_word(base_expr, base_src, shift_val,
+                self.parser.binary_expressions[self.parser.expressions[base_src].payload0], row, retry)
+            _ -> shifted_retry(row, retry)
+        }
+    }
+    machine shifted_sub_word(base_expr: i32, base_src: i32, shift_val: i32,
+        sub_row: OmegaBinaryExpressionSyntax, row: OmegaBinaryExpressionSyntax, retry: i32) {
+        transition sub_row.operator {
+            OmegaBinaryOperatorKind::Subtract -> shifted_sub(base_expr, base_src, shift_val, sub_row, row, retry)
+            _ -> shifted_retry(row, retry)
+        }
+    }
+    machine shifted_sub(base_expr: i32, base_src: i32, shift_val: i32,
+        sub_row: OmegaBinaryExpressionSyntax, row: OmegaBinaryExpressionSyntax, retry: i32) {
+        transition ((base_src == base_expr) || (self.stable_predicate(state, sub_row.right) == 1)) &&
+            (self.slice_length_operand(sub_row.left, slot) == 1) {
+            true -> shifted_other(sub_row.right, shift_val, self.equation_terms[other_term], row, retry)
+            _ -> shifted_retry(row, retry)
+        }
+    }
+    machine shifted_other(subtrahend: i32, shift_val: i32, node: OmegaEquationTerm,
+        row: OmegaBinaryExpressionSyntax, retry: i32) {
+        transition node {
+            OmegaEquationTerm::Constant{value} -> shifted_const_check(subtrahend, shift_val, value, row, retry)
+            OmegaEquationTerm::SliceLength{param} -> shifted_slice_arg(subtrahend, shift_val,
+                self.equation_argument(param, first, count, target), row, retry)
+            OmegaEquationTerm::Parameter{param} -> shifted_scalar_arg(subtrahend, shift_val,
+                self.equation_argument(param, first, count, target), row, retry)
+            _ -> shifted_retry(row, retry)
+        }
+    }
+    machine shifted_const_check(subtrahend: i32, shift_val: i32, value: i32,
+        row: OmegaBinaryExpressionSyntax, retry: i32) {
+        transition (value >= 0) && (shift_val <= 2147483647 - strict) &&
+            (value <= 2147483647 - strict - shift_val) &&
+            (self.prove_bound(source, state, before, subtrahend, shift_val + value + strict, -1, guard, truth) == 1) {
+            true -> 1
+            _ -> shifted_retry(row, retry)
+        }
+    }
+    machine shifted_slice_arg(subtrahend: i32, shift_val: i32, expr: i32,
+        row: OmegaBinaryExpressionSyntax, retry: i32) {
+        transition expr >= 0 {
+            true -> shifted_slice_known(subtrahend, shift_val, expr, self.known_slice_length(source, expr), row, retry)
+            _ -> shifted_retry(row, retry)
+        }
+    }
+    machine shifted_slice_known(subtrahend: i32, shift_val: i32, expr: i32, known: i32,
+        row: OmegaBinaryExpressionSyntax, retry: i32) {
+        transition (known >= 0) && (shift_val <= 2147483647 - strict) &&
+            (known <= 2147483647 - strict - shift_val) &&
+            (self.prove_bound(source, state, before, subtrahend, shift_val + known + strict, -1, guard, truth) == 1) {
+            true -> 1
+            _ -> shifted_slice_fwd(subtrahend, shift_val, expr, self.interval_literal(subtrahend), row, retry)
+        }
+    }
+    machine shifted_slice_fwd(subtrahend: i32, shift_val: i32, expr: i32, klim: i32,
+        row: OmegaBinaryExpressionSyntax, retry: i32) {
+        transition (klim >= 0) && (shift_val <= klim - strict) {
+            true -> shifted_slice_fwd_kind(expr, klim - shift_val - strict, row, retry)
+            _ -> shifted_retry(row, retry)
+        }
+    }
+    machine shifted_slice_fwd_kind(expr: i32, cap: i32, row: OmegaBinaryExpressionSyntax, retry: i32) {
+        transition self.value_kinds[expr] {
+            OmegaCheckedValueKind::ForwardedReference -> shifted_slice_fwd_bound(self.value_payloads[expr], cap, row, retry)
+            _ -> shifted_retry(row, retry)
+        }
+    }
+    machine shifted_slice_fwd_bound(other_slot: i32, cap: i32, row: OmegaBinaryExpressionSyntax, retry: i32) {
+        transition self.prove_place_bound(source, state, before, other_slot, 8, -1, 64, 0, cap, guard, truth) {
+            1 -> 1
+            _ -> shifted_retry(row, retry)
+        }
+    }
+    machine shifted_scalar_arg(subtrahend: i32, shift_val: i32, expr: i32,
+        row: OmegaBinaryExpressionSyntax, retry: i32) {
+        transition expr >= 0 {
+            true -> shifted_scalar_klim(subtrahend, shift_val, expr, self.interval_literal(subtrahend), row, retry)
+            _ -> shifted_retry(row, retry)
+        }
+    }
+    machine shifted_scalar_klim(subtrahend: i32, shift_val: i32, expr: i32, klim: i32,
+        row: OmegaBinaryExpressionSyntax, retry: i32) {
+        transition (klim >= 0) && (shift_val <= klim - strict) &&
+            (self.prove_bound(source, state, before, expr, 0, klim - shift_val - strict, guard, truth) == 1) {
+            true -> 1
+            _ -> shifted_scalar_hi(subtrahend, shift_val,
+                self.prove_small_upper_bound(source, state, before, expr, guard, truth), row, retry)
+        }
+    }
+    machine shifted_scalar_hi(subtrahend: i32, shift_val: i32, hi: i32,
+        row: OmegaBinaryExpressionSyntax, retry: i32) {
+        transition (hi >= 0) && (shift_val <= 2147483647 - strict) &&
+            (hi <= 2147483647 - strict - shift_val) &&
+            (self.prove_bound(source, state, before, subtrahend, shift_val + hi + strict, -1, guard, truth) == 1) {
+            true -> 1
+            _ -> shifted_retry(row, retry)
         }
     }
     machine difference(row: OmegaBinaryExpressionSyntax) {
