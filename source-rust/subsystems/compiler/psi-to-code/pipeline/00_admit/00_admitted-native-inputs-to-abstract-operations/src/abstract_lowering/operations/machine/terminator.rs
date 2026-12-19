@@ -34,12 +34,15 @@ fn value_bindings(parameters: &[ValueDeclaration], arguments: &[ValueId]) -> Vec
         .collect()
 }
 
-pub(super) fn lower_terminator(
+pub(super) fn lower_terminator<'machine>(
     module: &terminal_psi::TerminalModule,
     block: &terminal_psi::Block,
-    machine: &TerminalMachine,
+    machine: &'machine TerminalMachine,
     blocks: &BlockTable<'_>,
     result: Option<ValueDeclaration>,
+    structural_types: &[terminal_psi::StructuralTypeDeclaration],
+    inhabitation: &std::sync::OnceLock<Option<terminal_semantics::inhabitation::Inhabitation>>,
+    return_sources: &mut Option<terminal_semantics::normal_completion::ReturnSources<'machine>>,
     operations: &mut Vec<AbstractOperation>,
 ) -> Result<(), LoweringError> {
     match &block.terminator {
@@ -225,20 +228,54 @@ pub(super) fn lower_terminator(
             source,
             returned_claims,
             cleanup_actions,
-        } if machine.result.structural().is_some() => {
-            operations.push(AbstractOperation::ReturnStructural {
-                psi_edge: *edge,
-                source: *source,
-                returned_claims: returned_claims.clone(),
-                trivial_affine_locals: Vec::new(),
-                cleanup_actions: runtime_cleanup_actions(module, cleanup_actions),
-            });
-        }
-        Terminator::ReturnStructural { edge, .. } => {
-            return Err(LoweringError::UnsupportedStructuralReturn {
+        } => {
+            let unsupported = || LoweringError::UnsupportedStructuralReturn {
                 machine: machine.id,
                 edge: *edge,
+            };
+            let sources = match return_sources {
+                Some(existing) => existing,
+                None => {
+                    let computed =
+                        terminal_semantics::normal_completion::ReturnSources::new(machine)
+                            .map_err(|_| unsupported())?;
+                    return_sources.insert(computed)
+                }
+            };
+            let query = inhabitation
+                .get_or_init(|| {
+                    let contracts =
+                        terminal_semantics::inhabitation::TerminalContracts::new(structural_types);
+                    terminal_semantics::inhabitation::Inhabitation::prepare(&contracts).ok()
+                })
+                .as_ref()
+                .ok_or_else(unsupported)?;
+            sources
+                .validate_return(&machine.result, &block.terminator, query)
+                .map_err(|_| unsupported())?;
+            let matches_declared_result = machine.result.structural().is_some_and(|expected| {
+                structural_place_type(machine, *source) == Some(expected.structural_type)
             });
+            if matches_declared_result {
+                operations.push(AbstractOperation::ReturnStructural {
+                    psi_edge: *edge,
+                    source: *source,
+                    returned_claims: returned_claims.clone(),
+                    trivial_affine_locals: Vec::new(),
+                    cleanup_actions: runtime_cleanup_actions(module, cleanup_actions),
+                });
+            } else if sources
+                .is_uninhabited_return(&block.terminator, query)
+                .unwrap_or(false)
+            {
+                operations.push(AbstractOperation::EliminateEmpty {
+                    psi_edge: *edge,
+                    source: *source,
+                    path: Vec::new(),
+                });
+            } else {
+                return Err(unsupported());
+            }
         }
         Terminator::ExternalCompletion {
             edge,
@@ -291,6 +328,35 @@ pub(super) fn lower_terminator(
     Ok(())
 }
 
+fn structural_place_type(
+    machine: &TerminalMachine,
+    place_id: semantic_vocabulary::PlaceId,
+) -> Option<semantic_vocabulary::StructuralTypeId> {
+    let place = machine.structural_place(place_id)?;
+    match place.kind {
+        semantic_vocabulary::StructuralPlaceKind::Parameter { position } => machine
+            .structural_parameters
+            .iter()
+            .find(|parameter| parameter.position == position)
+            .map(|parameter| parameter.structural_type),
+        semantic_vocabulary::StructuralPlaceKind::BlockParameter { block, position } => machine
+            .block(&block)
+            .and_then(|block| block.structural_parameters.get(position as usize))
+            .map(|parameter| parameter.structural_type),
+        semantic_vocabulary::StructuralPlaceKind::OperationResult {
+            structural_type, ..
+        }
+        | semantic_vocabulary::StructuralPlaceKind::ByteSequenceLiteral {
+            structural_type, ..
+        }
+        | semantic_vocabulary::StructuralPlaceKind::TrivialAffineLocal {
+            structural_type, ..
+        } => Some(structural_type),
+        semantic_vocabulary::StructuralPlaceKind::Result
+        | semantic_vocabulary::StructuralPlaceKind::ProviderAttachment { .. } => None,
+    }
+}
+
 fn runtime_cleanup_actions(
     _module: &terminal_psi::TerminalModule,
     actions: &[TerminalAffineCleanupAction],
@@ -298,4 +364,213 @@ fn runtime_cleanup_actions(
     // Requirements retain their exact checked source action until
     // native receiving authenticates them against the authorized module.
     actions.to_vec()
+}
+
+#[cfg(test)]
+mod return_structural_tests {
+    use super::*;
+    use semantic_vocabulary::{
+        BlockId, EdgeId, MachineId, PlaceId, Proposition, ScalarType, StructuralPlaceKind,
+        StructuralTypeId,
+    };
+    use terminal_psi::{
+        Block, StructuralAccess, StructuralMultiplicity, StructuralParameterDeclaration,
+        StructuralPlaceDeclaration, StructuralRecordStorage, StructuralResultDeclaration,
+        StructuralTypeDeclaration, StructuralTypeShape, TerminalMachineResult, TerminalModule,
+    };
+
+    fn record_type(raw: u64, empty: bool) -> StructuralTypeDeclaration {
+        StructuralTypeDeclaration {
+            declaration_identity: Default::default(),
+            id: StructuralTypeId::new(raw).unwrap(),
+            identity: terminal_psi::TerminalIdentityIndex::ABSENT,
+            quotient_carrier: None,
+            owns_linear_claim: false,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            no_code_affine_cleanup: false,
+            descriptor_cleanup: false,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            shape: StructuralTypeShape::Record {
+                fields: Vec::new(),
+                storage: StructuralRecordStorage::Packed,
+            },
+            scalar_restriction: None,
+            requires: if empty {
+                vec![Proposition::Falsehood]
+            } else {
+                Vec::new()
+            },
+        }
+    }
+
+    fn machine_with_return_structural(
+        source_type: StructuralTypeId,
+        access: StructuralAccess,
+        result: TerminalMachineResult,
+    ) -> TerminalMachine {
+        let entry = BlockId::new(1).unwrap();
+        let edge = EdgeId::new(4).unwrap();
+        let place = PlaceId::new(1).unwrap();
+        let id = MachineId::new(7246).unwrap();
+        let mut machine = TerminalMachine {
+            call_formations: Vec::new(),
+            assembly_target_requirement: Default::default(),
+            id,
+            attachment: None,
+            ranked_scc: None,
+            structural_places: vec![StructuralPlaceDeclaration {
+                id: place,
+                kind: StructuralPlaceKind::Parameter { position: 0 },
+            }],
+            block_entry_claims: Vec::new(),
+            loan_completions: Vec::new(),
+            content_identity_reshuffles: Vec::new(),
+            content_partition_compositions: Vec::new(),
+            entry,
+            blocks: vec![Block {
+                id: entry,
+                parameters: Vec::new(),
+                erased_scalar_formals: Vec::new(),
+                erased_proof_formals: Vec::new(),
+                structural_parameters: Vec::new(),
+                operations: Vec::new(),
+                assembly_exit: None,
+                terminator: Terminator::ReturnStructural {
+                    edge,
+                    source: place,
+                    returned_claims: Vec::new(),
+                    cleanup_actions: Vec::new(),
+                },
+            }],
+            contract: terminal_psi::MachineContract::empty(
+                semantic_vocabulary::ContractId::new(1).unwrap(),
+            ),
+        };
+        machine.result = result;
+        machine
+            .structural_parameters
+            .push(StructuralParameterDeclaration {
+                place,
+                position: 0,
+                structural_type: source_type,
+                access,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                qualifications: Vec::new(),
+                projected_qualifications: Vec::new(),
+                additional_input_qualifications: Vec::new(),
+            });
+        machine
+    }
+
+    fn structural_result(structural_type: StructuralTypeId) -> TerminalMachineResult {
+        TerminalMachineResult::Structural(StructuralResultDeclaration {
+            place: PlaceId::new(2).unwrap(),
+            structural_type,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            qualifications: Vec::new(),
+            projected_qualifications: Vec::new(),
+            reference_sources: Vec::new(),
+        })
+    }
+
+    fn lower_single(
+        machine: &TerminalMachine,
+        types: &[StructuralTypeDeclaration],
+    ) -> Result<Vec<AbstractOperation>, LoweringError> {
+        let module = TerminalModule::declarations();
+        let blocks = BlockTable::from_blocks(&machine.blocks);
+        let inhabitation = std::sync::OnceLock::new();
+        let mut return_sources = None;
+        let mut operations = Vec::new();
+        lower_terminator(
+            &module,
+            &machine.blocks[0],
+            machine,
+            &blocks,
+            machine.result.scalar(),
+            types,
+            &inhabitation,
+            &mut return_sources,
+            &mut operations,
+        )?;
+        Ok(operations)
+    }
+
+    #[test]
+    fn uninhabited_owned_structural_return_lowers_to_eliminate_empty_across_result_kinds() {
+        let types = [record_type(1, true), record_type(2, false)];
+        let scalar_result = TerminalMachineResult::Scalar(ValueDeclaration {
+            id: ValueId::new(2).unwrap(),
+            scalar_type: ScalarType::Boolean,
+            qualifications: Default::default(),
+        });
+        for result in [
+            TerminalMachineResult::Unit,
+            scalar_result,
+            structural_result(types[1].id),
+        ] {
+            let machine =
+                machine_with_return_structural(types[0].id, StructuralAccess::Owned, result);
+            let operations = lower_single(&machine, &types).expect("uninhabited return lowers");
+            assert!(matches!(
+                operations.as_slice(),
+                [AbstractOperation::EliminateEmpty {
+                    psi_edge,
+                    source,
+                    path,
+                }] if *psi_edge == EdgeId::new(4).unwrap()
+                    && *source == PlaceId::new(1).unwrap()
+                    && path.is_empty()
+            ));
+        }
+    }
+
+    #[test]
+    fn matching_structural_return_stays_return_structural_even_when_empty() {
+        let types = [record_type(1, true), record_type(2, false)];
+        for structural_type in [types[0].id, types[1].id] {
+            let machine = machine_with_return_structural(
+                structural_type,
+                StructuralAccess::Owned,
+                structural_result(structural_type),
+            );
+            let operations = lower_single(&machine, &types).expect("matching return lowers");
+            assert!(matches!(
+                operations.as_slice(),
+                [AbstractOperation::ReturnStructural { .. }]
+            ));
+        }
+    }
+
+    #[test]
+    fn inhabited_or_borrowed_mismatched_structural_returns_fail_closed() {
+        let types = [record_type(1, true), record_type(2, false)];
+        let scalar_result = TerminalMachineResult::Scalar(ValueDeclaration {
+            id: ValueId::new(2).unwrap(),
+            scalar_type: ScalarType::Boolean,
+            qualifications: Default::default(),
+        });
+        let expected_error = LoweringError::UnsupportedStructuralReturn {
+            machine: MachineId::new(7246).unwrap(),
+            edge: EdgeId::new(4).unwrap(),
+        };
+        for (source_type, access, result) in [
+            (
+                types[1].id,
+                StructuralAccess::Owned,
+                TerminalMachineResult::Unit,
+            ),
+            (types[1].id, StructuralAccess::Owned, scalar_result.clone()),
+            (
+                types[1].id,
+                StructuralAccess::Owned,
+                structural_result(types[0].id),
+            ),
+            (types[0].id, StructuralAccess::SharedBorrow, scalar_result),
+        ] {
+            let machine = machine_with_return_structural(source_type, access, result);
+            assert_eq!(lower_single(&machine, &types), Err(expected_error.clone()));
+        }
+    }
 }
