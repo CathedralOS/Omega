@@ -497,6 +497,19 @@ impl Selector<'_> {
             } => {
                 self.hosted_write_byte_i32(instruction.result.is_some(), *source)?;
             }
+            Operation::AlphaConsoleReadByte {
+                execution: BoundaryExecutionBinding::CompilerBuiltin(_),
+                ..
+            } => {
+                self.alpha_console_read_byte(result()?)?;
+            }
+            Operation::AlphaConsoleWriteByte {
+                execution: BoundaryExecutionBinding::CompilerBuiltin(_),
+                source,
+                ..
+            } => {
+                self.alpha_console_write_byte(instruction.result.is_some(), *source)?;
+            }
             Operation::EstablishStructuralArray {
                 result,
                 elements,

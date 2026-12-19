@@ -695,6 +695,8 @@ impl PlaceAliasingFacts {
                     | Kind::IeeeFloatCompare { .. }
                     | Kind::NearestIeeeFloatArithmetic { .. }
                     | Kind::HostedWriteByteI32 { .. }
+                    | Kind::AlphaConsoleReadByte { .. }
+                    | Kind::AlphaConsoleWriteByte { .. }
                     | Kind::BoundarySettlement(_)
                     | Kind::Constant(_)
                     | Kind::BooleanNot { .. }
@@ -2091,6 +2093,8 @@ fn for_each_instruction_place(
         | Kind::AtomicFence { .. }
         | Kind::SelectMachine { .. }
         | Kind::HostedWriteByteI32 { .. }
+        | Kind::AlphaConsoleReadByte { .. }
+        | Kind::AlphaConsoleWriteByte { .. }
         | Kind::BoundarySettlement(_)
         | Kind::Constant(_)
         | Kind::BooleanNot { .. }
@@ -2448,6 +2452,8 @@ fn instruction_mentions_place(row: &LegalizedScalarInstruction, target: PlaceId)
         | Kind::AtomicFence { .. }
         | Kind::SelectMachine { .. }
         | Kind::HostedWriteByteI32 { .. }
+        | Kind::AlphaConsoleReadByte { .. }
+        | Kind::AlphaConsoleWriteByte { .. }
         | Kind::BoundarySettlement(_)
         | Kind::Constant(_)
         | Kind::BooleanNot { .. }
@@ -2579,6 +2585,8 @@ fn instruction_may_mutate_existing_memory(row: &LegalizedScalarInstruction) -> b
         | Kind::BorrowAt { .. }
         | Kind::EstablishActivationClaim { .. }
         | Kind::HostedWriteByteI32 { .. }
+        | Kind::AlphaConsoleReadByte { .. }
+        | Kind::AlphaConsoleWriteByte { .. }
         | Kind::MergeActivationClaim { .. }
         | Kind::MergeRun { .. }
         | Kind::ReleaseActivationClaim { .. }

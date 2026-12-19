@@ -82,6 +82,12 @@ fn compiler_builtin_execution(
         CompilerIntrinsicExecutionIdentity::WasmAtomicNotify => {
             Some(CompilerBuiltinExecution::WasmAtomicNotify)
         }
+        CompilerIntrinsicExecutionIdentity::AlphaConsoleReadByte => {
+            Some(CompilerBuiltinExecution::AlphaConsoleReadByte)
+        }
+        CompilerIntrinsicExecutionIdentity::AlphaConsoleWriteByte => {
+            Some(CompilerBuiltinExecution::AlphaConsoleWriteByte)
+        }
         CompilerIntrinsicExecutionIdentity::ProgramStorageEntry => {
             Some(CompilerBuiltinExecution::ProgramStorageEntry)
         }

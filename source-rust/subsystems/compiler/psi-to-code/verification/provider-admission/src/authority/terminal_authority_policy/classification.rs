@@ -13,10 +13,10 @@ use semantic_vocabulary::{TerminalAuthorityClass, TerminalAuthorityDisposition};
 
 use super::UnclassifiedTerminalMechanism;
 
-// 71 fixed non-builtin intrinsics plus every runtime `BuiltinFunction`
+// 73 fixed non-builtin intrinsics plus every runtime `BuiltinFunction`
 // (excluding source special forms); asserted against `closed_policy_mechanisms().len()`.
 pub(super) const CLOSED_POLICY_ROW_COUNT: u32 = {
-    let mut count = 71;
+    let mut count = 73;
     let mut ordinal = 0;
     while ordinal < BuiltinFunction::COUNT {
         if !BuiltinFunction::ALL[ordinal].0.is_source_special_form() {
@@ -46,6 +46,8 @@ pub(super) fn closed_policy_mechanisms() -> Vec<CompilerIntrinsicExecutionIdenti
     mechanisms.push(CompilerIntrinsicExecutionIdentity::WasmAtomicWait32);
     mechanisms.push(CompilerIntrinsicExecutionIdentity::WasmAtomicWait64);
     mechanisms.push(CompilerIntrinsicExecutionIdentity::WasmAtomicNotify);
+    mechanisms.push(CompilerIntrinsicExecutionIdentity::AlphaConsoleReadByte);
+    mechanisms.push(CompilerIntrinsicExecutionIdentity::AlphaConsoleWriteByte);
     mechanisms.push(CompilerIntrinsicExecutionIdentity::ProgramStorageEntry);
     mechanisms.push(CompilerIntrinsicExecutionIdentity::EmptyRunRelease);
     use language_core::sealed_intrinsics::RunPartitionOperation as PartitionOp;
@@ -168,8 +170,12 @@ pub(super) fn classify_compiler_intrinsic(
         CompilerIntrinsicExecutionIdentity::HostedExitProcessI32 => {
             disposition([TerminalAuthorityClass::ProcessTermination])
         }
-        CompilerIntrinsicExecutionIdentity::HostedWriteByteI32 => {
+        CompilerIntrinsicExecutionIdentity::HostedWriteByteI32
+        | CompilerIntrinsicExecutionIdentity::AlphaConsoleWriteByte => {
             disposition([TerminalAuthorityClass::ProcessOutput])
+        }
+        CompilerIntrinsicExecutionIdentity::AlphaConsoleReadByte => {
+            disposition([TerminalAuthorityClass::ProcessInput])
         }
         CompilerIntrinsicExecutionIdentity::TaskRegisterActivate
         | CompilerIntrinsicExecutionIdentity::TaskRegisterRead
@@ -201,6 +207,8 @@ pub(super) fn is_committed_policy_mechanism(mechanism: CompilerIntrinsicExecutio
         | CompilerIntrinsicExecutionIdentity::WasmAtomicWait32
         | CompilerIntrinsicExecutionIdentity::WasmAtomicWait64
         | CompilerIntrinsicExecutionIdentity::WasmAtomicNotify
+        | CompilerIntrinsicExecutionIdentity::AlphaConsoleReadByte
+        | CompilerIntrinsicExecutionIdentity::AlphaConsoleWriteByte
         | CompilerIntrinsicExecutionIdentity::ProgramStorageEntry
         | CompilerIntrinsicExecutionIdentity::EmptyRunRelease
         | CompilerIntrinsicExecutionIdentity::RunPartition(_)

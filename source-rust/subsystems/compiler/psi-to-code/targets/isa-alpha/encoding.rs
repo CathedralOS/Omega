@@ -144,6 +144,7 @@ impl Tape {
                 }
                 Instruction::Call(label) => self.branch(&[0x13], label),
                 Instruction::Return => self.bytes.push(0x14),
+                Instruction::Read(destination) => self.bytes.extend([0x11, physical(destination)?]),
                 Instruction::Write(source) => self.bytes.extend([0x12, physical(source)?]),
                 Instruction::Halt(number) => self.bytes.extend([0x00, physical(number)?]),
                 Instruction::Trap => self.bytes.push(0xff),

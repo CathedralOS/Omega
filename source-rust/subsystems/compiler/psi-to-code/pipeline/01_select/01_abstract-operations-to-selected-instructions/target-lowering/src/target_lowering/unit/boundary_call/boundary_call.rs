@@ -191,20 +191,30 @@ pub(crate) fn lower_boundary_call(
                     return Err(LoweringError::BoundaryRealizationMismatch(*boundary));
                 }
                 abstract_operations::AbstractBoundaryResult::Scalar(result) => {
-                    let BoundaryRealization::DirectPortReadU8(_) = realization else {
-                        return Err(
-                        LoweringError::ResultBearingBoundarySettlementRequiresNativeRealization {
-                            machine: function.machine,
-                            operation: *psi_operation,
-                            boundary: *boundary,
-                        },
-                    );
+                    let (expected_type, expected_shape) = match realization {
+                        BoundaryRealization::DirectPortReadU8(_) => (
+                            IntegerType::new(IntegerSign::Unsigned, 8).expect("u8 is a valid type"),
+                            ValueShape::integer(1, 1),
+                        ),
+                        BoundaryRealization::AlphaConsoleReadByte => (
+                            IntegerType::new(IntegerSign::Signed, 32).expect("i32 is a valid type"),
+                            ValueShape::integer(4, 4),
+                        ),
+                        _ => {
+                            return Err(
+                                LoweringError::ResultBearingBoundarySettlementRequiresNativeRealization {
+                                    machine: function.machine,
+                                    operation: *psi_operation,
+                                    boundary: *boundary,
+                                },
+                            );
+                        }
                     };
-                    let u8_type =
-                        IntegerType::new(IntegerSign::Unsigned, 8).expect("u8 is a valid type");
-                    if result.scalar_type != ScalarType::Integer(u8_type)
+                    if result.scalar_type != ScalarType::Integer(expected_type)
                         || declaration.result
-                            != BoundaryMachineResult::Scalar(ScalarType::Integer(u8_type).into())
+                            != BoundaryMachineResult::Scalar(
+                                ScalarType::Integer(expected_type).into(),
+                            )
                     {
                         return Err(LoweringError::BoundaryRealizationMismatch(*boundary));
                     }
@@ -212,8 +222,8 @@ pub(crate) fn lower_boundary_call(
                         TargetUnitScalarHomeRequirement {
                             defining_operation: *psi_operation,
                             source_value: result.value,
-                            scalar_type: ScalarType::Integer(u8_type),
-                            shape: ValueShape::integer(1, 1),
+                            scalar_type: ScalarType::Integer(expected_type),
+                            shape: expected_shape,
                         },
                     )
                 }
@@ -224,7 +234,8 @@ pub(crate) fn lower_boundary_call(
             if !matches!(
                 (realization, &target_result),
                 (
-                    BoundaryRealization::DirectPortReadU8(_),
+                    BoundaryRealization::DirectPortReadU8(_)
+                        | BoundaryRealization::AlphaConsoleReadByte,
                     target_operations::TargetBoundaryResult::Scalar(_)
                 )
             ) && !matches!(
@@ -378,6 +389,72 @@ pub(crate) fn lower_boundary_call(
                 }
                 BoundaryRealization::HostedExitProcessI32(_) => {
                     return Err(LoweringError::BoundaryRealizationMismatch(*boundary));
+                }
+                BoundaryRealization::AlphaConsoleReadByte => {
+                    let i32_type = IntegerType::new(IntegerSign::Signed, 32).expect("i32 is valid");
+                    if target.architecture != Architecture::Alpha
+                        || !arguments.is_empty()
+                        || !declaration.scalar_parameters.is_empty()
+                        || !declaration.structural_parameters.is_empty()
+                        || !structural_arguments.is_empty()
+                        || !completion_claim_sources.is_empty()
+                        || !completion_receipts.is_empty()
+                    {
+                        return Err(LoweringError::BoundaryRealizationMismatch(*boundary));
+                    }
+                    let target_operations::TargetBoundaryResult::Scalar(home) = &target_result
+                    else {
+                        return Err(LoweringError::BoundaryRealizationMismatch(*boundary));
+                    };
+                    if home.scalar_type != ScalarType::Integer(i32_type) {
+                        return Err(LoweringError::BoundaryRealizationMismatch(*boundary));
+                    }
+                    insert_known_unit_integer(
+                        &mut live.integers,
+                        home.source_value,
+                        KnownUnitInteger::Home(*home),
+                    )?;
+                }
+                BoundaryRealization::AlphaConsoleWriteByte => {
+                    let u8_type = IntegerType::new(IntegerSign::Unsigned, 8).expect("u8 is valid");
+                    let [source_value] = arguments.as_slice() else {
+                        return Err(LoweringError::BoundaryRealizationMismatch(*boundary));
+                    };
+                    let Some(known) = live.integers.get(source_value).copied() else {
+                        return Err(LoweringError::UnknownValue(*source_value));
+                    };
+                    let shape = fixed_native_integer_shape(u8_type)
+                        .ok_or(LoweringError::BoundaryRealizationMismatch(*boundary))?;
+                    if target.architecture != Architecture::Alpha
+                        || declaration.scalar_parameters.as_slice()
+                            != [ScalarType::Integer(u8_type)]
+                        || !declaration.structural_parameters.is_empty()
+                        || !declaration.result.is_unit()
+                        || known.scalar_type() != u8_type
+                        || !structural_arguments.is_empty()
+                    {
+                        return Err(LoweringError::BoundaryRealizationMismatch(*boundary));
+                    }
+                    let mut call_plan = evaluate_call_plan(
+                        CallingPolicy::native_for_target(target),
+                        &CallSignature {
+                            parameters: vec![shape],
+                            result: None,
+                        },
+                    )
+                    .map_err(LoweringError::AbiPlan)?;
+                    if call_plan.parameters.len() != 1 || call_plan.parameters[0].shape != shape {
+                        return Err(LoweringError::BoundaryRealizationMismatch(*boundary));
+                    }
+                    let placement = call_plan
+                        .parameters
+                        .pop()
+                        .expect("single parameter checked");
+                    runtime_scalar_arguments.push(TargetUnitScalarCallArgument {
+                        parameter_index: 0,
+                        source: known.into_target_source(*source_value),
+                        placement,
+                    });
                 }
                 BoundaryRealization::ProgramImageRetainedSuffixStart
                 | BoundaryRealization::WasmIntrinsic

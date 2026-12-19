@@ -81,6 +81,7 @@ pub(crate) enum Instruction {
     JumpEqual(Register, Register, Label),
     Call(Label),
     Return,
+    Read(Register),
     Write(Register),
     Halt(Register),
     Trap,

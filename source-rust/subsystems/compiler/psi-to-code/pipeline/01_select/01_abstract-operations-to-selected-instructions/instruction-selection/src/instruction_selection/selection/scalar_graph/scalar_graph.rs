@@ -1133,6 +1133,8 @@ pub(crate) fn select_function(
                     | LegalizedScalarInstructionKind::ElementViewFixedArray { .. }
                     | LegalizedScalarInstructionKind::ReleaseReference { .. }
                     | LegalizedScalarInstructionKind::HostedWriteByteI32 { .. }
+                    | LegalizedScalarInstructionKind::AlphaConsoleReadByte { .. }
+                    | LegalizedScalarInstructionKind::AlphaConsoleWriteByte { .. }
                     | LegalizedScalarInstructionKind::IeeeFloatClassify { .. }
                     | LegalizedScalarInstructionKind::StructuralScalarFieldStore { .. }
                     | LegalizedScalarInstructionKind::EstablishPrimitiveLocal { .. }

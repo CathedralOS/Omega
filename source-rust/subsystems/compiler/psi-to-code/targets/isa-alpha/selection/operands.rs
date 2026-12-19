@@ -58,6 +58,7 @@ pub(super) fn block(
                 reads.extend(condition.virtual_value());
                 None
             }
+            Instruction::Read(destination) => destination.virtual_value(),
             Instruction::Jump(Label::Block(_, target)) => {
                 successors.push(target);
                 None

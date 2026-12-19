@@ -206,6 +206,7 @@ pub(crate) fn settle_native_lifecycles<'execution>(
 
 pub(crate) fn settle_empty_releases<'execution>(
     input: &AdmissionSource,
+    profile: target::TargetProfile,
     policy: &TerminalAuthorityPolicy,
 ) -> Result<
     (
@@ -353,6 +354,76 @@ pub(crate) fn settle_empty_releases<'execution>(
                 (
                     CompilerIntrinsicExecutionIdentity::ZeroedRun,
                     target_vocabulary::BoundaryRealization::ZeroedRun { element },
+                )
+            }
+            Some(CheckedBoundaryExecution::AlphaConsoleReadByte) => {
+                if profile != target::TargetProfile::AlphaBootstrap {
+                    return Err(vec![
+                        Diagnostic::error(
+                            "Alpha console read primitive requires target `alpha_bootstrap`",
+                        )
+                        .with_refusal_kind(
+                            diagnostics::NativeRefusalKind::ProviderAdmissionInvalid,
+                        ),
+                    ]);
+                }
+                let valid_result = matches!(
+                    &boundary.result,
+                    terminal_psi::BoundaryMachineResult::Scalar(scalar)
+                        if matches!(
+                            scalar.scalar_type,
+                            semantic_vocabulary::ScalarType::Integer(integer)
+                                if integer.bits() == Some(32)
+                                    && integer.sign() == semantic_vocabulary::IntegerSign::Signed
+                        )
+                );
+                if !boundary.scalar_parameters.is_empty()
+                    || !boundary.structural_parameters.is_empty()
+                    || !valid_result
+                {
+                    return Err(vec![
+                        Diagnostic::error("Alpha console read primitive requires `() -> i32`")
+                            .with_refusal_kind(
+                                diagnostics::NativeRefusalKind::ProviderAdmissionInvalid,
+                            ),
+                    ]);
+                }
+                (
+                    CompilerIntrinsicExecutionIdentity::AlphaConsoleReadByte,
+                    target_vocabulary::BoundaryRealization::AlphaConsoleReadByte,
+                )
+            }
+            Some(CheckedBoundaryExecution::AlphaConsoleWriteByte) => {
+                if profile != target::TargetProfile::AlphaBootstrap {
+                    return Err(vec![
+                        Diagnostic::error(
+                            "Alpha console write primitive requires target `alpha_bootstrap`",
+                        )
+                        .with_refusal_kind(
+                            diagnostics::NativeRefusalKind::ProviderAdmissionInvalid,
+                        ),
+                    ]);
+                }
+                let valid_param = matches!(
+                    boundary.scalar_parameters.as_slice(),
+                    [semantic_vocabulary::ScalarType::Integer(integer)]
+                        if integer.bits() == Some(8)
+                            && integer.sign() == semantic_vocabulary::IntegerSign::Unsigned
+                );
+                if !valid_param
+                    || !boundary.structural_parameters.is_empty()
+                    || !matches!(boundary.result, terminal_psi::BoundaryMachineResult::Unit)
+                {
+                    return Err(vec![
+                        Diagnostic::error("Alpha console write primitive requires `(u8) -> Unit`")
+                            .with_refusal_kind(
+                                diagnostics::NativeRefusalKind::ProviderAdmissionInvalid,
+                            ),
+                    ]);
+                }
+                (
+                    CompilerIntrinsicExecutionIdentity::AlphaConsoleWriteByte,
+                    target_vocabulary::BoundaryRealization::AlphaConsoleWriteByte,
                 )
             }
             _ => continue,

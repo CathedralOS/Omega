@@ -47,6 +47,51 @@ impl Selector<'_> {
             Terminator::InvokeNoNormal { call, .. } => {
                 self.invoke_no_normal(call)?;
             }
+            Terminator::ExternalCompletion {
+                kind: semantic_vocabulary::ExternalCompletionKind::ProcessExit,
+                ..
+            } if terminator.checked_completion_call().is_some() => {
+                let call = terminator
+                    .checked_completion_call()
+                    .expect("checked completion call verified");
+                self.invoke_no_normal(&call)?;
+            }
+            Terminator::ExternalCompletion {
+                boundary,
+                kind: semantic_vocabulary::ExternalCompletionKind::ProcessExit,
+                arguments,
+                binding: target_vocabulary::ExternalCompletionBinding::Boundary(binding),
+                structural_arguments,
+                ..
+            } if binding.boundary == *boundary
+                && binding.execution
+                    == target_vocabulary::BoundaryExecutionBinding::CompilerBuiltin(
+                        target_vocabulary::CompilerBuiltinExecution::HostedExitProcessI32,
+                    ) =>
+            {
+                let [argument] = arguments.as_slice() else {
+                    return Err("Alpha ProcessExit expects exactly one i32 argument".into());
+                };
+                if !structural_arguments.is_empty() {
+                    return Err("Alpha ProcessExit cannot carry structural arguments".into());
+                }
+                let source = argument.source.source_value();
+                let source_type = self
+                    .value_types
+                    .binary_search_by_key(&source, |&(id, _)| id)
+                    .ok()
+                    .map(|pos| self.value_types[pos].1);
+                if !matches!(
+                    source_type,
+                    Some(ClosedScalarType::Integer(integer))
+                        if integer.bits() == 32 && integer.sign() == IntegerSign::Signed
+                ) {
+                    return Err(format!(
+                        "Alpha ProcessExit expects an i32 exit code, found {source_type:?}"
+                    ));
+                }
+                self.code.push(Instruction::Halt(Value(source)));
+            }
             Terminator::Crash {
                 cause: CrashCause::Trap,
                 ..

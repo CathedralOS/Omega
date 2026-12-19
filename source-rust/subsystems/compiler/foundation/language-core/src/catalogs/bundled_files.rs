@@ -18,6 +18,7 @@ macro_rules! bundled_library_files {
             CoreAccess => "core/memory/access.omg",
             CoreAarch64 => "core/hardware/aarch64.omg",
             CoreActivation => "core/concurrency/activation.omg",
+            CoreAlphaPrimitives => "core/alpha_primitives.omg",
             CoreAssembly => "core/hardware/assembly.omg",
             CoreAssemblyModel => "core/hardware/assembly_model.omg",
             CoreAssemblyPackedInteger => "core/hardware/assembly_packed_integer.omg",
@@ -134,6 +135,7 @@ macro_rules! define_files {
             pub const fn core_revision_digest(self) -> Option<&'static [u8; 32]> {
                 match self {
                     Self::CoreActivation => Some(&core_revision::ACTIVATION),
+                    Self::CoreAlphaPrimitives => Some(&core_revision::ALPHA_PRIMITIVES),
                     Self::CoreExtent => Some(&core_revision::EXTENT),
                     Self::CoreFilesystemAuthority => Some(&core_revision::FILESYSTEM_AUTHORITY),
                     Self::CoreFloatOperations => Some(&core_revision::FLOAT_OPERATIONS),

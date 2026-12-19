@@ -32,6 +32,8 @@ pub enum CompilerIntrinsicExecutionIdentity {
     WasmAtomicWait32,
     WasmAtomicWait64,
     WasmAtomicNotify,
+    AlphaConsoleReadByte,
+    AlphaConsoleWriteByte,
     ProgramStorageEntry,
     AccessLifecycle(terminal_psi::TerminalAccessLifecycleOperation),
     EmptyRunRelease,
@@ -257,6 +259,8 @@ enum IntrinsicTag {
     WasmAtomicWait32 = 25,
     WasmAtomicWait64 = 26,
     WasmAtomicNotify = 27,
+    AlphaConsoleReadByte = 28,
+    AlphaConsoleWriteByte = 29,
 }
 
 pub fn compiler_intrinsic_execution_identity_bytes(
@@ -294,6 +298,8 @@ pub fn compiler_intrinsic_execution_identity_bytes(
         Execution::WasmAtomicWait32 => IntrinsicTag::WasmAtomicWait32,
         Execution::WasmAtomicWait64 => IntrinsicTag::WasmAtomicWait64,
         Execution::WasmAtomicNotify => IntrinsicTag::WasmAtomicNotify,
+        Execution::AlphaConsoleReadByte => IntrinsicTag::AlphaConsoleReadByte,
+        Execution::AlphaConsoleWriteByte => IntrinsicTag::AlphaConsoleWriteByte,
         Execution::ProgramStorageEntry => IntrinsicTag::ProgramStorageEntry,
         Execution::EmptyRunRelease => IntrinsicTag::EmptyRunRelease,
         Execution::RunPartition(operation) => {

@@ -298,7 +298,9 @@ pub(crate) fn settle_compiler_builtins<'request>(
             | CompilerBuiltinExecution::RunPartition(_)
             | CompilerBuiltinExecution::RunSlice(_)
             | CompilerBuiltinExecution::ByteRun(_)
-            | CompilerBuiltinExecution::ZeroedRun => {
+            | CompilerBuiltinExecution::ZeroedRun
+            | CompilerBuiltinExecution::AlphaConsoleReadByte
+            | CompilerBuiltinExecution::AlphaConsoleWriteByte => {
                 return Err(vec![
                     Diagnostic::error(
                         "private access lifecycle cannot be selected through a provider proposal",
@@ -519,7 +521,9 @@ impl<'a> ResolvedBuiltin<'a> {
             | Intrinsic::RunPartition(_)
             | Intrinsic::RunSlice(_)
             | Intrinsic::ByteRun(_)
-            | Intrinsic::StaticInterrupt(_) => None,
+            | Intrinsic::StaticInterrupt(_)
+            | Intrinsic::AlphaConsoleReadByte
+            | Intrinsic::AlphaConsoleWriteByte => None,
             _ => SettledCompilerBuiltin::from_identity(
                 mechanism,
                 provider.boundary(),
@@ -599,7 +603,9 @@ fn compiler_builtin_completion(execution: CompilerBuiltinExecution) -> BoundaryC
         | CompilerBuiltinExecution::WasmMemoryGrow
         | CompilerBuiltinExecution::WasmAtomicWait32
         | CompilerBuiltinExecution::WasmAtomicWait64
-        | CompilerBuiltinExecution::WasmAtomicNotify => BoundaryCompletion::NormalReturn,
+        | CompilerBuiltinExecution::WasmAtomicNotify
+        | CompilerBuiltinExecution::AlphaConsoleReadByte
+        | CompilerBuiltinExecution::AlphaConsoleWriteByte => BoundaryCompletion::NormalReturn,
     }
 }
 

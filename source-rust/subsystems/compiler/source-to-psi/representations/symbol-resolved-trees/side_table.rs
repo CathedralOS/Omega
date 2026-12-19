@@ -591,6 +591,8 @@ pub enum SealedBoundaryIntrinsic {
     AccessMoveOut,
     AccessRelocate,
     AccessView,
+    AlphaConsoleReadByte,
+    AlphaConsoleWriteByte,
     NumericPrimitive,
 }
 

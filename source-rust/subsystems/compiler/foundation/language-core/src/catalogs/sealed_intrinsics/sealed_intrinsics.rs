@@ -84,6 +84,8 @@ pub enum SealedIntrinsic {
     WasmRequirement(WasmOperation),
     /// Bundled Wasm target implementation of a Wasm primitive requirement.
     WasmRealization(WasmOperation),
+    /// AlphaBootstrapV5 target primitive in bundled core source.
+    AlphaPrimitive(AlphaOperation),
     /// Compiler-owned UEFI x86-64 OS handoff terminal edge in bundled core source.
     UefiHandoffTermination(UefiHandoffOperation),
 }
@@ -331,6 +333,20 @@ impl WasmOperation {
                 | "wasm64_freestanding"
         )
     }
+}
+
+/// AlphaBootstrapV5 scalar stream primitives implemented by the compiler for `alpha_bootstrap`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum AlphaOperation {
+    /// core `AlphaConsoleReadBytePrimitive` (`0x11 READ`).
+    ConsoleReadByte,
+    /// core `AlphaConsoleWriteBytePrimitive` (`0x12 WRITE`).
+    ConsoleWriteByte,
+}
+
+impl AlphaOperation {
+    /// Target that provides the AlphaBootstrapV5 scalar stream primitives.
+    pub const TARGET: &'static str = "alpha_bootstrap";
 }
 
 /// Compiler-owned terminal edges of a UEFI x86-64 OS handoff.
@@ -1124,6 +1140,18 @@ const ROWS: &[SealedIntrinsicRow] = &[
         "WasmThreadsNativeProvider::WasmThreads::atomic_notify",
         BundledFile::CoreWasmPrimitives,
         SealedIntrinsic::WasmRealization(WasmOperation::AtomicCellNotify),
+    ),
+    row(
+        "alpha_primitives.omg",
+        "AlphaConsoleReadBytePrimitive",
+        BundledFile::CoreAlphaPrimitives,
+        SealedIntrinsic::AlphaPrimitive(AlphaOperation::ConsoleReadByte),
+    ),
+    row(
+        "alpha_primitives.omg",
+        "AlphaConsoleWriteBytePrimitive",
+        BundledFile::CoreAlphaPrimitives,
+        SealedIntrinsic::AlphaPrimitive(AlphaOperation::ConsoleWriteByte),
     ),
     SealedIntrinsicRow {
         file: "hardware/static_interrupt.omg",

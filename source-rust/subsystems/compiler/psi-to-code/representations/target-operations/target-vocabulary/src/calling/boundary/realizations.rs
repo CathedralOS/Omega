@@ -888,6 +888,8 @@ pub enum BoundaryRealization {
     },
     ProgramImageRetainedSuffixStart,
     WasmIntrinsic,
+    AlphaConsoleReadByte,
+    AlphaConsoleWriteByte,
     AccessorScalarAccess(AccessorScalarAccessRealization),
     MetadataOnlyPort(MetadataOnlyPortRealization),
     DirectPortReadU8(DirectPortReadU8Realization),

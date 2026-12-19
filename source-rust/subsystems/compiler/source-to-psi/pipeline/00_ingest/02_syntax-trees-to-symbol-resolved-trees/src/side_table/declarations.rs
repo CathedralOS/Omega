@@ -838,7 +838,7 @@ fn sealed_boundary_intrinsic(
     name: &str,
 ) -> Option<symbol_resolved_trees::side_table::SealedBoundaryIntrinsic> {
     use language_core::sealed_intrinsics::{
-        ByteRunOperation, CompilerPrimitive, PlacementContent, PlacementOperation,
+        AlphaOperation, ByteRunOperation, CompilerPrimitive, PlacementContent, PlacementOperation,
         RunPartitionOperation, RunSliceOperation, SealedIntrinsic, SealedIntrinsicCatalog,
     };
     use language_core::static_interrupts::StaticInterruptOperation;
@@ -849,6 +849,12 @@ fn sealed_boundary_intrinsic(
     #[allow(clippy::wildcard_enum_match_arm)]
     Some(match classified {
         SealedIntrinsic::EmptyRunRelease => SealedBoundaryIntrinsic::EmptyRunRelease,
+        SealedIntrinsic::AlphaPrimitive(AlphaOperation::ConsoleReadByte) => {
+            SealedBoundaryIntrinsic::AlphaConsoleReadByte
+        }
+        SealedIntrinsic::AlphaPrimitive(AlphaOperation::ConsoleWriteByte) => {
+            SealedBoundaryIntrinsic::AlphaConsoleWriteByte
+        }
         SealedIntrinsic::OwnedActivation(
             language_core::sealed_intrinsics::ActivationOperation::StepFixedProgress,
         ) => SealedBoundaryIntrinsic::ActivationStepFixedProgress,

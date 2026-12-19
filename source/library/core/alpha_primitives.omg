@@ -1,0 +1,13 @@
+use authority/process_authority.omg as process;
+
+// Target-sealed AlphaBootstrapV5 scalar console stream primitives.
+// Admitted only on the `alpha_bootstrap` deployment profile (`0x11 READ`, `0x12 WRITE`).
+public boundary machine AlphaConsoleReadBytePrimitive(
+) -> i32
+    reaches |process|::StandardInput
+    blocks?;
+
+public boundary machine AlphaConsoleWriteBytePrimitive(
+    byte: u8
+)
+    reaches |process|::StandardOutput;

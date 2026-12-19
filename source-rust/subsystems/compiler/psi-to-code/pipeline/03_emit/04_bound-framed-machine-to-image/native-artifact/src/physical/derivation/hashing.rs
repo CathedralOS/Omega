@@ -236,6 +236,8 @@ const fn compiler_builtin_execution_tag(execution: CompilerBuiltinExecution) -> 
         CompilerBuiltinExecution::WasmAtomicWait32 => 242,
         CompilerBuiltinExecution::WasmAtomicWait64 => 243,
         CompilerBuiltinExecution::WasmAtomicNotify => 244, // @Robustness: tag 244 is shared with `ZeroedRun`.
+        CompilerBuiltinExecution::AlphaConsoleReadByte => 245,
+        CompilerBuiltinExecution::AlphaConsoleWriteByte => 246,
         CompilerBuiltinExecution::NearestIeeeFloatArithmetic { operation, format } => {
             4 + 2 * float_arithmetic_tag(operation) + float_format_tag(format)
         }
@@ -290,6 +292,8 @@ fn hash_boundary_realization(
         }
         BoundaryRealization::ProgramImageRetainedSuffixStart => digest.byte(10),
         BoundaryRealization::WasmIntrinsic => digest.byte(17), // @Robustness: tag 17 is shared with `ZeroedRun`.
+        BoundaryRealization::AlphaConsoleReadByte => digest.byte(18),
+        BoundaryRealization::AlphaConsoleWriteByte => digest.byte(19),
         BoundaryRealization::AccessorScalarAccess(access) => {
             digest.byte(9);
             digest.raw(&access.contract);

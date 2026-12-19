@@ -778,6 +778,25 @@ pub(crate) fn project(
                     source: argument.source.source_value(),
                 }
             }
+            target_operations::BoundaryRealization::AlphaConsoleReadByte => {
+                if !runtime_scalar_arguments.is_empty() {
+                    return Err(Error::custody());
+                }
+                Kind::AlphaConsoleReadByte {
+                    boundary: *boundary,
+                    execution: *execution,
+                }
+            }
+            target_operations::BoundaryRealization::AlphaConsoleWriteByte => {
+                let [argument] = runtime_scalar_arguments.as_slice() else {
+                    return Err(Error::custody());
+                };
+                Kind::AlphaConsoleWriteByte {
+                    boundary: *boundary,
+                    execution: *execution,
+                    source: argument.source.source_value(),
+                }
+            }
             _ => return Err(Error::custody()),
         },
         Operation::EstablishByteSequenceLiteral {
