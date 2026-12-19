@@ -1728,6 +1728,7 @@ const SOURCE_SUBSYSTEM_RULES: &[(&str, &[&str], &str)] = &[
         &[
             "omega",
             "system",
+            "hardware",
             "wire",
             "omega_source_text",
             "omega_source",
@@ -1856,6 +1857,7 @@ const BUILD_ONLY_REGISTRATIONS: &[(&str, &[&str])] = &[
 
 const SOURCE_PACKAGE_DIRS: &[(&str, &str)] = &[
     ("source/library/system", "system"),
+    ("source/library/hardware", "hardware"),
     ("source/subsystems/source", "omega_source"),
     (
         "source/subsystems/compiler/foundation",
