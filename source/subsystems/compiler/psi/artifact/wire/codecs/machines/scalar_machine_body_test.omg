@@ -23,6 +23,7 @@ use codecs/layout/place_set.omg as sets;
 use codecs/values/semantic_prefix.omg as names;
 use codecs/machines/scalar_machine_body.omg as body;
 use codecs/machines/scalar_requirements.omg as conditions;
+use codecs/machines/scalar_crash_routes.omg as crash_routes;
 use codecs/machines/field_sources.omg as sources;
 use {wire}/codec_bytes.omg as bytes;
 use {wire}/cursor.omg;
@@ -6208,4 +6209,131 @@ public machine test_exact_additive_predicates_bind_both_formals_and_reject_overf
         mutable pos: |cursor|::Cursor;
         |conditions|::read(bytes, @locals, 0, @mutable pos)
     }
+}
+
+public machine test_guarded_trap_binds_the_actual_and_requires_exact_exclusion()
+    satisfies ScalarMachineBodyTests::run
+    crashes? Trap
+{
+    // Rust's Trap route for formal v1 == 0u64.
+    let bytes: [u8; 57] = "\x01\0\0\0\x01\x01\0\0\0\x01\x01\0\0\0\x04\x01\0\0\0\x01\x01\0\0\0\0\0\0\0\x02\x02\x40\0\x01\0\0\0\x03\x02\x40\0\x02\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0";
+    mutable pos: |cursor|::Cursor;
+    mutable locals: |homes|::Locals;
+    mutable callee: |body|::ScalarBodyResult;
+    callee.ok = true;
+    callee.parameter_count = 1;
+    callee.result.scalar_type = |body|::unit_result_type();
+    callee.crash_mask = |crash_routes|::read(@bytes[..], @mutable pos, @locals, @mutable callee.routes);
+    require_true(callee.crash_mask == |body|::CRASH_MASK_TRAP && pos.offset == bytes.length && callee.routes.trap.value == 1);
+    let word: |body|::ScalarType = |body|::unsigned_type(64);
+    let params: [|body|::ScalarValue; 1] = [|body|::ScalarValue { id: 1, scalar_type: word }];
+    mutable table: |body|::ScalarBlocks;
+    |body|::reset_blocks(@mutable table);
+    table.count = 1;
+    table.rows[0] = |body|::ScalarBlock { id: 1, op_count: 2, .. };
+    mutable caller: |body|::ScalarBodyResult = |body|::ScalarBodyResult {
+        ok: true,
+        entry_block: 1,
+        block_count: 1,
+        operation_count: 2,
+        argument_end: 1,
+        ..
+    };
+    mutable ops: [|body|::ScalarOperation; 2];
+    ops[0] = |body|::ScalarOperation {
+        kind: |body|::INTEGER_CONSTANT,
+        result: |body|::ScalarValue { id: 2, scalar_type: word },
+        constant: 7,
+        result_interval: |body|::literal_range(7, word),
+        ..
+    };
+    ops[1] = |body|::ScalarOperation {
+        kind: |body|::UNIT_CALL,
+        argument_count: 1,
+        constant: 1,
+        routes: callee.routes,
+        ..
+    };
+    ops[1].result.scalar_type = |body|::unit_result_type();
+    let args: [u64; 1] = [2];
+    // A guard retaining the formal ID is not the actual continuation.
+    require_true(!|body|::call_at(@bytes[..], caller, callee, @table, @params[..0], @ops[..], @params[..], @args[..], 1, false));
+    ops[1].routes.trap.value = 2;
+    require_true(|body|::call_at(@bytes[..], caller, callee, @table, @params[..0], @ops[..], @params[..], @args[..], 1, false));
+    ops[0].constant = 0;
+    ops[0].result_interval = |body|::literal_range(0, word);
+    require_true(!|body|::call_at(@bytes[..], caller, callee, @table, @params[..0], @ops[..], @params[..], @args[..], 1, false));
+    caller.crash_mask = |body|::CRASH_MASK_TRAP;
+    require_true(|body|::call_at(@bytes[..], caller, callee, @table, @params[..0], @ops[..], @params[..], @args[..], 1, false));
+    ops[1].routes.trap.bits = 1;
+    require_true(!|body|::call_at(@bytes[..], caller, callee, @table, @params[..0], @ops[..], @params[..], @args[..], 1, false));
+}
+
+public machine test_guarded_call_needs_the_matching_branch()
+    satisfies ScalarMachineBodyTests::run
+    crashes? Trap
+{
+    mutable bytes: [u8; 0];
+    mutable args: [u64; 0];
+    let word: |body|::ScalarType = |body|::unsigned_type(64);
+    let params: [|body|::ScalarValue; 1] = [|body|::ScalarValue { id: 1, scalar_type: word }];
+    let yes: |body|::ScalarSuccessor = |body|::ScalarSuccessor { edge: 1, target: 2, .. };
+    let no: |body|::ScalarSuccessor = |body|::ScalarSuccessor { edge: 2, target: 3, .. };
+    mutable table: |body|::ScalarBlocks;
+    |body|::reset_blocks(@mutable table);
+    table.count = 3;
+    table.rows[0] = |body|::ScalarBlock {
+        id: 1,
+        op_count: 2,
+        exit: |body|::ScalarExit::Conditional { condition: 3, when_true: yes, when_false: no },
+        ..
+    };
+    table.rows[1] = |body|::ScalarBlock {
+        id: 2,
+        first_op: 2,
+        op_count: 1,
+        exit: |body|::ScalarExit::ReturnUnit { edge: 3 },
+        ..
+    };
+    table.rows[2] = |body|::ScalarBlock {
+        id: 3,
+        first_op: 3,
+        exit: |body|::ScalarExit::ReturnUnit { edge: 4 },
+        ..
+    };
+    mutable caller: |body|::ScalarBodyResult = |body|::ScalarBodyResult {
+        ok: true,
+        entry_block: 1,
+        parameter_count: 1,
+        block_count: 3,
+        operation_count: 3,
+        crash_mask: |body|::CRASH_MASK_TRAP,
+        ..
+    };
+    caller.routes.trap = |crash_routes|::RoutePredicate { value: 1, width: 64, relation: 4, upper: true, .. };
+    mutable callee: |body|::ScalarBodyResult;
+    callee.ok = true;
+    callee.crash_mask = |body|::CRASH_MASK_TRAP;
+    callee.result.scalar_type = |body|::unit_result_type();
+    mutable ops: [|body|::ScalarOperation; 3];
+    ops[0] = |body|::ScalarOperation {
+        kind: |body|::INTEGER_CONSTANT,
+        result: |body|::ScalarValue { id: 2, scalar_type: word },
+        ..
+    };
+    ops[1] = |body|::ScalarOperation {
+        kind: |body|::INTEGER_EQUAL,
+        result: |body|::ScalarValue { id: 3, scalar_type: |body|::boolean_type() },
+        left: 1,
+        right: 2,
+        ..
+    };
+    ops[2] = |body|::ScalarOperation { kind: |body|::UNIT_CALL, constant: 1, .. };
+    ops[2].result.scalar_type = |body|::unit_result_type();
+    require_true(|body|::call_at(@bytes[..], caller, callee, @table, @params[..], @ops[..], @params[..0], @args[..], 2, false));
+    ops[0].constant = 1;
+    require_true(!|body|::call_at(@bytes[..], caller, callee, @table, @params[..], @ops[..], @params[..0], @args[..], 2, false));
+    ops[0].constant = 0;
+    table.rows[0].exit = |body|::ScalarExit::Conditional { condition: 3, when_true: no, when_false: yes };
+    require_true(!|body|::call_at(@bytes[..], caller, callee, @table, @params[..], @ops[..], @params[..0], @args[..], 2, false));
 }
